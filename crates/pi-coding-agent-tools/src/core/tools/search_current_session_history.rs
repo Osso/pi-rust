@@ -642,7 +642,7 @@ impl HistorySearchSource {
                     SessionManager::open_read_only(path, None).map_err(|cause| ToolError::new(cause.message()))?;
                 crate::core::session_history::read_session_history_reverse(
                     manager.get_branch(None),
-                    manager.get_session_file(),
+                    manager.get_session_file().cloned(),
                 )
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|cause| ToolError::new(cause.message()))
