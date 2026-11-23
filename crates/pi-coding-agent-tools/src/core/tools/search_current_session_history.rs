@@ -924,6 +924,22 @@ mod js_value_tests {
     }
 
     #[test]
+    fn parent_call_output_uses_parent_tool_name_and_query() {
+        use crate::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS};
+
+        let colors: Vec<_> = REQUIRED_COLORS
+            .iter()
+            .map(|name| ((*name).into(), ColorValue::Index(0.0)))
+            .collect();
+        let theme = Theme::new(&colors, &colors, ColorMode::Color256, None, None).unwrap();
+        let args = pi_js_compat::js_json::parse_lossless(r#"{"query":"needle"}"#).unwrap();
+        let rendered = format_call(&args, &theme, PARENT_NAME).to_utf8().unwrap();
+
+        assert!(rendered.contains(PARENT_NAME), "{rendered:?}");
+        assert!(rendered.contains("\"needle\""), "{rendered:?}");
+    }
+
+    #[test]
     fn parent_definition_exposes_the_child_only_search_contract() {
         let definition = create_search_parent_session_history_tool_definition();
         assert_eq!(definition.name, PARENT_NAME);
