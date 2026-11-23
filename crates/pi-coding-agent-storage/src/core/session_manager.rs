@@ -357,6 +357,10 @@ pub struct NewSessionOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersistedJsonValue(pi_js_compat::js_json::JsValue);
 impl PersistedJsonValue {
+    pub(crate) fn as_value(&self) -> &JsValue {
+        &self.0
+    }
+
     pub(crate) fn is_null(&self) -> bool {
         matches!(self.0, JsValue::Null)
     }

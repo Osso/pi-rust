@@ -31,7 +31,7 @@ pub fn is_mailbox_store_ref_accepted(
             JsValue::Array(refs) => refs,
             _ => return Err(ControlDbError::new("Runtime mailbox store refs must be an array")),
         };
-        for reference in refs {
+        for reference in &refs {
             if mailbox_store_refs_equal(reference, &expected)? {
                 return Ok(true);
             }
@@ -43,7 +43,7 @@ pub fn is_mailbox_store_ref_accepted(
 fn entry_mailbox_store_refs(entry: &SessionEntry) -> Option<JsValue> {
     let entry = entry.known()?;
     match entry.as_ref() {
-        KnownSessionEntry::Message(message) => message.mailbox_store_refs.as_ref().map(|refs| refs.0.clone()),
+        KnownSessionEntry::Message(message) => message.mailbox_store_refs.as_ref().map(|refs| refs.as_value().clone()),
         KnownSessionEntry::Custom(custom)
             if custom.custom_type == JsString::from(RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE) =>
         {
