@@ -50,6 +50,8 @@ use super::extension_runtime::ExtensionRuntime;
 
 /// Boxed, sendable future used by every asynchronous extension callback.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Quit-time callback that stops transcript writers before deletion.
 pub type CloseTranscriptHandler = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
 pub use pi_coding_agent_tool_support::core::extensions::types::HandlerError;
@@ -1936,6 +1938,7 @@ pub struct SessionShutdownEvent {
     pub reason: SessionShutdownReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_session_file: Option<JsString>,
+    /// Stop transcript writes before quit-time deletion.
     #[serde(skip)]
     pub close_transcript: Option<CloseTranscriptHandler>,
 }

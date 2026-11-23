@@ -18,9 +18,9 @@ use crate::core::extensions::emit_session_shutdown_event;
 use crate::core::extensions::runner::EmitResult;
 use crate::core::extensions::types::HandlerError;
 use crate::core::extensions::types::{
-    ExtensionEvent, ForkPosition as ExtensionForkPosition, ProjectTrustContext, SessionBeforeForkEvent,
-    SessionBeforeSwitchEvent, SessionShutdownEvent, SessionShutdownReason, SessionStartEvent, SessionStartReason,
-    SessionSwitchReason,
+    CloseTranscriptHandler, ExtensionEvent, ForkPosition as ExtensionForkPosition, ProjectTrustContext,
+    SessionBeforeForkEvent, SessionBeforeSwitchEvent, SessionShutdownEvent, SessionShutdownReason, SessionStartEvent,
+    SessionStartReason, SessionSwitchReason,
 };
 use crate::core::sdk::CreateAgentSessionResult;
 use crate::core::session_control_db::assert_main_session_runtime_available;
@@ -37,6 +37,13 @@ pub struct CreateAgentSessionRuntimeResult {
     pub services: AgentSessionServices,
     pub diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
     pub model_fallback_message: Option<JsString>,
+}
+
+fn build_close_transcript_handler(session: AgentSession) -> CloseTranscriptHandler {
+    Arc::new(move || {
+        let session = session.clone();
+        Box::pin(async move { session.close_transcript().await })
+    })
 }
 
 /// Options passed to a runtime factory.
@@ -511,7 +518,8 @@ impl AgentSessionRuntime {
             SessionShutdownEvent {
                 reason,
                 target_session_file: target_session_file.clone(),
-                close_transcript: None,
+                close_transcript: (reason == SessionShutdownReason::Quit)
+                    .then(|| build_close_transcript_handler(session.clone())),
             },
         )
         .await;

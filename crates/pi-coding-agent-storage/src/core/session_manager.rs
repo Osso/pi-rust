@@ -3000,6 +3000,11 @@ impl SessionManager {
         self.persist
     }
 
+    /// Stop transcript writes without clearing its path or in-memory history.
+    pub fn stop_persisting(&mut self) {
+        self.persist = false;
+    }
+
     pub fn get_cwd(&self) -> &JsString {
         &self.cwd
     }

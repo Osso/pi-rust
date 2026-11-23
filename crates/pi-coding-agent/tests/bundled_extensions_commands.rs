@@ -753,7 +753,10 @@ async fn session_archive_error_worker() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
-            close_transcript: None,
+            close_transcript: (mode == "delete").then(|| {
+                Arc::new(|| Box::pin(async {}) as BoxFuture<'static, ()>)
+                    as pi_coding_agent::core::extensions::types::CloseTranscriptHandler
+            }),
         }))
         .await;
 }

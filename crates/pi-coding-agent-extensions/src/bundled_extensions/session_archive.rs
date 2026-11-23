@@ -5,7 +5,8 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 
 use crate::core::extensions::types::{
-    ExtensionApi, ExtensionCommandContext, HandlerError, NotifyType, SessionShutdownEvent, SessionShutdownReason,
+    CloseTranscriptHandler, ExtensionApi, ExtensionCommandContext, HandlerError, NotifyType, SessionShutdownEvent,
+    SessionShutdownReason,
 };
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::{read_session_metadata, unarchive_session};
@@ -107,17 +108,23 @@ async fn confirm_delete(ctx: &ExtensionCommandContext) -> Result<bool, HandlerEr
         .map_err(HandlerError::from)
 }
 
-async fn run_quit_action(action: QuitAction) -> Result<(), JsString> {
+async fn run_quit_action(action: QuitAction, close_transcript: Option<CloseTranscriptHandler>) -> Result<(), JsString> {
     match action {
         QuitAction::Archive(session) => archive_persisted_session(&session.db, &session.path)
             .map(|_| ())
             .map_err(|error| js_format!("Failed to archive session: {}", error.message())),
-        QuitAction::Delete(session) => match delete_session_tree(&session.path, Some(&session.db)).await {
-            crate::core::session_delete::SessionDeleteResult::Success { .. } => Ok(()),
-            crate::core::session_delete::SessionDeleteResult::Failure { error, .. } => {
-                Err(JsString::from("Failed to delete session: ") + error)
+        QuitAction::Delete(session) => {
+            let Some(close_transcript) = close_transcript else {
+                return Err("Cannot delete session: quit cannot close the transcript to writes.".into());
+            };
+            close_transcript().await;
+            match delete_session_tree(&session.path, Some(&session.db)).await {
+                crate::core::session_delete::SessionDeleteResult::Success { .. } => Ok(()),
+                crate::core::session_delete::SessionDeleteResult::Failure { error, .. } => {
+                    Err(JsString::from("Failed to delete session: ") + error)
+                }
             }
-        },
+        }
     }
 }
 
@@ -126,6 +133,7 @@ type PendingQuitAction = Arc<Mutex<Option<QuitAction>>>;
 fn register_quit_handler(pi: &ExtensionApi, pending: PendingQuitAction) -> Result<(), HandlerError> {
     pi.on_session_shutdown(move |event: SessionShutdownEvent, _ctx| {
         let action = pending.lock().expect("quit action lock").take();
+        let close_transcript = event.close_transcript;
         Box::pin(async move {
             if event.reason != SessionShutdownReason::Quit {
                 return Ok(None);
@@ -133,7 +141,7 @@ fn register_quit_handler(pi: &ExtensionApi, pending: PendingQuitAction) -> Resul
             let Some(action) = action else {
                 return Ok(None);
             };
-            if let Err(error) = run_quit_action(action).await {
+            if let Err(error) = run_quit_action(action, close_transcript).await {
                 eprintln!("{}", pi_js_compat::js_json::encode_node_utf8(&error));
             }
             Ok(None)
@@ -164,6 +172,31 @@ async fn execute_session_command(
     };
     *pending.lock().expect("quit action lock") = Some(action);
     ctx.shutdown()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CurrentSession, QuitAction, run_quit_action};
+    use pi_js_compat::js_json::JsString;
+
+    #[tokio::test]
+    async fn delete_without_close_callback_keeps_the_transcript() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("session.jsonl");
+        std::fs::write(&path, b"session").unwrap();
+        let session = CurrentSession {
+            db: JsString::default(),
+            path: JsString::from(path.to_str().unwrap()),
+        };
+
+        let error = run_quit_action(QuitAction::Delete(session), None).await.unwrap_err();
+
+        assert_eq!(
+            error,
+            JsString::from("Cannot delete session: quit cannot close the transcript to writes.")
+        );
+        assert!(path.exists());
+    }
 }
 
 pub fn session_archive_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {

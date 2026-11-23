@@ -1093,7 +1093,7 @@ struct Inner {
     thinking_phase_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     idle_compaction_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     thinking_phase_timeout_error: Mutex<Option<AgentSessionError>>,
-    disable_runtime_coordination_inbound: bool,
+    disable_runtime_coordination_inbound: AtomicBool,
     on_shared_channel_message_delivered: Option<Arc<dyn Fn(JsString) + Send + Sync>>,
     terminal_outbox_claim_id: String,
     terminal_outbox_last_cleanup_at: Mutex<Option<i64>>,
@@ -1525,7 +1525,7 @@ impl AgentSession {
             thinking_phase_timer: Mutex::new(None),
             idle_compaction_timer: Mutex::new(None),
             thinking_phase_timeout_error: Mutex::new(None),
-            disable_runtime_coordination_inbound,
+            disable_runtime_coordination_inbound: AtomicBool::new(disable_runtime_coordination_inbound),
             on_shared_channel_message_delivered,
             terminal_outbox_claim_id: pi_ai::utils::random_uuid::random_uuid()?,
             terminal_outbox_last_cleanup_at: Mutex::new(None),
@@ -2578,7 +2578,17 @@ impl AgentSession {
 
     /// Whether inbound runtime coordination is disabled.
     pub fn runtime_coordination_inbound_disabled(&self) -> bool {
-        self.inner.disable_runtime_coordination_inbound
+        self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst)
+    }
+
+    /// Disables inbound coordination, waits for current mailbox and turn-start gates, then stops transcript writes.
+    pub async fn close_transcript(&self) {
+        self.inner
+            .disable_runtime_coordination_inbound
+            .store(true, Ordering::SeqCst);
+        let _mailbox_guard = self.inner.runtime_mailbox_drain_lock.lock().await;
+        let _turn_start_guard = self.inner.turn_start_lock.lock().await;
+        lock(&self.inner.session_manager).stop_persisting();
     }
 
     /// Callback fired after a shared-channel message is delivered.
@@ -2689,7 +2699,9 @@ impl AgentSession {
         &self,
         options: DrainCoordinationOptions,
     ) -> Result<bool, AgentSessionError> {
-        if self.inner.disable_runtime_coordination_inbound || self.inner.disposed.load(Ordering::SeqCst) {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst)
+            || self.inner.disposed.load(Ordering::SeqCst)
+        {
             return Ok(false);
         }
         if let Some(store) = &self.inner.multi_agent_store {
@@ -2738,6 +2750,9 @@ impl AgentSession {
             None => return Ok(false),
         };
         let drain_guard = self.inner.runtime_mailbox_drain_lock.lock().await;
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         if can_steer_active_turn {
             return self
                 .deliver_ready_runtime_mailbox_messages(
@@ -3182,7 +3197,7 @@ impl AgentSession {
     }
 
     fn start_runtime_mailbox_polling(&self) {
-        if self.inner.disable_runtime_coordination_inbound {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
             return;
         }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
@@ -3239,7 +3254,7 @@ impl AgentSession {
     }
 
     fn start_runtime_mailbox_signal_wake(&self) {
-        if self.inner.disable_runtime_coordination_inbound {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
             return;
         }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
@@ -3385,7 +3400,9 @@ impl AgentSession {
         &self,
         options: DrainCoordinationOptions,
     ) -> Result<bool, AgentSessionError> {
-        if self.inner.disable_runtime_coordination_inbound || self.inner.multi_agent_agent_id.is_some() {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst)
+            || self.inner.multi_agent_agent_id.is_some()
+        {
             return Ok(false);
         }
         if self.inner.shared_channel_drain_in_progress.swap(true, Ordering::SeqCst) {

@@ -100,6 +100,7 @@ struct Harness {
     runtime: AgentSessionRuntime,
     logs: Arc<Mutex<Vec<String>>>,
     extension_context: Arc<Mutex<Option<pi_coding_agent::core::extensions::ExtensionContext>>>,
+    shutdown_close_transcript_received: Arc<AtomicBool>,
     faux: Arc<pi_ai::providers::faux::FauxProviderHandle>,
     _temp: tempfile::TempDir,
 }
@@ -147,6 +148,7 @@ async fn build_harness_with_runtime_observer(
     let switch_logs = Arc::clone(&logs);
     let fork_logs = Arc::clone(&logs);
     let shutdown_logs = Arc::clone(&logs);
+    let shutdown_close_transcript_received = Arc::new(AtomicBool::new(false));
     let extension_context: Arc<Mutex<Option<pi_coding_agent::core::extensions::ExtensionContext>>> =
         Arc::new(Mutex::new(None));
     let switch_context = Arc::clone(&extension_context);
@@ -232,9 +234,14 @@ async fn build_harness_with_runtime_observer(
             .unwrap();
             api.on_session_shutdown({
                 let shutdown_logs = Arc::clone(&shutdown_logs);
+                let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
                 move |event: SessionShutdownEvent, _ctx: pi_coding_agent::core::extensions::ExtensionContext| {
                     let shutdown_logs = Arc::clone(&shutdown_logs);
+                    let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
                     Box::pin(async move {
+                        if event.close_transcript.is_some() {
+                            shutdown_close_transcript_received.store(true, Ordering::SeqCst);
+                        }
                         shutdown_logs
                             .lock()
                             .unwrap()
@@ -375,6 +382,7 @@ async fn build_harness_with_runtime_observer(
         runtime,
         logs,
         extension_context,
+        shutdown_close_transcript_received,
         faux,
         _temp: temp,
     }
@@ -1658,6 +1666,7 @@ async fn bound_runtime_actions_relocate_through_the_extension_context() {
         extension_context: _,
         faux: _,
         _temp,
+        ..
     } = build_harness(false, false).await;
 
     let session = runtime.clone().session().clone();
@@ -1891,7 +1900,32 @@ async fn dispose_emits_session_shutdown_quit_before_invalidating_the_session() {
 
     let logs = harness.logs.lock().unwrap().clone();
     assert!(logs.contains(&"shutdown:quit".to_owned()), "logs: {logs:?}");
+    assert!(harness.shutdown_close_transcript_received.load(Ordering::SeqCst));
     assert!(invalidated.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn close_transcript_stops_inbound_work_and_session_persistence() {
+    let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist session");
+    let session_file = session
+        .session_manager()
+        .get_session_file()
+        .expect("session file")
+        .to_utf8()
+        .expect("UTF-8 session path");
+
+    assert!(!session.runtime_coordination_inbound_disabled());
+    assert!(session.session_manager().is_persisted());
+    session.close_transcript().await;
+
+    assert!(session.runtime_coordination_inbound_disabled());
+    assert!(!session.session_manager().is_persisted());
+    assert!(std::path::Path::new(&session_file).exists());
 }
 
 #[cfg(unix)]
