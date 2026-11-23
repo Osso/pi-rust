@@ -55,10 +55,10 @@ fn settings_value(settings: &CompactionSettings) -> Value {
     let mut value = json!({
         "enabled": settings.enabled,
         "reserveTokens": js_num(settings.reserve_tokens),
-        "keepRecentTokens": js_num(settings.keep_recent_tokens),
+        "keepRecentMessages": js_num(settings.keep_recent_messages),
     });
-    if let Some(percent) = settings.threshold_percent {
-        value["thresholdPercent"] = js_num(percent);
+    if let Some(tokens) = settings.threshold_tokens {
+        value["thresholdTokens"] = js_num(tokens);
     }
     value
 }
@@ -280,16 +280,20 @@ fn differential_last_assistant_usage_skips_errors_aborts_and_zero_usage() {
 fn differential_should_compact() {
     let mut oracle = Oracle::new();
     let cases = json!([
-        { "contextTokens": 95000, "contextWindow": 100000, "settings": { "enabled": true, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 89000, "contextWindow": 100000, "settings": { "enabled": true, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 271999, "contextWindow": 372000, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000 }, "threshold": 272000 },
-        { "contextTokens": 272000, "contextWindow": 372000, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000 }, "threshold": 272000 },
-        { "contextTokens": 95000, "contextWindow": 100000, "settings": { "enabled": false, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 49999, "contextWindow": 100000, "settings": { "thresholdPercent": 50, "enabled": true, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 50000, "contextWindow": 100000, "settings": { "thresholdPercent": 50, "enabled": true, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 50000, "contextWindow": 100000, "threshold": 90000, "settings": { "thresholdPercent": 50, "enabled": true, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 50000, "contextWindow": 100000, "threshold": 10000, "settings": { "thresholdPercent": 75, "enabled": true, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
-        { "contextTokens": 100000, "contextWindow": 100000, "settings": { "thresholdPercent": 50, "enabled": false, "reserveTokens": 10000, "keepRecentTokens": 20000 } },
+        { "contextTokens": 95000, "contextWindow": 100000, "settings": { "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 89000, "contextWindow": 100000, "settings": { "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 271999, "contextWindow": 372000, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentMessages": 20 }, "threshold": 272000 },
+        { "contextTokens": 272000, "contextWindow": 372000, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentMessages": 20 }, "threshold": 272000 },
+        { "contextTokens": 95000, "contextWindow": 100000, "settings": { "enabled": false, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 49999, "contextWindow": 100000, "settings": { "thresholdTokens": 50000, "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 50000, "contextWindow": 100000, "settings": { "thresholdTokens": 50000, "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 50000, "contextWindow": 100000, "threshold": 90000, "settings": { "thresholdTokens": 50000, "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 50000, "contextWindow": 100000, "threshold": 10000, "settings": { "thresholdTokens": 75000, "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 100000, "contextWindow": 100000, "settings": { "thresholdTokens": 50000, "enabled": false, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 89999, "contextWindow": 100000, "settings": { "thresholdTokens": 95000, "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 90000, "contextWindow": 100000, "settings": { "thresholdTokens": 95000, "enabled": true, "reserveTokens": 10000, "keepRecentMessages": 20 } },
+        { "contextTokens": 80000, "contextWindow": 100000, "settings": { "thresholdTokens": 95000, "enabled": true, "reserveTokens": 20000, "keepRecentMessages": 20 } },
+        { "contextTokens": 80001, "contextWindow": 100000, "settings": { "thresholdTokens": 95000, "enabled": true, "reserveTokens": 20000, "keepRecentMessages": 20 } }
     ]);
     let expected = oracle.request(COMPACTION, "shouldCompact", json!({ "cases": cases }));
     let actual: Vec<Value> = cases
@@ -312,14 +316,14 @@ fn differential_should_compact() {
 }
 
 #[test]
-fn differential_percentage_validation_precedes_disabled_flag() {
+fn differential_token_validation_precedes_disabled_flag() {
     let mut oracle = Oracle::new();
     let cases: Vec<Value> = [0.0, -1.0, 101.0, 0.5, 100.0]
         .into_iter()
-        .flat_map(|percent| {
+        .flat_map(|tokens| {
             [true, false].into_iter().map(move |enabled| json!({
             "contextTokens": 100000, "contextWindow": 100000,
-            "settings": {"thresholdPercent": percent, "enabled": enabled, "reserveTokens": 0, "keepRecentTokens": 1}
+            "settings": {"thresholdTokens": tokens, "enabled": enabled, "reserveTokens": 0, "keepRecentMessages": 1}
         }))
         })
         .collect();
@@ -340,8 +344,8 @@ fn differential_percentage_validation_precedes_disabled_flag() {
 fn differential_find_cut_point_and_turn_start() {
     let mut oracle = Oracle::new();
     let cases = json!([
-        { "entries": linear_entries(), "startIndex": 0, "endIndex": 12, "keepRecentTokens": 2500 },
-        { "entries": linear_entries(), "startIndex": 0, "endIndex": 12, "keepRecentTokens": 50000 },
+        { "entries": linear_entries(), "startIndex": 0, "endIndex": 12, "keepRecentMessages": 3 },
+        { "entries": linear_entries(), "startIndex": 0, "endIndex": 12, "keepRecentMessages": 10 },
         {
             "entries": [
                 message_entry("1", None, user_message("old user")),
@@ -351,7 +355,7 @@ fn differential_find_cut_point_and_turn_start() {
             ],
             "startIndex": 0,
             "endIndex": 4,
-            "keepRecentTokens": 20000,
+            "keepRecentMessages": 2,
         },
         {
             "entries": [
@@ -360,7 +364,7 @@ fn differential_find_cut_point_and_turn_start() {
                 entry("3", Some("2"), "2026-01-01T00:00:00.000Z", json!({ "type": "custom_message", "customType": "test", "content": "new turn", "display": true })),
                 message_entry("4", Some("3"), assistant_message("part one", usage(0.0, 0.0, 0.0, 0.0))),
                 message_entry("5", Some("4"), assistant_message("part two", usage(0.0, 0.0, 0.0, 0.0)))
-            ], "startIndex": 0, "endIndex": 5, "keepRecentTokens": 20000
+            ], "startIndex": 0, "endIndex": 5, "keepRecentMessages": 2
         },
         {
             "entries": [
@@ -372,7 +376,7 @@ fn differential_find_cut_point_and_turn_start() {
             ],
             "startIndex": 0,
             "endIndex": 5,
-            "keepRecentTokens": 1,
+            "keepRecentMessages": 1,
         },
     ]);
 
@@ -384,7 +388,7 @@ fn differential_find_cut_point_and_turn_start() {
                 "entries": case["entries"],
                 "startIndex": case["startIndex"],
                 "endIndex": case["endIndex"],
-                "keepRecentTokens": case["keepRecentTokens"],
+                "keepRecentMessages": case["keepRecentMessages"],
             }),
         );
         let parsed = entries(&case["entries"]);
@@ -392,7 +396,7 @@ fn differential_find_cut_point_and_turn_start() {
             &parsed,
             case["startIndex"].as_u64().unwrap() as usize,
             case["endIndex"].as_u64().unwrap() as usize,
-            case["keepRecentTokens"].as_f64().unwrap(),
+            case["keepRecentMessages"].as_f64().unwrap(),
         );
         assert_eq!(
             expected,
@@ -509,10 +513,10 @@ fn differential_prepare_compaction() {
 
     let cases = [
         json!({ "entries": linear_entries(), "settings": DEFAULT_COMPACTION_SETTINGS }),
-        json!({ "entries": linear_entries(), "settings": {"thresholdPercent": 37.5, "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000} }),
+        json!({ "entries": linear_entries(), "settings": {"thresholdTokens": 37.5, "enabled": true, "reserveTokens": 16384, "keepRecentMessages": 20000} }),
         json!({ "entries": goal_reminders, "settings": DEFAULT_COMPACTION_SETTINGS }),
         json!({ "entries": repeated, "settings": DEFAULT_COMPACTION_SETTINGS }),
-        json!({ "entries": repeated, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 100 } }),
+        json!({ "entries": repeated, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentMessages": 100 } }),
         json!({ "entries": file_ops, "settings": DEFAULT_COMPACTION_SETTINGS }),
         json!({ "entries": [message_entry("1", None, user_message("short request")), message_entry("2", Some("1"), assistant_message("short response", usage(0.0, 0.0, 0.0, 0.0)))], "settings": DEFAULT_COMPACTION_SETTINGS }),
     ];
@@ -524,7 +528,9 @@ fn differential_prepare_compaction() {
             json!({ "entries": case["entries"], "settings": case["settings"] }),
         );
         let parsed = entries(&case["entries"]);
-        let actual = match prepare_compaction(&parsed, settings(&case["settings"])) {
+        let actual = match prepare_compaction(&parsed, settings(&case["settings"]))
+            .expect("preparation fixture is valid")
+        {
             Some(preparation) => {
                 let file_ops = preparation.file_ops;
                 json!({
@@ -536,8 +542,7 @@ fn differential_prepare_compaction() {
                     "previousSummary": preparation.previous_summary,
                     "fileOps": {
                         "read": file_ops.read,
-                        "written": file_ops.written,
-                        "edited": file_ops.edited,
+                        "modified": file_ops.modified,
                     },
                     "settings": settings_value(&preparation.settings),
                 })
@@ -623,8 +628,7 @@ fn differential_serialize_conversation_and_file_lists() {
         expected,
         json!({
             "read": file_ops.read,
-            "written": file_ops.written,
-            "edited": file_ops.edited,
+            "modified": file_ops.modified,
             "readFiles": lists.read_files,
             "modifiedFiles": lists.modified_files,
             "formatted": format_file_operations(&lists.read_files, &lists.modified_files),
@@ -707,7 +711,8 @@ fn differential_prepare_branch_entries() {
             "prepareBranchEntries",
             json!({ "entries": case["entries"], "tokenBudget": case["tokenBudget"] }),
         );
-        let preparation = prepare_branch_entries(&entries(&case["entries"]), case["tokenBudget"].as_f64().unwrap());
+        let preparation = prepare_branch_entries(&entries(&case["entries"]), case["tokenBudget"].as_f64().unwrap())
+            .expect("branch preparation fixture is valid");
         let file_ops: FileOperations = preparation.file_ops;
         assert_eq!(
             expected,
@@ -715,8 +720,7 @@ fn differential_prepare_branch_entries() {
                 "messages": preparation.messages,
                 "fileOps": {
                     "read": file_ops.read,
-                    "written": file_ops.written,
-                    "edited": file_ops.edited,
+                    "modified": file_ops.modified,
                 },
                 "totalTokens": js_num(preparation.total_tokens),
             }),

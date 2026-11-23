@@ -1,9 +1,8 @@
 //! Port of `packages/coding-agent/src/core/compaction/branch-summarization.ts`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use pi_agent_core::agent::{AgentMessage, StreamFn};
-use pi_agent_core::harness::compaction::utils::{
-    FileOperations, compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-};
 use pi_agent_core::harness::messages::{
     CompactionSummaryOptions, convert_to_llm, create_branch_summary_message, create_compaction_summary_message,
     create_custom_message,
@@ -17,8 +16,11 @@ use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsString, JsValue};
 use serde::{Deserialize, Serialize};
 
-use super::utils::{SUMMARIZATION_SYSTEM_PROMPT, serialize_conversation};
-use super::{complete_summarization, estimate_tokens};
+use super::utils::{
+    FileOperations, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops, compute_file_lists, create_file_ops,
+    extract_file_ops_from_message, format_file_operations, serialize_conversation,
+};
+use super::{CompactionError, complete_summarization, estimate_tokens};
 use crate::core::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 
 /// Result of a branch-summary generation attempt.
@@ -71,6 +73,7 @@ pub struct GenerateBranchSummaryOptions<'a> {
     pub api_key: Option<JsString>,
     pub headers: Option<ProviderHeaders>,
     pub env: Option<ProviderEnv>,
+    pub session_id: Option<JsString>,
     pub signal: Option<AbortSignal>,
     pub custom_instructions: Option<&'a JsString>,
     /// When true, `custom_instructions` replaces the default prompt instead of being appended.
@@ -160,39 +163,58 @@ fn get_message_from_entry(entry: &SessionEntry) -> Option<AgentMessage> {
 }
 
 /// Prepare entries for summarization with a token budget.
-pub fn prepare_branch_entries(entries: &[SessionEntry], token_budget: f64) -> BranchPreparation {
+pub fn prepare_branch_entries(
+    entries: &[SessionEntry],
+    token_budget: f64,
+) -> Result<BranchPreparation, CompactionError> {
     let mut messages = Vec::new();
     let mut file_ops = create_file_ops();
     let mut total_tokens = 0.0;
+    let ids: BTreeSet<JsString> = entries.iter().filter_map(SessionEntry::id).cloned().collect();
+    let mut compactions_by_kept_id = BTreeMap::<JsString, Vec<usize>>::new();
 
-    // First pass: cumulative file tracking from pi-generated branch summaries.
-    for entry in entries {
-        if let Some(KnownSessionEntry::BranchSummary(summary)) = entry.known().as_deref()
-            && !summary.from_hook.unwrap_or(false)
-            && let Some(details) = summary.details.as_ref()
-        {
-            if let Some(read_files) = details.get("readFiles").and_then(JsValue::as_array) {
-                for path in read_files.iter().filter_map(JsValue::as_string) {
-                    file_ops.read.insert(path.to_owned());
-                }
-            }
-            if let Some(modified_files) = details.get("modifiedFiles").and_then(JsValue::as_array) {
-                for path in modified_files.iter().filter_map(JsValue::as_string) {
-                    file_ops.edited.insert(path.to_owned());
-                }
-            }
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(KnownSessionEntry::Compaction(compaction)) = entry.known().as_deref() else {
+            continue;
+        };
+        if ids.contains(&compaction.first_kept_entry_id) {
+            compactions_by_kept_id
+                .entry(compaction.first_kept_entry_id.clone())
+                .or_default()
+                .push(index);
+        } else {
+            add_summary_file_ops(compaction.from_hook, compaction.details.as_deref(), &mut file_ops)?;
         }
     }
 
-    // Second pass: walk from newest to oldest until the token budget is exhausted.
-    for index in (0..entries.len()).rev() {
-        let entry = &entries[index];
+    for entry in entries {
+        if let Some(id) = entry.id()
+            && let Some(compaction_indices) = compactions_by_kept_id.get(id)
+        {
+            for index in compaction_indices {
+                let compaction = entries
+                    .get(*index)
+                    .and_then(SessionEntry::as_compaction)
+                    .ok_or_else(|| CompactionError::new("Compaction entry is missing"))?;
+                add_summary_file_ops(compaction.from_hook, compaction.details.as_deref(), &mut file_ops)?;
+            }
+        }
+        match entry.known().as_deref() {
+            Some(KnownSessionEntry::Message(message)) => {
+                extract_file_ops_from_message(&message.message, &mut file_ops);
+            }
+            Some(KnownSessionEntry::BranchSummary(summary)) => {
+                add_summary_file_ops(summary.from_hook, summary.details.as_ref(), &mut file_ops)?;
+            }
+            _ => {}
+        }
+    }
+
+    for entry in entries.iter().rev() {
         let Some(message) = get_message_from_entry(entry) else {
             continue;
         };
-        extract_file_ops_from_message(&message, &mut file_ops);
         let tokens = estimate_tokens(&message);
-
         if token_budget > 0.0 && total_tokens + tokens > token_budget {
             if (entry.entry_type() == "compaction" || entry.entry_type() == "branch_summary")
                 && total_tokens < token_budget * 0.9
@@ -202,16 +224,15 @@ pub fn prepare_branch_entries(entries: &[SessionEntry], token_budget: f64) -> Br
             }
             break;
         }
-
         messages.insert(0, message);
         total_tokens += tokens;
     }
 
-    BranchPreparation {
+    Ok(BranchPreparation {
         messages,
         file_ops,
         total_tokens,
-    }
+    })
 }
 
 const BRANCH_SUMMARY_PREAMBLE: &str = "The user explored a different conversation branch before returning here.
@@ -262,11 +283,18 @@ pub async fn generate_branch_summary(
     };
     let token_budget = context_window - reserve_tokens;
 
-    let BranchPreparation { messages, file_ops, .. } = prepare_branch_entries(entries, token_budget);
+    let preparation = prepare_branch_entries(entries, token_budget)
+        .map_err(|failure| pi_agent_core::AgentError::new(failure.message().clone()))?;
+    let BranchPreparation { messages, file_ops, .. } = preparation;
+    let file_lists = compute_file_lists(&file_ops);
 
     if messages.is_empty() {
+        let summary = JsString::from("No content to summarize")
+            + format_file_operations(&file_lists.read_files, &file_lists.modified_files);
         return Ok(BranchSummaryResult {
-            summary: Some("No content to summarize".into()),
+            summary: Some(summary),
+            read_files: Some(file_lists.read_files),
+            modified_files: Some(file_lists.modified_files),
             ..BranchSummaryResult::default()
         });
     }
@@ -308,7 +336,12 @@ pub async fn generate_branch_summary(
                 env: options.env.clone(),
                 ..ProviderRequestOptions::default()
             },
-            max_tokens: Some(2048.0),
+            max_tokens: Some(4096.0_f64.min(if options.model.max_tokens > 0.0 {
+                options.model.max_tokens
+            } else {
+                f64::INFINITY
+            })),
+            session_id: options.session_id.clone(),
             ..StreamOptions::default()
         },
         ..SimpleStreamOptions::default()
@@ -333,6 +366,14 @@ pub async fn generate_branch_summary(
             ..BranchSummaryResult::default()
         });
     }
+    if response.stop_reason == StopReason::Length {
+        return Ok(BranchSummaryResult {
+            error: Some(
+                "Branch summarization failed: generation hit the token cap and the summary is incomplete".into(),
+            ),
+            ..BranchSummaryResult::default()
+        });
+    }
 
     let mut summary = JsString::join(
         response.content.iter().filter_map(|content| match content {
@@ -343,7 +384,6 @@ pub async fn generate_branch_summary(
     );
     summary = JsString::from(BRANCH_SUMMARY_PREAMBLE) + summary;
 
-    let file_lists = compute_file_lists(&file_ops);
     summary.push_str(format_file_operations(
         &file_lists.read_files,
         &file_lists.modified_files,

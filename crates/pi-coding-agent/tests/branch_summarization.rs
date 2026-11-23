@@ -307,7 +307,7 @@ fn prepares_all_branch_messages_without_a_budget() {
         factory.message(&tool_result_message("call-1", "contents")),
     ];
 
-    let preparation = prepare_branch_entries(&entries, 0.0);
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
     assert_eq!(
         preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
         ["user", "assistant"]
@@ -327,13 +327,13 @@ fn carries_branch_summary_details_and_compaction_entries_into_preparation() {
         factory.compaction("compacted", Some(12.5)),
     ];
 
-    let preparation = prepare_branch_entries(&entries, 0.0);
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
     assert_eq!(
         preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
         ["branchSummary", "compactionSummary"]
     );
     assert!(preparation.file_ops.read.contains("old-read.ts"));
-    assert!(preparation.file_ops.edited.contains("old-edit.ts"));
+    assert!(preparation.file_ops.modified.contains("old-edit.ts"));
 
     let AgentMessage::Custom(summary) = &preparation.messages[0] else {
         panic!("branch summary message must be custom");
@@ -355,16 +355,16 @@ fn carries_branch_summary_details_and_compaction_entries_into_preparation() {
 fn ignores_hook_generated_branch_summary_details() {
     let mut factory = EntryFactory::new();
     let entries = vec![factory.branch_summary_from_hook("hook summary")];
-    let preparation = prepare_branch_entries(&entries, 0.0);
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
     assert!(preparation.file_ops.read.is_empty());
-    assert!(preparation.file_ops.edited.is_empty());
+    assert!(preparation.file_ops.modified.is_empty());
 }
 
 #[test]
 fn includes_custom_message_entries_in_branch_messages() {
     let mut factory = EntryFactory::new();
     let entries = vec![factory.custom_message("custom context")];
-    let preparation = prepare_branch_entries(&entries, 0.0);
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
     assert_eq!(preparation.messages.len(), 1);
     let AgentMessage::Custom(message) = &preparation.messages[0] else {
         panic!("custom message must be custom");
@@ -386,7 +386,7 @@ fn respects_the_token_budget_when_selecting_branch_messages() {
         factory.message(&user("latest user")),
     ];
 
-    let preparation = prepare_branch_entries(&entries, 20_000.0);
+    let preparation = prepare_branch_entries(&entries, 20_000.0).expect("branch preparation");
     assert_eq!(preparation.messages.len(), 2);
     assert_eq!(preparation.messages[0].role(), "assistant");
     assert_eq!(preparation.messages[1].role(), "user");
@@ -401,7 +401,7 @@ fn keeps_a_summary_entry_when_it_fits_below_ninety_percent_of_the_budget() {
         factory.message(&user("a")),
     ];
 
-    let preparation = prepare_branch_entries(&entries, 10.0);
+    let preparation = prepare_branch_entries(&entries, 10.0).expect("branch preparation");
     assert_eq!(
         preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
         ["branchSummary", "user"]
@@ -425,7 +425,7 @@ async fn returns_no_content_when_there_are_no_messages() {
     );
     assert_eq!(
         serde_json::to_value(&result).unwrap(),
-        json!({"summary": "No content to summarize"})
+        json!({"summary": "No content to summarize", "readFiles": [], "modifiedFiles": []})
     );
 }
 

@@ -1608,9 +1608,9 @@ impl AgentSession {
         )));
     }
 
-    fn percentage_compaction_threshold_reached(&self) -> Result<bool, AgentSessionError> {
+    fn configured_compaction_threshold_reached(&self) -> Result<bool, AgentSessionError> {
         let settings = compaction_settings(&self.inner.settings_manager)?;
-        if settings.threshold_percent.is_none() {
+        if settings.threshold_tokens.is_none() {
             return Ok(false);
         }
         let Some(usage) = self.get_context_usage() else {
@@ -1632,7 +1632,7 @@ impl AgentSession {
         &self,
         mut turn: PrepareNextTurnContext,
     ) -> Result<PrepareNextTurnContext, AgentSessionError> {
-        if self.percentage_compaction_threshold_reached()? {
+        if self.configured_compaction_threshold_reached()? {
             let identity = self
                 .find_last_assistant_message_with_identity()
                 .map(|(_, identity)| identity);
@@ -3851,7 +3851,20 @@ impl AgentSession {
     }
 
     fn start_background_compaction(&self, context_tokens: f64, context_window: f64) -> Result<(), AgentSessionError> {
-        if context_window <= 0.0 || context_tokens < context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO {
+        if context_window <= 0.0 {
+            return Ok(());
+        }
+        let merged_settings = lock(&self.inner.settings_manager).get_merged_settings();
+        let configured_start_tokens = merged_settings
+            .get("compaction")
+            .and_then(JsValue::as_object)
+            .and_then(|settings| settings.get("backgroundStartTokens"));
+        let start_tokens = crate::core::compaction_threshold::parse_background_compaction_start_tokens(
+            configured_start_tokens,
+        )
+        .map_err(|failure| error(failure.message().clone()))?
+        .unwrap_or(context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO);
+        if context_tokens < start_tokens {
             return Ok(());
         }
         if lock(&self.inner.background_compaction_cache).is_some()
@@ -3869,7 +3882,9 @@ impl AgentSession {
         let Some(snapshot_leaf_id) = lock(&self.inner.session_manager).get_leaf_id().cloned() else {
             return Ok(());
         };
-        let Some(preparation) = crate::core::compaction::prepare_compaction(&branch_entries, settings) else {
+        let preparation = crate::core::compaction::prepare_compaction(&branch_entries, settings)
+            .map_err(|failure| error(failure.message().clone()))?;
+        let Some(preparation) = preparation else {
             return Ok(());
         };
         static NEXT_BACKGROUND_COMPACTION_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -4081,7 +4096,7 @@ impl AgentSession {
             && cache.runner.same_instance(&self.runner())
             && cache.settings.enabled == settings.enabled
             && cache.settings.reserve_tokens == settings.reserve_tokens
-            && cache.settings.keep_recent_tokens == settings.keep_recent_tokens)
+            && cache.settings.keep_recent_messages == settings.keep_recent_messages)
     }
 
     fn has_ready_background_compaction(&self) -> Result<bool, AgentSessionError> {
@@ -5651,10 +5666,10 @@ fn compaction_settings(
         .get_compaction_settings()
         .map_err(|failure| error(failure.message().clone()))?;
     Ok(crate::core::compaction::CompactionSettings {
-        threshold_percent: view.threshold_percent,
+        threshold_tokens: view.threshold_tokens,
         enabled: view.enabled,
         reserve_tokens: view.reserve_tokens,
-        keep_recent_tokens: view.keep_recent_tokens,
+        keep_recent_messages: view.keep_recent_messages,
     })
 }
 
@@ -6278,7 +6293,9 @@ impl AgentSession {
             None
         };
         let path_entries = lock(&self.inner.session_manager).get_branch(None);
-        let Some(preparation) = crate::core::compaction::prepare_compaction(&path_entries, settings) else {
+        let preparation = crate::core::compaction::prepare_compaction(&path_entries, settings)
+            .map_err(|failure| error(failure.message().clone()))?;
+        let Some(preparation) = preparation else {
             if path_entries
                 .last()
                 .is_some_and(|entry| entry.entry_type() == "compaction")
@@ -6691,7 +6708,7 @@ impl AgentSession {
             }
             estimate.tokens
         } else {
-            self.estimate_threshold_context_tokens(identity, direct_context_tokens, settings.threshold_percent)
+            self.estimate_threshold_context_tokens(identity, direct_context_tokens, settings.threshold_tokens)
         };
         if crate::core::compaction::should_compact(
             context_tokens,
@@ -6723,9 +6740,9 @@ impl AgentSession {
         &self,
         identity: Option<&pi_agent_core::agent::AgentMessageIdentity>,
         direct_context_tokens: f64,
-        threshold_percent: Option<f64>,
+        threshold_tokens: Option<f64>,
     ) -> f64 {
-        if threshold_percent.is_none() {
+        if threshold_tokens.is_none() {
             return direct_context_tokens;
         }
         let Some(identity) = identity else {
@@ -6757,10 +6774,11 @@ impl AgentSession {
             .as_ref()
             .map(|cache| cache.branch_entries.clone())
             .unwrap_or_else(|| lock(&self.inner.session_manager).get_branch(None));
-        let preparation = cached
-            .as_ref()
-            .map(|cache| cache.preparation.clone())
-            .or_else(|| crate::core::compaction::prepare_compaction(&path_entries, settings));
+        let preparation = match cached.as_ref() {
+            Some(cache) => Some(cache.preparation.clone()),
+            None => crate::core::compaction::prepare_compaction(&path_entries, settings)
+                .map_err(|failure| error(failure.message().clone()))?,
+        };
         let Some(preparation) = preparation else {
             return Ok(false);
         };

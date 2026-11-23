@@ -58,7 +58,10 @@ fn reopened_records_feed_compaction_and_branch_consumers_like_live_records() {
     assert_eq!(live_usage.input, 7.0);
     assert_eq!(get_last_assistant_usage(&reopened), Some(live_usage));
 
-    let live_branch = prepare_branch_entries(&live, 100_000.0);
+    let live_branch = prepare_branch_entries(&live, 100_000.0).expect("live branch preparation");
     assert_eq!(live_branch.messages.len(), 2);
-    assert_eq!(prepare_branch_entries(&reopened, 100_000.0), live_branch);
+    assert_eq!(
+        prepare_branch_entries(&reopened, 100_000.0).expect("reopened branch preparation"),
+        live_branch
+    );
 }

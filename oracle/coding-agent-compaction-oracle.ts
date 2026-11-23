@@ -94,15 +94,15 @@ const handlers: Record<string, Handler> = {
 				);
 			} else {
 				const preparation = request.preparation as Record<string, unknown> & {
-					fileOps: { read: unknown[]; written: unknown[]; edited: unknown[] };
+					fileOps: { read: unknown[]; modified: unknown[] };
 				};
 				value = await api.compact(
 					{
 						...preparation,
 						fileOps: {
 							read: new Set(preparation.fileOps.read),
-							written: new Set(preparation.fileOps.written),
-							edited: new Set(preparation.fileOps.edited),
+							modified: new Set(preparation.fileOps.modified),
+							
 						},
 					},
 					request.model,
@@ -189,7 +189,7 @@ const handlers: Record<string, Handler> = {
 			request.entries,
 			request.startIndex as number,
 			request.endIndex as number,
-			request.keepRecentTokens as number,
+			request.keepRecentMessages as number,
 		),
 	findTurnStartIndex: (api, request) =>
 		api.findTurnStartIndex(
@@ -205,8 +205,8 @@ const handlers: Record<string, Handler> = {
 			| (Record<string, unknown> & {
 					fileOps: {
 						read: Set<string>;
-						written: Set<string>;
-						edited: Set<string>;
+						modified: Set<string>;
+						
 					};
 			  })
 			| undefined;
@@ -220,8 +220,8 @@ const handlers: Record<string, Handler> = {
 			previousSummary: preparation.previousSummary ?? null,
 			fileOps: {
 				read: [...preparation.fileOps.read],
-				written: [...preparation.fileOps.written],
-				edited: [...preparation.fileOps.edited],
+				modified: [...preparation.fileOps.modified],
+				
 			},
 			settings: preparation.settings,
 		};
@@ -231,8 +231,8 @@ const handlers: Record<string, Handler> = {
 	fileLists: (api, request) => {
 		const fileOps = api.createFileOps() as {
 			read: Set<string>;
-			written: Set<string>;
-			edited: Set<string>;
+			modified: Set<string>;
+			
 		};
 		for (const message of request.messages as unknown[])
 			api.extractFileOpsFromMessage(message, fileOps);
@@ -242,8 +242,8 @@ const handlers: Record<string, Handler> = {
 		};
 		return {
 			read: [...fileOps.read],
-			written: [...fileOps.written],
-			edited: [...fileOps.edited],
+			
+			
 			readFiles,
 			modifiedFiles,
 			formatted: api.formatFileOperations(readFiles, modifiedFiles),
@@ -255,15 +255,15 @@ const handlers: Record<string, Handler> = {
 			request.tokenBudget as number,
 		) as {
 			messages: unknown[];
-			fileOps: { read: Set<string>; written: Set<string>; edited: Set<string> };
+			fileOps: { read: Set<string>; modified: Set<string> };
 			totalTokens: number;
 		};
 		return {
 			messages: preparation.messages,
 			fileOps: {
 				read: [...preparation.fileOps.read],
-				written: [...preparation.fileOps.written],
-				edited: [...preparation.fileOps.edited],
+				modified: [...preparation.fileOps.modified],
+				
 			},
 			totalTokens: preparation.totalTokens,
 		};

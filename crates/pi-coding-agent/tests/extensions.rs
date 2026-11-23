@@ -836,12 +836,12 @@ fn compaction_preparation() -> CompactionPreparation {
         is_split_turn: false,
         tokens_before: 10.0,
         previous_summary: None,
-        file_ops: pi_agent_core::FileOperations::default(),
+        file_ops: pi_coding_agent::core::compaction::FileOperations::default(),
         settings: pi_coding_agent::core::compaction::CompactionSettings {
-            threshold_percent: None,
+            threshold_tokens: None,
             enabled: true,
             reserve_tokens: 1.0,
-            keep_recent_tokens: 2.0,
+            keep_recent_messages: 2.0,
         },
     }
 }

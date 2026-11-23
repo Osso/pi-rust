@@ -418,12 +418,12 @@ fn snapshot(manager: &SettingsManager) -> Value {
         "sessionSandboxProfile": manager.get_session_sandbox_profile().map(|profile| profile.as_str()),
         "compactionEnabled": manager.get_compaction_enabled(),
         "compactionReserveTokens": number(manager.get_compaction_reserve_tokens()),
-        "compactionKeepRecentTokens": number(manager.get_compaction_keep_recent_tokens()),
         "branchSummarySkipPrompt": manager.get_branch_summary_skip_prompt(),
         "retryEnabled": manager.get_retry_enabled(),
+        "supervisorModel": option_str(manager.get_supervisor_model()),
         "compaction": manager.get_compaction_settings().map_or(json!("ERROR"), |view| {
-            let mut output = json!({"enabled":view.enabled,"reserveTokens":number(view.reserve_tokens),"keepRecentTokens":number(view.keep_recent_tokens)});
-            if let Some(percent) = view.threshold_percent { output["thresholdPercent"] = number(percent); }
+            let mut output = json!({"enabled":view.enabled,"reserveTokens":number(view.reserve_tokens),"keepRecentMessages":number(view.keep_recent_messages)});
+            if let Some(tokens) = view.threshold_tokens { output["thresholdTokens"] = number(tokens); }
             output
         }),
         "branchSummary": {
@@ -518,12 +518,12 @@ fn scenarios() -> Vec<Scenario> {
             global: None,
             project: None,
             steps: vec![
-                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":-1},"compaction":{"thresholdPercent":0}}}),
-                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":0,"maxBackoffMs":0},"compaction":{"thresholdPercent":100,"idle":false}}}),
-                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":1.5,"maxBackoffMs":300000},"compaction":{"thresholdPercent":100.01}}}),
-                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":2147483647,"maxBackoffMs":2147483647},"compaction":{"thresholdPercent":0.01}}}),
-                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":2147483648_i64},"compaction":{"thresholdPercent":null}}}),
-                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":9007199254740992_i64,"maxBackoffMs":-1},"compaction":{"thresholdPercent":"50"}}}),
+                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":-1},"compaction":{"thresholdTokens":0}}}),
+                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":0,"maxBackoffMs":0},"compaction":{"thresholdTokens":100,"idle":false}}}),
+                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":1.5,"maxBackoffMs":300000},"compaction":{"thresholdTokens":100.01}}}),
+                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":2147483647,"maxBackoffMs":2147483647},"compaction":{"thresholdTokens":1}}}),
+                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":2147483648_i64},"compaction":{"thresholdTokens":null}}}),
+                json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":9007199254740992_i64,"maxBackoffMs":-1},"compaction":{"thresholdTokens":"50"}}}),
                 json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":30,"maxBackoffMs":29}}}),
                 json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":null,"maxBackoffMs":null}}}),
                 json!({"op":"apply_overrides","value":{"retry":{"baseDelayMs":1,"maxBackoffMs":1.5}}}),
@@ -531,7 +531,35 @@ fn scenarios() -> Vec<Scenario> {
             ],
         },
         Scenario {
-            name: "one-level-overlay",
+            name: "recursive-overrides-survive-reload-and-save",
+            global: Some(r#"{"nested":{"child":{"global":1,"shared":"global"}},"compaction":{"thresholdTokens":90000,"keepRecentMessages":7},"theme":"dark"}"#),
+            project: Some(r#"{"nested":{"child":{"project":2,"shared":"project"}},"compaction":{"backgroundStartTokens":50000}}"#),
+            steps: vec![
+                json!({"op":"apply_overrides","value":{"nested":{"child":{"override":3}},"compaction":{"thresholdTokens":120000}}}),
+                json!({"op":"reload"}),
+                json!({"op":"set_theme","value":"light"}),
+            ],
+        },
+        Scenario {
+            name: "removed-compaction-percentage-remains-unknown-data",
+            global: Some(r#"{"compaction":{"thresholdPercent":50,"enabled":true}}"#),
+            project: None,
+            steps: vec![json!({"op":"flush"}),json!({"op":"set_theme","value":"light"})],
+        },
+        Scenario {
+            name: "empty-settings-file-is-parsed",
+            global: Some(""),
+            project: None,
+            steps: vec![json!({"op":"flush"}),json!({"op":"set_theme","value":"light"})],
+        },
+        Scenario {
+            name: "non-object-settings-file-is-rejected",
+            global: Some("[]"),
+            project: None,
+            steps: vec![json!({"op":"flush"}),json!({"op":"set_theme","value":"light"})],
+        },
+        Scenario {
+            name: "recursive-overlay",
             global: Some(
                 r#"{"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":10,"maxRetries":2}},"permissionRules":{"allow":{"read":["global"]}},"extensions":["global"],"terminal":{"showImages":false}}"#,
             ),
@@ -596,7 +624,7 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             name: "frozen-field-catalog",
             global: Some(
-                r#"{"relay":{"peer":"fixture-only","remoteCommand":"never-run"},"lastChangelogVersion":"0.80.3","defaultProvider":"fake","defaultModel":"fake-model","defaultThinkingLevel":"ultra","defaultCodexFastMode":"priority","transport":"auto","steeringMode":"all","followUpMode":"all","theme":"catalog","compaction":{"thresholdPercent":50,"enabled":true,"reserveTokens":1000,"keepRecentTokens":2000,"idle":false,"unknownChild":9},"branchSummary":{"reserveTokens":123,"skipPrompt":true},"retry":{"enabled":true,"maxRetries":4,"baseDelayMs":10,"maxBackoffMs":100,"provider":{"timeoutMs":5,"maxRetries":6,"maxRetryDelayMs":7}},"hideThinkingBlock":true,"hideToolOutput":true,"hideCoordinationMessages":true,"externalEditor":"fixture-editor","shellPath":"~/literal","quietStartup":true,"defaultProjectTrust":"never","shellCommandPrefix":"never-executed","npmCommand":["never-executed"],"collapseChangelog":true,"enableInstallTelemetry":false,"enableAnalytics":true,"trackingId":"synthetic-tracking-id","packages":["npm:fixture"],"extensions":["fixture.ts"],"disabledExtensions":["disabled"],"skills":["fixture-skill"],"prompts":["fixture-prompt"],"themes":["fixture-theme"],"enableSkillCommands":false,"terminal":{"showImages":false,"imageWidthCells":42,"clearOnShrink":true,"showTerminalProgress":true},"images":{"autoResize":false,"blockImages":true},"enabledModels":["fixture/model"],"doubleEscapeAction":"none","treeFilterMode":"all","thinkingBudgets":{"minimal":1,"low":2,"medium":3,"high":4},"editorPaddingX":2,"outputPad":0,"autocompleteMaxVisible":10,"showHardwareCursor":true,"markdown":{"codeBlockIndent":"    "},"warnings":{"anthropicExtraUsage":false},"agents":{"implement":{"context":"fresh","model":"fake/fixture","thinkingLevel":"high","tools":["read"]}},"sessionDir":"relative-fixture-dir","httpProxy":"http://invalid.invalid:1","httpIdleTimeoutMs":0,"websocketConnectTimeoutMs":0,"permissionPromptTool":"never-called","permissionRules":{"allow":{"read":["fixture"]}},"approvalPolicy":"on-request","approvalPreset":"llm-approved-ask","sandboxProfile":"read-only","unknownRoot":{"keep":[1,2]},"tuiMode":"fullscreen","fullscreenExitOutput":"resume-hint","fullscreenScrollbar":"hidden","showCacheMissNotices":true}"#,
+                r#"{"relay":{"peer":"fixture-only","remoteCommand":"never-run"},"lastChangelogVersion":"0.80.3","defaultProvider":"fake","defaultModel":"fake-model","defaultThinkingLevel":"ultra","defaultCodexFastMode":"priority","transport":"auto","steeringMode":"all","followUpMode":"all","theme":"catalog","supervisorModel":"openai/supervisor","compaction":{"thresholdTokens":50000,"backgroundStartTokens":30000,"enabled":true,"reserveTokens":1000,"keepRecentMessages":2,"idle":false,"unknownChild":9},"branchSummary":{"reserveTokens":123,"skipPrompt":true},"retry":{"enabled":true,"maxRetries":4,"baseDelayMs":10,"maxBackoffMs":100,"provider":{"timeoutMs":5,"maxRetries":6,"maxRetryDelayMs":7}},"hideThinkingBlock":true,"hideToolOutput":true,"hideCoordinationMessages":true,"externalEditor":"fixture-editor","shellPath":"~/literal","quietStartup":true,"defaultProjectTrust":"never","shellCommandPrefix":"never-executed","npmCommand":["never-executed"],"collapseChangelog":true,"enableInstallTelemetry":false,"enableAnalytics":true,"trackingId":"synthetic-tracking-id","packages":["npm:fixture"],"extensions":["fixture.ts"],"disabledExtensions":["disabled"],"skills":["fixture-skill"],"prompts":["fixture-prompt"],"themes":["fixture-theme"],"enableSkillCommands":false,"terminal":{"showImages":false,"imageWidthCells":42,"clearOnShrink":true,"showTerminalProgress":true},"images":{"autoResize":false,"blockImages":true},"enabledModels":["fixture/model"],"doubleEscapeAction":"none","treeFilterMode":"all","thinkingBudgets":{"minimal":1,"low":2,"medium":3,"high":4},"editorPaddingX":2,"outputPad":0,"autocompleteMaxVisible":10,"showHardwareCursor":true,"markdown":{"codeBlockIndent":"    "},"warnings":{"anthropicExtraUsage":false},"agents":{"implement":{"context":"fresh","model":"fake/fixture","thinkingLevel":"high","tools":["read"]}},"sessionDir":"relative-fixture-dir","httpProxy":"http://invalid.invalid:1","httpIdleTimeoutMs":0,"websocketConnectTimeoutMs":0,"permissionPromptTool":"never-called","permissionRules":{"allow":{"read":["fixture"]}},"approvalPolicy":"on-request","approvalPreset":"llm-approved-ask","sandboxProfile":"read-only","unknownRoot":{"keep":[1,2]},"tuiMode":"fullscreen","fullscreenExitOutput":"resume-hint","fullscreenScrollbar":"hidden","showCacheMissNotices":true}"#,
             ),
             project: Some("{}"),
             steps: vec![
@@ -694,7 +722,7 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             name: "enabled-models-and-paths",
-            global: Some(r#"{"enabledModels":["global/model"],"extensions":["/before.ts"]}"#),
+            global: Some(r#"{"enabledModels":["global/model"],"extensions":["/before.ts"],"warnings":{"anthropicExtraUsage":true,"other":7}}"#),
             project: Some(r#"{"enabledModels":[]}"#),
             steps: vec![
                 json!({"op": "set_enabled_models", "value": ["faux/faux-1", "faux/faux-2"], "scope": "project"}),
@@ -745,7 +773,7 @@ pub(crate) fn bidirectional() {
     let project = temp.path().join("project");
     fs::create_dir_all(&agent).unwrap();
     fs::create_dir_all(project.join(".pi")).unwrap();
-    let global = json!({"packages":[{"skills":["skill"],"unknown":{"keep":true},"source":"npm:original"}],"unknownRoot":{"producer":"TS"},"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":100,"maxRetries":2},"sentinel":{"ts":true}},"compaction":{"thresholdPercent":70,"idle":false,"unknownChild":{"ts":1}},"terminal":{"unknownChild":{"ts":2}},"permissionRules":{"allow":{"read":["global"]}},"relay":{"peer":"isolated"},"reminders":{"deliverySessionId":"global-session","globalExtra":true}});
+    let global = json!({"packages":[{"skills":["skill"],"unknown":{"keep":true},"source":"npm:original"}],"unknownRoot":{"producer":"TS"},"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":100,"maxRetries":2},"sentinel":{"ts":true}},"compaction":{"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1}},"terminal":{"unknownChild":{"ts":2}},"permissionRules":{"allow":{"read":["global"]}},"relay":{"peer":"isolated"},"reminders":{"deliverySessionId":"global-session","globalExtra":true}});
     let local = json!({"agents":{"implement":{"thinkingLevel":"low"}},"retry":{"provider":{"maxRetries":3}},"permissionRules":{"allow":{"write":["project"]}},"unknownProject":{"producer":"TS"},"reminders":{"deliverySessionId":"project-session","projectExtra":true}});
     let ask = |oracle: &mut oracle::TsOracle, steps: Vec<Value>| {
         let response = oracle.request(&json!({"id":"bidirectional","managerKey":"shared-fixture","agentDir":agent,"projectDir":project,"steps":steps}));
@@ -797,7 +825,7 @@ pub(crate) fn bidirectional() {
     );
     assert_eq!(ts_roundtrip["globalFile"], ts["globalFile"]);
     assert_eq!(rust.get_provider_retry_settings().timeout_ms, None);
-    assert_eq!(rust.get_compaction_settings().unwrap().threshold_percent, Some(70.0));
+    assert_eq!(rust.get_compaction_settings().unwrap().threshold_tokens, Some(70000.0));
     assert!(!rust.get_idle_compaction_enabled());
     assert_eq!(
         rust.get_merged_settings()["permissionRules"]["allow"],
@@ -832,7 +860,7 @@ pub(crate) fn bidirectional() {
     assert_eq!(saved["outOfBand"], json!({"producer":"fixture-only"}));
     assert_eq!(
         saved["compaction"],
-        json!({"thresholdPercent":70,"idle":false,"unknownChild":{"ts":1},"outOfBand":17,"enabled":false})
+        json!({"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1},"outOfBand":17,"enabled":false})
     );
     assert_eq!(
         saved["terminal"],
@@ -949,7 +977,9 @@ pub(crate) fn queued_write_ordering() {
 }
 
 pub(crate) fn threshold_helper() {
-    use pi_coding_agent::core::compaction_threshold::parse_compaction_threshold_percent;
+    use pi_coding_agent::core::compaction_threshold::{
+        parse_background_compaction_start_tokens, parse_compaction_threshold_tokens,
+    };
     let mut oracle = oracle::TsOracle::spawn(
         "coding-agent-compaction-threshold-oracle.ts",
         "packages/coding-agent/src/core/compaction-threshold.ts",
@@ -957,30 +987,41 @@ pub(crate) fn threshold_helper() {
     let mut values = vec![None];
     values.extend(
         [
-            json!(0.00001),
-            json!(100),
+            json!(1),
             json!(70),
+            json!(100_000),
             json!(0),
             json!(-1),
-            json!(100.00001),
+            json!(1.5),
             json!(null),
             json!("70"),
             json!(false),
             json!([]),
             json!([1, null, 2]),
             json!({}),
-            json!({"toString":1}),
         ]
         .into_iter()
         .map(Some),
     );
-    for (index, value) in values.iter().enumerate() {
-        let response = oracle.request(&json!({"id":index,"missing":value.is_none(),"value":value}));
-        assert_eq!(response["ok"], true, "{response}");
-        let actual = match parse_compaction_threshold_percent(value.as_ref().map(JsValue::from).as_ref()) {
-            Ok(result) => json!({"result":result.map(number)}),
-            Err(error) => json!({"error":error.message()}),
-        };
-        assert_eq!(actual, response["output"], "input {value:?}");
+    for setting in ["thresholdTokens", "backgroundStartTokens"] {
+        for (index, value) in values.iter().enumerate() {
+            let response = oracle.request(&json!({
+                "id":index,
+                "setting":setting,
+                "missing":value.is_none(),
+                "value":value
+            }));
+            assert_eq!(response["ok"], true, "{response}");
+            let input = value.as_ref().map(JsValue::from);
+            let actual = match setting {
+                "thresholdTokens" => parse_compaction_threshold_tokens(input.as_ref()),
+                _ => parse_background_compaction_start_tokens(input.as_ref()),
+            };
+            let actual = match actual {
+                Ok(result) => json!({"result":result.map(number)}),
+                Err(error) => json!({"error":error.message()}),
+            };
+            assert_eq!(actual, response["output"], "{setting} input {value:?}");
+        }
     }
 }

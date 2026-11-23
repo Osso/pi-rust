@@ -245,10 +245,10 @@ fn estimates_message_tokens_with_chars_over_four() {
 #[test]
 fn decides_compaction_from_settings_and_explicit_threshold() {
     let settings = CompactionSettings {
-        threshold_percent: None,
+        threshold_tokens: None,
         enabled: true,
         reserve_tokens: 10_000.0,
-        keep_recent_tokens: 20_000.0,
+        keep_recent_messages: 20_000.0,
     };
     assert!(should_compact(95_000.0, 100_000.0, &settings, None).unwrap());
     assert!(!should_compact(89_000.0, 100_000.0, &settings, None).unwrap());
@@ -368,7 +368,7 @@ fn prepares_compaction_without_summarizing_latest_active_user_turn_start() {
     let huge = builder.message(&default_assistant(&"x".repeat(40_000)));
     let entries = vec![old_user, old_assistant, latest_user.clone(), huge];
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
     assert_eq!(&preparation.first_kept_entry_id, entry_id(&latest_user));
     assert!(!message_text(&preparation.messages_to_summarize).contains("latest user must stay verbatim"));
     assert!(preparation.turn_prefix_messages.is_empty());
@@ -387,7 +387,7 @@ fn splits_boundary_start_turn_when_only_non_context_entries_precede_it() {
         ))));
     }
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
     assert!(preparation.is_split_turn);
 }
 
@@ -398,7 +398,7 @@ fn does_not_compact_short_single_active_turn() {
         builder.message(&user("short request")),
         builder.message(&default_assistant("short response")),
     ];
-    assert!(prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).is_none());
+    assert!(prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").is_none());
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn excludes_goal_reminders_but_preserves_other_extension_messages() {
         builder.message(&default_assistant(&"x".repeat(40_000))),
     ];
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
     let mut messages = preparation.messages_to_summarize.clone();
     messages.extend(preparation.turn_prefix_messages.clone());
     let text = message_text(&messages);
@@ -606,7 +606,7 @@ fn prepares_repeated_compactions_past_previously_kept_messages() {
     let a4 = builder.message(&assistant("assistant msg 4", usage(8000.0, 2000.0, 0.0, 0.0)));
     let entries = vec![u1, a1, u2, a2, u3, a3, compaction1, u4, a4];
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
     assert_eq!(
         preparation.previous_summary.as_ref(),
         Some(&JsString::from("First summary"))
@@ -634,11 +634,11 @@ fn re_summarizes_previously_kept_messages_when_recent_window_moves_past_them() {
     ));
     let entries = vec![u1, a1, u2, a2, u3, a3, compaction1, u4, a4];
     let settings = CompactionSettings {
-        keep_recent_tokens: 100.0,
+        keep_recent_messages: 100.0,
         ..DEFAULT_COMPACTION_SETTINGS
     };
 
-    let preparation = prepare_compaction(&entries, settings).expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, settings).expect("compaction preparation succeeds").expect("compaction prepared");
     let summarized = message_text(&preparation.messages_to_summarize);
     assert!(summarized.contains("user msg 2 - kept by compaction1"));
     assert!(summarized.contains("user msg 3 - kept by compaction1"));
@@ -670,7 +670,7 @@ fn finds_cut_point_in_large_session_fixture() {
         &entries,
         0,
         entries.len(),
-        DEFAULT_COMPACTION_SETTINGS.keep_recent_tokens,
+        DEFAULT_COMPACTION_SETTINGS.keep_recent_messages,
     );
     assert!(result.first_kept_entry_index < entries.len());
     assert_eq!(entries[result.first_kept_entry_index].entry_type(), "message");

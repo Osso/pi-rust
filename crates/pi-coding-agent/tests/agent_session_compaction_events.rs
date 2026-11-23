@@ -22,7 +22,7 @@ async fn assert_saved_event_boundary(operation: &str) {
     let auto = operation.starts_with("auto-");
     let cancel = operation.contains("cancel");
     let env = env_with(
-        json!({"enabled":false,"keepRecentTokens":1,"reserveTokens":0,"thresholdPercent":50}),
+        json!({"enabled":false,"keepRecentMessages":1,"reserveTokens":0,"thresholdTokens":50}),
         None,
         Some(Arc::new(move |event| {
             Some(CompactionEventResult {
