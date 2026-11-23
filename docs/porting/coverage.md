@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 358, `gap` 21, `partial` 0, `todo` 467.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 359, `gap` 21, `partial` 0, `todo` 466.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -48,7 +48,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 |---|---:|---:|---|---|---|
 | `ai/bedrock-provider.d.ts` | 1 | — | done | `crates/pi-ai/src/bedrock_provider.rs` | Public native forwarding API; named consumer pass. [Traceability](traceability/bedrock-provider-entrypoints.md).; re-run vs 4f9e6f8a4 pending |
 | `ai/bedrock-provider.js` | 1 | — | done | `crates/pi-ai/src/bedrock_provider.rs` | Public native forwarding API; named consumer pass. [Traceability](traceability/bedrock-provider-entrypoints.md).; re-run vs 4f9e6f8a4 pending |
-| `ai/scripts/generate-image-models.ts` | 132 | — | todo | `crates/pi-ai/src/image_catalog_generator.rs`, maintenance bin | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/image_catalog_generator.rs`, maintenance bin; Whole pinned script re-ported: no strict/parser API, fetch errors emit empty catalog, duplicate records retained until last-wins generation, args ignored. Five workflow/HTTP tests GREEN, including 15 complete script fixtures and 2 prototype fixtures; full value/order/console/status comparison. [Traceability](traceability/image-catalog-generator.md). |
+| `ai/scripts/generate-image-models.ts` | 132 | — | done | `crates/pi-ai/src/image_catalog_generator.rs`, maintenance bin | Re-pin 258073c32 is formatting-only: the input-modality filter is rewrapped inside `new Set`; no runtime change. The prior frozen workflow/HTTP suite and full value/order/console/status proof remain applicable; no live generator call. [Traceability](traceability/image-catalog-generator.md). |
 | `ai/scripts/generate-models.ts` | 2268 | — | todo | `pi-ai::model_catalog_generator` + maintenance bin | re-pin 258073c32 delta; old status: done; old Rust: `pi-ai::model_catalog_generator` + maintenance bin; Common-pin whole-module re-port; actual-source fetch/models.dev/metadata/catalog differentials, nested malformed JSON/ID first-use matrices, real-file evaluated emission + compiled include/reader/consumer roundtrip, actual FS partial-write failures, named retirement of all14 old suites. Approved JSON/include, opaque-scalar/typed-field, runtime-oddity and explicit emission discrepancy boundaries: [traceability](traceability/model-catalog-generator.md). External/live refresh and baseline regeneration excluded. |
 | `ai/scripts/generate-test-image.ts` | 33 | — | todo | — | re-pin 258073c32 delta; old status: gap; old Rust: —; User-approved waiver 2026-10-20: canvas test-fixture generator; not published, not invoked by package scripts.; carried to 4f9e6f8a4 (user 2026-10-25) |
 | `ai/src/api/anthropic-messages.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/anthropic_messages_lazy.rs` | Lazy loader with no deferred capabilities; behavioral test.; re-run vs 4f9e6f8a4 pending |
