@@ -319,18 +319,40 @@ async fn relay_stream(
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut lines = RelayLines::new(input);
     loop {
-        let frames = tokio::select! {
+        tokio::select! {
             line = lines.next_line() => {
-                let Some(line) = line.map_err(|e| e.to_string())? else { return Ok(()); };
+                let Some(line) = line.map_err(|error| error.to_string())? else { return Ok(()); };
                 let can_scan = !output.need_drain.load(std::sync::atomic::Ordering::SeqCst);
-                state.receive(parse_frame(&line).map_err(|e| e.to_string())?, can_scan).map_err(|e| e.to_string())?
+                let frame = parse_frame(&line).map_err(|error| relay_step_error("frame parse", error))?;
+                let step = relay_frame_step(&frame);
+                let frames = state
+                    .receive(frame, can_scan)
+                    .map_err(|error| relay_step_error(&step, error))?;
+                output
+                    .send(frames)
+                    .map_err(|error| relay_step_error(&step, error))?;
             }
             _ = timer.tick() => {
-                if output.need_drain.load(std::sync::atomic::Ordering::SeqCst) { Vec::new() } else { state.scan().map_err(|e| e.to_string())? }
-            },
-        };
-        output.send(frames)?;
+                if !output.need_drain.load(std::sync::atomic::Ordering::SeqCst) {
+                    let frames = state.scan().map_err(|error| relay_step_error("scan", error))?;
+                    output
+                        .send(frames)
+                        .map_err(|error| relay_step_error("scan", error))?;
+                }
+            }
+        }
     }
+}
+fn relay_frame_step(frame: &RelayFrame) -> String {
+    match frame {
+        RelayFrame::Hello { .. } => "hello frame".into(),
+        RelayFrame::Ack { kind, .. } => format!("{kind} ack"),
+        RelayFrame::Mailbox(_) => "mailbox frame".into(),
+        RelayFrame::Channel(_) => "channel frame".into(),
+    }
+}
+fn relay_step_error(step: &str, error: impl std::fmt::Display) -> String {
+    format!("relay {step}: {error}")
 }
 pub async fn run_relay_serve() -> Result<(), pi_ai::request::CallbackError> {
     let path = super::session_control_db::get_control_db_path(&crate::config::get_user_state_root()?);
