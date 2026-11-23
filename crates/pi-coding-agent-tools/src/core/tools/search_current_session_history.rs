@@ -571,7 +571,7 @@ fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistoryS
     let session = context
         .session_manager()
         .map_err(|error| ToolError::new(error.message))?;
-    if session.get_session_file().is_none_or(JsString::is_empty) {
+    if session.get_session_file().is_none_or(|path| path.is_empty()) {
         return Err(ToolError::new(
             "search_current_session_history requires a persisted current session",
         ));
@@ -633,7 +633,7 @@ impl HistorySearchSource {
         match &self.session {
             HistorySession::Current(manager) => crate::core::session_history::read_session_history_reverse(
                 manager.get_branch(None),
-                manager.get_session_file().cloned(),
+                manager.get_session_file(),
             )
             .collect::<Result<Vec<_>, _>>()
             .map_err(|cause| ToolError::new(cause.message())),
@@ -642,7 +642,7 @@ impl HistorySearchSource {
                     SessionManager::open_read_only(path, None).map_err(|cause| ToolError::new(cause.message()))?;
                 crate::core::session_history::read_session_history_reverse(
                     manager.get_branch(None),
-                    manager.get_session_file().cloned(),
+                    manager.get_session_file(),
                 )
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|cause| ToolError::new(cause.message()))
