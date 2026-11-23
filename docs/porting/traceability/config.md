@@ -2,7 +2,7 @@
 
 Baseline gap fixture (2026-10-25): the NUL application-name case asserts native default `/fixture-home/.config/PI_PACKAGE_ENV\0name/agent` separately from frozen's override `/environment-agent`; Node truncates environment names at NUL (approved runtime-oddity gap). Every remaining field, including that default directory, and every realistic package case remain exact differentials.
 
-Source: `packages/coding-agent/src/config.ts`, immutable `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (602 lines). Rust: `crates/pi-coding-agent-base/src/config.rs`. Verified: 2026-10-23.
+Source: `packages/coding-agent/src/config.ts`, immutable `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (602 lines); package metadata at `258073c32` supplies VERSION `1.0.0`. Rust: `crates/pi-coding-agent-base/src/config.rs`. Verified: 2026-11-23.
 
 Status: **done within the explicit runtime mapping and typed-input contract below**. Historical `532f7d12` evidence is not substituted for these common-pin proofs. Compiler/lint milestone gates remain separate from source coverage.
 
@@ -47,7 +47,7 @@ Status: **done within the explicit runtime mapping and typed-input contract belo
 ## Accepted mappings and exclusions
 
 - **Native executable mapping:** use frozen compiled-binary branches. Node package-root walking and src/dist asset selection are replaced, not fallback paths. The actual frozen predicate is exercised with a virtual `~BUN` module URL, without changing frozen bytes. Eight manifest fixtures compare the resulting flags, method and all compiled asset layouts.
-- **Embedded assets:** without PI_PACKAGE_DIR, pinned package.json and dark/light themes are embedded; an override reads disk. Embedded package version is 0.80.3, independent of Cargo version. Existing `main_process` embedded-byte/version tests cover the binary packaging contract.
+- **Embedded assets:** without PI_PACKAGE_DIR, pinned package.json and dark/light themes are embedded; an override reads disk. Embedded package version is 1.0.0, independent of Cargo version. Existing `main_process` embedded-byte/version tests cover the binary packaging contract.
 - **Typed manifest exclusion (2026-10-23):** package.json is build-controlled. Wrong known-field types are excluded, but Rust now fails explicitly instead of silently defaulting. Frozen `config.ts:495` reaches `APP_NAME.toUpperCase()` for a truthy array name and throws during evaluation. Native ConfigError uses that module uncaught boundary. Missing fields and valid empty strings retain source defaults; the old non-string defaulting test was deleted.
 - **Native environment names:** env_* returns native String keys under the project rule, not human display strings. Help pads the raw metadata-derived label in UTF-16 before terminal encoding. Other metadata, returned paths/text and errors stay lossless.
 - Invalid JavaScript runtime types in typed core APIs, JS object identity, and V8 stack text retain the explicit project exclusions; stack is omitted, never fabricated.

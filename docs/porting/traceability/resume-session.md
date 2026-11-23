@@ -1,5 +1,11 @@
 # Resume session — common-pin map
 
+## Re-pin delta: `4f9e6f8a4..258073c32`
+
+- VERIFIED: the source now compares `canonicalizePath(resolvePath(sessionPath))` with `canonicalizePath(currentSessionPath)` before switching. This rejects a symlink alias of the active transcript as the current session.
+- VERIFIED: regression `7421-resume-session-tool.test.ts` adds the symlink alias to the existing path/ID/name self-resume cases. Rust uses the existing `canonicalize_path` authority; no shared path utility change is needed.
+- VERIFIED: `resume_session_tool::rejects_resuming_current_session_through_symlink_path` and the current-pin `resume_session_tool_differential` symlink case both reject with `resume_session cannot resume the current session`; the switch callback remains untouched.
+
 Entire `packages/coding-agent/src/core/tools/resume-session.ts` at immutable `4f9e6f8a4`; native `core/tools/resume_session.rs`. [Contract](../../specs/resume-session.md). Runtime switching and shared storage/DB implementations remain outside this slice; their existing APIs are used unchanged.
 
 ## Symbol and branch coverage
@@ -17,7 +23,7 @@ Entire `packages/coding-agent/src/core/tools/resume-session.ts` at immutable `4f
 | findResumeSessionById: exact before prefix, duplicate-exact/prefix ambiguity, no match | Native exact/prefix matching | Current/unique/unknown/ambiguous IDs; scoped prefix beats global exact; existing exact-short-ID cwd consumer |
 | resolveResumeSessionFile: path; scoped metadata/name, global metadata/name, scoped scans, all scans; ID delegation | Same ordered native stages | Seven scope histories: scoped-prefix/name, global-name, stale-scoped(no fallback), global-before-scan, scoped-prefix ambiguity and duplicate-exact-ID ambiguity; default-root-only ID; unknown name traverses the no-match scans |
 | exported findSessionFileById | Shared tool helper, native string/path result | Execution ID histories plus real compressed archived-header cwd consumer; no changes to its caller's production code |
-| assertResumeTargetIsDifferent | Fallible lexical path resolve against current path | Current path/ID/name rejection, retained behavior tests |
+| assertResumeTargetIsDifferent | Canonicalize the resolved requested path and current transcript before comparison | Direct path/ID/name rejection plus the current-pin symlink-alias regression and differential |
 | formatResumeTarget/formatResumeSessionCall | path/id/name/target selection and optional warning marker | 14-frame source/native sequence: empty precedence, named target, whitespace starter marker, missing args, narrow width and raw UTF16 |
 | formatResumeSessionResult | Shared text-only join, error/output style, empty string equivalent to source undefined??empty | Same sequence: mixed image/text/raw units, empty/error content, call/result reuse |
 | execute: absent ctx/default rejecting handler, child truthiness, normalize/resolve/current guard, switch, optional replacement callback, cancelled/resumed result | Live typed ExtensionContext; always-present owned SwitchSessionOptions with optional WithSessionCallback; native terminating result | 39 execution cases,4 child controls, callback options-presence RED/GREEN,2 switch/starter raw-error histories and11 retained behaviors |
@@ -36,12 +42,13 @@ The source always passes an options object, even without starter instructions. N
 
 ## Runtime evidence
 
-- `resume-current-matrix-red.log`: seven actual source mismatches before0cd7d014 (archive selection/acceptance/wording and null targets/starter). Expanded39-case matrix GREEN `resume-array-validation-green.log`; optional/no DB controls also GREEN before array extension.
+- `resume-current-matrix-red.log`: seven actual source mismatches before0cd7d014 (archive selection/acceptance/wording and null targets/starter). Expanded 40-case matrix GREEN, including the 258073c32 symlink alias (`/tmp/pi-rust-repin2/tools3/resume-symlink-differential.log`); optional/no DB controls also GREEN before array extension.
 - `resume-child-guard-red.log` → `resume-child-guard-green.log`: empty ID alone is not a child; four controls preserved.
 - `resume-render-red.log`: native silently replaced incompatible components; source TypeError. 7b421411 fixes via existing Text setter. `resume-shared-render-final.log` GREEN7 tests: resume/cwd/channel descriptors and14-frame histories, plus end-turn descriptor.
 - `resume-metadata-scope-final.log` GREEN7 real metadata histories. `resume-default-root.log` GREEN actual default-root-only lookup, with all state inside Cargo's private test guard.
 - `resume-options-value-red.log` → `resume-options-value-green.log`: source options always present versus native None without starter. Final GREEN2 also revalidates complete raw-error/switch/starter ordering after the test-only source recorder changes.
 - `resume-retained-behavior-red.log` passed10/11; sole failure was the stale `.jsonl file` expectation. Exact frozen77-86 wording replaces it, with no relaxed assertion; targeted GREEN `resume-retained-behavior-green.log` completes that11-case proof.
+- `resume-symlink-local.log`: direct Unix fixture proves a symlink alias to the active transcript is rejected before switch callback invocation.
 - `resume-archived-cwd-consumer-green.log`: actual compressed bytes, metadata pointing at absent plain path, header cwd overriding stale metadata cwd, full source/native result and relocation; archive bytes and original metadata path remain unchanged. Initial consumer failure lacked the existing native worker fixture, not production archive support; corrected with support/transcript_worker only, no storage/runtime edits.
 - Source callback recorder strict typecheck passes. General session-tools oracle retains baseline23 lint warnings and formatting debt; changed diagnostic/formatter spans are0, and the edited old assignment-expression error is removed. No broad unrelated fixture rewrite or suppressions. Coordination oracle is clean.
 - Interrupted invocations lost captures; owned orphan trees were inspected/cancelled where present, then proof reruns used file-backed output. Exact commands/revision scopes: `/tmp/pi-rust-repin-core-tools/ledger.md`.

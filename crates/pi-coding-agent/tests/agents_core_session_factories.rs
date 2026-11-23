@@ -666,14 +666,13 @@ async fn browser_factory_reads_only_the_configured_root_like_frozen() {
                     .unwrap();
             }
             let options = captured.options.lock().unwrap().take().unwrap();
-            let result = (options.custom_tool_definitions[0].execute)(
-                "read".into(),
-                json!({"path":path.to_str().unwrap()}),
-                None,
-                None,
-                None,
-            )
-            .await;
+            let read_tool = options
+                .custom_tool_definitions
+                .iter()
+                .find(|tool| tool.name == "read")
+                .expect("browser read tool");
+            let result =
+                (read_tool.execute)("read".into(), json!({"path":path.to_str().unwrap()}), None, None, None).await;
             let native = match result {
                 Ok(result) => json!({"value":pi_js_compat::js_json::to_value(&result).unwrap()}),
                 Err(error) => json!({"error":error.message}),
@@ -688,6 +687,68 @@ async fn browser_factory_reads_only_the_configured_root_like_frozen() {
                 );
             } else {
                 assert!(native.get("error").is_some());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn spawned_and_attached_children_register_parent_history_search() {
+    for attached in [false, true] {
+        for agent_type in ["explore", "browser"] {
+            let env = test_env().await;
+            append_user(&env.session_manager, "parent");
+            lock_session_manager(&env.session_manager)
+                .persist_for_recovery()
+                .expect("persist parent session");
+            let session_path = lock_session_manager(&env.session_manager)
+                .get_session_file()
+                .cloned()
+                .expect("parent transcript path");
+            let captured = Arc::new(Captured::default());
+            let mut agent = child_agent(&env, agent_type, "worker");
+            agent.agent_type = agent_type.into();
+
+            if attached {
+                create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
+                    agent_dir: Some(env.agent_dir.clone().into()),
+                    browser_agent_config_root: Some(env.agent_dir.clone().into()),
+                    create_session: create_child_session(Arc::clone(&captured), "done"),
+                    extension_factories: None,
+                    multi_agent_store: None,
+                    session_dir: None,
+                })
+                .call(AttachedSessionDispatchInput {
+                    active_tool_call_id: None,
+                    agent,
+                    ctx: env.session.extension_runner().create_context(),
+                    prompt: "task".into(),
+                    signal: None,
+                    session_path,
+                })
+                .await
+                .expect("attach child session");
+            } else {
+                let mut options = child_options(&env, Arc::clone(&captured), None, None);
+                options.browser_agent_config_root = Some(env.agent_dir.clone().into());
+                create_production_child_agent_session_factory(options)
+                    .call(child_input(&env, agent, SpawnContext::Fresh, "task"))
+                    .await
+                    .expect("spawn child session");
+            }
+
+            let options = captured.options.lock().unwrap().take().expect("child options");
+            let names = options
+                .custom_tool_definitions
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect::<Vec<_>>();
+            assert!(
+                names.contains(&"search_parent_session_history".into()),
+                "{attached}, {agent_type}: {names:?}"
+            );
+            if agent_type == "browser" {
+                assert!(names.contains(&"read".into()), "{attached}, {agent_type}: {names:?}");
             }
         }
     }

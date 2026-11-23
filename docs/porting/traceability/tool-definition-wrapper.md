@@ -1,5 +1,12 @@
 # coding-agent tool-definition-wrapper traceability
 
+## Re-pin delta: `4f9e6f8a4..258073c32`
+
+- VERIFIED: the wrapper now calls the existing agent-core hard-cap predicate before `truncateTail`. It caps only above 11,264 UTF-8 bytes or 2,010 lines, leaving continuation-notice headroom above the default 10,240-byte/2,000-line tail limit.
+- VERIFIED: `continuation_notice_headroom_matches_frozen_wrapper` uses 10,240 `x` bytes plus a continuation notice. The hard-cap predicate is false while `truncate_tail` reports truncated; both the local behavior test and current-pin oracle prove the result stays unchanged with no spill.
+- VERIFIED: the source removed `wrapToolDefinitions`. Rust's unused `wrap_definitions` mirror had no repository callers and is removed; `wrap_definition` remains used by native callers.
+- Invalid runtime content values remain outside the typed `AgentToolResult` carrier; this re-pin adds no model changes.
+
 Frozen: `packages/coding-agent/src/core/tools/tool-definition-wrapper.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
 Rust: `crates/pi-coding-agent-tools/src/core/tools/tool_definition_wrapper.rs`.
 
@@ -7,12 +14,12 @@ Rust: `crates/pi-coding-agent-tools/src/core/tools/tool_definition_wrapper.rs`.
 |---|---|---|
 | 19–29 | Eight random bytes form the spill basename; spread object/array details before appending metadata | `tool_definition_wrapper::spill_names_use_random_bytes_without_a_uuid_version_nibble`; `differential_tool_definition_wrapper::result_cap_matches_frozen_for_json_details_and_raw_text` (array/scalar/object details, raw UTF-16, exact Node-encoded spill bytes; only random paths normalized) |
 | 31–39 | Existing `fullOutputPath` or `truncation` keys bypass capping regardless of value | `existing_output_details_are_never_recapped`; differential includes `truncation: null` |
-| 41–67 | Join text entries, cap tail, spill full UTF-8 bytes, replace content and merge metadata; synchronous filesystem failures | `small_results_pass_through_unchanged`, `oversized_results_spill_the_full_text_and_keep_the_tail`, `spill_write_failure_returns_the_node_error`; lossless spill and differential fixtures |
+| 41–67 | Join text entries, check the hard-cap predicate before tail truncation, spill full UTF-8 bytes, replace content and merge metadata; synchronous filesystem failures | `already_capped_text_with_continuation_notice_is_not_recapped`, `continuation_notice_headroom_matches_frozen_wrapper`, `small_results_pass_through_unchanged`, `oversized_results_spill_the_full_text_and_keep_the_tail`, `spill_write_failure_returns_the_node_error`; lossless spill and differential fixtures |
 | 69–93 | Context factory + per-execution identity without mutating the base | `extensions::wrapped_definitions_inject_execution_identity_and_cap_output`; optional context carrier; standalone index differential covers all nine coordination factories with None |
 | 96–123 | Forward preparation/execution metadata; cap updates and final result with one invocation-local spill | `extensions::wrapped_definitions_forward_prepare_arguments_and_prepare_execution`; `wrapped_agent_tools_forward_prepare_execution_failure`; `wrapped_tools_cap_partial_updates_and_reuse_one_spill_file`; `wrapped_agent_tools_keep_spills_local_to_each_execution` |
 | 114–125 | Update spill throws at the update call, allowing definition catch or propagation, not deferred failure | `differential_tool_definition_wrapper::update_spill_failure_is_synchronous_and_catchable`: real TS definition versus Rust definition, failing spill path, recovery versus propagation and before/after execution trace |
 | agent-loop.ts:845–850 | Execution rejection becomes Error.message or String(value) only at the runtime adapter | `project_callback_tool_error`; actual frozen/native direct-factory + real-agent-loop seven-case histories in `differential_question_rejections`; existing Error text assertions retained |
-| 126–131 | Map definitions in order | `wrap_definitions`; same per-definition adapter as the standalone index factory matrix |
+| 126–131 (removed at 258073c32) | Remove the plural `wrapToolDefinitions` convenience export; retain single-definition wrapping | `wrap_definitions` mirror removed after repository reference search found no callers; standalone index factory matrix covers per-definition wrapping |
 | 139–157 | Reverse adapter preserves preparation/execution; removed old-only constrainedSampling passthrough | `definitions_from_agent_tools_forward_prepare_arguments`; `frozen_wrappers_do_not_copy_old_constrained_sampling_metadata` |
 
 ## Assigned tmpdir authority correction

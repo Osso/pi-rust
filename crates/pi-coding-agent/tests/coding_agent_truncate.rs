@@ -1,6 +1,6 @@
 use pi_coding_agent::core::tools::truncate::{
-    GREP_MAX_LINE_LENGTH, TruncatedBy, TruncatedLine, TruncationOptions, TruncationResult, truncate_head,
-    truncate_line, truncate_tail,
+    DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, TruncatedBy, TruncatedLine, TruncationOptions, TruncationResult,
+    truncate_head, truncate_line, truncate_tail,
 };
 use pi_js_compat::js_json::JsString;
 
@@ -78,6 +78,32 @@ fn untruncated_content_preserves_the_trailing_line_feed() {
 }
 
 #[test]
+fn final_newline_does_not_trigger_truncation_at_the_byte_limit() {
+    let lines = (0..10)
+        .map(|index| {
+            let width = if index == 0 { 1024 } else { 1023 };
+            format!("{index}{}", "x".repeat(width - 1))
+        })
+        .collect::<Vec<_>>();
+    let content = format!("{}\n", lines.join("\n"));
+    assert_eq!(content.len(), DEFAULT_MAX_BYTES + 1);
+
+    let results = [
+        truncate_head(content.as_str(), TruncationOptions::default()),
+        truncate_tail(content.as_str(), TruncationOptions::default()),
+    ];
+    for result in results {
+        assert_eq!(result.content, content);
+        assert!(!result.truncated);
+        assert_eq!(result.truncated_by, None);
+        assert_eq!(result.total_lines, 10);
+        assert_eq!(result.total_bytes, DEFAULT_MAX_BYTES + 1);
+        assert_eq!(result.output_lines, 10);
+        assert_eq!(result.output_bytes, DEFAULT_MAX_BYTES + 1);
+    }
+}
+
+#[test]
 fn line_truncation_appends_the_source_marker() {
     assert_eq!(
         truncate_line("abcdef", Some(3.0)),
@@ -88,6 +114,17 @@ fn line_truncation_appends_the_source_marker() {
     );
     assert_eq!(GREP_MAX_LINE_LENGTH, 500);
     assert!(!truncate_line("x".repeat(500), None).was_truncated);
+}
+
+#[test]
+fn line_truncation_does_not_split_a_surrogate_pair() {
+    let prefix = "a".repeat(GREP_MAX_LINE_LENGTH - 1);
+    let line = format!("{prefix}😀tail");
+
+    let result = truncate_line(line, None);
+
+    assert_eq!(result.text, format!("{prefix}... [truncated]"));
+    assert!(result.was_truncated);
 }
 
 #[test]

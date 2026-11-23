@@ -20,7 +20,7 @@ Rust: `crates/pi-agent-core/src/harness/tools/path_utils.rs`.
 
 ## Coding-agent path utilities
 
-Pinned source: `packages/coding-agent/src/core/tools/path-utils.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/tools/path-utils.ts` at `258073c32`.
 
 Rust: `pi_coding_agent::core::tools::path_utils`. Normalization and resolution delegate to the already-ported `utils::paths::{normalize_path, resolve_path}` with `{ normalizeUnicodeSpaces: true, stripAtPrefix: true }`, which is the exact option pair the source passes.
 
@@ -36,6 +36,9 @@ Rust: `pi_coding_agent::core::tools::path_utils`. Normalization and resolution d
 | `path-utils.ts:48-50` | `resolveToCwd` = `resolvePath` with the same options | `resolve_to_cwd`; focused and differential absolute/relative/tilde/`..` cases |
 | `path-utils.ts:52-84` | `resolveReadPath` returns the first existing candidate in order: resolved, AM/PM, NFD, curly, NFD+curly | `resolve_read_path` walks `read_path_variants` in the same order and deduplicates candidates; focused tests for every variant and the no-variant fallback |
 | `path-utils.ts:86-118` | `resolveReadPathAsync` is the async form of the same order | `resolve_read_path_async`; focused and differential async cases |
+| `path-utils.ts:44-56` | `isInsideGitRepo` checks `.git` at the search path and each parent | `is_inside_git_repo` uses Node-compatible `node_join`/`node_dirname` and async `path_exists`; `suite_core_4::path_utils::is_inside_git_repo_finds_git_markers_in_ancestors` |
+
+The pin consolidates synchronous and asynchronous screenshot filename variants into `readPathVariants`; the Rust `read_path_variants` already shares the same ordered, deduplicated candidates. Grep uses `is_inside_git_repo` to add `--no-require-git` only outside a repository; the real-rg `.gitignore` fixtures cover the observable result.
 
 Differential: `oracle/coding-agent-path-utils-oracle.ts` calls the real pinned module against a shared temp directory (request `27002`, 41 cases), comparing resolved strings and error text. The oracle inherits the test process environment, so both sides expand `~` with the same `HOME`.
 

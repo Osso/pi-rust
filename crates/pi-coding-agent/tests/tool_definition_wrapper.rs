@@ -6,6 +6,7 @@ use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::tool_definition_wrapper::{
     ToolOutputSpill, cap_tool_result_output, create_tool_definition_from_agent_tool, wrap_agent_tool,
 };
+use pi_coding_agent::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, truncate_tail};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
@@ -133,6 +134,31 @@ fn small_results_pass_through_unchanged() {
     assert_eq!(capped.content, result.content);
     assert_eq!(capped.details, None);
     assert!(spill.full_output_path.is_none());
+}
+
+#[test]
+fn already_capped_text_with_continuation_notice_is_not_recapped() {
+    let text = format!(
+        "{}\n\n[Showing last 10.0KB of 48.8KB. Full output: /tmp/pi-tool-0123456789abcdef.log]",
+        "x".repeat(DEFAULT_MAX_BYTES)
+    );
+    let text = JsString::from(text);
+    assert!(!pi_agent_core::is_tool_result_text_too_large(&text));
+    assert!(truncate_tail(&text, TruncationOptions::default()).truncated);
+
+    let mut result = text_result(text.to_utf8().unwrap());
+    result.details = Some(json!({}));
+    let expected = result.clone();
+    let mut spill = ToolOutputSpill::default();
+    let capped = cap_tool_result_output(result, &mut spill).expect("cap result");
+    let spill_path = spill.full_output_path.clone();
+    if let Some(path) = spill_path.as_ref() {
+        std::fs::remove_file(encode_node_utf8(path)).expect("remove unexpected spill");
+    }
+
+    assert!(spill_path.is_none(), "already-capped text must not spill again");
+    assert_eq!(capped.content, expected.content);
+    assert_eq!(capped.details, expected.details);
 }
 
 #[test]

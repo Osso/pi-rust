@@ -33,6 +33,7 @@ use crate::utils::child_process::{CaptureStop, capture_child_process, node_spawn
 const DESCRIPTION_PREFIX: &str =
     "List directory contents. Returns token-optimized entries, includes dotfiles, and truncates output to";
 const DEFAULT_LIMIT: usize = 500;
+const MINIMUM_ENTRY_LIMIT: u64 = 1;
 const MAX_SAFE_INTEGER: usize = 9_007_199_254_740_991;
 
 /// `LS_TOOL_SYSTEM_PROMPT_CONTRIBUTION`.
@@ -125,7 +126,7 @@ fn ls_schema() -> SchemaValue {
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "Directory to list (default: current directory)"},
-            "limit": {"type": "number", "description": "Maximum number of entries to return (default: 500)"}
+            "limit": {"type": "number", "description": "Maximum number of entries to return (default: 500)", "minimum": MINIMUM_ENTRY_LIMIT}
         }
     })
 }
@@ -183,27 +184,46 @@ async fn execute_ls(
     signal: Option<AbortSignal>,
 ) -> Result<AgentToolResult, ToolError> {
     let path = params.get("path").and_then(Value::as_string);
-    let limit = params.get("limit").and_then(Value::as_f64);
-    if can_use_rtk && let Some(result) = execute_rtk_ls(cwd, path, limit, signal.as_ref()).await? {
+    let effective_limit = normalize_entry_limit(params.get("limit").and_then(Value::as_f64));
+    if can_use_rtk && let Some(result) = execute_rtk_ls(cwd, path, effective_limit, signal.as_ref()).await? {
         return Ok(result);
     }
-    list_with_operations(operations.as_ref(), cwd, path, limit).await
+    list_with_operations(operations.as_ref(), cwd, path, effective_limit).await
+}
+
+fn normalize_entry_limit(limit: Option<f64>) -> f64 {
+    let limit = limit.unwrap_or(DEFAULT_LIMIT as f64).floor();
+    if limit.is_nan() {
+        limit
+    } else {
+        limit.max(MINIMUM_ENTRY_LIMIT as f64)
+    }
 }
 
 async fn list_with_operations(
     operations: &dyn LsOperations,
     cwd: &JsString,
     path: Option<&JsString>,
-    limit: Option<f64>,
+    effective_limit: f64,
 ) -> Result<AgentToolResult, ToolError> {
+    let (dir_path, entries) = read_ls_directory(operations, cwd, path).await?;
+    let (results, entry_limit_reached) =
+        stat_and_limit_ls_entries(operations, &dir_path, &entries, effective_limit).await;
+    Ok(format_ls_listing(results, effective_limit, entry_limit_reached))
+}
+
+async fn read_ls_directory(
+    operations: &dyn LsOperations,
+    cwd: &JsString,
+    path: Option<&JsString>,
+) -> Result<(JsString, Vec<JsString>), ToolError> {
     let dir_path = resolve_to_cwd(path.cloned().unwrap_or_else(|| ".".into()), cwd)
         .map_err(|error| ToolError::new(error.message().clone()))?;
-    let effective_limit = limit.unwrap_or(DEFAULT_LIMIT as f64);
-    if !operations
+    let exists = operations
         .exists(&dir_path)
         .await
-        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
-    {
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    if !exists {
         return Err(ToolError::new(js_format!("Path not found: {}", dir_path)));
     }
     let is_directory = operations
@@ -217,28 +237,39 @@ async fn list_with_operations(
         ToolError::new(JsString::from("Cannot read directory: ") + super::node_fs::operation_error_message(&error))
     })?;
     entries.sort_by(|left, right| locale_compare_utf16(left.to_lowercase().units(), right.to_lowercase().units()));
+    Ok((dir_path, entries))
+}
+
+async fn stat_and_limit_ls_entries(
+    operations: &dyn LsOperations,
+    dir_path: &JsString,
+    entries: &[JsString],
+    effective_limit: f64,
+) -> (Vec<JsString>, bool) {
     let mut results = Vec::new();
     let mut entry_limit_reached = false;
-    for entry in &entries {
+    for entry in entries {
+        let full_path = node_join(dir_path, entry);
+        let is_directory = match operations.is_directory(&full_path).await {
+            Ok(is_directory) => is_directory,
+            Err(_) => continue,
+        };
         if results.len() as f64 >= effective_limit {
             entry_limit_reached = true;
             break;
         }
-        let full_path = node_join(&dir_path, entry);
-        match operations.is_directory(&full_path).await {
-            Ok(is_directory) => {
-                results.push(if is_directory {
-                    js_format!("{}/", entry)
-                } else {
-                    entry.clone()
-                });
-            }
-            Err(_) => continue,
-        }
+        results.push(if is_directory {
+            js_format!("{}/", entry)
+        } else {
+            entry.clone()
+        });
     }
+    (results, entry_limit_reached)
+}
 
+fn format_ls_listing(results: Vec<JsString>, effective_limit: f64, entry_limit_reached: bool) -> AgentToolResult {
     if results.is_empty() {
-        return Ok(text_result("(empty directory)".to_owned(), None));
+        return text_result("(empty directory)".to_owned(), None);
     }
     let raw_output = JsString::join(&results, "\n");
     let truncation = truncate_head(
@@ -265,10 +296,7 @@ async fn list_with_operations(
     if !notices.is_empty() {
         output.push_str(format!("\n\n[{}]", notices.join(". ")));
     }
-    Ok(text_result(
-        output,
-        (!details.is_empty()).then_some(Value::Object(details)),
-    ))
+    text_result(output, (!details.is_empty()).then_some(Value::Object(details)))
 }
 
 fn entry_limit_notice(limit: f64) -> String {
@@ -291,11 +319,11 @@ fn text_result(text: impl Into<JsString>, details: Option<Value>) -> AgentToolRe
 async fn execute_rtk_ls(
     cwd: &JsString,
     path: Option<&JsString>,
-    limit: Option<f64>,
+    effective_limit: f64,
     signal: Option<&AbortSignal>,
 ) -> Result<Option<AgentToolResult>, ToolError> {
     match run_rtk_ls(cwd, &path.cloned().unwrap_or_else(|| ".".into()), signal).await {
-        Ok(stdout) => Ok(Some(format_rtk_ls_output(&stdout, limit))),
+        Ok(stdout) => Ok(Some(format_rtk_ls_output(&stdout, effective_limit))),
         Err(RtkError::MissingExecutable) => Ok(None),
         Err(RtkError::Failed {
             message,
@@ -405,8 +433,7 @@ fn decode_bounded_rtk_output(bytes: Vec<u8>) -> String {
     output
 }
 
-fn format_rtk_ls_output(stdout: &str, limit: Option<f64>) -> AgentToolResult {
-    let effective_limit = limit.unwrap_or(DEFAULT_LIMIT as f64);
+fn format_rtk_ls_output(stdout: &str, effective_limit: f64) -> AgentToolResult {
     let lines = stdout
         .trim_end_matches(pi_js_compat::string::is_js_whitespace_char)
         .split('\n')

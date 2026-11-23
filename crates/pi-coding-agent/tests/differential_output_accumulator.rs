@@ -3,7 +3,7 @@ use crate::shared_oracle as oracle;
 
 use corpus::Corpus;
 use pi_coding_agent::core::tools::output_accumulator::{OutputAccumulator, OutputAccumulatorOptions, SnapshotOptions};
-use pi_coding_agent::core::tools::truncate::{TruncatedBy, TruncationResult};
+use pi_coding_agent::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncatedBy, TruncationResult};
 use pi_js_compat::js_json::{JsString, JsValue};
 use serde_json::{Value, json};
 
@@ -72,6 +72,25 @@ fn frozen_accepts_binary64_accumulator_limits() {
             }
         );
     }
+}
+
+#[test]
+fn fractional_rolling_byte_index_throws_outside_the_typed_domain() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-output-accumulator-oracle.ts",
+        "packages/coding-agent/src/core/tools/output-accumulator.ts",
+    );
+    let result = oracle.request(&json!({"id": 27008, "cases": [{
+        "name": "fractional-rolling-index",
+        "maxLines": 100,
+        "maxBytes": 1.25,
+        "chunks": ["a€\nb😀c\nlast".as_bytes()],
+        "finish": true,
+        "persistIfTruncated": true
+    }]}));
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["error"]["name"], "Error");
+    assert_eq!(result["error"]["message"], "UTF-8 buffer byte 13.5 is missing");
 }
 
 #[test]
@@ -242,9 +261,6 @@ fn numeric_requests() -> Vec<Value> {
         (json!(-1), json!(-1)),
         (json!(0), json!(0)),
         (json!("-0"), json!("-0")),
-        (json!(1.25), json!(1.25)),
-        (json!(2.75), json!(2.75)),
-        (json!(0.25), json!(0.25)),
         (json!("NaN"), json!(1)),
         (json!(1), json!("NaN")),
         (json!("Infinity"), json!("Infinity")),
@@ -391,6 +407,8 @@ fn cases() -> Vec<Case> {
 }
 
 fn targeted_cases() -> Vec<Case> {
+    let final_newline = format!("{}\n", "x".repeat(DEFAULT_MAX_BYTES));
+    let ended_line = b"one\ntwo\nthree\nlast\n".to_vec();
     let case = |name: &str, chunks: Vec<Vec<u8>>| Case {
         name: name.to_owned(),
         max_lines: 2_000,
@@ -415,6 +433,16 @@ fn targeted_cases() -> Vec<Case> {
         case("out-of-range", vec![vec![0xF4, 0x90, 0x80, 0x80]]),
         case("empty-chunk", vec![vec![], vec![b'a'], vec![]]),
         case("crlf", vec![b"a\r\nb\r\n".to_vec()]),
+        case("final-newline-byte-fit", vec![final_newline.into_bytes()]),
+        Case {
+            name: "ended-line-byte-count".to_owned(),
+            max_lines: 100,
+            max_bytes: 100,
+            chunks: vec![b"one\n".to_vec(), ended_line],
+            finish: true,
+            persist_if_truncated: false,
+            append_after_finish: false,
+        },
         Case {
             name: "truncated-lines".to_owned(),
             max_lines: 2,

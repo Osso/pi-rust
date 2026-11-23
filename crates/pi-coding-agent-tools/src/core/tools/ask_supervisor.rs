@@ -22,7 +22,7 @@ use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::supervisor::client::{RequestSupervisorDecisionInput, advisory_payload, request_supervisor_decision};
 use crate::supervisor::project_resolver::{DEFAULT_SUPERVISOR_KB_DIR, resolve_supervisor_project_for_cwd};
 
-const SUPERVISOR_ADVISORY_TIMEOUT_MS: i64 = 3 * 60 * 1_000;
+const SUPERVISOR_ADVISORY_TIMEOUT_MS: i64 = 15 * 60 * 1_000;
 
 pub const NAME: &str = "ask_supervisor";
 pub const LABEL: &str = "ask_supervisor";

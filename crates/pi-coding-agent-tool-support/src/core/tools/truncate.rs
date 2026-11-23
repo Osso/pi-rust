@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use pi_agent_core::harness::utils::slice_head;
 pub use pi_agent_core::harness::utils::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, GREP_MAX_LINE_LENGTH, TruncatedBy, TruncationOptions, format_size,
 };
@@ -115,7 +116,7 @@ pub fn truncate_line(line: impl Into<JsString>, max_chars: Option<f64>) -> Trunc
         };
     }
     TruncatedLine {
-        text: line.slice(0, js_slice_index(max_chars, line.len())) + TRUNCATION_MARKER,
+        text: slice_head(&line, max_chars) + TRUNCATION_MARKER,
         was_truncated: true,
     }
 }
@@ -124,6 +125,7 @@ pub fn truncate_line(line: impl Into<JsString>, max_chars: Option<f64>) -> Trunc
 struct Totals {
     lines: usize,
     bytes: usize,
+    ends_with_lf: bool,
 }
 
 impl Totals {
@@ -131,11 +133,13 @@ impl Totals {
         Self {
             lines: lines.len(),
             bytes: encode_node_utf8(content).len(),
+            ends_with_lf: content.ends_with('\n'),
         }
     }
 
     fn fit(self, options: TruncationOptions) -> bool {
-        self.lines as f64 <= options.max_lines && self.bytes as f64 <= options.max_bytes
+        let bytes_without_final_lf = self.bytes.saturating_sub(usize::from(self.ends_with_lf));
+        self.lines as f64 <= options.max_lines && bytes_without_final_lf as f64 <= options.max_bytes
     }
 }
 

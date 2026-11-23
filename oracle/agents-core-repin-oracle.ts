@@ -173,9 +173,11 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 			if (typeof request.readPath === "string") {
 				const read = (
 					input.customTools as Array<{
+						name: string;
 						execute(...args: unknown[]): Promise<unknown>;
 					}>
-				)[0];
+				).find((tool) => tool.name === "read");
+				if (!read) throw new Error("missing source child read tool");
 				try {
 					readResult = {
 						value: await read.execute(
@@ -211,6 +213,7 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 					setThinkingLevel: () => {},
 					cycleModel: async () => {},
 					prompt: async () => {},
+					subscribe: () => () => {},
 				},
 			};
 		},
