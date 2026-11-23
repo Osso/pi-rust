@@ -1,13 +1,14 @@
 use indexmap::IndexMap;
 use std::sync::{Arc, Mutex};
 
-use pi_agent_core::agent::{AgentTool, AgentToolResult, ToolError};
+use pi_agent_core::agent::{AgentTool, AgentToolResult};
 use pi_ai::request::BoxFuture;
 use pi_ai::types::TextOrImageContent;
 use pi_coding_agent::core::tools::bash::{
-    BashDetachOptions, BashDetachedResult, BashExecOptions, BashExecResult, BashOperations, BashTool, BashToolOptions,
-    DetachedJobArtifacts, create_local_bash_operations,
+    BashDetachOptions, BashDetachedResult, BashExecOptions, BashExecResult, BashOperationError, BashOperations,
+    BashTool, BashToolOptions, DetachedJobArtifacts, create_local_bash_operations,
 };
+use pi_coding_agent::core::tools::truncate::DEFAULT_MAX_BYTES;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
@@ -61,6 +62,53 @@ fn respects_the_timeout() {
     )
     .expect_err("timeout");
     assert!(error.contains("Command timed out after 1 seconds"), "{error:?}");
+    assert!(!error.contains("The shell exited with code"), "{error:?}");
+}
+
+#[test]
+fn reports_signal_termination_using_the_shell_exit_code_convention() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let error = execute(
+        &BashTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({"command": "kill -TERM $$"}),
+    )
+    .expect_err("signal-terminated shell");
+    assert!(error.contains("Command exited with code 143"), "{error:?}");
+}
+
+#[test]
+fn reports_shell_exit_when_background_writers_outlive_the_timeout() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let error = execute(
+        &BashTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({
+            "command": "(while true; do echo tick; sleep 0.02; done) & sleep 0.2; echo boom >&2; exit 3",
+            "timeout": 1
+        }),
+    )
+    .expect_err("background writer timeout")
+    .to_utf8()
+    .expect("timeout error text");
+
+    assert!(error.contains("boom"), "{error:?}");
+    assert!(
+        error.contains("Command timed out after 1 seconds. The shell exited with code 3 after "),
+        "{error:?}"
+    );
+    assert!(
+        error.ends_with(" seconds, but background processes it started kept writing output until the timeout."),
+        "{error:?}"
+    );
+    let elapsed_text = error
+        .split("The shell exited with code 3 after ")
+        .nth(1)
+        .and_then(|tail| tail.split(" seconds,").next())
+        .expect("shell exit time is present");
+    let (seconds, tenths) = elapsed_text.split_once('.').expect("one decimal place");
+    assert_eq!(seconds, "0");
+    assert_eq!(tenths.len(), 1, "elapsed: {elapsed_text}");
+    let elapsed = elapsed_text.parse::<f64>().expect("numeric shell exit time");
+    assert!((0.1..=0.5).contains(&elapsed), "elapsed: {elapsed}");
 }
 
 #[test]
@@ -154,7 +202,7 @@ impl BashOperations for ScriptedOperations {
         _command: &'a JsString,
         _cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             if let Some(bytes) = &self.bytes {
                 (options.on_data)(bytes).map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
@@ -164,7 +212,7 @@ impl BashOperations for ScriptedOperations {
                     .map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
             }
             match self.error {
-                Some(error) => Err(ToolError::new(error)),
+                Some(error) => Err(BashOperationError::new(error)),
                 None => Ok(BashExecResult {
                     exit_code: Some(0.0),
                     detached: None,
@@ -206,6 +254,26 @@ fn timeout_and_abort_errors_include_the_full_output_path() {
         assert!(full_output.contains("1\n2\n3"));
         assert!(full_output.contains("2998\n2999\n3000"));
     }
+}
+
+#[test]
+fn shows_a_retained_trailing_blank_line_instead_of_the_empty_output_marker() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let tool = BashTool::with_options(
+        temp.path().to_str().expect("utf-8 test path"),
+        BashToolOptions {
+            operations: Some(Arc::new(ScriptedOperations {
+                lines: 0,
+                error: None,
+                bytes: Some(format!("{}\n\n", "x".repeat(DEFAULT_MAX_BYTES + 1)).into_bytes()),
+            })),
+            ..Default::default()
+        },
+    );
+    let result = execute(&tool, json!({"command": "blank-tail"})).expect("bash result");
+    let output = text(&result);
+    assert!(output.starts_with("\n\n[Showing lines 2-2 of 2"), "{output:?}");
+    assert!(!output.contains("(no output)"), "{output:?}");
 }
 
 #[test]
@@ -259,7 +327,7 @@ impl BashOperations for SplitBytes {
         _command: &'a JsString,
         _cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             (options.on_data)(&self.bytes[..1]).map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
             (options.on_data)(&self.bytes[1..]).map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
@@ -280,7 +348,7 @@ fn coalesces_streaming_updates() {
             _command: &'a JsString,
             _cwd: &'a JsString,
             options: BashExecOptions,
-        ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+        ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
             Box::pin(async move {
                 for index in 0..5000 {
                     (options.on_data)(format!("line {index}\n").as_bytes())
@@ -348,7 +416,7 @@ fn detached_output_keeps_the_truncation_footer() {
             _command: &'a JsString,
             _cwd: &'a JsString,
             options: BashExecOptions,
-        ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+        ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
             Box::pin(async move {
                 let output = (1..=2500).map(|line| format!("line {line}\n")).collect::<String>();
                 (options.on_data)(output.as_bytes())
@@ -518,7 +586,7 @@ fn finishes_without_an_extra_update() {
             _command: &'a JsString,
             _cwd: &'a JsString,
             options: BashExecOptions,
-        ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+        ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
             Box::pin(async move {
                 (options.on_data)(b"line\n").map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
                 Ok(BashExecResult {
@@ -567,7 +635,7 @@ fn does_not_emit_updates_after_completion() {
             _command: &'a JsString,
             _cwd: &'a JsString,
             options: BashExecOptions,
-        ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+        ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
             Box::pin(async move {
                 (options.on_data)(b"a\n").map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
                 (options.on_data)(b"b\n").map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;

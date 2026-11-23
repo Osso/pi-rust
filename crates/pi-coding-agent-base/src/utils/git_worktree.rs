@@ -118,11 +118,10 @@ pub fn resolve_worktree_with_exec(
 }
 
 fn resolve_base_ref(exec: &dyn GitExec, repo_root: &JsString) -> Result<&'static str, WorktreeStartupError> {
-    if git_output(exec, &["rev-parse", "--verify", "origin/main"], repo_root).is_ok() {
-        return Ok("origin/main");
-    }
-    if git_output(exec, &["rev-parse", "--verify", "origin/master"], repo_root).is_ok() {
-        return Ok("origin/master");
+    for reference in ["refs/remotes/origin/main", "refs/remotes/origin/master"] {
+        if git_output(exec, &["rev-parse", "--verify", reference], repo_root).is_ok() {
+            return Ok(reference);
+        }
     }
     Err(WorktreeStartupError::new(
         "No origin/main or origin/master ref found for worktree creation",
@@ -136,8 +135,15 @@ fn git_output(exec: &dyn GitExec, args: &[&str], cwd: &JsString) -> Result<JsStr
 
 fn git_output_args(exec: &dyn GitExec, args: &[JsString], cwd: &JsString) -> Result<JsString, WorktreeStartupError> {
     exec.exec(args, cwd)
-        .map(|output| output_text(&output.stdout).trim())
+        .map(|output| strip_terminal_line_ending(output_text(&output.stdout)))
         .map_err(|error| WorktreeStartupError::new(format_git_error(&error)))
+}
+
+fn strip_terminal_line_ending(output: JsString) -> JsString {
+    let Some(output) = output.strip_suffix("\n") else {
+        return output;
+    };
+    output.strip_suffix("\r").unwrap_or(output)
 }
 
 fn format_git_error(error: &GitExecError) -> JsString {
@@ -152,11 +158,30 @@ fn format_git_error(error: &GitExecError) -> JsString {
 
 /// `output.split(/\r?\n/)` worktree entries.
 fn parse_worktree_paths(output: &JsString) -> Vec<JsString> {
-    output
-        .split('\n')
-        .map(|line| line.strip_suffix("\r").unwrap_or(line))
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .map(|path| path.trim())
+    let mut paths = Vec::new();
+    let mut record = Vec::new();
+    for raw_line in output.split('\n') {
+        let line = raw_line.strip_suffix("\r").unwrap_or(raw_line);
+        if line.is_empty() {
+            append_worktree_path(&record, &mut paths);
+            record.clear();
+        } else {
+            record.push(line);
+        }
+    }
+    append_worktree_path(&record, &mut paths);
+    paths
+}
+
+fn append_worktree_path(record: &[JsString], paths: &mut Vec<JsString>) {
+    if record.iter().any(|line| line.starts_with("prunable")) {
+        return;
+    }
+    if let Some(path) = record
+        .iter()
+        .find_map(|line| line.strip_prefix("worktree "))
         .filter(|path| !path.is_empty())
-        .collect()
+    {
+        paths.push(path);
+    }
 }

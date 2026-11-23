@@ -1,5 +1,7 @@
 use std::io;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -13,9 +15,21 @@ pub use sync::{SpawnSyncOptions, SpawnSyncResult, spawn_sync};
 pub const EXIT_STDIO_GRACE_MS: u64 = 100;
 const READ_BUFFER_BYTES: usize = 8192;
 
+/// Identifies which child-process pipe produced one streaming chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessStream {
+    Stdout,
+    Stderr,
+}
+
 /// Byte sink for native child-process streaming without a duplicate capture buffer.
 pub type ProcessDataCallback =
     std::sync::Arc<dyn Fn(&[u8]) -> Result<(), pi_js_compat::callback_error::CallbackError> + Send + Sync>;
+
+/// Byte sink for streaming consumers that must retain stdout/stderr identity.
+pub type ProcessStreamDataCallback = std::sync::Arc<
+    dyn Fn(ProcessStream, &[u8]) -> Result<(), pi_js_compat::callback_error::CallbackError> + Send + Sync,
+>;
 
 /// Read Node-style data chunks, repairing UTF-8 separately for each read.
 pub async fn read_utf8_chunks(mut reader: impl AsyncRead + Unpin) -> io::Result<String> {
@@ -102,10 +116,32 @@ pub fn exit_signal_name(_status: &std::process::ExitStatus) -> String {
     "unknown".to_owned()
 }
 
-/// Exit status plus the stdout/stderr drained while waiting.
+/// Number for a canonical Node signal name, including Linux aliases.
+#[cfg(unix)]
+pub fn signal_number(name: &str) -> Option<i32> {
+    LINUX_SIGNAL_NAMES
+        .iter()
+        .position(|signal| *signal == name)
+        .map(|index| index as i32 + 1)
+        .or(match name {
+            "SIGIOT" => Some(6),
+            "SIGPOLL" => Some(29),
+            _ => None,
+        })
+}
+
+/// Number for a canonical Node signal name, including Linux aliases.
+#[cfg(not(unix))]
+pub fn signal_number(_name: &str) -> Option<i32> {
+    None
+}
+
+/// Exit status and process-exit timing plus the drained stdout/stderr.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutput {
     pub status: Option<i32>,
+    pub signal: Option<i32>,
+    pub process_exit_elapsed: Duration,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
@@ -171,6 +207,24 @@ pub async fn wait_for_child_process(child: &mut Child) -> io::Result<ProcessOutp
         .map(|capture| capture.output)
 }
 
+/// Wait for a child while setting `process_exited` as soon as its exit status arrives.
+pub async fn wait_for_child_process_with_exit_flag(
+    child: &mut Child,
+    process_exited: Arc<AtomicBool>,
+) -> io::Result<ProcessOutput> {
+    capture_with_sink(
+        child,
+        None,
+        None,
+        rustix::process::Signal::KILL,
+        OutputSink::Capture,
+        None,
+        Some(process_exited),
+    )
+    .await
+    .map(|capture| capture.output)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureStop {
     StdoutLimit,
@@ -192,7 +246,7 @@ pub async fn capture_child_process(
     signal: Option<&pi_js_compat::abort::AbortSignal>,
     kill_signal: rustix::process::Signal,
 ) -> io::Result<CapturedProcessOutput> {
-    capture_with_sink(child, max_bytes, signal, kill_signal, OutputSink::Capture).await
+    capture_with_sink(child, max_bytes, signal, kill_signal, OutputSink::Capture, None, None).await
 }
 
 /// Wait with the same post-exit idle grace while forwarding bytes without retaining
@@ -200,6 +254,17 @@ pub async fn capture_child_process(
 pub async fn wait_for_child_process_streaming(
     child: &mut Child,
     on_data: ProcessDataCallback,
+    process_started_at: Instant,
+) -> io::Result<ProcessOutput> {
+    let on_stream_data: ProcessStreamDataCallback = Arc::new(move |_stream, bytes| on_data(bytes));
+    wait_for_child_process_streaming_by_stream(child, on_stream_data, process_started_at).await
+}
+
+/// Wait and stream child output while preserving the originating pipe for each chunk.
+pub async fn wait_for_child_process_streaming_by_stream(
+    child: &mut Child,
+    on_data: ProcessStreamDataCallback,
+    process_started_at: Instant,
 ) -> io::Result<ProcessOutput> {
     capture_with_sink(
         child,
@@ -207,6 +272,8 @@ pub async fn wait_for_child_process_streaming(
         None,
         rustix::process::Signal::KILL,
         OutputSink::Stream(on_data),
+        Some(process_started_at),
+        None,
     )
     .await
     .map(|capture| capture.output)
@@ -214,7 +281,7 @@ pub async fn wait_for_child_process_streaming(
 
 enum OutputSink {
     Capture,
-    Stream(ProcessDataCallback),
+    Stream(ProcessStreamDataCallback),
 }
 
 async fn capture_with_sink(
@@ -223,9 +290,19 @@ async fn capture_with_sink(
     signal: Option<&pi_js_compat::abort::AbortSignal>,
     kill_signal: rustix::process::Signal,
     sink: OutputSink,
+    process_started_at: Option<Instant>,
+    process_exited: Option<Arc<AtomicBool>>,
 ) -> io::Result<CapturedProcessOutput> {
+    let process_started_at = process_started_at.unwrap_or_else(Instant::now);
     let (mut receiver, stdout_task, stderr_task) = start_output_readers(child);
-    let mut state = WaitState::new(stdout_task.is_none(), stderr_task.is_none(), max_bytes, sink);
+    let mut state = WaitState::new(
+        stdout_task.is_none(),
+        stderr_task.is_none(),
+        max_bytes,
+        sink,
+        process_started_at,
+        process_exited,
+    );
     collect_child_events(child, &mut receiver, &mut state, signal).await;
     abort_reader(stdout_task).await;
     abort_reader(stderr_task).await;
@@ -312,11 +389,11 @@ fn start_output_readers(
     let stdout_task = child
         .stdout
         .take()
-        .map(|reader| tokio::spawn(read_stream(reader, Stream::Stdout, sender.clone())));
+        .map(|reader| tokio::spawn(read_stream(reader, ProcessStream::Stdout, sender.clone())));
     let stderr_task = child
         .stderr
         .take()
-        .map(|reader| tokio::spawn(read_stream(reader, Stream::Stderr, sender.clone())));
+        .map(|reader| tokio::spawn(read_stream(reader, ProcessStream::Stderr, sender.clone())));
     drop(sender);
     (receiver, stdout_task, stderr_task)
 }
@@ -348,13 +425,24 @@ struct WaitState {
     stopped: Option<CaptureStop>,
     error: Option<io::Error>,
     sink: OutputSink,
+    process_started_at: Instant,
+    process_exited: Option<Arc<AtomicBool>>,
 }
 
 impl WaitState {
-    fn new(stdout_ended: bool, stderr_ended: bool, max_bytes: Option<usize>, sink: OutputSink) -> Self {
+    fn new(
+        stdout_ended: bool,
+        stderr_ended: bool,
+        max_bytes: Option<usize>,
+        sink: OutputSink,
+        process_started_at: Instant,
+        process_exited: Option<Arc<AtomicBool>>,
+    ) -> Self {
         Self {
             output: ProcessOutput {
                 status: None,
+                signal: None,
+                process_exit_elapsed: Duration::ZERO,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
             },
@@ -366,6 +454,8 @@ impl WaitState {
             stopped: None,
             error: None,
             sink,
+            process_started_at,
+            process_exited,
         }
     }
 
@@ -375,7 +465,12 @@ impl WaitState {
 
     fn record_exit(&mut self, status: std::process::ExitStatus) {
         self.output.status = status.code();
+        self.output.signal = exit_signal_number(&status);
+        self.output.process_exit_elapsed = self.process_started_at.elapsed();
         self.exited = true;
+        if let Some(process_exited) = &self.process_exited {
+            process_exited.store(true, Ordering::SeqCst);
+        }
         if !self.pipes_ended() {
             self.arm_deadline();
         }
@@ -387,14 +482,15 @@ impl WaitState {
                 let overflow = match &self.sink {
                     OutputSink::Capture => append(&mut self.output, stream, bytes, self.max_bytes),
                     OutputSink::Stream(on_data) => {
-                        on_data(&bytes).unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                        on_data(stream, &bytes)
+                            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                         false
                     }
                 };
                 if overflow && self.stopped.is_none() {
                     self.stopped = Some(match stream {
-                        Stream::Stdout => CaptureStop::StdoutLimit,
-                        Stream::Stderr => CaptureStop::StderrLimit,
+                        ProcessStream::Stdout => CaptureStop::StdoutLimit,
+                        ProcessStream::Stderr => CaptureStop::StderrLimit,
                     });
                 }
                 if self.exited {
@@ -409,8 +505,8 @@ impl WaitState {
                     ));
                 }
             },
-            Some(StreamEvent::Ended(Stream::Stdout)) => self.stdout_ended = true,
-            Some(StreamEvent::Ended(Stream::Stderr)) => self.stderr_ended = true,
+            Some(StreamEvent::Ended(ProcessStream::Stdout)) => self.stdout_ended = true,
+            Some(StreamEvent::Ended(ProcessStream::Stderr)) => self.stderr_ended = true,
             None => {
                 self.stdout_ended = true;
                 self.stderr_ended = true;
@@ -427,19 +523,13 @@ impl WaitState {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Stream {
-    Stdout,
-    Stderr,
-}
-
 enum StreamEvent {
-    Data(Stream, Vec<u8>),
-    Ended(Stream),
+    Data(ProcessStream, Vec<u8>),
+    Ended(ProcessStream),
     Failed(io::Error),
 }
 
-async fn read_stream(mut reader: impl AsyncRead + Unpin, stream: Stream, sender: mpsc::Sender<StreamEvent>) {
+async fn read_stream(mut reader: impl AsyncRead + Unpin, stream: ProcessStream, sender: mpsc::Sender<StreamEvent>) {
     let mut buffer = vec![0u8; READ_BUFFER_BYTES];
     loop {
         match reader.read(&mut buffer).await {
@@ -461,10 +551,22 @@ async fn read_stream(mut reader: impl AsyncRead + Unpin, stream: Stream, sender:
     }
 }
 
-fn append(output: &mut ProcessOutput, stream: Stream, bytes: Vec<u8>, max_bytes: Option<usize>) -> bool {
+#[cfg(unix)]
+fn exit_signal_number(status: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+
+    status.signal()
+}
+
+#[cfg(not(unix))]
+fn exit_signal_number(_status: &std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
+fn append(output: &mut ProcessOutput, stream: ProcessStream, bytes: Vec<u8>, max_bytes: Option<usize>) -> bool {
     let output = match stream {
-        Stream::Stdout => &mut output.stdout,
-        Stream::Stderr => &mut output.stderr,
+        ProcessStream::Stdout => &mut output.stdout,
+        ProcessStream::Stderr => &mut output.stderr,
     };
     let remaining = max_bytes
         .map(|limit| limit.saturating_sub(output.len()))

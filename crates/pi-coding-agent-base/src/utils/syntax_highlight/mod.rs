@@ -75,10 +75,19 @@ fn flush_text(output: &mut JsString, buffer: &mut JsString, scopes: &[Option<JsS
         return;
     }
     let text = std::mem::take(buffer);
-    output.push_str(match active_formatter(scopes, theme) {
-        Some(formatter) => formatter(&text),
+    let formatted = match active_formatter(scopes, theme) {
+        Some(formatter) => format_each_line(&text, &formatter),
         None => text,
-    });
+    };
+    output.push_str(formatted);
+}
+
+fn format_each_line(text: &JsString, formatter: &HighlightFormatter) -> JsString {
+    let lines = text
+        .split('\n')
+        .map(|line| if line.is_empty() { line } else { formatter(&line) })
+        .collect::<Vec<_>>();
+    JsString::join(lines, "\n")
 }
 
 /// Returns raw highlight.js HTML, preserving the frozen unknown-language error.

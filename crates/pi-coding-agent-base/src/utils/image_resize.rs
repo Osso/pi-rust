@@ -31,13 +31,16 @@ pub fn format_dimension_note(result: &ResizedImage) -> Option<String> {
         return None;
     }
 
+    let scale_x = scale_factor(result.original_width, result.width);
+    let scale_y = scale_factor(result.original_height, result.height);
+    let mapping = if scale_x == scale_y {
+        format!("coordinates by {scale_x}")
+    } else {
+        format!("x by {scale_x} and y by {scale_y}")
+    };
     Some(format!(
-        "[Image: original {}x{}, displayed at {}x{}. Multiply coordinates by {} to map to original image.]",
-        result.original_width,
-        result.original_height,
-        result.width,
-        result.height,
-        scale_factor(result.original_width, result.width)
+        "[Image: original {}x{}, displayed at {}x{}. Multiply {} to map to original image.]",
+        result.original_width, result.original_height, result.width, result.height, mapping
     ))
 }
 

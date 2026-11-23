@@ -1,5 +1,5 @@
 use crate::shared_oracle as oracle;
-use pi_coding_agent::core::detached_bash_runner::write_detached_bash_activation;
+use pi_coding_agent::core::detached_bash_runner::{read_detached_bash_activation, write_detached_bash_activation};
 use pi_coding_agent::core::session_control_db::DetachedJobOwnershipIdentity;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -78,6 +78,12 @@ fn atomic_writer_native_errors_and_finally_close_precedence_match_frozen() {
             expected["output"][index]
         );
     }
+    let source_activation_path = root.path().join("source-0/activation.json");
+    assert_eq!(
+        read_detached_bash_activation(&JsString::from(source_activation_path.to_str().unwrap())).unwrap(),
+        Some(identity()),
+        "Rust must read the valid activation written by the frozen TypeScript module"
+    );
     let mut failures = Vec::new();
     for (index, mode) in modes.iter().enumerate() {
         let directory = root.path().join(format!("native-{index}"));

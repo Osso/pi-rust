@@ -55,6 +55,15 @@ fn keeps_parent_formatting_across_unscoped_nested_spans() {
 }
 
 #[test]
+fn applies_theme_formatters_to_each_line_of_multiline_tokens() {
+    let html = "<span class=\"hljs-comment\">line one\n\nline two</span>";
+    assert_eq!(
+        render_highlighted_html(&html.into(), &theme(&[("comment", "comment")])),
+        "[comment:line one]\n\n[comment:line two]"
+    );
+}
+
+#[test]
 fn highlights_registered_languages_and_reports_the_rest_as_unavailable() {
     assert!(supports_language(&"rust".into()));
     assert!(supports_language(&"rs".into()));

@@ -1,7 +1,9 @@
 use indexmap::IndexMap;
-use pi_agent_core::agent::{AgentTool, ToolError};
+use pi_agent_core::agent::AgentTool;
 use pi_ai::request::BoxFuture;
-use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperations, BashTool, BashToolOptions};
+use pi_coding_agent::core::tools::bash::{
+    BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashTool, BashToolOptions,
+};
 use pi_js_compat::js_json::{JsString, parse_lossless};
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +19,7 @@ impl BashOperations for RecordingOperations {
         command: &'a JsString,
         cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             self.calls
                 .lock()

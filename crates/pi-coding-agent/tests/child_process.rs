@@ -54,9 +54,13 @@ async fn releases_a_quiet_descendant_after_the_grace_period() {
 
 #[tokio::test]
 async fn reports_a_signal_termination_without_an_exit_code() {
-    let mut child = spawn_process("sh", &["-c", "kill -TERM $$"], ChildStdioOptions::CAPTURE).expect("spawn");
+    let mut child =
+        spawn_process("sh", &["-c", "sleep 0.15; kill -TERM $$"], ChildStdioOptions::CAPTURE).expect("spawn");
     let output = wait_for_child_process(&mut child).await.expect("wait");
     assert_eq!(output.status, None);
+    assert_eq!(output.signal, Some(15));
+    assert!(output.process_exit_elapsed >= Duration::from_millis(100));
+    assert!(output.process_exit_elapsed < Duration::from_secs(1));
 }
 
 #[tokio::test]

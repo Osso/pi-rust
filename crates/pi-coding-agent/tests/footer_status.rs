@@ -27,6 +27,20 @@ fn joins_non_goal_statuses_in_key_order_before_the_goal() {
 }
 
 #[test]
+fn places_the_mission_line_between_other_statuses_and_the_goal() {
+    let statuses = IndexMap::from([
+        ("goal".into(), "G".into()),
+        ("mission".into(), "A".into()),
+        ("z".into(), "Z".into()),
+    ]);
+
+    assert_eq!(
+        format_extension_status_text_lines(&statuses),
+        vec![JsString::from("Z"), JsString::from("A"), JsString::from("G")]
+    );
+}
+
+#[test]
 fn emits_only_the_goal_when_it_is_the_only_status() {
     let statuses = IndexMap::from([("goal".into(), "G".into())]);
     assert_eq!(format_extension_status_text_lines(&statuses), vec![JsString::from("G")]);

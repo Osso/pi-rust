@@ -1,6 +1,6 @@
 # changelog traceability
 
-Pinned source: `packages/coding-agent/src/utils/changelog.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/utils/changelog.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 Rust: `crates/pi-coding-agent-base/src/utils/changelog.rs`.
 
 Differential proof: `oracle/changelog-oracle.ts` drives the pinned module's link normalization, parsing,
@@ -21,10 +21,14 @@ one parse fixture plus a missing file, 3 comparisons, and 4 `lastVersion` values
 | `changelog.ts:70-103` | GitHub URL construction, legacy `pi-mono` rewrite, external URLs untouched, percent-encoding | `normalize_changelog_link_target`, `encode_uri`; differential Unicode, spaces, query, and external cases |
 | `changelog.ts:105-114` | Rewrite every inline Markdown link | `normalize_changelog_links`; differential 24 requests |
 | Common pin `changelog.ts:122`, `readFileSync(..., "utf-8")` | Invalid UTF-8 becomes U+FFFD; valid sections survive | `changelog_replaces_invalid_utf8_without_dropping_sections`; RED `/tmp/utf8-changelog-red.log`, GREEN `/tmp/utf8-changelog-green.log` |
-| `changelog.ts:116-176` | `## x.y.z` section parsing, unversioned headers reset, missing file → empty, read error warning | `parse_changelog`; differential parse + focused test |
+| `changelog.ts:116-176` | `## x.y.z` section parsing, unversioned headers reset, missing file → empty, read error warning; nullish defaults satisfy strict indexed-access typing | `parse_changelog`; no runtime delta; `suite_core_1 differential_changelog::` (4 tests) |
 | `changelog.ts:178-185` | Lexicographic major/minor/patch comparison | `compare_versions`; differential 3 cases |
 | `changelog.ts:187-199` | Entries newer than `lastVersion`; missing/invalid parts become zero | `get_new_entries(&JsString)`; differential `0.78.5`, `0.79.0`, `0.77`, `garbage`; `unpaired_surrogate_version_parts_count_as_zero` (unexecuted: coding lib does not compile) |
 | `changelog.ts:201` | Re-export `getChangelogPath` | `pub use crate::config::get_changelog_path` |
+
+## Re-pin delta: capture typing only
+
+The 258073c32 source adds `?? "undefined"` to three guaranteed version-regex captures for strict indexed-access typing. The regex requires all three numeric groups, so this does not change runtime behavior and needs no Rust production change. `suite_core_1 differential_changelog::` passes 4 tests against the common pin.
 
 ## Gaps
 

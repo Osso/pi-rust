@@ -1,5 +1,5 @@
 use crate::shared_oracle as oracle;
-use pi_agent_core::agent::{AgentTool, ToolError};
+use pi_agent_core::agent::AgentTool;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::detached_job_runner::{
     DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions,
@@ -9,8 +9,8 @@ use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreO
 use pi_coding_agent::core::runtime_process::read_process_identity;
 use pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent;
 use pi_coding_agent::core::tools::bash::{
-    BashBackgroundJobs, BashDetachOptions, BashExecOptions, BashExecResult, BashOperations, BashTool,
-    BashToolDetachRegistry, BashToolOptions,
+    BashBackgroundJobs, BashDetachOptions, BashExecOptions, BashExecResult, BashOperationError, BashOperations,
+    BashTool, BashToolDetachRegistry, BashToolOptions,
 };
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
@@ -27,7 +27,7 @@ impl BashOperations for RegistryOperations {
         _: &'a JsString,
         _: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         self.0.store(
             options.detach.expect("registry config creates detach").signal.aborted(),
             Ordering::SeqCst,

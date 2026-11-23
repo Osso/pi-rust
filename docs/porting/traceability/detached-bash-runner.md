@@ -1,5 +1,13 @@
 # coding-agent detached-bash-runner traceability
 
+## Re-pin 258073c32 delta
+
+- Activation and launch JSON readers require the source-checked object shapes and manifest checksum. Rust reads valid activation and launch-manifest files written by the frozen TypeScript module; frozen/Rust writer bytes also match (`differential_bash_atomic_writer`, `suite_tools::differential_bash_manifest_numbers`).
+- Activation intent files coordinate a foreground exit with in-flight registration; foreground cancellation markers kill the payload process group immediately.
+- Timeout and mailbox cancellation use SIGTERM, then SIGKILL after the frozen 1,000 ms grace period.
+- `cargo test -j4 -p pi-coding-agent --test detached_bash_runner`: 20 passed. The activation writer differential passed (one test), and `suite_tools::differential_bash_manifest_numbers::detached_bash_manifest_preserves_fractional_and_existing_integer_timeouts` passed. Touched-crate clippy passed for `pi-coding-agent-tools` and `pi-coding-agent`.
+- GAP (VERIFIED against frozen TypeScript and Rust typed decode): wrong-typed optional manifest fields and malformed `processIdentity` members fail Rust's typed decode, while the source reader checks only the outer object shapes. This is within the approved adversarial JSON-shape gap.
+
 ## Current-pin atomic writer prerequisite
 
 [Contract](../../specs/bash-atomic-writer.md). Parent cleared whole frozen writer270–295. `bash-atomic-writer-red-2.log` proves eleven native differences across twelve real source/native histories: ordinary OS messages instead of Node diagnostics; ignored close failures; incorrect write/fsync-vs-close precedence; rename/directory-sync errors. The initial red log faulted the oracle's own snapshot close and is INVALID evidence; snapshots now occur after disabling the source fault.
@@ -16,13 +24,13 @@
 
 Native sequence is now write/close → reopen read-only/fsync/finally-close → rename → directory-open/fsync/finally-close. Existing native `fsync_directory` uses the same helper and returns its existing module error carrier; builtin caller audit finds only this writer. Node fd-only fsync now omits the empty pathname through shared authority, not string surgery. `bash-atomic-writer-green-2.log`: GREEN12 plus21 actual real-runner histories, including writer-only activation.json.tmp rejection with unchanged activation/registry/update traces. No new queue/fallback/production seam or generic-error replacement. `e2db715d` + lifecycle-getter65b9a908; parent49b0d18f mergedf954d244. Workspace all-target0errors/0warnings (`bash-atomic-writer-workspace.*`), compatclippy0 and ownedwriter/bash0; package-global1075 remain (`bash-atomic-writer-clippy-*`). Strict protected3fixturecompiler0/Biome0 (`bash-atomic-writer-types.log`), format0 and changed-line Rust/TS readability clean. Retained complete launch-file/checksum6, restored7, spill18 and durable-descriptor2 histories GREEN after C-fixture changes (`bash-atomic-writer-retained-green.log`). Inventory PASS686/186679,403done/19gap/87partial/177todo (`bash-atomic-writer-inventory.log`). External schema row below remains parent-owned.
 
-## Current-pin numeric prerequisite (whole runner still open)
+## Current-pin finite manifest numbers
 
 Frozen `4f9e6f8a4` manifest numbers are not integers: the actual writer accepts finite fractions and includes them in JSON/checksums. `differential_bash_manifest_numbers` first proves native rejection of ±1.25 versus frozen success; the native input/manifest timeoutMs carrier now preserves binary64 and uses shared JS number serialization, retaining TS integer-manifest bytes. Bash launch no longer truncates milliseconds. A real-runner RED (`negative_manifest_timeout_expires_before_the_payload_can_complete`) proves the previous unsigned-absolute conversion moved a past deadline into the future. Runtime deadlines now use shared `js_now_millis()+timeoutMs`, matching frozen171/183-185 without abs, coercion or duration panic.
 
-| Remaining current-pin boundary | State |
+| Current-pin boundary | State |
 | --- | --- |
-| null/malformed external manifest-schema behavior, including checksum-valid source records beyond the typed carrier | Pending under whole detached-bash-runner ownership; explicitly excluded from this approved finite-number prerequisite. |
+| Wrong-typed optional manifest fields and malformed `processIdentity` members | GAP: source casts/reads these values; Rust rejects them through typed decode. Covered by the approved adversarial JSON-shape policy. |
 
 ## Historical mapping (not renewed current-pin proof)
 

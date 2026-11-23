@@ -1,6 +1,6 @@
 use super::*;
 use pi_coding_agent::core::agent_session::ExecuteBashOptions;
-use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperations};
+use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperationError, BashOperations};
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -14,7 +14,7 @@ impl BashOperations for CapturingBash {
         command: &'a JsString,
         _cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> pi_ai::request::BoxFuture<'a, Result<BashExecResult, pi_agent_core::agent::ToolError>> {
+    ) -> pi_ai::request::BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             self.seen
                 .lock()

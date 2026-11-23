@@ -1,4 +1,4 @@
-use pi_coding_agent::utils::ansi::strip_ansi;
+use pi_coding_agent::utils::ansi::{split_incomplete_ansi_suffix, strip_ansi};
 use pi_js_compat::js_json::JsString;
 
 struct Case {
@@ -115,6 +115,47 @@ fn strips_each_single_byte_esc_final_from_g_through_m() {
     for code in 'r'..='t' {
         assert_eq!(strip_ansi(&JsString::from(format!("\x1b{code}ok"))), "ok");
     }
+}
+
+#[test]
+fn strips_private_parameter_csi_sequences_without_swallowing_keypad_text() {
+    for (input, expected) in [
+        ("\x1b[<35;59;1Mstep 1", "step 1"),
+        ("a\x1b[<0;10;20mb", "ab"),
+        ("a\x1b[>0;276;0cb", "ab"),
+        ("a\x1b[>cb", "ab"),
+        ("a\x1b[=5hb", "ab"),
+        ("a\u{9b}<35;59;1Mb", "ab"),
+        ("\x1b[?1h\x1b=123 tests passed", "123 tests passed"),
+        ("\x1b[?1l\x1b>42 files", "42 files"),
+        ("\x1b<10 items", "10 items"),
+    ] {
+        assert_eq!(strip_ansi(&JsString::from(input)), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn splits_only_a_bounded_incomplete_ansi_suffix() {
+    let cases = [
+        ("x\x1b[<35;59", "x", "\x1b[<35;59"),
+        ("x\x1b", "x", "\x1b"),
+        ("x\x1b]title", "x", "\x1b]title"),
+        ("x\x1b=", "x\x1b=", ""),
+        ("x\x1b[31mred", "x\x1b[31mred", ""),
+    ];
+    for (input, expected_complete, expected_pending) in cases {
+        assert_eq!(
+            split_incomplete_ansi_suffix(&JsString::from(input)).unwrap(),
+            (JsString::from(expected_complete), JsString::from(expected_pending)),
+            "{input:?}"
+        );
+    }
+
+    let long = JsString::from("\x1b]") + JsString::from("x".repeat(300));
+    assert_eq!(
+        split_incomplete_ansi_suffix(&long).unwrap(),
+        (long, JsString::default())
+    );
 }
 
 #[test]

@@ -50,15 +50,27 @@ fn main() {
     }
     runtime.block_on(run_cases());
 }
-fn controller(root: &Path) -> Arc<DetachedJobLifecycleController> {
+fn controller(
+    root: &Path,
+    observe_activation_intent: bool,
+    activation_intent_observed: Arc<AtomicBool>,
+) -> Arc<DetachedJobLifecycleController> {
     let control_db_path: JsString = root.join("control.sqlite").to_str().unwrap().into();
     let session_path: JsString = root.join("session.jsonl").to_str().unwrap().into();
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let registration_root = root.to_path_buf();
+    let now = Arc::new(move || {
+        let intent_path = registration_root.join("detached-jobs/session/bash_1/activation.json.pending");
+        if observe_activation_intent && intent_path.exists() {
+            activation_intent_observed.store(true, Ordering::SeqCst);
+        }
+        "2026-10-24T00:00:00.000Z".to_owned()
+    });
     let coordinator = Arc::new(LifecycleCoordinator::new(LifecycleCoordinatorOptions {
         control_db_path: control_db_path.clone(),
         session_path: session_path.clone(),
         create_agent_id: Arc::new(|| Ok("unused".into())),
-        now: Arc::new(|| "2026-10-24T00:00:00.000Z".into()),
+        now,
         process_identity: read_process_identity(std::process::id()).unwrap(),
     }));
     Arc::new(DetachedJobLifecycleController::new(
@@ -116,7 +128,10 @@ async fn run_cases() {
             r#"{"exitCode":0,"timedOut":"yes","signal":null}"#,
         ),
         json!({"mode":"detach-completed","command":r#"printf '%s' '{"exitCode":0,"timedOut":false,"signal":null}' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; printf ready; sleep .2"#}),
-        json!({"mode":"detach","command":"printf ready; sleep .35; printf tail"}),
+        json!({"mode":"signal-exit","command":"kill -TERM $$"}),
+        json!({"mode":"detach-from-update","command":r#"printf 'start-of-output\n'; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.02; done; printf 'end-of-output\n'"#,"timeout":10}),
+        json!({"mode":"detach-intent-observed","command":"printf ready; sleep .2; printf 'released payload output'","timeout":1}),
+        json!({"mode":"detach","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf tail"#,"timeout":10}),
         json!({"mode":"detach-abort","command":"printf ready; sleep .35; printf tail"}),
     ];
     let mut source = oracle::TsOracle::spawn(
@@ -155,7 +170,12 @@ fn completion_case(mode: &str, body: &str) -> JsValue {
     json!({"mode":mode,"command":format!("printf '%s' '{body}' > \"$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed\"; sleep .2")})
 }
 async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
-    let lifecycle = controller(root);
+    let activation_intent_observed = Arc::new(AtomicBool::new(false));
+    let lifecycle = controller(
+        root,
+        input["mode"] == json!("detach-intent-observed"),
+        activation_intent_observed.clone(),
+    );
     let registry = Arc::new(BashToolDetachRegistry::default());
     let abort = AbortController::new();
     let hook_root: JsString = root.to_str().unwrap().into();
@@ -187,6 +207,8 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
     let callback_abort = abort.clone();
     let mode = input["mode"].as_string().unwrap().to_utf8().unwrap();
     let activation = root.join("detached-jobs/session/bash_1/activation.json");
+    let release_path = root.join("release");
+    let completion_path = root.join("detached-jobs/session/bash_1/foreground-completed");
     let fired = AtomicBool::new(false);
     let on_update = Arc::new(move |update: pi_agent_core::agent::AgentToolResult| {
         let text = JsString::join(
@@ -204,8 +226,19 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
             .content
             .iter()
             .any(|entry| matches!(entry,pi_ai::types::TextOrImageContent::Text(text) if text.text.contains("ready")));
-        if !ready || fired.swap(true, Ordering::SeqCst) {
+        let trigger_update = if mode == "detach-from-update" {
+            update.content.iter().any(
+                |entry| matches!(entry,pi_ai::types::TextOrImageContent::Text(text) if text.text.contains("start-of-output")),
+            )
+        } else {
+            ready
+        };
+        if !trigger_update || fired.swap(true, Ordering::SeqCst) {
             return Ok(());
+        }
+        if mode == "detach-from-update" {
+            std::fs::write(&release_path, "release").unwrap();
+            wait_for_bash_completion_marker(&completion_path);
         }
         if mode.starts_with("abort") {
             callback_abort.abort(None);
@@ -223,7 +256,12 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
                     .push(json!({"detached":detached,"activationExists":activation.exists()}));
             });
         }
-        if mode == "detach" || mode == "detach-abort" || mode == "detach-completed" {
+        if mode == "detach"
+            || mode == "detach-abort"
+            || mode == "detach-completed"
+            || mode == "detach-intent-observed"
+            || mode == "detach-from-update"
+        {
             let detached = callback_registry.detach_running().expect("fixture detach callback");
             captures
                 .lock()
@@ -231,6 +269,9 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
                 .push(json!({"detached":detached,"activationExists":activation.exists()}));
             if mode == "detach-abort" {
                 callback_abort.abort(None);
+            }
+            if mode == "detach" {
+                std::fs::write(&release_path, "release").unwrap();
             }
         }
         Ok(())
@@ -264,11 +305,31 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
         tokio::time::sleep(Duration::from_millis(250)).await;
         actual["payloadSurvived"] = json!(root.join("abort-survived").exists());
     }
+    if input["mode"] == json!("detach-intent-observed") {
+        let output = root.join("detached-jobs/session/bash_1/output.log");
+        let contains_released_output = std::fs::read_to_string(output)
+            .map(|text| text.contains("released payload output"))
+            .unwrap_or(false);
+        actual["activationIntentPresentDuringRegistration"] = json!(activation_intent_observed.load(Ordering::SeqCst));
+        actual["payloadOutputContainsReleased"] = json!(contains_released_output);
+    }
     actual
 }
 fn normalize(value: &JsValue, root: &JsString) -> JsValue {
     match value {
-        JsValue::String(text) => JsValue::String(text.replace(root, "<ROOT>")),
+        JsValue::String(text) => {
+            let text = text.replace(root, "<ROOT>");
+            let Ok(utf8) = text.to_utf8() else {
+                return JsValue::String(text);
+            };
+            if utf8.contains("\n    at ") {
+                // The approved V8-stack gap excludes frame text from this comparison.
+                let first_line = utf8.lines().next().unwrap_or_default();
+                JsValue::String(first_line.strip_prefix("Error: ").unwrap_or(first_line).into())
+            } else {
+                JsValue::String(text)
+            }
+        }
         JsValue::Array(items) => JsValue::Array(items.iter().map(|item| normalize(item, root)).collect()),
         JsValue::Object(items) => JsValue::Object(
             items
@@ -277,6 +338,17 @@ fn normalize(value: &JsValue, root: &JsString) -> JsValue {
                 .collect(),
         ),
         value => value.clone(),
+    }
+}
+
+fn wait_for_bash_completion_marker(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "foreground runner did not publish completion"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

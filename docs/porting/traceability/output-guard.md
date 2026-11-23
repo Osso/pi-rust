@@ -1,14 +1,14 @@
 # coding-agent output-guard traceability
 
-Pinned source: `packages/coding-agent/src/core/output-guard.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/output-guard.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 
-Proof: unit tests for the chunk splitter inside `crates/pi-coding-agent-data/src/core/output_guard.rs`, plus a child-process test (`crates/pi-coding-agent/tests/output_guard.rs`) that writes through the real writer and asserts byte order and takeover-flag transitions.
+Proof: five splitter unit tests in `crates/pi-coding-agent-data/src/core/output_guard.rs`; two process tests in `crates/pi-coding-agent/tests/output_guard.rs` verify ordered raw stdout, takeover-state transitions, and intact UTF-8 bytes at a surrogate boundary (one isolated probe child is ignored).
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
 | `RAW_STDOUT_MAX_CHUNK_LENGTH` | 1024 | `RAW_STDOUT_MAX_CHUNK_LENGTH` |
 | `RAW_STDOUT_RETRY_DELAY_MS` | 10 | `RAW_STDOUT_RETRY_DELAY` |
-| `splitRawStdoutText` | Newline-terminated chunks, capped at 1024 UTF-16 units | `split_raw_stdout_text`; `splits_complete_lines_as_separate_chunks`, `splits_long_lines_at_1024_units`, `prefers_a_newline_inside_the_chunk_window`, `cuts_astral_characters_at_the_utf16_boundary_like_slice` |
+| `splitRawStdoutText` | Newline-terminated chunks, capped at 1024 UTF-16 units; never split a surrogate pair between chunks | `split_raw_stdout_text`; `splits_complete_lines_as_separate_chunks`, `splits_long_lines_at_1024_units`, `prefers_a_newline_inside_the_chunk_window`, `keeps_surrogate_pairs_together_at_the_utf16_boundary`; real writer test `preserves_an_astral_character_at_a_raw_stdout_chunk_boundary` |
 | `writeRawStdout` | Empty text ignored; chunks queued in order | `write_raw_stdout`; probe test asserts order and no duplication |
 | `writeRawStdoutChunk` retry | `ENOBUFS`/`EAGAIN`/`EWOULDBLOCK` retried after 10 ms | `write_chunk_with_retry`/`is_retryable` |
 | Writer failure | `process.exit(1)` | `std::process::exit(1)` (unreachable with a healthy stdout) |
@@ -25,6 +25,6 @@ The source replaces `process.stdout.write` so stray writes are rerouted to stder
 - The writer owns a dedicated thread and an ordered channel instead of a promise chain.
 - `takeOverStdout` is idempotent and `restoreStdout` is a no-op when not taken over; both end in the same flag state as the source.
 
-## Discrepancies
+## Re-pin 258073c32 delta
 
-- Astral characters cut at the 1024-unit boundary become a lone surrogate in the source, which Node encodes as U+FFFD; the Rust port converts with `from_utf16_lossy`, producing the same replacement character.
+- When a chunk boundary would end on a high surrogate, the source moves the boundary back one UTF-16 unit. Rust now uses the same rule, so separately encoded chunks retain the complete UTF-8 character.

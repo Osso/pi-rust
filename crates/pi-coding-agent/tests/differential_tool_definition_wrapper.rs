@@ -166,7 +166,7 @@ async fn timer_update_failure_probe() {
     }
     use pi_agent_core::agent::ToolError;
     use pi_coding_agent::core::tools::bash::{
-        BashExecOptions, BashExecResult, BashOperations, BashToolOptions, create_bash_tool,
+        BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashToolOptions, create_bash_tool,
     };
     use std::sync::Arc;
     struct ScriptedBash;
@@ -176,7 +176,7 @@ async fn timer_update_failure_probe() {
             _: &'a JsString,
             _: &'a JsString,
             options: BashExecOptions,
-        ) -> pi_ai::request::BoxFuture<'a, Result<BashExecResult, ToolError>> {
+        ) -> pi_ai::request::BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
             Box::pin(async move {
                 (options.on_data)(b"first\n").map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
                 (options.on_data)(b"second\n").map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;

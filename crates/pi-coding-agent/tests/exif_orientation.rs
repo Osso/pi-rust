@@ -31,10 +31,15 @@ fn jpeg_with_orientation(orientation: u16, little_endian: bool) -> Vec<u8> {
 }
 
 fn app1_segment(tiff: &[u8]) -> Vec<u8> {
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend_from_slice(tiff);
+    app1_segment_with_payload(&payload)
+}
+
+fn app1_segment_with_payload(payload: &[u8]) -> Vec<u8> {
     let mut segment = vec![0xff, 0xe1];
-    segment.extend_from_slice(&(2u16 + 6 + tiff.len() as u16).to_be_bytes());
-    segment.extend_from_slice(b"Exif\0\0");
-    segment.extend_from_slice(tiff);
+    segment.extend_from_slice(&(2u16 + payload.len() as u16).to_be_bytes());
+    segment.extend_from_slice(payload);
     segment
 }
 
@@ -96,6 +101,16 @@ fn reads_little_and_big_endian_jpeg_orientations() {
             assert_eq!(read_exif_orientation(&bytes), orientation as u8);
         }
     }
+}
+
+#[test]
+fn reads_jpeg_exif_after_an_xmp_app1_segment() {
+    let xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>";
+    let mut jpeg = vec![0xff, 0xd8];
+    jpeg.extend_from_slice(&app1_segment_with_payload(xmp));
+    jpeg.extend_from_slice(&app1_segment(&tiff_with_orientation(2, true)));
+
+    assert_eq!(read_exif_orientation(&jpeg), 2);
 }
 
 #[test]

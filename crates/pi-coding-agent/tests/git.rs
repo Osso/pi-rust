@@ -198,17 +198,28 @@ fn rejects_incomplete_repositories() {
 }
 
 #[test]
-fn preserves_source_bug_for_git_protocol_repo_url() {
-    // Discrepancy: the pinned source emits four slashes for a `git://` URL
-    // because the generic parser reparses it with the https prefix.
+fn parses_git_protocol_urls_without_rewriting_the_scheme() {
+    for (input, repo, host) in [
+        ("git://github.com/user/repo", "git://github.com/user/repo", "github.com"),
+        (
+            "git://git.example.com/user/repo",
+            "git://git.example.com/user/repo",
+            "git.example.com",
+        ),
+    ] {
+        assert_eq!(
+            parse_git_url(&JsString::from(input)),
+            Some(source(repo, host, "user/repo", None)),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn normalizes_uppercase_url_schemes() {
     assert_eq!(
-        parse_git_url(&JsString::from("git://github.com/user/repo")),
-        Some(source(
-            "https:////github.com/user/repo",
-            "github.com",
-            "user/repo",
-            None
-        ))
+        parse_git_url(&JsString::from("HTTPS://github.com/user/repo")),
+        Some(source("https://github.com/user/repo", "github.com", "user/repo", None))
     );
 }
 

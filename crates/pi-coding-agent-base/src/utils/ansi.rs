@@ -1,17 +1,45 @@
 use std::sync::OnceLock;
 
 use pi_js_compat::js_json::JsString;
-use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::js_regex::{JsRegex, JsRegexError};
+
+const MAX_PENDING_ANSI_LENGTH: usize = 256;
 
 fn ansi_regex() -> &'static JsRegex {
     static REGEX: OnceLock<JsRegex> = OnceLock::new();
     REGEX.get_or_init(|| {
         // OSC payloads accept every UTF-16 unit until BEL, ESC\\ or C1 ST.
         JsRegex::new(
-            r"(?:\x1B\][\s\S]*?(?:\x07|\x1B\\|\u009C))|[\x1B\u009B][\[\]()#;?]*(?:[0-9]{1,4}(?:[;:][0-9]{0,4})*)?[0-9A-PR-TZcf-nq-uy=><~]",
+            r"(?:\x1B\][\s\S]*?(?:\x07|\x1B\\|\u009C))|(?:(?:\x1B\[|\u009B)[<=>]|[\x1B\u009B][\[\]()#;?]*)(?:[0-9]{1,4}(?:[;:][0-9]{0,4})*)?[0-9A-PR-TZcf-nq-uy=><~]",
         )
         .expect("the ANSI compatibility pattern must compile")
     })
+}
+
+fn unfinished_ansi_regex() -> Result<&'static JsRegex, JsRegexError> {
+    static REGEX: OnceLock<Result<JsRegex, JsRegexError>> = OnceLock::new();
+    match REGEX.get_or_init(|| {
+        JsRegex::new(
+            r"(?:\x1B\](?:[^\x07\u009C\x1B]|\x1B(?!\\))*|(?:(?:\x1B\[|\u009B)[<=>]|[\x1B\u009B][\[\]()#;?]*)(?:[0-9]{1,4}(?:[;:][0-9]{0,4})*)?)$",
+        )
+    }) {
+        Ok(regex) => Ok(regex),
+        Err(error) => Err(error.clone()),
+    }
+}
+
+/// Split off a bounded unfinished ANSI suffix before sanitizing streamed text.
+pub fn split_incomplete_ansi_suffix(value: &JsString) -> Result<(JsString, JsString), JsRegexError> {
+    if !value.contains('\u{1b}') && !value.contains('\u{9b}') {
+        return Ok((value.clone(), JsString::default()));
+    }
+    let window_start = value.len().saturating_sub(MAX_PENDING_ANSI_LENGTH);
+    let window = value.slice(window_start, value.len());
+    let Some(matched) = unfinished_ansi_regex()?.find(window) else {
+        return Ok((value.clone(), JsString::default()));
+    };
+    let split_at = window_start + matched.start();
+    Ok((value.slice(0, split_at), value.slice(split_at, value.len())))
 }
 
 /// Strip ANSI escape sequences without projecting the remaining JS string.

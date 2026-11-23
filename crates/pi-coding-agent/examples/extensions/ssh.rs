@@ -6,7 +6,9 @@ use pi_coding_agent::{
     core::{
         extensions::*,
         tools::{
-            bash::{BashExecOptions, BashExecResult, BashOperations, BashToolOptions, create_bash_tool},
+            bash::{
+                BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashToolOptions, create_bash_tool,
+            },
             edit::{EditOperations, EditToolOptions, create_edit_tool},
             read::{ReadOperations, ReadToolOptions, create_read_tool},
             tool_definition_wrapper::create_tool_definition_from_agent_tool,
@@ -148,7 +150,7 @@ impl BashOperations for Remote {
         command: &'a JsString,
         cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             let command = js_format!("cd {} && {}", self.quote_path(cwd), command);
             let mut child = command_for(&self.host, &command).spawn().map_err(|error| {
@@ -177,19 +179,20 @@ fn finish_remote_bash(
     status: std::process::ExitStatus,
     timed_out: bool,
     options: &BashExecOptions,
-) -> Result<BashExecResult, ToolError> {
+) -> Result<BashExecResult, BashOperationError> {
     if options
         .signal
         .as_ref()
         .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
     {
-        return Err(ToolError::new("aborted"));
+        return Err(ToolError::new("aborted").into());
     }
     if timed_out {
         return Err(ToolError::new(format!(
             "timeout:{}",
             js_number_to_string(options.timeout.expect("timer timeout"))
-        )));
+        ))
+        .into());
     }
     Ok(BashExecResult {
         exit_code: status.code().map(f64::from),

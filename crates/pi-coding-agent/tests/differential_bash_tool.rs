@@ -18,6 +18,12 @@ fn coding_agent_bash_tool_matches_the_pinned_typescript_source() {
         json!({"command": "printf 'red\\n'; exit 3"}),
         json!({"command": "seq 1 2500"}),
         json!({"command": "echo $PREFIX_VAR", "prefix": "export PREFIX_VAR=hello"}),
+        json!({"command": "printf '\\342'; sleep 0.05; printf 'log:' >&2; sleep 0.05; printf '\\202\\254'"}),
+        json!({"command": "printf '\\342'; sleep 0.05; printf '\\202\\254' >&2"}),
+        json!({
+            "command": "(echo tick; sleep 3) & sleep 0.2; echo boom >&2; exit 3",
+            "timeout": 1
+        }),
         json!({"command": "true", "timeout": 0}),
         json!({"command": "echo hi", "timeout": 2147484}),
     ];
@@ -35,6 +41,8 @@ fn coding_agent_bash_tool_matches_the_pinned_typescript_source() {
     assert_eq!(expected["ok"], Value::Bool(true), "{expected:?}");
 
     let path_pattern = Regex::new(r"\S*pi-bash\S*\.log").expect("path regex");
+    let elapsed_pattern =
+        Regex::new(r"The shell exited with code 3 after [0-9]+\.[0-9]+ seconds").expect("timeout elapsed pattern");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let expected_results = expected["output"].as_array().expect("oracle output array");
     assert_eq!(expected_results.len(), cases.len());
@@ -60,8 +68,8 @@ fn coding_agent_bash_tool_matches_the_pinned_typescript_source() {
             Ok(result) => json!({"ok": true, "value": result}),
             Err(error) => json!({"ok": false, "error": error.message}),
         };
-        let actual = normalize_paths(&actual, &path_pattern);
-        let expected = normalize_paths(expected, &path_pattern);
+        let actual = normalize_differential_value(&actual, &path_pattern, &elapsed_pattern);
+        let expected = normalize_differential_value(expected, &path_pattern, &elapsed_pattern);
         if actual != expected {
             let actual_text = js_json::stringify_lossless(&actual);
             let expected_text = js_json::stringify_lossless(&expected);
@@ -85,13 +93,26 @@ fn coding_agent_bash_tool_matches_the_pinned_typescript_source() {
     }
 }
 
-fn normalize_paths(value: &Value, pattern: &Regex) -> Value {
+fn normalize_differential_value(value: &Value, path_pattern: &Regex, elapsed_pattern: &Regex) -> Value {
     match value {
-        Value::String(text) => Value::String(pattern.replace_all(text, "<PATH>")),
-        Value::Array(values) => Value::Array(values.iter().map(|value| normalize_paths(value, pattern)).collect()),
+        Value::String(text) => {
+            let text = path_pattern.replace_all(text, "<PATH>");
+            Value::String(elapsed_pattern.replace_all(&text, "The shell exited with code 3 after <ELAPSED> seconds"))
+        }
+        Value::Array(values) => Value::Array(
+            values
+                .iter()
+                .map(|value| normalize_differential_value(value, path_pattern, elapsed_pattern))
+                .collect(),
+        ),
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, value)| (key.clone(), normalize_paths(value, pattern)))
+                .map(|(key, value)| {
+                    (
+                        key.clone(),
+                        normalize_differential_value(value, path_pattern, elapsed_pattern),
+                    )
+                })
                 .collect(),
         ),
         other => other.clone(),

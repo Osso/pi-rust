@@ -42,7 +42,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 ## Known gaps (current cycle)
 
 - [x] Five production mutants are killed by behavioral failures; all source restored.
-- [ ] Lone-surrogate text/details are an explicit unapproved gap pending the shared lossless TextContent/details lane; not a typed-core exclusion.
+- [ ] Lone-surrogate text/details remain an explicit unapproved gap pending the shared lossless TextContent/details lane; see the [current panel render mismatch](../porting/traceability/ask-questions-panel.md#258073c32-narrow-width-re-pin). This is not a typed-core exclusion.
 - [x] Six exact frozen malformed/unchecked answer payload cases pass, retaining source cast behavior.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 - [ ] Cancellation-vs-reply race still lacks an independent fixture.

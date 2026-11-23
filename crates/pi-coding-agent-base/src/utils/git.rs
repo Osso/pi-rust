@@ -38,12 +38,13 @@ pub enum GitSourceType {
 /// the prefix only explicit protocol URLs are accepted.
 pub fn parse_git_url(source: &JsString) -> Option<GitSource> {
     let trimmed = source.trim();
-    let has_git_prefix = trimmed.starts_with("git:");
+    let has_git_prefix = trimmed.starts_with("git:") && !trimmed.starts_with("git://");
     let url = if has_git_prefix {
         trimmed.slice(4, trimmed.len()).trim()
     } else {
         trimmed.clone()
     };
+    let url = lowercase_url_scheme(&url);
 
     if !has_git_prefix && !has_explicit_protocol(&url) {
         return None;
@@ -113,6 +114,25 @@ fn build_from_hosted_info(repo: JsString, info: HostedGitInfo, split: &SplitRef)
     let path = js_format!("{}/{}", user, info.project);
     let reference = info.committish.map(JsString::from).or_else(|| split.reference.clone());
     build_git_source(repo, info.domain.into(), path, reference)
+}
+
+fn lowercase_url_scheme(url: &JsString) -> JsString {
+    let Some(separator) = url.find("://") else {
+        return url.clone();
+    };
+    let scheme = url.slice(0, separator);
+    let is_ascii_scheme = !scheme.is_empty()
+        && scheme
+            .units()
+            .iter()
+            .all(|unit| matches!(unit, 0x41..=0x5a | 0x61..=0x7a));
+    if !is_ascii_scheme {
+        return url.clone();
+    }
+
+    let normalized_scheme = scheme.to_lowercase();
+    let url_suffix = url.slice(separator, url.len());
+    normalized_scheme + &url_suffix
 }
 
 fn has_explicit_protocol(url: &JsString) -> bool {

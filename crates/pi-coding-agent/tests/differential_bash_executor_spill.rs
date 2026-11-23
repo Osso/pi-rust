@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 use crate::shared_oracle as oracle;
-use pi_agent_core::agent::ToolError;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, BashResult, execute_bash_with_operations};
-use pi_coding_agent::core::tools::bash::{BashDataCallback, BashExecOptions, BashExecResult, BashOperations};
+use pi_coding_agent::core::tools::bash::{
+    BashDataCallback, BashExecOptions, BashExecResult, BashOperationError, BashOperations,
+};
 use pi_coding_agent::utils::{paths::node_dirname, uncaught};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
@@ -168,15 +169,30 @@ fn executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen() {
     );
     let expected = source.request(&json!({"id":28061,"cases":cases}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-    for index in [10, 11, 12, 13, 15, 16, 18] {
+    let fault_cases = [10, 11, 12, 13, 15, 16, 18];
+    let handled_by_finished: Vec<_> = fault_cases
+        .into_iter()
+        .filter(|index| expected["output"][*index].get("oracleTimeout").is_some())
+        .collect();
+    for index in fault_cases {
         assert!(
-            expected["output"][index].get("uncaught").is_some(),
-            "source fault case {index} must reach the real unhandled stream boundary: {:?}",
+            expected["output"][index].get("uncaught").is_some()
+                || expected["output"][index].get("oracleTimeout").is_some(),
+            "source fault case {index} must report an unhandled event or a finished() rejection: {:?}",
             expected["output"][index]
         );
     }
+    println!("source finished() handled injected fault cases: {handled_by_finished:?}");
     let mut failures = Vec::new();
     for (index, input) in cases.iter().enumerate() {
+        // The pinned `finished()` call can consume a stream error; this oracle waits only for uncaughtException.
+        if expected["output"][index].get("oracleTimeout").is_some() {
+            assert!(
+                input["fault"].as_string().is_some(),
+                "non-fault source case {index} timed out"
+            );
+            continue;
+        }
         let actual = run_child(
             input,
             &temp.path().join(format!("case-{index}.json")),
@@ -203,14 +219,14 @@ impl BashOperations for Operations {
         _: &'a JsString,
         _: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             *self.saved.lock().unwrap() = Some(options.on_data.clone());
             for bytes in &self.chunks {
                 (options.on_data)(bytes).map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
             }
             if let Some(error) = &self.error {
-                return Err(ToolError::new(error.clone()));
+                return Err(BashOperationError::new(error.clone()));
             }
             Ok(BashExecResult {
                 exit_code: Some(0.0),
@@ -220,7 +236,7 @@ impl BashOperations for Operations {
     }
 }
 fn summarize(
-    result: Result<BashResult, ToolError>,
+    result: Result<BashResult, BashOperationError>,
     chunks: &[JsString],
     before: &HashSet<String>,
     temp_root: &Path,

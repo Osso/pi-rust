@@ -1,6 +1,6 @@
 # Ask supervisor — common-pin map
 
-Entire `packages/coding-agent/src/core/tools/ask-supervisor.ts` at immutable `4f9e6f8a4`; native `core/tools/ask_supervisor.rs`. [Contract](../../specs/ask-supervisor.md). Shared [client](supervisor-client.md), project resolver, resident transport and control DB implementations are unchanged.
+Baseline: `packages/coding-agent/src/core/tools/ask-supervisor.ts` at immutable `4f9e6f8a4`; native `core/tools/ask_supervisor.rs`. The 258073c32 timeout re-pin is recorded below. [Contract](../../specs/ask-supervisor.md). Shared [client](supervisor-client.md), project resolver, resident transport and control DB implementations are unchanged.
 
 ## Symbol and branch coverage
 
@@ -20,6 +20,12 @@ Entire `packages/coding-agent/src/core/tools/ask-supervisor.ts` at immutable `4f
 | renderCall/renderResult Text reuse/new/setText; joined text-only result/error/empty output | Existing fallible set_text_component and render_tool_output | Exact descriptor plus14-frame history: raw units, mixed text/image, empty/error results, narrow width, reuse/reset and incompatible-component TypeErrors |
 
 The persisted-ID wording does not add a session-file requirement: source checks only the ID string, and an actual in-memory manager with a valid ID is accepted. Invalid JavaScript runtime argument field types remain outside the recorded typed API; no source-unrequested trim, clipping, fallback or validation was added.
+
+## 258073c32 timeout re-pin blocker
+
+VERIFIED: the source timeout changes from 180,000 ms to 900,000 ms, while its unchanged model-facing prompt guideline still says “up to three minutes.” Preserve that frozen prompt text.
+
+BLOCKER (VERIFIED): the current source `supervisor/client.ts` submits through `supervisor/mail.ts`; CLI lane wave 2 owns `supervisor/*`. The existing private fixture waits for a direct request-row record. In a temporary diagnostic with source/native package versions separated, the source tool returned but that responder saw no request. The original fixture also compares source package version 1.0.0 with native embedded version 0.80.3. No Rust timeout change was made; this row remains `todo` until the shared path and fixture are handled in wave 2.
 
 ## Empty ID classification
 

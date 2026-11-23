@@ -16,6 +16,12 @@ Accepted-gap checkpoint `b448fe01`: `cargo test -j4 -p pi-coding-agent --test di
 
 `read_utf8_chunks` moves the existing find stderr byte/read/repair loop unchanged into this authority for find/grep reuse. Callers retain their existing lifecycle/stop/error boundaries; no new capture loop or timer policy. Grep20 protocol +34 numeric +FD42 actual-process cases GREEN3/0 (`grep-protocol-green.log`), including malformed stderr bytes. No whole child-process source re-pin claim.
 
+## Bash stream identity for UTF-8 boundaries (258073c32)
+
+`ProcessStream` and `wait_for_child_process_streaming_by_stream` preserve stdout/stderr identity for consumers that need independent chunk state. The existing bytes-only helper wraps this callback and keeps its current shape. Bash keeps an incomplete UTF-8 suffix per pipe and flushes both suffixes on detach and process completion.
+
+VERIFIED by `differential_bash_tool`: a real shell writes a partial character to stdout, ASCII to stderr, then the rest of the character to stdout; Rust and frozen TypeScript both return `log:€`. The cross-pipe split-character control also matches frozen output.
+
 ## Footer explicit capture signal prerequisite (2026-10-24)
 
 The [capture contract](../../specs/child-process-capture.md) now takes an explicit kill signal and destroys/awaits readers before signaling/reaping on overflow. Existing wait/stream/RTK callers explicitly retain SIGKILL; footer execFile uses SIGTERM. Actual Node/Python trap RED→GREEN proves TERM and closed stdout (EPIPE), with a KILL regression and current10 child-process/3 RTK controls GREEN. See the [footer checkpoint proof](../footer-data-provider-proof.md) for revisions/artifacts. No timeout/escalation, duplicate reader, dependency or whole child-process re-pin claim is added.
@@ -67,7 +73,7 @@ existed in `child_process.rs`; the fix exposes it and deletes the ad-hoc maps.
 
 ## Discrepancies
 
-- The source leaves stdout/stderr consumption to callers listening on the streams. Rust ownership prevents shared pipe listeners, so `wait_for_child_process` drains and returns stdout/stderr together with the exit status.
+- `wait_for_child_process` drains and returns both streams with status. The stream-aware Bash helper preserves pipe identity for its independent UTF-8 boundary buffers; the legacy bytes-only helper remains available for other consumers.
 - `cross-spawn` Windows semantics (PATHEXT resolution and shebang handling) are not ported; `std::process::Command` is used on every platform.
 - The grace timer is behaviorally proven with real subprocesses rather than virtual timers.
 

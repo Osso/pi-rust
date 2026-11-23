@@ -3,7 +3,7 @@ use crate::shared_oracle as oracle;
 use pi_agent_core::agent::{AgentTool, ToolError};
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::tools::{
-    bash::{BashExecOptions, BashExecResult, BashOperations, BashTool, BashToolOptions},
+    bash::{BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashTool, BashToolOptions},
     edit::{EditOperations, EditTool, EditToolOptions},
     find::{FindOperations, FindTool, FindToolOptions},
     grep::{GrepOperations, GrepTool, GrepToolOptions},
@@ -39,8 +39,8 @@ impl BashOperations for Fault {
         _: &'a JsString,
         _: &'a JsString,
         _: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
-        Box::pin(async { Err(ToolError::new(self.0)) })
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
+        Box::pin(async { Err(BashOperationError::new(self.0)) })
     }
 }
 impl Fault {

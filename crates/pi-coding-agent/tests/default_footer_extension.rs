@@ -279,7 +279,7 @@ async fn zero_counts_omit_agents_segment() {
 }
 
 #[tokio::test]
-async fn extension_status_lines_group_goal_separately() {
+async fn extension_status_lines_group_mission_and_goal_separately() {
     let fixture = fixture(
         session_with_usage(0.0, 0.0, 0.0),
         Some(ContextUsage {
@@ -303,6 +303,12 @@ async fn extension_status_lines_group_goal_separately() {
         )),
     );
     fixture.footer_data.set_extension_status(
+        &JsString::from("mission"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("mission: maintain the project"),
+        )),
+    );
+    fixture.footer_data.set_extension_status(
         &JsString::from("multi-agent-mode"),
         Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
             JsString::from("multi-agent: proactive"),
@@ -319,9 +325,38 @@ async fn extension_status_lines_group_goal_separately() {
         statuses,
         vec![
             "bwrap ready multi-agent: proactive".to_owned(),
+            "mission: maintain the project".to_owned(),
             "goal: ship footer".to_owned()
         ]
     );
+}
+
+#[tokio::test]
+async fn mission_status_line_truncates_to_footer_width() {
+    let fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(test_model(false))).await;
+    fixture.footer_data.set_extension_status(
+        &JsString::from("goal"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("goal: ship footer"),
+        )),
+    );
+    fixture.footer_data.set_extension_status(
+        &JsString::from("mission"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("mission: maintain the project"),
+        )),
+    );
+    let footer = component(&fixture, None);
+
+    let statuses = footer
+        .render(18)
+        .into_iter()
+        .skip(2)
+        .map(|line| strip_ansi(&line))
+        .collect::<Vec<_>>();
+    assert_eq!(statuses.len(), 2, "{statuses:?}");
+    assert!(statuses[0].contains("mission:"), "{statuses:?}");
+    assert!(statuses.iter().all(|line| visible_width(line) <= 18), "{statuses:?}");
 }
 
 #[tokio::test]
@@ -345,6 +380,18 @@ async fn pwd_line_uses_override_and_restores_main_session() {
         Some(test_model(false)),
     )
     .await;
+    fixture.footer_data.set_extension_status(
+        &JsString::from("goal"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("goal: ship footer"),
+        )),
+    );
+    fixture.footer_data.set_extension_status(
+        &JsString::from("mission"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("mission: maintain the project"),
+        )),
+    );
     let footer = component(&fixture, None);
 
     fixture.footer_data.set_session_override(FooterSessionOverride {
@@ -365,6 +412,10 @@ async fn pwd_line_uses_override_and_restores_main_session() {
     let child_output = JsString::join(footer.render(160), "\n");
     let child_output = strip_ansi(&child_output);
     assert!(child_output.contains("/tmp/child • child"), "{child_output:?}");
+    assert!(
+        child_output.contains("mission: maintain the project\ngoal: ship footer"),
+        "{child_output:?}"
+    );
     assert!(!child_output.contains("/tmp/child (main)"));
     assert!(child_output.contains("in 23 out 19 cost $2.00 ctx 25.0%/100k"));
     assert!(child_output.contains("reasoner • effort high"));

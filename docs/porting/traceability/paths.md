@@ -1,6 +1,6 @@
 # Coding-agent paths
 
-Frozen source: `packages/coding-agent/src/utils/paths.ts` at `4f9e6f8a4` (118 lines). Native implementation: `crates/pi-coding-agent-base/src/utils/paths.rs`. [Node file-URL contract](../../specs/node-file-url.md).
+Frozen source: `packages/coding-agent/src/utils/paths.ts` at `258073c32c31095f6c887f64585f3820893aa130` (108 lines). Native implementation: `crates/pi-coding-agent-base/src/utils/paths.rs`. [Node file-URL contract](../../specs/node-file-url.md).
 
 ## Export and branch map
 
@@ -8,12 +8,16 @@ Frozen source: `packages/coding-agent/src/utils/paths.ts` at `4f9e6f8a4` (118 li
 |---|---|---|
 | `PathInputOptions:9–20` | Owned native UTF-16 home; trim/Unicode spaces/one @/default-on tilde options | `paths` options tests; `differential_paths`; `lossless_paths` native-home matrix |
 | `canonicalizePath:28–34` | Real filesystem walk; source catch returns exact original input on any failure | `differential_paths_boundaries::canonical_paths_follow_real_files_symlink_chains_and_source_catch_boundaries`:18 real file/directory/relative/absolute/chained/dangling/cyclic/raw-byte/socket/NUL/empty/root histories; `lossless_paths` four existing replacement-name/symlink histories |
-| `isLocalPath:41–55` | JS trim; exact case-sensitive npm/git/github/http/https/ssh exclusions | `paths`, `differential_paths`, `lossless_paths`; ordinary names, file URLs, uppercase protocols and raw units |
+| `isLocalPath:41–48` | JS trim; case-insensitive npm/git/github/http/https/ssh scheme exclusions; `file:` remains local | `paths`, `differential_paths`, `lossless_paths`; ordinary names, file URLs, uppercase protocols and raw units |
 | `normalizePath:57–79` | Exact order: optional trim, Unicode spaces, one @, eager home lookup when expansion enabled, bare~/slash expansion, literal file:// conversion | `paths`, common-pin `differential_paths`, native-unit `lossless_paths`; HOME-unset and forced NSS failure process proof in `differential_render_home` ([shared home authority](node-os.md)) |
 | `resolvePath:81–85` | Normalize input before default-option base normalization; absolute/relative POSIX resolve | Common-pin `differential_paths`, `lossless_paths` wrapper matrix and Node POSIX matrix; deleted-cwd propagation covered by `differential_read_classification` and `differential_render_home` |
 | `getCwdRelativePath:87–96` | Explicit cwd lookup; resolved cwd/path; reject .., ../ and absolute escape; empty result becomes . | `paths`, `differential_paths`, `lossless_paths`: descendant/same/ancestor/sibling/dot-prefix/raw-unit paths |
 | `formatPathRelativeToCwdOrAbsolute:98–101` | Relative within cwd, otherwise absolute; POSIX slash output | Same common-pin matrices; absolute and relative raw-unit output |
 | `markPathIgnoredByCloudSync:103–118` | Linux setfattr exact argv; ignored stdio and returned spawn errors/status; synchronous validation throws through Result | `differential_paths_boundaries`: actual-source/native NUL TypeError; real private subprocess exit23, missing executable and ENOEXEC. Exact argv/stdin EOF/raw-unit UTF-8 conversion; no child stdout/stderr leakage. Frozen package-manager caller1893 / native `ensure_npm_project` mechanically propagates original native error |
+
+## Re-pin delta: scheme matching
+
+The 258073c32 source uses a case-insensitive scheme regex for `isLocalPath`. Rust now checks the ASCII scheme prefix without changing the retained JS trim behavior. The focused path test covers uppercase and mixed-case schemes. `suite_core_4 paths::` passes 11 tests and the common-pin differential passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Shared Node file-URL authority
 

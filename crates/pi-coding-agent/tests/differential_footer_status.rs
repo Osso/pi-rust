@@ -12,7 +12,7 @@ enum Case {
     Lines(&'static [(&'static str, &'static str)]),
 }
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 15] = [
     Case::Sanitize("a\r\n\tb"),
     Case::Sanitize("  hello   world  "),
     Case::Sanitize("\r\n"),
@@ -21,6 +21,8 @@ const CASES: [Case; 13] = [
     Case::Sanitize("goal\tstatus"),
     Case::Lines(&[]),
     Case::Lines(&[("goal", "G")]),
+    Case::Lines(&[("mission", "M")]),
+    Case::Lines(&[("goal", "G"), ("mission", "M"), ("a", "A")]),
     Case::Lines(&[("z", "Z"), ("a", "A")]),
     Case::Lines(&[("b", "  B  "), ("goal", "Ship\tit"), ("a", "A")]),
     Case::Lines(&[("goal", "  ")]),

@@ -47,6 +47,7 @@ async fn reports_spawn_failures_as_code_one() {
     .await;
     assert_eq!(result.code, 1);
     assert!(result.stdout.is_empty());
+    assert_eq!(result.stderr, "spawn pi-rust-definitely-missing-binary ENOENT");
     assert!(!result.killed);
 }
 
@@ -64,7 +65,7 @@ async fn times_out_and_terminates_the_process() {
     )
     .await;
     assert!(result.killed);
-    assert_eq!(result.code, 0, "a signal exit maps to code 0");
+    assert_eq!(result.code, 143, "SIGTERM exits use 128 plus the signal number");
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "the command must not run to completion"
@@ -111,7 +112,7 @@ async fn terminates_when_the_signal_aborts_during_the_run() {
     )
     .await;
     assert!(result.killed);
-    assert_eq!(result.code, 0);
+    assert_eq!(result.code, 143);
 }
 
 #[tokio::test]
@@ -134,4 +135,40 @@ async fn ignores_non_positive_timeouts() {
 async fn decodes_invalid_utf8_lossily() {
     let result = exec_command("sh", &["-c", "printf 'a\\377b'"], &cwd(), &ExecOptions::default()).await;
     assert_eq!(result.stdout, "a\u{fffd}b");
+}
+
+#[tokio::test]
+async fn preserves_a_utf8_character_split_across_child_writes() {
+    let result = exec_command(
+        "sh",
+        &["-c", "printf '\\342'; sleep 0.05; printf '\\202\\254'"],
+        &cwd(),
+        &ExecOptions::default(),
+    )
+    .await;
+    assert_eq!(result.stdout, "€");
+}
+
+#[tokio::test]
+async fn reports_external_signal_termination_as_128_plus_the_signal_number() {
+    let result = exec_command("sh", &["-c", "kill -KILL $$"], &cwd(), &ExecOptions::default()).await;
+    assert_eq!(result.code, 137);
+    assert!(!result.killed);
+}
+
+#[tokio::test]
+async fn escalates_timeout_to_sigkill_when_the_child_ignores_sigterm() {
+    let result = exec_command(
+        "sh",
+        &["-c", "trap '' TERM; printf ready; exec sleep 6"],
+        &cwd(),
+        &ExecOptions {
+            timeout: Some(100),
+            ..ExecOptions::default()
+        },
+    )
+    .await;
+    assert_eq!(result.stdout, "ready");
+    assert_eq!(result.code, 137);
+    assert!(result.killed);
 }

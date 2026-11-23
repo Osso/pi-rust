@@ -259,6 +259,35 @@ fn panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished
     }
 }
 
+#[test]
+fn narrow_width_panel_rendering_keeps_active_tab_visible() {
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "question-panel-history-oracle.ts",
+        "packages/coding-agent/src/core/tools/ask-questions-panel.ts",
+        &[("COLORTERM", "truecolor".into())],
+    );
+    check_panel_history(
+        &mut oracle,
+        json!({
+            "id":1,
+            "questions":[
+                {"question":"Which?","header":"Database","options":[{"label":"A"},{"label":"B"}]},
+                {"question":"Which?","header":"Hosting","options":[{"label":"A"},{"label":"B"}]},
+                {"question":"Which?","header":"Caching","options":[{"label":"A"},{"label":"B"}]},
+                {"question":"Which?","header":"Monitoring","options":[{"label":"A"},{"label":"B"}]}
+            ],
+            "cases":[
+                {"width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"width":20}
+            ]
+        }),
+    );
+}
+
 fn check_panel_history(oracle: &mut oracle::TsOracle, request: Value) {
     use pi_coding_agent::core::tools::ask_questions_panel::QuestionPanel;
     use std::sync::atomic::Ordering;

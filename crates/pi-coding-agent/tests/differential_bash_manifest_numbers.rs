@@ -1,6 +1,6 @@
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::detached_bash_runner::{
-    DetachedBashLaunchManifestData, write_detached_bash_launch_manifest,
+    DetachedBashLaunchManifestData, read_detached_bash_launch_manifest, write_detached_bash_launch_manifest,
 };
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -37,6 +37,17 @@ fn detached_bash_manifest_preserves_fractional_and_existing_integer_timeouts() {
                 continue;
             }
         };
+        let source_path: JsString = temp
+            .path()
+            .join(format!("manifest-{index}.json"))
+            .to_str()
+            .unwrap()
+            .into();
+        let source_manifest = read_detached_bash_launch_manifest(&source_path).unwrap();
+        assert_eq!(
+            source_manifest.data, data,
+            "Rust must read manifest {index} written by the frozen TypeScript module"
+        );
         let path: JsString = temp
             .path()
             .join(format!("native-{index}.json"))

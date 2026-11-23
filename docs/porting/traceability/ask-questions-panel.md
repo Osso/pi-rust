@@ -8,13 +8,19 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-panel.ts` at `4f9e6f8
 | formatAnswer / hasAnswer / canSubmit | Answer::format/has_answer, can_submit | eight real frozen panel keystroke scenarios pass, including `__proto__` free text yielding `{}` via plain-object string assignment; removing this branch is killed by the differential |
 | findFreeTextTabOffset / moveToTab / advanceAfterAnswer | edit_answer / move_to_tab / advance | app.questions.next/previous defaults added to core keybindings; real keybinding/navigation differential passes |
 | inputs submit/escape / activateRow / editAnswer / handleKey | corresponding private methods | free text, Other, single, multi, partial cancel fixtures |
-| renderTabBar / renderOptionRows / renderSubmitSummary / renderBody / renderHelp | rendering methods | fresh question-panel-branches-first.log:10complete exact ANSI/UTF16 histories,99frames cover raw headers/options/descriptions/custom answers,narrow/zero widths,focus,render-request counts,invalidation,post-finish input,blank submit,Other empty/success,toggle removal,disabled Submit and custom next/previous/editor-key conflicts.7tests GREEN also retain8plain-layout histories,nonblocking inbox,failed-panel recovery and abort-through-settlement behavior; no panel production change was needed |
+| renderTabBar / renderOptionRows / renderSubmitSummary / renderBody / renderHelp | rendering methods | At the 4f9e6f8a4 baseline: 10 exact ANSI/UTF16 histories (99 frames), 8 plain-layout histories, plus nonblocking inbox, failed-panel recovery and abort-through-settlement tests. No panel production change was needed at that baseline. The 258073c32 re-pin is recorded below. |
 
-Whole-module common-pin closure, post-round-2 runtime/raw-unit/static gates: [question checkpoint](../question-tools-proof.md).
+The linked checkpoint records the `4f9e6f8a4` baseline closure, not the current re-pin: [question checkpoint](../question-tools-proof.md).
+
+## 258073c32 narrow-width re-pin
+
+The Rust panel now keeps the active tab visible and truncates the tab bar, submit-status line, and help line to the render width. `suite_tools::narrow_width_panel_rendering_keeps_active_tab_visible` passes against the frozen 258073c32 source. Touched-crate Clippy and `cargo fmt --check` also pass.
+
+GAP (UNAPPROVED, VERIFIED): `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` stops at frame 4 for a width-0 render of a single-select question containing U+D800. The question-body lines differ between Rust and the frozen oracle; this scenario has no tab or submit content. INFERRED: the mismatch is in the shared wrapping dependency, because the frozen TUI package changes `packages/tui/src/wrap-ansi.ts` between these pins and that file is outside this tools lane. No TUI algorithm was changed here; the full history remains open.
 
 ## Q18 native checkpoint
 
-Custom answers, submit actions, input events and every rendered row are `JsString`; native Input/keybinding APIs receive original UTF-16. No renderer encodes option/header/question/answer text. `raw_answer_tests::custom_and_multi_select_answers_keep_original_units` covers raw custom answer aggregation; the fresh10-history/99-frame differential and8retained real-panel histories now execute against this native checkpoint; the private raw-answer unit is GREEN with the queued formatter unit: `cargo test -j4 -p pi-coding-agent-core --lib core::tools::ask_questions` (2/0, `question-private-raw-units.log`).
+Custom answers, submit actions, input events and every rendered row are `JsString`; native Input/keybinding APIs receive original UTF-16. No renderer encodes option/header/question/answer text. `raw_answer_tests::custom_and_multi_select_answers_keep_original_units` covers raw custom answer aggregation. The ten-history/99-frame differential and eight retained histories are 4f9e6f8a4 baseline proof; the current 258073c32 narrow-width differential is separate. The private raw-answer unit is GREEN with the queued formatter unit: `cargo test -j4 -p pi-coding-agent-core --lib core::tools::ask_questions` (2/0, `question-private-raw-units.log`).
 
 Source `app.questions.next` defaults right/tab; previous left/shift-tab. Free text retains left/right editor navigation. Multiple questions or multi-select require a Submit tab; multi-select may submit an empty answer.
 
