@@ -1,6 +1,6 @@
 # resident-session.ts — frozen baseline with approved delta
 
-Frozen source: `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, whole `packages/coding-agent/src/core/resident-session.ts` read. Approved 2026-10-21: fix only the private dynamic-RegExp template's backslash escaping; public predicate unchanged. TS delta `8f8f3c2621a595ff799cd42cb4d14399cd1e286d` has the frozen pin as direct parent. Its immutable checkout and module SHA256 are in [delta-lock.json](../delta-lock.json). [Contract](../../specs/resident-session.md).
+Baseline source: `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, whole `packages/coding-agent/src/core/resident-session.ts` read. Approved 2026-10-21: fix the private dynamic-RegExp template's backslash escaping; public predicate unchanged. Re-pin delta `dccaca708` matches the live listener parent and configured role directory by real path, then returns the basename under the configured path. The earlier `8f8f3c2621a595ff799cd42cb4d14399cd1e286d` delta is in the tracked [delta lock](../delta-lock.json). [Contract](../../specs/resident-session.md).
 
 | Symbol / branch | Native / concrete proof |
 |---|---|
@@ -8,7 +8,7 @@ Frozen source: `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, whole `packages/codin
 | `isResidentSession` exact IDs and slash/backslash complete segments | Existing predicate unchanged; prior `repin_session_storage` listing matrix retained |
 | `prepareResidentSessionFile` recursive mkdir, regular-file filter, UTF-16 latest/canonical, lexical join | Reciprocal files/metadata matrix, both roles × 8 cases; Unicode U+10000 versus U+E000, symlink candidates, relative parent/dot paths |
 | Live basename insertion and precedence | Paired own-PID full snapshots, both roles × 13 cases: missing/unmatched/directory/symlink basename, lexical relative path |
-| `findLiveResidentSessionPath` | Null-agent role; absent/empty path; exact resolved dirname/extension; child-agent exclusion; owned dead/non-Pi children |
+| `findLiveResidentSessionPath` | Null-agent role; absent/empty path; `.jsonl` extension; real-path directory identity through agent-dir symlinks; return under caller spelling; child-agent exclusion; owned dead/non-Pi children. `live_resident_is_kept_when_agent_directory_uses_a_symlink_alias` compares the full TS/native snapshot. |
 | Metadata removal before unlink; immediate errors | Seven actual-source FS errors, protected unlink ordering and invalid SQLite; no invented errno/syscall on NUL argument errors |
 | Private role predicate; missing-only metadata cleanup and exact-live exemption | Full snapshots contain both separators, role-ID-only, other role, prefix/suffix lookalikes, existing/broken symlinks; frozen exact-difference contract and delta zero-difference contract |
 

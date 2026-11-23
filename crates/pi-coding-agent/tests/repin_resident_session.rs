@@ -68,6 +68,15 @@ fn fixture(root: &str, role: &str, case: &str) -> Value {
             {"sessionPath": format!("{dir}/zz_{role}.jsonl"), "id": "existing-link"}
         ]);
     }
+    if case == "self-agent-dir-symlink" {
+        let alias_dir = format!("{root}/agent-alias");
+        f["entries"].as_array_mut().unwrap().push(json!({
+            "path": alias_dir,
+            "kind": "symlink",
+            "target": format!("{root}/agent")
+        }));
+        f["agentDir"] = json!(alias_dir);
+    }
     match case {
         "canonical-only" => f["entries"] = json!([{"path": canonical}]),
         "no-matching" => {
@@ -99,6 +108,7 @@ fn fixture(root: &str, role: &str, case: &str) -> Value {
         | "self-outside"
         | "self-extension"
         | "self-symlink-dir"
+        | "self-agent-dir-symlink"
         | "self-agent"
         | "no-path"
         | "self-empty-path"
@@ -107,7 +117,7 @@ fn fixture(root: &str, role: &str, case: &str) -> Value {
         | "dead"
         | "nonpi" => {
             let path = match case {
-                "self-existing" | "self-agent" | "dead" | "nonpi" => older,
+                "self-existing" | "self-agent-dir-symlink" | "self-agent" | "dead" | "nonpi" => older,
                 "self-missing" => format!("{dir}/missing_{role}.jsonl"),
                 "self-unmatched" => format!("{dir}/unmatched.jsonl"),
                 "self-directory" => format!("{dir}/z_{role}.jsonl"),
@@ -340,6 +350,37 @@ fn frozen_approved_delta_8f8f3c26_own_pid_snapshot_differences_are_exact() {
     run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(
         oracle(),
         frozen_delta::expected_discrepancies("ownPid"),
+    );
+}
+
+#[test]
+fn live_resident_is_kept_when_agent_directory_uses_a_symlink_alias() {
+    let mut oracle = oracle();
+    let mut outputs = Vec::new();
+    for native in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().display().to_string();
+        let f = fixture(&root, "architect", "self-agent-dir-symlink");
+        if native {
+            seed_native(&f);
+        } else {
+            success(&mut oracle, "seed", &f);
+        }
+        let prepared = if native {
+            prepare_native(&f)
+        } else {
+            request(&mut oracle, "prepare", &f)
+        };
+        assert_eq!(prepared["ok"], true, "{prepared}");
+        let observed = success(&mut oracle, "inspect", &f);
+        outputs.push(normalized(json!({"prepared": prepared, "observed": observed}), &root));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert!(
+        outputs[0]["prepared"]["value"]["sessionPath"]
+            .as_str()
+            .unwrap()
+            .ends_with("agent-alias/architect-sessions/100_architect.jsonl")
     );
 }
 
