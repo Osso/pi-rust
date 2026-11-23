@@ -257,26 +257,50 @@ fn seed_pair(
     assert_eq!(source_result.as_ref().unwrap()["ok"], true, "create {agent_id}");
 }
 
+#[derive(Clone, Copy)]
+struct CancellationSpec<'a> {
+    output_label: &'a str,
+    reason: Option<&'a str>,
+    suppress_terminal_notification: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct LifecycleMutation<'a> {
+    requested_lifecycle: &'a str,
+    updated_at: &'a str,
+    cancellation: Option<CancellationSpec<'a>>,
+}
+
+fn lifecycle_mutation<'a>(
+    requested_lifecycle: &'a str,
+    updated_at: &'a str,
+    cancellation: Option<CancellationSpec<'a>>,
+) -> LifecycleMutation<'a> {
+    LifecycleMutation {
+        requested_lifecycle,
+        updated_at,
+        cancellation,
+    }
+}
+
 fn source_lifecycle(
     source: &mut oracle::TsOracle,
     database_path: &str,
     agent_id: &str,
     identity: &ProcessIdentity,
     owner: &MultiAgentRuntimeOwnerIdentity,
-    requested_lifecycle: &str,
-    updated_at: &str,
-    cancellation: Option<Value>,
+    mutation: &LifecycleMutation<'_>,
 ) -> Result<Value, String> {
     let mut input = json!({
         "sessionPath": SESSION_PATH,
         "agentId": agent_id,
         "processIdentity": identity,
         "owner": owner,
-        "requestedLifecycle": requested_lifecycle,
-        "updatedAt": updated_at
+        "requestedLifecycle": mutation.requested_lifecycle,
+        "updatedAt": mutation.updated_at
     });
-    if let Some(cancellation) = cancellation {
-        input["detachedCancellation"] = cancellation;
+    if let Some(cancellation) = mutation.cancellation {
+        input["detachedCancellation"] = source_cancellation(cancellation);
     }
     source_call(
         source,
@@ -290,9 +314,7 @@ fn native_lifecycle(
     agent_id: &str,
     identity: &ProcessIdentity,
     owner: &MultiAgentRuntimeOwnerIdentity,
-    requested_lifecycle: &str,
-    updated_at: &str,
-    cancellation: Option<DetachedCancellation>,
+    mutation: &LifecycleMutation<'_>,
 ) -> Result<Value, String> {
     match commit_multi_agent_lifecycle_mutation(
         database_path,
@@ -301,9 +323,9 @@ fn native_lifecycle(
             agent_id: agent_id.into(),
             process_identity: identity.clone(),
             owner: owner.clone(),
-            requested_lifecycle: requested_lifecycle.to_owned(),
-            updated_at: updated_at.to_owned(),
-            detached_cancellation: cancellation,
+            requested_lifecycle: mutation.requested_lifecycle.to_owned(),
+            updated_at: mutation.updated_at.to_owned(),
+            detached_cancellation: mutation.cancellation.map(native_cancellation),
         },
     ) {
         Ok(CommitMultiAgentLifecycleMutationResult::Ok { agent }) => {
@@ -316,28 +338,53 @@ fn native_lifecycle(
     }
 }
 
+#[derive(Clone)]
+struct TerminalDetails {
+    error: Option<Value>,
+    result: Option<Value>,
+}
+
+#[derive(Clone)]
+struct TerminalMutation<'a> {
+    terminal_lifecycle: &'a str,
+    event_kind: &'a str,
+    updated_at: &'a str,
+    details: Option<TerminalDetails>,
+}
+
+fn terminal_mutation<'a>(
+    terminal_lifecycle: &'a str,
+    event_kind: &'a str,
+    updated_at: &'a str,
+    details: Option<TerminalDetails>,
+) -> TerminalMutation<'a> {
+    TerminalMutation {
+        terminal_lifecycle,
+        event_kind,
+        updated_at,
+        details,
+    }
+}
+
 fn source_terminal(
     source: &mut oracle::TsOracle,
     database_path: &str,
     agent_id: &str,
     identity: &ProcessIdentity,
     owner: &MultiAgentRuntimeOwnerIdentity,
-    terminal_lifecycle: &str,
-    event_kind: &str,
-    updated_at: &str,
-    details: Option<Value>,
+    mutation: &TerminalMutation<'_>,
 ) -> Result<Value, String> {
     let mut input = json!({
         "sessionPath": SESSION_PATH,
         "agentId": agent_id,
         "processIdentity": identity,
         "owner": owner,
-        "terminalLifecycle": terminal_lifecycle,
-        "eventKind": event_kind,
-        "updatedAt": updated_at
+        "terminalLifecycle": mutation.terminal_lifecycle,
+        "eventKind": mutation.event_kind,
+        "updatedAt": mutation.updated_at
     });
-    if let Some(details) = details {
-        input["agentDetails"] = details;
+    if let Some(details) = &mutation.details {
+        input["agentDetails"] = source_terminal_details(details);
     }
     source_call(
         source,
@@ -351,10 +398,7 @@ fn native_terminal(
     agent_id: &str,
     identity: &ProcessIdentity,
     owner: &MultiAgentRuntimeOwnerIdentity,
-    terminal_lifecycle: &str,
-    event_kind: &str,
-    updated_at: &str,
-    details: AgentDetails,
+    mutation: &TerminalMutation<'_>,
 ) -> Result<Value, String> {
     match commit_multi_agent_terminal_mutation(
         database_path,
@@ -363,10 +407,10 @@ fn native_terminal(
             agent_id: agent_id.into(),
             process_identity: identity.clone(),
             owner: owner.clone(),
-            terminal_lifecycle: terminal_lifecycle.to_owned(),
-            event_kind: event_kind.to_owned(),
-            agent_details: details,
-            updated_at: updated_at.to_owned(),
+            terminal_lifecycle: mutation.terminal_lifecycle.to_owned(),
+            event_kind: mutation.event_kind.to_owned(),
+            agent_details: native_terminal_details(mutation.details.as_ref()),
+            updated_at: mutation.updated_at.to_owned(),
         },
     ) {
         Ok(CommitMultiAgentTerminalMutationResult::Ok { terminal_revision }) => {
@@ -451,22 +495,43 @@ fn assert_outbox_cross_reads(
     assert_eq!(native_outbox_rows(&JsString::from(source_path), agent_id), expected);
 }
 
-fn source_cancellation(output_label: &str, reason: Option<&str>, suppress: Option<bool>) -> Value {
-    let mut cancellation = json!({"outputLabel": output_label});
-    if let Some(reason) = reason {
+fn source_cancellation(spec: CancellationSpec<'_>) -> Value {
+    let mut cancellation = json!({"outputLabel": spec.output_label});
+    if let Some(reason) = spec.reason {
         cancellation["reason"] = json!(reason);
     }
-    if let Some(suppress) = suppress {
+    if let Some(suppress) = spec.suppress_terminal_notification {
         cancellation["suppressTerminalNotification"] = json!(suppress);
     }
     cancellation
 }
 
-fn native_cancellation(output_label: &str, reason: Option<&str>, suppress: Option<bool>) -> DetachedCancellation {
+fn native_cancellation(spec: CancellationSpec<'_>) -> DetachedCancellation {
     DetachedCancellation {
-        output_label: output_label.into(),
-        reason: reason.map(JsString::from),
-        suppress_terminal_notification: suppress,
+        output_label: spec.output_label.into(),
+        reason: spec.reason.map(JsString::from),
+        suppress_terminal_notification: spec.suppress_terminal_notification,
+    }
+}
+
+fn source_terminal_details(details: &TerminalDetails) -> Value {
+    let mut value = serde_json::Map::new();
+    if let Some(error) = &details.error {
+        value.insert("error".to_owned(), error.clone());
+    }
+    if let Some(result) = &details.result {
+        value.insert("result".to_owned(), result.clone());
+    }
+    Value::Object(value)
+}
+
+fn native_terminal_details(details: Option<&TerminalDetails>) -> AgentDetails {
+    let Some(details) = details else {
+        return AgentDetails::default();
+    };
+    AgentDetails {
+        error: details.error.as_ref().map(|value| JsValue::from(value.clone())),
+        result: details.result.as_ref().map(|value| JsValue::from(value.clone())),
     }
 }
 
@@ -542,18 +607,9 @@ fn lifecycle_transition_matrix_matches_source_for_all_states() {
             let before_native = native_agent_rows(&native_path, &agent_id);
             assert_eq!(before_source, before_native, "initial {current} state");
 
-            let source_result = source_lifecycle(
-                &mut source,
-                &source_path,
-                &agent_id,
-                &identity,
-                &owner,
-                requested,
-                UPDATE_TIME,
-                None,
-            );
-            let native_result =
-                native_lifecycle(&native_path, &agent_id, &identity, &owner, requested, UPDATE_TIME, None);
+            let mutation = lifecycle_mutation(requested, UPDATE_TIME, None);
+            let source_result = source_lifecycle(&mut source, &source_path, &agent_id, &identity, &owner, &mutation);
+            let native_result = native_lifecycle(&native_path, &agent_id, &identity, &owner, &mutation);
             assert_eq!(native_result, source_result, "{current} -> {requested}");
 
             let transition_allowed = lifecycle_transition_allowed(current, requested);
@@ -602,25 +658,16 @@ fn lifecycle_missing_agent_and_wrong_owner_refusals_preserve_state() {
     let identity = read_process_identity(std::process::id()).unwrap();
     let owner = owner();
 
+    let missing_mutation = lifecycle_mutation("waiting_for_input", UPDATE_TIME, None);
     let source_missing = source_lifecycle(
         &mut source,
         &source_path,
         "missing-agent",
         &identity,
         &owner,
-        "waiting_for_input",
-        UPDATE_TIME,
-        None,
+        &missing_mutation,
     );
-    let native_missing = native_lifecycle(
-        &native_path,
-        "missing-agent",
-        &identity,
-        &owner,
-        "waiting_for_input",
-        UPDATE_TIME,
-        None,
-    );
+    let native_missing = native_lifecycle(&native_path, "missing-agent", &identity, &owner, &missing_mutation);
     let missing_result = Ok(json!({"ok": false, "error": "agent_not_found"}));
     assert_eq!(source_missing, missing_result);
     assert_eq!(native_missing, source_missing);
@@ -640,25 +687,16 @@ fn lifecycle_missing_agent_and_wrong_owner_refusals_preserve_state() {
         session_id: "different-owner".into(),
         agent_id: None,
     };
+    let mutation = lifecycle_mutation("waiting_for_input", UPDATE_TIME, None);
     let source_result = source_lifecycle(
         &mut source,
         &source_path,
         "wrong-owner",
         &identity,
         &wrong_owner,
-        "waiting_for_input",
-        UPDATE_TIME,
-        None,
+        &mutation,
     );
-    let native_result = native_lifecycle(
-        &native_path,
-        "wrong-owner",
-        &identity,
-        &wrong_owner,
-        "waiting_for_input",
-        UPDATE_TIME,
-        None,
-    );
+    let native_result = native_lifecycle(&native_path, "wrong-owner", &identity, &wrong_owner, &mutation);
     let mismatch = Ok(json!({"ok": false, "error": "mutation_mismatch"}));
     assert_eq!(source_result, mismatch);
     assert_eq!(native_result, source_result);
@@ -692,25 +730,17 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
             &identity,
             &owner,
         );
-        let first_source = source_lifecycle(
-            &mut source,
-            &source_path,
-            &agent_id,
-            &identity,
-            &owner,
+        let first_mutation = lifecycle_mutation(
             "cancelling",
             UPDATE_TIME,
-            Some(source_cancellation("Bash output", reason, None)),
+            Some(CancellationSpec {
+                output_label: "Bash output",
+                reason,
+                suppress_terminal_notification: None,
+            }),
         );
-        let first_native = native_lifecycle(
-            &native_path,
-            &agent_id,
-            &identity,
-            &owner,
-            "cancelling",
-            UPDATE_TIME,
-            Some(native_cancellation("Bash output", reason, None)),
-        );
+        let first_source = source_lifecycle(&mut source, &source_path, &agent_id, &identity, &owner, &first_mutation);
+        let first_native = native_lifecycle(&native_path, &agent_id, &identity, &owner, &first_mutation);
         assert_eq!(first_source.as_ref().unwrap()["ok"], true);
         assert_eq!(first_source, first_native);
         assert_eq!(first_source.as_ref().unwrap()["agent"]["lifecycle"], "cancelling");
@@ -762,25 +792,24 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
             assert!(body.get("reason").is_none());
         }
 
+        let no_second_mutation = lifecycle_mutation(
+            "cancelling",
+            SUPPRESSION_TIME,
+            Some(CancellationSpec {
+                output_label: "Bash output",
+                reason: Some("duplicate"),
+                suppress_terminal_notification: None,
+            }),
+        );
         let no_second_source = source_lifecycle(
             &mut source,
             &source_path,
             &agent_id,
             &identity,
             &owner,
-            "cancelling",
-            SUPPRESSION_TIME,
-            Some(source_cancellation("Bash output", Some("duplicate"), None)),
+            &no_second_mutation,
         );
-        let no_second_native = native_lifecycle(
-            &native_path,
-            &agent_id,
-            &identity,
-            &owner,
-            "cancelling",
-            SUPPRESSION_TIME,
-            Some(native_cancellation("Bash output", Some("duplicate"), None)),
-        );
+        let no_second_native = native_lifecycle(&native_path, &agent_id, &identity, &owner, &no_second_mutation);
         assert_eq!(no_second_source, no_second_native);
         assert_eq!(no_second_source.as_ref().unwrap()["agent"]["revision"], 2);
         assert_eq!(no_second_source.as_ref().unwrap()["agent"]["updatedAt"], UPDATE_TIME);
@@ -792,25 +821,24 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
         );
         assert_eq!(native_mailbox_rows(&native_path, &agent_id), source_messages);
 
+        let suppression_mutation = lifecycle_mutation(
+            "cancelling",
+            SUPPRESSION_TIME,
+            Some(CancellationSpec {
+                output_label: "Bash output",
+                reason: None,
+                suppress_terminal_notification: Some(true),
+            }),
+        );
         let suppressed_source = source_lifecycle(
             &mut source,
             &source_path,
             &agent_id,
             &identity,
             &owner,
-            "cancelling",
-            SUPPRESSION_TIME,
-            Some(source_cancellation("Bash output", None, Some(true))),
+            &suppression_mutation,
         );
-        let suppressed_native = native_lifecycle(
-            &native_path,
-            &agent_id,
-            &identity,
-            &owner,
-            "cancelling",
-            SUPPRESSION_TIME,
-            Some(native_cancellation("Bash output", None, Some(true))),
-        );
+        let suppressed_native = native_lifecycle(&native_path, &agent_id, &identity, &owner, &suppression_mutation);
         assert_eq!(suppressed_source, suppressed_native);
         assert_eq!(suppressed_source.as_ref().unwrap()["agent"]["revision"], 3);
         assert_eq!(
@@ -829,24 +857,29 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
         );
         assert_eq!(native_mailbox_rows(&native_path, &agent_id), source_messages);
 
+        let repeated_suppression_mutation = lifecycle_mutation(
+            "cancelling",
+            "2099-01-02T03:04:08.000Z",
+            Some(CancellationSpec {
+                output_label: "Bash output",
+                reason: None,
+                suppress_terminal_notification: Some(true),
+            }),
+        );
         let repeated_suppression_source = source_lifecycle(
             &mut source,
             &source_path,
             &agent_id,
             &identity,
             &owner,
-            "cancelling",
-            "2099-01-02T03:04:08.000Z",
-            Some(source_cancellation("Bash output", None, Some(true))),
+            &repeated_suppression_mutation,
         );
         let repeated_suppression_native = native_lifecycle(
             &native_path,
             &agent_id,
             &identity,
             &owner,
-            "cancelling",
-            "2099-01-02T03:04:08.000Z",
-            Some(native_cancellation("Bash output", None, Some(true))),
+            &repeated_suppression_mutation,
         );
         assert_eq!(repeated_suppression_source, repeated_suppression_native);
         assert_eq!(repeated_suppression_source.as_ref().unwrap()["agent"]["revision"], 3);
@@ -903,27 +936,9 @@ fn terminal_transition_matrix_matches_source_and_persists_every_outbox_column() 
             let before_native = native_agent_rows(&native_path, &agent_id);
             assert_eq!(before_source, before_native, "initial terminal {current}");
 
-            let source_result = source_terminal(
-                &mut source,
-                &source_path,
-                &agent_id,
-                &identity,
-                &owner,
-                terminal_lifecycle,
-                terminal_lifecycle,
-                UPDATE_TIME,
-                None,
-            );
-            let native_result = native_terminal(
-                &native_path,
-                &agent_id,
-                &identity,
-                &owner,
-                terminal_lifecycle,
-                terminal_lifecycle,
-                UPDATE_TIME,
-                AgentDetails::default(),
-            );
+            let mutation = terminal_mutation(terminal_lifecycle, terminal_lifecycle, UPDATE_TIME, None);
+            let source_result = source_terminal(&mut source, &source_path, &agent_id, &identity, &owner, &mutation);
+            let native_result = native_terminal(&native_path, &agent_id, &identity, &owner, &mutation);
             assert_eq!(native_result, source_result, "{current} -> {terminal_lifecycle}");
 
             let replay = current == terminal_lifecycle;
@@ -999,32 +1014,13 @@ fn terminal_details_and_replay_match_source() {
         "durationMs": 41,
         "fileRefs": [{"path": "/fixture/result.txt", "label": "Result"}]
     });
-    let source_details = json!({"error": error.clone(), "result": result.clone()});
-    let native_details = AgentDetails {
-        error: Some(JsValue::from(error.clone())),
-        result: Some(JsValue::from(result.clone())),
+    let details = TerminalDetails {
+        error: Some(error.clone()),
+        result: Some(result.clone()),
     };
-    let source_result = source_terminal(
-        &mut source,
-        &source_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        Some(source_details.clone()),
-    );
-    let native_result = native_terminal(
-        &native_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        native_details.clone(),
-    );
+    let mutation = terminal_mutation("failed", "failed", UPDATE_TIME, Some(details.clone()));
+    let source_result = source_terminal(&mut source, &source_path, agent_id, &identity, &owner, &mutation);
+    let native_result = native_terminal(&native_path, agent_id, &identity, &owner, &mutation);
     assert_eq!(source_result, Ok(json!({"ok": true, "terminalRevision": 2})));
     assert_eq!(native_result, source_result);
 
@@ -1049,27 +1045,9 @@ fn terminal_details_and_replay_match_source() {
         &expected,
     );
 
-    let replay_source = source_terminal(
-        &mut source,
-        &source_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        "2099-01-02T03:04:08.000Z",
-        Some(source_details.clone()),
-    );
-    let replay_native = native_terminal(
-        &native_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        "2099-01-02T03:04:08.000Z",
-        native_details.clone(),
-    );
+    let replay_mutation = terminal_mutation("failed", "failed", "2099-01-02T03:04:08.000Z", Some(details.clone()));
+    let replay_source = source_terminal(&mut source, &source_path, agent_id, &identity, &owner, &replay_mutation);
+    let replay_native = native_terminal(&native_path, agent_id, &identity, &owner, &replay_mutation);
     assert_eq!(replay_source, source_result);
     assert_eq!(replay_native, replay_source);
     assert_eq!(source_agent_data(&mut source, &source_path, agent_id), agent_bytes);
@@ -1083,33 +1061,22 @@ fn terminal_details_and_replay_match_source() {
         &expected,
     );
 
-    let mut changed_details = source_details.clone();
-    changed_details["result"]["fileRefs"][0]["path"] = json!("/fixture/changed.txt");
-    let changed_native_details = AgentDetails {
-        error: Some(JsValue::from(error)),
-        result: Some(JsValue::from(changed_details["result"].clone())),
+    let mut changed_result = result.clone();
+    changed_result["fileRefs"][0]["path"] = json!("/fixture/changed.txt");
+    let changed_details = TerminalDetails {
+        error: Some(error.clone()),
+        result: Some(changed_result),
     };
+    let mismatch_mutation = terminal_mutation("failed", "failed", UPDATE_TIME, Some(changed_details));
     let mismatch_source = source_terminal(
         &mut source,
         &source_path,
         agent_id,
         &identity,
         &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        Some(changed_details),
+        &mismatch_mutation,
     );
-    let mismatch_native = native_terminal(
-        &native_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        changed_native_details,
-    );
+    let mismatch_native = native_terminal(&native_path, agent_id, &identity, &owner, &mismatch_mutation);
     let mismatch = Ok(json!({"ok": false, "error": "mutation_mismatch"}));
     assert_eq!(mismatch_source, mismatch);
     assert_eq!(mismatch_native, mismatch_source);
@@ -1124,27 +1091,9 @@ fn terminal_details_and_replay_match_source() {
         &expected,
     );
 
-    let no_details_source = source_terminal(
-        &mut source,
-        &source_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        None,
-    );
-    let no_details_native = native_terminal(
-        &native_path,
-        agent_id,
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        AgentDetails::default(),
-    );
+    let no_details = terminal_mutation("failed", "failed", UPDATE_TIME, None);
+    let no_details_source = source_terminal(&mut source, &source_path, agent_id, &identity, &owner, &no_details);
+    let no_details_native = native_terminal(&native_path, agent_id, &identity, &owner, &no_details);
     assert_eq!(no_details_source, source_result);
     assert_eq!(no_details_native, no_details_source);
     assert_eq!(source_agent_data(&mut source, &source_path, agent_id), agent_bytes);
@@ -1170,26 +1119,21 @@ fn terminal_missing_owner_and_descendant_refusals_preserve_state() {
         &owner,
     );
 
+    let missing_mutation = terminal_mutation("completed", "completed", UPDATE_TIME, None);
     let missing_source = source_terminal(
         &mut source,
         &source_path,
         "missing-terminal-agent",
         &identity,
         &owner,
-        "completed",
-        "completed",
-        UPDATE_TIME,
-        None,
+        &missing_mutation,
     );
     let missing_native = native_terminal(
         &native_path,
         "missing-terminal-agent",
         &identity,
         &owner,
-        "completed",
-        "completed",
-        UPDATE_TIME,
-        AgentDetails::default(),
+        &missing_mutation,
     );
     let missing = Ok(json!({"ok": false, "error": "agent_not_found"}));
     assert_eq!(missing_source, missing);
@@ -1205,26 +1149,21 @@ fn terminal_missing_owner_and_descendant_refusals_preserve_state() {
         session_id: "not-the-owner".into(),
         agent_id: None,
     };
+    let owner_mismatch_mutation = terminal_mutation("failed", "failed", UPDATE_TIME, None);
     let owner_mismatch_source = source_terminal(
         &mut source,
         &source_path,
         agent_id,
         &identity,
         &wrong_owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        None,
+        &owner_mismatch_mutation,
     );
     let owner_mismatch_native = native_terminal(
         &native_path,
         agent_id,
         &identity,
         &wrong_owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        AgentDetails::default(),
+        &owner_mismatch_mutation,
     );
     let owner_mismatch = Ok(json!({"ok": false, "error": "mutation_mismatch"}));
     assert_eq!(owner_mismatch_source, owner_mismatch);
@@ -1254,27 +1193,16 @@ fn terminal_missing_owner_and_descendant_refusals_preserve_state() {
     }
     let root_before_source = source_agent_rows(&mut source, &source_path, "descendant-root");
     let root_before_native = native_agent_rows(&native_path, "descendant-root");
+    let descendant_mutation = terminal_mutation("failed", "failed", UPDATE_TIME, None);
     let descendant_source = source_terminal(
         &mut source,
         &source_path,
         "descendant-root",
         &identity,
         &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        None,
+        &descendant_mutation,
     );
-    let descendant_native = native_terminal(
-        &native_path,
-        "descendant-root",
-        &identity,
-        &owner,
-        "failed",
-        "failed",
-        UPDATE_TIME,
-        AgentDetails::default(),
-    );
+    let descendant_native = native_terminal(&native_path, "descendant-root", &identity, &owner, &descendant_mutation);
     let descendant_error = Ok(json!({"ok": false, "error": "invalid_transition"}));
     assert_eq!(descendant_source, descendant_error);
     assert_eq!(descendant_native, descendant_source);
