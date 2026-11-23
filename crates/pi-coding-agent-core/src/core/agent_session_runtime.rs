@@ -683,6 +683,7 @@ impl AgentSessionRuntime {
                 Some(JsValue::Object(details)),
             )
             .map_err(CallbackError::from)?;
+        let session_manager = session_manager.clone();
         let cwd = session_manager.get_cwd().to_owned();
         self.repair_process_working_directory(&cwd).await?;
         let session_file = session_manager.get_session_file().cloned();
