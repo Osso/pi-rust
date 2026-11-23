@@ -1,10 +1,5 @@
-//! Actual-source filesystem/metadata interoperability, not a runtime impersonation.
-//! Frozen-baseline-with-approved-delta 8f8f3c26: frozen matrices assert exactly
-//! the 42 approved metadata differences; delta matrices assert none. Both run in
-//! the ordinary gate through the mandatory guard and tracked delta lock.
+//! Actual-source filesystem/metadata interoperability against the common pin.
 #![cfg(unix)]
-#[path = "support/resident_frozen_delta.rs"]
-mod frozen_delta;
 use crate::shared_oracle as oracle;
 
 use pi_js_compat::js_json::JsString;
@@ -20,11 +15,7 @@ use pi_coding_agent::core::session_control_db::{
 use serde_json::{Value, json};
 
 fn oracle() -> oracle::TsOracle {
-    oracle::TsOracle::spawn_with_environment(
-        "resident-session-oracle.ts",
-        "packages/coding-agent/src",
-        &[("PI_RESIDENT_SESSION_DELTA_MODULE", "".into())],
-    )
+    oracle::TsOracle::spawn("resident-session-oracle.ts", "packages/coding-agent/src")
 }
 
 fn request(oracle: &mut oracle::TsOracle, op: &str, fixture: &Value) -> Value {
@@ -281,18 +272,11 @@ fn restore_permissions(f: &Value) {
 }
 
 #[test]
-fn frozen_approved_delta_8f8f3c26_reciprocal_snapshot_differences_are_exact() {
-    run_source_created_trees_native_prepare_and_source_reader_reciprocal(
-        oracle(),
-        frozen_delta::expected_discrepancies("reciprocal"),
-    );
+fn source_native_reciprocal_file_and_metadata_snapshots_match_common_pin() {
+    run_source_created_trees_native_prepare_and_source_reader_reciprocal(oracle());
 }
 
-fn run_source_created_trees_native_prepare_and_source_reader_reciprocal(
-    mut oracle: oracle::TsOracle,
-    expected: Vec<Value>,
-) {
-    let mut mismatches = Vec::new();
+fn run_source_created_trees_native_prepare_and_source_reader_reciprocal(mut oracle: oracle::TsOracle) {
     for role in ["architect", "supervisor"] {
         for case in [
             "empty",
@@ -327,11 +311,7 @@ fn run_source_created_trees_native_prepare_and_source_reader_reciprocal(
                 );
                 outputs.push(normalized(json!({"prepared": prepared, "observed": observed}), &root));
             }
-            if let Some(difference) =
-                frozen_delta::snapshot_difference(&format!("{role}/{case}"), &outputs[0], &outputs[1]).unwrap()
-            {
-                mismatches.push(difference);
-            }
+            assert_eq!(outputs[0], outputs[1], "{role}/{case}: source/native snapshot");
             let path = outputs[0]["prepared"]["value"]["sessionPath"].as_str().unwrap();
             let expected = match case {
                 "empty" | "canonical-only" | "no-matching" => format!("{role}.jsonl"),
@@ -342,15 +322,11 @@ fn run_source_created_trees_native_prepare_and_source_reader_reciprocal(
             assert!(path.ends_with(&expected), "{case}: {path}");
         }
     }
-    frozen_delta::verify_discrepancies(&mismatches, &expected).unwrap();
 }
 
 #[test]
-fn frozen_approved_delta_8f8f3c26_own_pid_snapshot_differences_are_exact() {
-    run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(
-        oracle(),
-        frozen_delta::expected_discrepancies("ownPid"),
-    );
+fn source_native_live_listener_snapshots_match_common_pin() {
+    run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(oracle());
 }
 
 #[test]
@@ -384,11 +360,7 @@ fn live_resident_is_kept_when_agent_directory_uses_a_symlink_alias() {
     );
 }
 
-fn run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(
-    mut oracle: oracle::TsOracle,
-    expected: Vec<Value>,
-) {
-    let mut mismatches = Vec::new();
+fn run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(mut oracle: oracle::TsOracle) {
     for role in ["architect", "supervisor"] {
         for case in [
             "self-existing",
@@ -424,29 +396,17 @@ fn run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(
                 let observed = success(&mut oracle, "inspect", &f);
                 outputs.push(normalized(json!({"prepared": prepared, "observed": observed}), &root));
             }
-            if let Some(difference) =
-                frozen_delta::snapshot_difference(&format!("{role}/{case}"), &outputs[0], &outputs[1]).unwrap()
-            {
-                mismatches.push(difference);
-            }
+            assert_eq!(outputs[0], outputs[1], "{role}/{case}: source/native snapshot");
         }
     }
-    frozen_delta::verify_discrepancies(&mismatches, &expected).unwrap();
 }
 
 #[test]
-fn frozen_approved_delta_8f8f3c26_owned_child_snapshot_differences_are_exact() {
-    run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(
-        oracle(),
-        frozen_delta::expected_discrepancies("ownedChild"),
-    );
+fn source_native_owned_child_snapshots_match_common_pin() {
+    run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(oracle());
 }
 
-fn run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(
-    mut oracle: oracle::TsOracle,
-    expected: Vec<Value>,
-) {
-    let mut mismatches = Vec::new();
+fn run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(mut oracle: oracle::TsOracle) {
     for case in ["dead", "nonpi"] {
         let mut outputs = Vec::new();
         for native in [false, true] {
@@ -465,9 +425,7 @@ fn run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(
                 &root,
             ));
         }
-        if let Some(difference) = frozen_delta::snapshot_difference(case, &outputs[0], &outputs[1]).unwrap() {
-            mismatches.push(difference);
-        }
+        assert_eq!(outputs[0], outputs[1], "{case}: source/native snapshot");
         assert!(
             outputs[0]["prepared"]["value"]["sessionPath"]
                 .as_str()
@@ -475,7 +433,6 @@ fn run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(
                 .ends_with("900_supervisor.jsonl")
         );
     }
-    frozen_delta::verify_discrepancies(&mismatches, &expected).unwrap();
 }
 
 #[test]
@@ -576,6 +533,7 @@ fn run_independent_selection_unicode_relative_types_and_paired_liveness(mut orac
             "self-outside",
             "self-extension",
             "self-symlink-dir",
+            "self-agent-dir-symlink",
             "self-agent",
             "no-path",
             "self-empty-path",
@@ -625,7 +583,11 @@ fn run_independent_selection_unicode_relative_types_and_paired_liveness(mut orac
                 "empty" | "canonical-only" | "no-matching" => format!("{role}.jsonl"),
                 "underscore-prefix" => format!("_{role}.jsonl"),
                 "unicode" => format!("\u{e000}_{role}.jsonl"),
-                "self-existing" | "self-relative" | "self-trailing-slash" => format!("100_{role}.jsonl"),
+                "self-existing"
+                | "self-relative"
+                | "self-trailing-slash"
+                | "self-symlink-dir"
+                | "self-agent-dir-symlink" => format!("100_{role}.jsonl"),
                 "self-live-symlink" => format!("zz_{role}.jsonl"),
                 "self-missing" => format!("missing_{role}.jsonl"),
                 "self-unmatched" => "unmatched.jsonl".to_owned(),
@@ -695,124 +657,4 @@ fn nul_path_shared_argument_validation_boundary_is_explicit() {
         );
     }
     assert!(pi_js_compat::node_fs::node_path_argument_error(&JsString::from("/tmp/valid-path")).is_none());
-}
-
-// Only these tests select the resident delta; frozen tests keep the common pin.
-// The mandatory runner exposes verified delta-lock checkouts read-only.
-fn approved_delta_oracle() -> oracle::TsOracle {
-    let pin = resident_delta_pin();
-    let checkout = std::path::Path::new(pin["checkout"].as_str().unwrap());
-    let module = verify_resident_delta(checkout, &pin)
-        .unwrap_or_else(|error| panic!("approved resident delta unavailable (no frozen fallback): {error}"));
-    oracle::TsOracle::spawn_with_environment(
-        "resident-session-oracle.ts",
-        "packages/coding-agent/src",
-        &[("PI_RESIDENT_SESSION_DELTA_MODULE", module.into_os_string())],
-    )
-}
-
-#[test]
-fn delta_source_created_trees_native_prepare_and_source_reader_reciprocal() {
-    run_source_created_trees_native_prepare_and_source_reader_reciprocal(approved_delta_oracle(), Vec::new());
-}
-
-#[test]
-fn delta_paired_actual_self_pids_cover_live_validation_without_impersonating_pi() {
-    run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(approved_delta_oracle(), Vec::new());
-}
-
-#[test]
-fn delta_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes() {
-    run_source_owned_dead_and_live_non_pi_children_are_not_resident_runtimes(approved_delta_oracle(), Vec::new());
-}
-
-#[test]
-fn delta_independent_selection_unicode_relative_types_and_paired_liveness() {
-    run_independent_selection_unicode_relative_types_and_paired_liveness(approved_delta_oracle());
-}
-
-fn resident_delta_pin() -> Value {
-    const MODULE: &str = "packages/coding-agent/src/core/resident-session.ts";
-    let lock: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/porting/delta-lock.json"
-    )))
-    .expect("delta lock must be valid JSON");
-    let delta = lock["deltas"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|delta| delta["modules"].get(MODULE).is_some())
-        .expect("resident module must have an explicit approved delta pin");
-    json!({"checkout":delta["checkout"],"commit":delta["commit"],"module":MODULE,"moduleSha256":delta["modules"][MODULE]})
-}
-
-fn verify_resident_delta(checkout: &std::path::Path, pin: &Value) -> Result<std::path::PathBuf, String> {
-    use sha2::{Digest, Sha256};
-
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map_err(|error| format!("cannot verify resident delta HEAD at {}: {error}", checkout.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "cannot verify resident delta HEAD at {}: {}",
-            checkout.display(),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let actual = String::from_utf8_lossy(&output.stdout);
-    let expected = pin["commit"].as_str().unwrap();
-    if actual.trim() != expected {
-        return Err(format!(
-            "resident delta HEAD mismatch: expected {expected}, got {}",
-            actual.trim()
-        ));
-    }
-    let module = checkout.join(pin["module"].as_str().unwrap());
-    let bytes =
-        fs::read(&module).map_err(|error| format!("cannot read resident delta {}: {error}", module.display()))?;
-    let hash = format!("{:x}", Sha256::digest(bytes));
-    let expected_hash = pin["moduleSha256"].as_str().unwrap();
-    if hash != expected_hash {
-        return Err(format!(
-            "resident delta SHA256 mismatch: expected {expected_hash}, got {hash}"
-        ));
-    }
-    Ok(module)
-}
-
-#[test]
-fn resident_delta_selector_rejects_missing_checkout() {
-    let root = tempfile::tempdir().unwrap();
-    let pin = resident_delta_pin();
-    let error = verify_resident_delta(&root.path().join("absent"), &pin).unwrap_err();
-    assert!(error.contains("HEAD"), "{error}");
-}
-
-#[test]
-fn resident_delta_selector_rejects_wrong_commit() {
-    let pin = resident_delta_pin();
-    let lock: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/porting/source-lock.json"
-    )))
-    .unwrap();
-    let error = verify_resident_delta(std::path::Path::new(lock["worktree"].as_str().unwrap()), &pin).unwrap_err();
-    assert!(error.contains("HEAD mismatch"), "{error}");
-}
-
-#[test]
-fn resident_delta_selector_rejects_wrong_module_hash() {
-    let mut pin = resident_delta_pin();
-    let lock: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/porting/source-lock.json"
-    )))
-    .unwrap();
-    pin["commit"] = lock["commit"].clone();
-    let error = verify_resident_delta(std::path::Path::new(lock["worktree"].as_str().unwrap()), &pin).unwrap_err();
-    assert!(error.contains("SHA256 mismatch"), "{error}");
 }
