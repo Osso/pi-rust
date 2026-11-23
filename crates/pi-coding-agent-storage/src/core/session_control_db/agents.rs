@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use indexmap::IndexSet;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject as Map, JsValue as Value};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -3216,6 +3217,27 @@ pub fn get_multi_agent_mailbox_message_status(
             .as_deref()
             .and_then(super::parse_json_object_lossless)
             .and_then(|parsed| parsed.get("status").and_then(Value::as_string).cloned()))
+    })
+}
+
+/// `listLiveMultiAgentMailboxMessageIds`.
+pub fn list_live_multi_agent_mailbox_message_ids(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+) -> Result<IndexSet<JsString>, ControlDbError> {
+    let session_path: &JsString = &session_path.into();
+    let control_db_path = control_db_path.into();
+    with_control_db(&control_db_path, |db| {
+        let cutoff = super::retention::mailbox_cutoff_ms();
+        let sql = format!(
+            "SELECT message_id FROM multi_agent_mailbox_messages WHERE session_path = ? AND {} > ?",
+            super::retention::MAILBOX_CREATED_AT_MS_SQL
+        );
+        let mut statement = db.prepare(&sql)?;
+        let message_ids = statement
+            .query_map(params![session_path, cutoff], |row| row.get::<_, JsString>(0))?
+            .collect::<Result<IndexSet<_>, _>>()?;
+        Ok(message_ids)
     })
 }
 

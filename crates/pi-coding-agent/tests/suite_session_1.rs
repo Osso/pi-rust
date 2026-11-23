@@ -94,6 +94,8 @@ pub mod repin_storage_control_instance;
 pub mod repin_storage_control_legacy_owner;
 #[path = "repin_storage_control_listener_path.rs"]
 pub mod repin_storage_control_listener_path;
+#[path = "repin_storage_control_multi_agent_mailbox.rs"]
+pub mod repin_storage_control_multi_agent_mailbox;
 #[path = "repin_storage_control_multi_agent_state.rs"]
 pub mod repin_storage_control_multi_agent_state;
 #[path = "repin_storage_control_read_contention.rs"]

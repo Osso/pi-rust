@@ -156,6 +156,14 @@ async function main(): Promise<void> {
 			if (typeof implementation !== "function") throw new Error(`unknown control-db function ${fn}`);
 			return implementation(...(args ?? []));
 		}
+		if (step.op === "callSet") {
+			const [fn, args] = step.args as [string, unknown[]];
+			const implementation = api[fn];
+			if (typeof implementation !== "function") throw new Error(`unknown control-db function ${fn}`);
+			const result = implementation(...(args ?? []));
+			if (!(result instanceof Set)) throw new Error(`control-db function ${fn} did not return a Set`);
+			return Array.from(result);
+		}
 		// Fixture mutations run inside a schema initialized by the actual public API.
 		if (step.op === "fixtureExec") {
 			const [path, sql] = step.args as [string, string];
