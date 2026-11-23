@@ -21,7 +21,7 @@ const OUTBOX_QUERY: &str = r#"
     ORDER BY rowid
 "#;
 const OWNER_QUERY: &str = r#"
-    SELECT process_identity, owner_session_id, owner_agent_id
+    SELECT session_path, agent_id, process_identity, owner_session_id, owner_agent_id
     FROM multi_agent_runtime_owners
     WHERE session_path = ? AND agent_id = ?
 "#;
@@ -232,9 +232,11 @@ fn native_owner_rows(database_path: &JsString, agent_id: &str) -> Vec<Value> {
         let rows = statement
             .query_map([SESSION_PATH, agent_id], |row| {
                 Ok(json!({
-                    "process_identity": row.get::<_, Option<String>>(0)?,
-                    "owner_session_id": row.get::<_, Option<String>>(1)?,
-                    "owner_agent_id": row.get::<_, Option<String>>(2)?
+                    "session_path": row.get::<_, String>(0)?,
+                    "agent_id": row.get::<_, String>(1)?,
+                    "process_identity": row.get::<_, Option<String>>(2)?,
+                    "owner_session_id": row.get::<_, Option<String>>(3)?,
+                    "owner_agent_id": row.get::<_, Option<String>>(4)?
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;
