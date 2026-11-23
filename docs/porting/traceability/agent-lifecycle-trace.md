@@ -21,5 +21,9 @@ All 402 frozen lines audited: readonly DB lifecycle, parent adjacency/BFS and st
 
 Existing common-pin proof re-run: `cargo test -j3 -p pi-coding-agent --test suite_core_1 differential_agent_lifecycle_trace::` PASS, `/tmp/runtime-successor-lifecycle-trace.log`. The single test exercises seven same-DB/JSONL frozen viewer cases with exact JSON and displayed text; prior ownership number fixes remain covered. This module reads persistence through the shared already-proved codecs and writes none.
 
-- GAP: malformed ownership/transcript shapes, cycles/duplicate adversarial descendants, numeric extremes and exotic OS/runtime faults use the approved input/runtime gap; exact UTF-16 carriers are retained.
+## Re-pin delta 258073c32
+
+`readChildEndTurnEvents` now filters at the later of the transcript header timestamp and `agent.createdAt`, so inherited/attached transcript entries from before agent creation are not lifecycle evidence. `parseProcessIdentity` returns unbound ownership for malformed JSON; arrays and other non-object values already do so in Rust. Proof pending: `agents_core_shared_viewer::lifecycle_trace_filters_child_end_turns_before_agent_creation` and `agents_core_shared_viewer::lifecycle_trace_maps_malformed_and_array_process_identity_to_unbound`.
+
+- GAP: malformed transcript shapes, cycles/duplicate adversarial descendants, numeric extremes and exotic OS/runtime faults use the approved input/runtime gap; exact UTF-16 carriers are retained.
 No additional source bug was found. The output is a historical event list, not a reconciled lifecycle timeline.

@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 468, `gap` 23, `partial` 5, `todo` 350.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 468, `gap` 23, `partial` 6, `todo` 349.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -473,7 +473,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/cli/startup-ui.ts` | 239 | 20 | done | `crates/pi-coding-agent/src/cli/startup_ui.rs` | Whole frozen module audited; RED fixes empty custom-agent-dir truthiness,30 actual-source predicate cases. Native selector/input/themes/picker terminal and PTY setup fixtures map remaining paths; . 10 focused native/source tests GREEN (30 source predicate cases), plus real-PTY theme/analytics persistence. Warning-mode clippy PASS, no changed-line warnings. [Traceability](traceability/startup-ui.md). |
 | `coding-agent/src/config.ts` | 582 | 2 | todo | `crates/pi-coding-agent-base/src/config.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/config.rs`; Whole common-pin symbol/branch map; lossless metadata/getters and native error carriers; eight actual-frozen compiled-layout/default fixtures, 19-getter error matrix, configured-spawn rejection and 15 valid install-path controls. Typed build-manifest exclusion rejects wrong known types explicitly; compiled/embedded mapping and Windows-platform gaps explicit. [Traceability](traceability/config.md). |
 | `coding-agent/src/core/agent-activity-detail.ts` | 31 | — | done | `crates/pi-coding-agent-storage/src/core/agent_activity_detail.rs` | Whole module ported: ten-key priority, ECMAScript whitespace, 160-unit clipping with exact UTF-16. Frozen priority/whitespace/native UTF-16 differential GREEN at ccb73a6d2. [Traceability](traceability/agent-activity-detail.md). |
-| `coding-agent/src/core/agent-lifecycle-trace.ts` | 409 | — | todo | `crates/pi-coding-agent-storage/src/core/agent_lifecycle_trace.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/agent_lifecycle_trace.rs`; Whole common-pin reader/formatter audit and existing seven same-DB/files frozen viewer cases PASS; snapshot/BFS descendants, ownership, parent/child transcripts and outbox ordering. Approved malformed/cycle/runtime gap recorded. [Traceability](traceability/agent-lifecycle-trace.md). |
+| `coding-agent/src/core/agent-lifecycle-trace.ts` | 409 | — | partial | `crates/pi-coding-agent-storage/src/core/agent_lifecycle_trace.rs` | Re-pin 258073c32: child end_turn filtering now uses max(session header timestamp, agent.createdAt); malformed process identity JSON maps to unbound ownership. Focused boundary tests pending; arrays/non-object identities already map to unbound. [Traceability](traceability/agent-lifecycle-trace.md). |
 | `coding-agent/src/core/agent-session-background-compaction.ts` | 335 | — | todo | — | new on master |
 | `coding-agent/src/core/agent-session-capabilities.ts` | 66 | — | todo | — | new on master |
 | `coding-agent/src/core/agent-session-commands.ts` | 95 | — | todo | — | new on master |
