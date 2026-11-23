@@ -37,6 +37,24 @@ fn detects_upstream_request_buffer_limit_errors_as_overflow() {
 }
 
 #[test]
+fn detects_litellm_pre_call_context_window_exceeded() {
+    assert!(is_context_overflow(
+        &error_message("litellm.ContextWindowExceededError: Context Window exceeded for given call."),
+        None
+    ));
+}
+
+#[test]
+fn detects_cache_write_tokens_in_silent_and_length_stop_overflow() {
+    let mut silent = length_stop(2_001.0, 0.0, 0.0, 1.0);
+    silent.stop_reason = StopReason::Stop;
+    assert!(is_context_overflow(&silent, Some(2_000.0)));
+
+    let cache_write_only = length_stop(0.0, 0.0, 2_000.0, 0.0);
+    assert!(is_context_overflow(&cache_write_only, Some(2_000.0)));
+}
+
+#[test]
 fn detects_together_and_litellm_context_length_errors() {
     let together =
         error_message("400 The input (516368 tokens) is longer than the model's context length (262144 tokens).");
@@ -138,7 +156,7 @@ fn negative_context_window_is_truthy_like_javascript() {
 #[test]
 fn exposes_the_overflow_patterns_for_testing() {
     let patterns = get_overflow_patterns();
-    assert_eq!(patterns.len(), 25);
+    assert_eq!(patterns.len(), 26);
     assert!(patterns.iter().any(|pattern| {
         pattern
             .find("prompt is too long: 213462 tokens > 200000 maximum")

@@ -6,7 +6,7 @@ Port frozen `packages/ai/src/utils/estimate.ts` at `4f9e6f8a4`. [Traceability](.
 
 - [x] Count UTF-16 units, round up at four units per token and assign each image 4800 units.
 - [x] Count assistant text, thinking and tool-call names plus JSON arguments; estimate user and tool-result content alike.
-- [x] Use the latest positive assistant usage in array order, skipping aborted/error responses; add estimated trailing messages. Use reported total tokens or the sum of input, output and cache components.
+- [x] Use positive assistant usage only when its timestamp is at least as new as every preceding message timestamp; skip aborted/error responses and add estimated trailing messages. Use reported total tokens or the sum of input, output and cache components.
 - [x] Without usable usage, estimate all messages; context inputs also include the system prompt and complete enumerable tool definitions. Use JavaScript JSON number formatting when counting tool definitions.
 
 ## How it works
