@@ -65,7 +65,7 @@ fn uninitialized_actions() -> ExtensionActions {
         send_user_message: Arc::new(|_, _| Err(HandlerError::new(NOT_INITIALIZED))),
         append_entry: Arc::new(|_, _| Err(HandlerError::new(NOT_INITIALIZED))),
         request_resume_continuation: Arc::new(|| Err(NOT_INITIALIZED.into())),
-        set_session_name: Arc::new(|_| Err(HandlerError::new(NOT_INITIALIZED))),
+        set_session_name: Arc::new(|_, _| Err(HandlerError::new(NOT_INITIALIZED))),
         get_session_name: Arc::new(|| Err(HandlerError::new(NOT_INITIALIZED))),
         set_label: Arc::new(|_, _| Err(HandlerError::new(NOT_INITIALIZED))),
         get_active_tools: Arc::new(|| Err(HandlerError::new(NOT_INITIALIZED))),

@@ -2105,7 +2105,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             return Ok(Some(1));
         }
         session_manager
-            .set_session_name(Some(&JsString::from(name)))
+            .set_session_name(Some(&JsString::from(name)), None)
             .map_err(CallbackError::from)?;
     }
     if should_take_over_stdout {

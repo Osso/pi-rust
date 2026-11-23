@@ -147,7 +147,14 @@ fn actions() -> ExtensionActions {
         send_user_message: Arc::new(|_, _| Ok(())),
         append_entry: Arc::new(|_, _| Ok(())),
         request_resume_continuation: Arc::new(|| Ok(())),
-        set_session_name: Arc::new(|_| Ok(())),
+        set_session_name: Arc::new(|_, _| {
+            Ok(pi_coding_agent::core::session_control_db::SessionNameWriteResult {
+                name: None,
+                has_stored_value: false,
+                written: false,
+                revision: None,
+            })
+        }),
         get_session_name: Arc::new(|| Ok(None)),
         set_label: Arc::new(|_, _| Ok(())),
         get_active_tools: Arc::new(|| Ok(Vec::new())),
@@ -2105,7 +2112,7 @@ async fn attach_session_agent_attaches_a_saved_session() {
     )
     .expect("saved session");
     saved
-        .set_session_name(Some(&JsString::from("Saved Session")))
+        .set_session_name(Some(&JsString::from("Saved Session")), None)
         .expect("in-memory name");
     saved.persist_for_recovery().expect("persist header");
     let saved_id = saved.get_session_id().to_owned();

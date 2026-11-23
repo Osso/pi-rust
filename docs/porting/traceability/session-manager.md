@@ -1,5 +1,11 @@
 # coding-agent session-manager traceability
 
+## Session-name revision write delta (91f3a0265)
+
+`setSessionName(name, expectedRevision?)` returns `{name, hasStoredValue, written, revision}`. With a persisted target it writes a metadata snapshot, calls the revision-aware storage writer, and adopts the returned name state. Without a persisted target, a supplied revision returns `written: false` without changing the current name; an omitted revision updates in-memory state. The full manager row remains `todo` for the re-pin.
+
+Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares native and frozen DB writes, including a stale snapshot, stale writer, accepted revision and clear. `repin_control_sessions::in_memory_session_name_rejects_revision_checked_writes_without_mutating_state` covers the in-memory branch; the stale AgentSession event proof is in [AgentSession traceability](agent-session.md#session-names-v15-store-and-revision-write-delta-91f3a0265).
+
 ## Whole-module re-pin audit (2026-10-25, closed)
 
 [Contract](../../specs/session-manager.md) · [Exact proof ledger](../session-manager-repin-proof.md). All exports and realistic branches of the 2430-line common-pin module were audited against the current native module. This section supersedes historical partial/blocker statements below for this module only; it does not promote downstream provider or full-port acceptance.

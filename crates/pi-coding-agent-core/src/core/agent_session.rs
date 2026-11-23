@@ -46,7 +46,7 @@ use crate::core::resource_loader::{LoadedPrompts, ResourceLoader};
 use crate::core::runtime_message_markers::{
     RuntimeMessageMarker, is_duplicate_turn_guard_message as is_duplicate_turn_guard_message_marker,
 };
-use crate::core::session_control_db::RuntimeMailboxMessage;
+use crate::core::session_control_db::{RuntimeMailboxMessage, SessionNameWriteResult};
 use crate::core::session_manager::{SessionEntry, SessionManager, SessionManagerError, get_latest_compaction_entry};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerGuard, lock_settings_manager};
 use crate::core::slash_commands::builtin_slash_commands;
@@ -7081,30 +7081,30 @@ impl AgentSession {
     // Session management
     // =========================================================================
 
-    /// Sets a display name for the current session.
-    pub fn set_session_name(&self, name: &JsString) -> Result<(), AgentSessionError> {
-        lock(&self.inner.session_manager)
-            .set_session_name(Some(name))
+    /// Sets or clears the display name for the current session.
+    pub fn set_session_name(
+        &self,
+        name: Option<&JsString>,
+        expected_revision: Option<Option<f64>>,
+    ) -> Result<SessionNameWriteResult, AgentSessionError> {
+        let result = lock(&self.inner.session_manager)
+            .set_session_name(name, expected_revision)
             .map_err(|failure| error(failure.message().clone()))?;
-        let name = lock(&self.inner.session_manager).get_session_name();
-        self.emit(AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
-            event_type: "session_info_changed",
-            name: name.clone(),
-        }));
-        let session = self.clone();
-        Self::start_extension_event(async move { session.emit_session_info_changed(name).await })
+        if result.written {
+            let event = AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
+                event_type: "session_info_changed",
+                name: result.name.clone(),
+            });
+            self.emit(event);
+            let session = self.clone();
+            let name = result.name.clone();
+            Self::start_extension_event(async move { session.emit_session_info_changed(name).await })?;
+        }
+        Ok(result)
     }
 
     pub fn clear_session_name(&self) -> Result<(), AgentSessionError> {
-        lock(&self.inner.session_manager)
-            .set_session_name(None)
-            .map_err(|failure| error(failure.message().clone()))?;
-        self.emit(AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
-            event_type: "session_info_changed",
-            name: None,
-        }));
-        let session = self.clone();
-        Self::start_extension_event(async move { session.emit_session_info_changed(None).await })
+        self.set_session_name(None, None).map(|_| ())
     }
 
     pub fn update_compaction_summary(&self, entry_id: &JsString, summary: &JsString) -> Result<(), AgentSessionError> {
@@ -8431,14 +8431,17 @@ fn extension_actions(weak: Weak<Inner>) -> ExtensionActions {
         Ok(())
     });
     let name_weak = weak.clone();
-    let set_session_name: crate::core::extensions::types::SetSessionNameHandler = Arc::new(move |name: &JsString| {
-        let Some(inner) = name_weak.upgrade() else {
-            return Ok(());
-        };
-        AgentSession { inner }
-            .set_session_name(name)
-            .map_err(|failure| crate::core::extensions::types::HandlerError::new(failure.message()))
-    });
+    let set_session_name: crate::core::extensions::types::SetSessionNameHandler =
+        Arc::new(move |name: &JsString, expected_revision| {
+            let Some(inner) = name_weak.upgrade() else {
+                return Err(crate::core::extensions::types::HandlerError::new(
+                    "Session is no longer available",
+                ));
+            };
+            AgentSession { inner }
+                .set_session_name(Some(name), expected_revision)
+                .map_err(|failure| crate::core::extensions::types::HandlerError::new(failure.message()))
+        });
     let get_name_weak = weak.clone();
     let get_session_name: crate::core::extensions::types::GetSessionNameHandler =
         Arc::new(move || match get_name_weak.upgrade() {

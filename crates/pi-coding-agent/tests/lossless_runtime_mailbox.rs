@@ -180,7 +180,7 @@ fn session_name_normalization_retains_units_until_sql_text_binding() {
     }))
     .unwrap();
     write_session_metadata(&database, &metadata).unwrap();
-    write_session_name(&database, "/fixture/s", Some(&input)).unwrap();
+    write_session_name(&database, "/fixture/s", Some(&input), None).unwrap();
     assert_eq!(
         read_session_name_state(&database, "/fixture/s").unwrap().name,
         Some("\u{fffd} \tb\u{fffd}".into())

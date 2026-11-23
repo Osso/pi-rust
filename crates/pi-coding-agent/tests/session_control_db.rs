@@ -310,9 +310,15 @@ fn session_names_live_only_in_session_metadata() {
     let (_dir, db) = temp_db();
     for (id, name) in [("session-a", "Alpha"), ("session-b", "Beta")] {
         write_session_metadata(&db, &metadata(&format!("/tmp/{id}.jsonl"), id, None)).expect("metadata");
-        write_session_name(&db, format!("/tmp/{id}.jsonl"), Some(&JsString::from(name))).expect("name");
+        write_session_name(&db, format!("/tmp/{id}.jsonl"), Some(&JsString::from(name)), None).expect("name");
     }
-    write_session_name(&db, "/tmp/session-a.jsonl", Some(&JsString::from("Alpha renamed"))).expect("rename");
+    write_session_name(
+        &db,
+        "/tmp/session-a.jsonl",
+        Some(&JsString::from("Alpha renamed")),
+        None,
+    )
+    .expect("rename");
 
     let mut names: Vec<(JsString, Option<JsString>)> = list_session_metadata(&db)
         .expect("list")
@@ -328,7 +334,7 @@ fn session_names_live_only_in_session_metadata() {
         ]
     );
 
-    write_session_name(&db, "/tmp/session-a.jsonl", None).expect("clear");
+    write_session_name(&db, "/tmp/session-a.jsonl", None, None).expect("clear");
     assert_eq!(
         read_session_metadata(&db, "/tmp/session-a.jsonl")
             .expect("read")
@@ -367,7 +373,7 @@ fn session_name_normalization_matches_the_typescript_helper() {
 #[test]
 fn write_session_name_requires_a_metadata_row() {
     let (_dir, db) = temp_db();
-    let error = write_session_name(&db, "/sessions/missing.jsonl", Some(&JsString::from("Name")))
+    let error = write_session_name(&db, "/sessions/missing.jsonl", Some(&JsString::from("Name")), None)
         .expect_err("missing metadata");
     assert_eq!(
         error.message(),
@@ -382,7 +388,7 @@ fn write_session_name_requires_a_metadata_row() {
 fn generic_metadata_snapshots_preserve_dedicated_session_names() {
     let (_dir, db) = temp_db();
     write_session_metadata(&db, &metadata("/tmp/session-a.jsonl", "session-a", None)).expect("metadata");
-    write_session_name(&db, "/tmp/session-a.jsonl", Some(&JsString::from("Alpha"))).expect("name");
+    write_session_name(&db, "/tmp/session-a.jsonl", Some(&JsString::from("Alpha")), None).expect("name");
     let mut updated = metadata("/tmp/session-a.jsonl", "session-a", None);
     updated.message_count = 2;
     write_session_metadata(&db, &updated).expect("snapshot");
@@ -395,7 +401,7 @@ fn generic_metadata_snapshots_preserve_dedicated_session_names() {
         Some("Alpha".into())
     );
 
-    write_session_name(&db, "/tmp/session-a.jsonl", None).expect("clear");
+    write_session_name(&db, "/tmp/session-a.jsonl", None, None).expect("clear");
     updated.message_count = 3;
     write_session_metadata(&db, &updated).expect("snapshot after clear");
     assert_eq!(
@@ -435,7 +441,7 @@ fn updates_existing_session_metadata_without_changing_its_session_path_or_name()
 fn named_sessions_and_relocation_move_all_control_rows() {
     let (_dir, db) = temp_db();
     write_session_metadata(&db, &metadata("/sessions/old.jsonl", "id", None)).expect("metadata");
-    write_session_name(&db, "/sessions/old.jsonl", Some(&JsString::from("Named"))).expect("name");
+    write_session_name(&db, "/sessions/old.jsonl", Some(&JsString::from("Named")), None).expect("name");
     assert_eq!(
         read_session_metadata(&db, "/sessions/old.jsonl")
             .expect("read")
@@ -2131,7 +2137,8 @@ fn existing_v15_names_update_without_reentering_lifecycle_migrations() {
         [payload],
     )
     .expect("agent");
-    write_session_name(&db, "/existing", Some(&JsString::from("Existing v15 Name"))).expect("no migration required");
+    write_session_name(&db, "/existing", Some(&JsString::from("Existing v15 Name")), None)
+        .expect("no migration required");
     assert_eq!(
         read_session_name_state(&db, "/existing")
             .expect("name state")

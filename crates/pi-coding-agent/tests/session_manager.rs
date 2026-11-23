@@ -706,7 +706,7 @@ fn restores_an_explicit_name_clear_without_making_the_session_autoname_eligible(
         &metadata_row(&session_path, "cleared", &dir.display().to_string(), None),
     )
     .expect("metadata");
-    write_session_name(&control_db_path, &session_path, None).expect("explicit clear");
+    write_session_name(&control_db_path, &session_path, None, None).expect("explicit clear");
 
     let mut session = SessionManager::open(
         &JsString::from(&session_path),
@@ -772,7 +772,7 @@ fn does_not_carry_a_session_name_into_a_branched_session() {
     let mut session = SessionManager::in_memory(Some(&JsString::from("/tmp")), None).unwrap();
     let leaf_id = session.append_message(user_message("branch me", 1)).unwrap();
     session
-        .set_session_name(Some(&JsString::from("Parent Name")))
+        .set_session_name(Some(&JsString::from("Parent Name")), None)
         .expect("name");
 
     session.create_branched_session(&leaf_id).expect("branch");
@@ -1673,7 +1673,7 @@ fn appending_messages_writes_the_metadata_snapshot() {
     assert_eq!(metadata.first_message, "hello");
 
     session
-        .set_session_name(Some(&JsString::from("Named session")))
+        .set_session_name(Some(&JsString::from("Named session")), None)
         .expect("set session name");
     let metadata = read_session_metadata(&control_db, &session_file)
         .expect("read metadata")
@@ -2015,7 +2015,7 @@ fn opening_an_empty_file_resets_names_without_restoring_stale_metadata() {
         .set_metadata_control_db_path(Some(&JsString::from(&db)), Default::default())
         .expect("attach metadata");
     manager
-        .set_session_name(Some(&JsString::from("Original Name")))
+        .set_session_name(Some(&JsString::from("Original Name")), None)
         .expect("original name");
     manager
         .set_session_file(&JsString::from(&empty))

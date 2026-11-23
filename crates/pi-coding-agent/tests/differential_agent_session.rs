@@ -271,7 +271,7 @@ async fn run_rust(dir: &str) -> Value {
         .collect();
     let messages: Vec<Value> = session.messages().iter().map(message_summary).collect();
     session
-        .set_session_name(&JsString::from("Named session"))
+        .set_session_name(Some(&JsString::from("Named session")), None)
         .expect("name");
     session.abort().await.expect("abort");
     session.dispose();

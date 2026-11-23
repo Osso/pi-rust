@@ -1,5 +1,11 @@
 # `coding-agent/src/core/session-control-db.ts`
 
+## Session-name revision write delta (91f3a0265)
+
+`session_metadata.name_revision` defaults to 0 and is added to existing v15 tables. A metadata snapshot with `name` omitted preserves both the stored name and its revision; a snapshot with a name changes the stored value and increments the revision. `writeSessionName(name, expectedRevision?)` writes unconditionally when the revision is omitted, compares against `name IS NULL` for explicit `null`, and compares the numeric revision otherwise. It returns `{name, hasStoredValue, written, revision}`; a stale write returns current stored state without updating the row. A missing metadata row retains the frozen error.
+
+Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares actual frozen TypeScript and Rust database behavior for snapshot preservation, stale and accepted writes, and clear. `repin_control_schema::name_revision_is_added_to_existing_v15_databases_in_both_runtimes` checks existing-v15 migration/default behavior in both runtimes. The first test passes at `/tmp/pi-rust-repin2/storage/test-session-name-focused.log`; the migration test is pending its targeted run.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.

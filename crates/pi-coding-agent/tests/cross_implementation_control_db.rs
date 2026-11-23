@@ -136,7 +136,13 @@ fn typescript_writes_are_readable_by_rust() {
     assert_eq!(health.agent_generation, 4);
     assert_eq!(health.pid, Some(123));
     assert_eq!(health.check_latency_ms, Some(12));
-    write_session_name(&db, "/sessions/ts.jsonl", Some(&JsString::from("Updated by Rust"))).expect("Rust update");
+    write_session_name(
+        &db,
+        "/sessions/ts.jsonl",
+        Some(&JsString::from("Updated by Rust")),
+        None,
+    )
+    .expect("Rust update");
     let roundtrip = oracle_call(
         &mut oracle,
         11,
@@ -149,7 +155,7 @@ fn typescript_writes_are_readable_by_rust() {
 fn rust_writes_are_readable_by_typescript_in_source_order() {
     let (_directory, db) = temp_db();
     write_session_metadata(&db, &metadata("/sessions/rust.jsonl", "rust-session")).expect("metadata");
-    write_session_name(&db, "/sessions/rust.jsonl", Some(&JsString::from("Rust Name"))).expect("name");
+    write_session_name(&db, "/sessions/rust.jsonl", Some(&JsString::from("Rust Name")), None).expect("name");
     pi_coding_agent::core::session_control_db::post_shared_channel_message(
         &db,
         &PostSharedChannelMessageInput {

@@ -2133,7 +2133,7 @@ fn footer_cases() -> Vec<(Value, Value)> {
             let entries = {
                 let mut manager = session.session_manager();
                 manager
-                    .set_session_name(Some(&JsString::from("Test Session")))
+                    .set_session_name(Some(&JsString::from("Test Session")), None)
                     .expect("session name");
                 let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
                 assistant.usage.input = input;
@@ -2171,7 +2171,7 @@ fn footer_cases() -> Vec<(Value, Value)> {
             {
                 let mut manager = override_manager.lock().expect("override manager");
                 manager
-                    .set_session_name(Some(&JsString::from("Override Session")))
+                    .set_session_name(Some(&JsString::from("Override Session")), None)
                     .expect("override name");
                 let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
                 assistant.usage.input = 7000.0;

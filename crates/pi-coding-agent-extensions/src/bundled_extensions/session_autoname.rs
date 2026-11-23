@@ -11,17 +11,20 @@ use serde_json::json;
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
 
 const MAX_NAME_CHARS: usize = 80;
-type SharedToolName = Arc<Mutex<Option<JsString>>>;
+type SharedLastWrite = Arc<Mutex<Option<(JsString, f64)>>>;
 
 pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let name_set_by_tool: SharedToolName = Arc::new(Mutex::new(None));
+    let last_write: SharedLastWrite = Arc::new(Mutex::new(None));
     let extension = pi.clone();
     pi.register_tool(ToolDefinition {
         name: "set_session_name".into(),
         label: "Set Session Name".into(),
-        description: "Set this session's display name to a short title describing the user's request. Call it once, early in the session.".into(),
+        description: "Set a short display name for an eligible persisted main session. Skip named, explicitly cleared, ephemeral, and child sessions. If naming is refused, continue the user's task; naming is not a prerequisite for task work.".into(),
         prompt_snippet: None,
-        prompt_guidelines: Some(vec!["Call set_session_name once with a concise 2-4 word title describing the user's request, before doing substantial work.".into()]),
+        prompt_guidelines: Some(vec![
+            "Call set_session_name once, early, with a concise 2-4 word title describing the user's request only in an eligible persisted main session. Skip named, explicitly cleared, ephemeral, and child sessions.".into(),
+            "If set_session_name refuses the request, continue the user's task. Do not stop or end the turn because naming failed; naming is not a prerequisite for task work.".into(),
+        ]),
         approval_required: Some(false),
         approval_kind: None,
         parameters: json!({"type": "object", "properties": {"name": {"type": "string", "description": "Short 2-4 word session title."}}, "required": ["name"]}),
@@ -31,10 +34,10 @@ pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
         execution_mode: None,
         execute: Arc::new(move |_id, params, _signal, _update, ctx| {
             let extension = extension.clone();
-            let name_set_by_tool = name_set_by_tool.clone();
+            let last_write = last_write.clone();
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                execute_name_tool(&extension, &ctx, &params, &name_set_by_tool)
+                execute_name_tool(&extension, &ctx, &params, &last_write)
             })
         }),
         render_call: None,
@@ -46,33 +49,39 @@ fn execute_name_tool(
     pi: &ExtensionApi,
     ctx: &ExtensionContext,
     params: &JsValue,
-    name_set_by_tool: &SharedToolName,
+    last_write: &SharedLastWrite,
 ) -> Result<AgentToolResult, HandlerError> {
     let raw_name = params
         .get("name")
         .and_then(JsValue::as_string)
         .ok_or_else(|| HandlerError::new("Session name must be a string."))?;
     let name = normalize_name(raw_name);
-    let previous = name_set_by_tool
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    if let Some(refusal) = describe_refusal(ctx, &name, previous.as_ref())? {
+    if let Some(refusal) = describe_ineligible_session(ctx, &name)? {
         return Ok(name_result(refusal, JsString::default(), Some(true)));
     }
-    pi.set_session_name(&name)?;
-    *name_set_by_tool
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.clone());
+
+    let session_id = ctx.session_manager()?.get_session_id();
+    let expected_revision = {
+        let last_write = last_write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match last_write.as_ref() {
+            Some((last_session_id, revision)) if last_session_id == &session_id => Some(*revision),
+            _ => None,
+        }
+    };
+    let result = pi.set_session_name(&name, Some(expected_revision))?;
+    let Some(revision) = result.revision.as_ref().copied().filter(|_| result.written) else {
+        return Ok(name_result(
+            describe_write_refusal(&result),
+            JsString::default(),
+            Some(true),
+        ));
+    };
+    *last_write.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((session_id, revision as f64));
     let message = JsString::from("Session name set to \"") + &name + "\".";
     Ok(name_result(message, name, None))
 }
 
-fn describe_refusal(
-    ctx: &ExtensionContext,
-    name: &JsString,
-    name_set_by_tool: Option<&JsString>,
-) -> Result<Option<JsString>, HandlerError> {
+fn describe_ineligible_session(ctx: &ExtensionContext, name: &JsString) -> Result<Option<JsString>, HandlerError> {
     if name.is_empty() {
         return Ok(Some("Session name must be a non-empty string.".into()));
     }
@@ -80,24 +89,20 @@ fn describe_refusal(
     if ctx.multi_agent_agent_id()?.is_some_and(|id| !id.is_empty()) || manager.is_subagent_session() {
         return Ok(Some("Child agent sessions cannot be named.".into()));
     }
-    let manager = manager;
     if manager.get_session_file().is_none() {
         return Ok(Some("Only persisted sessions can be named.".into()));
     }
-    let current_name = manager.get_session_name();
-    if current_name.is_none() && manager.has_session_name_state() {
-        return Ok(Some(
-            "The session name was cleared explicitly; leave it unnamed.".into(),
-        ));
-    }
-    if let Some(current) = current_name.as_ref()
-        && Some(current) != name_set_by_tool
-    {
-        return Ok(Some(
-            JsString::from("The session is already named \"") + current + "\".",
-        ));
-    }
     Ok(None)
+}
+
+fn describe_write_refusal(result: &crate::core::session_control_db::SessionNameWriteResult) -> JsString {
+    if let Some(name) = result.name.as_ref() {
+        return JsString::from("The session is already named \"") + name + "\".";
+    }
+    if result.has_stored_value {
+        return "The session name was cleared explicitly; leave it unnamed.".into();
+    }
+    "The stored session name changed or is not available.".into()
 }
 
 fn normalize_name(raw_name: &JsString) -> JsString {
@@ -107,17 +112,34 @@ fn normalize_name(raw_name: &JsString) -> JsString {
         .filter(|word| !word.is_empty())
         .map(|word| JsString::from_utf16(word.to_vec()));
     let collapsed = JsString::join(words, " ");
-    if collapsed.len() <= MAX_NAME_CHARS {
+    let boundaries = code_point_boundaries(collapsed.units());
+    if boundaries.len() - 1 <= MAX_NAME_CHARS {
         return collapsed;
     }
-    let bounded = collapsed.slice(0, MAX_NAME_CHARS + 1);
+    let bounded = collapsed.slice(0, boundaries[MAX_NAME_CHARS + 1]);
     let end = bounded
         .units()
         .iter()
         .rposition(|unit| *unit == u16::from(b' '))
         .filter(|index| *index > 0)
-        .unwrap_or(MAX_NAME_CHARS);
+        .unwrap_or(boundaries[MAX_NAME_CHARS]);
     bounded.slice(0, end).trim()
+}
+
+// Match Array.from: consume valid pairs together and keep lone surrogates as one unit.
+fn code_point_boundaries(units: &[u16]) -> Vec<usize> {
+    let mut boundaries = Vec::new();
+    boundaries.push(0);
+    let mut index = 0;
+    while index < units.len() {
+        let is_surrogate_pair = (0xd800..=0xdbff).contains(&units[index])
+            && units
+                .get(index + 1)
+                .is_some_and(|unit| (0xdc00..=0xdfff).contains(unit));
+        index += if is_surrogate_pair { 2 } else { 1 };
+        boundaries.push(index);
+    }
+    boundaries
 }
 
 fn name_result(message: JsString, name: JsString, is_error: Option<bool>) -> AgentToolResult {

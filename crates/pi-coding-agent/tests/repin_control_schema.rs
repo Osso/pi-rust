@@ -89,6 +89,70 @@ fn fresh_schema_adds_frozen_migration_columns_in_both_initialization_orders() {
 }
 
 #[test]
+fn name_revision_is_added_to_existing_v15_databases_in_both_runtimes() {
+    let legacy_schema = "
+        CREATE TABLE session_metadata (
+            session_path TEXT PRIMARY KEY,
+            id TEXT NOT NULL,
+            cwd TEXT NOT NULL,
+            name TEXT,
+            parent_session_path TEXT,
+            archived_at TEXT,
+            goal_json TEXT,
+            is_subagent INTEGER NOT NULL DEFAULT 0,
+            subagent_name TEXT,
+            model_provider TEXT,
+            model_id TEXT,
+            thinking_level TEXT,
+            created_at TEXT NOT NULL,
+            modified_at TEXT NOT NULL,
+            message_count INTEGER NOT NULL,
+            first_message TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO session_metadata (
+            session_path, id, cwd, name, created_at, modified_at, message_count, first_message, updated_at
+        ) VALUES (
+            '/fixture/s', 's', '/repo', 'Legacy name',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 0, '', '2026-01-01T00:00:00.000Z'
+        );
+        PRAGMA user_version = 15;
+    ";
+    let create_legacy_database = |path: &str| {
+        let raw = rusqlite::Connection::open(path).unwrap();
+        raw.execute_batch(legacy_schema).unwrap();
+    };
+    let read_revision = |path: &str| {
+        let raw = rusqlite::Connection::open(path).unwrap();
+        raw.query_row(
+            "SELECT name_revision FROM session_metadata WHERE session_path = '/fixture/s'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+
+    let rust_dir = tempfile::tempdir().unwrap();
+    let rust_db = rust_dir.path().join("control.sqlite").display().to_string();
+    create_legacy_database(&rust_db);
+    let rust_row = read_session_metadata(&rust_db, "/fixture/s").unwrap().unwrap();
+    assert_eq!(rust_row.name.as_ref(), Some(&"Legacy name".into()));
+    assert_eq!(read_revision(&rust_db), 0);
+
+    let ts_dir = tempfile::tempdir().unwrap();
+    let ts_db = ts_dir.path().join("control.sqlite").display().to_string();
+    create_legacy_database(&ts_db);
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let response = ts.request(&json!({
+        "id": 1,
+        "steps": [{"op": "call", "args": ["readSessionMetadata", [ts_db, "/fixture/s"]]}]
+    }));
+    assert_eq!(response["output"][0]["ok"], true, "{response}");
+    assert_eq!(response["output"][0]["value"]["name"], "Legacy name");
+    assert_eq!(read_revision(&ts_db), 0);
+}
+
+#[test]
 fn concurrent_processes_initialize_shared_control_databases_without_column_races() {
     let tmp = tempfile::tempdir().unwrap();
     let start_at = std::time::SystemTime::now()

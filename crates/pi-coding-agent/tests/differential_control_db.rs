@@ -86,9 +86,24 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
             to_value(list_archived_session_metadata(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
         "writeSessionName" => {
-            write_session_name(arg_str(args, 0)?, arg_str(args, 1)?, arg(args, 2)?.as_string())
-                .map_err(|error| error.message().to_owned())?;
-            Ok(Value::Null)
+            let expected_revision = match args.get(3) {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(value) => Some(Some(
+                    value
+                        .as_f64()
+                        .ok_or_else(|| "expectedRevision must be a number or null".to_owned())?,
+                )),
+            };
+            to_value(
+                write_session_name(
+                    arg_str(args, 0)?,
+                    arg_str(args, 1)?,
+                    arg(args, 2)?.as_string(),
+                    expected_revision,
+                )
+                .map_err(|error| error.message().to_owned())?,
+            )
         }
         "readSessionNameState" => to_value(
             read_session_name_state(arg_str(args, 0)?, arg_str(args, 1)?)

@@ -83,7 +83,7 @@ fn seed(manager: &Arc<Mutex<SessionManager>>, data: &Value) {
         manager
             .lock()
             .unwrap()
-            .set_session_name(Some(&raw(&data["name"])))
+            .set_session_name(Some(&raw(&data["name"])), None)
             .unwrap();
     }
     for entry in data["entries"].as_array().unwrap() {
@@ -216,7 +216,7 @@ async fn compare_request(oracle: &mut oracle::TsOracle, mut request: Value) -> O
                     .1
                     .lock()
                     .unwrap()
-                    .set_session_name(Some(&raw(&step["value"])))
+                    .set_session_name(Some(&raw(&step["value"])), None)
                     .unwrap();
             }
             "invalidate" => footer.invalidate(),
