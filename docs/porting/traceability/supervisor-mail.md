@@ -20,7 +20,7 @@ VERIFIED: the pinned question response union includes `answer` with exact questi
 
 ## Frozen-source proof
 
-Tests are present; targeted verification is pending.
+VERIFIED: the mail module passes 7/7 focused tests (`/tmp/pi-rust-repin2/storage2/test-mail-final6.log`); routed persistence/cancellation passes 1/1 (`test-routes-final1.log`); parser cases pass 4/4 (`test-question-parser-final3.log`); and the existing request validator passes 1/1 (`test-supervisor-db-final1.log`).
 
 - `repin_control_requests::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways` — TypeScript and Rust create/read routed rows; source and native cancellation cover pending and completed-question states; exact route JSON with an unknown nested property is compared.
 - `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` — source and native remote request/cancel/reply producers write byte-identical JSON bodies.
@@ -32,5 +32,7 @@ Tests are present; targeted verification is pending.
 - `differential_supervisor_service::parsed_responses_match_the_typescript_module` and `question_response_preserves_lone_surrogate_keys_both_ways` — wrapper-without-payload and payload-aware parsing compare with the pinned parser; accepted Rust responses are parsed by the source module, including malformed-list filtering, missing/extra questions, blank answers/reasons, escalation, error, and a lone-surrogate question key. Current prompt-text parity is outside this mail slice.
 
 ## Boundaries
+
+VERIFIED: the broad `--test supervisor` target had 5 failures because the frozen-source oracle reports `ERR_MODULE_NOT_FOUND` for `/home/osso/.worktrees/pi-rust-source-258073c32/packages/coding-agent/src/supervisor/main.ts`; 14 other tests passed. The targeted response-kind test passes 1/1 (`/tmp/pi-rust-repin2/storage2/test-supervisor-question-parser-final3.log`). This is a source-oracle import blocker, not proof of a mail failure.
 
 The `inspect-session.ts` description and `host-relay-store.ts` inspection/not-running/expiry branches are a later part of this storage slice. VERIFIED: Rust `response_tool.rs` still lacks the pinned `answer`, `answers`, and `escalate` schema fields; that separate source row is not included here. The caller rows `ask-supervisor` and `ask-questions` remain in the tools lane.
