@@ -16,7 +16,7 @@ pub fn session_name_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             Box::pin(async move {
                 let name = args.trim();
                 let message = if !name.is_empty() {
-                    api.set_session_name(&name)?;
+                    api.set_session_name(&name, None)?;
                     js_format!("Session named: {}", name)
                 } else {
                     match api.get_session_name()?.filter(|name| !name.is_empty()) {

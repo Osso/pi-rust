@@ -3,12 +3,10 @@
 use std::collections::VecDeque;
 
 use pi_agent_core::AgentMessage;
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 use serde::Deserialize;
 
-use super::runtime_mailbox_transcript::{
-    RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE, mailbox_store_refs_equal, read_accepted_runtime_mailbox_store_refs,
-};
+use super::runtime_mailbox_transcript::{RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE, is_mailbox_store_ref_accepted};
 use super::session_control_db::{
     ControlDbError, RuntimeMailboxMessage, RuntimeMailboxStoreRef, deliver_runtime_mailbox_message,
     read_runtime_mailbox_message_for_delivery, release_runtime_mailbox_message_claim,
@@ -140,23 +138,13 @@ pub fn release_unaccepted_runtime_mailbox_messages(
     if messages.is_empty() {
         return Ok(());
     }
-    let accepted = read_accepted_runtime_mailbox_store_refs(session.get_session_file())?;
+    let entries = session.get_entries();
     for message in messages {
-        let expected = pi_js_compat::js_json::to_value(&message.store_ref).map_err(control_error)?;
-        if !contains_receipt(&accepted, &expected)? {
+        if !is_mailbox_store_ref_accepted(&entries, &message.store_ref)? {
             release_runtime_mailbox_message_claim(control_db_path, message.id)?;
         }
     }
     Ok(())
-}
-
-fn contains_receipt(accepted: &[JsValue], expected: &JsValue) -> Result<bool, ControlDbError> {
-    for reference in accepted {
-        if mailbox_store_refs_equal(reference, expected)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub fn read_runtime_mailbox_tool_delivery(

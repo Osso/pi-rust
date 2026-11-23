@@ -34,8 +34,11 @@ pub(crate) fn cleanup_expired_messages(db: &Connection) -> Result<(), ControlDbE
 }
 pub(super) fn cleanup_expired_messages_at(db: &Connection, now_ms: i64) -> Result<(), ControlDbError> {
     let cutoff = now_ms - MAILBOX_MESSAGE_RETENTION_MS;
+    let cutoff_iso = crate::utils::iso_time::format_iso_millis(cutoff);
     cleanup_expired_mailbox_messages(db, cutoff)?;
-    cleanup_expired_channel_messages(db, &crate::utils::iso_time::format_iso_millis(cutoff))
+    cleanup_expired_channel_messages(db, &cutoff_iso)?;
+    cleanup_expired_supervisor_requests(db, &cutoff_iso)?;
+    cleanup_expired_terminal_agents(db, &cutoff_iso)
 }
 
 fn cleanup_expired_mailbox_messages(db: &Connection, cutoff: i64) -> Result<(), ControlDbError> {
@@ -72,4 +75,76 @@ fn cleanup_expired_channel_messages(db: &Connection, cutoff: &str) -> Result<(),
         )?;
     }
     Ok(())
+}
+
+fn cleanup_expired_supervisor_requests(db: &Connection, cutoff: &str) -> Result<(), ControlDbError> {
+    let finished = "status IN ('completed', 'cancelled') AND completed_at <= ?";
+    let due = db
+        .query_row(
+            &format!("SELECT 1 FROM supervisor_requests WHERE {finished} LIMIT 1"),
+            params![cutoff],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if due {
+        db.execute(
+            &format!("DELETE FROM supervisor_requests WHERE {finished}"),
+            params![cutoff],
+        )?;
+    }
+    Ok(())
+}
+
+const EXPIRED_TERMINAL_AGENT_SQL: &str = r#"WITH active_parent AS MATERIALIZED (
+    SELECT DISTINCT session_path, json_extract(data, '$.parentId') AS agent_id FROM multi_agent_agents
+    WHERE json_valid(data) AND json_extract(data, '$.parentId') IS NOT NULL
+        AND json_extract(data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted')
+)
+SELECT agent.session_path, agent.agent_id FROM multi_agent_agents AS agent
+WHERE (CASE WHEN json_valid(agent.data) THEN json_extract(agent.data, '$.updatedAt') END) <= ?
+    AND json_extract(agent.data, '$.lifecycle') IN ('completed', 'failed', 'aborted')
+    AND NOT EXISTS (
+        SELECT 1 FROM json_each(agent.data, '$.result.fileRefs') AS file_ref
+        WHERE json_extract(file_ref.value, '$.label') IN ('Bash output', 'Pyrun output')
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM multi_agent_terminal_outbox AS outbox
+        WHERE outbox.session_path = agent.session_path AND outbox.agent_id = agent.agent_id
+            AND outbox.delivered_at IS NULL
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM active_parent
+        WHERE active_parent.session_path = agent.session_path AND active_parent.agent_id = agent.agent_id
+    )"#;
+
+pub(super) const TERMINAL_AGENT_ROW_TABLES: [&str; 3] = [
+    "multi_agent_terminal_outbox",
+    "multi_agent_runtime_owners",
+    "multi_agent_agents",
+];
+
+fn cleanup_expired_terminal_agents(db: &Connection, cutoff: &str) -> Result<(), ControlDbError> {
+    let mut statement = db.prepare(EXPIRED_TERMINAL_AGENT_SQL)?;
+    let expired = statement
+        .query_map(params![cutoff], |row| {
+            Ok((row.get::<_, JsString>(0)?, row.get::<_, JsString>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if expired.is_empty() {
+        return Ok(());
+    }
+
+    let mut delete_rows = TERMINAL_AGENT_ROW_TABLES
+        .iter()
+        .map(|table| db.prepare(&format!("DELETE FROM {table} WHERE session_path = ? AND agent_id = ?")))
+        .collect::<Result<Vec<_>, _>>()?;
+    super::with_immediate_transaction(db, |_| {
+        for (session_path, agent_id) in &expired {
+            for statement in &mut delete_rows {
+                statement.execute(params![session_path, agent_id])?;
+            }
+        }
+        Ok(())
+    })
 }

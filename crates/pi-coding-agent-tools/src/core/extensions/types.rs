@@ -35,7 +35,7 @@ use crate::core::model_registry::ProviderConfigInput;
 use crate::core::model_resolver::ScopedModel;
 use crate::core::multi_agent_store::MultiAgentStore;
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
-use crate::core::session_control_db::RuntimeMailboxMessage;
+use crate::core::session_control_db::{RuntimeMailboxMessage, SessionNameWriteResult};
 use crate::core::session_manager::{
     BranchSummaryEntry, CompactionEntry, CustomEntry, SessionEntry, SharedSessionManager,
 };
@@ -3010,7 +3010,8 @@ pub type SendMessageHandler =
 pub type SendUserMessageHandler =
     Arc<dyn Fn(UserMessageContent, Option<SendUserMessageOptions>) -> Result<(), HandlerError> + Send + Sync>;
 pub type AppendEntryHandler = Arc<dyn Fn(&JsString, Option<JsValue>) -> Result<(), HandlerError> + Send + Sync>;
-pub type SetSessionNameHandler = Arc<dyn Fn(&JsString) -> Result<(), HandlerError> + Send + Sync>;
+pub type SetSessionNameHandler =
+    Arc<dyn Fn(&JsString, Option<Option<f64>>) -> Result<SessionNameWriteResult, HandlerError> + Send + Sync>;
 pub type GetSessionNameHandler = Arc<dyn Fn() -> Result<Option<JsString>, HandlerError> + Send + Sync>;
 pub type SetLabelHandler = Arc<dyn Fn(&JsString, Option<&JsString>) -> Result<(), HandlerError> + Send + Sync>;
 pub type GetActiveToolsHandler = Arc<dyn Fn() -> Result<Vec<String>, HandlerError> + Send + Sync>;
@@ -3603,9 +3604,14 @@ impl ExtensionApi {
         (self.runtime.actions().request_resume_continuation)()
     }
 
-    pub fn set_session_name(&self, name: &JsString) -> Result<(), HandlerError> {
+    /// Set a display name, optionally only when the stored revision matches.
+    pub fn set_session_name(
+        &self,
+        name: &JsString,
+        expected_revision: Option<Option<f64>>,
+    ) -> Result<SessionNameWriteResult, HandlerError> {
         self.runtime.assert_active()?;
-        (self.runtime.actions().set_session_name)(name)
+        (self.runtime.actions().set_session_name)(name, expected_revision)
     }
 
     pub fn get_session_name(&self) -> Result<Option<JsString>, HandlerError> {

@@ -10,10 +10,11 @@ use pi_js_compat::js_json::JsString;
 use std::thread;
 
 use pi_coding_agent::core::session_control_db::{
-    PostSharedChannelMessageInput, RuntimeMailboxAddress, WritableSessionMetadata, list_shared_channel_messages_after,
-    read_prompt_history, read_session_health, read_session_metadata, read_session_name_state, write_session_metadata,
-    write_session_name,
+    PostArchitectRequestInput, PostSharedChannelMessageInput, RuntimeMailboxAddress, WritableSessionMetadata,
+    list_pending_architect_requests, list_shared_channel_messages_after, post_architect_request, read_prompt_history,
+    read_session_health, read_session_metadata, read_session_name_state, write_session_metadata, write_session_name,
 };
+use pi_coding_agent::core::sqlite::DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS;
 use pi_js_compat::js_json;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -135,7 +136,13 @@ fn typescript_writes_are_readable_by_rust() {
     assert_eq!(health.agent_generation, 4);
     assert_eq!(health.pid, Some(123));
     assert_eq!(health.check_latency_ms, Some(12));
-    write_session_name(&db, "/sessions/ts.jsonl", Some(&JsString::from("Updated by Rust"))).expect("Rust update");
+    write_session_name(
+        &db,
+        "/sessions/ts.jsonl",
+        Some(&JsString::from("Updated by Rust")),
+        None,
+    )
+    .expect("Rust update");
     let roundtrip = oracle_call(
         &mut oracle,
         11,
@@ -148,7 +155,7 @@ fn typescript_writes_are_readable_by_rust() {
 fn rust_writes_are_readable_by_typescript_in_source_order() {
     let (_directory, db) = temp_db();
     write_session_metadata(&db, &metadata("/sessions/rust.jsonl", "rust-session")).expect("metadata");
-    write_session_name(&db, "/sessions/rust.jsonl", Some(&JsString::from("Rust Name"))).expect("name");
+    write_session_name(&db, "/sessions/rust.jsonl", Some(&JsString::from("Rust Name")), None).expect("name");
     pi_coding_agent::core::session_control_db::post_shared_channel_message(
         &db,
         &PostSharedChannelMessageInput {
@@ -194,6 +201,98 @@ fn rust_writes_are_readable_by_typescript_in_source_order() {
         js_json::stringify(&serde_json::to_value(&rust_messages).expect("messages value"))
     );
     assert_eq!(outputs[3], json!(["rust prompt"]));
+}
+
+#[test]
+fn architect_requests_cross_implementations() {
+    use pi_coding_agent::core::session_control_db::{
+        ArchitectRequestStatus, claim_pending_architect_requests, complete_architect_request,
+        renew_architect_request_claims,
+    };
+
+    let (_ts_directory, ts_db) = temp_db();
+    let (_rust_directory, rust_db) = temp_db();
+    let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+
+    let ts_outputs = oracle_call(
+        &mut oracle,
+        20,
+        vec![
+            json!({"op":"call","args":["postArchitectRequest",[ts_db.clone(),{"senderSessionId":"ts-sender","projectCwd":"/repo/ts","body":"  question from TS  "}]]}),
+            json!({"op":"call","args":["listPendingArchitectRequests",[ts_db.clone(),20]]}),
+        ],
+    );
+    let ts_id = ts_outputs[0].as_i64().expect("TypeScript request ID");
+    assert_eq!(ts_id, 1);
+    let rust_read = list_pending_architect_requests(&ts_db, 20).expect("read TypeScript request");
+    assert_eq!(
+        js_json::stringify(&ts_outputs[1]),
+        js_json::stringify(&serde_json::to_value(&rust_read).expect("Rust value"))
+    );
+
+    let rust_claimed = claim_pending_architect_requests(&ts_db, &"rust-claim".into(), 20).expect("claim TS row");
+    assert_eq!(rust_claimed.len(), 1);
+    assert_eq!(rust_claimed[0].status, ArchitectRequestStatus::Claimed);
+    assert_eq!(rust_claimed[0].claim_token.as_ref(), Some(&"rust-claim".into()));
+    let typescript_renewal = oracle_call(
+        &mut oracle,
+        21,
+        vec![json!({"op":"call","args":["renewArchitectRequestClaims",[ts_db.clone(),[ts_id],"rust-claim"]]})],
+    );
+    assert_eq!(typescript_renewal[0], Value::Null);
+    oracle_call(
+        &mut oracle,
+        22,
+        vec![json!({"op":"call","args":["completeArchitectRequest",[ts_db.clone(),ts_id,"rust-claim","ts-sender"]]})],
+    );
+    assert!(
+        list_pending_architect_requests(&ts_db, 20)
+            .expect("completed TS row")
+            .is_empty()
+    );
+
+    let rust_id = post_architect_request(
+        &rust_db,
+        &PostArchitectRequestInput {
+            sender_session_id: "rust-sender".into(),
+            project_cwd: "/repo/rust".into(),
+            body: "  question from Rust  ".into(),
+        },
+    )
+    .expect("post Rust request");
+    assert_eq!(rust_id, 1);
+    let ts_reads = oracle_call(
+        &mut oracle,
+        23,
+        vec![json!({"op":"call","args":["listPendingArchitectRequests",[rust_db.clone(),20]]})],
+    );
+    let rust_read = list_pending_architect_requests(&rust_db, 20).expect("read Rust request");
+    assert_eq!(
+        js_json::stringify(&ts_reads[0]),
+        js_json::stringify(&serde_json::to_value(&rust_read).expect("Rust value"))
+    );
+
+    let typescript_claim = oracle_call(
+        &mut oracle,
+        24,
+        vec![json!({"op":"call","args":["claimPendingArchitectRequests",[rust_db.clone(),"ts-claim",20]]})],
+    );
+    assert_eq!(typescript_claim[0][0]["status"], "claimed");
+    assert_eq!(typescript_claim[0][0]["claimToken"], "ts-claim");
+    assert!(
+        list_pending_architect_requests(&rust_db, 20)
+            .expect("claimed Rust row")
+            .is_empty()
+    );
+    renew_architect_request_claims(&rust_db, &[rust_id], &"ts-claim".into()).expect("renew TS claim");
+    complete_architect_request(&rust_db, rust_id, &"ts-claim".into(), Some(&"rust-sender".into()))
+        .expect("complete Rust row");
+    let after_completion = oracle_call(
+        &mut oracle,
+        25,
+        vec![json!({"op":"call","args":["claimPendingArchitectRequests",[rust_db, "other-claim", 20]]})],
+    );
+    assert_eq!(after_completion[0], json!([]));
 }
 
 #[test]
@@ -262,7 +361,8 @@ fn schema_text_and_pragmas_match_the_typescript_module() {
     let oracle_schema = &outputs[1];
 
     let connection = pi_coding_agent::core::sqlite::create_sqlite_database(&db).expect("open");
-    pi_coding_agent::core::sqlite::configure_shared_sqlite_database(&connection, 5000).expect("configure");
+    pi_coding_agent::core::sqlite::configure_shared_sqlite_database(&connection, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS)
+        .expect("configure");
     let read_text = |sql: &str| -> String {
         connection
             .query_row(sql, [], |row| {

@@ -82,7 +82,7 @@ fn missing_parent_and_obsolete_search_column_migrate_without_peer_row_normalizat
     );
     let row = read_session_metadata(&db, "/fixture/s").unwrap().unwrap();
     assert_eq!(row.name.as_ref(), Some(&JsString::from("Peer Name")));
-    write_session_name(&db, "/fixture/s", Some(&JsString::from("Rust Name"))).unwrap();
+    write_session_name(&db, "/fixture/s", Some(&JsString::from("Rust Name")), None).unwrap();
     assert_eq!(
         call(&mut ts, "readSessionMetadata", json!([db, "/fixture/s"]))["name"],
         json!("Rust Name")

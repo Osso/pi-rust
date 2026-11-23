@@ -524,7 +524,7 @@ pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                     *current_state(&game).lock().unwrap() = State::default();
                 }
                 game.lock().unwrap().active = true;
-                api.set_session_name(&JsString::from("Tic-Tac-Toe"))?;
+                api.set_session_name(&JsString::from("Tic-Tac-Toe"), None)?;
                 ctx.ui()?
                     .custom(
                         Arc::new(move |context, done| {

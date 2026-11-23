@@ -236,15 +236,11 @@ Adversarial/pathological inputs, exceptional OS/runtime fault shapes, numeric ex
 - `getUserMessagesForForking` returns typed `UserMessageForForking` objects matching
   the TS `{entryId,text}` wire shape.
 
-## v15 session names (approved 2026-10-20)
+## Session names (v15 store and revision-write delta 91f3a0265)
 
-Name methods follow `c248b0067` ([reference lock](../source-lock.json)).
-`set_session_name`/`clear_session_name` call the shared manager and propagate persistence errors.
-Both publish `SessionInfoChanged` to subscribers and extensions; neither appends JSONL.
-Proof: `agent_session::session_name_round_trips_through_session_metadata_state`,
-`rpc_mode_session_name` (real RPC process; metadata value and no session-info entry),
-`session_autoname` (explicit-clear gating and exact extension set/clear event ordering). The broad pinned AgentSession/RPC differentials
-retain name commands/events but capture JSONL before renaming; v15 persistence has separate proof.
+The approved v15 store keeps display names in session metadata, not JSONL. The revision-write delta makes `set_session_name` accept `expectedRevision` and return `SessionNameWriteResult`. It emits `SessionInfoChanged` to subscribers and extensions only when `written` is true. `clear_session_name` delegates to an unconditional clear. Neither path appends JSONL. RPC still sends only the name and uses an unconditional write; its wire shape is unchanged.
+
+Proof: `agent_session::session_name_round_trips_through_session_metadata_state`, `agent_session::stale_session_name_write_adopts_external_name_without_emitting_an_event`, `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates`, and `rpc_mode_session_name` (real RPC process; metadata value and no session-info entry). `suite_extensions::session_autoname::session_name_tool_matches_frozen_registration_refusals_and_updates` compares the updated extension flow against the frozen tool.
 
 ## JS-value boundary regression (2026-10-20)
 

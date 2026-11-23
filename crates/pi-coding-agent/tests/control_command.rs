@@ -161,7 +161,7 @@ fn queues_a_control_message_and_signals_a_running_process() {
     assert!(harness.stderr.lock().unwrap().is_empty());
     assert_eq!(*harness.signals.lock().unwrap(), vec![1234]);
     assert_eq!(
-        claim_latest_incoming_message(&harness.control_db_path)
+        claim_latest_incoming_message(&harness.control_db_path, &"fixture-session".into())
             .unwrap()
             .map(|message| message.content),
         Some("finish now".into())

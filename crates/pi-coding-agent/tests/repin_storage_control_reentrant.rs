@@ -32,20 +32,26 @@ fn retained_callbacks_can_reenter_the_same_database() {
     if let Some(path) = std::env::var_os(KEY) {
         let path = JsString::from(path.to_str().unwrap());
         let retained = retain_control_db_connection(&path).unwrap();
-        let id = with_control_db(&path, |_| enqueue_incoming_message(&path, "nested")).unwrap();
+        let id = with_control_db(&path, |_| enqueue_incoming_message(&path, "nested", None)).unwrap();
         assert_eq!(id, 1);
         let failure = with_control_db(&path, |db| {
             with_immediate_transaction(db, |_| {
-                enqueue_incoming_message(&path, "rollback")?;
+                enqueue_incoming_message(&path, "rollback", None)?;
                 Err::<(), _>(ControlDbError::new("nested rollback"))
             })
         })
         .unwrap_err();
         assert_eq!(failure.message(), &JsString::from("nested rollback"));
-        let remaining = claim_latest_incoming_message(&path).unwrap().unwrap();
+        let remaining = claim_latest_incoming_message(&path, &"session-a".into())
+            .unwrap()
+            .unwrap();
         assert_eq!(remaining.id, 1);
         assert_eq!(remaining.content, JsString::from("nested"));
-        assert!(claim_latest_incoming_message(&path).unwrap().is_none());
+        assert!(
+            claim_latest_incoming_message(&path, &"session-a".into())
+                .unwrap()
+                .is_none()
+        );
         retained.release();
         return;
     }

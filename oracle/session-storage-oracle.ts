@@ -4,6 +4,34 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
+function acceptanceRefs(entries: unknown[]): unknown[] {
+	return entries.flatMap((value) => {
+		if (value === null || typeof value !== "object" || Array.isArray(value)) return [];
+		const entry = value as Record<string, unknown>;
+		if (entry.type === "message")
+			return Array.isArray(entry.mailboxStoreRefs) ? entry.mailboxStoreRefs : [];
+		if (entry.type !== "custom" || entry.customType !== "runtime_mailbox_acceptance") return [];
+		const data = entry.data;
+		if (data === null || typeof data !== "object" || Array.isArray(data)) return [];
+		const refs = (data as Record<string, unknown>).mailboxStoreRefs;
+		return Array.isArray(refs) ? refs : [];
+	});
+}
+
+type RawSessionManager = {
+	getEntries(): unknown[];
+	getHeader(): unknown;
+	getSessionFile(): string | undefined;
+};
+
+// Persist fixture-only raw field edits that `persistForRecovery()` does not write.
+function persistRawSession(session: RawSessionManager): void {
+	const path = session.getSessionFile();
+	if (!path) throw new Error("Raw session fixture has no transcript file");
+	const entries = [session.getHeader(), ...session.getEntries()];
+	writeFileSync(path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+}
+
 async function main() {
 	const root = process.argv[2];
 	const manager = await import(
@@ -84,6 +112,14 @@ async function main() {
 				}
 			}
 			m.persistForRecovery();
+			const hasRawSessionOverride = [
+				r.splitSurrogate,
+				r.splitExtra,
+				"legacyUsage" in r,
+				"rawRefs" in r,
+				r.legacy1,
+			].some(Boolean);
+			if (hasRawSessionOverride) persistRawSession(m);
 			if (r.oversizedRaw) {
 				const entries = m.getEntries();
 				entries.find(
@@ -150,19 +186,20 @@ async function main() {
 				data.entries.find((e: any) => e.type === "message").mailboxStoreRefs,
 			);
 		}
-		if (r.op === "receiptTokens") {
-			const acceptance = await import(
-				pathToFileURL(join(root, "runtime-mailbox-transcript.ts")).href
-			);
-			return JSON.stringify(
-				acceptance.readAcceptedRuntimeMailboxStoreRefs(r.path),
-			);
+		if (r.op === "receiptTokens" || r.op === "scan") {
+			const entries = manager.SessionManager.openReadOnly(r.path).getEntries();
+			return r.op === "receiptTokens"
+				? JSON.stringify(acceptanceRefs(entries))
+				: acceptanceRefs(entries);
 		}
-		if (r.op === "scan") {
+		if (r.op === "acceptsRef") {
 			const acceptance = await import(
 				pathToFileURL(join(root, "runtime-mailbox-transcript.ts")).href
 			);
-			return acceptance.readAcceptedRuntimeMailboxStoreRefs(r.path);
+			return acceptance.isMailboxStoreRefAccepted(
+				manager.SessionManager.openReadOnly(r.path).getEntries(),
+				r.ref,
+			);
 		}
 		if (r.op === "delete") {
 			const deletion = await import(

@@ -116,8 +116,8 @@ fn send(
         return Ok(ControlCommandOutcome::failed());
     };
 
-    let id =
-        enqueue_incoming_message(&dependencies.control_db_path()?, &parsed.message).map_err(CallbackError::from)?;
+    let id = enqueue_incoming_message(&dependencies.control_db_path()?, &parsed.message, None)
+        .map_err(CallbackError::from)?;
     dependencies.stdout(&format!("queued {id}\n"));
     if let Some(pid) = parsed.pid {
         dependencies.signal_process(pid).map_err(JsString::from)?;

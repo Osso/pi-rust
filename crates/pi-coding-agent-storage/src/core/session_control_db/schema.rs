@@ -53,21 +53,8 @@ const CREATE_SCHEMA_SQL: &str = "
 			PRIMARY KEY (recipient_session_id, recipient_agent_id_key)
 		);
 
-		CREATE TABLE IF NOT EXISTS reminders (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-			notes TEXT NOT NULL,
-			project_path TEXT,
-			due_at TEXT NOT NULL,
-			status TEXT NOT NULL CHECK (status IN ('open', 'done')),
-			created_at TEXT NOT NULL,
-			completed_at TEXT,
-			delivered_at TEXT,
-			CHECK (
-				(status = 'open' AND completed_at IS NULL)
-				OR (status = 'done' AND completed_at IS NOT NULL AND julianday(completed_at) IS NOT NULL)
-			)
-		);
+		-- Reminders moved to the llm-tasks tracker (tasks with a due time).
+		DROP TABLE IF EXISTS reminders;
 
 		CREATE TABLE IF NOT EXISTS prompt_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,6 +70,7 @@ const CREATE_SCHEMA_SQL: &str = "
 			id TEXT NOT NULL,
 			cwd TEXT NOT NULL,
 			name TEXT,
+			name_revision INTEGER NOT NULL DEFAULT 0,
 			parent_session_path TEXT,
 			archived_at TEXT,
 			goal_json TEXT,
@@ -100,6 +88,11 @@ const CREATE_SCHEMA_SQL: &str = "
 
 		CREATE INDEX IF NOT EXISTS session_metadata_modified_at_idx
 		ON session_metadata(modified_at DESC, updated_at DESC);
+
+		CREATE TABLE IF NOT EXISTS session_metadata_indexed_roots (
+			root TEXT PRIMARY KEY,
+			indexed_at TEXT NOT NULL
+		);
 
 		CREATE INDEX IF NOT EXISTS session_metadata_id_idx
 		ON session_metadata(id);
@@ -267,7 +260,9 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     migrate_legacy_session_names(db, self_restart_process_id)?;
     add_missing_runtime_mailbox_listener_columns(db)?;
     add_missing_architect_request_columns(db)?;
+    add_missing_supervisor_request_columns(db)?;
     add_missing_shared_channel_origin_columns(db)?;
+    add_missing_incoming_message_columns(db)?;
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS shared_channel_messages_created_at_idx
 		ON shared_channel_messages(created_at);
@@ -323,6 +318,44 @@ fn table_columns(db: &Connection, name: &str) -> Result<HashSet<String>, Control
         columns.insert(column?);
     }
     Ok(columns)
+}
+
+fn pending_column_alterations(
+    db: &Connection,
+    table: &str,
+    additions: &[(&str, &str)],
+    removals: &[&str],
+) -> Result<Vec<String>, ControlDbError> {
+    let columns = table_columns(db, table)?;
+    let add_statements = additions
+        .iter()
+        .copied()
+        .filter(|(column, _)| !columns.contains(*column))
+        .map(|(column, definition)| format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"));
+    let drop_statements = removals
+        .iter()
+        .copied()
+        .filter(|column| columns.contains(*column))
+        .map(|column| format!("ALTER TABLE {table} DROP COLUMN {column}"));
+    Ok(add_statements.chain(drop_statements).collect())
+}
+
+fn apply_column_alterations(
+    db: &Connection,
+    table: &str,
+    additions: &[(&str, &str)],
+    removals: &[&str],
+) -> Result<(), ControlDbError> {
+    if pending_column_alterations(db, table, additions, removals)?.is_empty() {
+        return Ok(());
+    }
+    with_immediate_transaction(db, |db| {
+        // Recheck after the writer lock: another process may have completed this migration while we waited.
+        for statement in pending_column_alterations(db, table, additions, removals)? {
+            db.execute_batch(&statement)?;
+        }
+        Ok(())
+    })
 }
 
 fn migrate_legacy_multi_agent_counters(db: &Connection) -> Result<(), ControlDbError> {
@@ -1157,76 +1190,62 @@ fn kind_name(kind: super::RuntimeMailboxMessageKind) -> &'static str {
 }
 
 fn add_missing_architect_request_columns(db: &Connection) -> Result<(), ControlDbError> {
-    let columns = table_columns(db, "architect_requests")?;
-    if !columns.contains("project_cwd") {
-        db.execute_batch("ALTER TABLE architect_requests ADD COLUMN project_cwd TEXT")?;
-    }
-    if !columns.contains("claimed_at") {
-        db.execute_batch("ALTER TABLE architect_requests ADD COLUMN claimed_at TEXT")?;
-    }
-    if !columns.contains("claim_token") {
-        db.execute_batch("ALTER TABLE architect_requests ADD COLUMN claim_token TEXT")?;
-    }
-    Ok(())
+    apply_column_alterations(
+        db,
+        "architect_requests",
+        &[("project_cwd", "TEXT"), ("claimed_at", "TEXT"), ("claim_token", "TEXT")],
+        &[],
+    )
 }
 
 fn add_missing_runtime_mailbox_listener_columns(db: &Connection) -> Result<(), ControlDbError> {
-    let columns = table_columns(db, "runtime_mailbox_listeners")?;
-    if !columns.contains("runtime_instance_id") {
-        db.execute_batch("ALTER TABLE runtime_mailbox_listeners ADD COLUMN runtime_instance_id TEXT")?;
-    }
-    if !columns.contains("session_path") {
-        db.execute_batch("ALTER TABLE runtime_mailbox_listeners ADD COLUMN session_path TEXT")?;
-    }
-    if !columns.contains("session_path_asserted_at") {
-        db.execute_batch("ALTER TABLE runtime_mailbox_listeners ADD COLUMN session_path_asserted_at TEXT")?;
-    }
-    Ok(())
+    apply_column_alterations(
+        db,
+        "runtime_mailbox_listeners",
+        &[
+            ("runtime_instance_id", "TEXT"),
+            ("session_path", "TEXT"),
+            ("session_path_asserted_at", "TEXT"),
+        ],
+        &[],
+    )
 }
 
 fn add_missing_session_metadata_columns(db: &Connection) -> Result<(), ControlDbError> {
-    let columns = table_columns(db, "session_metadata")?;
-    if !columns.contains("name") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN name TEXT")?;
-    }
-    if !columns.contains("parent_session_path") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN parent_session_path TEXT")?;
-    }
-    if columns.contains("all_messages_text") {
-        db.execute_batch("ALTER TABLE session_metadata DROP COLUMN all_messages_text")?;
-    }
-    if !columns.contains("archived_at") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN archived_at TEXT")?;
-    }
-    if !columns.contains("goal_json") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN goal_json TEXT")?;
-    }
-    if !columns.contains("is_subagent") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN is_subagent INTEGER NOT NULL DEFAULT 0")?;
-    }
-    if !columns.contains("subagent_name") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN subagent_name TEXT")?;
-    }
-    if !columns.contains("model_provider") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN model_provider TEXT")?;
-    }
-    if !columns.contains("model_id") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN model_id TEXT")?;
-    }
-    if !columns.contains("thinking_level") {
-        db.execute_batch("ALTER TABLE session_metadata ADD COLUMN thinking_level TEXT")?;
-    }
-    Ok(())
+    apply_column_alterations(
+        db,
+        "session_metadata",
+        &[
+            ("name", "TEXT"),
+            ("name_revision", "INTEGER NOT NULL DEFAULT 0"),
+            ("parent_session_path", "TEXT"),
+            ("archived_at", "TEXT"),
+            ("goal_json", "TEXT"),
+            ("is_subagent", "INTEGER NOT NULL DEFAULT 0"),
+            ("subagent_name", "TEXT"),
+            ("model_provider", "TEXT"),
+            ("model_id", "TEXT"),
+            ("thinking_level", "TEXT"),
+        ],
+        &["all_messages_text"],
+    )
+}
+
+fn add_missing_supervisor_request_columns(db: &Connection) -> Result<(), ControlDbError> {
+    apply_column_alterations(db, "supervisor_requests", &[("reply_to_json", "TEXT")], &[])
 }
 
 fn add_missing_shared_channel_origin_columns(db: &Connection) -> Result<(), ControlDbError> {
-    let columns = table_columns(db, "shared_channel_messages")?;
-    if !columns.contains("origin_host") {
-        db.execute_batch("ALTER TABLE shared_channel_messages ADD COLUMN origin_host TEXT")?;
-    }
-    if !columns.contains("origin_id") {
-        db.execute_batch("ALTER TABLE shared_channel_messages ADD COLUMN origin_id INTEGER")?;
-    }
+    apply_column_alterations(
+        db,
+        "shared_channel_messages",
+        &[("origin_host", "TEXT"), ("origin_id", "INTEGER")],
+        &[],
+    )?;
     db.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS shared_channel_origin_idx ON shared_channel_messages(origin_host, origin_id) WHERE origin_host IS NOT NULL")?;
     Ok(())
+}
+
+fn add_missing_incoming_message_columns(db: &Connection) -> Result<(), ControlDbError> {
+    apply_column_alterations(db, "incoming_messages", &[("target_session_id", "TEXT")], &[])
 }

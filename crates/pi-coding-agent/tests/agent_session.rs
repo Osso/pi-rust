@@ -47,6 +47,7 @@ use pi_coding_agent::core::agent_session::{
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::types::{ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions};
 use pi_coding_agent::core::model_registry::ModelRegistry;
+use pi_coding_agent::core::session_control_db::write_session_name;
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::core::tool_detach_registry::ToolDetachHandle;
@@ -834,7 +835,7 @@ async fn session_name_round_trips_through_session_metadata_state() {
     let events = record_events(&fixture.session);
     fixture
         .session
-        .set_session_name(&JsString::from("My session"))
+        .set_session_name(Some(&JsString::from("My session")), None)
         .expect("set name");
     assert_eq!(
         fixture.session.session_name().as_ref(),
@@ -857,6 +858,48 @@ async fn session_name_round_trips_through_session_metadata_state() {
         event_types(&events),
         vec!["session_info_changed", "session_info_changed"]
     );
+}
+
+#[tokio::test]
+async fn stale_session_name_write_adopts_external_name_without_emitting_an_event() {
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        Some(Vec::new()),
+        FixtureOverrides {
+            persist_session: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let events = record_events(&fixture.session);
+    let initial = fixture
+        .session
+        .set_session_name(Some(&"Tool title".into()), None)
+        .expect("initial name write");
+    assert!(initial.written);
+    let revision = initial.revision.expect("persisted revision");
+    let session_file = fixture
+        .session
+        .session_manager()
+        .get_session_file()
+        .cloned()
+        .expect("session file");
+    let control_db = JsString::from(fixture._temp_dir.path().join("control.db").display().to_string());
+    let external = write_session_name(&control_db, &session_file, Some(&"Picker title".into()), None)
+        .expect("external name write");
+    assert!(external.written);
+    events.lock().unwrap().clear();
+
+    let stale = fixture
+        .session
+        .set_session_name(Some(&"Stale tool title".into()), Some(Some(revision as f64)))
+        .expect("stale name write");
+    assert!(!stale.written);
+    assert_eq!(stale.name, Some("Picker title".into()));
+    assert_eq!(fixture.session.session_name(), Some("Picker title".into()));
+    assert!(event_types(&events).is_empty());
 }
 
 #[tokio::test]

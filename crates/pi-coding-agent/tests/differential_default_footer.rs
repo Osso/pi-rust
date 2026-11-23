@@ -101,7 +101,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
             .expect("assistant");
         if let Some(name) = case.get("sessionName").and_then(Value::as_str) {
             session
-                .set_session_name(Some(&JsString::from(name)))
+                .set_session_name(Some(&JsString::from(name)), None)
                 .expect("session name");
         }
 
@@ -168,7 +168,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
                 .expect("child assistant");
             if let Some(name) = override_value.get("sessionName").and_then(Value::as_str) {
                 override_session
-                    .set_session_name(Some(&JsString::from(name)))
+                    .set_session_name(Some(&JsString::from(name)), None)
                     .expect("child session name");
             }
             let override_model = override_value.get("model").and_then(|value| {
@@ -331,7 +331,7 @@ async fn footer_render_keeps_raw_session_and_selected_agent_text() {
     let expected: JsValue = ts.request(&js_json!({"id":71,"operation":"cases","cases":[{"name":"raw-render","cwd":"/tmp/project","width":240,"model":js_json::to_value(&native_model).unwrap(),"sessionName":name,"selectedAgent":{"displayName":agent,"lifecycle":"waiting_for_input","slotIndex":2}}]}));
     assert_eq!(expected["ok"], js_json!(true));
     let mut session = SessionManager::in_memory(Some(&"/tmp/project".into()), None).unwrap();
-    session.set_session_name(Some(&name)).unwrap();
+    session.set_session_name(Some(&name), None).unwrap();
     let mut options = HarnessOptions::new("/tmp/project");
     options.session_manager = Arc::new(Mutex::new(session));
     options.model = Some(native_model);

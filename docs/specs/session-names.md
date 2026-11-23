@@ -9,8 +9,10 @@ Session display names follow the authorized [common source pin](../porting/sourc
 - [x] Ignore historical JSONL names; reset/rehydrate names on switching and do not inherit names into forks or copied imports.
 - [x] Persist CLI/RPC name changes without appending JSONL session-info entries.
 - [x] Register the frozen `set_session_name` tool for persisted main sessions, with exact metadata, refusal ordering and returned content/details.
-- [x] Collapse whitespace and cap names at 80 UTF-16 units without removing formatting; preserve manual names and explicit clears, allow this tool to revise its own name, and propagate write failures without claiming success.
-- [x] Match TypeScript's SQLite stored names when title truncation splits a surrogate pair; use U+FFFD rather than dropping the sliced code unit.
+- [x] Collapse whitespace and cap generated names at 80 Unicode code points without removing formatting or splitting valid surrogate pairs; preserve manual names and explicit clears, and propagate write failures without claiming success.
+- [x] Let persisted name writes take an optional expected revision. An omitted revision writes unconditionally; `null` writes only when no name is stored; a number writes only when it matches the current revision. Return `{name, hasStoredValue, written, revision}`. Metadata snapshots with no name preserve the stored name and revision.
+- [x] Emit `session_info_changed` only after a write succeeds. A stale write adopts the current stored name and emits no event.
+- [x] Track the autoname tool's last successful revision per session. Refuse stale writes after an external rename, clear, or same-title write.
 
 ## How it works
 
@@ -24,11 +26,11 @@ Session display names follow the authorized [common source pin](../porting/sourc
 - `crates/pi-coding-agent-storage/src/core/session_manager.rs` — cached name state and lifecycle resets.
 - `crates/pi-coding-agent-core/src/core/agent_session{,_runtime}.rs` — name events and imported-session metadata removal.
 - `crates/pi-coding-agent/src/{main.rs,cli/session_picker.rs,modes/interactive/interactive_mode.rs}` — startup/selector name paths.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/session_autoname.rs`, `crates/pi-js-compat/src/string.rs` — model-invoked naming tool and UTF-16 normalization.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/session_autoname.rs` — model-invoked naming tool and revision-aware writes.
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/{session_control_db,session_manager,agent_session,agent_session_runtime,session_autoname,startup_session_name,rpc_mode_session_name,cross_implementation_control_db,differential_control_db}.rs`; `crates/pi-js-compat/tests/string_utf16.rs`.
+`crates/pi-coding-agent/tests/{session_control_db,repin_control_schema,repin_control_sessions,session_manager,agent_session,agent_session_runtime,session_autoname,startup_session_name,rpc_mode_session_name,cross_implementation_control_db,differential_control_db}.rs`; `oracle/session-name-tool-oracle.ts`; `crates/pi-js-compat/tests/string_utf16.rs`.
 
 ## Known gaps (current cycle)
 

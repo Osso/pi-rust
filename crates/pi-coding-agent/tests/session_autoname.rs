@@ -26,7 +26,7 @@ async fn run_case(case: &Value) -> Value {
         .set_metadata_control_db_path(Some(&(cwd.clone() + "/control.sqlite")), Default::default())
         .expect("private DB");
     if let Some(name) = case.get("initialName") {
-        manager.set_session_name(name.as_string()).expect("initial name");
+        manager.set_session_name(name.as_string(), None).expect("initial name");
     }
     let manager = Arc::new(Mutex::new(manager));
     let runtime = create_extension_runtime();
@@ -53,13 +53,13 @@ async fn run_case(case: &Value) -> Value {
         let writes = writes.clone();
         let fail = fail.clone();
         let manager = manager.clone();
-        Arc::new(move |name| {
+        Arc::new(move |name, expected_revision| {
             if *fail.lock().unwrap() {
                 return Err("name write failed".into());
             }
             writes.lock().unwrap().push(name.clone());
             lock_session_manager(&manager)
-                .set_session_name(Some(name))
+                .set_session_name(Some(name), expected_revision)
                 .map_err(|error| error.to_string().into())
         })
     };
@@ -80,7 +80,7 @@ async fn run_case(case: &Value) -> Value {
     for step in case["steps"].as_array().expect("steps") {
         if let Some(name) = step.get("externalName") {
             lock_session_manager(&manager)
-                .set_session_name(name.as_string())
+                .set_session_name(name.as_string(), None)
                 .expect("external name");
             continue;
         }
@@ -123,6 +123,7 @@ async fn session_name_tool_matches_frozen_registration_refusals_and_updates() {
         json!({"initialName": null, "steps": [{"name": "Title"}]}),
         json!({"initialName": "Existing", "steps": [{"name": "Title"}]}),
         json!({"steps": [{"name": "One"}, {"externalName": "Manual"}, {"name": "Two"}]}),
+        json!({"steps": [{"name": "One"}, {"externalName": "One"}, {"name": "Two"}]}),
         json!({"steps": [{"name": "One"}, {"externalName": null}, {"name": "Two"}]}),
         json!({"steps": [{"name": "First", "fail": true}, {"name": "Second"}]}),
         json!({"steps": [{"name": "a".repeat(100)}]}),

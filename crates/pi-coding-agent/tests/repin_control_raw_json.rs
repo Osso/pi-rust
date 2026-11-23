@@ -357,12 +357,24 @@ fn source_sql_bind_keys_and_raw_receipts_have_distinct_utf16_identity_on_recover
     );
     drop(source);
     fixture_process::wait_for_owned_fixture_exit(&identity);
+    let mut raw_session_path = "/fixture/".encode_utf16().collect::<Vec<_>>();
+    raw_session_path.push(0xd800);
+    raw_session_path.extend("/s".encode_utf16());
+    let transcript_store_ref = RuntimeMailboxStoreRef {
+        message_id: JsString::from_utf16(vec![0xdfff]),
+        session_path: JsString::from_utf16(raw_session_path),
+    };
+    let is_accepted: std::sync::Arc<RuntimeMailboxAcceptanceCheck> =
+        std::sync::Arc::new(move |store_ref| Ok(store_ref == &transcript_store_ref));
     register_runtime_mailbox_listener(
         &path,
         &address,
         std::process::id(),
         Some(&JsString::from(transcript)),
-        Default::default(),
+        RuntimeMailboxRegistrationOptions {
+            is_mailbox_store_ref_accepted: Some(is_accepted),
+            ..Default::default()
+        },
     )
     .unwrap();
     let mut observer = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");

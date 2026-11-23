@@ -3,14 +3,26 @@ use pi_agent_core::AgentMessage;
 use pi_coding_agent::core::runtime_mailbox_acceptance::{
     RuntimeMailboxAcceptance, RuntimeMailboxAcceptanceRef, release_unaccepted_runtime_mailbox_messages,
 };
-use pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs;
+use pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted;
 use pi_coding_agent::core::session_control_db::{
-    RuntimeMailboxAddress, enqueue_stored_runtime_mailbox_message, read_runtime_mailbox_message,
-    register_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
+    RuntimeMailboxAcceptanceCheck, RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, RuntimeMailboxStoreRef,
+    enqueue_stored_runtime_mailbox_message, read_runtime_mailbox_message, register_runtime_mailbox_listener,
+    take_runtime_mailbox_messages_for_delivery,
 };
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json::{JsValue, from_value};
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn registration_options(session: &SessionManager) -> RuntimeMailboxRegistrationOptions {
+    let entries = session.get_entries();
+    let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> =
+        Arc::new(move |store_ref| is_mailbox_store_ref_accepted(&entries, store_ref));
+    RuntimeMailboxRegistrationOptions {
+        is_mailbox_store_ref_accepted: Some(is_accepted),
+        ..Default::default()
+    }
+}
 
 fn source_call(source: &mut oracle::TsOracle, mut request: Value) -> Value {
     request["id"] = json!(1);
@@ -70,7 +82,7 @@ fn invalid_acceptance_role_releases_claim_and_empty_batch_skips_validation() {
         &recipient,
         std::process::id(),
         Some(&path.into()),
-        Default::default(),
+        registration_options(&SessionManager::open(&path.into(), None, None).unwrap()),
     )
     .unwrap();
     let claims =
@@ -173,7 +185,7 @@ fn reciprocal_marker_user_and_tool_result_acceptance_preserves_same_jsonl_and_cl
                     &recipient,
                     std::process::id(),
                     Some(&path.into()),
-                    Default::default(),
+                    registration_options(&session),
                 )
                 .unwrap();
                 let claims =
@@ -214,10 +226,74 @@ fn reciprocal_marker_user_and_tool_result_acceptance_preserves_same_jsonl_and_cl
                 None => Vec::new(),
             };
             assert_eq!(observed["messages"], json!(expected_messages));
-            let native_refs = read_accepted_runtime_mailbox_store_refs(Some(&path.into())).unwrap();
-            assert_eq!(JsValue::Array(native_refs), JsValue::from(&observed["refs"]));
             let reopened = SessionManager::open_read_only(&path.into(), None).unwrap();
-            assert_eq!(reopened.get_entries().len(), expected_refs.len());
+            let entries = reopened.get_entries();
+            assert_eq!(entries.len(), expected_refs.len());
+            for reference in &expected_refs {
+                let store_ref: RuntimeMailboxStoreRef = from_value(&JsValue::from(reference)).unwrap();
+                assert!(is_mailbox_store_ref_accepted(&entries, &store_ref).unwrap());
+            }
         }
     }
+}
+
+#[test]
+fn release_keeps_claims_accepted_by_loaded_in_memory_entries() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueRuntimeMailboxMessageInput, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,
+        RuntimeMailboxStoreRef, claim_runtime_mailbox_messages, enqueue_runtime_mailbox_message,
+        upsert_multi_agent_mailbox_message,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let db = directory.path().join("control.sqlite");
+    let db_path = db.to_str().unwrap();
+    let recipient = RuntimeMailboxAddress {
+        session_id: "recipient".into(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(db_path, &recipient, std::process::id(), None, Default::default()).unwrap();
+    let store_ref = RuntimeMailboxStoreRef {
+        session_path: "/fixture/sender.jsonl".into(),
+        message_id: "accepted".into(),
+    };
+    upsert_multi_agent_mailbox_message(
+        db_path,
+        &store_ref.session_path,
+        &store_ref.message_id,
+        &JsValue::from(json!({"body":"accepted","fromAgentId":"sender","id":"accepted","kind":"message","status":"pending","toAgentId":"main"})),
+    )
+    .unwrap();
+    let id = enqueue_runtime_mailbox_message(
+        db_path,
+        &EnqueueRuntimeMailboxMessageInput {
+            recipient_host: None,
+            kind: RuntimeMailboxMessageKind::Message,
+            recipient: recipient.clone(),
+            sender: RuntimeMailboxAddress {
+                session_id: "sender".into(),
+                agent_id: None,
+            },
+            store_ref: store_ref.clone(),
+        },
+    )
+    .unwrap();
+    let claims = claim_runtime_mailbox_messages(db_path, &recipient, 1).unwrap();
+    assert_eq!(claims.len(), 1);
+    let refs = claims.iter().map(RuntimeMailboxAcceptanceRef::from).collect::<Vec<_>>();
+
+    let mut session = SessionManager::in_memory(None, None).unwrap();
+    session
+        .append_custom_entry(
+            &"runtime_mailbox_acceptance".into(),
+            Some(JsValue::from(json!({"mailboxStoreRefs": [store_ref]}))),
+        )
+        .unwrap();
+    release_unaccepted_runtime_mailbox_messages(&session, &db_path.into(), &refs).unwrap();
+
+    assert_eq!(
+        read_runtime_mailbox_message(db_path, id).unwrap().unwrap().status,
+        RuntimeMailboxMessageStatus::Claimed,
+        "loaded entries must be checked even when this session has no transcript file",
+    );
 }

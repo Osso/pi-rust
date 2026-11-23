@@ -1,13 +1,13 @@
 # `coding-agent/src/core/sqlite.ts`
 
-Source: `packages/coding-agent/src/core/sqlite.ts` (145 lines) at the pinned revision.
+Source: `packages/coding-agent/src/core/sqlite.ts` (165 lines) at the pinned revision `258073c32`.
 Rust: `crates/pi-coding-agent-storage/src/core/sqlite.rs`.
 
 ## Exported symbols
 
 | TypeScript | Rust | Proof |
 |---|---|---|
-| `DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS` (5000) | `DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS: u64` | `cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module` |
+| `DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS` (10000) | `DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS: u64` | `cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module` |
 | `createSqliteDatabase(path)` | `create_sqlite_database(&str) -> Result<Connection, ControlDbError>` | `session_control_db::schema_and_pragmas_match_the_shared_contract`, all DB tests |
 | `createReadOnlySqliteDatabase(path)` | `create_read_only_sqlite_database(&str)` | `session_control_db::schema_and_pragmas_match_the_shared_contract` |
 | `configureReadOnlySqliteDatabase(db, busyTimeoutMs)` | `configure_read_only_sqlite_database(&Connection, u64)` | same PRAGMA assertion |
@@ -24,7 +24,16 @@ Rust: `crates/pi-coding-agent-storage/src/core/sqlite.rs`.
   `schema_text_and_pragmas_match_the_typescript_module`.
 - Contention detection: SQLite primary code `SQLITE_BUSY` (5) and `SQLITE_LOCKED` (6), including
   extended codes; `ControlDbError::contention` is set from `rusqlite::Error::sqlite_error_code`.
-- Non-contention errors are returned unchanged; no retry loop lives in this module (matching TS).
+- A failed WAL-mode switch retries only contention errors. Delay starts at 5 ms, doubles to 200 ms,
+  applies 0.5–1.0 jitter, and stops at the configured timeout. The six-process/20-database open test
+  and exact schema/PRAGMA differential pass against the pinned source.
+
+## Re-pin delta — 2026-11-22
+
+The pinned source raises the default busy timeout from 5000 to 10000 ms and retries the WAL switch
+because SQLite does not invoke the busy handler for concurrent journal-mode changes. Rust uses
+`getrandom` for delay jitter and `Instant` for elapsed time; exact Node `Math.random()`/`Date.now()`
+waits differ. Random-source failure and runtime timing remain recorded gaps.
 
 ## Common-pin open-error prerequisite (2026-10-24)
 

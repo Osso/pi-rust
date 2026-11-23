@@ -220,7 +220,14 @@ pub fn actions(calls: &Arc<Mutex<Calls>>) -> ExtensionActions {
             Ok(())
         }),
         request_resume_continuation: Arc::new(|| Ok(())),
-        set_session_name: Arc::new(|_| Ok(())),
+        set_session_name: Arc::new(|_, _| {
+            Ok(pi_coding_agent::core::session_control_db::SessionNameWriteResult {
+                name: None,
+                has_stored_value: false,
+                written: false,
+                revision: None,
+            })
+        }),
         get_session_name: Arc::new(|| Ok(None)),
         set_label: Arc::new(|_, _| Ok(())),
         get_active_tools: Arc::new(|| Ok(Vec::new())),
