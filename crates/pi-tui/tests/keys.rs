@@ -363,6 +363,74 @@ fn recognizes_function_key_repeat_and_release_events() {
 }
 
 #[test]
+fn parses_vt_and_rxvt_home_end_sequences() {
+    with_kitty(false, || {
+        for sequence in ["\x1b[1~", "\x1b[7~"] {
+            assert_eq!(parse_key(sequence), Some(JsString::from("home")), "{sequence:?}");
+        }
+        for sequence in ["\x1b[4~", "\x1b[8~"] {
+            assert_eq!(parse_key(sequence), Some(JsString::from("end")), "{sequence:?}");
+        }
+    });
+}
+
+#[test]
+fn matches_modified_escape_only_with_matching_modifiers() {
+    with_kitty(true, || {
+        assert_eq!(parse_key("\x1b[27;2u"), Some(JsString::from("shift+escape")));
+        assert!(matches_key("\x1b[27;2u", "shift+escape"));
+        assert!(!matches_key("\x1b[27;2u", "escape"));
+    });
+    with_kitty(false, || {
+        assert_eq!(parse_key("\x1b[27;5;27~"), Some(JsString::from("ctrl+escape")));
+        assert!(matches_key("\x1b[27;5;27~", "ctrl+escape"));
+        assert!(!matches_key("\x1b[27;5;27~", "escape"));
+        assert!(!matches_key("\x1b", "shift+escape"));
+    });
+}
+
+#[test]
+fn matches_legacy_alt_symbols_only_without_kitty_protocol() {
+    with_kitty(false, || {
+        for (sequence, key) in [("\x1b,", "alt+,"), ("\x1b.", "alt+.")] {
+            assert_eq!(parse_key(sequence), Some(JsString::from(key)));
+            assert!(matches_key(sequence, key));
+        }
+    });
+    with_kitty(true, || {
+        assert_eq!(parse_key("\x1b."), None);
+        assert!(!matches_key("\x1b.", "alt+."));
+    });
+}
+
+#[test]
+fn prefers_reported_digit_to_base_layout() {
+    with_kitty(true, || {
+        let remapped_alt_two = "\x1b[50::49;3u";
+        assert_eq!(parse_key(remapped_alt_two), Some(JsString::from("alt+2")));
+        assert!(matches_key(remapped_alt_two, "alt+2"));
+        assert!(!matches_key(remapped_alt_two, "alt+1"));
+    });
+}
+
+#[test]
+fn filters_kitty_functional_keys_and_c1_controls_from_printable_decode() {
+    for sequence in [
+        "\x1b[57376u",
+        "\x1b[57398u",
+        "\x1b[57441u",
+        "\x1b[57428u",
+        "\x1b[57376;2u",
+        "\x1b[127u",
+        "\x1b[133u",
+        "\x1b[27;1;127~",
+    ] {
+        assert_eq!(decode_printable_key(sequence), None, "{sequence:?}");
+    }
+    assert_eq!(decode_printable_key("\x1b[160u"), Some(JsString::from("\u{00a0}")));
+}
+
+#[test]
 fn parses_legacy_sequences() {
     with_kitty(false, || {
         assert_eq!(parse_key("\x03"), Some(JsString::from("ctrl+c")));
