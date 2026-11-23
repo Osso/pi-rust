@@ -196,6 +196,18 @@ fn custom_kind_survives_frozen_queue_native_import_and_frozen_read() {
     let (_a, a) = temp();
     let (_b, b) = temp();
     let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let receiver = RuntimeMailboxAddress {
+        session_id: "receiver".into(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &JsString::from(&b),
+        &receiver,
+        std::process::id(),
+        None,
+        Default::default(),
+    )
+    .unwrap();
     let mut queued = input("custom-kind");
     queued["kind"] = json!("custom");
     queued["message"]["kind"] = json!("custom");
@@ -572,12 +584,16 @@ fn inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state() {
         call(
             &mut ts,
             "db",
-            "listRuntimeMailboxMessages",
-            json!([frozen_inspect_path])
+            "listRuntimeMailboxMessagesForSession",
+            json!([frozen_inspect_path, "/fixture/source"])
         ),
         "[]"
     );
-    assert!(list_runtime_mailbox_messages(&native_inspect_path).unwrap().is_empty());
+    assert!(
+        list_runtime_mailbox_messages_for_session(&native_inspect_path, "/fixture/source")
+            .unwrap()
+            .is_empty()
+    );
 
     let mut frozen_reply = frozen_next(&mut ts, &frozen_inspect_path, "origin");
     let native_reply = next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"))
