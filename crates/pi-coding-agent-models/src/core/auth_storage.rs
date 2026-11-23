@@ -194,7 +194,7 @@ impl FileAuthStorageBackend {
 
     fn acquire_sync_with_retry(&self) -> Result<crate::utils::lockfile::LockGuard, StorageError> {
         let options = LockOptions {
-            realpath: false,
+            realpath: true,
             stale_ms: AUTH_LOCK_STALE_MS,
             ..LockOptions::default()
         };
@@ -221,7 +221,7 @@ impl FileAuthStorageBackend {
     ) -> Result<(crate::utils::lockfile::LockGuard, Arc<Mutex<Option<String>>>), StorageError> {
         let compromised: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let options = LockOptions {
-            realpath: false,
+            realpath: true,
             retries: 0,
             stale_ms: AUTH_LOCK_STALE_MS,
             on_compromised: Some({
@@ -389,7 +389,7 @@ fn parse_auth_data(content: Option<&str>) -> Result<AuthStorageData, StorageErro
     })?;
     match value {
         JsValue::Object(data) => Ok(data),
-        _ => Ok(JsObject::new()),
+        _ => Err(StorageError::new("Auth storage must be a JSON object")),
     }
 }
 fn credential_type(value: &JsValue) -> Option<JsString> {
