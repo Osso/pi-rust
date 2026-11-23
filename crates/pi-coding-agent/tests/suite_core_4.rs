@@ -88,6 +88,8 @@ pub mod repin_control_requests;
 pub mod repin_control_schema;
 #[path = "repin_control_schema_constraints.rs"]
 pub mod repin_control_schema_constraints;
+#[path = "repin_control_terminal_retention.rs"]
+pub mod repin_control_terminal_retention;
 #[path = "repin_control_validation.rs"]
 pub mod repin_control_validation;
 #[path = "repin_control_whitespace.rs"]
