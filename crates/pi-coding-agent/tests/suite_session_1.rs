@@ -76,6 +76,8 @@ pub mod repin_storage_control_acquisition;
 pub mod repin_storage_control_agent_metadata;
 #[path = "repin_storage_control_agent_wire.rs"]
 pub mod repin_storage_control_agent_wire;
+#[path = "repin_storage_control_attachment_branches.rs"]
+pub mod repin_storage_control_attachment_branches;
 #[path = "repin_storage_control_callbacks.rs"]
 pub mod repin_storage_control_callbacks;
 #[path = "repin_storage_control_cancellation.rs"]
