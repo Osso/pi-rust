@@ -37,7 +37,7 @@ fn assistant(timestamp: f64, total_tokens: f64) -> Message {
 }
 
 #[test]
-fn latest_assistant_usage_ignores_timestamp_order() {
+fn ignores_stale_usage_before_a_newer_inserted_prefix_message() {
     let context = Context {
         system_prompt: Some(("system".to_owned()).into()),
         messages: vec![
@@ -48,11 +48,10 @@ fn latest_assistant_usage_ignores_timestamp_order() {
         tools: None,
     };
     let estimate = estimate_context_tokens(&context);
-    // Frozen estimate.ts:63–68 selects by array position, not timestamp.
-    assert_eq!(estimate.tokens, 10_500.0);
-    assert_eq!(estimate.usage_tokens, 9_500.0);
-    assert_eq!(estimate.trailing_tokens, 1_000.0);
-    assert_eq!(estimate.last_usage_index, Some(1));
+    assert_eq!(estimate.tokens, 1_005.0);
+    assert_eq!(estimate.usage_tokens, 0.0);
+    assert_eq!(estimate.trailing_tokens, 1_005.0);
+    assert_eq!(estimate.last_usage_index, None);
 }
 
 #[test]

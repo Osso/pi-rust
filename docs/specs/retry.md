@@ -3,8 +3,9 @@
 Authority: read-only `packages/ai/src/utils/retry.ts` at [source lock](../porting/source-lock.json), commit `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
 
 - `is_codex_cybersecurity_restriction` requires error stop reason, exact `openai-codex-responses` API, and a nonempty error beginning with the case-sensitive canonical cybersecurity sentence, optionally prefixed by exact `Codex error: `. Arbitrary suffixes are permitted.
-- `is_retryable_assistant_error` requires error stop reason and nonempty error. Cybersecurity restrictions and all 10 nonretryable source alternatives take precedence over all 41 retryable alternatives. Match source case-insensitive regex semantics, including UTF-16 dot, JavaScript whitespace, exact anchors, WebSocket-101 and Daybreak Blue optional request-ID syntax.
-- ResourceExhausted, getaddrinfo, ENOTFOUND and EAI_AGAIN alone are not retryable. No retry policy, callbacks, sleeps or retry loop are exported by this source module.
+- `is_retryable_assistant_error` requires error stop reason and nonempty error. Cybersecurity restrictions and deterministic non-retryable reasons take precedence over retryable classifications. Match source case-insensitive regex semantics, including UTF-16 dot, JavaScript whitespace, exact anchors, WebSocket and Daybreak Blue request-ID syntax.
+- Re-pin 258073c32 adds a shared classification result: `none`, `quota_exhausted`, `non_retryable`, `rate_limited`, `throughput_limited`, `transient`, or `unknown`, with `retryable`, `rateLimited`, and `quotaExhausted` flags. The order is quota, deterministic reason, rate, throughput, transient, unknown. HTTP retry classification accepts 429 and 500/502/503/504; text patterns supply other provider classifications.
+- ResourceExhausted and the listed DNS/network errors are transient at 258073c32. No retry policy, callbacks, sleeps or retry loop are exported by this source module.
 - Inputs use existing typed `AssistantMessage`; invalid JavaScript runtime input types remain outside the approved typed boundary. No new type exclusions or semantic deviations.
 
 ## Integrated bounded status

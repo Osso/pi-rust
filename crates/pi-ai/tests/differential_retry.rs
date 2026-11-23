@@ -2,7 +2,12 @@ use crate::shared_json_compare as json_compare;
 use crate::shared_oracle as oracle;
 
 use pi_ai::types::AssistantMessage;
-use pi_ai::utils::retry::{is_codex_cybersecurity_restriction, is_retryable_assistant_error};
+use pi_ai::utils::retry::{
+    classify_provider_error, classify_provider_error_text, is_codex_cybersecurity_restriction,
+    is_quota_exhaustion_error, is_quota_exhaustion_error_text, is_rate_limit_error, is_rate_limit_error_text,
+    is_retryable_assistant_error, is_retryable_http_error,
+};
+use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 
 fn response(stop_reason: &str, error_message: Option<&str>, _text: &str) -> Value {
@@ -224,7 +229,57 @@ fn frozen_retry_classifiers_match_source() {
     for (id, message) in classification_messages().into_iter().enumerate() {
         let native: AssistantMessage = serde_json::from_value(message.clone()).unwrap();
         let expected = oracle.request(&json!({"id": id, "message": message}));
-        let observed = json!({"id": id, "ok": true, "output": {"retryable": is_retryable_assistant_error(&native), "cybersecurity": is_codex_cybersecurity_restriction(&native)}});
+        let classification = classify_provider_error(&native);
+        let observed = json!({"id": id, "ok": true, "output": {"retryable": is_retryable_assistant_error(&native), "cybersecurity": is_codex_cybersecurity_restriction(&native), "classification": classification, "quotaExhaustion": is_quota_exhaustion_error(&native), "rateLimit": is_rate_limit_error(&native)}});
         json_compare::assert_json_eq_ordered(&observed, &expected, &format!("request {id}: {message}"));
+    }
+}
+
+#[test]
+fn frozen_provider_error_text_and_http_classifiers_match_source() {
+    let cases = [
+        ("GoUsageLimitError: {\"type\":\"GoUsageLimitError\"}", None),
+        ("OpenAI API error (429): {\"code\":\"credit_balance_exhausted\"}", None),
+        ("{\"error\":{\"message\":\"Insufficient Balance\"}}", None),
+        ("OpenRouter 402: Insufficient credits", None),
+        ("402 This request requires more credits", None),
+        ("You have hit your ChatGPT usage limit", None),
+        (
+            "OpenAI API error (429): Rate limit on tokens per min; https://platform.openai.com/account/billing",
+            None,
+        ),
+        ("Request too large on tokens per min", None),
+        ("Claude rate limit (five_hour): You're out of extra usage", None),
+        ("503 Service Unavailable", None),
+        ("401 Unauthorized: invalid_api_key", None),
+        ("upstream temporarily unavailable", Some(503.0)),
+        ("Please slow down", Some(429.0)),
+        ("https://platform.openai.com/account/billing", Some(429.0)),
+        ("insufficient_quota", Some(429.0)),
+        ("You have hit your ChatGPT usage limit", Some(429.0)),
+        ("requires more credits", Some(402.0)),
+        ("Unauthorized", Some(401.0)),
+        ("Incomplete response returned, reason: content_filter", Some(503.0)),
+    ];
+    let mut oracle = oracle::TsOracle::spawn("retry-oracle.ts", "packages/ai/src/utils/retry.ts");
+    for (id, (text_source, status)) in cases.into_iter().enumerate() {
+        let text = JsString::from(text_source);
+        let classification = classify_provider_error_text(&text, status);
+        let mut request = json!({"id": id, "text": text_source});
+        if let Some(status) = status {
+            request["status"] = json!(status);
+        }
+        let expected = oracle.request(&request);
+        let observed = json!({
+            "id": id,
+            "ok": true,
+            "output": {
+                "classification": classification,
+                "quotaExhaustionText": is_quota_exhaustion_error_text(&text),
+                "rateLimitText": is_rate_limit_error_text(&text),
+                "retryableHttp": status.map(|status| is_retryable_http_error(status, &text)),
+            }
+        });
+        json_compare::assert_json_eq_ordered(&observed, &expected, &format!("request {id}: {text_source}"));
     }
 }

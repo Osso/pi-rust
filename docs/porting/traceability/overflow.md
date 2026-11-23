@@ -15,3 +15,7 @@ Deleted old-only `range of input length should be` pattern and `isRecoverableLen
 RED: 3 overflow tests; exported Unicode regex differential; seeded coding-agent consumer test. GREEN: 14 behavioral + 1 differential + 1 seeded consumer. Revision `718805ff` + slice; `/tmp/pi-rust-repin-delta-ai/ledger.md`. Full agent_session target/checks recorded separately after commit.
 
 No module-specific gaps or frozen source bugs identified. Typed Rust cannot contain invalid JavaScript message runtime shapes (approved exclusion).
+
+## Re-pin delta (258073c32)
+
+Overflow usage totals now include `cacheWrite` as well as `input` and `cacheRead` for silent and length-stop checks. The source also recognizes LiteLLM's `ContextWindowExceededError` phrase. Native tests reproduce both cases. The frozen overflow differential remains the wire-independent source proof.

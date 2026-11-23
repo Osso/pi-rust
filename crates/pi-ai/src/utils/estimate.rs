@@ -149,13 +149,24 @@ fn estimate_messages(messages: &[Message]) -> ContextUsageEstimate {
 }
 
 fn last_assistant_usage(messages: &[Message]) -> Option<(usize, &Usage)> {
-    messages.iter().enumerate().rev().find_map(|(index, message)| {
-        let Message::Assistant(assistant) = message else {
-            return None;
+    let mut latest_prefix_timestamp = f64::NEG_INFINITY;
+    let mut usage_info = None;
+    for (index, message) in messages.iter().enumerate() {
+        let timestamp = match message {
+            Message::User(message) => message.timestamp,
+            Message::Assistant(message) => message.timestamp,
+            Message::ToolResult(message) => message.timestamp,
         };
-        let successful = !matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error);
-        (successful && calculate_context_tokens(&assistant.usage) > 0.0).then_some((index, &assistant.usage))
-    })
+        if let Message::Assistant(assistant) = message {
+            let usage_applies_to_prefix = assistant.timestamp >= latest_prefix_timestamp;
+            let completed = !matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error);
+            if usage_applies_to_prefix && completed && calculate_context_tokens(&assistant.usage) > 0.0 {
+                usage_info = Some((index, &assistant.usage));
+            }
+        }
+        latest_prefix_timestamp = latest_prefix_timestamp.max(timestamp);
+    }
+    usage_info
 }
 
 fn estimate_tools_tokens(tools: Option<&[Tool]>) -> f64 {

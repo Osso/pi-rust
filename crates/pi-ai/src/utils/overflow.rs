@@ -3,13 +3,14 @@ use std::sync::OnceLock;
 use crate::types::{AssistantMessage, StopReason};
 
 /// Patterns matching context-overflow error messages from different providers.
-const OVERFLOW_PATTERNS: [&str; 24] = [
+const OVERFLOW_PATTERNS: [&str; 25] = [
     r"prompt is too long",
     r"request_too_large",
     r"exceeded request buffer limit while retrying upstream",
     r"input is too long for requested model",
     r"exceeds the context window",
     r"exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))",
+    r"context window exceeded",
     r"input token count.*exceeds the maximum",
     r"maximum prompt length is \d+",
     r"reduce the length of the messages",
@@ -74,7 +75,7 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<f6
     let Some(context_window) = context_window.filter(|window| *window != 0.0 && !window.is_nan()) else {
         return false;
     };
-    let input_tokens = message.usage.input + message.usage.cache_read;
+    let input_tokens = message.usage.input + message.usage.cache_read + message.usage.cache_write;
 
     if message.stop_reason == StopReason::Stop && input_tokens > context_window {
         return true;
