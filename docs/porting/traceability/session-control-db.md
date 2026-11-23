@@ -1,5 +1,21 @@
 # `coding-agent/src/core/session-control-db.ts`
 
+## Current-pin parent barrel audit (`258073c32`)
+
+The 220-line parent file contains only re-export declarations; it has no database initialization or runtime branches. It names 173 unique values and types. A name-level comparison against the Rust storage API found 162 direct identifier mappings and 11 unresolved exports. This comparison is not behavioral proof for the child modules; their rows remain open until audited.
+
+| Unresolved TypeScript export | Child source row | Current Rust evidence |
+|---|---|---|
+| `updateMultiAgentAgentDisplayName` | `multi-agent-agent-updates.ts` | Rust has the shared metadata helper, but no display-name update wrapper was found. |
+| `listLiveMultiAgentMailboxMessageIds` | `multi-agent-mailbox.ts` | No matching live-message-ID query was found. |
+| `MultiAgentAgentKey`, `deleteReleasedTerminalMultiAgentAgents`, `readActiveMultiAgentAgents` | `multi-agent-state.ts` | No matching key type, released-terminal deletion, or nonterminal ordered read was found. |
+| `hasPendingRuntimeMailboxMessage` | `runtime-mailbox-delivery.ts` | The coordination-message query is not evidence for the broader runtime-mailbox eligibility check; no equivalent was found. |
+| `isSessionRootIndexed`, `markSessionRootIndexed` | `session-metadata.ts` | Rust creates `session_metadata_indexed_roots`, but no corresponding read/insert operations were found. |
+| `removeDeletedSessionsControlData` | `session-relocation.ts` | No matching transactional cleanup operation was found. |
+| `SupervisorQuestionAnswer`, `SupervisorReplyRoute` | `types.ts` | The names are absent. The supervisor response payload and reply-route shape still need an explicit type/behavior audit. |
+
+These are unresolved child exports, not approved gaps. Keep the parent barrel and affected child rows open; do not count a nearby name or schema table as behavioral parity. The Rust parent is `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`; it re-exports the mapped storage APIs and runs writable-database schema initialization through `with_control_db`.
+
 ## Session-name revision write delta (91f3a0265)
 
 `session_metadata.name_revision` defaults to 0 and is added to existing v15 tables. A metadata snapshot with `name` omitted preserves both the stored name and its revision; a snapshot with a name changes the stored value and increments the revision. `writeSessionName(name, expectedRevision?)` writes unconditionally when the revision is omitted, compares against `name IS NULL` for explicit `null`, and compares the numeric revision otherwise. It returns `{name, hasStoredValue, written, revision}`; a stale write returns current stored state without updating the row. A missing metadata row retains the frozen error.
