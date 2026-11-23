@@ -452,7 +452,7 @@ async fn repin_short_length_stop_below_threshold_does_not_force_overflow_compact
 
 #[tokio::test]
 async fn repin_settings_invalid_compaction_threshold_rejects_before_next_request() {
-    let settings = serde_json::from_value(json!({"compaction": {"thresholdTokens": 101}})).unwrap();
+    let settings = serde_json::from_value(json!({"compaction": {"thresholdTokens": 0}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
     let first_answer = faux_assistant_message("first answer without end_turn", FauxAssistantMessageOptions::default());
     fixture
@@ -4489,6 +4489,17 @@ async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observe
 }
 
 async fn fixture_with_timeout_extension(factory: pi_coding_agent::core::extensions::ExtensionFactory) -> Fixture {
+    fixture_with_timeout_extension_settings(
+        factory,
+        json!({"retry":{"enabled":false},"compaction":{"enabled":false}}),
+    )
+    .await
+}
+
+async fn fixture_with_timeout_extension_settings(
+    factory: pi_coding_agent::core::extensions::ExtensionFactory,
+    settings: serde_json::Value,
+) -> Fixture {
     use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
     use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
     let runtime = create_extension_runtime();
@@ -4498,7 +4509,7 @@ async fn fixture_with_timeout_extension(factory: pi_coding_agent::core::extensio
             .await
             .unwrap();
     fixture_with_multi_agent(
-        serde_json::from_value(json!({"retry":{"enabled":false},"compaction":{"enabled":false}})).unwrap(),
+        serde_json::from_value(settings).unwrap(),
         Vec::new(),
         None,
         None,

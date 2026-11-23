@@ -63,7 +63,11 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
         }) as pi_ai::request::BoxFuture<'static,Result<Option<CompactionEventResult>,HandlerError>>).unwrap();
         Box::pin(async { Ok(()) })
     });
-    let fixture = fixture_with_timeout_extension(factory).await;
+    let fixture = fixture_with_timeout_extension_settings(
+        factory,
+        json!({"retry":{"enabled":false},"compaction":{"enabled":false,"keepRecentMessages":1}}),
+    )
+    .await;
     fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
     {
         let mut manager = fixture.session.session_manager();
