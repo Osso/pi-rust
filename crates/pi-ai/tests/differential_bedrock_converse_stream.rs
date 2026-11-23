@@ -1547,6 +1547,38 @@ async fn bedrock_source_blank_bom_text_uses_the_empty_placeholder() {
 }
 
 #[tokio::test]
+async fn bedrock_long_tool_call_ids_remain_distinct_and_pair_with_results() {
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = ids
+        .iter()
+        .map(|id| json!({"type":"toolCall","id":id,"name":"lookup","arguments":{}}))
+        .collect::<Vec<_>>();
+    let context: Context = serde_json::from_value(json!({"messages":[
+        {"role":"user","content":"look up both","timestamp":1},
+        {"role":"assistant","content":calls,"api":"bedrock-converse-stream","provider":"amazon-bedrock",
+         "model":"us.anthropic.claude-opus-4-8","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,
+             "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+        {"role":"toolResult","toolCallId":ids[0],"toolName":"lookup","content":[{"type":"text","text":"result 1"}],"isError":false,"timestamp":3},
+        {"role":"toolResult","toolCallId":ids[1],"toolName":"lookup","content":[{"type":"text","text":"result 2"}],"isError":false,"timestamp":4}
+    ]})).expect("context");
+    compare_bedrock_scenarios(vec![Scenario {
+        name: "long-tool-call-ids",
+        model: model(),
+        context,
+        options: options(),
+        process_env: BTreeMap::new(),
+        script: text_script(),
+        capture_payload: false,
+        simple: None,
+    }])
+    .await;
+}
+
+#[tokio::test]
 async fn bedrock_source_streamed_human_text_retains_native_utf16() {
     use pi_js_compat::{js_json, js_json::JsValue};
     for content in [

@@ -10,7 +10,7 @@ Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-l
 | `resolveCacheRetention`, `getCacheControl`, compatibility defaults | explicit/PI_CACHE_RETENTION/default, none, long TTL capability, cache on system/last user/final tool; original source requests and native cache tests |
 | Claude Code names/version, `isOAuthToken`, `createClient`, merge/has/auth helpers | API-key, OAuth and Copilot branches; Claude Code2.1.75 identity/tool-name roundtrip; beta ordering, session affinity, model/dynamic/caller overrides and header-owned auth; original full wire fixtures |
 | `buildParams`, `convertMessages`, `convertContentBlocks`, tool-result grouping, `convertTools` | exact ordered body bytes; user text/blocks/empty/image filtering, text/thinking/redacted/tool replay, signature capability, consecutive results, source plain properties/required schemas and eager/cache flags; no old strict/deferred/tool-reference paths |
-| `normalizeToolCallId` | native per-UTF16-unit replacement then64-unit cap; new astral replay ID/source request regression was RED before the fix |
+| `normalizeToolCallId` | Native per-UTF-16-unit replacement, then hash-suffix truncation to64 units; current frozen request differential uses two long IDs that share the clipped prefix and differ only in the suffix. |
 | thinking/temperature/metadata/tool choice, `mapThinkingLevelToEffort` | adaptive/budget/disabled/off-null capability, custom native effort mappings, shared budget/context clamp, temperature restrictions, user_id and named/default choices; original request matrix |
 | SDK request retries and per-attempt headers | actual SDK maxRetries; native ignores source-unused maxRetryDelayMs; new2ms-hint/1ms-old-cap regression. [Shared current SDK hint proof](provider-retry.md) covers the zero-ms/seconds precedence in both actual SDKs |
 | `flushSseEvent`, `decodeSseLine`, line splitting, `iterateSseMessages`, `iterateAnthropicEvents` | actual-source stream matrix, unknown/comment/error events, repaired JSON, trailing EOF and required message_stop; new initial-BOM-in-own-chunk regression preserves first ID/usage/events |
@@ -19,6 +19,10 @@ Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-l
 | lazy factory | [shared lazy proof](api-lazy.md), native wrapper dispatch |
 
 **DISCREPANCY preserved:** source initializes text/thinking/signature start blocks to empty even when content_block_start supplies nonempty values. Native follows that source behavior; the existing full-content source regression remains intact.
+
+## Re-pin 258073c32 — tool ID truncation
+
+The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; the current `anthropic_source_tool_id_replacement_counts_utf16_units` oracle checks that the two different source IDs stay separate in the request and matching tool results. The coverage row remains `todo` until the full row delta audit is complete.
 
 ## Recorded SDK/runtime gaps
 

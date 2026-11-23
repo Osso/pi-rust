@@ -67,13 +67,25 @@ fn signed_empty_google_replay_blocks_are_dropped_like_frozen() {
 fn google_tool_id_replacement_counts_utf16_units() {
     let api = "google-vertex";
     let id = "claude-opus-4";
-    let call = assistant(
-        js_json!([{"type":"toolCall","id":"call🙈tail","name":"read","arguments":{"key":"value"}}]),
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = assistant(
+        js_json!(
+            ids.iter()
+                .map(|id| js_json!({"type":"toolCall","id":id,"name":"read","arguments":{"key":"value"}}))
+                .collect::<Vec<_>>()
+        ),
         api,
         id,
     );
-    let result = js_json!({"role":"toolResult","toolCallId":"call🙈tail","toolName":"read","content":[{"type":"text","text":"done"}],"isError":false,"timestamp":1234});
-    compare_messages(model(api, id), js_json!({"messages":[call,result]}));
+    let results = ids
+        .iter()
+        .map(|call_id| js_json!({"role":"toolResult","toolCallId":call_id,"toolName":"read","content":[{"type":"text","text":"done"}],"isError":false,"timestamp":1234}))
+        .collect::<Vec<_>>();
+    compare_messages(model(api, id), js_json!({"messages":[calls,results[0],results[1]]}));
 }
 
 #[test]

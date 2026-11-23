@@ -6,6 +6,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 
 - [x] Set `max_output_tokens` to at least 16 when `maxTokens` is truthy, for both OpenAI and Azure.
 - [x] Forward a configured `compat.openRouterRouting` value as the Responses request's `provider` field.
+- [x] Truncate replayed tool-call IDs to64 UTF-16 units with a hash suffix so distinct IDs remain distinct and paired with their results.
 - [x] Send `session-id` and `x-client-request-id` for nonempty cache-affinity session IDs, unless compat disables `session-id`.
 - [x] Name non-OpenAI providers in HTTP error prefixes; keep `OpenAI API error` for provider `openai`.
 - [x] Price usage at the `service_tier` value after `onPayload`; a response tier takes precedence.

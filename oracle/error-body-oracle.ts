@@ -2,6 +2,13 @@ import { pathToFileURL } from "node:url";
 
 type RequestId = string | number | null;
 
+type CauseCase = {
+	name: string;
+	message: string;
+	code?: unknown;
+	cause?: CauseCase;
+};
+
 type ErrorCase = {
 	name: string;
 	message: string;
@@ -12,6 +19,7 @@ type ErrorCase = {
 	metadataHttpStatusCode?: number;
 	responseStatusCode?: number;
 	responseBody?: unknown;
+	cause?: CauseCase;
 	prefix?: string;
 };
 
@@ -40,6 +48,14 @@ function normalizeError(error: unknown): { name: string; message: string } {
 	return { name: "UnknownError", message: String(error) };
 }
 
+function buildCause(item: CauseCase): Error {
+	const cause = new Error(item.message);
+	cause.name = item.name;
+	if (item.code !== undefined) Object.assign(cause, { code: item.code });
+	if (item.cause) Object.assign(cause, { cause: buildCause(item.cause) });
+	return cause;
+}
+
 function buildError(item: ErrorCase): Error {
 	const error = Object.assign(new Error(item.message), {});
 	if (item.statusCode !== undefined) Object.assign(error, { statusCode: item.statusCode });
@@ -54,6 +70,7 @@ function buildError(item: ErrorCase): Error {
 			$response: { statusCode: item.responseStatusCode, body: item.responseBody },
 		});
 	}
+	if (item.cause) Object.assign(error, { cause: buildCause(item.cause) });
 	return error;
 }
 

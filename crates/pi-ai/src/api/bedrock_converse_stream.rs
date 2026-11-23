@@ -34,6 +34,7 @@ use crate::types::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
+use crate::utils::hash::truncate_with_hash;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::json_parse::parse_streaming_json;
 use crate::utils::provider_env::get_provider_env_value;
@@ -676,13 +677,14 @@ fn placeholder_text_block() -> JsValue {
 }
 
 fn normalize_tool_call_id(id: &str) -> String {
-    id.encode_utf16()
-        .take(64)
+    let sanitized = id
+        .encode_utf16()
         .map(|unit| match u8::try_from(unit) {
             Ok(byte) if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') => char::from(byte),
             _ => '_',
         })
-        .collect()
+        .collect::<String>();
+    truncate_with_hash(&sanitized, 64)
 }
 
 fn convert_tool_config(tools: Option<&[Tool]>, tool_choice: Option<&BedrockToolChoice>) -> Option<JsValue> {

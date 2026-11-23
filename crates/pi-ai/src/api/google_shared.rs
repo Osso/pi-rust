@@ -12,6 +12,7 @@ use crate::types::{
     AssistantContent, AssistantMessage, Context, Message, Modality, Model, ModelThinkingLevel, StopReason, Tool,
     ToolResultMessage, UserContent,
 };
+use crate::utils::hash::truncate_with_hash;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
 /// Frozen Google API response-token ceiling, exclusive of 65536.
@@ -111,7 +112,7 @@ pub fn convert_messages(model: &Model, context: &Context, now: f64) -> Vec<Googl
                         .unwrap_or('_')
                 })
                 .collect();
-            sanitized.chars().take(64).collect()
+            truncate_with_hash(&sanitized, 64)
         } else {
             id.to_owned()
         }

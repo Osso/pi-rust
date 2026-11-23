@@ -11,12 +11,16 @@ Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../sou
 | SDK endpoint/credential feature headers | exact SDK identity/attempt/auth headers; explicit standard endpoints also carry N. Old notes saying only nonstandard hostnames carry N were incomplete; the scoped-profile source regression proves the standard explicit case |
 | `buildAdditionalModelRequestFields`, GovCloud, Claude/adaptive/xhigh/caching/signature/model-name helpers | original adaptive/budget/display/interleaved/GovCloud/alias/inference-profile cases; current native Model.name carrier remains native; default budgets, custom overrides and off/base clamp preserved |
 | cache retention, system prompt, required/nonblank text, message conversion, consecutive tool results, tool config and image blocks | exact wire strings and the recorded command objects; last-user/system cache points and TTL; source empty placeholders, thinking-signature/plain-text fallback and non-Anthropic omission; tool schemas keep empty keys and have no old strict/constrained rewrite |
-| `normalizeToolCallId` | new astral-ID replay RED/GREEN compares full command payload and wire body; ASCII replacement and64-unit cap operate on UTF16 units, not Rust scalar characters |
+| `normalizeToolCallId` | Per-UTF-16-unit ASCII replacement followed by hash-suffix truncation to64 units; the current frozen wire differential checks distinct long IDs and paired tool results. |
 | `createImageBlock` error propagation, JS text trim | unsupported SVG now fails before onPayload/HTTP, not silent omission; private conversion/build functions propagate Result. A BOM-only user string becomes the source empty placeholder, not retained text |
 | eventstream decode, message start, content start/delta/stop, metadata, stop mapping/catch cleanup | full exact push-time snapshots, fractional-index legacy fixture, tool JSON/signatures, cost/usage and end/error cases; raw event JSON uses existing JsValue, not scalar serde Value. New real-Smithy raw frames prove unmatched UTF16 text, thinking and argument values through full events and final output |
 | `formatBedrockError`, reserved headers, retries and native reason boundaries | parsed SDK service errors versus raw gateway bodies, data-retention hint, five named exception prefixes; retained 30 actual source/native real-socket abort cases across pre-abort/pending headers/body; no invented diagnostics/rawStopReason |
 
 **DISCREPANCY preserved:** parsed real Node HTTP service exceptions lose the raw response body through normalizeProviderError's consumed IncomingMessage and stringify as `[object Object]`; raw unparseable gateway text is retained. The source loopback fixture reproduces this without error masking. [Earlier provider-oracle audit](../ai-scripted-provider-oracles.md).
+
+## Re-pin 258073c32 — tool ID truncation
+
+The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; `bedrock_long_tool_call_ids_remain_distinct_and_pair_with_results` compares the full request body with the current-pin oracle. The coverage row remains `todo` until the full row delta audit is complete.
 
 ## Recorded SDK/runtime gaps
 

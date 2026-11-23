@@ -1,5 +1,25 @@
 /// Fast deterministic hash matching the TypeScript implementation over UTF-16
 /// code units.
+pub fn truncate_with_hash(value: &str, max_length: usize) -> String {
+    if value.encode_utf16().count() <= max_length {
+        return value.to_owned();
+    }
+
+    let hash = short_hash(value);
+    let prefix_length = max_length.saturating_sub(hash.len() + 1);
+    let mut prefix = String::new();
+    let mut units = 0;
+    for character in value.chars() {
+        let character_units = character.len_utf16();
+        if units + character_units > prefix_length {
+            break;
+        }
+        prefix.push(character);
+        units += character_units;
+    }
+    format!("{prefix}_{hash}")
+}
+
 pub fn short_hash(text: &str) -> String {
     let mut h1: i32 = 0xdeadbeefu32 as i32;
     let mut h2: i32 = 0x41c6ce57u32 as i32;

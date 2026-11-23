@@ -137,6 +137,41 @@ fn fallback_message_ids_are_unique_per_text_block() {
 }
 
 #[test]
+fn long_tool_call_ids_remain_distinct_and_paired_with_results() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [format!("{name}_1794672000000_1"), format!("{name}_1794672000000_2")];
+    let assistant = json!({
+        "role": "assistant",
+        "content": ids.iter().map(|id| json!({"type": "toolCall", "id": id, "name": name, "arguments": {}})).collect::<Vec<_>>(),
+        "api": "google-generative-ai", "provider": "google", "model": "gemini-2.5-pro",
+        "usage": usage(), "stopReason": "toolUse", "timestamp": 2
+    });
+    let context = context(json!({"messages": [
+        {"role": "user", "content": "look up both", "timestamp": 1},
+        assistant,
+        {"role": "toolResult", "toolCallId": ids[0], "toolName": name, "content": [{"type": "text", "text": "result 1"}], "isError": false, "timestamp": 3},
+        {"role": "toolResult", "toolCallId": ids[1], "toolName": name, "content": [{"type": "text", "text": "result 2"}], "isError": false, "timestamp": 4}
+    ]}));
+    let messages = convert_responses_messages(&model, &context, &allowed(), None).expect("convert");
+    let call_ids = messages
+        .iter()
+        .filter(|item| item["type"] == pi_js_compat::js_json::JsValue::String(("function_call").into()))
+        .map(|item| item["call_id"].as_string().expect("call id").clone())
+        .collect::<Vec<_>>();
+    let result_ids = messages
+        .iter()
+        .filter(|item| item["type"] == pi_js_compat::js_json::JsValue::String(("function_call_output").into()))
+        .map(|item| item["call_id"].as_string().expect("result id").clone())
+        .collect::<Vec<_>>();
+
+    assert_eq!(call_ids.len(), 2);
+    assert_ne!(call_ids[0], call_ids[1]);
+    assert!(call_ids.iter().all(|id| id.len() <= 64));
+    assert_eq!(result_ids, call_ids);
+}
+
+#[test]
 fn provider_native_context_is_inserted_before_regular_messages() {
     let model = model("openai", "openai-responses", "gpt-4.1-mini");
     let native_items = json!([

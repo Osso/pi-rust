@@ -27,8 +27,9 @@ use crate::types::{
     ThinkingContent, ThinkingFormat, Tool, ToolCall, Usage, UsageCost, spread_compat_properties,
 };
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
+use crate::utils::hash::truncate_with_hash;
 use crate::utils::headers::headers_to_record;
-use crate::utils::json_parse::parse_streaming_json;
+use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
@@ -297,21 +298,12 @@ fn has_tool_history(messages: &[Message]) -> bool {
 
 fn normalize_tool_call_id(id: &str, model: &Model) -> String {
     if let Some((call_id, _)) = id.split_once('|') {
-        return sanitize_id_part(call_id).chars().take(40).collect();
+        return truncate_with_hash(&sanitize_id_part(call_id), 40);
     }
-    if model.provider == "openai" && id.encode_utf16().count() > 40 {
-        return truncate_opaque_tool_id_or_reject(id);
+    if model.provider == "openai" || model.provider == "openrouter" || model.base_url.contains("openrouter.ai") {
+        return truncate_with_hash(id, 40);
     }
     id.to_owned()
-}
-
-fn truncate_opaque_tool_id_or_reject(id: &str) -> String {
-    let prefix = JsString::from(id).slice(0, 40);
-    prefix.to_utf8().unwrap_or_else(|error| {
-        pi_js_compat::callback_error::throw_callback_uncaught(CallbackError::new(format!(
-            "Provider metadata toolCallId: {error}"
-        )))
-    })
 }
 
 fn sanitize_id_part(part: &str) -> String {
@@ -375,12 +367,15 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
                     crate::types::UserContent::Blocks(blocks) => {
                         let content = blocks
                             .iter()
-                            .map(|block| match block {
-                                crate::types::TextOrImageContent::Text(text) => lossless_object(vec![
-                                    ("type", JsValue::String("text".into())),
-                                    ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
-                                ]),
-                                crate::types::TextOrImageContent::Image(image) => lossless_object(vec![
+                            .filter_map(|block| match block {
+                                crate::types::TextOrImageContent::Text(text) if !text.text.is_empty() => {
+                                    Some(lossless_object(vec![
+                                        ("type", JsValue::String("text".into())),
+                                        ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
+                                    ]))
+                                }
+                                crate::types::TextOrImageContent::Text(_) => None,
+                                crate::types::TextOrImageContent::Image(image) => Some(lossless_object(vec![
                                     ("type", JsValue::String("image_url".into())),
                                     (
                                         "image_url",
@@ -391,7 +386,7 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
                                             ),
                                         )]),
                                     ),
-                                ]),
+                                ])),
                             })
                             .collect::<Vec<_>>();
                         if content.is_empty() {
@@ -517,9 +512,22 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
 
                     let reasoning_details = tool_calls
                         .iter()
-                        .filter_map(|tool_call| tool_call.thought_signature.as_deref())
-                        .filter_map(|signature| pi_js_compat::js_json::parse_lossless(signature).ok())
-                        .filter(pi_js_compat::js_json::is_truthy)
+                        .filter_map(|tool_call| {
+                            let signature = tool_call.thought_signature.as_deref()?;
+                            let parsed = pi_js_compat::js_json::parse_lossless(signature).ok()?;
+                            if !pi_js_compat::js_json::is_truthy(&parsed) {
+                                return None;
+                            }
+                            Some(match parsed {
+                                JsValue::Object(mut detail)
+                                    if detail.get("id").and_then(JsValue::as_string).is_some() =>
+                                {
+                                    detail.insert("id".into(), JsValue::String(tool_call.id.clone().into()));
+                                    JsValue::Object(detail)
+                                }
+                                other => other,
+                            })
+                        })
                         .collect::<Vec<_>>();
                     if !reasoning_details.is_empty() {
                         assistant_message.insert("reasoning_details".into(), JsValue::Array(reasoning_details));
@@ -564,11 +572,13 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
                         .content
                         .iter()
                         .any(|block| matches!(block, crate::types::TextOrImageContent::Image(_)));
-                    let has_text = !text_result.is_empty();
+                    let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
                     let tool_result_text = if has_text {
                         text_result
-                    } else {
+                    } else if has_images {
                         "(see attached image)".into()
+                    } else {
+                        "(no output)".into()
                     };
                     let mut tool_message = JsObject::new();
                     tool_message.insert("role".into(), JsValue::String("tool".into()));
@@ -1148,11 +1158,13 @@ impl CompletionsFailure {
 }
 
 fn extract_raw_metadata(error: &JsValue) -> Option<JsString> {
-    error
-        .get("metadata")
-        .and_then(|metadata| metadata.get("raw"))
-        .and_then(JsValue::as_string)
-        .cloned()
+    let raw = error.get("metadata").and_then(|metadata| metadata.get("raw"))?;
+    if !pi_js_compat::js_json::is_truthy(raw) {
+        return None;
+    }
+    // The pinned catch throws here when JSON shadows Object.prototype.toString;
+    // the native stream cannot reproduce that unhandled async-rejection boundary.
+    pi_js_compat::js_json::to_js_string(raw).ok()
 }
 
 fn finish_block(
@@ -1185,6 +1197,20 @@ fn parse_arguments(partial_args: Option<&pi_js_compat::js_json::JsString>) -> Js
         JsValue::Object(map) => map,
         _ => JsObject::new(),
     }
+}
+
+fn finalize_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
+    let parsed = parse_tool_call_arguments(block.partial_args.as_deref());
+    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
+        return Err("parseToolCallArguments did not return object arguments".into());
+    };
+    block.arguments = arguments.clone();
+    block.arguments_error = parsed
+        .get("argumentsError")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .map(Box::new);
+    Ok(())
 }
 
 fn apply_pending_reasoning_detail(tool_call: &mut ToolCall, pending: &mut BTreeMap<String, String>) {
@@ -1487,7 +1513,7 @@ pub async fn process_completions_stream(
 
     for index in 0..output.content.len() {
         if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-            block.arguments = parse_arguments(block.partial_args.as_deref());
+            finalize_tool_call_arguments(block).map_err(CompletionsFailure::Message)?;
             block.partial_args = None;
             block.stream_index = None;
         }

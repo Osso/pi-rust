@@ -1,8 +1,10 @@
+use pi_js_compat::abort::AbortReason;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 
 use pi_js_compat::{js_json, number::js_number_to_string};
 
 pub const MAX_PROVIDER_ERROR_BODY_CHARS: usize = 4000;
+const MAX_CAUSE_DEPTH: usize = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NormalizedProviderError {
@@ -35,8 +37,17 @@ pub struct ProviderError {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ProviderErrorCause {
+    pub name: Option<JsString>,
+    pub message: JsString,
+    pub code: Option<Value>,
+    pub cause: Option<Box<ProviderErrorCause>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ProviderErrorInput {
     Error(Box<ProviderError>),
+    ErrorWithCause(Box<ProviderError>, Box<ProviderErrorCause>),
     Value(Value),
 }
 
@@ -48,17 +59,25 @@ pub fn normalize_provider_error(input: &ProviderErrorInput) -> NormalizedProvide
             message: safe_json_stringify(value),
             message_carries_body: false,
         },
-        ProviderErrorInput::Error(error) => normalize_error(error),
+        ProviderErrorInput::Error(error) => normalize_error(error, None),
+        ProviderErrorInput::ErrorWithCause(error, cause) => normalize_error(error, Some(cause)),
     }
 }
 
-fn normalize_error(error: &ProviderError) -> NormalizedProviderError {
+fn normalize_error(error: &ProviderError, cause: Option<&ProviderErrorCause>) -> NormalizedProviderError {
+    let status = extract_status(error);
     let body = extract_body(error);
+    let message_carries_body = body.as_ref().is_none_or(|body| error.message.contains(body));
+    let message = if status.is_none() && body.is_none() {
+        with_cause_detail(&error.message, cause)
+    } else {
+        error.message.clone()
+    };
     NormalizedProviderError {
-        status: extract_status(error),
-        message_carries_body: body.as_ref().is_none_or(|body| error.message.contains(body)),
+        status,
         body,
-        message: error.message.clone(),
+        message,
+        message_carries_body,
     }
 }
 
@@ -96,14 +115,102 @@ fn pick_body_text(error: &ProviderError) -> Option<JsString> {
 }
 
 fn is_non_empty_object(value: &Value) -> bool {
-    match value {
-        Value::Object(object) => !object.is_empty(),
-        Value::Array(array) => !array.is_empty(),
-        _ => false,
+    matches!(value, Value::Object(object) if !object.is_empty())
+}
+
+pub fn provider_error_cause_from_abort_reason(reason: &AbortReason) -> Option<Box<ProviderErrorCause>> {
+    provider_error_cause_from_abort_reason_at_depth(reason, 0)
+}
+
+fn provider_error_cause_from_abort_reason_at_depth(
+    reason: &AbortReason,
+    depth: usize,
+) -> Option<Box<ProviderErrorCause>> {
+    if depth >= MAX_CAUSE_DEPTH {
+        return None;
+    }
+    let error = match reason {
+        AbortReason::Error(error) | AbortReason::DomException(error) => error,
+        AbortReason::Value(_) => return None,
+    };
+    Some(Box::new(ProviderErrorCause {
+        name: Some(error.name.clone()),
+        message: error.message.clone(),
+        code: error.value().get("code").cloned(),
+        cause: error
+            .cause()
+            .and_then(|cause| provider_error_cause_from_abort_reason_at_depth(cause, depth + 1)),
+    }))
+}
+
+fn deepest_cause(cause: Option<&ProviderErrorCause>) -> Option<&ProviderErrorCause> {
+    let mut current = cause;
+    let mut deepest = None;
+    for _ in 0..MAX_CAUSE_DEPTH {
+        let Some(cause) = current else {
+            break;
+        };
+        deepest = Some(cause);
+        current = cause.cause.as_deref();
+    }
+    deepest
+}
+
+fn format_deepest_cause(cause: &ProviderErrorCause) -> JsString {
+    let mut detail = if cause.message.is_empty() {
+        cause.name.clone().unwrap_or_default()
+    } else {
+        cause.message.clone()
+    }
+    .trim();
+    let code = match &cause.code {
+        Some(Value::String(code)) => Some(code.clone()),
+        Some(Value::Number(code)) => Some(js_number_to_string(*code).into()),
+        _ => None,
+    };
+    if let Some(code) = code
+        && !detail.contains(&code)
+    {
+        detail = if detail.is_empty() {
+            code
+        } else {
+            JsString::join([detail, " (".into(), code, ")".into()], "")
+        };
+    }
+    detail
+}
+
+pub fn with_cause_detail(message: &JsString, cause: Option<&ProviderErrorCause>) -> JsString {
+    let Some(cause) = deepest_cause(cause) else {
+        return message.clone();
+    };
+    let detail = format_deepest_cause(cause);
+    if detail.is_empty() || message.contains(&detail) {
+        return message.clone();
+    }
+    if message.is_empty() {
+        detail
+    } else {
+        JsString::join([message.clone(), ": ".into(), detail], "")
     }
 }
 
+fn format_statusless_body(normalized: &NormalizedProviderError, prefix: Option<&str>) -> Option<JsString> {
+    if normalized.status.is_some() || normalized.message_carries_body {
+        return None;
+    }
+    let body = normalized.body.as_ref()?;
+    let message = JsString::join([normalized.message.clone(), ": ".into(), body.clone()], "");
+    Some(prefix.map_or(message.clone(), |prefix| {
+        JsString::join([prefix.into(), ": ".into(), message], "")
+    }))
+}
+
 pub fn format_provider_error(normalized: &NormalizedProviderError, prefix: Option<&str>) -> JsString {
+    if let Some(message) = format_statusless_body(normalized, prefix) {
+        return message;
+    }
+
     let carries_body = normalized.message_carries_body || normalized.status.is_none() || normalized.body.is_none();
 
     if carries_body {

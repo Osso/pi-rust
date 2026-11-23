@@ -7,7 +7,7 @@ Frozen: `packages/ai/src/api/openai-responses-shared.ts` at [source lock](../sou
 | Source symbols / branches | Native / proof |
 |---|---|
 | `ConvertResponsesMessagesOptions`, `convertResponsesMessages`: nonempty optional system prompt; developer role unless explicitly false; provider-native input bypass; string/block/image users; assistant thinking JSON, text/signature/fallback IDs, function calls; emitted-call filtering; tool text/image results | existing12 conversion scenarios plus empty system prompt, Unicode legacy signature length, astral ID replacement, extra-pipe split and corrupt reasoning JSON regressions. Native Result carries JsString diagnostics through Responses/Azure and mechanically through Codex callers. |
-| `normalizeIdPart`, foreign item IDs, split call/item IDs | per-UTF16-unit ASCII replacement,64-unit cap, trailing underscores; foreign shortHash; first two pipe segments; same-provider/different-model pairing omission; exact source conversion fixture |
+| `normalizeIdPart`, foreign item IDs, split call/item IDs | Per-UTF-16-unit ASCII replacement, hash-suffix truncation to64 units, trailing-underscore cleanup; foreign `shortHash`; first two pipe segments; same-provider/different-model pairing omission; exact source conversion fixtures include distinct long call IDs and paired results. |
 | `encodeTextSignatureV1`, `parseTextSignature` | v1/legacy signature handling, optional commentary/final_answer phase; source text/thinking replay fixtures |
 | `ConvertResponsesToolsOptions`, `convertResponsesTools` | function-only tool mapping, unmodified parameters/native description, strict absent→false/explicit bool/null; seven exact source scenarios |
 | citation-state helpers: raw marker grammar, punctuation/whitespace separation, partial-marker buffering, visible text, finish/closed/full normalization | native UTF16 state; existing hosted-search fixture/unit cases plus split raw citation without any web_search item. Removed source-absent search-call gating. |
@@ -20,6 +20,10 @@ Frozen: `packages/ai/src/api/openai-responses-shared.ts` at [source lock](../sou
 **DISCREPANCY preserved:** an empty tool result without images emits `(see attached image)` (frozen407). It is not corrected to a more helpful placeholder.
 
 Old-only final-answer phase stop reset, hosted-search gating, custom/deferred/namespace/tool-search behavior and final-response encrypted-reasoning backfill are removed. Malformed nonempty thinking replay JSON now fails explicitly with the frozen parse message rather than silently dropping content. Every newly repaired behavior has a genuine frozen-oracle RED in the [proof ledger](../ai-api-repin-proof.md).
+
+## Re-pin 258073c32 — tool ID truncation
+
+The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; the long-ID case in `replay_unicode_ids_and_pipe_segments_match_frozen` compares request conversion with the current-pin oracle. The coverage row remains `todo` until the full row delta audit is complete.
 
 ## Explicit gaps
 

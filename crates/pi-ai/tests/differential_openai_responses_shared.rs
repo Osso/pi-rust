@@ -679,6 +679,38 @@ fn replay_unicode_ids_and_pipe_segments_match_frozen() {
         &["openai"],
         None,
     );
+
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = assistant(
+        json!(
+            ids.iter()
+                .map(|id| json!({"type":"toolCall","id":id,"name":tool_name,"arguments":{}}))
+                .collect::<Vec<_>>()
+        ),
+        "google-generative-ai",
+        "google",
+        "gemini-2.5-pro",
+    );
+    let results = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            json!({"role":"toolResult","toolCallId":id,"toolName":tool_name,
+            "content":[{"type":"text","text":format!("result {}",index+1)}],"isError":false,"timestamp":1240+index})
+        })
+        .collect::<Vec<_>>();
+    compare_conversion(
+        &mut source,
+        203,
+        &model,
+        &json!({"messages":[calls, results[0], results[1]]}),
+        &["openai"],
+        None,
+    );
 }
 
 #[test]

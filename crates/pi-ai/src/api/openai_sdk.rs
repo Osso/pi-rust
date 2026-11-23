@@ -192,13 +192,22 @@ impl SdkClient {
             Err(error) => {
                 let timeout =
                     super::stainless_fetch::is_connection_timeout(&error).map_err(ProviderRequestError::Other)?;
+                let cause = match error.thrown_value() {
+                    pi_js_compat::abort::AbortReason::Error(error)
+                    | pi_js_compat::abort::AbortReason::DomException(error) => error
+                        .cause()
+                        .and_then(crate::utils::error_body::provider_error_cause_from_abort_reason),
+                    pi_js_compat::abort::AbortReason::Value(_) => None,
+                };
+                let message = if timeout {
+                    "Request timed out."
+                } else {
+                    "Connection error."
+                }
+                .into();
+                let message = crate::utils::error_body::with_cause_detail(&message, cause.as_deref());
                 return Err(ProviderRequestError::Provider(ProviderError {
-                    message: if timeout {
-                        "Request timed out."
-                    } else {
-                        "Connection error."
-                    }
-                    .into(),
+                    message,
                     status: None,
                     headers: ProviderErrorHeaders::new(),
                     body: None,
@@ -691,38 +700,50 @@ pub fn format_sdk_error(error: &SdkError, prefix: Option<&str>) -> JsString {
     }
 }
 
+fn provider_error_input_from_native_error(
+    error: pi_js_compat::node_error::NativeNodeError,
+) -> crate::utils::error_body::ProviderErrorInput {
+    use crate::utils::error_body::{ErrorBody, ProviderError, ProviderErrorInput};
+
+    let cause = error
+        .cause()
+        .and_then(crate::utils::error_body::provider_error_cause_from_abort_reason);
+    let fields = error.value();
+    let number = |name| fields.get(name).and_then(JsValue::as_f64);
+    let nested_number = |name, key| {
+        fields
+            .get(name)
+            .and_then(|value| value.get(key))
+            .and_then(JsValue::as_f64)
+    };
+    let provider_error = Box::new(ProviderError {
+        message: error.message,
+        status_code: number("statusCode"),
+        status: number("status"),
+        body: fields.get("body").cloned().map(ErrorBody::Json),
+        error: fields.get("error").cloned(),
+        metadata_http_status_code: nested_number("$metadata", "httpStatusCode"),
+        response_status_code: nested_number("$response", "statusCode"),
+        response_body: fields
+            .get("$response")
+            .and_then(|value| value.get("body"))
+            .cloned()
+            .map(ErrorBody::Json),
+    });
+    match cause {
+        Some(cause) => ProviderErrorInput::ErrorWithCause(provider_error, cause),
+        None => ProviderErrorInput::Error(provider_error),
+    }
+}
+
 /// Preserve the thrown value and SDK-shaped fields at a provider's callback catch.
 pub(crate) fn format_callback_error(error: &CallbackError, prefix: Option<&str>) -> JsString {
-    use crate::utils::error_body::{
-        ErrorBody, ProviderError, ProviderErrorInput, format_provider_error, normalize_provider_error,
-    };
+    use crate::utils::error_body::{ProviderErrorInput, format_provider_error, normalize_provider_error};
     use pi_js_compat::abort::AbortReason;
+
     let input = match error.thrown_value() {
         AbortReason::Value(value) => ProviderErrorInput::Value(value),
-        AbortReason::Error(error) | AbortReason::DomException(error) => {
-            let fields = error.value();
-            let number = |name| fields.get(name).and_then(JsValue::as_f64);
-            let nested_number = |name, key| {
-                fields
-                    .get(name)
-                    .and_then(|value| value.get(key))
-                    .and_then(JsValue::as_f64)
-            };
-            ProviderErrorInput::Error(Box::new(ProviderError {
-                message: error.message,
-                status_code: number("statusCode"),
-                status: number("status"),
-                body: fields.get("body").cloned().map(ErrorBody::Json),
-                error: fields.get("error").cloned(),
-                metadata_http_status_code: nested_number("$metadata", "httpStatusCode"),
-                response_status_code: nested_number("$response", "statusCode"),
-                response_body: fields
-                    .get("$response")
-                    .and_then(|value| value.get("body"))
-                    .cloned()
-                    .map(ErrorBody::Json),
-            }))
-        }
+        AbortReason::Error(error) | AbortReason::DomException(error) => provider_error_input_from_native_error(error),
     };
     format_provider_error(&normalize_provider_error(&input), prefix)
 }
@@ -795,4 +816,77 @@ pub fn json_object(entries: Vec<(&str, Value)>) -> Value {
         map.insert(key.to_owned(), value);
     }
     Value::Object(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SdkClient, SdkClientConfig, format_callback_error};
+    use crate::request::{BoxFuture, Fetch, HttpRequest, HttpResponse};
+    use crate::utils::provider_retry::ProviderRequestError;
+    use indexmap::IndexMap;
+    use pi_js_compat::abort::{AbortReason, AbortSignal};
+    use pi_js_compat::callback_error::CallbackError;
+    use pi_js_compat::js_json::{JsObject, JsValue};
+    use pi_js_compat::node_error::NativeNodeError;
+    use std::sync::Arc;
+
+    struct FailingFetch(CallbackError);
+
+    impl Fetch for FailingFetch {
+        fn fetch(
+            &self,
+            _request: HttpRequest,
+            _signal: Option<AbortSignal>,
+        ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+            let error = self.0.clone();
+            Box::pin(async move { Err(error) })
+        }
+    }
+
+    #[test]
+    fn callback_error_format_includes_the_deepest_cause_and_code() {
+        let socket_error = NativeNodeError::new("Error", "other side closed")
+            .with_property("code", JsValue::String("UND_ERR_SOCKET".into()));
+        let fetch_error =
+            NativeNodeError::new("TypeError", "fetch failed").with_cause(AbortReason::Error(socket_error));
+        let error = NativeNodeError::new("Error", "Connection error.").with_cause(AbortReason::Error(fetch_error));
+        let callback = CallbackError::from_rejection(AbortReason::Error(error));
+
+        assert_eq!(
+            format_callback_error(&callback, None),
+            "Connection error.: other side closed (UND_ERR_SOCKET)"
+        );
+    }
+
+    #[tokio::test]
+    async fn connection_failure_keeps_the_fetch_cause_detail() {
+        let socket_error = NativeNodeError::new("Error", "connect ECONNREFUSED 127.0.0.1:8080")
+            .with_property("code", JsValue::String("ECONNREFUSED".into()));
+        let fetch_error =
+            NativeNodeError::new("TypeError", "fetch failed").with_cause(AbortReason::Error(socket_error));
+        let fetch = Arc::new(FailingFetch(CallbackError::from_rejection(AbortReason::Error(
+            fetch_error,
+        ))));
+        let client = SdkClient::new(SdkClientConfig {
+            api_key: "test".into(),
+            base_url: "http://127.0.0.1:1/v1".into(),
+            default_headers: IndexMap::new(),
+            timeout_ms: Some(1_000.0),
+            fetch: Some(fetch),
+            azure: None,
+        });
+
+        let result = client
+            .create_chat_completion_stream(JsValue::Object(JsObject::new()), None)
+            .await;
+        let error = result.err().and_then(|error| match error {
+            ProviderRequestError::Provider(error) => Some(error),
+            _ => None,
+        });
+        assert!(error.is_some(), "expected a provider connection failure");
+        let Some(error) = error else {
+            return;
+        };
+        assert_eq!(error.message, "Connection error.: connect ECONNREFUSED 127.0.0.1:8080");
+    }
 }

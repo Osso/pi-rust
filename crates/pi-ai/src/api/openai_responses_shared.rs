@@ -21,7 +21,7 @@ use crate::types::{
     ThinkingContent, Tool, ToolCall, Usage, UsageCost,
 };
 use crate::utils::event_stream::AssistantMessageEventSender;
-use crate::utils::hash::short_hash;
+use crate::utils::hash::{short_hash, truncate_with_hash};
 use crate::utils::json_parse::parse_streaming_json;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
@@ -438,8 +438,7 @@ fn normalize_id_part(part: &str) -> String {
                 .unwrap_or('_')
         })
         .collect();
-    let normalized: String = sanitized.chars().take(64).collect();
-    normalized.trim_end_matches('_').to_owned()
+    truncate_with_hash(&sanitized, 64).trim_end_matches('_').to_owned()
 }
 
 fn build_foreign_responses_item_id(item_id: &str) -> String {
