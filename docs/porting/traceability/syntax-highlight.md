@@ -18,7 +18,7 @@ Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `258073c
 
 ## Re-pin delta: multiline token formatting
 
-The 258073c32 source formats each nonempty line in a highlighted text buffer separately. Rust now keeps newlines outside formatter calls. `suite_interactive syntax_highlight::` and the common-pin renderer differential are pending.
+The 258073c32 source formats each nonempty line in a highlighted text buffer separately. Rust now keeps newlines outside formatter calls. `suite_interactive syntax_highlight::` passes 13 tests, including the multiline-token behavior case; the common-pin differential passes across the grammar corpus. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Grammar integrity and performance
 
