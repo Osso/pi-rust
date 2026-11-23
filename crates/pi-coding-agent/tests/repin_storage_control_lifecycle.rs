@@ -48,7 +48,13 @@ fn agent_data(agent_id: &str, parent_id: &str) -> Value {
         "updatedAt": SAFE_TIME,
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true},
-        "currentActivity": {"phase": "tool", "startedAt": SAFE_TIME, "toolCallId": "call-1", "toolName": "fixture", "detail": "working"},
+        "currentActivity": {
+            "phase": "tool",
+            "startedAt": SAFE_TIME,
+            "toolCallId": "call-1",
+            "toolName": "fixture",
+            "detail": "working"
+        },
         "customState": {"preserve": ["one", {"two": true}]}
     })
 }
