@@ -9,6 +9,6 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `25
 | `NO_DEADLINE`, `WITHDRAWN_REASON`; `stop`, `withdraw(answered)` | `NO_DEADLINE`, `WITHDRAWN_REASON`, `SupervisorQuestionHandle` | Remote answer stops the watcher; local answer, cancellation, abort or UI failure withdraws the request. Focused cleanup proof is pending. |
 | First-answer-wins local panel/Supervisor race | `QuestionRace`, `QuestionPanel::with_race` | UI callbacks stay local; watcher replies request a render. Focused ordering and panel-completion proof is pending. |
 | Nonblocking answer title and queued readers | `format_queued_result`, `read_queued_question_request_id`, `read_queued_question_answers` | Supervisor answer title is distinct from user answers; focused inbox proof is pending. |
-| Local UI helper result | `ask_questions_in_ui`, `AskQuestionsPanelResult` | The result now carries optional `answered_by`; focused API proof is pending. |
+| Tool result answerer metadata and local UI helper result | `question_result_with_answerer`, `ask_questions_in_ui`, `AskQuestionsPanelResult` | Supervisor `answeredBy` is returned in tool details; the local panel helper keeps the frozen `answers` and `cancelled` shape. Focused API proof is pending. |
 
 UNVERIFIED: code is present in the worktree, but the focused Rust tests and final gates have not run. The frozen TypeScript source remains unchanged. Shared mail/storage algorithms are outside this change.

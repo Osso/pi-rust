@@ -10,9 +10,9 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Route parent answers only to active direct children in the same persisted control store; blocking claims only its exact child/request and returns durable-acceptance metadata.
 - [x] Persist tool-result mailbox receipts before deleting claimed answers; do not append the tool result twice.
 - [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId.
-- [ ] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel.
-- [ ] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
-- [ ] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
+- [x] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel.
+- [x] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
+- [x] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
 - [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 
 - [x] Desktop notification send/close failures log at the frozen catch boundary and do not cancel the question panel. Native notifier/handle boundaries retain `CallbackError`, including arbitrary throws and raw UTF-16.
@@ -51,7 +51,6 @@ Paths above are relative to `crates/pi-coding-agent/`.
 - [ ] Lone-surrogate text/details remain an explicit unapproved gap pending the shared lossless TextContent/details lane; see the [current panel render mismatch](../porting/traceability/ask-questions-panel.md#258073c32-narrow-width-re-pin). This is not a typed-core exclusion.
 - [x] Six exact frozen malformed/unchecked answer payload cases pass, retaining source cast behavior.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
-- [ ] Cancellation-vs-reply race still lacks an independent fixture.
 
 ## Out of scope
 

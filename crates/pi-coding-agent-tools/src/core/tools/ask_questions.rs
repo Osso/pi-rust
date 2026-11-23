@@ -431,7 +431,6 @@ fn subscribe_question_abort(
 pub struct AskQuestionsPanelResult {
     pub answers: JsValue,
     pub cancelled: bool,
-    pub answered_by: Option<JsString>,
 }
 
 /// Opens the local question panel in this UI's queue, without posting a Supervisor request.
@@ -448,7 +447,6 @@ pub async fn ask_questions_in_ui(
     Ok(AskQuestionsPanelResult {
         answers: result.answers,
         cancelled: result.cancelled,
-        answered_by: result.answered_by,
     })
 }
 

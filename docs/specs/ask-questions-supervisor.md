@@ -10,7 +10,7 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `25
 - [ ] Notify the user when the Supervisor escalates, without treating escalation as an answer or closing the local panel.
 - [ ] Stop watching after an answer. When a local answer, cancellation, abort, or panel failure wins, withdraw the request with the frozen reason; mark a local answer so a late escalation is not delivered again.
 - [ ] Deliver nonblocking Supervisor answers to the correlated inbox with the Supervisor title. The queued-question reader must not report that body as a user answer.
-- [ ] Return `answers`, `cancelled`, and optional `answeredBy` from the local UI helper.
+- [ ] Return optional `answeredBy` in outer tool details; keep the local panel helper result to `answers` and `cancelled`.
 
 ## How it works
 

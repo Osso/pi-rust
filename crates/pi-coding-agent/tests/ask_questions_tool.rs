@@ -807,7 +807,6 @@ async fn ask_questions_in_ui_returns_an_aborted_panel_result_without_opening_ui(
     .unwrap();
     assert!(result.cancelled);
     assert_eq!(result.answers, json!({}));
-    assert!(result.answered_by.is_none());
 }
 
 #[tokio::test]
