@@ -51,6 +51,12 @@ The current source changed the successful empty-database migration result from t
 
 `differential_control_db::prompt_history_migration_matches_trimmed_persisted_rows_bidirectionally` uses separate actual-source and Rust databases, compares the migration result, then cross-reads each database with the other runtime. Its RED exposed raw Rust output `[' one ', 'two', 'two', 'three ']` against source output `['one', 'two', 'three']`; GREEN: `/tmp/pi-rust-repin2/storage/test-incoming-history-reciprocal.log`. `session_control_db::prompt_history_deduplicates_and_migrates_legacy_entries` passes with the updated expected return at `/tmp/pi-rust-repin2/storage/test-incoming-history-native.log`.
 
+## Detached artifact listing (`detached-job-artifacts.ts`)
+
+`listDetachedArtifactAgentsUpdatedAtOrBefore` maps to `list_detached_artifact_agents_updated_at_or_before` in `agents.rs`. Both select rows whose persisted `updatedAt` is at/before the cutoff, whose lifecycle is `completed`/`failed`/`aborted`, and whose `result.fileRefs` includes `Bash output` or `Pyrun output`; both order by timestamp, session path and agent ID. The returned agent retains unknown nested fields.
+
+`differential_control_db::detached_artifact_listing_reads_source_and_rust_databases` verifies TypeScript writes/Rust reads, then Rust writes/TypeScript reads. It covers eligible and excluded lifecycle, label and cutoff rows, ordering, and `futureData` retention. GREEN: `/tmp/pi-rust-repin2/storage/test-detached-artifacts-diff-green.log`. The native filter test passes at `/tmp/pi-rust-repin2/storage/test-detached-artifacts-native.log`. Malformed-object validation remains in the open `codecs.ts` audit; the separate detached-job cleanup row remains open.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.

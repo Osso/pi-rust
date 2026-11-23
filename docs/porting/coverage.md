@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 346, `gap` 20, `partial` 0, `todo` 480.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 347, `gap` 20, `partial` 0, `todo` 479.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -593,7 +593,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/session-control-db/codecs.ts` | 269 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/connection.ts` | 227 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/{mod,schema,retention}.rs`, `crates/pi-coding-agent-storage/src/core/sqlite.rs` | Ported 10s busy timeout, WAL retry, migration setup and 24h cleanup of finished Supervisor requests and eligible terminal-agent rows. Detached-output owners remain for the separate [cleanup row](traceability/detached-job-cleanup.md). Bidirectional opener tests: `repin_control_reciprocal::supervisor_retention_deletes_finished_requests_after_twenty_four_hours`, `repin_control_terminal_retention::terminal_agent_retention_matches_the_frozen_control_db_opener`. [Trace](traceability/session-control-db.md). |
 | `coding-agent/src/core/session-control-db/control-db-path.ts` | 61 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/{mod,incoming,health,mailbox}.rs` | Implemented the pinned PID-to-running-session lookup with latest eligible-row ordering; the operation-script differential covers latest match and no match. Path, recovery-claim and known-local-session exports map to existing Rust APIs/tests. The `cli/control-command.ts` consumer remains in the separate CLI lane. [Trace](traceability/session-control-db.md#control-db-path-extraction). |
-| `coding-agent/src/core/session-control-db/detached-job-artifacts.ts` | 38 | — | todo | — | new on master |
+| `coding-agent/src/core/session-control-db/detached-job-artifacts.ts` | 38 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | Detached artifact query filters by cutoff, terminal lifecycle and `Bash output`/`Pyrun output` refs; ordering matches the source. Bidirectional actual-source/Rust reads cover TypeScript-written and Rust-written rows, including an unknown nested field. Malformed payload validation remains under the open `codecs.ts` row; deletion/cleanup remains open separately. [Trace](traceability/session-control-db.md#detached-artifact-listing). |
 | `coding-agent/src/core/session-control-db/detached-job-finalization.ts` | 430 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/detached-job-recovery.ts` | 421 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/helpers.ts` | 62 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/{mod,sessions,retention,schema}.rs` | Audited extracted transaction, canonical-mailbox, name-normalization, process-identity and terminal-table helpers. Existing transaction, Unicode-name, mailbox/migration and retention tests cover runtime behavior; malformed persisted identities and rollback failures are recorded gaps. Type-only row shapes add no runtime behavior. [Trace](traceability/session-control-db.md#shared-helper-extraction-helpers-ts). |
