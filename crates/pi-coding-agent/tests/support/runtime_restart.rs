@@ -259,6 +259,42 @@ fn actual_default_runtime_restart_child() {
     });
 }
 
+#[test]
+fn default_process_restart_preserves_interrupted_run_state() {
+    use std::process::Command;
+
+    let root = tempfile::tempdir().unwrap();
+    let proof = json!({
+        "proof":"runtime-default",
+        "before":root.path().join("before.json"),
+        "after":root.path().join("after.json"),
+    });
+    std::fs::write(
+        root.path().join("before.json"),
+        json!({"pid":std::process::id(),"cwd":root.path()}).to_string(),
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .current_dir(root.path())
+        .args([
+            "--exact",
+            "runtime_restart::actual_default_runtime_restart_child",
+            "--nocapture",
+        ])
+        .env(DEFAULT_RESTART_PROOF, root.path())
+        .env_remove("PI_SELF_RESTART_REQUEST")
+        .env_remove("PI_SELF_RESTART_SESSION")
+        .env_remove("PI_SELF_RESTART_PROMPT")
+        .env_remove("PI_SELF_RESTART_OLD_PID")
+        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "native child: {output:?}");
+    let actual: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("after.json")).unwrap()).unwrap();
+    assert_eq!(actual["interruptedRun"], true);
+}
+
 // Actual source constructor default + actual native default: no injected
 // process hooks. Both must exec in place rather than hand off to another PID.
 #[test]
