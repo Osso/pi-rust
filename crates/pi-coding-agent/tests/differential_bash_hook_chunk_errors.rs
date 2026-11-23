@@ -42,7 +42,7 @@ use pi_agent_core::agent::{AgentTool, ToolError};
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, execute_bash_with_operations};
 use pi_coding_agent::core::tools::bash::{
-    BashExecOptions, BashExecResult, BashOperations, BashSpawnHook, BashTool, BashToolOptions,
+    BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashSpawnHook, BashTool, BashToolOptions,
 };
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::callback_error::CallbackError;
@@ -54,7 +54,7 @@ impl BashOperations for Operations {
         _: &'a JsString,
         _: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             self.0.lock().unwrap().push("before-data".into());
             (options.on_data)(b"payload").map_err(|error| ToolError::new(error.message))?;

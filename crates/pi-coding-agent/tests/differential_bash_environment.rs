@@ -28,10 +28,11 @@ fn frozen_undefined_env_property_is_retained_until_spawn() {
 }
 
 use indexmap::IndexMap;
-use pi_agent_core::agent::{AgentTool, ToolError};
+use pi_agent_core::agent::AgentTool;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::tools::bash::{
-    BashExecOptions, BashExecResult, BashOperations, BashTool, BashToolOptions, create_local_bash_operations,
+    BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashTool, BashToolOptions,
+    create_local_bash_operations,
 };
 use std::sync::{Arc, Mutex};
 struct Operations(Arc<Mutex<Option<JsValue>>>);
@@ -41,7 +42,7 @@ impl BashOperations for Operations {
         _: &'a JsString,
         _: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             let env = options.env.unwrap();
             let kept = env.get(&JsString::from("BASH_KEEP")).unwrap().as_ref().unwrap();

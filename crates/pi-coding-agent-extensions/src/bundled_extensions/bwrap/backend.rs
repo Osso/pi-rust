@@ -19,7 +19,7 @@ use tokio::process::Command;
 
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::tools::bash::{
-    BashDataCallback, BashExecOptions, BashExecResult, BashOperations, LocalBashOperations,
+    BashDataCallback, BashExecOptions, BashExecResult, BashOperationError, BashOperations, LocalBashOperations,
 };
 use crate::utils::child_process::node_spawn_error_message;
 
@@ -183,7 +183,7 @@ impl BashOperations for SandboxedBashOperations {
         command: &'a JsString,
         cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> crate::core::extensions::types::BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> crate::core::extensions::types::BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         let Some(profile) = self.profile else {
             return self.local.exec(command, cwd, options);
         };
@@ -191,7 +191,7 @@ impl BashOperations for SandboxedBashOperations {
         let shell_path = self.shell_path.clone().unwrap_or_else(|| "/bin/sh".into());
         Box::pin(async move {
             if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                return Err(ToolError::new("aborted"));
+                return Err(ToolError::new("aborted").into());
             }
             run_bwrap_availability_check(&bwrap_command).map_err(ToolError::new)?;
             let invocation = build_bwrap_invocation(&BwrapInvocationOptions {
@@ -216,7 +216,7 @@ impl BashOperations for SandboxedBashOperations {
 async fn execute_bwrap_command(
     invocation: BwrapInvocation,
     options: BashExecOptions,
-) -> Result<BashExecResult, ToolError> {
+) -> Result<BashExecResult, BashOperationError> {
     let mut command = Command::new(encode_node_utf8(&invocation.command));
     command
         .args(invocation.argv.iter().map(pi_js_compat::js_json::encode_node_utf8))
@@ -292,13 +292,10 @@ async fn execute_bwrap_command(
     let _ = stdout_task.await;
     let _ = stderr_task.await;
     if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
-        return Err(ToolError::new("aborted"));
+        return Err(ToolError::new("aborted").into());
     }
     if timed_out {
-        return Err(ToolError::new(format!(
-            "timeout:{}",
-            options.timeout.unwrap_or_default()
-        )));
+        return Err(ToolError::new(format!("timeout:{}", options.timeout.unwrap_or_default())).into());
     }
     Ok(BashExecResult {
         exit_code: status.ok().and_then(|status| status.code()).map(f64::from),

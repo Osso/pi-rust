@@ -3,7 +3,9 @@ use crate::shared_oracle as oracle;
 use pi_agent_core::agent::ToolError;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, BashResult, execute_bash_with_operations};
-use pi_coding_agent::core::tools::bash::{BashDataCallback, BashExecOptions, BashExecResult, BashOperations};
+use pi_coding_agent::core::tools::bash::{
+    BashDataCallback, BashExecOptions, BashExecResult, BashOperationError, BashOperations,
+};
 use pi_coding_agent::utils::{paths::node_dirname, uncaught};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
@@ -218,14 +220,14 @@ impl BashOperations for Operations {
         _: &'a JsString,
         _: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             *self.saved.lock().unwrap() = Some(options.on_data.clone());
             for bytes in &self.chunks {
                 (options.on_data)(bytes).map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;
             }
             if let Some(error) = &self.error {
-                return Err(ToolError::new(error.clone()));
+                return Err(BashOperationError::new(error.clone()));
             }
             Ok(BashExecResult {
                 exit_code: Some(0.0),
@@ -235,7 +237,7 @@ impl BashOperations for Operations {
     }
 }
 fn summarize(
-    result: Result<BashResult, ToolError>,
+    result: Result<BashResult, BashOperationError>,
     chunks: &[JsString],
     before: &HashSet<String>,
     temp_root: &Path,

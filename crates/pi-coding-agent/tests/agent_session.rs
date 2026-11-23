@@ -1921,13 +1921,16 @@ impl pi_coding_agent::core::tools::bash::BashOperations for BlockingBashOperatio
         options: pi_coding_agent::core::tools::bash::BashExecOptions,
     ) -> pi_ai::request::BoxFuture<
         'a,
-        Result<pi_coding_agent::core::tools::bash::BashExecResult, pi_agent_core::agent::ToolError>,
+        Result<
+            pi_coding_agent::core::tools::bash::BashExecResult,
+            pi_coding_agent::core::tools::bash::BashOperationError,
+        >,
     > {
         Box::pin(async move {
             if let Some(signal) = options.signal {
                 signal.wait().await;
             }
-            Err(pi_agent_core::agent::ToolError::new("aborted"))
+            Err(pi_coding_agent::core::tools::bash::BashOperationError::new("aborted"))
         })
     }
 }

@@ -1,7 +1,6 @@
-use pi_agent_core::agent::ToolError;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, execute_bash_with_operations};
-use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperations};
+use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperationError, BashOperations};
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::sync::Arc;
 
@@ -16,7 +15,7 @@ impl BashOperations for Operations {
         command: &'a JsString,
         cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             assert_eq!(command, &self.command);
             assert_eq!(cwd, &self.cwd);

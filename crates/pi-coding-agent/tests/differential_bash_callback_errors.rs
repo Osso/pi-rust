@@ -2,7 +2,9 @@ use crate::shared_oracle as oracle;
 
 use pi_agent_core::agent::{AgentTool, ToolError};
 use pi_ai::request::BoxFuture;
-use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperations, BashTool, BashToolOptions};
+use pi_coding_agent::core::tools::bash::{
+    BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashTool, BashToolOptions,
+};
 use pi_coding_agent::utils::uncaught;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -17,7 +19,7 @@ impl BashOperations for Operations {
         _: &'a JsString,
         _: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             self.0.lock().unwrap().push("before-data");
             (options.on_data)(b"payload").map_err(|error| pi_agent_core::agent::ToolError::new(error.message))?;

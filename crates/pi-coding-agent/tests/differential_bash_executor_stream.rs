@@ -1,8 +1,7 @@
 use crate::shared_oracle as oracle;
-use pi_agent_core::agent::ToolError;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, execute_bash_with_operations};
-use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperations};
+use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperationError, BashOperations};
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -40,7 +39,7 @@ impl BashOperations for Operations {
         command: &'a JsString,
         cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             self.calls.lock().unwrap().push(json!({"command":command,"cwd":cwd,"hasEnv":options.env.is_some(),"hasTimeout":options.timeout.is_some(),"hasDetach":options.detach.is_some()}));
             for chunk in self.input["chunks"].as_array().unwrap() {
@@ -57,7 +56,7 @@ impl BashOperations for Operations {
                 self.controller.abort(None);
             }
             if let Some(error) = self.input["error"].as_string() {
-                return Err(ToolError::new(error.clone()));
+                return Err(BashOperationError::new(error.clone()));
             }
             Ok(BashExecResult {
                 exit_code: Some(0.0),

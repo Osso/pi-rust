@@ -13,7 +13,7 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::text_decoder::Utf8StreamDecoder;
 
-use crate::core::tools::bash::{BashExecOptions, BashOperations};
+use crate::core::tools::bash::{BashExecOptions, BashOperationError, BashOperations};
 use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, truncate_tail};
 use crate::utils::ansi::{split_incomplete_ansi_suffix, strip_ansi};
 use crate::utils::shell::sanitize_binary_output;
@@ -56,7 +56,7 @@ pub async fn execute_bash_with_operations(
     cwd: &JsString,
     operations: Arc<dyn BashOperations>,
     options: &BashExecutorOptions,
-) -> Result<BashResult, ToolError> {
+) -> Result<BashResult, BashOperationError> {
     let collector = OutputCollector::new(options.on_chunk.clone());
     let on_data: crate::core::tools::bash::BashDataCallback = {
         let collector = collector.clone();
@@ -76,10 +76,12 @@ pub async fn execute_bash_with_operations(
         )
         .await;
     match result {
-        Ok(result) => collector.finish(options.signal.as_ref(), result.exit_code),
-        Err(_) if options.signal.as_ref().is_some_and(AbortSignal::aborted) => {
-            collector.finish(options.signal.as_ref(), None)
-        }
+        Ok(result) => collector
+            .finish(options.signal.as_ref(), result.exit_code)
+            .map_err(BashOperationError::from),
+        Err(_) if options.signal.as_ref().is_some_and(AbortSignal::aborted) => collector
+            .finish(options.signal.as_ref(), None)
+            .map_err(BashOperationError::from),
         Err(error) => {
             collector.close();
             Err(error)

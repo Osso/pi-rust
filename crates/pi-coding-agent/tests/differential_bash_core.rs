@@ -1,8 +1,9 @@
 use crate::shared_oracle as oracle;
-use pi_agent_core::agent::{AgentTool, ToolError};
+use pi_agent_core::agent::AgentTool;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::tools::bash::{
-    BashDetachedResult, BashExecOptions, BashExecResult, BashOperations, BashSpawnContext, BashTool, BashToolOptions,
+    BashDetachedResult, BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashSpawnContext,
+    BashTool, BashToolOptions,
 };
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -24,7 +25,7 @@ impl BashOperations for Operations {
         command: &'a JsString,
         cwd: &'a JsString,
         options: BashExecOptions,
-    ) -> BoxFuture<'a, Result<BashExecResult, ToolError>> {
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
         Box::pin(async move {
             let mut call = json!({"command":command,"cwd":cwd,"timeout":options.timeout.map(pi_js_compat::number::js_number_to_string).unwrap_or_else(||"undefined".to_owned())});
             if self.case["recordEnv"] == JsValue::Bool(true) {
@@ -56,7 +57,7 @@ impl BashOperations for Operations {
                 }
             }
             if let Some(error) = self.case.get("error").and_then(JsValue::as_string) {
-                return Err(ToolError::new(error.clone()));
+                return Err(BashOperationError::new(error.clone()));
             }
             let detached = self.case.get("detached").map(|value| BashDetachedResult {
                 job_id: value["jobId"].as_string().unwrap().clone(),
