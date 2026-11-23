@@ -35,7 +35,8 @@ use crate::core::session_tool_output::serialize_session_entry_for_persistence;
 use crate::core::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use crate::utils::iso_time;
 use crate::utils::paths::{
-    PathInputOptions, node_basename, node_dirname, node_join, normalize_path, process_cwd, resolve_path,
+    PathInputOptions, node_basename, node_dirname, node_is_absolute, node_join, normalize_path, process_cwd,
+    resolve_path,
 };
 
 /// Current persisted session schema version.
@@ -3286,7 +3287,13 @@ impl SessionManager {
     }
 
     pub fn relocate(&mut self, target_cwd: &JsString, agent_dir: Option<&JsString>) -> Result<(), SessionManagerError> {
-        let resolved_target_cwd = resolve(target_cwd)?;
+        let resolved_target_cwd = if node_is_absolute(target_cwd) {
+            resolve_path(target_cwd, &self.cwd, &path_options())
+                .map_err(crate::config::ConfigError::from)
+                .map_err(SessionManagerError::from)?
+        } else {
+            resolve(target_cwd)?
+        };
         let agent_dir = match agent_dir {
             Some(directory) => directory.clone(),
             None => get_agent_dir()?,
