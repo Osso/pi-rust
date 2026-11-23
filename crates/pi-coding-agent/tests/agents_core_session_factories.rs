@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 use pi_agent_core::agent::types::AgentMessage;
 use pi_ai::providers::faux::{FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions, faux_provider};
 use pi_ai::request::BoxFuture;
+use pi_coding_agent::bundled_extensions::agents_core::child_report::{
+    CHILD_REPORT_GUIDELINE, MISSING_CHILD_REPORT_ERROR, create_child_end_turn_tool_definition,
+};
 use pi_coding_agent::bundled_extensions::agents_core::session_factories::{
     AgentSessionChildSession, ChildExtensionFactories, CreateChildSessionManager,
     ProductionAttachedSessionFactoryOptions, ProductionChildAgentSessionFactoryOptions, UnboundChildAgentSession,
@@ -605,6 +608,62 @@ async fn factory_options_match_frozen_parent_registry_tools_and_settings() {
             assert_eq!(native, source["output"], "attached={attached}, type={agent_type}");
         }
     }
+}
+
+#[tokio::test]
+async fn child_end_turn_requires_a_current_task_report_then_uses_the_core_tool() {
+    let env = test_env().await;
+    let definition = create_child_end_turn_tool_definition();
+    let context = env.session.extension_runner().create_context();
+    assert!(definition.description.contains(CHILD_REPORT_GUIDELINE));
+    assert_eq!(
+        definition
+            .prompt_guidelines
+            .as_ref()
+            .and_then(|guidelines| guidelines.last()),
+        Some(&JsString::from(CHILD_REPORT_GUIDELINE))
+    );
+
+    let no_prompt = (definition.execute)(
+        "end-without-prompt".to_owned(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(context.clone()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(no_prompt.message, MISSING_CHILD_REPORT_ERROR);
+
+    append_user(&env.session_manager, "Previous task");
+    lock_session_manager(&env.session_manager)
+        .append_message(AgentMessage::Assistant(Box::new(assistant_message("Old report"))))
+        .unwrap();
+    append_user(&env.session_manager, "Current task");
+    let rejected = (definition.execute)(
+        "end-without-report".to_owned(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(context.clone()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(rejected.message, MISSING_CHILD_REPORT_ERROR);
+
+    lock_session_manager(&env.session_manager)
+        .append_message(AgentMessage::Assistant(Box::new(assistant_message("Current report"))))
+        .unwrap();
+    let completed = (definition.execute)(
+        "end-with-report".to_owned(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(context),
+    )
+    .await
+    .unwrap();
+    assert_eq!(completed.terminate, Some(true));
 }
 
 #[tokio::test]

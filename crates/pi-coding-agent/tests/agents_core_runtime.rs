@@ -720,7 +720,20 @@ fn frozen_child_response_matrix_preserves_identity_errors_and_utf16() {
     let raw = assistant(JsString::from_utf16(vec![0xD800, 0x78, 0xDC00]), None);
     let failed = assistant("do not use".into(), Some("raw error".into()));
     let fallback = assistant("".into(), Some("".into()));
-    let cases = vec![
+    let narration = {
+        let mut message = assistant("".into(), None);
+        message["content"] = json!([
+            {"type":"thinking","thinking":"private thoughts","thinkingSignature":"invalid"},
+            {"type":"thinking","thinking":"Public narration report","thinkingSignature":"CAQSEwoRCBIYAjgBQgluYXJyYXRpb24="}
+        ]);
+        message
+    };
+    let private_thinking = {
+        let mut message = assistant("".into(), None);
+        message["content"] = json!([{"type":"thinking","thinking":"Private only","thinkingSignature":"invalid"}]);
+        message
+    };
+    let mut cases = vec![
         (vec![], 0),
         (vec![old.clone()], 1),
         (vec![old.clone(), empty.clone()], 1),
@@ -730,7 +743,94 @@ fn frozen_child_response_matrix_preserves_identity_errors_and_utf16() {
         (vec![fallback], 0),
         (vec![failed, raw.clone()], 1),
         (vec![raw], 0),
+        (vec![narration], 0),
+        (vec![private_thinking], 0),
     ];
+    let contact_call = {
+        let mut message = assistant("".into(), None);
+        message["content"] = json!([{
+            "type":"toolCall","id":"parent-report","name":"contact_parent",
+            "arguments":{"body":"Current child report"}
+        }]);
+        message
+    };
+    let parent_result = |status: &str, is_error: bool, call_id: &str, message_id: &str| {
+        json!({
+            "role":"toolResult","toolCallId":call_id,"toolName":"contact_parent",
+            "content":[{"type":"text","text":"Contacted parent."}],"isError":is_error,"timestamp":2,
+            "details":{"message":{"id":message_id,"status":status}}
+        })
+    };
+    cases.extend([
+        (vec![contact_call.clone()], 0),
+        (vec![parent_result("pending", false, "parent-report", "message-1")], 0),
+        (
+            vec![
+                parent_result("pending", false, "parent-report", "message-1"),
+                contact_call.clone(),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("pending", false, "parent-report", "message-1"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("claimed", false, "parent-report", "message-1"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("accepted", false, "parent-report", "message-1"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("failed", false, "parent-report", "message-1"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("pending", true, "parent-report", "message-1"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("pending", false, "other-call", "message-1"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                contact_call.clone(),
+                parent_result("pending", false, "parent-report", ""),
+            ],
+            0,
+        ),
+        (
+            {
+                let mut blank = contact_call.clone();
+                blank["content"] = json!([{
+                    "type":"toolCall","id":"parent-report","name":"contact_parent","arguments":{"body":" \t "}
+                }]);
+                vec![blank, parent_result("pending", false, "parent-report", "message-1")]
+            },
+            0,
+        ),
+    ]);
     for (messages, previous_count) in cases {
         let source =
             ts.request(&json!({"id":3,"op":"childResponse","messages":messages,"previousCount":previous_count}));

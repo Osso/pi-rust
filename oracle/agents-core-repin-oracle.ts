@@ -206,6 +206,9 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 			return {
 				session: {
 					sessionManager: input.sessionManager,
+					agent: { waitForIdle: async () => {} },
+					isDispatching: false,
+					subscribe: () => () => {},
 					bindExtensions: async () => {},
 					setModel: async () => {},
 					setThinkingLevel: () => {},

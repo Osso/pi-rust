@@ -92,7 +92,13 @@ pub fn is_production_child_session_factory(factory: &ChildAgentSessionFactory) -
 }
 
 const GOAL_EXTENSION_PATH: &str = "<first-party:goal>";
-const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 4] = ["ask_questions", "contact_parent", "send_agent_message", "end_turn"];
+const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 5] = [
+    "ask_questions",
+    "contact_parent",
+    "send_agent_message",
+    "end_turn",
+    "spawn_agent",
+];
 
 /// `extensionFactories?: ExtensionFactory[] | (() => ExtensionFactory[])`.
 #[derive(Clone)]
@@ -611,20 +617,22 @@ fn resolve_child_agent_tools(agent_type: &JsString, tools: Option<Vec<String>>) 
     Some(resolved)
 }
 
-fn create_browser_read_tools(
+fn create_child_tools(
     agent: &AgentSnapshot,
     options: &SharedProductionSessionOptions,
 ) -> Result<Vec<crate::core::extensions::types::ToolDefinition>, JsString> {
-    if agent.agent_type != "browser" {
-        return Ok(Vec::new());
+    let mut tools = vec![super::child_report::create_child_end_turn_tool_definition()];
+    if agent.agent_type == "browser" {
+        let root = match options.browser_agent_config_root.as_ref() {
+            Some(root) => root,
+            None => super::runtime::default_browser_agent_config_root().map_err(|error| error.message)?,
+        };
+        tools.push(crate::core::tools::read::create_agent_config_read_tool_definition(
+            agent.cwd.clone(),
+            root.clone(),
+        ));
     }
-    let root = match options.browser_agent_config_root.as_ref() {
-        Some(root) => root,
-        None => super::runtime::default_browser_agent_config_root().map_err(|error| error.message)?,
-    };
-    Ok(vec![
-        crate::core::tools::read::create_agent_config_read_tool_definition(agent.cwd.clone(), root.clone()),
-    ])
+    Ok(tools)
 }
 
 fn create_session_start_event(
@@ -659,7 +667,7 @@ fn create_child_agent_session_options(
             CHILD_DISABLED_AGENT_TOOL_NAMES
                 .iter()
                 .chain(SUPERVISOR_ONLY_TOOL_NAMES.iter())
-                .chain(std::iter::once(&"change_working_directory"))
+                .chain([&"change_working_directory", &"set_session_name"])
                 .map(|name| (*name).to_owned())
                 .collect(),
         ),
@@ -669,7 +677,7 @@ fn create_child_agent_session_options(
             None => input.ctx.model().map_err(|error| error.message)?,
         },
         model_registry: Some((*input.ctx.model_registry().map_err(|error| error.message)?).clone()),
-        custom_tool_definitions: create_browser_read_tools(&input.agent, &input.options)?,
+        custom_tool_definitions: create_child_tools(&input.agent, &input.options)?,
         tools: resolve_child_agent_tools(&input.agent.agent_type, profile.tools),
         multi_agent_agent_id: Some(input.agent.id.clone()),
         multi_agent_parent_session_id: Some(parent_session_id),
