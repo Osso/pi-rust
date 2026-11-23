@@ -127,6 +127,29 @@ fn queue(db: &str) {
     let input:EnqueueStoredRuntimeMailboxMessageInput=serde_json::from_value(json!({"kind":"message","recipientHost":"fake-peer","recipient":{"sessionId":"remote","agentId":null},"sender":{"sessionId":"local","agentId":null},"storeRef":{"sessionPath":"/fixture/s","messageId":"startup"},"message":{"id":"startup","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main","body":"outage-safe"}})).unwrap();
     enqueue_stored_runtime_mailbox_message(db, &input).unwrap();
 }
+const ISO_TIMESTAMP_LENGTH: usize = 24;
+const ISO_TIMESTAMP_SEPARATORS: [(usize, u8); 7] = [
+    (4, b'-'),
+    (7, b'-'),
+    (10, b'T'),
+    (13, b':'),
+    (16, b':'),
+    (19, b'.'),
+    (23, b'Z'),
+];
+fn normalize_relay_log_timestamp(line: &str) -> String {
+    let (timestamp, message) = line.split_once(" [relay:").expect("timestamped relay log");
+    let bytes = timestamp.as_bytes();
+    assert_eq!(bytes.len(), ISO_TIMESTAMP_LENGTH, "{timestamp}");
+    for (index, byte) in bytes.iter().enumerate() {
+        if let Some((_, separator)) = ISO_TIMESTAMP_SEPARATORS.iter().find(|(position, _)| *position == index) {
+            assert_eq!(byte, separator, "{timestamp}");
+        } else {
+            assert!(byte.is_ascii_digit(), "{timestamp}");
+        }
+    }
+    format!("[relay:{message}")
+}
 #[test]
 fn client_reconnects_after_failure_preserves_queue_and_stops_ssh_on_term() {
     let f = Fixture::new(true);
@@ -324,7 +347,11 @@ fn frozen_client_runs_same_fake_outage_reconnect_and_ack_on_rust_queue() {
     let result=ts.request(&json!({"op":"client","path":f.db,"settings":{"peer":"fake-peer","remoteCommand":"fixture relay serve"},"readyPath":f.temp.path().join("received")}));
     assert_eq!(result["ok"], true, "{result}");
     let logs: Vec<String> = serde_json::from_str(result["wire"].as_str().unwrap()).unwrap();
-    assert_eq!(logs, vec!["[relay:fake-peer] ssh exited 255: fixture peer unavailable"]);
+    let normalized_logs: Vec<String> = logs.iter().map(|line| normalize_relay_log_timestamp(line)).collect();
+    assert_eq!(
+        normalized_logs,
+        vec!["[relay:fake-peer] ssh exited 255: fixture peer unavailable"]
+    );
     assert_eq!(
         fs::read_to_string(f.temp.path().join("starts"))
             .unwrap()
@@ -427,7 +454,12 @@ fn spawn_failure_is_logged_like_frozen_without_executing_any_ssh() {
     let response=ts.request(&json!({"op":"client","path":f.db,"settings":{"peer":"fake-peer","remoteCommand":"fixture relay serve"},"stopAfterMs":100}));
     assert_eq!(response["ok"], true, "{response}");
     let expected: Vec<String> = serde_json::from_str(response["wire"].as_str().unwrap()).unwrap();
-    assert_eq!(log.lines().collect::<Vec<_>>(), expected);
+    let actual = log.lines().map(normalize_relay_log_timestamp).collect::<Vec<_>>();
+    let expected = expected
+        .iter()
+        .map(|line| normalize_relay_log_timestamp(line))
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
     assert_eq!(expected, vec!["[relay:fake-peer] spawn ssh EACCES"]);
     assert!(!f.temp.path().join("starts").exists());
 }
