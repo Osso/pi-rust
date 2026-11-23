@@ -661,33 +661,35 @@ impl AgentSessionRuntime {
     async fn activate_relocation(&self, prepared: PreparedCwdRelocation) -> Result<(), CallbackError> {
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
-        let session = self.session();
-        let mut session_manager_guard = session.session_manager();
-        session_manager_guard
-            .relocate(&prepared.target_cwd, Some(&self.services().agent_dir))
-            .map_err(CallbackError::from)?;
-        let mut details = JsObject::new();
-        details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
-        details.insert("cwd".into(), JsValue::String(prepared.target_cwd.clone()));
-        session_manager_guard
-            .append_custom_message_entry(
-                &"cwd_changed".into(),
-                pi_agent_core::harness::messages::CustomMessageContent::Text(
-                    JsString::from("Working directory changed from ")
-                        + &previous_cwd
-                        + " to "
-                        + &prepared.target_cwd
-                        + ".",
-                ),
-                true,
-                Some(JsValue::Object(details)),
-            )
-            .map_err(CallbackError::from)?;
-        let session_manager = session_manager_guard.clone();
-        drop(session_manager_guard);
-        let cwd = session_manager.get_cwd().to_owned();
+        let (session_manager, cwd, session_file) = {
+            let session = self.session();
+            let mut session_manager = session.session_manager();
+            session_manager
+                .relocate(&prepared.target_cwd, Some(&self.services().agent_dir))
+                .map_err(CallbackError::from)?;
+            let mut details = JsObject::new();
+            details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
+            details.insert("cwd".into(), JsValue::String(prepared.target_cwd.clone()));
+            session_manager
+                .append_custom_message_entry(
+                    &"cwd_changed".into(),
+                    pi_agent_core::harness::messages::CustomMessageContent::Text(
+                        JsString::from("Working directory changed from ")
+                            + &previous_cwd
+                            + " to "
+                            + &prepared.target_cwd
+                            + ".",
+                    ),
+                    true,
+                    Some(JsValue::Object(details)),
+                )
+                .map_err(CallbackError::from)?;
+            let session_manager = session_manager.clone();
+            let cwd = session_manager.get_cwd().to_owned();
+            let session_file = session_manager.get_session_file().cloned();
+            (session_manager, cwd, session_file)
+        };
         self.repair_process_working_directory(&cwd).await?;
-        let session_file = session_manager.get_session_file().cloned();
         self.teardown_current(SessionShutdownReason::Resume, session_file)
             .await?;
         let result = self
