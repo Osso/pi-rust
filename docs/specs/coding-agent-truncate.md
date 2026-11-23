@@ -1,16 +1,38 @@
 # Coding-agent truncation
 
-Port `packages/coding-agent/src/core/tools/truncate.ts` at the common pin. Distinct from [agent-core truncation](truncation.md).
+Port `packages/coding-agent/src/core/tools/truncate.ts` at immutable `258073c32`. This tool contract is distinct from [agent-core truncation](truncation.md).
 
-## Contract
+## What it must do
 
-- Preserve UTF-16 text until frozen Buffer encoding/decoding boundaries.
-- Keep full metadata, LF counting, whole-line selection and source limit precedence.
-- Accept JavaScript binary64 limits, including negative, fractional, signed-zero and nonfinite values. Omitted line limits use the frozen default.
-- Tail byte slicing subtracts the raw number. Fractional Buffer property lookups are undefined; only Buffer.slice coerces the offset. Preserve the resulting source discrepancy: a fractional byte limit can return replacement characters or exceed the stated byte limit.
-- Single-line truncation compares UTF-16 length, applies JavaScript slice normalization and appends `... [truncated]`. Negative and NaN limits are not clamped before comparison/slicing.
-- Invalid JavaScript runtime input types remain outside typed native APIs.
+### Head and tail limits
+- [x] Preserve UTF-16 content through the source Buffer encoding/decoding boundaries and return complete truncation metadata.
+- [x] Count lines without a final LF. Exclude that LF from the byte-fit check, but keep it in returned content and byte counts when the content fits.
+- [x] For nonnegative integer limits, preserve source limit precedence, whole-line selection, oversized-line handling, and UTF-8 suffix decoding.
 
-## Proof
+### Single-line truncation
+- [x] Compare UTF-16 length, then truncate at the requested integer boundary without retaining a high surrogate that would split a valid pair; append `... [truncated]`.
+- [x] Preserve the frozen default line length and marker.
 
-[Traceability](../porting/traceability/coding-agent-truncate.md). Direct frozen head/tail/line full-metadata corpus and explicit numeric cases: `differential_coding_agent_truncate`; UTF-16 boundary: `lossless_session::tool_truncation_keeps_units_until_the_source_utf8_suffix_boundary`. Constants and size formatting have separate linked proofs.
+## How it works
+
+- [Traceability](../porting/traceability/coding-agent-truncate.md) maps source branches to Rust behavior and tests.
+- Shared constants and UTF-16 slicing come from [agent-core truncation](truncation.md).
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-tool-support/src/core/tools/truncate.rs` — coding-agent head/tail results and line truncation.
+- `crates/pi-agent-core/src/harness/utils/truncate.rs` — shared limits and surrogate-safe `slice_head`.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/coding_agent_truncate.rs`
+- `crates/pi-coding-agent/tests/differential_coding_agent_truncate.rs`
+- `crates/pi-coding-agent/tests/lossless_session.rs`
+
+## Known gaps (current cycle)
+
+- [x] VERIFIED: The 258073c32 TypeScript oracle throws `UTF-8 buffer byte 2.75 is missing` for `truncateTail("last", { maxBytes: 1.25 })`. INFERRED: the new missing-first-line guard also throws for empty head input with negative limits. Rust keeps its infallible API for these approved out-of-domain numeric cases.
+
+## Out of scope
+
+- Invalid JavaScript runtime input types that typed Rust APIs cannot represent.
