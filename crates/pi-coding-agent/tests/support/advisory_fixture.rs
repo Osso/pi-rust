@@ -15,11 +15,13 @@ use pi_coding_agent::core::resident_console_transport::{
     ResidentConsoleServerOptions, ResidentConsoleService, ResidentConsoleSnapshot, Unsubscribe, probe_resident_console,
 };
 use pi_coding_agent::core::session_control_db::{
-    SupervisorResponse, claim_next_supervisor_request, complete_supervisor_request, read_supervisor_request,
+    SupervisorReplyRoute, SupervisorResponse, claim_next_supervisor_request, complete_supervisor_request,
+    read_supervisor_request,
 };
 use pi_coding_agent::core::tools::ask_supervisor::AskSupervisorTool;
+use pi_coding_agent::supervisor::mail::send_supervisor_reply;
 use pi_js_compat::js_json as json;
-use pi_js_compat::js_json::{self, JsString, JsValue};
+use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
 const KB: &str = "/syncthing/Sync/KB";
 const ROOT_ENV: &str = "PI_ADVISORY_PRIVATE_ROOT";
@@ -50,6 +52,12 @@ fn create_private_fixture() -> tempfile::TempDir {
     std::fs::write(
         root.path().join("kb/memory/supervisor/projects.json"),
         js_json::stringify_lossless(&mapping),
+    )
+    .unwrap();
+    let settings = json!({"supervisor":{"sessionId":"private-resident"}});
+    std::fs::write(
+        root.path().join("agent/settings.json"),
+        js_json::stringify_lossless(&settings),
     )
     .unwrap();
     root
@@ -221,6 +229,13 @@ async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
         assert_eq!(changed, 1);
     } else {
         complete_supervisor_request(&path, request.id, &token, &js_json::to_value(&response).unwrap()).unwrap();
+    }
+    if let Some(route) = request.reply_to.as_ref() {
+        let route: SupervisorReplyRoute = js_json::from_value(route).unwrap();
+        let mut reply = JsObject::new();
+        reply.insert("requestKind".into(), js_json::to_value(&request.kind).unwrap());
+        reply.insert("response".into(), js_json::to_value(&response).unwrap());
+        send_supervisor_reply(&path, &"private-resident".into(), &route, &reply).unwrap();
     }
     json!({"kind": request.kind, "sender": request.sender_session_id, "project": request.project_id,
         "payload": JsValue::Object(request.payload), "payloadJson": raw, "deadline": request.deadline_at})

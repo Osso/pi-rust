@@ -16,6 +16,13 @@ type ToolApi = {
 type SessionApi = {
 	SessionManager: { inMemory(cwd: string, options: { id: string }): unknown };
 };
+type RuntimeMailboxApi = {
+	registerRuntimeMailboxListener(
+		controlDbPath: string,
+		recipient: { sessionId: string; agentId: string | null },
+		pid: number,
+	): unknown;
+};
 type ConsoleApi = {
 	probeResidentConsole(input: {
 		socketPath: string;
@@ -55,6 +62,13 @@ void runOracle(async (module, request) => {
 			id: request.sender as string,
 		}),
 	};
+	// The oracle runs without an AgentSession, so register the runtime that owns this mailbox.
+	const mailbox = (await loadSibling("../session-control-db.ts")) as RuntimeMailboxApi;
+	mailbox.registerRuntimeMailboxListener(
+		request.controlDbPath as string,
+		{ sessionId: request.sender as string, agentId: null },
+		process.pid,
+	);
 	try {
 		const result = await (module as unknown as ToolApi)
 			.createAskSupervisorToolDefinition()
