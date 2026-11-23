@@ -13,8 +13,18 @@ use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/child-creation.jsonl";
 const SAFE_TIME: &str = "2099-01-02T03:04:05.000Z";
-const OUTBOX_QUERY: &str = "SELECT session_path, agent_id, terminal_revision, event_kind, status, claim_id, claimed_at, attempt_count, last_error, updated_at FROM multi_agent_terminal_outbox WHERE session_path = ? AND agent_id = ? ORDER BY rowid";
-const OWNER_QUERY: &str = "SELECT process_identity, owner_session_id, owner_agent_id FROM multi_agent_runtime_owners WHERE session_path = ? AND agent_id = ?";
+const OUTBOX_QUERY: &str = r#"
+    SELECT session_path, agent_id, terminal_revision, event_kind, status,
+           claim_id, claimed_at, attempt_count, last_error, updated_at
+    FROM multi_agent_terminal_outbox
+    WHERE session_path = ? AND agent_id = ?
+    ORDER BY rowid
+"#;
+const OWNER_QUERY: &str = r#"
+    SELECT process_identity, owner_session_id, owner_agent_id
+    FROM multi_agent_runtime_owners
+    WHERE session_path = ? AND agent_id = ?
+"#;
 
 fn agent_data(agent_id: &str, parent_id: &str, lifecycle: &str, revision: u64) -> Value {
     json!({
@@ -391,7 +401,6 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
     let terminal_parent_child = agent_data("terminal-parent-child", "parent", "failed", 1);
     let terminal_source = source_failed_child(&mut source, source_path, &terminal_parent_child);
     let terminal_native = native_failed_child(&native_path, &terminal_parent_child);
-    let missing_result = json!({"ok": false, "error": "parent_not_found"});
     assert_eq!(terminal_source, Ok(missing_result.clone()));
     assert_eq!(terminal_native, terminal_source);
     assert_child_absent(&mut source, source_path, &native_path, "terminal-parent-child");
@@ -566,7 +575,6 @@ fn running_child_creation_matches_source_and_persists_ownership() {
         &owner,
     );
     let native_result = native_running_child(&native_path, "no-parent-running-child", &no_parent, &identity, &owner);
-    let missing_result = json!({"ok": false, "error": "parent_not_found"});
     assert_eq!(source_result, Ok(missing_result));
     assert_eq!(native_result, source_result);
     assert_child_absent(&mut source, source_path, &native_path, "no-parent-running-child");
