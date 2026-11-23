@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 350, `gap` 20, `partial` 1, `todo` 475.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 351, `gap` 20, `partial` 0, `todo` 475.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -504,7 +504,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/defaults.ts` | 3 | 14 | done | `crates/pi-coding-agent-models/src/core/defaults.rs` | `DEFAULT_THINKING_LEVEL = medium` reuses `pi-agent-core` `ThinkingLevel`.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/core/desktop-notification.ts` | 116 | 0 | done | `crates/pi-coding-agent-data/src/core/desktop_notification.rs` | notify-send argv, deferred close, busctl close; fake-binary child probes.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/core/detached-bash-runner-entry.ts` | 13 | 18 | done | `crates/pi-coding-agent/src/internal_runner.rs` | Internal runner mode dispatches to `run_detached_bash_runner` and writes `<manifest>.runner-error`; covered by `internal_runner` tests and the real runner-process test.; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/core/detached-bash-runner.ts` | 395 | 17 | partial | `crates/pi-coding-agent-tools/src/core/detached_bash_runner.rs` | Current delta implemented: strict activation/manifest boundaries, activation intent, foreground cancel marker, exit-registration race, and SIGTERM→SIGKILL escalation. Behavioral tests added; post-change tests/clippy pending. [Traceability](traceability/detached-bash-runner.md). |
+| `coding-agent/src/core/detached-bash-runner.ts` | 395 | 17 | done | `crates/pi-coding-agent-tools/src/core/detached_bash_runner.rs` | Activation/manifest validation, activation intent, foreground cancel marker, exit-registration race, and SIGTERM→SIGKILL escalation. `detached_bash_runner` 20 pass; frozen activation/manifest writer-read proof and touched-crate clippy pass. [Traceability](traceability/detached-bash-runner.md). |
 | `coding-agent/src/core/detached-job-bootstrap.ts` | 100 | 1 | done | `crates/pi-coding-agent-tools/src/core/detached_job_bootstrap.rs` | Whole frozen gate/output/identity/env/cwd audit; 13 real-process tests and Node EEXIST differential GREEN at 567abb2c7. Approved setsid launch mechanism. [Traceability](traceability/detached-job-bootstrap.md). |
 | `coding-agent/src/core/detached-job-cleanup.ts` | 456 | 16 | todo | `crates/pi-coding-agent-storage/src/core/detached_job_cleanup.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/detached_job_cleanup.rs`; Whole frozen audit: public Linux reference export, agent/session roots, timestamp/age/cap, quarantine/live-fd protection. Ten behavioral tests plus frozen open/deleted descriptor export differential GREEN. [Traceability](traceability/detached-job-cleanup.md). |
 | `coding-agent/src/core/detached-job-control.ts` | 215 | 16 | done | `crates/pi-coding-agent-tools/src/core/detached_job_control.rs` | Whole module audit; exact six-field identity matcher, native text/result carriers, message key order. Eight real DB tests plus frozen reciprocal request/response JSON bytes and claims GREEN at 70bab8896. [Traceability](traceability/detached-job-control.md). |
