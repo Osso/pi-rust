@@ -499,7 +499,8 @@ async fn settled_snapshots_refreshes_at_call_time_like_frozen() {
         "auth-storage-oracle.ts",
         "packages/coding-agent/src/core/auth-storage.ts",
     );
-    let expected = source.request(&json!({"id":0,"op":"settled-snapshot"}));
+    let source_result = source.request(&json!({"id":0,"op":"settled-snapshot"}));
+    let expected = source_result["output"].clone();
     let started = [
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(tokio::sync::Notify::new()),
