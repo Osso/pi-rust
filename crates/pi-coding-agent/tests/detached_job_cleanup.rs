@@ -560,10 +560,7 @@ fn repin_cleanup_matches_source_and_cross_reads_agent_row_deletions() {
     assert_eq!(json!(actual.retained_bytes), expected["output"]["retainedBytes"]);
     assert_eq!(json!(actual.errors), expected["output"]["errors"]);
 
-    let mut source_reader = oracle::TsOracle::spawn(
-        "control-db-oracle.mts",
-        "packages/coding-agent/src/core/session-control-db.ts",
-    );
+    let mut source_reader = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let read_back = source_reader.request(&json!({
         "id": 2,
         "steps": [
