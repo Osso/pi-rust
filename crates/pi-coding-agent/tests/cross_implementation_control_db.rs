@@ -221,7 +221,7 @@ fn architect_requests_cross_implementations() {
     let rust_read = list_pending_architect_requests(&ts_db, 20).expect("read TypeScript request");
     assert_eq!(
         js_json::stringify(&ts_outputs[1]),
-        js_json::stringify(&js_json::to_value(&rust_read).expect("Rust value"))
+        js_json::stringify(&serde_json::to_value(&rust_read).expect("Rust value"))
     );
 
     let rust_id = post_architect_request(
@@ -242,7 +242,7 @@ fn architect_requests_cross_implementations() {
     let rust_read = list_pending_architect_requests(&rust_db, 20).expect("read Rust request");
     assert_eq!(
         js_json::stringify(&ts_reads[0]),
-        js_json::stringify(&js_json::to_value(&rust_read).expect("Rust value"))
+        js_json::stringify(&serde_json::to_value(&rust_read).expect("Rust value"))
     );
 }
 
