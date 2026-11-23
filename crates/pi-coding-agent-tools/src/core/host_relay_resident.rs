@@ -1,7 +1,8 @@
 //! Frozen `host-relay-resident.ts`: versioned process identity, proper-lockfile and detached CLI.
 use super::host_relay_client::{RelaySettings, random_fraction, run_ssh_relay_client};
 use super::runtime_process::{
-    ProcessIdentity, is_process_identity_alive, is_verified_pi_runtime_process, read_process_identity,
+    ProcessIdentity, is_process_identity_alive, is_runtime_executable_replaced, is_verified_pi_runtime_process,
+    read_process_identity,
 };
 use crate::utils::lockfile::{self, LockErrorCode, LockGuard, LockOptions};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
@@ -51,6 +52,16 @@ pub fn read_relay_identity(path: &str) -> Result<Option<RelayIdentity>, String> 
         version: version.clone(),
     }))
 }
+pub fn is_relay_running(path: &str) -> Result<bool, String> {
+    Ok(read_relay_identity(path)?.is_some())
+}
+fn is_current_relay(identity: Option<&RelayIdentity>) -> Result<bool, String> {
+    let Some(identity) = identity.filter(|identity| identity.version == *crate::config::version()) else {
+        return Ok(false);
+    };
+    let executable_replaced = is_runtime_executable_replaced(identity.pid).map_err(|error| error.to_string())?;
+    Ok(!executable_replaced)
+}
 fn create_private_parent(path: &str) -> Result<(), String> {
     if let Some(parent) = Path::new(path).parent() {
         fs::DirBuilder::new()
@@ -99,13 +110,12 @@ async fn wait_for_relay(path: &str, ready: bool) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < deadline {
         let identity = read_relay_identity(path)?;
-        if if ready {
-            identity
-                .as_ref()
-                .is_some_and(|identity| identity.version == *crate::config::version())
+        let reached_state = if ready {
+            is_current_relay(identity.as_ref())?
         } else {
             identity.is_none()
-        } {
+        };
+        if reached_state {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -167,10 +177,7 @@ pub async fn ensure_relay_running(path: &JsString, settings: Option<&RelaySettin
         .expect("startup acquisition returns a lock or error");
     let result = async {
         let resident = read_relay_identity(path)?;
-        if resident
-            .as_ref()
-            .is_some_and(|identity| identity.version == *crate::config::version())
-        {
+        if is_current_relay(resident.as_ref())? {
             return Ok(());
         }
         if let Some(resident) = resident {

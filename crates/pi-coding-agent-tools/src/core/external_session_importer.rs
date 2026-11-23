@@ -18,6 +18,7 @@ use crate::core::session_manager::{
     get_default_session_dir,
 };
 use crate::core::session_tool_output::serialize_session_entry_for_persistence;
+use crate::core::session_transcript::read_session_transcript_path;
 use crate::utils::iso_time;
 use crate::utils::paths::{
     PathInputOptions, home_directory, node_basename, node_dirname, node_join, process_cwd, resolve_path,
@@ -115,7 +116,8 @@ pub fn import_external_session_alias(
         None => get_default_session_dir(&source.cwd, None)?,
     };
     let destination_path = node_join(destination_dir, js_format!("{}.jsonl", sanitize_file_name(&session_id)));
-    if !Path::new(&encode_node_utf8(&destination_path)).exists() {
+    let existing_destination_path = read_session_transcript_path(&destination_path);
+    if !Path::new(&encode_node_utf8(&existing_destination_path)).exists() {
         write_imported_session(&destination_path, &session_id, &source)?;
     }
 

@@ -79,6 +79,7 @@ fn supervisor_request_and_response_preserve_raw_content() {
         project_id: "p".into(),
         kind: SupervisorRequestKind::SupervisorAdvisory,
         payload: payload.as_object().unwrap().clone(),
+        reply_to: None,
         deadline_at: "2099-01-01T00:00:00.000Z".into(),
     };
     let id = post_supervisor_request(&database, &input).unwrap();

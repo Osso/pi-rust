@@ -288,6 +288,7 @@ async fn supervisor_service_child() {
             project_id: "fixture".into(),
             kind: SupervisorRequestKind::GoalIdleReview,
             payload: json!({"objective":"Verify the fixture."}).as_object().unwrap().clone(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )

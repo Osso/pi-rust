@@ -116,6 +116,8 @@ pub mod lossless_version_check;
 pub mod main_process;
 #[path = "management_http.rs"]
 pub mod management_http;
+#[path = "supervisor_mail.rs"]
+pub mod supervisor_mail;
 
 // Shared support is compiled once per integration target.
 #[path = "../../pi-ai/tests/support/oracle.rs"]

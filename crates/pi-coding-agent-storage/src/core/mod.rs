@@ -29,6 +29,7 @@ pub mod session_tool_output;
 pub mod session_transcript;
 pub mod session_transcript_spool;
 pub mod sqlite;
+pub mod supervisor_mail;
 pub mod terminal_outbox_delivery;
 pub mod usage_totals;
 pub use pi_coding_agent_data::core::*;

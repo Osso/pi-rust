@@ -135,6 +135,15 @@ fn check_ssh_status(status: std::process::ExitStatus, stderr: &JsString, cancell
     Err(js_format!("ssh exited {}: {}", code, stderr.trim()))
 }
 
+fn log_relay(peer: &JsString, message: &JsString) {
+    eprintln!(
+        "{} [relay:{}] {}",
+        crate::utils::iso_time::now_iso_string(),
+        encode_node_utf8(peer),
+        encode_node_utf8(message)
+    );
+}
+
 /// Failure stays within this connection; local canonical queues remain untouched.
 pub async fn run_ssh_relay_client(
     path: &JsString,
@@ -152,16 +161,8 @@ pub async fn run_ssh_relay_client(
             break;
         }
         match result {
-            // `console.error`: stderr is the UTF-8 boundary.
-            Ok(()) => eprintln!(
-                "[relay:{}] connection closed; reconnecting",
-                encode_node_utf8(&settings.peer)
-            ),
-            Err(error) => eprintln!(
-                "[relay:{}] {}",
-                encode_node_utf8(&settings.peer),
-                encode_node_utf8(&error)
-            ),
+            Ok(()) => log_relay(&settings.peer, &"connection closed; reconnecting".into()),
+            Err(error) => log_relay(&settings.peer, &error),
         }
         if started.elapsed() >= Duration::from_secs(30) {
             failures = 0;
