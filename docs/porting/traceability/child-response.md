@@ -17,5 +17,6 @@ Source: `extensions/agents-core/src/child-response.ts`; native: `agents_core/chi
 Proof:
 - `agents_core_runtime::frozen_child_response_matrix_preserves_identity_errors_and_utf16` compares 22 current-pin source/native cases, including signed narration, provider errors, blank text, prior identity, continuation selection and successful/failed parent reports (1/1).
 - `agents_core_session_factories::child_end_turn_requires_a_current_task_report_then_uses_the_core_tool` checks no prompt, stale report, current report, frozen description/guideline, and the core termination result (1/1).
+- `agents_core_runtime::child_response_ignores_inherited_text_and_fails_terminal_model_error` supplies inherited text plus a current report, then verifies the current summary; its error cases preserve the original/default provider error (1/1).
 
 `child-tools.ts` also registers `search_parent_session_history` and `end_design`; these remain outside this committed slice. Parent-history tool support is assigned to tools3 and awaits its merge. The browser read and guarded `end_turn` definitions are present in Rust. See the [factory trace](child-session.md) for the outstanding current-pin options differential.

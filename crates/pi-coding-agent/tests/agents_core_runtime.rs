@@ -632,7 +632,7 @@ async fn child_response_ignores_inherited_text_and_fails_terminal_model_error() 
         let factory = ChildAgentSessionFactory::new(move |_| {
             let response_error = response_error.clone();
             Box::pin(async move {
-                let mut session = FakeSession::new("", Some("child-session"));
+                let mut session = FakeSession::new("current report", Some("child-session"));
                 let mut old = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux", 0.0);
                 old.content
                     .push(pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
@@ -686,10 +686,10 @@ async fn child_response_ignores_inherited_text_and_fails_terminal_model_error() 
             assert_eq!(terminal.error.unwrap().message, expected);
         } else {
             assert_eq!(terminal.lifecycle, AgentLifecycle::Completed);
-            assert!(
-                terminal.result.is_none(),
-                "Inherited answer must not become this turn's result: {:?}",
-                terminal.result
+            assert_eq!(
+                terminal.result.as_ref().and_then(|result| result.summary.as_ref()),
+                Some(&JsString::from("current report")),
+                "Current report must be used instead of inherited answer"
             );
         }
     }
