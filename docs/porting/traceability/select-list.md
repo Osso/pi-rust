@@ -2,14 +2,14 @@
 
 ## Q2 frozen revalidation
 
-Frozen select-list.ts (229 lines) audited whole. Exports SelectItem/theme/layout/truncator context and constructor/filter/selected-index/invalidate/render/input/getSelectedItem map to select_list.rs. Primary bounds, label/value choice, descriptions, scroll info and callbacks have native select_list and differential_components proof. Empty JS-trimmed descriptions do not create columns. Custom truncator maxWidth/columnWidth are **i64**, preserving negative internally-derived widths: render0..4 yields -4..0 before output truncation. Native/frozen differential repin_components proves callback values and output. Signed-width/JS-trim/empty-description mutants are killed. Typed setter and UTF8/String boundaries remain explicit; no unsigned callback deviation remains. [Q2 proof](../q2-tui-components-proof.md).
+Pinned select-list.ts (242 lines) audited whole. Exports SelectItem/theme/layout/truncator context and constructor/filter/selected-index/invalidate/render/input/getSelectedItem map to select_list.rs. Primary bounds, normalized label/value choice, descriptions, scroll info and callbacks have native and frozen differential proof. Labels and descriptions replace CR/LF runs with one space; descriptions are then trimmed. Rendered and no-match lines are clipped to the requested width. PageUp/PageDown move by `maxVisible` and stop at list ends. Custom truncator maxWidth/columnWidth remain **i64**, preserving negative internally-derived widths: render0..4 yields -4..0 before output truncation. Native/frozen differential proves callback values and output. Typed setter and UTF8/String boundaries remain explicit. [Q2 proof](../q2-tui-components-proof.md).
 
 
-Source: `packages/tui/src/components/select-list.ts` (229 lines). Rust:
+Source: `packages/tui/src/components/select-list.ts` (242 lines). Rust:
 `crates/pi-tui/src/components/select_list.rs`.
 
-Tests: `crates/pi-tui/tests/select_list.rs` (every listed TS test ported plus
-interactive cases), `crates/pi-tui/tests/differential_components.rs::select_list_render_and_callbacks_match_typescript`.
+Tests: `crates/pi-tui/tests/select_list.rs` (multiline labels, narrow no-match width,
+PageUp/PageDown and existing cases), `crates/pi-tui/tests/differential_components.rs::select_list_render_and_callbacks_match_typescript`.
 
 ## Exported symbols
 
@@ -45,10 +45,12 @@ interactive cases), `crates/pi-tui/tests/differential_components.rs::select_list
 | custom `truncatePrimary` then re-truncate | `truncate_primary` | override test, differential |
 | primary column width from widest item clamped to bounds | `get_primary_column_width` | min/max tests |
 | min/max bound derivation (`rawMin/rawMax` swap) | `get_primary_column_bounds` | min/max tests |
-| label fallback to value | `get_display_value` | `uses_label_fallback_value_and_selected_theme` |
+| label fallback to value, then CR/LF-run normalization | `get_display_value` | `uses_label_fallback_value_and_selected_theme`, `normalizes_multiline_labels_and_pages_selection` |
 | up/down wrap and notify | `handle_input` | wrap test, differential |
+| page up/down moves by `maxVisible`, clamped at both ends | `handle_input` | `normalizes_multiline_labels_and_pages_selection` |
+| truncate no-match and final item lines to render width | `render` | `renders_narrow_no_match_lines_within_the_requested_width`, differential |
 | confirm/cancel callbacks | `handle_input` | confirm/cancel test, differential |
-| multiline description normalization | `normalize_to_single_line` | normalization test, differential |
+| multiline description normalization followed by trim | `normalize_to_single_line` + `trim` | normalization test, differential |
 
 ## Behavioral notes
 

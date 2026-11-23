@@ -116,6 +116,7 @@ pub struct TerminalEnvironment {
     pub warp_terminal_session_uuid: bool,
     pub iterm_session_id: bool,
     pub wt_session: bool,
+    pub alacritty_window_id: bool,
 }
 
 impl TerminalEnvironment {
@@ -133,6 +134,7 @@ impl TerminalEnvironment {
             warp_terminal_session_uuid: environment_flag("WARP_TERMINAL_SESSION_UUID"),
             iterm_session_id: environment_flag("ITERM_SESSION_ID"),
             wt_session: environment_flag("WT_SESSION"),
+            alacritty_window_id: environment_flag("ALACRITTY_WINDOW_ID"),
         }
     }
 }
@@ -281,7 +283,7 @@ pub fn detect_capabilities_in(
             hyperlinks: true,
         };
     }
-    if term_program == "alacritty" {
+    if term_program == "alacritty" || term.starts_with("alacritty") || environment.alacritty_window_id {
         return TerminalCapabilities {
             images: None,
             true_color: true,
@@ -645,7 +647,7 @@ pub fn render_image(
                 base64_data,
                 &Iterm2Options {
                     width: Some(Iterm2Size::Number(size.columns)),
-                    height: Some(Iterm2Size::Text(JsString::from("auto"))),
+                    height: Some(Iterm2Size::Number(size.rows)),
                     preserve_aspect_ratio: Some(options.preserve_aspect_ratio.unwrap_or(true)),
                     ..Iterm2Options::default()
                 },

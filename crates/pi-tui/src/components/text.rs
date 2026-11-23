@@ -89,10 +89,11 @@ impl Text {
 
     fn build_lines(&self, width: usize) -> Vec<JsString> {
         let normalized_text = self.text.replace("\t", "   ");
-        let content_width = width.saturating_sub(self.padding_x * 2).max(1);
+        let padding_x = self.padding_x.min(width.saturating_sub(1) / 2);
+        let content_width = width.saturating_sub(padding_x * 2).max(1);
         let wrapped_lines = wrap_text_with_ansi(&normalized_text, content_width);
 
-        let margin = " ".repeat(self.padding_x);
+        let margin = " ".repeat(padding_x);
         let content_lines: Vec<JsString> = wrapped_lines
             .into_iter()
             .map(|line| self.pad_to_width(&(JsString::from(&margin) + &line + &margin), width))

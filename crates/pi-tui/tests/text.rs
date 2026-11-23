@@ -7,6 +7,30 @@ use pi_tui::tui::Component;
 use pi_tui::utils::visible_width;
 
 #[test]
+fn shrinks_horizontal_padding_at_narrow_widths() {
+    let mut text = Text::new("hello", 2, 1);
+    for width in 1..=5 {
+        for line in text.render(width) {
+            assert!(visible_width(&line) <= width, "width {width}: {line:?}");
+        }
+    }
+    assert_eq!(Text::new("hello", 2, 0).render(9), vec!["  hello  ".to_string()]);
+}
+
+#[test]
+fn renders_wide_graphemes_within_narrow_padded_widths() {
+    let cases = ["界", "a界b", "🙂", "👨‍👩‍👧‍👦"];
+    for text in cases {
+        for width in 1..=4 {
+            let mut component = Text::new(text, 1, 0);
+            for line in component.render(width) {
+                assert!(visible_width(&line) <= width, "{text:?} at width {width}: {line:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn renders_nothing_for_empty_or_whitespace_text() {
     let mut empty = Text::default();
     assert!(empty.render(10).is_empty());

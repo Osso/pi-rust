@@ -1,7 +1,10 @@
 use pi_js_compat::js_json::JsString;
 use std::rc::Rc;
 
+use pi_tui::components::r#box::BoxComponent;
 use pi_tui::terminal_image::{ImageDimensions, TerminalCapabilities, set_capabilities};
+use pi_tui::tui::component;
+use pi_tui::utils::{strip_terminal_sequences, visible_width};
 use pi_tui::{Component, Image, ImageOptions, ImageTheme, Text};
 
 #[test]
@@ -18,7 +21,7 @@ fn text_padding_mutation_reflows_and_invalidates_cached_output() {
 }
 
 #[test]
-fn image_fallback_is_not_truncated_or_hyperlinked_by_the_component() {
+fn image_fallback_is_truncated_to_the_render_width() {
     set_capabilities(TerminalCapabilities {
         images: None,
         true_color: true,
@@ -39,7 +42,29 @@ fn image_fallback_is_not_truncated_or_hyperlinked_by_the_component() {
             height_px: 20,
         }),
     );
-    assert_eq!(image.render(4), ["<[Image: /tmp/image.png [image/png] 10x20]>"]);
+    assert_eq!(image.render(4), ["<[\x1b[0m...\x1b[0m>"]);
+}
+
+#[test]
+fn box_shrinks_padding_at_narrow_widths() {
+    let background = Rc::new(|text: &JsString| JsString::from("\x1b[44m") + text + "\x1b[49m");
+    let mut boxed = BoxComponent::new(1, 1, Some(background));
+    boxed.add_child(component(Text::new("hello world", 0, 0)));
+
+    for width in 1..=3 {
+        let lines = boxed.render(width);
+        assert!(lines.iter().all(|line| visible_width(line) <= width));
+    }
+    let lines = boxed.render(1);
+    let visible = lines[1..lines.len() - 1]
+        .iter()
+        .map(|line| {
+            let stripped = strip_terminal_sequences(line);
+            String::from_utf16_lossy(stripped.units())
+        })
+        .collect::<String>()
+        .replace(' ', "");
+    assert_eq!(visible, "helloworld");
 }
 
 struct HighlightTheme(std::cell::Cell<usize>);

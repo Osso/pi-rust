@@ -93,9 +93,13 @@ pub mod terminal;
 pub mod terminal_colors;
 #[path = "text.rs"]
 pub mod text;
+#[path = "truncated_text.rs"]
+pub mod truncated_text;
 #[path = "undo_stack.rs"]
 pub mod undo_stack;
 #[path = "utils.rs"]
 pub mod utils;
 #[path = "word_navigation.rs"]
 pub mod word_navigation;
+#[path = "wrap_ansi.rs"]
+pub mod wrap_ansi;

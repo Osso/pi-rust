@@ -2,8 +2,8 @@ use crate::shared_oracle as oracle;
 
 use pi_js_compat::js_json::JsString;
 use pi_tui::utils::{
-    apply_background_to_line, extract_ansi_code, extract_segments, is_punctuation_char, is_whitespace_char,
-    normalize_terminal_output, slice_with_width, truncate_to_width_with, visible_width, wrap_text_with_ansi,
+    apply_background_to_line, extract_ansi_code, extract_segments, is_whitespace_char, normalize_terminal_output,
+    slice_with_width, truncate_to_width_with, visible_width, wrap_text_with_ansi,
 };
 use serde_json::{Value, json};
 
@@ -836,31 +836,11 @@ fn background_padding_matches_the_pinned_typescript_source() {
 }
 
 #[test]
-fn character_classes_match_the_pinned_typescript_source() {
+fn whitespace_class_matches_the_pinned_typescript_source() {
     let mut oracle = oracle::TsOracle::spawn("tui-leaves-oracle.ts", SOURCE_DIRECTORY);
     let cases = [
-        " ",
-        "\t",
-        "\n",
-        "\r",
-        "\u{00a0}",
-        "\u{1680}",
-        "\u{2000}",
-        "\u{2028}",
-        "\u{2029}",
-        "\u{202f}",
-        "\u{205f}",
-        "\u{3000}",
-        "\u{feff}",
-        "\u{0085}",
-        "a",
-        "a b",
-        "",
-        "(){}[]<>.,;:'\"!?+-=*/\\|&%^$#@~`",
-        "a,b",
-        "abc",
-        "é",
-        "界",
+        " ", "\t", "\n", "\r", "\u{00a0}", "\u{1680}", "\u{2000}", "\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}",
+        "\u{3000}", "\u{feff}", "\u{0085}", "a", "a b", "", "abc", "é", "界",
     ];
     let results = oracle_request(&mut oracle, "utils_char_classes", "cases", json!(cases));
     for (value, expected) in cases.iter().zip(results) {
@@ -868,11 +848,6 @@ fn character_classes_match_the_pinned_typescript_source() {
             is_whitespace_char(*value),
             expected["whitespace"].as_bool().unwrap(),
             "whitespace mismatch for {value:?}"
-        );
-        assert_eq!(
-            is_punctuation_char(*value),
-            expected["punctuation"].as_bool().unwrap(),
-            "punctuation mismatch for {value:?}"
         );
     }
 }

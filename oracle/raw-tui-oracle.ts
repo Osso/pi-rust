@@ -13,6 +13,7 @@ async function loadEditor(source: string) {
 async function main(): Promise<void> {
 	const source = process.argv[2]!;
 	const utils = await import(pathToFileURL(path.join(source, "utils.ts")).href);
+	const wrapAnsi = await import(pathToFileURL(path.join(source, "wrap-ansi.ts")).href);
 	const { Input } = await import(pathToFileURL(path.join(source, "components/input.ts")).href);
 	const { Text } = await import(pathToFileURL(path.join(source, "components/text.ts")).href);
 	const native = (units: number[]): string => String.fromCharCode(...units);
@@ -65,7 +66,7 @@ async function main(): Promise<void> {
 				const text = native(request.units);
 				output = {
 					width: utils.visibleWidth(text),
-					wrap: utils.wrapTextWithAnsi(text, request.width),
+					wrap: wrapAnsi.wrapTextWithAnsi(text, request.width),
 					truncate: utils.truncateToWidth(text, request.width),
 					slice: utils.sliceByColumn(text, request.start, request.width, true),
 					segments: utils.extractSegments(text, request.start, request.start + 1, request.width, true),

@@ -6,7 +6,7 @@ use pi_tui::components::select_list::{
     SelectItem, SelectList, SelectListLayoutOptions, SelectListTheme, SelectListTruncatePrimaryContext,
 };
 use pi_tui::tui::Component;
-use pi_tui::utils::visible_width;
+use pi_tui::utils::{strip_terminal_sequences, visible_width};
 
 fn list(items: Vec<SelectItem>, max_visible: usize) -> SelectList {
     SelectList::new(
@@ -185,6 +185,42 @@ fn scrolls_window_and_renders_scroll_indicator() {
     assert_eq!(rendered[1], "  item8");
     assert_eq!(rendered[2], "→ item9");
     assert_eq!(rendered[3], "  (10/10)");
+}
+
+#[test]
+fn renders_narrow_no_match_lines_within_the_requested_width() {
+    let mut list = list(Vec::new(), 5);
+
+    let rendered = list.render(8);
+    assert_eq!(strip_terminal_sequences(&rendered[0]), "  No mat");
+    assert_eq!(visible_width(&rendered[0]), 8);
+}
+
+#[test]
+fn normalizes_multiline_labels_and_pages_selection() {
+    let first = SelectItem::new("first", "First\r\nsecond");
+    let mut labels = list(vec![first.clone(), item("next")], 1);
+    assert_eq!(labels.render(80)[0], "→ First second");
+    assert_eq!(labels.get_selected_item(), Some(&first));
+
+    let items = (1..=12).map(|index| item(&format!("item-{index}"))).collect();
+    let mut list = list(items, 5);
+    list.handle_input(&JsString::from("\x1b[6~"));
+    assert_eq!(
+        list.get_selected_item().map(|item| item.value.clone()),
+        Some("item-6".into())
+    );
+    list.handle_input(&JsString::from("\x1b[6~"));
+    list.handle_input(&JsString::from("\x1b[6~"));
+    assert_eq!(
+        list.get_selected_item().map(|item| item.value.clone()),
+        Some("item-12".into())
+    );
+    list.handle_input(&JsString::from("\x1b[5~"));
+    assert_eq!(
+        list.get_selected_item().map(|item| item.value.clone()),
+        Some("item-7".into())
+    );
 }
 
 #[test]

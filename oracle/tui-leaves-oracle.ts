@@ -86,7 +86,6 @@ type UtilsApi = {
 	visibleWidth(value: string): number;
 	normalizeTerminalOutput(value: string): string;
 	truncateToWidth(text: string, maxWidth: number, ellipsis: string, pad: boolean): string;
-	wrapTextWithAnsi(text: string, width: number): string[];
 	sliceWithWidth(line: string, startCol: number, length: number, strict: boolean): { text: string; width: number };
 	extractSegments(
 		line: string,
@@ -98,7 +97,10 @@ type UtilsApi = {
 	extractAnsiCode(value: string, pos: number): { code: string; length: number } | null;
 	applyBackgroundToLine(line: string, width: number, bgFn: (text: string) => string): string;
 	isWhitespaceChar(value: string): boolean;
-	isPunctuationChar(value: string): boolean;
+};
+
+type WrapAnsiApi = {
+	wrapTextWithAnsi(text: string, width: number): string[];
 };
 
 function scanAnsiCodes(api: UtilsApi, value: string): string[] {
@@ -204,6 +206,7 @@ const TERMINAL_ENV_KEYS = [
 	"WEZTERM_PANE",
 	"ITERM_SESSION_ID",
 	"WT_SESSION",
+	"ALACRITTY_WINDOW_ID",
 	"CMUX_WORKSPACE_ID",
 	"WARP_SESSION_ID",
 	"WARP_TERMINAL_SESSION_UUID",
@@ -297,7 +300,7 @@ async function execute(request: Request, sourceDirectory: string): Promise<unkno
 			};
 		}
 		case "utils_wrap": {
-			const api = (await loadApi(sourceDirectory, "utils.ts")) as UtilsApi;
+			const api = (await loadApi(sourceDirectory, "wrap-ansi.ts")) as WrapAnsiApi;
 			const cases = requireArray<{ text: string; width: number }>(request, "cases");
 			return { results: cases.map((testCase) => api.wrapTextWithAnsi(testCase.text, testCase.width)) };
 		}
@@ -347,10 +350,7 @@ async function execute(request: Request, sourceDirectory: string): Promise<unkno
 			const api = (await loadApi(sourceDirectory, "utils.ts")) as UtilsApi;
 			const cases = requireArray<string>(request, "cases");
 			return {
-				results: cases.map((value) => ({
-					whitespace: api.isWhitespaceChar(value),
-					punctuation: api.isPunctuationChar(value),
-				})),
+				results: cases.map((value) => ({ whitespace: api.isWhitespaceChar(value) })),
 			};
 		}
 		case "keys_parse": {

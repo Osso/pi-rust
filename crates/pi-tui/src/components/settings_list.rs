@@ -143,7 +143,8 @@ impl SettingsList {
 
         let state = self.state.borrow();
         if state.items.is_empty() {
-            lines.push((self.theme.hint)(&JsString::from("  No settings available")));
+            let message = (self.theme.hint)(&JsString::from("  No settings available"));
+            lines.push(truncate_to_width(message, width));
             drop(state);
             if self.search_enabled {
                 self.add_hint_line(&mut lines, width);
@@ -185,8 +186,9 @@ impl SettingsList {
                 JsString::from("  ")
             };
             let prefix_width = visible_width(&prefix);
-            let label_padding = " ".repeat(max_label_width.saturating_sub(visible_width(&item.label)));
-            let label_padded = item.label.clone() + &label_padding;
+            let label = truncate_to_width_with(&item.label, max_label_width, "", false);
+            let label_padding = " ".repeat(max_label_width.saturating_sub(visible_width(&label)));
+            let label_padded = label + &label_padding;
             let label_text = (self.theme.label)(&label_padded, is_selected);
 
             const SEPARATOR: &str = "  ";
@@ -220,8 +222,11 @@ impl SettingsList {
             && let Some(description) = selected_item.description.as_ref().filter(|text| !text.is_empty())
         {
             lines.push(JsString::default());
-            for line in wrap_text_with_ansi_signed(description, width as i128 - 4) {
-                lines.push((self.theme.description)(&(JsString::from("  ") + line)));
+            let indent_width = (width.saturating_sub(1) / 2).min(2);
+            let indent = JsString::from(" ".repeat(indent_width));
+            let description_width = width.saturating_sub(indent_width * 2).max(1);
+            for line in wrap_text_with_ansi_signed(description, description_width as i128) {
+                lines.push((self.theme.description)(&(indent.clone() + line)));
             }
         }
         drop(state);
@@ -259,10 +264,19 @@ impl SettingsList {
             } else {
                 state.selected_index + 1
             };
-        } else if keybindings.matches(data, "tui.select.confirm") || data == " " {
-            self.activate_item();
+        } else if keybindings.matches(data, "tui.select.pageUp") {
+            let mut state = self.state.borrow_mut();
+            state.selected_index = state.selected_index.saturating_sub(self.max_visible);
+        } else if keybindings.matches(data, "tui.select.pageDown") {
+            let mut state = self.state.borrow_mut();
+            state.selected_index = state
+                .selected_index
+                .saturating_add(self.max_visible)
+                .min(display_indices.len().saturating_sub(1));
         } else if keybindings.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
+        } else if keybindings.matches(data, "tui.select.confirm") || data == " " {
+            self.activate_item();
         } else if self.search_enabled
             && let Some(search_input) = &mut self.search_input
         {
@@ -270,9 +284,12 @@ impl SettingsList {
             if sanitized.is_empty() {
                 return;
             }
+            let previous_query = search_input.get_value().clone();
             search_input.handle_input(&sanitized);
             let query = search_input.get_value().clone();
-            self.apply_filter(&query);
+            if query != previous_query {
+                self.apply_filter(&query);
+            }
         }
     }
 

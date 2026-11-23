@@ -3,7 +3,7 @@
 //! A scrolling single-column selection list with an aligned description column
 //! and configurable primary-column truncation.
 
-use pi_js_compat::{js_json::JsString, js_regex::JsRegex};
+use pi_js_compat::js_json::JsString;
 use std::rc::Rc;
 
 use super::text::StyleFn;
@@ -140,12 +140,13 @@ impl SelectList {
         self.selected_index
     }
 
-    fn get_display_value(item: &SelectItem) -> &JsString {
-        if item.label.is_empty() {
+    fn get_display_value(item: &SelectItem) -> JsString {
+        let label = if item.label.is_empty() {
             &item.value
         } else {
             &item.label
-        }
+        };
+        normalize_to_single_line(label)
     }
 
     fn get_primary_column_bounds(&self) -> (usize, usize) {
@@ -178,13 +179,13 @@ impl SelectList {
         let display_value = Self::get_display_value(item);
         let truncated = match &self.layout.truncate_primary {
             Some(truncate_primary) => truncate_primary(&SelectListTruncatePrimaryContext {
-                text: display_value,
+                text: &display_value,
                 max_width,
                 column_width,
                 item,
                 is_selected,
             }),
-            None => truncate_to_width_with(display_value, render_width, "", false),
+            None => truncate_to_width_with(&display_value, render_width, "", false),
         };
         truncate_to_width_with(&truncated, render_width, "", false)
     }
@@ -255,7 +256,8 @@ impl Component for SelectList {
         let mut lines = Vec::new();
 
         if self.filtered_items.is_empty() {
-            lines.push((self.theme.no_match)(&JsString::from("  No matching commands")));
+            let message = truncate_to_width_with("  No matching commands", width, "", false);
+            lines.push((self.theme.no_match)(&message));
             return lines;
         }
 
@@ -269,14 +271,19 @@ impl Component for SelectList {
         for index in start_index..end_index {
             let item = &self.filtered_items[index];
             let is_selected = index == self.selected_index;
-            let description_single_line = item.description.as_ref().map(normalize_to_single_line);
-            lines.push(self.render_item(
+            let description_single_line = item
+                .description
+                .as_ref()
+                .map(normalize_to_single_line)
+                .map(|description| description.trim());
+            let line = self.render_item(
                 item,
                 is_selected,
                 width,
                 description_single_line.as_ref(),
                 primary_column_width,
-            ));
+            );
+            lines.push(truncate_to_width_with(line, width, "", false));
         }
 
         if start_index > 0 || end_index < self.filtered_items.len() {
@@ -312,6 +319,15 @@ impl Component for SelectList {
                 };
             }
             self.notify_selection_change();
+        } else if keybindings.matches(data, "tui.select.pageUp") {
+            self.selected_index = self.selected_index.saturating_sub(self.max_visible);
+            self.notify_selection_change();
+        } else if keybindings.matches(data, "tui.select.pageDown") {
+            self.selected_index = self
+                .selected_index
+                .saturating_add(self.max_visible)
+                .min(self.filtered_items.len().saturating_sub(1));
+            self.notify_selection_change();
         } else if keybindings.matches(data, "tui.select.confirm") {
             if let (Some(item), Some(callback)) = (self.get_selected_item(), &self.on_select) {
                 callback(item);
@@ -325,8 +341,18 @@ impl Component for SelectList {
 }
 
 fn normalize_to_single_line(text: &JsString) -> JsString {
-    JsRegex::new(r"[\r\n]+")
-        .expect("line break pattern")
-        .replace_all(text, " ")
-        .trim()
+    let mut normalized = Vec::with_capacity(text.units().len());
+    let mut in_line_break = false;
+    for unit in text.units() {
+        if matches!(unit, 0x000a | 0x000d) {
+            if !in_line_break {
+                normalized.push(0x0020);
+            }
+            in_line_break = true;
+        } else {
+            normalized.push(*unit);
+            in_line_break = false;
+        }
+    }
+    JsString::from_utf16(normalized)
 }

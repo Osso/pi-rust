@@ -2,10 +2,10 @@
 
 ## Q2 frozen revalidation
 
-Frozen box.ts (137 lines) audited whole. Box children/add/remove-first/clear/setBgFn/invalidate/render, sampling `bgFn("test")`, width/child/cache checks and child invalidation map to box.rs. Default padding1/1 now matches source; `repin_components` native/frozen lifecycle proves it and kills wrong-default mutant. Existing box native/differential tests cover background/padding/child/cache branches. [Q2 proof](../q2-tui-components-proof.md).
+Pinned box.ts (139 lines) audited whole. Box children/add/remove-first/clear/setBgFn/invalidate/render, sampling `bgFn("test")`, width/child/cache checks and child invalidation map to box.rs. At narrow widths, horizontal padding shrinks to keep child content within the terminal width; `repin_components::box_shrinks_padding_at_narrow_widths` checks widths 1–3 and the visible content. Default padding1/1 and the existing cache/background lifecycle remain covered by native/frozen tests. [Q2 proof](../q2-tui-components-proof.md).
 
 
-Source: `packages/tui/src/components/box.ts` (137 lines). Rust:
+Source: `packages/tui/src/components/box.ts` (139 lines). Rust:
 `crates/pi-tui/src/components/box.rs` (`BoxComponent`; `Box` collides with the
 Rust prelude type).
 
@@ -28,7 +28,7 @@ Tests: `crates/pi-tui/tests/differential_components.rs::box_render_matches_types
 | TypeScript branch | Rust branch | Tests |
 |---|---|---|
 | no children → `[]` | early return | differential empty-child case |
-| children render at `max(1, width - paddingX*2)` with left pad | `render` | differential |
+| horizontal padding clamps to `min(paddingX, floor((width - 1) / 2))` before child render | `render` | `box_shrinks_padding_at_narrow_widths`, differential |
 | no child lines → `[]` | early return | empty-child case |
 | cache match on width/child lines/bg sample | `match_cache` | differential repeated render |
 | `setBgFn` does not invalidate; sample detects change | `set_bg_fn` + `bg_sample` | differential background-change case |
@@ -44,8 +44,8 @@ Tests: `crates/pi-tui/tests/differential_components.rs::box_render_matches_types
 
 ## Gaps / exclusions
 
-- `removeChild`/`clear`/`invalidate` are implemented but not covered by the
-  listed tests (box.ts has no TS test file).
+- `removeChild`/`clear`/`invalidate` are implemented but not directly covered by
+  the listed tests.
 - JavaScript callers passing negative padding are excluded by the typed API.
 
 ## Discrepancies

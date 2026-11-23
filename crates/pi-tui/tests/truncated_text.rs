@@ -3,6 +3,27 @@ use pi_tui::tui::Component;
 use pi_tui::utils::{strip_terminal_sequences, visible_width};
 
 #[test]
+fn clips_horizontal_padding_to_narrow_widths() {
+    let mut text = TruncatedText::new("Hello", 2, 1);
+    for width in 1..=5 {
+        for line in text.render(width) {
+            assert_eq!(visible_width(&line), width, "width {width}: {line:?}");
+        }
+    }
+    assert_eq!(
+        TruncatedText::new("Hello", 2, 0).render(9),
+        vec!["  Hello  ".to_string()]
+    );
+}
+
+#[test]
+fn removes_carriage_return_from_the_first_crlf_line() {
+    let mut text = TruncatedText::new("Hello\r\nSecond line", 1, 0);
+
+    assert_eq!(text.render(12), vec![" Hello      ".to_string()]);
+}
+
+#[test]
 fn pads_output_lines_to_exactly_match_width() {
     let mut text = TruncatedText::new("Hello world", 1, 0);
     let lines = text.render(50);

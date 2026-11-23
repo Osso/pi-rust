@@ -3,7 +3,7 @@
 use pi_js_compat::js_json::JsString;
 
 use crate::tui::Component;
-use crate::utils::{truncate_to_width, visible_width};
+use crate::utils::truncate_to_width_with;
 
 pub struct TruncatedText {
     text: JsString,
@@ -34,12 +34,17 @@ impl Component for TruncatedText {
         }
 
         let available_width = width.saturating_sub(self.padding_x * 2).max(1);
-        let single_line_text = self.text.split('\n').next().unwrap_or_default();
-        let display_text = truncate_to_width(single_line_text, available_width);
+        let line_end = self
+            .text
+            .units()
+            .iter()
+            .position(|unit| matches!(unit, 0x000a | 0x000d))
+            .unwrap_or(self.text.units().len());
+        let single_line_text = self.text.slice(0, line_end);
+        let display_text = truncate_to_width_with(single_line_text, available_width, "...", false);
         let padding = " ".repeat(self.padding_x);
         let line_with_padding = JsString::from(&padding) + display_text + &padding;
-        let padding_needed = width.saturating_sub(visible_width(&line_with_padding));
-        result.push(line_with_padding + " ".repeat(padding_needed));
+        result.push(truncate_to_width_with(line_with_padding, width, "", true));
 
         for _ in 0..self.padding_y {
             result.push(empty_line.clone());

@@ -2,16 +2,16 @@
 
 ## Q2 frozen revalidation
 
-Frozen settings-list.ts (250 lines) audited whole. SettingItem/SettingsListTheme/options; constructor/updateValue/invalidate/render; scrolling/alignment/description/hints; navigation/cancel; values cycling/submenu callback/selection restoration/filter map to settings_list.rs. A single Space always activates, including during search. Multi-character search input strips spaces. `differential_settings_list` compares render/callback/submenu/search matrix against frozen; native settings_list tests prove both Space and sanitized query behavior. Coding-agent row-order fixture explicitly enables Kitty capability, and search fixtures strip spaces. Space/sanitization mutants are killed. [Q2 proof](../q2-tui-components-proof.md).
+Pinned settings-list.ts (261 lines) audited whole. SettingItem/SettingsListTheme/options; constructor/updateValue/invalidate/render; scrolling/alignment/description/hints; navigation/cancel; values cycling/submenu callback/selection restoration/filter map to settings_list.rs. Space activates during search unless the cancel binding matches first. Search caret movement does not reset selection when the query stays the same. PageUp/PageDown move by `maxVisible`; narrow labels, empty hints and description indents fit the render width. Multi-character search input still strips spaces. `differential_settings_list` compares render/callback/submenu/search behavior against pin 258073c32; native tests prove the new branches. [Q2 proof](../q2-tui-components-proof.md).
 
 
-Source: `packages/tui/src/components/settings-list.ts` (249 lines). Rust:
+Source: `packages/tui/src/components/settings-list.ts` (261 lines). Rust:
 `crates/pi-tui/src/components/settings_list.rs`.
 
-Tests: `crates/pi-tui/tests/settings_list.rs` (both listed TS tests ported),
-`crates/pi-tui/tests/differential_settings_list.rs` (six scenarios: search,
-space shortcut, navigation/cycling/description/scroll indicator, submenu,
-no-match, empty list).
+Tests: `crates/pi-tui/tests/settings_list.rs` (Space precedence, pagination,
+caret preservation, narrow descriptions, and label alignment), plus
+`crates/pi-tui/tests/differential_settings_list.rs` (search, activation,
+navigation/cycling, descriptions, submenu, no-match and empty list).
 
 ## Exported symbols
 
@@ -33,17 +33,20 @@ no-match, empty list).
 |---|---|---|
 | submenu active → render/input delegated | `render`, `handle_key_input` | submenu differential |
 | search input render + blank line | `render_main_list` | search differential |
-| empty items → hint (+ hint line when searching) | early return | empty-list differential |
+| empty items → truncated hint (+ hint line when searching) | early return | `truncates_empty_state_and_description_to_narrow_widths`, empty-list differential |
 | filtered empty → no-match hint + hint line | early return | no-match differential |
 | scroll window and indicator | `start_index`/`end_index` | navigation differential |
 | max label width `min(30, max(...))` over all items | same | marker differential |
 | value truncation with `""` ellipsis | `value_max_width` | differential |
 | item line truncation with default ellipsis | `truncate_to_width` | marker differential |
-| description wrapped at `width - 4` and styled | `wrap_text_with_ansi` | description differential |
+| description indent shrinks to at most 2 columns and wrap width reserves both indents | `render_main_list` | `truncates_empty_state_and_description_to_narrow_widths`, description differential |
+| wide labels truncate before value-column padding | `truncate_to_width_with` | `clips_wide_labels_before_aligning_setting_values` |
 | up/down wrap over display items | `handle_key_input` | navigation differential |
-| confirm/space activation; space requires empty search | activation guard | TS tests + differential |
+| page up/down moves by `maxVisible`, clamped at list ends | `handle_key_input` | `pages_searchable_settings_and_keeps_selection_when_caret_moves` |
+| cancel binding is checked before confirm/space activation | `handle_key_input` branch order | `cancel_binding_on_space_precedes_setting_activation` |
+| confirm/space activation, including during search | `activate_item` | activation tests + differential |
 | cancel callback | `on_cancel` | submenu/no-match differential |
-| search input updates + fuzzy filter | `apply_filter` | search differential |
+| search input updates + fuzzy filter only when query changes | query comparison before `apply_filter` | `pages_searchable_settings_and_keeps_selection_when_caret_moves`, search differential |
 | value cycling (`indexOf` -1 → first) | `activate_item` | TS tests + differential |
 | submenu open, `done(value)` updates item + closes, `done()` closes | `activate_item`, `close_submenu` | submenu differential |
 

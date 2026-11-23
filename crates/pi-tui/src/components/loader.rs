@@ -142,6 +142,11 @@ impl Loader {
     }
 
     fn update_display(&mut self) {
+        self.refresh_styled_text();
+        (self.request_render)();
+    }
+
+    fn refresh_styled_text(&mut self) {
         let frame = self.frames.get(self.current_frame).cloned().unwrap_or_default();
         let rendered_frame = if self.render_indicator_verbatim {
             frame.clone()
@@ -155,7 +160,6 @@ impl Loader {
         };
         let message = (self.message_color_fn)(&self.message);
         self.text.set_text(indicator + message);
-        (self.request_render)();
     }
 }
 
@@ -171,7 +175,7 @@ impl Component for Loader {
     }
 
     fn invalidate(&mut self) {
-        self.text.invalidate();
+        self.refresh_styled_text();
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {

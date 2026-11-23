@@ -2,10 +2,10 @@
 
 ## Q2 frozen revalidation
 
-Frozen components/loader.ts audited whole. Existing exported methods, constructor defaults, rendering/input branches and invalidation match the frozen implementation within typed numeric/String boundaries; native target plus differential_components re-run against 4f9e6f8a4. Loader frame intervals remain explicitly driver-owned poll/deadline adaptation; CancellableLoader maps AbortSignal to CancellationToken and preserves repeated cancel callbacks. See [Q2 proof](../q2-tui-components-proof.md).
+Pinned components/loader.ts (100 lines) audited whole. Existing exported methods, constructor defaults, rendering/input branches and invalidation match pin 258073c32 within typed numeric/String boundaries. `invalidate` now rebuilds styled text from the current callbacks without scheduling another render; `loader::refreshes_styled_text_on_invalidation_without_requesting_a_render` proves this. Loader frame intervals remain driver-owned poll/deadline adaptation; CancellableLoader maps AbortSignal to CancellationToken and preserves repeated cancel callbacks. See [Q2 proof](../q2-tui-components-proof.md).
 
 
-Source: `packages/tui/src/components/loader.ts` (94 lines). Rust:
+Source: `packages/tui/src/components/loader.ts` (100 lines). Rust:
 `crates/pi-tui/src/components/loader.rs`.
 
 Tests: `crates/pi-tui/tests/loader.rs` (both listed TS tests ported plus
@@ -36,7 +36,8 @@ indicator/styling cases),
 | `intervalMs > 0` else default | `filter(|interval| *interval > 0)` | differential (`intervalMs` 10) |
 | `frames.length <= 1` disables the interval | `frames.len() <= 1` | single-frame test |
 | interval tick advances `(current + 1) % frames.length` | `Loader::poll` | timer/styled tests |
-| `updateDisplay` calls `requestComponentRender` | `request_render` callback | TUI fallback test, differential |
+| `updateDisplay` refreshes styled text and requests a render | `update_display` | TUI fallback test, differential |
+| `invalidate` refreshes the current styled text without requesting a render | `Component::invalidate` → `refresh_styled_text` | `refreshes_styled_text_on_invalidation_without_requesting_a_render` |
 
 ## Behavioral notes
 

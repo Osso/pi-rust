@@ -111,6 +111,32 @@ fn styled_frames_and_messages_apply_callbacks() {
 }
 
 #[test]
+fn refreshes_styled_text_on_invalidation_without_requesting_a_render() {
+    let color = Rc::new(Cell::new(31));
+    let styled_color = Rc::clone(&color);
+    let renders = Rc::new(Cell::new(0));
+    let render_counter = Rc::clone(&renders);
+    let mut loader = Loader::new(
+        Rc::new(move || render_counter.set(render_counter.get() + 1)),
+        identity(),
+        Rc::new(move |text: &JsString| JsString::from(format!("\x1b[{}m", styled_color.get())) + text + "\x1b[39m"),
+        "Working...",
+        Some(LoaderIndicatorOptions {
+            frames: Some(Vec::new()),
+            interval_ms: None,
+        }),
+    );
+    assert!(loader.render(20).iter().any(|line| line.contains("\x1b[31mWorking...")));
+    let requests_before_invalidation = renders.get();
+
+    color.set(34);
+    loader.invalidate();
+
+    assert!(loader.render(20).iter().any(|line| line.contains("\x1b[34mWorking...")));
+    assert_eq!(renders.get(), requests_before_invalidation);
+}
+
+#[test]
 fn falls_back_to_a_normal_root_render_when_no_region_is_registered() {
     let (terminal, handle) = concrete(30, 6);
     let tui = TUI::new(handle);
