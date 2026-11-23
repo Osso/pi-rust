@@ -2,6 +2,34 @@
 
 Rust: `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`.
 
+## Pinned reload guard (2026-11-23)
+
+Frozen commit `8ef833020` rejects direct runtime reload while a response or compaction runs; RPC and print-mode reload bypass the interactive `/reload` checks. Rust checks `AgentSession::is_streaming()` and `is_compacting()` inside the serialized `reload_unlocked` transition and returns the exact source messages. `reload_rejects_while_a_response_is_streaming` and `reload_rejects_while_compaction_is_running` reproduce RED before the guard, then pass 2/2 in `/tmp/pi-rust-repin2/session-runtime2/reload-guard-green-final.log`; both tests keep the active operation running until it completes.
+
+## Pinned batch cwd relocation (2026-11-23)
+
+Frozen commit `425174585` keeps the current session path stable while `change_working_directory` and tools such as `spawn_agent` run in the same batch, then moves the transcript and control data at activation. Rust now stores the resolved target during preparation and relocates plus appends `cwd_changed` at activation. `prepared_relocation_keeps_the_transcript_in_place_until_activation` passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/cwd-relocation-green-final.log`; it verifies that the persisted transcript remains at its original path after prepare, then the active runtime and manager use the target cwd and contain the change note. This fixture uses an explicit stable session directory, so it does not assert a filename change. The earlier attempted RED failed before prepare because the fixture had not persisted the transcript; no valid pre-fix RED was recorded.
+
+## Pinned fork results (2026-11-23)
+
+Frozen commit `1a2bc009c` returns selected text when an extension cancels a before-fork of a user message; commit `55d47e1f5` opens a persisted fork with the live runtime cwd instead of the stale transcript header. `cancelled_before_fork_returns_selected_user_text` reproduces the omitted text and passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/cancelled_before_fork_returns_selected_user_text-{red,green}.log`. `fork_keeps_the_live_cwd_after_relocation` reproduces the cwd reset and passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/fork_keeps_the_live_cwd_after_relocation-{red,green}.log`. Rust returns text only for the frozen before/user-message case and passes the current cwd as the persisted-session open override.
+
+## Pinned import collision (2026-11-23)
+
+Frozen commit `54f22777b` chooses the first available numbered filename when an import basename exists in the session directory, then copies with `COPYFILE_EXCL`. The source test `agent-session-runtime.test.ts` verifies that `collision.jsonl` stays unchanged and the import becomes `collision-1.jsonl`. Rust previously overwrote the stored transcript; `importing_a_session_with_a_colliding_name_preserves_the_existing_session` reproduces RED in `/tmp/pi-rust-repin2/session-runtime2/import-collision-red.log` and passes after the fix in `import-collision-green.log`. Rust now checks the destination name sequence and creates the selected file exclusively.
+
+## Pinned interrupted-run continuation (2026-11-23)
+
+Rust captures `AgentSession::is_streaming()` at the start of `restart_unlocked`, before tool detachment or teardown. The value is passed to `ProcessRestartOptions.interrupted_run`; in-process restart notices persist it as `details.interruptedRun`. The shared continuation predicate recognizes only boolean `true` on a trailing `self_restart` message, then falls back to the existing message rules for false or absent details. `suite_session_1 session_continuation` passes 8/8, and `differential_rpc_mode::rpc_mode_continues_an_interrupted_restored_session` passes 1/1. The in-process notice and held-provider process-restarter tests pass 1/1 each (`restart-continuation-green.log`, `rpc-interrupted-restored-session.log`, `restart-notice-details-green-final.log`, `process-restart-active-run-green-final.log`).
+
+Storage2's default-process carrier was brought into this lane as commit `89fb68713`. `default_process_restart_preserves_interrupted_run_state` passes 1/1 in `default-process-interrupted-green.log`; the bidirectional environment and persisted-notice proofs pass in `self-restart-process` tests. The marker now crosses request, exec environment, restored notice and continuation predicate.
+
+## Re-pin 258073c32: disposal and transcript closure (2026-11-23)
+
+Frozen `agent-session-runtime.ts:678-683` retains the startup archive promise and awaits it in `finally`, so it completes even when teardown returns an error. `dispose_waits_for_startup_archive_after_teardown_fails` reproduces RED and passes 1/1 in `startup-archive-dispose-green.log`. Frozen teardown waits for `authStorage.settled()` after session disposal; `runtime_dispose_waits_for_oauth_refresh_to_settle` and `settled_waits_for_a_cancelled_refresh_to_persist` pass 1/1 in `runtime-oauth-settled-green.log` and `auth-settled-green.log`.
+
+Frozen quit teardown supplies `closeTranscript` only for reason `quit`; the session closure disables inbound coordination, waits the active turn-start/mailbox-delivery gates, then stops transcript persistence. Rust carries the callback in `SessionShutdownEvent` without serializing it. `dispose_emits_session_shutdown_quit_before_invalidating_the_session` and `close_transcript_stops_inbound_work_and_session_persistence` pass in `runtime-oracle-and-archive-targets-postfix.log`; `session_archive_delete_waits_for_transcript_close_before_deleting` passes 1/1 in `transcript-close-order-green.log`; `delete_without_close_callback_keeps_the_transcript` passes 1/1 in `transcript-close-missing-callback-test.log`. The containing runtime target is 58/61: the pinned Node 26.11.1 case sees host Node 26.13.0, and the remaining physical-cwd relocation failure is addressed in the follow-up runtime fix.
+
 ## Whole-module audit closure (2026-10-25)
 
 The locked718-line module at `4f9e6f8a4` is accepted at the user-observable bar. Audit covers every constructor/getter/setter, exported result/factory and services/Error re-export, lifecycle operation and helper. Existing pinned process/persistence proofs remain valid where behavior is unchanged; no fault/extreme matrices were repeated. Native service/Error re-exports now match the frozen module; SDK example13 and the runtime integration fixture compile through that public surface.
@@ -12,7 +40,7 @@ The locked718-line module at `4f9e6f8a4` is accepted at the user-observable bar.
 | FIFO transitions, prepared permit, rebind/withSession, teardown and hook rejection order | held-gate/worker-owner UI differential; runtime callback native/raw matrices; before-invalidate retry and shutdown/empty-cleanup tests |
 | Cwd resolution, relocation, beforeRun/afterTurn recovery and resource ownership | actual source recovery cases, real local provider deleting its cwd, isolated physical-cwd repair, trust forwarding and prepared activation proofs |
 | New/switch/fork/reload | cancellation/selected text, metadata-before-factory, archive restoration/availability/cwd guards, old-only fork guard removal, live setup writes across await, exact UI options/reload/source frames |
-| Restart/import/dispose and initial cleanup | actual default execve restart + interruption resolution/persistence; import copied/lexical/symlink/name/missing/cwd/error cases; quit shutdown order; initial detached cleanup/idle archival before factory |
+| Restart/import/dispose and initial cleanup | actual default execve restart + interruption resolution/persistence; import copied/lexical/symlink/name/missing/cwd/error cases; quit shutdown order; startup archive awaited after teardown; OAuth refresh settlement; quit transcript-close callback |
 
 Final behavior after parent integration `0a582ca63`: `runtime-event-final-runtime.log` =48/48 plus the explicitly parent-invoked isolated cwd helper; `runtime-event-final-ui.log` =4/4 bounded startup/import/switch-fork/rebind tests. Workspace all-targets passes0 errors/0 warnings for API commit `e4a325a8d`, then the requested -j3 integration gate also passes0/0 (`train-de46-workspace.*`). Strict common-pin TS and Biome pass. Scoped core/interactive clippy156 existing diagnostics, zero owned changed-line primary spans. Manual changed-line Rust/TS readability audit: typed events remove string conversion/defaulting; no new carrier, fallback or suppressed warning. The final public re-export/import cleanup also passes the required `cargo check -j3 --workspace --all-targets` with0 errors/0 warnings (`runtime-public-workspace.*`); only visibility/imports changed after the behavior proofs. Locked inventory passes686/186679 with610 done /25 gap /28 partial /23 todo. Logs: `/tmp/repin-interactive-2-proof/`.
 

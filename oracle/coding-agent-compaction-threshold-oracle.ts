@@ -7,7 +7,10 @@ async function main(): Promise<void> {
 	for await (const line of lines) {
 		const request = JSON.parse(line);
 		try {
-			const result = source.parseCompactionThresholdPercent(request.missing ? undefined : request.value);
+			const parse = request.setting === "backgroundStartTokens"
+				? source.parseBackgroundCompactionStartTokens
+				: source.parseCompactionThresholdTokens;
+			const result = parse(request.missing ? undefined : request.value);
 			process.stdout.write(`${JSON.stringify({ id: request.id, ok: true, output: { result: result ?? null } })}\n`);
 		} catch (error) {
 			process.stdout.write(`${JSON.stringify({ id: request.id, ok: true, output: { error: error instanceof Error ? error.message : String(error) } })}\n`);

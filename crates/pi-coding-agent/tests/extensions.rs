@@ -836,12 +836,12 @@ fn compaction_preparation() -> CompactionPreparation {
         is_split_turn: false,
         tokens_before: 10.0,
         previous_summary: None,
-        file_ops: pi_agent_core::FileOperations::default(),
+        file_ops: pi_coding_agent::core::compaction::FileOperations::default(),
         settings: pi_coding_agent::core::compaction::CompactionSettings {
-            threshold_percent: None,
+            threshold_tokens: None,
             enabled: true,
             reserve_tokens: 1.0,
-            keep_recent_tokens: 2.0,
+            keep_recent_messages: 2.0,
         },
     }
 }
@@ -915,7 +915,6 @@ async fn session_events_scenario(temp_dir: &str) -> Value {
                     r#type: CompactionSourceType::Local,
                     provider: "p".to_owned(),
                     model: "m".to_owned(),
-                    endpoint: None,
                 }),
             }))
         }))
@@ -923,10 +922,9 @@ async fn session_events_scenario(temp_dir: &str) -> Value {
         api.on_session_compaction_source(h!(SessionCompactionSourceEvent, |_e, _c| {
             Ok(Some(SessionCompactionSourceResult {
                 source: Some(CompactionSourceInfo {
-                    r#type: CompactionSourceType::OpenAiRemote,
+                    r#type: CompactionSourceType::Local,
                     provider: "p2".to_owned(),
                     model: "m2".to_owned(),
-                    endpoint: Some(JsString::from("https://e")),
                 }),
             }))
         }))
@@ -1608,6 +1606,7 @@ async fn session_shutdown_helper_reports_handler_presence() {
             SessionShutdownEvent {
                 reason: SessionShutdownReason::Quit,
                 target_session_file: None,
+                close_transcript: None,
             }
         )
         .await
@@ -1618,6 +1617,7 @@ async fn session_shutdown_helper_reports_handler_presence() {
             SessionShutdownEvent {
                 reason: SessionShutdownReason::Quit,
                 target_session_file: None,
+                close_transcript: None,
             }
         )
         .await

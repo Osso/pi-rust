@@ -400,11 +400,11 @@ fn supervisor_settings_and_tool_allowlists_match_the_source() {
 fn extension_load_diagnostics_are_rejected_before_startup() {
     assert_eq!(
         validate_supervisor_extension_load(&[(
-            "<openai-remote-compact>".to_owned().into(),
+            "<test-extension>".to_owned().into(),
             "factory failed".to_owned().into()
         )]),
         Err(JsString::from(
-            "Supervisor extension load failed: <openai-remote-compact>: factory failed"
+            "Supervisor extension load failed: <test-extension>: factory failed"
         ))
     );
     assert_eq!(validate_supervisor_extension_load(&[]), Ok(()));

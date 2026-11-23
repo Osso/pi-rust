@@ -102,6 +102,7 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
                 SessionShutdownEvent {
                     reason: SessionShutdownReason::Quit,
                     target_session_file: None,
+                    close_transcript: None,
                 },
                 runner.create_context(),
             )

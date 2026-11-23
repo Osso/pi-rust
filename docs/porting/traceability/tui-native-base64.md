@@ -22,7 +22,6 @@ behavior was not changed. Whole-workspace/coding acceptance remains parent's gat
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/index.rs`
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_image_generation/mod.rs`
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/mod.rs`
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/openai_remote_compact.rs`
 - `crates/pi-coding-agent-base/src/utils/image_convert.rs`
 - `crates/pi-coding-agent-base/src/utils/tool_result_images.rs`
 - `crates/pi-coding-agent/tests/differential_image_pipeline.rs`

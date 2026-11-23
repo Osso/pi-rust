@@ -18,8 +18,6 @@ pub mod node_fs_errors;
 pub mod node_realpath;
 #[path = "open_browser.rs"]
 pub mod open_browser;
-#[path = "openai_remote_compact.rs"]
-pub mod openai_remote_compact;
 #[path = "output_accumulator.rs"]
 pub mod output_accumulator;
 #[path = "own_key_tables.rs"]

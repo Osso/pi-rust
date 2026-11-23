@@ -12544,11 +12544,7 @@ impl InteractiveMode {
                     "({} to cancel)",
                     crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
                 );
-                let label = format_compaction_start_label(
-                    &JsString::from(&event.reason),
-                    event.source_hint.as_ref(),
-                    &cancel_hint,
-                );
+                let label = format_compaction_start_label(&JsString::from(&event.reason), &cancel_hint);
                 let ui = Rc::clone(&self.ui);
                 let request_render: Rc<dyn Fn()> = Rc::new(move || {
                     ui.request_render();
@@ -12855,13 +12851,11 @@ impl InteractiveMode {
 }
 
 /// `formatCompactionStartLabel`.
-pub fn format_compaction_start_label(
-    reason: &JsString,
-    source: Option<&crate::core::compaction::CompactionSourceInfo>,
-    cancel_hint: &JsString,
-) -> JsString {
+pub fn format_compaction_start_label(reason: &JsString, cancel_hint: &JsString) -> JsString {
     let prefix = if reason == "manual" {
         "Compacting context"
+    } else if reason == "idle" {
+        "Compacting idle context before its prompt cache expires"
     } else {
         "Auto-compacting"
     };
@@ -12870,38 +12864,7 @@ pub fn format_compaction_start_label(
     } else {
         ""
     };
-    js_format!(
-        "{}{}{}... {}",
-        overflow_prefix,
-        prefix,
-        format_compaction_source_progress_suffix(source),
-        cancel_hint
-    )
-}
-
-fn format_compaction_source_progress_suffix(
-    source: Option<&crate::core::compaction::CompactionSourceInfo>,
-) -> JsString {
-    use crate::core::compaction::CompactionSourceType;
-    let Some(source) = source else {
-        return JsString::default();
-    };
-    match source.r#type {
-        CompactionSourceType::OpenAiRemote => {
-            let endpoint_suffix = source
-                .endpoint
-                .as_ref()
-                .map(|endpoint| js_format!(", {}", endpoint))
-                .unwrap_or_default();
-            js_format!(
-                " via OpenAI remote endpoint ({}/{}{})",
-                source.provider,
-                source.model,
-                endpoint_suffix
-            )
-        }
-        CompactionSourceType::Local => JsString::from(" locally"),
-    }
+    js_format!("{}{}... {}", overflow_prefix, prefix, cancel_hint)
 }
 
 /// `formatCompactionFailureMessage`.
@@ -12910,14 +12873,11 @@ pub fn format_compaction_failure_message(
     reason: &JsString,
     source_hint: Option<&crate::core::compaction::CompactionSourceInfo>,
 ) -> JsString {
-    use crate::core::compaction::CompactionSourceType;
     let error_message = error_message.into();
     let error_message = &error_message;
     let original_error = format_compaction_original_error(error_message, reason);
     let mut lines = vec![format_compaction_failure_summary(error_message, reason)];
-    if let Some(source) = source_hint
-        && source.r#type == CompactionSourceType::Local
-    {
+    if let Some(source) = source_hint {
         lines.push(js_format!("Model: {}/{}.", source.provider, source.model));
     }
     if is_compaction_timeout(error_message) {
@@ -12984,28 +12944,10 @@ fn format_compaction_original_error(error_message: &JsString, reason: &JsString)
 
 /// `formatCompactionSourceLogMessage`.
 fn format_compaction_source_log_message(source: Option<&crate::core::compaction::CompactionSourceInfo>) -> JsString {
-    use crate::core::compaction::CompactionSourceType;
     let Some(source) = source else {
-        return JsString::from("Compaction completed locally");
+        return JsString::from("Compaction completed");
     };
-    match source.r#type {
-        CompactionSourceType::OpenAiRemote => {
-            let endpoint_suffix = source
-                .endpoint
-                .as_ref()
-                .map(|endpoint| js_format!(", {}", endpoint))
-                .unwrap_or_default();
-            js_format!(
-                "Compaction completed via OpenAI remote endpoint ({}/{}{})",
-                source.provider,
-                source.model,
-                endpoint_suffix
-            )
-        }
-        CompactionSourceType::Local => {
-            js_format!("Compaction completed locally ({}/{})", source.provider, source.model)
-        }
-    }
+    js_format!("Compaction completed ({}/{})", source.provider, source.model)
 }
 
 /// `checkTmuxKeyboardSetup`; returns the warning to show, if any.
@@ -17726,13 +17668,11 @@ mod ui_tests {
         source_type: crate::core::compaction::CompactionSourceType,
         provider: &str,
         model: &str,
-        endpoint: Option<&str>,
     ) -> crate::core::compaction::CompactionSourceInfo {
         crate::core::compaction::CompactionSourceInfo {
             r#type: source_type,
             provider: provider.to_owned(),
             model: model.to_owned(),
-            endpoint: endpoint.map(str::to_owned).map(JsString::from),
         }
     }
 
@@ -17755,54 +17695,39 @@ mod ui_tests {
     }
 
     #[test]
-    fn compaction_labels_match_the_source() {
-        use crate::core::compaction::CompactionSourceType;
-        let remote = compaction_source(
-            CompactionSourceType::OpenAiRemote,
-            "openai-codex",
-            "gpt-5.5",
-            Some("https://chatgpt.com/backend-api/codex/responses/compact"),
-        );
-        assert_eq!(
-            format_compaction_start_label(
-                &JsString::from("manual"),
-                Some(&remote),
-                &JsString::from("(escape to cancel)")
+    fn compaction_labels_match_the_generic_source() {
+        let cancel_hint = JsString::from("(escape to cancel)");
+        for (reason, expected) in [
+            ("manual", "Compacting context... (escape to cancel)"),
+            ("threshold", "Auto-compacting... (escape to cancel)"),
+            (
+                "overflow",
+                "Context overflow detected, Auto-compacting... (escape to cancel)",
             ),
-            "Compacting context via OpenAI remote endpoint (openai-codex/gpt-5.5, https://chatgpt.com/backend-api/codex/responses/compact)... (escape to cancel)"
-        );
+            (
+                "idle",
+                "Compacting idle context before its prompt cache expires... (escape to cancel)",
+            ),
+        ] {
+            assert_eq!(
+                format_compaction_start_label(&JsString::from(reason), &cancel_hint),
+                expected
+            );
+        }
 
-        let local = compaction_source(CompactionSourceType::Local, "anthropic", "claude-sonnet-4-5", None);
-        assert_eq!(
-            format_compaction_start_label(
-                &JsString::from("threshold"),
-                Some(&local),
-                &JsString::from("(escape to cancel)")
-            ),
-            "Auto-compacting locally... (escape to cancel)"
+        let local = compaction_source(
+            crate::core::compaction::CompactionSourceType::Local,
+            "anthropic",
+            "claude-sonnet-4-5",
         );
-        assert_eq!(
-            format_compaction_start_label(&JsString::from("overflow"), None, &JsString::from("(escape to cancel)")),
-            "Context overflow detected, Auto-compacting... (escape to cancel)"
-        );
-        assert_eq!(
-            format_compaction_start_label(
-                &JsString::from("overflow"),
-                Some(&remote),
-                &JsString::from("(escape to cancel)")
-            ),
-            "Context overflow detected, Auto-compacting via OpenAI remote endpoint (openai-codex/gpt-5.5, https://chatgpt.com/backend-api/codex/responses/compact)... (escape to cancel)"
-        );
-
         assert_eq!(
             format_compaction_failure_message(
                 "Context overflow recovery failed: Turn prefix summarization failed: Request timed out.",
                 &JsString::from("overflow"),
                 Some(&compaction_source(
-                    CompactionSourceType::Local,
+                    crate::core::compaction::CompactionSourceType::Local,
                     "ollama",
                     "qwen3:4b-instruct-128k",
-                    None,
                 )),
             ),
             [
@@ -17825,17 +17750,10 @@ mod ui_tests {
         );
 
         assert_eq!(
-            format_compaction_source_log_message(Some(&remote)),
-            "Compaction completed via OpenAI remote endpoint (openai-codex/gpt-5.5, https://chatgpt.com/backend-api/codex/responses/compact)"
-        );
-        assert_eq!(
             format_compaction_source_log_message(Some(&local)),
-            "Compaction completed locally (anthropic/claude-sonnet-4-5)"
+            "Compaction completed (anthropic/claude-sonnet-4-5)"
         );
-        assert_eq!(
-            format_compaction_source_log_message(None),
-            "Compaction completed locally"
-        );
+        assert_eq!(format_compaction_source_log_message(None), "Compaction completed");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -17844,14 +17762,17 @@ mod ui_tests {
         local
             .run_until(async {
                 let mut settings = serde_json::Map::new();
-                settings.insert(
-                    "terminal".to_owned(),
-                    serde_json::json!({"showTerminalProgress": true}),
-                );
+                settings.insert("terminal".to_owned(), serde_json::json!({"showTerminalProgress": true}));
                 let (mode, terminal, _faux, _temp) = build_mode_with_settings(
                     StaticResourceLoader::new(),
                     None,
-                    SettingsManager::in_memory(settings.into_iter().map(|(key, value)| (JsString::from(key), JsValue::from(value))).collect::<pi_js_compat::js_json::JsObject>(), SettingsManagerCreateOptions::default()),
+                    SettingsManager::in_memory(
+                        settings
+                            .into_iter()
+                            .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+                            .collect::<pi_js_compat::js_json::JsObject>(),
+                        SettingsManagerCreateOptions::default(),
+                    ),
                 )
                 .await;
                 let _events = start(&mode).await;
@@ -17862,10 +17783,9 @@ mod ui_tests {
                 }));
 
                 let source_hint = compaction_source(
-                    crate::core::compaction::CompactionSourceType::OpenAiRemote,
-                    "openai",
-                    "gpt-4.1-mini",
-                    Some("https://api.openai.com/v1/responses/compact"),
+                    crate::core::compaction::CompactionSourceType::Local,
+                    "anthropic",
+                    "claude-sonnet-4-5",
                 );
                 mode.handle_event(AgentSessionEvent::CompactionStart(
                     crate::core::agent_session::CompactionStartEvent {
@@ -17878,9 +17798,7 @@ mod ui_tests {
 
                 let status = status_text(&mode);
                 assert!(
-                    status.contains(
-                        "Compacting context via OpenAI remote endpoint (openai/gpt-4.1-mini, https://api.openai.com/v1/responses/compact)... (escape to cancel)"
-                    ),
+                    status.contains("Compacting context... (escape to cancel)"),
                     "{status:?}"
                 );
                 assert!(mode.auto_compaction_loader.borrow().is_some());
@@ -17889,27 +17807,38 @@ mod ui_tests {
 
                 let escape = mode.default_editor.borrow().on_escape.clone().expect("escape handler");
                 escape();
-                assert!(!sentinel.get(), "escape must abort compaction instead of the prior handler");
+                assert!(
+                    !sentinel.get(),
+                    "escape must abort compaction instead of the prior handler"
+                );
 
-                mode.handle_event(AgentSessionEvent::CompactionEnd(
-                    Box::new(crate::core::agent_session::CompactionEndEvent {
+                mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
+                    crate::core::agent_session::CompactionEndEvent {
                         event_type: "compaction_end",
                         reason: "manual".to_owned(),
                         result: None,
                         aborted: true,
                         will_retry: false,
                         error_message: None,
-                    }),
-                ))
+                    },
+                )))
                 .await;
 
                 assert!(mode.auto_compaction_loader.borrow().is_none());
                 assert!(status_text(&mode).is_empty());
                 assert_eq!(*terminal.borrow().progress, vec![true, false]);
                 assert!(chat_text(&mode).contains("Compaction cancelled"));
-                let restored = mode.default_editor.borrow().on_escape.clone().expect("restored escape handler");
+                let restored = mode
+                    .default_editor
+                    .borrow()
+                    .on_escape
+                    .clone()
+                    .expect("restored escape handler");
                 restored();
-                assert!(sentinel.get(), "compaction end must restore the previous escape handler");
+                assert!(
+                    sentinel.get(),
+                    "compaction end must restore the previous escape handler"
+                );
             })
             .await;
     }
@@ -17925,7 +17854,6 @@ mod ui_tests {
                     crate::core::compaction::CompactionSourceType::Local,
                     "anthropic",
                     "claude-sonnet-4-5",
-                    None,
                 );
                 mode.handle_event(AgentSessionEvent::CompactionStart(
                     crate::core::agent_session::CompactionStartEvent {
@@ -17948,7 +17876,7 @@ mod ui_tests {
                 .await;
                 let chat = chat_text(&mode);
                 assert!(
-                    chat.contains("Compaction completed locally (anthropic/claude-sonnet-4-5)"),
+                    chat.contains("Compaction completed (anthropic/claude-sonnet-4-5)"),
                     "{chat:?}"
                 );
 
@@ -17960,7 +17888,6 @@ mod ui_tests {
                             crate::core::compaction::CompactionSourceType::Local,
                             "ollama",
                             "qwen3:4b-instruct-128k",
-                            None,
                         )),
                     },
                 ))

@@ -131,6 +131,7 @@ async fn run_case(ops: &Value) -> Value {
                     SessionShutdownEvent {
                         reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
                         target_session_file: None,
+                        close_transcript: None,
                     },
                     harness.context(),
                 )
@@ -146,6 +147,7 @@ async fn run_case(ops: &Value) -> Value {
             SessionShutdownEvent {
                 reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
                 target_session_file: None,
+                close_transcript: None,
             },
             harness.context(),
         )

@@ -20,7 +20,7 @@ type SessionReceiver = {
 };
 type RuntimeReceiver = {
 	_session: SessionReceiver;
-	_services: { cwd: string };
+	_services: { cwd: string; authStorage: { settled(): Promise<void> } };
 	readonly cwd: string;
 	bindSessionRuntimeActions(): void;
 	relocate(cwd: string): Promise<void>;
@@ -34,6 +34,9 @@ function createSession(
 	recordNotice: (notice: RecoveryNotice) => void,
 ): SessionReceiver {
 	return Object.assign(Object.create(AgentSession.prototype), {
+		_pendingNextTurnMessages: [],
+		_pendingCustomMessages: [],
+		_codexRestrictionRecovery: { hasValidation: () => false },
 		_extensionRunner: {
 			setRelocateHandler() {},
 			setToolResultRelocationHandlers() {},
@@ -151,7 +154,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 			});
 			return session;
 		};
-		runtime._services = { cwd: request.cwd };
+		runtime._services = {
+			cwd: request.cwd,
+			authStorage: { settled: async () => {} },
+		};
 		runtime._session = newSession(request.cwd);
 		runtime.relocate = async (cwd) => {
 			runtime._services = { cwd };

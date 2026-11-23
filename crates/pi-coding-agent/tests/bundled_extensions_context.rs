@@ -384,6 +384,7 @@ async fn claude_memory_session_end_skips_ephemeral_sessions() {
     let event = pi_coding_agent::core::extensions::types::SessionShutdownEvent {
         reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
         target_session_file: None,
+        close_transcript: None,
     };
     let handler = harness.extension.read().handlers.session_shutdown[0].clone();
     let ctx: ExtensionContext = harness.context();
