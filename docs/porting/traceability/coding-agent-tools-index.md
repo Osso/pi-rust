@@ -1,20 +1,29 @@
 # Built-in tools index
 
-Frozen: `packages/coding-agent/src/core/tools/index.ts` at `4f9e6f8a4`.
+## Re-pin delta: `4f9e6f8a4..258073c32`
+
+- VERIFIED: the pin removes `broadcast` from public exports, the `ToolName` union, active/all-name collections, and both definition/tool dispatchers. Rust already has the exact 18-name registry; the current-pin differential now checks it without masking `broadcast`.
+- VERIFIED: the pin removes `createCodingToolDefinitions` and `createAllTools`, while retaining `createCodingTools`, `createReadOnlyTools`, `createReadOnlyToolDefinitions`, and `createAllToolDefinitions`. The unused Rust mirrors `create_coding_tool_definitions` and `create_all_tools` were removed; repository call-site search found only their old tests.
+- The generic `Tool = AgentTool<any>` / `ToolDef = ToolDefinition<any, any>` tightening is type-only; Rust has no corresponding runtime state.
+- The in-repo TypeScript oracle now derives the coding group from current `createCodingTools`; it no longer calls a helper removed by the pin.
+- `differential_tools_index` checks names and order for all 18 entries and compares stable metadata for completed tool rows. It defers full definition metadata for `resume_session`, `search_current_session_history`, `channel_post`, `ask_questions`, and `ask_supervisor` to those assigned rows.
+
+Frozen common-pin map: `packages/coding-agent/src/core/tools/index.ts` at `4f9e6f8a4`.
+Current source pin: `258073c32`.
 Rust: `crates/pi-coding-agent-tools/src/core/tools/mod.rs` and its public tool submodules.
 
 | Frozen lines | Symbols/branches | Proof |
 |---|---|---|
 | 1–132 | Tool factories/types and truncation/file-mutation exports | Public Rust tool submodules, shared truncation exports; per-module traceability |
-| 166–229 | ToolName, allToolNames, DEFAULT_ACTIVE_TOOL_NAMES, fixed source order | `differential_tools_index::tools_index_factories_match_the_pinned_typescript_source`, `tool_name_round_trips_the_source_names` |
+| 166–229 | ToolName, allToolNames, DEFAULT_ACTIVE_TOOL_NAMES, fixed source order; 18 names, no broadcast | `differential_tools_index::tools_index_factories_match_the_pinned_typescript_source`, `tool_name_round_trips_the_source_names` |
 | 231–240 | ToolsOptions (read/bash/edit/write/search/codeIndex operation injection) | Native option records; factory differential and injected-code-index availability proof |
-| 243–286 | createToolDefinition dispatches all 19 names | Full definition metadata/schema/renderer differential |
-| 288–331 | createTool: native direct tools and context-free coordination definitions | Native factory name/order proof plus `standalone_tool_factories_preserve_undefined_context` compares all nine coordination results/errors to frozen |
-| 333–376 | coding/read-only/all definition groups | Definition factory differential compares all groups and object key order |
+| 243–286 | createToolDefinition dispatches the 18 registered names | Current-pin definition-name/order proof; stable metadata differential excludes five pending tool-specific rows listed above |
+| 288–331 | createTool: native direct tools and context-free coordination definitions; no broadcast branch | Native factory name/order proof plus `standalone_tool_factories_preserve_undefined_context` compares the eight current coordination results/errors to frozen |
+| 333–376 | Read-only/all definition groups remain; `createCodingToolDefinitions` is removed in 258073c32 | Definition factory differential compares retained groups and object key order; coding group uses `createCodingTools` |
 | 378–387 | createToolDefinitionsForAvailableExecutables: injected operations bypass lookup; otherwise remove only outline/symbol/references when code-index unavailable | `executable_availability_filters_only_noninjected_code_index_tools`: controlled PATH subprocesses with missing/non-executable/executable file and both injection states, direct frozen differential |
-| 389–432 | coding/read-only/all executable tool groups | `tool_factories_return_the_source_names_in_order` |
+| 389–432 | `createCodingTools` and `createReadOnlyTools` remain; `createAllTools` is removed in 258073c32 | `tool_factories_return_the_source_names_in_order` creates each registered tool directly; no Rust `create_all_tools` compatibility helper |
 
-Removed old-only constrainedSampling propagation: PI_EXPERIMENTAL=1 does not add metadata in frozen; `tool_definitions_do_not_add_removed_experimental_sampling` runs the real frozen oracle under that flag and compares all 19 definitions' absent sampling metadata.
+The `4f9e6f8a4..258073c32` delta has no runtime `constrainedSampling` change; the `Tool`/`ToolDef` generic tightening is type-only. The index-level current-pin differential leaves prompt/schema details for five pending tool rows to their own proof; it still checks all registry names/order and returned definition names.
 
 Optional-context/preparation carrier details and native-extension exclusions: [tool-definition-wrapper](tool-definition-wrapper.md). Windows executable rules are the approved gap in [executable](executable.md).
 

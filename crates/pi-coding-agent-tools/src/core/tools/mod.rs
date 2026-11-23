@@ -258,14 +258,6 @@ pub fn create_tool_definition(name: ToolName, cwd: &JsString, options: ToolsOpti
     }
 }
 
-/// `createCodingToolDefinitions`.
-pub fn create_coding_tool_definitions(cwd: &JsString, options: ToolsOptions) -> Vec<ToolDefinition> {
-    [ToolName::Read, ToolName::Bash, ToolName::Edit, ToolName::Write]
-        .into_iter()
-        .map(|name| create_tool_definition(name, cwd, options.clone()))
-        .collect()
-}
-
 /// `createReadOnlyToolDefinitions`.
 pub fn create_read_only_tool_definitions(cwd: &JsString, options: ToolsOptions) -> Vec<ToolDefinition> {
     [
@@ -330,12 +322,4 @@ pub fn create_read_only_tools(cwd: &JsString, options: ToolsOptions) -> Vec<Arc<
     .into_iter()
     .map(|name| create_tool(name, cwd, options.clone()))
     .collect()
-}
-
-/// `createAllTools`: every built-in tool in source order.
-pub fn create_all_tools(cwd: &JsString, options: ToolsOptions) -> Vec<(ToolName, Arc<dyn AgentTool>)> {
-    ToolName::ALL
-        .into_iter()
-        .map(|name| (name, create_tool(name, cwd, options.clone())))
-        .collect()
 }
