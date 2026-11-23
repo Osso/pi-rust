@@ -3,7 +3,8 @@ use crate::shared_oracle as oracle;
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::render_utils::{
-    get_text_output, invalid_arg_text, normalize_display_text, render_tool_path, replace_tabs, shorten_path, str_value,
+    format_read_line_range, get_text_output, invalid_arg_text, normalize_display_text, render_tool_path, replace_tabs,
+    shorten_path, str_value,
 };
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
@@ -58,7 +59,7 @@ fn coding_agent_render_utils_matches_the_pinned_typescript_source() {
             json!({"ok": true, "value": replace_tabs(&JsString::from(text))}),
         ));
     }
-    for text in ["a\r\nb", "a\rb\rc", "plain"] {
+    for text in ["a\r\nb", "a\rb\rc", "plain", "a\u{1b}[31mred\u{1b}[0m\u{7f}\u{80}\r\nb"] {
         cases.push((
             json!({"kind": "display", "text": text}),
             json!({"ok": true, "value": normalize_display_text(&JsString::from(text))}),
@@ -68,6 +69,7 @@ fn coding_agent_render_utils_matches_the_pinned_typescript_source() {
         vec!["one"],
         vec!["one", "two"],
         vec!["\u{1b}[31mred\u{1b}[0m\r\n", "x\u{0}y"],
+        vec!["text\u{7f}\u{80}\u{9f}end"],
     ] {
         let content = texts
             .iter()
@@ -86,6 +88,22 @@ fn coding_agent_render_utils_matches_the_pinned_typescript_source() {
             json!({"kind": "textOutput", "content": content, "showImages": true}),
             json!({"ok": true, "value": get_text_output(Some(&result), true)}),
         ));
+    }
+    for request in [
+        json!({"kind":"lineRange", "offset":25, "limit":13}),
+        json!({"kind":"lineRange", "offset":"25", "limit":"13"}),
+        json!({"kind":"lineRange", "offset":null, "limit":"13"}),
+        json!({"kind":"lineRange", "offset":"25", "limit":null}),
+        json!({"kind":"lineRange"}),
+        json!({"kind":"lineRange", "offset":"abc", "limit":13}),
+        json!({"kind":"lineRange", "offset":25, "limit":""}),
+        json!({"kind":"lineRange", "offset":25, "limit":"Infinity"}),
+        json!({"kind":"lineRange", "offset":"<img src=x onerror=\\\"alert(1)\\\">", "limit":13}),
+    ] {
+        let offset = request.get("offset").cloned().map(JsValue::from);
+        let limit = request.get("limit").cloned().map(JsValue::from);
+        let value = format_read_line_range(offset.as_ref(), limit.as_ref());
+        cases.push((request, json!({"ok": true, "value": value})));
     }
     cases.push((
         json!({"kind": "invalidArg"}),

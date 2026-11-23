@@ -7,6 +7,7 @@ use pi_ai::types::TextOrImageContent;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
+use pi_js_compat::number::{js_number_to_string, parse_number};
 use pi_tui::{get_capabilities, get_image_dimensions, hyperlink, image_fallback};
 
 use crate::modes::interactive::theme::{Theme, ThemeColor};
@@ -62,9 +63,62 @@ pub fn replace_tabs(text: &JsString) -> JsString {
     text.replace("\t", "   ")
 }
 
-/// `normalizeDisplayText`: drop every carriage return.
+/// `formatReadLineRange`: format finite numbers or numeric strings as a line range.
+pub fn format_read_line_range(offset: Option<&JsValue>, limit: Option<&JsValue>) -> JsString {
+    let offset_is_nullish = offset.is_none_or(JsValue::is_null);
+    let limit_is_nullish = limit.is_none_or(JsValue::is_null);
+    if offset_is_nullish && limit_is_nullish {
+        return JsString::default();
+    }
+
+    let start = if offset_is_nullish {
+        1.0
+    } else if let Some(start) = offset.and_then(parse_line_number) {
+        start
+    } else {
+        return JsString::default();
+    };
+    let start_text = js_number_to_string(start);
+    if limit_is_nullish {
+        return js_format!(":{}", start_text);
+    }
+    let Some(count) = limit.and_then(parse_line_number) else {
+        return JsString::default();
+    };
+    let end = start + count - 1.0;
+    if end == 0.0 {
+        js_format!(":{}", start_text)
+    } else {
+        js_format!(":{}-{}", start_text, js_number_to_string(end))
+    }
+}
+
+fn parse_line_number(value: &JsValue) -> Option<f64> {
+    let number = match value {
+        JsValue::String(text) if !text.trim().is_empty() => parse_number(&text.to_utf8().ok()?),
+        JsValue::Number(number) => *number,
+        _ => return None,
+    };
+    number.is_finite().then_some(number)
+}
+
+/// `normalizeDisplayText`: sanitize terminal and binary output, then drop carriage returns.
 pub fn normalize_display_text(text: &JsString) -> JsString {
-    text.replace("\r", "")
+    sanitize_tool_display_text(text).replace("\r", "")
+}
+
+/// `sanitizeToolDisplayText`: remove ANSI, binary controls, and C1 control units.
+pub fn sanitize_tool_display_text(text: &JsString) -> JsString {
+    let clean_ansi = strip_ansi(text);
+    let clean_binary = sanitize_binary_output(&clean_ansi);
+    JsString::from_utf16(
+        clean_binary
+            .units()
+            .iter()
+            .copied()
+            .filter(|unit| !(0x7f..=0x9f).contains(unit))
+            .collect(),
+    )
 }
 
 /// `linkPath`: wrap styled text in an OSC 8 link when the terminal supports hyperlinks.
@@ -133,12 +187,7 @@ pub fn get_text_output(result: Option<&AgentToolResult>, show_images: bool) -> J
         })
         .collect::<Vec<_>>();
 
-    let mut output = JsString::join(
-        text_blocks
-            .iter()
-            .map(|text| normalize_display_text(&sanitize_binary_output(&strip_ansi(&text.text)))),
-        "\n",
-    );
+    let mut output = JsString::join(text_blocks.iter().map(|text| normalize_display_text(&text.text)), "\n");
 
     let capabilities = get_capabilities();
     if !image_blocks.is_empty() && (capabilities.images.is_none() || !show_images) {
