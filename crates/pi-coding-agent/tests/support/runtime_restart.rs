@@ -541,6 +541,69 @@ async fn process_restart_persists_model_and_thinking_before_the_hook_like_frozen
     assert_eq!(json!({"persisted":*captured.lock().unwrap()}), expected);
 }
 
+#[tokio::test]
+async fn process_restart_receives_active_run_state() {
+    let harness = build_harness(false, false).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let signal_started = entered.clone();
+    let wait_for_release = release.clone();
+    harness
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+            move |_, _, _, _| {
+                let signal_started = signal_started.clone();
+                let wait_for_release = wait_for_release.clone();
+                Box::pin(async move {
+                    signal_started.notify_one();
+                    wait_for_release.notified().await;
+                    Ok(pi_ai::providers::faux::faux_assistant_message(
+                        "completed",
+                        Default::default(),
+                    ))
+                })
+            },
+        ))]);
+    let session = harness.runtime.session();
+    let agent = session.agent().clone();
+    let running = tokio::spawn(async move { agent.prompt("in flight").await });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("provider response must start");
+
+    let observed = Arc::new(Mutex::new(None));
+    let capture = observed.clone();
+    harness.runtime.set_process_restarter(Arc::new(move |options| {
+        *capture.lock().unwrap() = Some(options.interrupted_run);
+        Box::pin(async { Err(pi_ai::request::CallbackError::new("fixture restarter stop")) })
+    }));
+    let teardown_started = Arc::new(tokio::sync::Notify::new());
+    let notify = teardown_started.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        notify.notify_one();
+        Ok(())
+    })));
+    let runtime = harness.runtime.clone();
+    let restarting = tokio::spawn(async move { runtime.restart(None, true).await });
+    tokio::time::timeout(Duration::from_secs(5), teardown_started.notified())
+        .await
+        .expect("restart must reach teardown");
+    release.notify_one();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), restarting)
+            .await
+            .expect("restart must finish")
+            .unwrap()
+            .unwrap_err()
+            .message,
+        "fixture restarter stop"
+    );
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("in-flight prompt must finish");
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+}
+
 struct DetachOrderHandle {
     index: usize,
     order: Arc<Mutex<Vec<usize>>>,
