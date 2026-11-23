@@ -60,7 +60,7 @@ void runOracle(async (_module, request) => {
 		names,
 		allNames: Array.from(index.allToolNames as Set<string>),
 		definitions,
-		coding: index.createCodingToolDefinitions(cwd).map((definition: Definition) => definition.name),
+		coding: index.createCodingTools(cwd).map((tool: { name: string }) => tool.name),
 		readOnly: index.createReadOnlyToolDefinitions(cwd).map((definition: Definition) => definition.name),
 		allKeys: Object.keys(allDefinitions),
 	};

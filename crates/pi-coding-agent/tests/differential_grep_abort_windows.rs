@@ -59,7 +59,7 @@ fn fake_rg(root: &std::path::Path) -> String {
     assert!(node.status.success());
     let node = String::from_utf8(node.stdout).unwrap();
     let body = r#"if(process.argv[2]==='--version')process.exit(0);const fs=require('node:fs');
-fs.writeSync(1,JSON.stringify({type:'match',data:{path:{text:'/repo/search/a.txt'},line_number:2,lines:{text:'inline\n'}}})+'\n');process.exit(0);
+fs.writeSync(1,JSON.stringify({type:'match',data:{path:{text:'/repo/search/a.txt'},line_number:2,lines:{omitted:true}}})+'\n');process.exit(0);
 "#;
     executable_script::write_executable_script(&bin.join("rg"), &format!("#!{}\n{body}", node.trim()));
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())

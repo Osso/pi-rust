@@ -10,6 +10,8 @@ config = json.loads((root / 'config.json').read_text())
 name = pathlib.Path(sys.argv[0]).name
 with (root / 'trace.jsonl').open('a') as trace:
     trace.write(json.dumps({'program': name, 'args': sys.argv[1:]}, separators=(',', ':')) + '\n')
+if name in config.get('detachedTools', []):
+    (root / f'{name}.pgid').write_text(str(os.getpgid(os.getpid())))
 if name != 'which':
     time.sleep(config.get('delayRead', {}).get(name, 0))
     if name not in config.get('earlyExit', []):

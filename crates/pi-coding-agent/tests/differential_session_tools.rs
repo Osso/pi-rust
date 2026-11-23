@@ -39,6 +39,36 @@ impl Oracle {
     }
 }
 
+async fn compare_history_search(
+    oracle: &mut Oracle,
+    session_path: &str,
+    cwd: &str,
+    params: Value,
+    context: &pi_coding_agent::core::extensions::types::ExtensionContext,
+) -> Value {
+    use pi_coding_agent::core::extensions::types::ContextTool;
+    use pi_coding_agent::core::tools::search_current_session_history::SearchCurrentSessionHistoryTool;
+
+    let session_dir = Path::new(session_path)
+        .parent()
+        .expect("session directory")
+        .to_str()
+        .expect("UTF-8 path");
+    let source = oracle.request(tool_request(
+        "core/tools/search-current-session-history.ts",
+        "createSearchCurrentSessionHistoryToolDefinition",
+        params.clone(),
+        json!({"cwd":cwd,"sessionFile":session_path,"sessionDir":session_dir}),
+    ));
+    let rust = rust_tool_result(
+        SearchCurrentSessionHistoryTool::new()
+            .execute("history".into(), params, None, None, Some(context.clone()), None)
+            .await,
+    );
+    assert_eq!(source["output"], rust);
+    source["output"].clone()
+}
+
 fn temp_root(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(name).tempdir().expect("temp dir")
 }
@@ -1124,12 +1154,14 @@ async fn search_current_session_history_tool_differential() {
         {"type":"text","text":"assistant secret text"},
         {"type":"thinking","thinking":"hidden-thought","thinkingSignature":"hidden-signature"},
         {"type":"toolCall","id":"call","name":"inspectWidget","arguments":{"propertyNeedle":[true,17,null,{"nested":"argumentNeedle"}],"scalar":1.0,"small":0.000001}},
-        {"type":"toolCall","id":"self","name":"search_current_session_history","arguments":{"query":"self-traffic"}}
+        {"type":"toolCall","id":"self","name":"search_current_session_history","arguments":{"query":"self-traffic"}},
+        {"type":"toolCall","id":"parent-self","name":"search_parent_session_history","arguments":{"query":"parent-self-traffic"}}
     ]);
     let mut parent = "history-session-entry-4".to_owned();
     for (index, mut row) in [
         json!({"type":"message","message":{"role":"toolResult","toolCallId":"call","toolName":"inspectWidget","content":[{"type":"text","text":"resultNeedle"}],"isError":false,"timestamp":6}}),
         json!({"type":"message","message":{"role":"toolResult","toolCallId":"self","toolName":"search_current_session_history","content":[{"type":"text","text":"self-traffic"}],"isError":false,"timestamp":7}}),
+        json!({"type":"message","message":{"role":"toolResult","toolCallId":"parent-self","toolName":"search_parent_session_history","content":[{"type":"text","text":"parent-self-traffic"}],"isError":false,"timestamp":7}}),
         json!({"type":"custom_message","customType":"fixture","content":[{"type":"text","text":"customNeedle"}],"display":true}),
         json!({"type":"branch_summary","fromId":"history-session-entry-0","summary":"branchNeedle"}),
         json!({"type":"message","message":{"role":"bashExecution","command":"commandNeedle","output":"outputNeedle","exitCode":0,"cancelled":false,"truncated":false,"timestamp":10}}),
@@ -1176,6 +1208,7 @@ async fn search_current_session_history_tool_differential() {
         ("thinking-excluded", json!({"query":"hidden-thought"})),
         ("signature-excluded", json!({"query":"hidden-signature"})),
         ("self-excluded", json!({"query":"self-traffic"})),
+        ("parent-self-excluded", json!({"query":"parent-self-traffic"})),
         (
             "context-all-roles",
             json!({"query":"resultNeedle", "context_entries":2}),
@@ -1230,6 +1263,116 @@ async fn search_current_session_history_tool_differential() {
         );
         assert_eq!(response["output"], rust, "{name}");
     }
+}
+
+#[tokio::test]
+async fn search_current_session_history_date_bounds_and_cursors_match_current_pin() {
+    use pi_agent_core::AgentMessage;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use std::sync::{Arc, Mutex};
+
+    let root = temp_root("pi-search-history-bounds-");
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).expect("sessions dir");
+    let session_path = sessions.join("bounds.jsonl").to_str().expect("UTF-8 path").to_owned();
+    let cwd = root.path().to_str().expect("UTF-8 path").to_owned();
+    let content = session_file(
+        "bounds-session",
+        &cwd,
+        &[
+            ("user", "needle 0"),
+            ("user", "needle 1"),
+            ("user", "needle 2"),
+            ("user", "needle 3"),
+            ("user", "needle 4"),
+            ("user", "needle 5"),
+        ],
+        None,
+    );
+    let mut rows = content
+        .lines()
+        .map(|line| js_json::parse_lossless(line).expect("fixture entry"))
+        .collect::<Vec<_>>();
+    for (minute, row) in rows.iter_mut().skip(1).enumerate() {
+        row["timestamp"] = json!(format!("2026-01-01T00:{minute:02}:00.000Z"));
+    }
+    let contents = rows
+        .iter()
+        .map(js_json::stringify_lossless)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write_file(root.path(), "sessions/bounds.jsonl", &contents);
+
+    let manager = SessionManager::open(&JsString::from(&session_path), None, Some(&JsString::from(&cwd)))
+        .expect("open bounds session");
+    let manager = Arc::new(Mutex::new(manager));
+    let context = tool_context::TestContextBuilder::new(&cwd, Arc::clone(&manager))
+        .build()
+        .await
+        .1;
+    let mut oracle = Oracle::new();
+    for params in [
+        json!({"query":"needle"}),
+        json!({"query":"needle", "since":"2026-01-01T00:03:00.000Z"}),
+        json!({"query":"needle", "until":"2026-01-01T00:02:00.000Z"}),
+        json!({"query":"needle", "since":"2026-01-01T00:02:00.000Z", "until":"2026-01-01T00:04:00.000Z"}),
+        json!({"query":"needle", "limit":100}),
+        json!({"query":"needle", "limit":-1}),
+        json!({"query":"needle", "limit":1.5}),
+        json!({"query":"needle", "limit":9007199254740992.0}),
+        json!({"query":"needle", "since":"2026-02-30T00:00:00Z"}),
+        json!({"query":"needle", "since":"2026-01-01T00:04:00Z", "until":"2026-01-01T00:02:00Z"}),
+        json!({"query":"needle", "since":"2026-01-01T00:02:00Z", "until":"2026-01-01T00:04:00Z", "cursor":"1"}),
+    ] {
+        compare_history_search(&mut oracle, &session_path, &cwd, params, &context).await;
+    }
+
+    let first = compare_history_search(
+        &mut oracle,
+        &session_path,
+        &cwd,
+        json!({"query":"needle", "since":"2026-01-01T00:00:00Z", "until":"2026-01-01T00:05:00Z", "limit":2}),
+        &context,
+    )
+    .await;
+    let cursor = first["details"]["nextCursor"].clone();
+    compare_history_search(
+        &mut oracle,
+        &session_path,
+        &cwd,
+        json!({"query":"needle", "since":"2026-01-01T01:00:00+01:00", "until":"2026-01-01T00:05:00Z", "limit":2, "cursor":cursor}),
+        &context,
+    )
+    .await;
+
+    let first = compare_history_search(
+        &mut oracle,
+        &session_path,
+        &cwd,
+        json!({"query":"needle", "since":"2026-01-01T00:00:00Z", "limit":1}),
+        &context,
+    )
+    .await;
+    let cursor = first["details"]["nextCursor"].clone();
+    manager
+        .lock()
+        .expect("session manager lock")
+        .append_message(
+            js_json::from_value::<AgentMessage>(
+                &json!({"role":"user","content":"Continue searching for needle","timestamp":7}),
+            )
+            .expect("new message"),
+        )
+        .expect("append new match");
+    compare_history_search(
+        &mut oracle,
+        &session_path,
+        &cwd,
+        json!({"query":"needle", "since":"2026-01-01T00:00:00Z", "limit":1, "cursor":cursor}),
+        &context,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1378,7 +1521,7 @@ async fn resume_session_tool_differential() {
         next_id: 0,
     };
     let mut failures = Vec::new();
-    for (name, params) in [
+    let mut cases = vec![
         ("by-id", json!({ "id": "019f7421-2000" })),
         ("no-db", json!({"id": "019f7421-2000"})),
         ("empty-db", json!({"id": "019f7421-2000"})),
@@ -1436,7 +1579,17 @@ async fn resume_session_tool_differential() {
             "cancelled",
             json!({ "path": target_path, "starter_prompt": "continue" }),
         ),
-    ] {
+    ];
+    #[cfg(unix)]
+    {
+        let symlink_path = root.path().join("sessions/current-alias.jsonl");
+        std::os::unix::fs::symlink(&current_path, &symlink_path).expect("current session symlink");
+        cases.push((
+            "current-symlink",
+            json!({"path": symlink_path.to_str().expect("utf-8 test path")}),
+        ));
+    }
+    for (name, params) in cases {
         let selected_db = if name == "no-db" {
             None
         } else if name == "empty-db" {

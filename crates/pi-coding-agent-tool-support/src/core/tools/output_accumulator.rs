@@ -159,15 +159,14 @@ impl OutputAccumulator {
                 max_bytes: self.max_bytes,
             },
         );
-        let truncated = self.total_lines as f64 > self.max_lines || self.total_decoded_bytes as f64 > self.max_bytes;
+        let over_bytes = self.total_decoded_bytes as f64 - self.final_newline_bytes() > self.max_bytes;
+        let truncated = self.total_lines as f64 > self.max_lines || over_bytes;
         let truncated_by = truncated.then(|| {
-            tail_truncation
-                .truncated_by
-                .unwrap_or(if self.total_decoded_bytes as f64 > self.max_bytes {
-                    TruncatedBy::Bytes
-                } else {
-                    TruncatedBy::Lines
-                })
+            tail_truncation.truncated_by.unwrap_or(if over_bytes {
+                TruncatedBy::Bytes
+            } else {
+                TruncatedBy::Lines
+            })
         });
         let truncation = TruncationResult {
             truncated,
@@ -214,7 +213,7 @@ impl OutputAccumulator {
         error.map_or(Ok(()), Err)
     }
 
-    /// Returns the decoded byte length of the current, not yet terminated line.
+    /// Returns the decoded byte length of the current or most recently ended line.
     pub fn last_line_bytes(&self) -> usize {
         self.current_line_bytes
     }
@@ -231,20 +230,33 @@ impl OutputAccumulator {
         if self.tail_bytes as f64 > self.max_rolling_bytes * 2.0 {
             self.trim_tail();
         }
+        self.update_line_counters(&text, bytes);
+    }
+
+    fn update_line_counters(&mut self, text: &JsString, bytes: usize) {
+        let open_line_bytes = if self.has_open_line { self.current_line_bytes } else { 0 };
+        let Some(last_newline) = text.units().iter().rposition(|unit| *unit == 0x0a) else {
+            self.current_line_bytes = open_line_bytes + bytes;
+            self.has_open_line = true;
+            self.total_lines = self.completed_lines + 1;
+            return;
+        };
 
         let newlines = text.units().iter().filter(|unit| **unit == 0x0a).count();
-        match text.units().iter().rposition(|unit| *unit == 0x0a) {
-            None => {
-                self.current_line_bytes += bytes;
-                self.has_open_line = true;
-            }
-            Some(last_newline) => {
-                self.completed_lines += newlines;
-                let tail = text.slice(last_newline + 1, text.len());
-                self.current_line_bytes = encode_node_utf8(&tail).len();
-                self.has_open_line = !tail.is_empty();
-            }
+        self.completed_lines += newlines;
+        let tail = text.slice(last_newline + 1, text.len());
+        if tail.is_empty() {
+            let ended_line_start = text.units()[..last_newline]
+                .iter()
+                .rposition(|unit| *unit == 0x0a)
+                .map_or(0, |index| index + 1);
+            let ended_line = text.slice(ended_line_start, last_newline);
+            let continuing_line_bytes = if newlines == 1 { open_line_bytes } else { 0 };
+            self.current_line_bytes = continuing_line_bytes + encode_node_utf8(&ended_line).len();
+        } else {
+            self.current_line_bytes = encode_node_utf8(&tail).len();
         }
+        self.has_open_line = !tail.is_empty();
         self.total_lines = self.completed_lines + usize::from(self.has_open_line);
     }
 
@@ -275,14 +287,25 @@ impl OutputAccumulator {
         }
 
         match self.tail_text.find('\n') {
-            Some(first_newline) => self.tail_text.slice(first_newline + 1, self.tail_text.len()),
-            None => self.tail_text.clone(),
+            Some(first_newline) if first_newline + 1 < self.tail_text.len() => {
+                self.tail_text.slice(first_newline + 1, self.tail_text.len())
+            }
+            _ => self.tail_text.clone(),
+        }
+    }
+
+    fn final_newline_bytes(&self) -> f64 {
+        if self.completed_lines > 0 && !self.has_open_line {
+            1.0
+        } else {
+            0.0
         }
     }
 
     fn should_use_temp_file(&self) -> bool {
-        self.total_raw_bytes as f64 > self.max_bytes
-            || self.total_decoded_bytes as f64 > self.max_bytes
+        let final_newline_bytes = self.final_newline_bytes();
+        self.total_raw_bytes as f64 - final_newline_bytes > self.max_bytes
+            || self.total_decoded_bytes as f64 - final_newline_bytes > self.max_bytes
             || self.total_lines as f64 > self.max_lines
     }
 

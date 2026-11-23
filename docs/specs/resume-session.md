@@ -1,13 +1,42 @@
 # Resume session tool
 
-Match entire `packages/coding-agent/src/core/tools/resume-session.ts` at immutable `4f9e6f8a4`.
+The resume-session tool selects a persisted session and asks the main session runner to switch to it. Its pinned source is `packages/coding-agent/src/core/tools/resume-session.ts`; the native implementation is `crates/pi-coding-agent-tools/src/core/tools/resume_session.rs`.
 
-- Sequential main-session tool. Reject nonempty child agent IDs or required-agent-ID contexts before validation; empty ID alone is falsy. Normalize exactly one path, ID or name, trimming each string and optional starter_prompt. Explicit null/blank/wrong fields reject in frozen validation order. JSON arrays reach the exactly-one-target error (JavaScript object classification); null/scalar parameter values use the required-target-shape error.
-- Resolve direct paths relative to context cwd. Select the archive-aware transcript read path before existence/stat checks. Require a file, then accept `.jsonl` or `isArchivedSessionFile`.
-- DISCREPANCY: that archive predicate accepts any `.zst` suffix, although the error says `Session file must be a .jsonl or .jsonl.zst file: {path}`. Preserve both literal acceptance and wording; this tool does not decode transcripts.
-- ID/name selection follows frozen scoped metadata, all metadata, scoped scans and default scans ordering; exact ID precedes prefix. Preserve path-keyed last-value/first-position merging and ambiguity errors.
-- Reject the current resolved session path. Always pass a present switchSession options object; its withSession callback is optional. Send the trimmed original UTF-16 starter prompt through that callback's replacement context when present. Reflect cancelled/resumed state in complete terminating results.
-- Call/result renderers preserve frozen target/starter styling, text-only result output and Text component reuse. Incompatible retained components throw the native frozen TypeError rather than being replaced.
-- Runtime transition/storage/DB internals remain their owners' responsibility. This tool preserves native UTF-16 values until actual filesystem/storage boundaries.
+## What it must do
 
-Missing custom-JS switchSession is a typed-context exclusion accepted2026-10-24: frozen runner.ts:946-949 and native ExtensionContext always provide the method. [Traceability](../porting/traceability/resume-session.md) tracks proofs and remaining work.
+### Validation and lookup
+- [x] Reject child-agent calls before target validation. Accept exactly one of `path`, `id`, or `name`; validate and trim fields in source order, then validate an optional starter prompt.
+- [x] Resolve direct paths relative to the context cwd. Select the archive-aware transcript read path, then check existence, file type, and accepted suffix.
+- [x] Accept the source archive predicate literally: any `.zst` suffix passes, even though the failure message names `.jsonl` and `.jsonl.zst`.
+- [x] Resolve ID and name targets using scoped metadata, global metadata, scoped scans, and default-root scans in source order. Prefer an exact ID match before a prefix match and preserve ambiguity errors.
+
+### Self-resume protection and switching
+- [x] Reject the current session when selected by path, ID, or name. Compare canonical paths so a symlink alias of the current transcript is rejected too.
+- [x] Pass a switch-options object for every successful target. `with_session` is optional; when present, send the trimmed starter prompt through its replacement context.
+- [x] Return the frozen cancelled/resumed state and terminating result. Preserve text-only renderer output and reuse compatible `Text` components; incompatible retained components return the native TypeError.
+
+## How it works
+
+- [Resume-session traceability](../porting/traceability/resume-session.md) maps lookup, archive, canonical-path, switching, and rendering behavior to tests.
+- [Path utilities](path-utils.md) record the shared path-normalization contract.
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-tools/src/core/tools/resume_session.rs` — validation, target lookup, self-resume guard, switch callback, and renderers.
+- `crates/pi-coding-agent-base/src/utils/paths.rs` — shared path resolution and canonicalization used by the self-resume guard.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/resume_session_tool.rs`
+- `crates/pi-coding-agent/tests/differential_session_tools.rs`
+
+## Known gaps (current cycle)
+
+None for the intended typed-input and single-process filesystem behavior.
+
+## Out of scope
+
+- Arbitrary JavaScript getters, proxies, non-JSON runtime values, and V8 stack text are not represented by the typed native input model.
+- Missing `switchSession` on a custom JavaScript context is excluded: the frozen runner always installs this method, and the native context requires an explicit callback.
+- Concurrent external changes between ordered lookup/stat steps are schedule-dependent and are not simulated.
+- Runtime session switching and shared storage/database internals remain their owners' responsibility.

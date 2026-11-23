@@ -31,7 +31,7 @@ use crate::core::session_control_db::{
 use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::core::session_transcript::read_session_transcript_path;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
-use crate::utils::paths::{PathInputOptions, process_cwd, resolve_path};
+use crate::utils::paths::{PathInputOptions, canonicalize_path, process_cwd, resolve_path};
 
 pub const NAME: &str = "resume_session";
 pub const LABEL: &str = "resume_session";
@@ -370,7 +370,7 @@ fn assert_resume_target_is_different(
     session: &crate::core::readonly_session_manager::ReadonlySessionManager,
 ) -> Result<(), ToolError> {
     if let Some(current_session_path) = session.get_session_file()
-        && resolve_session_path(session_path)? == resolve_session_path(&current_session_path)?
+        && canonicalize_path(resolve_session_path(session_path)?) == canonicalize_path(current_session_path)
     {
         return Err(ToolError::new("resume_session cannot resume the current session"));
     }

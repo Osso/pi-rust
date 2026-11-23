@@ -63,6 +63,47 @@ fn enforces_the_entry_limit_and_reports_it() {
 }
 
 #[test]
+fn advertises_a_positive_entry_limit_minimum() {
+    let tool = LsTool::new(".");
+    assert_eq!(tool.parameters()["properties"]["limit"]["minimum"].as_u64(), Some(1));
+}
+
+#[test]
+fn floors_fractional_entry_limits() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(temp.path().join(name), "x").expect("file");
+    }
+    let result = execute(
+        &LsTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({"limit": 1.9}),
+    )
+    .expect("ls result");
+    assert_eq!(
+        text(&result),
+        "a.txt\n\n[1 entries limit reached. Use limit=2 for more]"
+    );
+    assert_eq!(result.details.expect("details")["entryLimitReached"], json!(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn skips_unlistable_entries_before_reporting_the_entry_limit() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    std::fs::write(temp.path().join("a.txt"), "x").expect("file");
+    let missing = temp.path().join("missing.txt");
+    std::os::unix::fs::symlink(&missing, temp.path().join("z-link")).expect("dangling symlink");
+
+    let result = execute(
+        &LsTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({"limit": 1}),
+    )
+    .expect("ls result");
+    assert_eq!(text(&result), "a.txt");
+    assert!(result.details.is_none());
+}
+
+#[test]
 fn truncates_by_byte_limit() {
     let temp = tempfile::tempdir().expect("temp dir");
     for index in 0..500 {

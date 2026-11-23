@@ -8,7 +8,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::js_regex::JsRegex;
 
-use crate::utils::paths::{PathError, PathInputOptions, normalize_path, resolve_path};
+use crate::utils::paths::{PathError, PathInputOptions, node_dirname, node_join, normalize_path, resolve_path};
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
 
@@ -38,6 +38,23 @@ pub fn path_exists_sync(file_path: &JsString) -> bool {
 /// Asynchronous existence check equivalent to `access(path, F_OK)`.
 pub async fn path_exists(file_path: &JsString) -> bool {
     tokio::fs::metadata(encode_node_utf8(file_path)).await.is_ok()
+}
+
+/// Check whether a `.git` marker exists at the search path or in one of its ancestors.
+pub async fn is_inside_git_repo(search_path: &JsString) -> bool {
+    let mut current = search_path.clone();
+    loop {
+        let git_marker = node_join(&current, ".git");
+        if path_exists(&git_marker).await {
+            return true;
+        }
+
+        let parent = node_dirname(&current);
+        if parent == current {
+            return false;
+        }
+        current = parent;
+    }
 }
 
 /// Resolves a read path, falling back to macOS screenshot, NFD, and curly-quote filename variants.

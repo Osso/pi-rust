@@ -1,42 +1,40 @@
-# grep.ts — current-pin traceability
+# grep.ts — 258073c32 traceability
 
-Frozen: `packages/coding-agent/src/core/tools/grep.ts` at immutable `4f9e6f8a4`, selected by [source lock](../source-lock.json). Rust: `crates/pi-coding-agent-tools/src/core/tools/grep.rs`. [Contract](../../specs/grep-tool.md). Whole POSIX module re-pin complete; final all-target/scoped-lint checkpoint follows the pipe-error correction. Approved runtime exclusions below remain explicit.
+Frozen source: `packages/coding-agent/src/core/tools/grep.ts` at `258073c32`, selected by [source lock](../source-lock.json). Rust: `crates/pi-coding-agent-tools/src/core/tools/grep.rs`. Contract: [grep tool spec](../../specs/grep-tool.md). The prior `4f9e6f8a4` proof is not evidence for this pin; current-pin proof is listed below.
 
-## Representation
+## Symbol and branch map
 
-`GrepTool` implements `AgentTool`; `GrepToolOptions` carries native `GrepOperations`. Input fields live in `GrepInput`; result-detail fields live in `AgentToolResult.details`, not a separate Rust details class. Limits, context, line numbers and counters retain binary64. Process JSON fields remain `JsValue` until the source consumes them; typed-core input exclusions never apply to this ingress. Context strings/cache keys retain exact UTF-16.
-
-## Whole symbol and branch map
-
-| Frozen symbols/branches | Native mapping | Behavioral proof |
+| TypeScript symbols or branch | Rust mapping | Behavioral proof |
 |---|---|---|
-| Imports, `grepSchema`, `GrepToolInput`, `DEFAULT_LIMIT` (1–39) | `grep_schema`, `GrepInput`, `DEFAULT_LIMIT`, shared truncate/path/tool authorities | Retained real-rg13 execution cases; definition/renderer integration; numeric34; argv21 |
-| `GrepToolDetails`, `GrepOperations`, `defaultGrepOperations`, `GrepToolOptions` (41–66) | Detail entries; native trait/default filesystem/options | Actual missing/NUL stat catches, custom call histories, failed/empty/changing read cache and raw context unit |
-| `formatGrepCall` (68–86) | `format_grep_call` | Stateful renderer23: missing/empty/raw pattern/path/glob, fractional/zero/NaN/Infinity limits |
-| `formatGrepResult` (88–121) | `format_grep_result` | Renderer23: error-only visibility, hidden success reset, images, JS trim, collapsed15/expanded output, exact hint space, numeric truthiness and ordered warnings |
-| Definition metadata and pre-abort/settlement (123–177) | `create_grep_tool_definition`, `execute_grep`, shared wrapper | Pre-abort makes no backend calls; missing rg precedes stat; one returned result/error; retained definition consumers |
-| Resolve root, stat catch, context/limit normalization (178–191) | Shared `resolve_to_cwd`, native operations, JS min/max/number spelling | Numeric34; argv21 includes empty root, missing/default/custom stat, raw/NUL paths |
-| `formatPath` (192–200) | `format_path`, `require_rg_path`, native path authority | Argv21: directory/file/equal-root/outside/POSIX backslash/raw-unit labels; protocol46 wrong-type `to`/`path` errors; actual deleted-cwd uncaught process proof |
-| `fileCache`, `getFileLines` (202–216) | Per-execution owned `HashMap<JsString, Arc<Vec<JsString>>>`, `read_cached_file_lines` | Numeric changing-backend history and protocol repeated failed/empty reads; CR/LF normalization; raw-unit context unit |
-| Argv construction and spawn (218–236) | `rg_arguments`, `spawn_rg`, shared original-unit spawn validation | Argv21: all flags, omitted empty glob, separator, native encoding, ordered NUL diagnostics, successful version probe followed by ENOENT/EACCES; real executable/missing controls |
-| Readline, stderr, `cleanup`, `stopChild`, `onAbort` (237–257) | Shared `LineBuffer` drain and `read_utf8_chunks`; `collect_matches`/`drain_rg_child`; shared live-child SIGTERM | Three gated registration/read histories plus four real-child close histories: open/closed pipes, inherited stderr after parent exit, limit-stop then abort. No outer find observer, cached PID or idle-grace substitution. Two real stdout/stderr EIO read failures retain original uncaught Node error identity |
-| `formatBlock` (259–277) | `read_cached_file_lines`, `format_block` | Numeric34 covers fractional/nonfinite context, indexed lookup and labels; protocol46/raw unit cover failed/empty reads, raw text and truncation |
-| `matches`, line listener/parse/count/store/limit (279–301) | `record_rg_chunk`, `record_match_line`, raw-field `MatchEntry` | Protocol46: malformed JSON, CR/LF/CRLF/EOF/invalid UTF-8, count-before-validation, missing/bytes/falsy paths, overflow/fractional numbers, null events and wrong field types |
-| Child error/close, cleanup, abort/exit/no-match precedence (303–324) | Concurrent stream drain/reap, listener removal, `check_rg_exit` | Argv21 spawn/signal cases; protocol46 stderr/JS trim/read repair and nonzero-exit precedence; seven cancellation histories; default uncaught subprocess exit1 |
-| Inline text and contextual dispatch (326–342) | Original UTF-16 sanitizing, `require_rg_line_text`, cached block formatting | Protocol46 includes defined null/number/boolean/array/object text, positive-context bypass, no wrong-type read fallback, CR/NUL/newlines/astral/raw text; numeric34 |
-| Byte truncation, details and notice order (344–371) | Shared `truncate_head`/`truncate_line`/`format_size`, native ordered detail map | Protocol46 includes combined match/byte/line caps and exact notices; numeric34 preserves effective numeric value and doubled hint; retained real-rg long line |
-| `renderCall`, `renderResult`, `createGrepTool` (379–395) | Shared strict Text setter, fallible callbacks, shared wrapped `GrepTool` | Renderer23 preserves identity, native cross-kind TypeError and later state reuse; six-tool raw-path/error rendering regression; wrapper/index proof remains shared |
+| `grepSchema`, `DEFAULT_LIMIT`, `GrepToolDetails`, `GrepOperations`, `GrepToolOptions` | `grep_schema`, constants, `GrepOperations`, `GrepToolOptions` | `suite_tools::differential_grep_tool` and protocol tests |
+| `formatGrepCall`, `formatGrepResult` | `format_grep_call`, `format_grep_result`, `render_call`, `render_result` | Existing grep renderer cases in `differential_grep_render_sequence` |
+| `createGrepToolDefinition`, `createGrepTool` | `create_grep_tool_definition`, `create_grep_tool` | Tool differential and existing descriptor/renderer tests |
+| Context and limit normalization | `execute_grep`; floor positive context, cap at the safe integer maximum, floor the effective limit | Added fractional-limit, trailing-context, and exact-limit cases in `differential_grep_tool` |
+| `isInsideGitRepo` use and ripgrep argv | `path_utils::is_inside_git_repo`, `rg_arguments`; `--no-config`, conditional `--no-require-git`, context, glob, and search operands | `grep_rg` argv/config tests; `.gitignore` and glob cases in `differential_grep_tool`; `suite_core_4::path_utils` |
+| `decodeRgText`, match/context event parsing | `decode_rg_text`, `record_match_line`; string text precedes base64 bytes; malformed JSON and ineligible fields are skipped; JSON null retains the source TypeError boundary | `differential_grep_protocol` |
+| `GrepLineCollector.add` | `MatchCollection::add`; preserves rg context events, suppresses duplicate matches inside trailing context, and distinguishes a full limit from a cut-off limit | Protocol event histories and real-rg exact/trailing-limit cases |
+| Match/context line formatting and `getFileLines` | `format_grep_line`, `indexed_line`, `read_cached_file_lines`; only missing/omitted line text triggers cached file reads | Real-rg CR, CRLF, overlap, invalid UTF-8, and omitted-long-line cases; protocol omitted/context cases |
+| `formatPath` | `format_path`; directory-relative labels keep names such as `..cfg` inside the search root | Real-rg `..cfg` case and existing path/argv differential |
+| Child stream, abort, and close handling | `collect_matches`, `drain_rg_child`, `record_rg_chunk`, `stop_rg_child`, `cancellation`, `check_rg_exit` | `differential_grep_abort_windows`, `differential_grep_child_abort`, `differential_grep_close_error`, `differential_grep_pipe_errors`, and protocol targets pass against the current pin |
+| Partial search errors and output notices | `check_rg_exit`, `format_search_error_notice`, `execute_grep` | Protocol cases for code 2, limit-stop stderr, and long error lines |
+| Shared truncation, details, and returned content | `truncate_head`, `truncate_line`, `format_size`, `text_result` | `differential_grep_numbers`, protocol cases, and real-rg execution pass against the current pin |
 
-## Current proof ledger
+## Removed or changed behavior
 
-- Execution: `grep-final-execution.log` GREEN3/0, covering numeric34, retained real-rg13 and actual executable/missing controls. `grep-argv-green.log` covers21 argument/path/error cases.
-- Protocol: `grep-protocol-constructors-green.log` GREEN1/0 across46 cases, including22 ingress type/precedence cases. Exact error value, constructor, captured code/toString and backend calls match frozen. Earlier RED logs establish count/byte/trim/type/constructor failures before fixes.
-- Lifetime: `grep-pipe-errors-final.log` proves stdout/stderr read errors reach the actual installed uncaught process hook, not ToolError. A fixture-only LD_PRELOAD read interposer injects EIO only on the marker-bearing child pipe/socket; ordinary file/module/oracle-stdin reads stay untouched. `grep-child-abort-green.log` includes three registration/read gates, four real-child histories and find's three shared-helper regressions. `grep-close-uncaught-green.log` proves original native name/message/code/errno/syscall, unsettled tool, actual default process exit1 and matching Node error headline.
-- Render/context: `grep-render-green.log`23 frames; `grep-render-lossless-green.log` six tool pairs; `grep-final-context-unit.log` raw paths/lines GREEN1/0. Shared readline3 tests and js-compat all-target clippy remain proven by the unchanged drain prerequisite.
-- Final integration at `bffb52cb` (pipe correction `e9652951` plus parent `6d3c48dd`): workspace all-target0 errors/0 warnings (`grep-closure-workspace.*`), no owned grep/find/child-process source clippy findings (`grep-closure-clippy.*`). Package-global529 library/574 lib-test lint errors remain parent-owned; no package clippy-ready claim. Eight local TS/MTS fixtures pass protected common-pin compiler/settings (`grep-final-types.log`, updated protocol `grep-protocol-pipe-types.log`). Metrics CLI absent; manual changed-code audit recorded in local proof ledger. No production changes after this gate.
+- Context comes from ripgrep events, not by reading each matched file and rebuilding surrounding lines. A file read now occurs only when a line is omitted or lacks decodable text.
+- Fractional context and limits are floored before they reach ripgrep or the collector. Context is capped at `Number.MAX_SAFE_INTEGER`.
+- Reaching exactly the requested number of matches does not by itself produce a limit notice. Ripgrep's trailing context is retained; matches inside it display as context.
+- Non-string event paths and line numbers are not treated as filenames or passed to path formatting. `text` and `bytes` use the source decoder; a null event still throws at the event type access boundary.
+- Code-2 searches can return matches with a bounded unsearchable-path notice instead of discarding all results. The limit-stop path also retains stderr errors.
+- Ripgrep config is disabled. `.gitignore` works outside repositories. Directory-qualified include/exclude globs are filtered relative to the search root, and `./` is anchored there.
 
-## Discrepancies and approved exclusions
+## Current-pin proof and gaps
 
-- **DISCREPANCY — preserved callback failures:** stdout/stderr stream read errors have no frozen handler and remain uncaught. Null JSON events throw in the line listener. Truthy wrong-type paths and defined wrong-type inline text throw in the close callback. A relative path after cwd deletion also throws there. Frozen's outer tool promise remains unsettled for close-callback rejection; native preserves that uncaught boundary through `throw_native_uncaught`, never ToolError or a generic panic payload. Default exit1 and native error identity are process-proven. Falsy paths still count without producing rows; positive context ignores inline text; a nonzero child exit wins before formatting.
-- **Approved runtime gaps:** native stream chunk partitioning and Node readline's elapsed CRLF window are not emulated. Shared Node/Windows runtime behavior is limited to the approved POSIX/native policy; no new timer/capture compatibility path. V8 stack text remains omitted under the standing error policy.
-- **Approved representation policy:** returned values/cache content are owned; source object-identity mutation is not reproduced. Built-in Text component reuse is relied on by the consumer and is preserved. Invalid JavaScript core-API input types are excluded; all valid binary64 options, arbitrary human text and external process JSON remain in scope.
+- `suite_tools::differential_grep_tool`, `differential_grep_protocol`, `grep_rg`, the grep abort/argv/numeric/child/close/pipe targets, and `suite_interactive::differential_grep_render_sequence` pass against `258073c32`.
+- `suite_core_4::path_utils` passes 11 tests; `suite_core_2::differential_path_utils` passes its pinned-source differential.
+- `cargo clippy -p pi-coding-agent-tool-support -p pi-coding-agent-tools -p pi-coding-agent --all-targets -- -D warnings` and `cargo fmt --all -- --check` pass. Source inventory validates 846 rows / 202,480 lines with statuses done430, gap23, partial2, todo391.
+- `rust-code-analysis-cli` is unavailable; manual changed-line review found no warning suppressions or unresolved readability issues.
+
+INFERRED: ripgrep's parallel directory walk can emit the same matching paths in different orders across separate oracle/native runs. Rust preserves ripgrep's emitted order; multi-file glob assertions compare sorted output lines, like the changed TypeScript regression sorts its results. This is an external scheduling gap, not a sorting deviation.
+
+Approved runtime gaps remain: Node/V8/libuv scheduling, stream chunk partitioning and CRLF timing, OS/runtime fault shapes outside tested boundaries, Windows behavior, and V8 stack text.

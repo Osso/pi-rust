@@ -186,14 +186,30 @@ impl ChildStdioOptions {
 
 /// Spawn using the supplied Node standard-stream choices.
 pub fn spawn_process(command: &str, args: &[&str], stdio: ChildStdioOptions) -> io::Result<Child> {
-    Command::new(command)
+    build_child_process_command(command, args, stdio).spawn()
+}
+
+/// Spawn outside the caller's process group for detached clipboard writers.
+pub(super) fn spawn_detached_process(command: &str, args: &[&str], stdio: ChildStdioOptions) -> io::Result<Child> {
+    let mut command = build_child_process_command(command, args, stdio);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.as_std_mut().process_group(0);
+    }
+    command.spawn()
+}
+
+fn build_child_process_command(command: &str, args: &[&str], stdio: ChildStdioOptions) -> Command {
+    let mut command = Command::new(command);
+    command
         .args(args)
         .env_clear()
         .envs(pi_js_compat::process_env::vars())
         .stdin(stdio.stdin.into_stdio())
         .stdout(stdio.stdout.into_stdio())
-        .stderr(stdio.stderr.into_stdio())
-        .spawn()
+        .stderr(stdio.stderr.into_stdio());
+    command
 }
 
 /// Wait for a child process without hanging on inherited stdio handles.

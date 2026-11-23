@@ -1,6 +1,7 @@
 use crate::shared_oracle as oracle;
 
 use pi_coding_agent::core::tools::output_accumulator::{OutputAccumulator, OutputAccumulatorOptions, SnapshotOptions};
+use pi_coding_agent::core::tools::truncate::DEFAULT_MAX_BYTES;
 use pi_js_compat::js_json::{JsString, JsValue};
 use serde_json::{Value, json};
 
@@ -92,6 +93,12 @@ fn cases() -> Vec<Value> {
     let snapshot = |persist: bool| json!({"type": "snapshot", "persist": persist});
     let finish = json!({"type": "finish"});
     let close = json!({"type": "close"});
+    let line = "x".repeat(50);
+    let line_bytes = line.as_bytes();
+    let final_newline_fit = format!("{}\n", "x".repeat(DEFAULT_MAX_BYTES));
+    let long_line = format!("{line}\n");
+    let complete_tail = format!("{line}\nlast line\n");
+    let blank_tail = format!("{line}\n\n");
     vec![
         json!({"name": "close-before-spill", "maxLines": 100, "maxBytes": 2, "actions": [
             close, snapshot(false), append(b"abc"), snapshot(false), close]}),
@@ -107,5 +114,17 @@ fn cases() -> Vec<Value> {
             append(b""), snapshot(false), close]}),
         json!({"name": "partial-line-rolling", "maxLines": 2, "maxBytes": 4, "actions": [
             append(b"abcdefghijkl\nfirst\n"), snapshot(false), append(b"second\n"), snapshot(false), finish, snapshot(true), close]}),
+        json!({"name": "final-newline-fit", "maxLines": 100, "maxBytes": DEFAULT_MAX_BYTES, "actions": [
+            append(final_newline_fit.as_bytes()), snapshot(false), snapshot(true), close]}),
+        json!({"name": "long-final-line-one-chunk", "maxLines": 100, "maxBytes": 10, "actions": [
+            append(long_line.as_bytes()), finish, snapshot(false), close]}),
+        json!({"name": "long-final-line-split-newline", "maxLines": 100, "maxBytes": 10, "actions": [
+            append(&line_bytes[..25]), append(&line_bytes[25..]), append(b"\n"), finish, snapshot(false), close]}),
+        json!({"name": "complete-tail-after-rolling", "maxLines": 100, "maxBytes": 10, "actions": [
+            append(complete_tail.as_bytes()), finish, snapshot(false), close]}),
+        json!({"name": "blank-tail-after-rolling", "maxLines": 100, "maxBytes": 10, "actions": [
+            append(blank_tail.as_bytes()), finish, snapshot(false), close]}),
+        json!({"name": "ended-line-byte-count", "maxLines": 100, "maxBytes": 100, "actions": [
+            append(b"one\n"), append(b"two\nthree\nlast"), append(b"\n"), append(b"next!"), finish, snapshot(false), close]}),
     ]
 }

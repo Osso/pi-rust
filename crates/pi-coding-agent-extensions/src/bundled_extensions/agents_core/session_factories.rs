@@ -632,7 +632,10 @@ fn create_child_tools(
     agent: &AgentSnapshot,
     options: &SharedProductionSessionOptions,
 ) -> Result<Vec<crate::core::extensions::types::ToolDefinition>, JsString> {
-    let mut tools = vec![super::child_report::create_child_end_turn_tool_definition()];
+    let mut tools = vec![
+        super::child_report::create_child_end_turn_tool_definition(),
+        crate::core::tools::search_current_session_history::create_search_parent_session_history_tool_definition(),
+    ];
     if agent.agent_type == "browser" {
         let root = match options.browser_agent_config_root.as_ref() {
             Some(root) => root,

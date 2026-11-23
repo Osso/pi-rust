@@ -15,6 +15,7 @@ fn grep_uses_real_ripgrep_argv_and_reports_missing_binary() {
     match std::env::var(MODE_VAR).as_deref() {
         Ok("fake") => run_fake_rg(),
         Ok("missing") => run_missing_rg(),
+        Ok("config") => run_config_is_ignored(),
         _ => spawn_children(),
     }
 }
@@ -54,6 +55,21 @@ fn spawn_children() {
         .status()
         .expect("missing rg child");
     assert!(missing.success(), "missing rg child failed");
+
+    let config = temp.path().join("rg-config");
+    std::fs::write(&config, "--fixed-strings\n").expect("rg config");
+    let config_child = std::process::Command::new(&executable)
+        .args([
+            "--exact",
+            "grep_uses_real_ripgrep_argv_and_reports_missing_binary",
+            "--nocapture",
+        ])
+        .env(MODE_VAR, "config")
+        .env("PATH", original_path)
+        .env("RIPGREP_CONFIG_PATH", config)
+        .status()
+        .expect("rg config child");
+    assert!(config_child.success(), "rg config child failed");
 }
 
 fn write_fake_rg(directory: &std::path::Path, args_path: &std::path::Path) {
@@ -96,6 +112,8 @@ fn run_fake_rg() {
     assert!(text.contains("searched.txt:1: match"), "{text:?}");
     let args = std::fs::read_to_string(&args_path).expect("args file");
     assert!(args.contains("--max-columns 10240"), "{args}");
+    assert!(args.contains("--no-config"), "{args}");
+    assert!(args.contains("--no-require-git"), "{args}");
     assert!(args.contains("--json"), "{args}");
     assert!(args.contains("--hidden"), "{args}");
 }
@@ -114,6 +132,33 @@ fn run_missing_rg() {
         ))
         .expect_err("missing rg");
     assert_eq!(error.message, "ripgrep (rg) is not available on PATH");
+}
+
+fn run_config_is_ignored() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("fixture.txt");
+    std::fs::write(&file, "aXb\na.b\n").expect("fixture");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let tool = GrepTool::new(temp.path().to_str().expect("utf-8 temp path"));
+    let result = runtime
+        .block_on(tool.execute(
+            "grep-config".to_owned(),
+            json!({"pattern": "a.b", "path": file.to_str().expect("utf-8 fixture path")}),
+            None,
+            Arc::new(|_result| Ok(())),
+            None,
+        ))
+        .expect("grep result");
+    let parts = result
+        .content
+        .iter()
+        .filter_map(|entry| match entry {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        })
+        .collect::<Vec<_>>();
+    let text = JsString::join(parts, "\n");
+    assert_eq!(text, "fixture.txt:1: aXb\nfixture.txt:2: a.b");
 }
 
 // Shared support is compiled once per integration target.
