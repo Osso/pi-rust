@@ -3,7 +3,6 @@ use super::ask_questions::{PanelResult, Question, QuestionRace, panel_result_to_
 use crate::core::extensions::types::{ExtensionUiComponent, ExtensionUiDone, ExtensionUiFactoryContext};
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor};
 use pi_js_compat::js_format;
-use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::tui::{Component, Focusable};
@@ -521,6 +520,7 @@ mod supervisor_race_tests {
     use crate::core::keybindings::KeybindingsManager;
     use crate::modes::interactive::theme::{ColorMode, ColorValue, Theme};
     use pi_js_compat::callback_error::CallbackError;
+    use pi_js_compat::js_json as json;
     use pi_js_compat::js_json::JsString;
     use std::cell::RefCell;
     use std::rc::Rc;

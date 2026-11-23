@@ -73,7 +73,7 @@ impl SupervisorQuestionHandle {
             Err(error) if error.is_cancelled() => Ok(()),
             Err(error) => Err(CallbackError::new(js_format!(
                 "Supervisor question watcher failed: {}",
-                error
+                error.to_string()
             ))),
         }
     }
@@ -310,7 +310,7 @@ fn format_question_answer_map(answer_values: &JsObject, answered_by: &JsString) 
         } else {
             answer
         };
-        formatted_answers.insert(question, JsValue::String(text));
+        formatted_answers.insert(question.clone(), JsValue::String(text));
     }
     Ok(formatted_answers)
 }

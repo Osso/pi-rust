@@ -409,10 +409,11 @@ fn subscribe_question_abort(
         cancelled: true,
         answered_by: None,
     };
+    let callback_cancelled = cancelled.clone();
     let callback_race = Arc::clone(race);
     let callback_ui = Arc::clone(ui);
     match signal.subscribe(move |_| {
-        if callback_race.settle(cancelled.clone()) {
+        if callback_race.settle(callback_cancelled.clone()) {
             callback_ui.request_render();
         }
     }) {
@@ -834,8 +835,12 @@ pub fn render_result(
 }
 pub fn create_ask_questions_tool_definition() -> ToolDefinition {
     let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(AskQuestionsTool::new()));
-    definition.execute = Arc::new(|id, params, _signal, _update, context| {
-        Box::pin(async move { execute_questions(id, params, context).await.map_err(HandlerError::from) })
+    definition.execute = Arc::new(|id, params, signal, _update, context| {
+        Box::pin(async move {
+            execute_questions(id, params, signal, context)
+                .await
+                .map_err(HandlerError::from)
+        })
     });
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
