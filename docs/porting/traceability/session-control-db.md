@@ -227,7 +227,7 @@ The shared `control.sqlite` is opened by TypeScript and Rust processes at the sa
 | Contract | Rust | Proof |
 |---|---|---|
 | `CONTROL_DB_SCHEMA_VERSION = 15` | `CONTROL_DB_SCHEMA_VERSION` | `schema_and_pragmas_match_the_shared_contract`, `legacy_database_migrates_to_schema_fifteen`, `unsupported_future_schema_is_rejected` |
-| 17 Rust tables; startup drops the retired `reminders` table | `schema.rs::CREATE_SCHEMA_SQL` | `retired_reminders_table_is_dropped_by_both_initializers` checks Rust and pinned TypeScript on legacy databases. **VERIFIED (`schema.ts` vs `schema.rs`):** the pinned TypeScript schema also creates `session_metadata_indexed_roots` and adds `session_metadata.name_revision`; neither is present in this Rust schema, and these paths are outside the session-runtime lane. `schema_text_and_pragmas_match_the_typescript_module` fails on this difference.
+| `CREATE TABLE`/`CREATE INDEX` for all 17 tables | `schema.rs::CREATE_SCHEMA_SQL` | `cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module` |
 | Migration from legacy counters, payloads, runtime owners, outbox, mailbox, lifecycle rows, architect/listener/session-metadata columns | `initialize_schema` + `migrate_*` | `legacy_database_migrates_to_schema_fifteen` |
 | Legacy artifact-field rejection triggers | `create_legacy_artifact_field_triggers` | migration test; trigger names asserted by cross-language schema test |
 | `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000` | `configure_shared_sqlite_database` | `schema_and_pragmas_match_the_shared_contract`, cross-language schema test |
