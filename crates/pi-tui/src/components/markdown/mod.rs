@@ -22,6 +22,12 @@ use self::table_cell::pad_table_cell;
 use self::tokens::{Align, ListItem, ListStart, TableCell, Token};
 
 const WRAPPED_CELL_STYLE_RESET: &str = "\x1b[22;23;24;25;27;28;29;39m";
+const MAX_LIST_MARKER_INDENT: usize = 3;
+const MAX_ORDERED_LIST_MARKER_DIGITS: usize = 9;
+const MAX_FENCE_INDENT: usize = 3;
+const MIN_FENCE_MARKER_LENGTH: usize = 3;
+const MIN_TABLE_COLUMN_WIDTH: usize = 1;
+const WIDE_TABLE_COLUMN_WIDTH: usize = 2;
 
 /// Caller-supplied text styling function.
 pub type StyleFn = Box<dyn Fn(&JsString) -> JsString>;
@@ -753,24 +759,31 @@ impl Markdown {
     fn ordered_list_marker(&self, item: &ListItem) -> Option<JsString> {
         let bytes = item.raw.units();
         let mut index = 0;
-        while index < 3 && bytes.get(index) == Some(&32) {
+        while index < MAX_LIST_MARKER_INDENT && bytes.get(index) == Some(&(b' ' as u16)) {
             index += 1;
         }
         let digits_start = index;
-        while bytes.get(index).is_some_and(|unit| (48..=57).contains(unit)) {
+        while bytes
+            .get(index)
+            .is_some_and(|unit| (b'0' as u16..=b'9' as u16).contains(unit))
+        {
             index += 1;
         }
         let digits = index - digits_start;
-        if digits == 0 || digits > 9 {
+        if digits == 0 || digits > MAX_ORDERED_LIST_MARKER_DIGITS {
             return None;
         }
-        if !matches!(bytes.get(index), Some(46) | Some(41)) {
+        let Some(marker) = bytes.get(index) else {
+            return None;
+        };
+        if *marker != b'.' as u16 && *marker != b')' as u16 {
             return None;
         }
         index += 1;
         let has_separator = match bytes.get(index) {
-            Some(32) | Some(9) | Some(10) | None => true,
-            Some(13) => bytes.get(index + 1) == Some(&10),
+            Some(unit) if *unit == b' ' as u16 || *unit == b'\t' as u16 || *unit == b'\n' as u16 => true,
+            None => true,
+            Some(unit) if *unit == b'\r' as u16 => bytes.get(index + 1) == Some(&(b'\n' as u16)),
             _ => false,
         };
         has_separator.then(|| item.raw.slice(digits_start, index) + JsString::from(" "))
@@ -779,20 +792,20 @@ impl Markdown {
     fn unordered_list_marker(&self, item: &ListItem) -> Option<JsString> {
         let bytes = item.raw.units();
         let mut index = 0;
-        while index < 3 && bytes.get(index) == Some(&32) {
+        while index < MAX_LIST_MARKER_INDENT && bytes.get(index) == Some(&(b' ' as u16)) {
             index += 1;
         }
         let marker = *bytes.get(index)?;
-        if !matches!(marker, 45 | 43 | 42) {
+        if ![b'-' as u16, b'+' as u16, b'*' as u16].contains(&marker) {
             return None;
         }
         index += 1;
         let rest = item.raw.slice(index, item.raw.len());
         let followed = match rest.units().first().copied() {
-            Some(32) | Some(9) => true,
+            Some(unit) if unit == b' ' as u16 || unit == b'\t' as u16 => true,
             None => true,
-            Some(13) => rest.starts_with("\r\n") || rest == "\r",
-            Some(10) => true,
+            Some(unit) if unit == b'\r' as u16 => rest.starts_with("\r\n") || rest == "\r",
+            Some(unit) if unit == b'\n' as u16 => true,
             _ => false,
         };
         followed.then(|| {
@@ -866,7 +879,8 @@ impl Markdown {
         for (index, cell) in header.iter().enumerate() {
             let text = self.render_inline_tokens(&cell.tokens, style_context);
             natural_widths[index] = visible_width(&text);
-            min_word_widths[index] = Self::get_longest_word_width(&text, Some(MAX_UNBROKEN_WORD_WIDTH)).max(1);
+            min_word_widths[index] =
+                Self::get_longest_word_width(&text, Some(MAX_UNBROKEN_WORD_WIDTH)).max(MIN_TABLE_COLUMN_WIDTH);
         }
         for row in rows {
             for (index, cell) in row.iter().enumerate() {
@@ -877,90 +891,13 @@ impl Markdown {
             }
         }
 
-        let mut min_column_widths = min_word_widths.clone();
-        if min_column_widths.iter().sum::<usize>() > available_for_cells {
-            let wide_floors: Vec<usize> = min_word_widths.iter().map(|width| (*width).min(2)).collect();
-            min_column_widths = if wide_floors.iter().sum::<usize>() <= available_for_cells {
-                wide_floors
-            } else {
-                vec![1; num_cols]
-            };
-            let minimum_width: usize = min_column_widths.iter().sum();
-            let remaining = available_for_cells - minimum_width;
-            if remaining > 0 {
-                let weights: Vec<usize> = min_word_widths
-                    .iter()
-                    .zip(&min_column_widths)
-                    .map(|(word_width, column_width)| word_width.saturating_sub(*column_width))
-                    .collect();
-                let total_weight: usize = weights.iter().sum();
-                let growth: Vec<usize> = weights
-                    .iter()
-                    .map(|weight| {
-                        if total_weight == 0 {
-                            0
-                        } else {
-                            ((*weight as f64 / total_weight as f64) * remaining as f64).floor() as usize
-                        }
-                    })
-                    .collect();
-                for (column_width, growth) in min_column_widths.iter_mut().zip(&growth) {
-                    *column_width += growth;
-                }
-                let allocated: usize = growth.iter().sum();
-                for column_width in min_column_widths.iter_mut().take(remaining.saturating_sub(allocated)) {
-                    *column_width += 1;
-                }
-            }
-        }
-
-        let min_cells_width: usize = min_column_widths.iter().sum();
-        let fitted_natural_widths: Vec<usize> = natural_widths
-            .iter()
-            .zip(&min_column_widths)
-            .map(|(natural_width, minimum_width)| (*natural_width).max(*minimum_width))
-            .collect();
-        let fitted_natural_width = fitted_natural_widths.iter().sum::<usize>() + border_overhead;
-        let mut column_widths: Vec<usize>;
-        if fitted_natural_width <= available_width {
-            column_widths = fitted_natural_widths;
-        } else {
-            let total_grow_potential: usize = natural_widths
-                .iter()
-                .zip(&min_column_widths)
-                .map(|(natural_width, minimum_width)| natural_width.saturating_sub(*minimum_width))
-                .sum();
-            let extra_width = available_for_cells.saturating_sub(min_cells_width);
-            column_widths = min_column_widths
-                .iter()
-                .enumerate()
-                .map(|(index, min_width)| {
-                    let delta = natural_widths[index].saturating_sub(*min_width);
-                    let grow = if total_grow_potential == 0 {
-                        0
-                    } else {
-                        ((delta as f64 / total_grow_potential as f64) * extra_width as f64).floor() as usize
-                    };
-                    *min_width + grow
-                })
-                .collect();
-
-            let allocated: usize = column_widths.iter().sum();
-            let mut remaining = available_for_cells.saturating_sub(allocated);
-            while remaining > 0 {
-                let mut grew = false;
-                for index in 0..num_cols {
-                    if remaining > 0 && column_widths[index] < natural_widths[index] {
-                        column_widths[index] += 1;
-                        remaining -= 1;
-                        grew = true;
-                    }
-                }
-                if !grew {
-                    break;
-                }
-            }
-        }
+        let column_widths = calculate_table_column_widths(
+            &natural_widths,
+            &min_word_widths,
+            available_for_cells,
+            available_width,
+            border_overhead,
+        );
 
         let top_cells: Vec<JsString> = column_widths
             .iter()
@@ -1044,6 +981,129 @@ impl Markdown {
     }
 }
 
+fn calculate_table_column_widths(
+    natural_widths: &[usize],
+    min_word_widths: &[usize],
+    available_for_cells: usize,
+    available_width: usize,
+    border_overhead: usize,
+) -> Vec<usize> {
+    let min_column_widths = allocate_minimum_column_widths(min_word_widths, available_for_cells);
+    let min_cells_width: usize = min_column_widths.iter().sum();
+    let fitted_widths: Vec<usize> = natural_widths
+        .iter()
+        .zip(&min_column_widths)
+        .map(|(natural, minimum)| (*natural).max(*minimum))
+        .collect();
+    if fitted_widths.iter().sum::<usize>() + border_overhead <= available_width {
+        return fitted_widths;
+    }
+
+    let extra_width = available_for_cells.saturating_sub(min_cells_width);
+    let mut column_widths = proportionally_grow_table_columns(&min_column_widths, natural_widths, extra_width);
+
+    let allocated: usize = column_widths.iter().sum();
+    distribute_remaining_column_growth(
+        &mut column_widths,
+        natural_widths,
+        available_for_cells.saturating_sub(allocated),
+    );
+    column_widths
+}
+
+fn proportionally_grow_table_columns(
+    min_column_widths: &[usize],
+    natural_widths: &[usize],
+    extra_width: usize,
+) -> Vec<usize> {
+    let total_growth: usize = natural_widths
+        .iter()
+        .zip(min_column_widths)
+        .map(|(natural, minimum)| natural.saturating_sub(*minimum))
+        .sum();
+    min_column_widths
+        .iter()
+        .zip(natural_widths)
+        .map(|(minimum, natural)| {
+            let delta = natural.saturating_sub(*minimum);
+            let growth = if total_growth == 0 {
+                0
+            } else {
+                ((delta as f64 / total_growth as f64) * extra_width as f64).floor() as usize
+            };
+            *minimum + growth
+        })
+        .collect()
+}
+
+fn allocate_minimum_column_widths(min_word_widths: &[usize], available_for_cells: usize) -> Vec<usize> {
+    if min_word_widths.iter().sum::<usize>() <= available_for_cells {
+        return min_word_widths.to_vec();
+    }
+
+    let wide_floors: Vec<usize> = min_word_widths
+        .iter()
+        .map(|width| (*width).min(WIDE_TABLE_COLUMN_WIDTH))
+        .collect();
+    let mut column_widths = if wide_floors.iter().sum::<usize>() <= available_for_cells {
+        wide_floors
+    } else {
+        vec![MIN_TABLE_COLUMN_WIDTH; min_word_widths.len()]
+    };
+    let minimum_width: usize = column_widths.iter().sum();
+    let remaining = available_for_cells - minimum_width;
+    distribute_minimum_column_growth(&mut column_widths, min_word_widths, remaining);
+    column_widths
+}
+
+fn distribute_minimum_column_growth(column_widths: &mut [usize], min_word_widths: &[usize], remaining: usize) {
+    if remaining == 0 {
+        return;
+    }
+    let weights: Vec<usize> = min_word_widths
+        .iter()
+        .zip(column_widths.iter())
+        .map(|(word_width, column_width)| word_width.saturating_sub(*column_width))
+        .collect();
+    let total_weight: usize = weights.iter().sum();
+    let growth: Vec<usize> = weights
+        .iter()
+        .map(|weight| {
+            if total_weight == 0 {
+                0
+            } else {
+                ((*weight as f64 / total_weight as f64) * remaining as f64).floor() as usize
+            }
+        })
+        .collect();
+    for (column_width, growth) in column_widths.iter_mut().zip(&growth) {
+        *column_width += growth;
+    }
+    let allocated: usize = growth.iter().sum();
+    for column_width in column_widths.iter_mut().take(remaining.saturating_sub(allocated)) {
+        *column_width += 1;
+    }
+}
+
+fn distribute_remaining_column_growth(column_widths: &mut [usize], natural_widths: &[usize], mut remaining: usize) {
+    while remaining > 0 {
+        let mut grew = false;
+        for (column_width, natural_width) in column_widths.iter_mut().zip(natural_widths) {
+            if remaining == 0 {
+                break;
+            }
+            if *column_width < *natural_width {
+                *column_width += 1;
+                remaining -= 1;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+}
+
 impl Component for Markdown {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         if self.cached_lines.is_some()
@@ -1073,11 +1133,15 @@ fn is_html_comment_only(html: &JsString) -> bool {
 
 fn has_partial_closing_fence(raw: &JsString) -> bool {
     let units = raw.units();
-    let opening_indent = units.iter().take(3).take_while(|unit| **unit == 32).count();
+    let opening_indent = units
+        .iter()
+        .take(MAX_FENCE_INDENT)
+        .take_while(|unit| **unit == b' ' as u16)
+        .count();
     let Some(marker) = units
         .get(opening_indent)
         .copied()
-        .filter(|unit| matches!(*unit, 96 | 126))
+        .filter(|unit| *unit == b'`' as u16 || *unit == b'~' as u16)
     else {
         return false;
     };
@@ -1085,7 +1149,7 @@ fn has_partial_closing_fence(raw: &JsString) -> bool {
         .iter()
         .take_while(|unit| **unit == marker)
         .count();
-    if marker_length < 3 {
+    if marker_length < MIN_FENCE_MARKER_LENGTH {
         return false;
     }
 
@@ -1093,7 +1157,11 @@ fn has_partial_closing_fence(raw: &JsString) -> bool {
         return false;
     };
     let last_units = last_line.units();
-    let closing_indent = last_units.iter().take(3).take_while(|unit| **unit == 32).count();
+    let closing_indent = last_units
+        .iter()
+        .take(MAX_FENCE_INDENT)
+        .take_while(|unit| **unit == b' ' as u16)
+        .count();
     let closing_marker = &last_units[closing_indent..];
     !closing_marker.is_empty()
         && closing_marker.len() < marker_length
@@ -1101,7 +1169,7 @@ fn has_partial_closing_fence(raw: &JsString) -> bool {
 }
 
 fn trim_partial_closing_fence_text(text: &JsString) -> JsString {
-    match text.units().iter().rposition(|unit| *unit == 10) {
+    match text.units().iter().rposition(|unit| *unit == b'\n' as u16) {
         Some(newline) => text.slice(0, newline).clone(),
         None => JsString::default(),
     }
