@@ -1081,16 +1081,19 @@ async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
     assert_eq!(harness.runtime.cwd(), target_cwd);
     let session = harness.runtime.session();
     assert_eq!(*session.cwd(), target_cwd);
-    let session_manager = session.session_manager();
-    assert_eq!(*session_manager.get_cwd(), target_cwd);
-    let has_cwd_note = session_manager.get_entries().iter().any(|entry| {
-        matches!(
-            entry,
-            pi_coding_agent::core::session_manager::SessionEntry::Known(
-                pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(custom)
-            ) if custom.custom_type == "cwd_changed"
-        )
-    });
+    let (session_manager_cwd, has_cwd_note) = {
+        let session_manager = session.session_manager();
+        let has_cwd_note = session_manager.get_entries().iter().any(|entry| {
+            matches!(
+                entry,
+                pi_coding_agent::core::session_manager::SessionEntry::Known(
+                    pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(custom)
+                ) if custom.custom_type == "cwd_changed"
+            )
+        });
+        (session_manager.get_cwd().to_owned(), has_cwd_note)
+    };
+    assert_eq!(session_manager_cwd, target_cwd);
     assert!(has_cwd_note, "activation appends a cwd_changed entry");
     let active_session_file = session.session_file().expect("active session file");
     assert!(std::path::Path::new(&encode_node_utf8(&active_session_file)).exists());
