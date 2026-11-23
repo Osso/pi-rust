@@ -16,7 +16,7 @@ Frozen `packages/coding-agent/src/core/auth-storage.ts` at `4f9e6f8a4c0065d81b10
 | login / getOAuthProviders | Actual frozen command→AuthStorage→registry callback/persistence differential: complete provider ids/names/order, success/failure, exact auth.json bytes; no live providers |
 | getApiKey: truthy runtime, stored config key/env, known/unknown OAuth, fresh/expired, includeFallback, environment fallback | Public source/config/key-value fixtures; exact TypeError constructor/message for invalid persisted key values; lossless public returned tokens |
 | Locked OAuth refresh: reload snapshot, type/fresh guards, requested credential refresh, exact type-first spread/write, successful rotation rescue | Actual frozen/Codex wrapper file bytes; lossless rotation, overlapping in-memory refreshes, real compromised/write/rescue boundaries |
-| `settled()`: snapshot pending refreshes at method call; later refreshes do not extend this wait | Rust captures a completion receiver per active refresh before returning its future. `auth_storage::settled_snapshots_refreshes_at_call_time_like_frozen` reproduces RED (native `false`, frozen `true`) on the second-refresh boundary; post-fix GREEN proof is pending. Existing cancellation proof remains. |
+| `settled()`: snapshot pending refreshes at method call; later refreshes do not extend this wait | Rust captures active completion receivers before returning its future. `auth_storage::settled_snapshots_refreshes_at_call_time_like_frozen` passes against the frozen source and proves the first settlement completes while the second refresh remains gated; the cancellation test also passes. See `/tmp/claude/auth-storage-module-green-final.out`. |
 | Refresh failure: record/reload, use another persisted rotation only after successful reload, optional authentication wrapper/cause | Both throw modes against approved delta; all-sync-fails frozen baseline discrepancy asserted separately; no memory-only success certification |
 
 ## Ordered credential correction
@@ -37,10 +37,10 @@ Parent approved deleting CredentialStore read/modify/delete, resolving reads, re
 
 ## Current proof
 
-- `settled()` call-time snapshot RED: `auth_storage::settled_snapshots_refreshes_at_call_time_like_frozen` reports both refreshes started but native settlement waits for the later refresh, unlike the frozen source. The replacement implementation is awaiting its GREEN verification.
+- `settled()` call-time snapshot: source/native and caller-cancellation cases pass in `/tmp/claude/auth-storage-module-green-final.out` (20 AuthStorage-focused tests).
 - Current-pin non-object root differential: `auth_storage::frozen_get_reads_raw_credentials_without_resolution_execution_or_validation` PASS, `/tmp/pi-rust-repin2/session-runtime2/auth-nonobject-green.log`.
 - Bidirectional TypeScript/Rust symlink lock proof: `auth_storage_cross_process::auth_file_symlink_aliases_share_typescript_and_rust_locks` PASS, `/tmp/pi-rust-repin2/session-runtime2/auth-symlink-lock-green.log`.
-- Touched-crate clippy (`pi-coding-agent`, `pi-coding-agent-models`, all targets/features, `-D warnings`) PASS, `/tmp/pi-rust-repin2/session-runtime2/auth-storage-clippy.log`.
+- Touched-crate Clippy (`pi-coding-agent`, `pi-coding-agent-models`, all targets/features, `-D warnings`) passes after the settlement change in `/tmp/claude/auth-storage-settled-clippy-final.out`.
 -17 public/backend/reciprocal tests: `/tmp/settings-models-auth-adapter-green.log`.
 -8 heartbeat/compromise/public/error fixtures and private parent modes: `auth-backend-public-green.log`, `auth-modes-green.log`.
 -4 lossless/overlap plus3 rotation/rescue cases: `auth-carrier-regressions-green.log`.
