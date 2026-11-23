@@ -18,6 +18,6 @@ Native proof: `/tmp/settings-models-exif-native.log` (df894c797, parser unchange
 
 ## Re-pin delta: XMP APP1 before EXIF
 
-The 258073c32 source continues the JPEG marker walk when an APP1 segment has no EXIF header. `jpeg_marker_step` now treats that segment as ordinary and advances by its declared length. Behavioral regression: an XMP APP1 followed by an EXIF APP1 must return orientation 2. Targeted test gate is pending.
+The 258073c32 source continues the JPEG marker walk when an APP1 segment has no EXIF header. `jpeg_marker_step` now treats that segment as ordinary and advances by its declared length. Behavioral regression: an XMP APP1 followed by an EXIF APP1 returns orientation 2. `suite_core_2 exif_orientation::` passes 17 tests and `differential_image_pipeline::exif_orientation_matches_common_pin` passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 Frozen differential GREEN: `/tmp/settings-models-exif-differential.log`, 02e7c6033. Targeted warning-mode clippy passes with no changed-line warnings; changed comments/test partition reviewed for readability.

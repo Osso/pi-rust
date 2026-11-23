@@ -17,7 +17,7 @@ Frozen source: `packages/coding-agent/src/utils/paths.ts` at `258073c32c31095f6c
 
 ## Re-pin delta: scheme matching
 
-The 258073c32 source uses a case-insensitive scheme regex for `isLocalPath`. Rust now checks the ASCII scheme prefix without changing the retained JS trim behavior. The focused path test covers uppercase and mixed-case schemes. Targeted test gate is pending.
+The 258073c32 source uses a case-insensitive scheme regex for `isLocalPath`. Rust now checks the ASCII scheme prefix without changing the retained JS trim behavior. The focused path test covers uppercase and mixed-case schemes. `suite_core_4 paths::` passes 11 tests and the common-pin differential passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Shared Node file-URL authority
 

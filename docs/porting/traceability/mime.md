@@ -26,7 +26,7 @@ Differential proof: request `26010` executes the real pinned module across 33 by
 
 ## Re-pin delta: complete GIF signatures
 
-The 258073c32 source accepts GIF only when the first six bytes are `GIF87a` or `GIF89a`. The Rust detector now uses the same signatures. Behavioral tests cover both valid versions and incomplete/invalid six-byte headers. Targeted test gate is pending.
+The 258073c32 source accepts GIF only when the first six bytes are `GIF87a` or `GIF89a`. The Rust detector now uses the same signatures. Behavioral tests cover both valid versions and incomplete/invalid six-byte headers. `suite_core_4 mime::` passes 9 tests and the common-pin differential passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Q5 bounded file-IO correction (2026-10-23)
 

@@ -27,7 +27,7 @@ Differential proof: request `26007` executes the real pinned module across 28 va
 
 ## Re-pin delta: BOM and delimiter lines
 
-The 258073c32 source strips a leading UTF-8 BOM, requires whole `---` delimiter lines, and rejects scalar/array YAML as metadata while preserving the full normalized text as the body. Behavioral regression cases cover BOM input, `----`, a malformed closer, and a Markdown scalar framed by rules. Targeted test gate is pending.
+The 258073c32 source strips a leading UTF-8 BOM, requires whole `---` delimiter lines, and rejects scalar/array YAML as metadata while preserving the full normalized text as the body. Behavioral regression cases cover BOM input, `----`, a malformed closer, and a Markdown scalar framed by rules. `suite_core_3 frontmatter::` passes 10 tests; the common-pin differential passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Q18 common-pin migration
 Native extraction normalizes/slices/trims JsString and returns a JsValue frontmatter authority plus native body. `lossless_resources::frontmatter_body_keeps_raw_units_after_native_extraction` compares raw body extraction to the frozen module; `resources-red.jsonl` remains library-blocked, not runtime PASS. The YAML parser is deliberately isolated in `parse_yaml_frontmatter`: serde_yaml_ng still rejects literal/escaped unmatched units explicitly. Main requested this interim restriction pending the user's gap/native-parser decision; this is **not** approved exact YAML parity. No replacement or silent parse drop occurs in this module.
