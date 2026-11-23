@@ -136,9 +136,11 @@ fn frozen_node_executable() -> PathBuf {
 }
 fn frozen_relay_invocation(fixture: &Fixture, executable: &Path) -> Value {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source_lock: Value =
-        serde_json::from_slice(&fs::read(repo.join("docs/porting/source-lock.json")).unwrap()).unwrap();
-    let source_root = PathBuf::from(source_lock["worktree"].as_str().expect("source lock worktree"));
+    let source_lock_path = repo.join("docs/porting/source-lock.json");
+    let source_lock_bytes = fs::read(source_lock_path).unwrap();
+    let source_lock: Value = serde_json::from_slice(&source_lock_bytes).unwrap();
+    let source_worktree = source_lock["worktree"].as_str().expect("source lock worktree");
+    let source_root = PathBuf::from(source_worktree);
     let resident = source_root.join("packages/coding-agent/src/core/host-relay-resident.ts");
     let cli = source_root.join("packages/coding-agent/src/cli.ts");
     let module_path = serde_json::to_string(&resident.to_string_lossy().into_owned()).unwrap();
