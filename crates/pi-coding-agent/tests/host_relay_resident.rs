@@ -125,6 +125,39 @@ impl Drop for Fixture {
         }
     }
 }
+fn frozen_node_executable() -> PathBuf {
+    if let Some(node) = std::env::var_os("PI_SOURCE_NODE") {
+        return PathBuf::from(node);
+    }
+    std::env::split_paths(&std::env::var_os("PATH").expect("PATH must be set for the TS oracle"))
+        .map(|directory| directory.join("node"))
+        .find(|candidate| candidate.is_file())
+        .expect("Node must be available for the frozen resident process test")
+}
+fn frozen_relay_invocation(fixture: &Fixture, executable: &Path) -> Value {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source_lock: Value =
+        serde_json::from_slice(&fs::read(repo.join("docs/porting/source-lock.json")).unwrap()).unwrap();
+    let source_root = PathBuf::from(source_lock["worktree"].as_str().expect("source lock worktree"));
+    let resident = source_root.join("packages/coding-agent/src/core/host-relay-resident.ts");
+    let cli = source_root.join("packages/coding-agent/src/cli.ts");
+    let module_path = serde_json::to_string(&resident.to_string_lossy().into_owned()).unwrap();
+    let eval = format!(
+        "import {{ pathToFileURL }} from 'node:url'; const modulePath = {module_path}; const {{ runRelayConnect }} = await import(pathToFileURL(modulePath).href); await runRelayConnect();"
+    );
+    let path = format!("{}:{}", fixture.temp.path().display(), std::env::var("PATH").unwrap());
+    json!({
+        "command": executable,
+        "args": ["--experimental-strip-types", "--input-type=module", "--eval", eval, cli],
+        "env": {
+            "PATH": path,
+            "HOME": fixture.temp.path(),
+            "PI_CODING_AGENT_DIR": fixture.temp.path(),
+            "PI_CODING_AGENT_STATE_DIR": fixture.temp.path(),
+            "PI_SKIP_VERSION_CHECK": "1"
+        }
+    })
+}
 fn queue(db: &str) {
     let input:EnqueueStoredRuntimeMailboxMessageInput=serde_json::from_value(json!({"kind":"message","recipientHost":"fake-peer","recipient":{"sessionId":"remote","agentId":null},"sender":{"sessionId":"local","agentId":null},"storeRef":{"sessionPath":"/fixture/s","messageId":"startup"},"message":{"id":"startup","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main","body":"outage-safe"}})).unwrap();
     enqueue_stored_runtime_mailbox_message(db, &input).unwrap();
@@ -215,6 +248,58 @@ fn concurrent_startup_creates_one_resident_reuses_version_and_replaces_old_versi
     wait_until(|| f.resident().is_none());
     assert!(!Path::new(&format!("{}.relay.json", f.db)).exists());
 }
+#[test]
+fn frozen_resident_replaces_a_same_version_deleted_node_executable() {
+    let f = Fixture::new(true);
+    let node = frozen_node_executable();
+    let deployed = f.temp.path().join("node-deployed");
+    fs::copy(&node, &deployed).unwrap();
+    fs::set_permissions(&deployed, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let settings = json!({"peer":"fake-peer","remoteCommand":"fixture relay serve"});
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let invocation = frozen_relay_invocation(&f, &deployed);
+    let result = ts.request(&json!({
+        "op":"ensure","path":f.db,"settings":settings,"launchInvocation":invocation
+    }));
+    assert_eq!(result["ok"], true, "{result}");
+    let stale = f.resident().expect("initial frozen relay identity");
+    let stale_process = read_process_identity(stale.pid).unwrap();
+    assert!(!is_runtime_executable_replaced(stale.pid).unwrap());
+
+    fs::remove_file(&deployed).unwrap();
+    let stale_executable = fs::read_link(format!("/proc/{}/exe", stale.pid)).unwrap();
+    assert!(stale_executable.to_string_lossy().ends_with(" (deleted)"));
+    assert!(is_runtime_executable_replaced(stale.pid).unwrap());
+    let result = ts.request(&json!({"op":"executableReplaced","pid":stale.pid}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "true");
+
+    let replacement = f.temp.path().join("node-replacement");
+    fs::copy(&node, &replacement).unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o755)).unwrap();
+    let invocation = frozen_relay_invocation(&f, &replacement);
+    let result = ts.request(&json!({
+        "op":"ensure","path":f.db,"settings":settings,"launchInvocation":invocation
+    }));
+    assert_eq!(result["ok"], true, "{result}");
+    let current = f.resident().expect("replacement frozen relay identity");
+    assert_ne!(current.pid, stale.pid);
+    assert!(!is_process_identity_alive(&stale_process));
+    assert_eq!(
+        fs::read_link(format!("/proc/{}/exe", current.pid)).unwrap(),
+        replacement
+    );
+    assert!(!is_runtime_executable_replaced(current.pid).unwrap());
+
+    let invocation = frozen_relay_invocation(&f, &replacement);
+    let result = ts.request(&json!({
+        "op":"ensure","path":f.db,"settings":settings,"launchInvocation":invocation
+    }));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(f.resident().unwrap().pid, current.pid);
+}
+
 #[test]
 fn replaces_a_same_version_resident_when_its_executable_is_deleted() {
     let mut f = Fixture::new(true);

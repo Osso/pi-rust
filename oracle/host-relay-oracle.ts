@@ -6,7 +6,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 type Request = { op: string; fn: string; args: string; path: string; pid?: number; frames: string[]; blocked?: boolean;
-    settings?: { peer: string; remoteCommand?: string }; readyPath?: string; stopAfterMs?: number };
+    settings?: { peer: string; remoteCommand?: string };
+    launchInvocation?: { command: string; args: string[]; env: NodeJS.ProcessEnv };
+    readyPath?: string; stopAfterMs?: number };
 
 async function loadApi(root: string) {
     const load = (file: string) => import(pathToFileURL(`${root}/${file}.ts`).href);
@@ -74,7 +76,7 @@ async function execute(api: Api, request: Request): Promise<unknown> {
         return { ...api.process.readProcessIdentity(process.pid), version: api.config.VERSION };
     }
     if (request.op === "ensure") {
-        await api.resident.ensureRelayRunning(request.path, request.settings);
+        await api.resident.ensureRelayRunning(request.path, request.settings, request.launchInvocation);
         return readFileSync(`${request.path}.relay.json`, "utf8");
     }
     if (request.op === "relayRunning") return api.resident.isRelayRunning(request.path);
