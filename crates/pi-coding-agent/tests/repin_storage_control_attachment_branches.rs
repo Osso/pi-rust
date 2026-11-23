@@ -352,6 +352,38 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
     )
     .unwrap();
 
+    let owner_a = MultiAgentRuntimeOwnerIdentity {
+        session_id: "owner-a".into(),
+        agent_id: None,
+    };
+    let owner_b = MultiAgentRuntimeOwnerIdentity {
+        session_id: "owner-b".into(),
+        agent_id: None,
+    };
+    let mut wrong_supervisor = native_supervisor.clone();
+    wrong_supervisor.incarnation = Some("wrong-instance".into());
+    let source_wrong_authority = source_acquire_attached(
+        &mut source,
+        source_path,
+        &target,
+        &owner_a,
+        &serde_json::to_value(&wrong_supervisor).unwrap(),
+    );
+    let native_wrong_authority = native_acquire_attached(&native_path, &target, &owner_a, &wrong_supervisor);
+    assert_eq!(
+        source_wrong_authority,
+        Ok(json!({"ok": false, "error": "mutation_mismatch"}))
+    );
+    assert_eq!(native_wrong_authority, source_wrong_authority);
+
+    let source_missing_agent = source_acquire_attached(&mut source, source_path, &target, &owner_a, &source_supervisor);
+    let native_missing_agent = native_acquire_attached(&native_path, &target, &owner_a, &native_supervisor);
+    assert_eq!(
+        source_missing_agent,
+        Ok(json!({"ok": false, "error": "agent_not_found"}))
+    );
+    assert_eq!(native_missing_agent, source_missing_agent);
+
     let agent_value = json!({
         "id": "child",
         "parentId": "main",
@@ -376,14 +408,6 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
     let agent_data = JsValue::from(agent_value);
     bootstrap_multi_agent_agent(&native_path, SESSION_PATH, &JsString::from("child"), &agent_data).unwrap();
 
-    let owner_a = MultiAgentRuntimeOwnerIdentity {
-        session_id: "owner-a".into(),
-        agent_id: None,
-    };
-    let owner_b = MultiAgentRuntimeOwnerIdentity {
-        session_id: "owner-b".into(),
-        agent_id: None,
-    };
     let first_source = source_acquire_attached(&mut source, source_path, &target, &owner_a, &source_supervisor);
     let first_native = native_acquire_attached(&native_path, &target, &owner_a, &native_supervisor);
     assert_eq!(first_source, first_native);
