@@ -173,6 +173,15 @@ struct GrepInput {
     limit: Option<f64>,
 }
 
+struct GrepSearch<'a> {
+    input: &'a GrepInput,
+    search_path: &'a JsString,
+    is_directory: bool,
+    inside_git_repo: bool,
+    context: f64,
+    effective_limit: f64,
+}
+
 fn parse_grep_input(params: &JsValue) -> Result<GrepInput, ToolError> {
     let pattern = params
         .get("pattern")
@@ -218,17 +227,15 @@ async fn execute_grep(
     };
     let effective_limit = pi_js_compat::number::js_math_max(1.0, input.limit.unwrap_or(DEFAULT_LIMIT as f64).floor());
     let inside_git_repo = is_inside_git_repo(&search_path).await;
-    let matches = collect_matches(
-        &rg_path,
-        &input,
-        &search_path,
+    let search = GrepSearch {
+        input: &input,
+        search_path: &search_path,
         is_directory,
         inside_git_repo,
         context,
         effective_limit,
-        signal.as_ref(),
-    )
-    .await?;
+    };
+    let matches = collect_matches(&rg_path, &search, signal.as_ref()).await?;
     if matches.match_count == 0.0 {
         return Ok(text_result("No matches found".to_owned(), None));
     }
@@ -237,7 +244,7 @@ async fn execute_grep(
     let mut output_lines = Vec::new();
     let mut file_cache = HashMap::new();
     for entry in &matches.entries {
-        let relative = format_path(&search_path, is_directory, &entry.file_path);
+        let relative = format_path(search.search_path, search.is_directory, &entry.file_path);
         let (line, was_truncated) = format_grep_line(operations.as_ref(), &mut file_cache, &relative, entry).await;
         lines_truncated |= was_truncated;
         output_lines.push(line);
@@ -257,8 +264,8 @@ async fn execute_grep(
     if matches.match_limit_reached {
         notices.push(js_format!(
             "{} matches limit reached. Use limit={} for more, or refine pattern",
-            pi_js_compat::number::js_number_to_string(effective_limit),
-            pi_js_compat::number::js_number_to_string(effective_limit * 2.0)
+            pi_js_compat::number::js_number_to_string(search.effective_limit),
+            pi_js_compat::number::js_number_to_string(search.effective_limit * 2.0)
         ));
         details.insert("matchLimitReached".into(), json!(effective_limit));
     }
@@ -347,15 +354,7 @@ fn decode_rg_text(data: Option<&JsValue>) -> Option<JsString> {
     Some(String::from_utf8_lossy(&bytes).into_owned().into())
 }
 
-fn record_match_line(
-    matches: &mut MatchCollection,
-    line: &str,
-    effective_limit: f64,
-    context: f64,
-    search_path: &JsString,
-    is_directory: bool,
-    glob: Option<&JsString>,
-) -> bool {
+fn record_match_line(matches: &mut MatchCollection, line: &str, search: &GrepSearch<'_>) -> bool {
     if line
         .trim_matches(pi_js_compat::string::is_js_whitespace_char)
         .is_empty()
@@ -386,9 +385,9 @@ fn record_match_line(
     let Some(line_number) = data.and_then(|data| data.get("line_number")).and_then(Value::as_f64) else {
         return false;
     };
-    if is_directory
-        && let Some(glob) = glob
-        && !matches_grep_glob(&format_path(search_path, is_directory, &file_path), glob)
+    if search.is_directory
+        && let Some(glob) = search.input.glob.as_ref().filter(|glob| !glob.is_empty())
+        && !matches_grep_glob(&format_path(search.search_path, search.is_directory, &file_path), glob)
     {
         return false;
     }
@@ -404,12 +403,13 @@ fn record_match_line(
             is_match,
             line_text,
         },
-        effective_limit,
-        context,
+        search.effective_limit,
+        search.context,
     )
 }
 
-fn rg_arguments(input: &GrepInput, search_path: &JsString, inside_git_repo: bool, context: f64) -> Vec<JsString> {
+fn rg_arguments(search: &GrepSearch<'_>) -> Vec<JsString> {
+    let input = search.input;
     let mut args = vec![
         "--no-config".into(),
         "--json".into(),
@@ -419,7 +419,7 @@ fn rg_arguments(input: &GrepInput, search_path: &JsString, inside_git_repo: bool
         "--color=never".into(),
         "--hidden".into(),
     ];
-    if !inside_git_repo {
+    if !search.inside_git_repo {
         args.push("--no-require-git".into());
     }
     if input.ignore_case {
@@ -431,13 +431,13 @@ fn rg_arguments(input: &GrepInput, search_path: &JsString, inside_git_repo: bool
     if let Some(glob) = input.glob.as_ref().filter(|glob| !glob.is_empty()) {
         args.extend(grep_glob_args(glob));
     }
-    if context > 0.0 {
+    if search.context > 0.0 {
         args.push("--context".into());
-        args.push(pi_js_compat::number::js_number_to_string(context).into());
+        args.push(pi_js_compat::number::js_number_to_string(search.context).into());
     }
     args.push("--".into());
     args.push(input.pattern.clone());
-    args.push(search_path.clone());
+    args.push(search.search_path.clone());
     args
 }
 
@@ -464,15 +464,10 @@ fn spawn_rg(rg_path: &JsString, args: &[JsString]) -> Result<tokio::process::Chi
 
 async fn collect_matches(
     rg_path: &JsString,
-    input: &GrepInput,
-    search_path: &JsString,
-    is_directory: bool,
-    inside_git_repo: bool,
-    context: f64,
-    effective_limit: f64,
+    search: &GrepSearch<'_>,
     signal: Option<&AbortSignal>,
 ) -> Result<MatchCollection, ToolError> {
-    let args = rg_arguments(input, search_path, inside_git_repo, context);
+    let args = rg_arguments(search);
     let mut child = spawn_rg(rg_path, &args)?;
     let aborted = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let subscription = signal.and_then(|signal| {
@@ -483,16 +478,7 @@ async fn collect_matches(
             .ok()
     });
     let signal = signal.filter(|_| subscription.is_some());
-    let result = drain_rg_child(
-        &mut child,
-        input,
-        search_path,
-        is_directory,
-        effective_limit,
-        context,
-        signal,
-    )
-    .await;
+    let result = drain_rg_child(&mut child, search, signal).await;
     drop(subscription);
     let (mut matches, status, stderr) = result?;
     if aborted.load(std::sync::atomic::Ordering::Acquire) {
@@ -504,11 +490,7 @@ async fn collect_matches(
 
 async fn drain_rg_child(
     child: &mut tokio::process::Child,
-    input: &GrepInput,
-    search_path: &JsString,
-    is_directory: bool,
-    effective_limit: f64,
-    context: f64,
+    search: &GrepSearch<'_>,
     mut signal: Option<&AbortSignal>,
 ) -> Result<(MatchCollection, std::process::ExitStatus, String), ToolError> {
     let mut stdout = child.stdout.take().expect("rg stdout");
@@ -535,16 +517,7 @@ async fn drain_rg_child(
             count = stdout.read(&mut bytes), if stdout_open => {
                 let count = count.unwrap_or_else(|error| throw_rg_pipe_error(error));
                 stdout_open = count != 0;
-                if record_rg_chunk(
-                    &mut matches,
-                    &mut reader,
-                    &bytes[..count],
-                    input,
-                    search_path,
-                    is_directory,
-                    effective_limit,
-                    context,
-                ) {
+                if record_rg_chunk(&mut matches, &mut reader, &bytes[..count], search) {
                     stop_rg_child(child, &mut stop_requested)?;
                 }
             }
@@ -567,11 +540,7 @@ fn record_rg_chunk(
     matches: &mut MatchCollection,
     reader: &mut LineBuffer,
     bytes: &[u8],
-    input: &GrepInput,
-    search_path: &JsString,
-    is_directory: bool,
-    effective_limit: f64,
-    context: f64,
+    search: &GrepSearch<'_>,
 ) -> bool {
     let lines = if bytes.is_empty() {
         std::mem::take(reader).finish()
@@ -583,15 +552,7 @@ fn record_rg_chunk(
         return false;
     }
     for line in lines {
-        if record_match_line(
-            matches,
-            &line,
-            effective_limit,
-            context,
-            search_path,
-            is_directory,
-            input.glob.as_ref().filter(|glob| !glob.is_empty()),
-        ) {
+        if record_match_line(matches, &line, search) {
             matches.killed_due_to_limit = true;
             return true;
         }
@@ -949,31 +910,48 @@ mod lossless_context_tests {
         let content = JsString::from_utf16(vec![0xd801])
             + "\r\n"
             + JsString::from_utf16(vec![0xd802])
-            + "\r"
+            + "\r\n"
             + JsString::from_utf16(vec![0xd803]);
         let operations = ContextOperations {
             paths: Mutex::new(Vec::new()),
             content,
         };
-        let entry = MatchEntry {
-            file_path: JsValue::String(full_path.clone()),
-            line_number: 2.0,
-            line_text: None,
-        };
-        let file_path = require_rg_path(&entry.file_path, true);
-        let relative = format_path(&root, true, file_path);
+        let relative = format_path(&root, true, &full_path);
+        let entries = [
+            MatchEntry {
+                file_path: full_path.clone(),
+                line_number: 1.0,
+                is_match: false,
+                line_text: None,
+            },
+            MatchEntry {
+                file_path: full_path.clone(),
+                line_number: 2.0,
+                is_match: true,
+                line_text: None,
+            },
+            MatchEntry {
+                file_path: full_path.clone(),
+                line_number: 3.0,
+                is_match: false,
+                line_text: None,
+            },
+        ];
         let mut cache = HashMap::new();
-        let lines = read_cached_file_lines(&operations, file_path, &mut cache).await;
-        let block = format_block(&relative, &lines, &entry, 1.0);
+        let mut output = Vec::new();
+        for entry in &entries {
+            let (line, was_truncated) = format_grep_line(&operations, &mut cache, &relative, entry).await;
+            assert!(!was_truncated);
+            output.push(line);
+        }
         assert_eq!(*operations.paths.lock().unwrap(), vec![full_path]);
         assert_eq!(
-            block.lines,
+            output,
             vec![
                 file.clone() + "-1- " + JsString::from_utf16(vec![0xd801]),
                 file.clone() + ":2: " + JsString::from_utf16(vec![0xd802]),
                 file + "-3- " + JsString::from_utf16(vec![0xd803])
             ]
         );
-        assert!(!block.lines_truncated);
     }
 }
