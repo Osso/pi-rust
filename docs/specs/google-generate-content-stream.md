@@ -4,12 +4,12 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 
 ## What it must do
 
-- [ ] Keep each text/thinking part in one response chunk as a separate content block. Merge continuation parts across chunks when their kind stays the same.
-- [ ] Treat a part with no text, a nonempty `thoughtSignature`, and no `functionCall` as an empty text part. The `thought` flag selects text or thinking, and the signature stays on that block. A function-call part must not create an extra empty text block.
-- [ ] Mark the stream finished only for a truthy `finishReason`. Convert tool calls to `toolUse` only when the mapped reason is `stop`; preserve `length` and error reasons. If the stream ends first, close the current block and then fail with `Google stream ended without finishReason`.
-- [ ] Apply chunk usage before reporting a truthy `promptFeedback.blockReason` as `Prompt blocked: ...`; retain usage and exact UTF-16 reason text in the error result. An empty block reason does not block the response.
-- [ ] Merge model headers before caller headers. Caller values replace matching names case-insensitively, and a caller `null` value removes an earlier header.
-- [ ] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
+- [x] Keep each text/thinking part in one response chunk as a separate content block. Merge continuation parts across chunks when their kind stays the same.
+- [x] Treat a part with no text, a nonempty `thoughtSignature`, and no `functionCall` as an empty text part. The `thought` flag selects text or thinking, and the signature stays on that block. A function-call part must not create an extra empty text block.
+- [x] Mark the stream finished only for a truthy `finishReason`. Convert tool calls to `toolUse` only when the mapped reason is `stop`; preserve `length` and error reasons. If the stream ends first, close the current block and then fail with `Google stream ended without finishReason`.
+- [x] Apply chunk usage before reporting a truthy `promptFeedback.blockReason` as `Prompt blocked: ...`; retain usage and exact UTF-16 reason text in the error result. An empty block reason does not block the response.
+- [x] Merge model headers before caller headers. Caller values replace matching names case-insensitively, and a caller `null` value removes an earlier header.
+- [x] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
 
 ## How it works
 
@@ -31,7 +31,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 
 ## Known gaps (current cycle)
 
-- [ ] Run the new current-source stream matrix after the implementation commit, then check the contract bullets it proves.
+No stream-specific gaps remain in the verified matrix. Broader SDK, ADC, and generic header-helper gaps are listed in the linked provider traces.
 
 ## Out of scope
 

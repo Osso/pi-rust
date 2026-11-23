@@ -30,7 +30,7 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 | `getDefaultHeaders` + `patchHttpOptions` + `Headers.append` semantics | `HeaderList`, `GoogleClient::request_headers` | differential request headers |
 | `NodeAuth.addKeyHeader` / `addGoogleAuthHeaders` | `request_headers` auth branch | differential headers |
 | `processStreamResponse` SSE split (`\n\n`, `\r\r`, `\r\n\r\n`), `data:` prefix, per-chunk error JSON, incomplete tail | `GoogleStream::next_chunk`, `take_sse_event`, `check_chunk_error` | differential ids 39-43 |
-| Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | `google_stream_repin_cases_match_frozen_for_both_adapters` (24 source cases; proof pending) |
+| Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | 24 actual-source cases in `differential_google_api.rs`; all pass |
 | `TextDecoder('utf-8', {stream:true})` | `Utf8Decoder` | differential id 43 (multibyte split) |
 | `throwErrorIfNotOK` (JSON vs text body, `ApiError.status`) | `read_http_error` | differential ids 33, 34 |
 | `JSON.stringify` wire formatting (integral numbers) | `js_json` | differential request bodies (e.g. `maxOutputTokens: 100`) |
@@ -41,7 +41,7 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 
 ## GenerateContent adapter stream re-pin (2026-11-23)
 
-UNVERIFIED: Studio and Vertex now use the current pin's separate-source header merge, preserve same-chunk part boundaries and signature-only parts, promote tool calls only for a mapped stop reason, fail after usage on `promptFeedback.blockReason`, and reject EOF without a truthy `finishReason`. `GoogleChunk.prompt_feedback.block_reason` retains UTF-16 text. The new 24-case actual-source differential is pending post-commit execution. The generic `provider_headers_to_record` utility row remains separately open.
+VERIFIED: Studio and Vertex use the current pin's separate-source header merge, preserve same-chunk part boundaries and signature-only parts, promote tool calls only for a mapped stop reason, fail after usage on `promptFeedback.blockReason`, and reject EOF without a truthy `finishReason`. `GoogleChunk.prompt_feedback.block_reason` retains UTF-16 text. The `google_api::` differential target passed 17 tests (2 isolated children ignored), including all 24 new actual-source cases. `cargo check`, Clippy, and fmt pass. The generic `provider_headers_to_record` utility row remains separately open.
 
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.
