@@ -636,7 +636,7 @@ impl TerminalColorSchemeQuery {
 pub trait RendererApi {
     fn do_render(&self) -> Result<(), CallbackError>;
     fn reset_render_state(&self);
-    fn handle_terminal_resize(&self) {}
+    fn mark_viewport_repaint_if_same_size(&self) {}
     fn before_terminal_start(&self) {}
     fn before_terminal_stop(&self);
     fn after_terminal_stop(&self) {}
@@ -1060,7 +1060,7 @@ impl TuiBase {
                 TerminalEvent::Input(data) => self.handle_terminal_input(&data),
                 TerminalEvent::Resize => {
                     if let Some(renderer) = self.renderer() {
-                        renderer.handle_terminal_resize();
+                        renderer.mark_viewport_repaint_if_same_size();
                     }
                     self.request_render(false);
                 }
@@ -3750,12 +3750,10 @@ impl TuiRenderer {
         let terminal = self.base.terminal();
         let terminal_columns = terminal.borrow().columns() as i64;
         let terminal_rows = terminal.borrow().rows() as i64;
-        !self.base.is_stopped()
-            && !self.base.is_rendering()
-            && !self.base.is_render_requested()
-            && !self.base.has_overlay()
-            && previous_width == terminal_columns
-            && previous_height == terminal_rows
+        let rendering_is_idle = !self.base.is_stopped() && !self.base.is_rendering();
+        let frame_can_be_updated = !self.base.is_render_requested() && !self.base.has_overlay();
+        let terminal_size_matches = previous_width == terminal_columns && previous_height == terminal_rows;
+        rendering_is_idle && frame_can_be_updated && terminal_size_matches
     }
 
     fn get_writable_render_region_rect(&self, state: &RenderRegionStateRef) -> Option<RenderRegionRect> {
@@ -3844,7 +3842,7 @@ impl TuiRenderer {
 }
 
 impl RendererApi for TuiRenderer {
-    fn handle_terminal_resize(&self) {
+    fn mark_viewport_repaint_if_same_size(&self) {
         let terminal = self.base.terminal();
         let (width, height) = {
             let terminal = terminal.borrow();
