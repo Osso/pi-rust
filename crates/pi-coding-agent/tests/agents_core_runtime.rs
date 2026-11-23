@@ -1,5 +1,6 @@
 //! Behavioral tests for agents-core runtime, registration, and mailbox flows.
 
+use crate::shared_oracle as oracle;
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -7,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use pi_agent_core::AgentMessage;
 use pi_agent_core::agent::types::AgentToolResult;
 use pi_ai::request::BoxFuture;
+use pi_coding_agent::bundled_extensions::agents_core::agent_name_tool::{RenameAgentParams, rename_agent};
 use pi_coding_agent::bundled_extensions::agents_core::control_runtime::{
     AgentSteeringRequest, AgentSteeringRuntimeBinding, CancelAgentParams, cancel_agent, request_agent_steering,
     steer_agent,
@@ -23,6 +25,7 @@ use pi_coding_agent::bundled_extensions::agents_core::shared::{
     ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory, empty_agent,
 };
 use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{SpawnAgentRuntimeInput, spawn_agent};
+use pi_coding_agent::bundled_extensions::agents_core::viewer::{ListAgentsParams, list_agents};
 use pi_coding_agent::core::desktop_notification::{DesktopNotification, DesktopNotificationHandle, DesktopNotifier};
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController, EventRequest};
 use pi_coding_agent::core::extensions::types::{
@@ -30,12 +33,14 @@ use pi_coding_agent::core::extensions::types::{
 };
 use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::multi_agent_store::{
-    AgentLifecycle, AgentSnapshot, MultiAgentStore, MultiAgentStoreOptions, SessionPersistence,
+    AgentLifecycle, AgentResult, AgentSnapshot, AgentTranscriptCommandResult, LifecycleNotificationLifecycle,
+    MultiAgentStore, MultiAgentStoreOptions, SessionPersistence,
 };
 use pi_coding_agent::core::session_control_db::{
     get_control_db_path, list_runtime_mailbox_messages, read_multi_agent_agent, write_session_metadata,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, SharedSessionManager};
+use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsValue as Value;
 
@@ -187,6 +192,7 @@ fn context_actions(
     control_db_path: String,
     agent_id: Option<String>,
     requires_agent_id: bool,
+    store: Option<Arc<MultiAgentStore>>,
 ) -> ExtensionContextActions {
     let mut actions = ExtensionContextActions {
         get_model: Arc::new(|| None),
@@ -215,6 +221,9 @@ fn context_actions(
         get_system_prompt: Arc::new(JsString::default),
         get_system_prompt_options: None,
     };
+    if let Some(store) = store {
+        actions.get_multi_agent_store = Some(Arc::new(move || Some(Arc::clone(&store))));
+    }
     if let Some(agent_id) = agent_id {
         actions.get_multi_agent_agent_id = Some(Arc::new(move || Some(agent_id.clone().into())));
     }
@@ -243,7 +252,7 @@ async fn test_context_with(
     agent_id: Option<String>,
     requires_agent_id: bool,
 ) -> (ExtensionRunner, ExtensionContext) {
-    test_context_with_extensions(test, session_manager, ui, agent_id, requires_agent_id, Vec::new()).await
+    test_context_with_extensions(test, session_manager, ui, agent_id, requires_agent_id, Vec::new(), None).await
 }
 
 async fn test_context_with_extensions(
@@ -253,6 +262,7 @@ async fn test_context_with_extensions(
     agent_id: Option<String>,
     requires_agent_id: bool,
     extensions: Vec<pi_coding_agent::core::extensions::Extension>,
+    store: Option<Arc<MultiAgentStore>>,
 ) -> (ExtensionRunner, ExtensionContext) {
     let runtime = create_extension_runtime();
     let storage = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(pi_js_compat::js_json::JsObject::new());
@@ -262,7 +272,7 @@ async fn test_context_with_extensions(
     runner
         .bind_core(
             actions(),
-            context_actions(test.control_db_path.clone(), agent_id, requires_agent_id),
+            context_actions(test.control_db_path.clone(), agent_id, requires_agent_id, store),
             None,
         )
         .unwrap();
@@ -271,6 +281,27 @@ async fn test_context_with_extensions(
     }
     let ctx = runner.create_context();
     (runner, ctx)
+}
+
+async fn test_context_with_store(
+    test: &TestDir,
+    store: Option<Arc<MultiAgentStore>>,
+    agent_id: Option<String>,
+    requires_agent_id: bool,
+) -> (ExtensionRunner, ExtensionContext) {
+    let session_manager = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).expect("session"),
+    ));
+    test_context_with_extensions(
+        test,
+        session_manager,
+        None,
+        agent_id,
+        requires_agent_id,
+        Vec::new(),
+        store,
+    )
+    .await
 }
 
 fn seed_child(store: &Arc<MultiAgentStore>, test: &TestDir, id: &str, transcript_session: &str) -> AgentSnapshot {
@@ -2311,6 +2342,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
             "close_agent",
             "contact_parent",
             "list_agents",
+            "rename_agent",
             "send_agent_message",
             "set_agent_model",
             "spawn_agent",
@@ -2382,6 +2414,266 @@ async fn registration_exposes_the_source_tools_and_commands() {
     );
 }
 
+#[test]
+fn rename_agent_store_validates_before_lookup_and_requires_persistence() {
+    let store = MultiAgentStore::new(MultiAgentStoreOptions::default());
+    let missing_id = JsString::from("missing");
+    let validation_error = "Agent display name must be non-blank and contain no control or line separator characters";
+    for invalid_name in [
+        "",
+        " \u{00a0}\u{feff}",
+        "a\u{0000}b",
+        "a\u{0085}b",
+        "a\u{2028}b",
+        "a\u{2029}b",
+    ] {
+        let error = store
+            .rename_agent(&missing_id, &JsString::from(invalid_name))
+            .unwrap_err();
+        assert_eq!(error.message(), validation_error);
+    }
+
+    assert_eq!(
+        store.rename_agent(&missing_id, &JsString::from("New name")).unwrap(),
+        AgentTranscriptCommandResult::NotFound {
+            agent_id: missing_id.clone()
+        }
+    );
+
+    let in_memory_store = MultiAgentStore::new(MultiAgentStoreOptions::default());
+    let agent = empty_agent("agent_in_memory");
+    in_memory_store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    let error = in_memory_store
+        .rename_agent(&agent.id, &JsString::from("New name"))
+        .unwrap_err();
+    assert_eq!(error.message(), "Renaming an agent requires a persisted store");
+}
+
+#[test]
+fn rename_agent_rejects_a_missing_persisted_row() {
+    let test = test_dir();
+    let store = MultiAgentStore::new(MultiAgentStoreOptions::default());
+    let persistence = TestPersistence {
+        control_db_path: test.control_db_path.clone(),
+        session_path: test.session_path.clone(),
+    };
+    store.set_persistence_session_manager(Some(&persistence));
+    let agent = empty_agent("agent_missing_persisted_row");
+    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+
+    let error = store.rename_agent(&agent.id, &JsString::from("New name")).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Persisted agent agent_missing_persisted_row metadata update was rejected"
+    );
+    assert_eq!(store.get_agent(&agent.id).unwrap().display_name, agent.display_name);
+}
+
+#[test]
+fn rename_agent_propagates_clock_failure_before_persistence() {
+    let test = test_dir();
+    let store = MultiAgentStore::new(MultiAgentStoreOptions {
+        now: Some(Arc::new(|| Err(CallbackError::new("clock failure")))),
+    });
+    let persistence = TestPersistence {
+        control_db_path: test.control_db_path.clone(),
+        session_path: test.session_path.clone(),
+    };
+    store.set_persistence_session_manager(Some(&persistence));
+    let agent = empty_agent("agent_clock_failure");
+    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+
+    let error = store.rename_agent(&agent.id, &JsString::from("New name")).unwrap_err();
+    assert_eq!(error.message(), "clock failure");
+    assert_eq!(store.get_agent(&agent.id).unwrap().display_name, agent.display_name);
+    assert!(
+        read_multi_agent_agent(&test.control_db_path, &test.session_path, &agent.id)
+            .expect("read persisted agent")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn rename_agent_tool_guards_child_context_and_store_presence() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child_named(
+        &store,
+        &test,
+        "agent_rename_guard",
+        "rename-guard-session",
+        "Original task",
+    );
+    let params = |agent_id: &str, display_name: &str| RenameAgentParams {
+        agent_id: agent_id.into(),
+        display_name: display_name.into(),
+    };
+
+    let (_runner, child_context) = test_context_with_store(
+        &test,
+        Some(Arc::clone(&store)),
+        Some(child.id.to_utf8().expect("agent id is scalar")),
+        false,
+    )
+    .await;
+    let error = rename_agent(&child_context, params("agent_rename_guard", "Changed")).unwrap_err();
+    assert_eq!(error.to_string(), "rename_agent is controlled by the main thread");
+
+    let (_runner, required_context) = test_context_with_store(&test, None, None, true).await;
+    let error = rename_agent(&required_context, params("agent_rename_guard", "Changed")).unwrap_err();
+    assert_eq!(error.to_string(), "rename_agent is controlled by the main thread");
+
+    let (_runner, missing_store_context) = test_context_with_store(&test, None, None, false).await;
+    let error = rename_agent(&missing_store_context, params("agent_rename_guard", "Changed")).unwrap_err();
+    assert_eq!(error.to_string(), "rename_agent requires a multi-agent store");
+
+    let (_runner, main_context) = test_context_with_store(&test, Some(Arc::clone(&store)), None, false).await;
+    let error = rename_agent(&main_context, params("missing", "Changed")).unwrap_err();
+    assert_eq!(error.to_string(), "Agent not found: missing");
+    assert_eq!(store.get_agent(&child.id).unwrap().display_name, "Original task");
+}
+
+#[tokio::test]
+async fn rename_agent_tool_trims_name_and_preserves_child_identity() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child_named(
+        &store,
+        &test,
+        "agent_rename_success",
+        "rename-success-session",
+        "Original task",
+    );
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&updates);
+    let _subscription = store.subscribe_agent_updates(move |previous, current| {
+        observed
+            .lock()
+            .expect("update observations")
+            .push((previous.display_name.clone(), current.display_name.clone()));
+        Ok(())
+    });
+    let (_runner, context) = test_context_with_store(&test, Some(Arc::clone(&store)), None, false).await;
+    let result = rename_agent(
+        &context,
+        RenameAgentParams {
+            agent_id: child.id.clone(),
+            display_name: "  Renamed task  ".into(),
+        },
+    )
+    .expect("rename tool");
+
+    let agent_id = child.id.to_utf8().expect("agent id is scalar");
+    assert_eq!(
+        text(&result).to_utf8().expect("result text is scalar"),
+        format!("Renamed {agent_id} to \"Renamed task\".")
+    );
+    let details = result.details.as_ref().expect("tool details");
+    let expected_name = JsString::from("Renamed task");
+    assert_eq!(details["agentId"].as_string(), Some(&child.id));
+    assert_eq!(details["displayName"].as_string(), Some(&expected_name));
+
+    let updated = store.get_agent(&child.id).expect("renamed child");
+    assert_eq!(updated.id, child.id);
+    assert_eq!(updated.display_name, expected_name);
+    assert_eq!(updated.lifecycle, child.lifecycle);
+    assert_eq!(updated.transcript, child.transcript);
+    assert_eq!(updated.model, child.model);
+    assert_eq!(updated.updated_at, child.updated_at);
+    assert_eq!(
+        updates.lock().expect("update observations").as_slice(),
+        &[(child.display_name.clone(), expected_name.clone())]
+    );
+    let persisted = read_multi_agent_agent(&test.control_db_path, &test.session_path, &child.id)
+        .expect("read persisted agent")
+        .expect("persisted child");
+    assert_eq!(persisted.display_name, expected_name);
+    assert_eq!(persisted.transcript, child.transcript);
+    let listing = list_agents(&store, &ListAgentsParams::default()).expect("list renamed agent");
+    let listing_text = text(&listing).to_utf8().expect("agent list text is scalar");
+    assert!(listing_text.contains(&format!("id={agent_id}")));
+    assert!(listing_text.contains("Renamed task"));
+    assert_eq!(
+        store.list_agents().iter().filter(|agent| agent.id == child.id).count(),
+        1
+    );
+
+    let mut completed = updated;
+    completed.lifecycle = AgentLifecycle::Completed;
+    completed.result = Some(AgentResult {
+        duration_ms: None,
+        file_refs: None,
+        summary: Some("Finished".into()),
+        tool_call_id: None,
+    });
+    store
+        .publish_terminal_outbox_snapshot(&completed)
+        .expect("publish renamed child completion");
+    let notifications = store
+        .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Completed)
+        .expect("list completion notifications");
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(
+        notifications[0].body.as_ref(),
+        Some(&JsString::from("Renamed task completed: Finished"))
+    );
+}
+
+#[test]
+fn rename_agent_persistence_roundtrips_bidirectionally_with_frozen_typescript() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child_named(
+        &store,
+        &test,
+        "agent_rename_wire",
+        "rename-wire-session",
+        "Original task",
+    );
+    let session_path = test.session_path.to_utf8().expect("session path is scalar");
+    let mut ts = oracle::TsOracle::spawn(
+        "multi-agent-store-oracle.ts",
+        "packages/coding-agent/src/core/multi-agent-store.ts",
+    );
+
+    let ts_write = ts.request(&serde_json::json!({
+        "id": 1,
+        "steps": [{
+            "op": "renamePersistedAgent",
+            "args": [test.control_db_path, session_path, child.id.to_utf8().unwrap(), "  Source name  "]
+        }]
+    }));
+    assert_eq!(ts_write["ok"], true, "TypeScript write failed: {ts_write}");
+    assert_eq!(
+        ts_write["output"][0]["ok"], true,
+        "TypeScript rename failed: {ts_write}"
+    );
+    assert_eq!(ts_write["output"][0]["value"]["agent"]["displayName"], "Source name");
+    let rust_read = read_multi_agent_agent(&test.control_db_path, &test.session_path, &child.id)
+        .expect("read TypeScript-written agent")
+        .expect("persisted child");
+    assert_eq!(rust_read.display_name, "Source name");
+
+    let rust_write = store
+        .rename_agent(&child.id, &JsString::from("  Rust name  "))
+        .expect("Rust rename");
+    let AgentTranscriptCommandResult::Ok(rust_agent) = rust_write else {
+        panic!("persisted child was not renamed");
+    };
+    assert_eq!(rust_agent.display_name, "Rust name");
+
+    let ts_read = ts.request(&serde_json::json!({
+        "id": 2,
+        "steps": [{
+            "op": "readPersistedAgent",
+            "args": [test.control_db_path, session_path, child.id.to_utf8().unwrap()]
+        }]
+    }));
+    assert_eq!(ts_read["ok"], true, "TypeScript read failed: {ts_read}");
+    assert_eq!(ts_read["output"][0]["ok"], true, "TypeScript restore failed: {ts_read}");
+    assert_eq!(ts_read["output"][0]["value"]["displayName"], "Rust name");
+}
+
 #[tokio::test]
 async fn background_command_reports_unavailable_and_validation_errors() {
     let test = test_dir();
@@ -2415,6 +2707,7 @@ async fn background_command_reports_unavailable_and_validation_errors() {
         None,
         false,
         vec![extension],
+        None,
     )
     .await;
     let command = runner.get_command("bg").expect("bg command").handler;
@@ -2470,7 +2763,7 @@ async fn background_construction_failure_preserves_frozen_utf16_notification() {
         SessionManager::in_memory(Some(&test.cwd.clone().into()), None).unwrap(),
     ));
     let (runner, _) =
-        test_context_with_extensions(&test, manager, Some(ui.clone()), None, false, vec![extension]).await;
+        test_context_with_extensions(&test, manager, Some(ui.clone()), None, false, vec![extension], None).await;
     let command = runner.get_command("bg").unwrap().handler;
     command("task".into(), runner.create_command_context()).await.unwrap();
     let notifications = ui.notifications.lock().unwrap().clone();
@@ -2765,7 +3058,7 @@ async fn wait_slice_uses_latest_model_request_and_does_not_cancel_active_agents(
     let session = Arc::new(Mutex::new(
         SessionManager::open(&JsString::from(&test.session_path), None, None).unwrap(),
     ));
-    let (runner, ctx) = test_context_with_extensions(&test, session, None, None, false, vec![extension]).await;
+    let (runner, ctx) = test_context_with_extensions(&test, session, None, None, false, vec![extension], None).await;
     let mut event: pi_coding_agent::core::extensions::types::ExtensionEvent =
         pi_js_compat::js_json::from_value(&json!({"type":"model_request_start"}))
             .expect("model_request_start extension event");

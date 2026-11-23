@@ -159,6 +159,12 @@ The runtime mapping is explicit: `session_factories.rs::create_child_agent_sessi
 
 `repin_multi_agent_store::main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways` runs the pinned `messaging.ts` and `MultiAgentStore` through `oracle/main-parent-mailbox-oracle.mts`, then cross-reads mailbox rows and runtime IPC in Rust and TypeScript. The pinned `mailbox-child-to-main-parent.test.ts` passes 2/2 (`/tmp/pi-rust-repin2/storage2/frozen-mailbox-child-main.log`). VERIFIED: the new native integration test reproduced `target_not_found` before the store fix; its first post-fix run passed, and the final reciprocal checks are pending after the assertion additions.
 
+## Re-pin 258073c32 persisted rename
+
+VERIFIED: `MultiAgentStore.renameAgent` validates the raw display name before agent lookup, rejects blank/control/line-separator names, returns `not_found` before checking persistence, requires a persisted store, samples the update clock, trims with JavaScript whitespace rules, writes the display name, updates the in-memory snapshot and notifies update listeners. Rust adds only `MultiAgentStore::rename_agent` for this method and calls the existing display-name control-DB writer; it preserves the persisted timestamp and other agent fields.
+
+VERIFIED: `agents_core_runtime::rename_agent_persistence_roundtrips_bidirectionally_with_frozen_typescript` uses the pinned TypeScript store to write a name that Rust reads from the same control-DB row, then uses Rust to write a second name that a fresh pinned TypeScript store reads. Validation, lookup/persistence ordering, clock failure, listener notification and unchanged agent fields are covered by the focused `rename_agent_*` tests. This closes only the rename method; the current `multi-agent-store.ts` re-pin row remains open for its other branches.
+
 ## Discrepancies / gaps
 
 - The historical claim that mailbox JSON key order was unobservable was not an approved deviation. Current persistence/wire parity requires the distinct frozen constructor and copyMessage orders; the storage-3 byte-level RED above supersedes that claim. Parsed-value differentials alone do not prove this boundary.

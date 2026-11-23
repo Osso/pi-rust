@@ -2,6 +2,7 @@
 //! (`packages/coding-agent/extensions/agents-core/src`).
 
 pub mod agent_model_tool;
+pub mod agent_name_tool;
 pub mod child_report;
 pub mod child_response;
 pub mod control_runtime;

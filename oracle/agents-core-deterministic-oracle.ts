@@ -301,6 +301,9 @@ async function main(): Promise<void> {
 		"spawnPromptValidationMessage", "backgroundPromptValidationMessage",
 		"result", "errorResult", "emptyResult", "listAgents", "assertNoWaitAgentsParams",
 	]);
+	const renameTool = loadFrozenModule<{ registerRenameAgentTool(pi: unknown): void }>(
+		`${sourceRoot}/agent-name-tool.ts`, [],
+	);
 	const viewer = loadFrozenModule<Pick<Api, "agentViewer">>(
 		resolve(sourceRoot, "../../agent-viewer/src/runtime.ts"), ["agentViewer"],
 	);
@@ -316,7 +319,10 @@ async function main(): Promise<void> {
 		listAgents: runtime.listAgents,
 		agentViewer: viewer.agentViewer,
 		registerAgentsCoreTools: runtime.registerAgentsCoreTools,
-		registerAllTools: runtime.default,
+		registerAllTools: (pi, options) => {
+			runtime.default(pi, options);
+			renameTool.registerRenameAgentTool(pi);
+		},
 		assertNoWaitAgentsParams: runtime.assertNoWaitAgentsParams,
 	});
 }

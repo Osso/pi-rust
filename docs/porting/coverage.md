@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 482, `gap` 23, `partial` 10, `todo` 331.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 483, `gap` 23, `partial` 10, `todo` 330.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -312,7 +312,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/agent-viewer/src/index.ts` | 6 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/agent_viewer/mod.rs` | Re-pin 258073c32 delta is import ordering only. Factory forwarding and registration remain covered; `agents_core_runtime::registration_exposes_the_source_tools_and_commands` passes 1/1. [Traceability](traceability/agent-viewer.md). |
 | `coding-agent/extensions/agent-viewer/src/runtime.ts` | 261 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/viewer.rs` | Re-pin 258073c32 delta is import ordering and formatting only. Existing selector, output, persistence and registration proof remains; the new pre-creation child end_turn boundary passes the native trace tests and frozen lifecycle differential. [Traceability](traceability/agent-viewer.md). |
 | `coding-agent/extensions/agents-core/src/agent-model-tool.ts` | 150 | — | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_model_tool.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_model_tool.rs`; Whole source audit; nine current frozen/native model-tool tests, effective model/effort and current/next request behavior, bidirectional process-owned SQLite state; production bound live-surface RED/GREEN; [traceability](traceability/agent-model-tool.md). |
-| `coding-agent/extensions/agents-core/src/agent-name-tool.ts` | 40 | — | todo | — | new on master |
+| `coding-agent/extensions/agents-core/src/agent-name-tool.ts` | 40 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs`, `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` | VERIFIED: main-thread guards, validation/lookup order, exact result metadata, child `exclude_tools`, listing/completion name, and bidirectional persisted-name cross-read pass. [Traceability](traceability/agent-name-tool.md). |
 | `coding-agent/extensions/agents-core/src/attach-session-lookup.ts` | 102 | — | todo | — | new on master |
 | `coding-agent/extensions/agents-core/src/attachment.ts` | 338 | — | todo | — | new on master |
 | `coding-agent/extensions/agents-core/src/child-report.ts` | 79 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/child_report.rs` | Re-pin 258073c32: require current-task public narration or a successful linked `contact_parent` delivery; child-only `end_turn` rejects no-prompt/no-report branches and preserves the core tool on success. Frozen response matrix, guarded-tool behavior and description/guideline assertions pass. [Traceability](traceability/child-response.md). |

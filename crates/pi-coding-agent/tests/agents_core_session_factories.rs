@@ -1112,7 +1112,7 @@ async fn goal_extension_factory_is_filtered_from_child_sessions() {
 async fn child_agent_tools_append_control_tools_in_order() {
     let env = test_env_with_settings(Some(json!({
         "agents": {
-            "explore": {"tools": ["read", "end_turn", "grep"]}
+            "explore": {"tools": ["read", "end_turn", "grep", "rename_agent"]}
         }
     })))
     .await;
@@ -1125,21 +1125,26 @@ async fn child_agent_tools_append_control_tools_in_order() {
         .await
         .expect("child session");
     let captured_options = captured.options.lock().expect("options");
+    let options = captured_options.as_ref().expect("options");
     assert_eq!(
-        captured_options
-            .as_ref()
-            .expect("options")
-            .tools
-            .clone()
-            .expect("tools"),
+        options.tools.clone().expect("tools"),
         vec![
             "read".to_owned(),
             "end_turn".to_owned(),
             "grep".to_owned(),
+            "rename_agent".to_owned(),
             "ask_questions".to_owned(),
             "contact_parent".to_owned(),
             "send_agent_message".to_owned(),
+            "spawn_agent".to_owned(),
         ]
+    );
+    assert!(
+        options
+            .exclude_tools
+            .as_ref()
+            .expect("excluded tools")
+            .contains(&"rename_agent".to_owned())
     );
 }
 

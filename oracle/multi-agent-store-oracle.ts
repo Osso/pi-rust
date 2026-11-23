@@ -37,6 +37,17 @@ const LIFECYCLE_VALUES = new Set(["completed", "failed", "waiting_for_input"]);
 
 function executeStep(store: StoreLike, step: StoreStep): StepResult {
 	try {
+		if (step.op === "renamePersistedAgent" || step.op === "readPersistedAgent") {
+			const [controlDbPath, sessionPath, agentId] = step.args;
+			store.restoreFromSessionManager({
+				getMetadataControlDbPath: () => controlDbPath,
+				getSessionFile: () => sessionPath,
+			});
+			const value = step.op === "renamePersistedAgent"
+				? store.renameAgent(agentId, step.args[3])
+				: store.getAgent(agentId) ?? null;
+			return { ok: true, value };
+		}
 		if (step.op === "probeRestoreListeners") {
 			const [controlDbPath, sessionPath, running, terminal] = step.args;
 			const counts = { transitions: 0, lifecycle: 0, updates: 0 };

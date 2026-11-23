@@ -1,6 +1,6 @@
 # Agents-core runtime
 
-The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at frozen `4f9e6f8a4`. Its [module trace](../porting/traceability/agents-core.md) maps source declarations, branches and proof.
+The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at frozen `4f9e6f8a4`; re-pin additions at `258073c32` are recorded in its [module trace](../porting/traceability/agents-core.md). The trace maps source declarations, branches and proof.
 
 ## What it must do
 
@@ -20,6 +20,12 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
 - [x] Child construction and transcript errors fail explicitly. Resume reservation errors propagate after attachment admission; they do not become successful undispatched results. Shutdown and disposal run in source order; a child shutdown does not invalidate shared parent dispatches.
 
+### Agent naming
+
+- [x] The main extension registers `rename_agent` with the pinned schema and no-approval metadata. Child-session options exclude it, and child or agent-ID-required contexts reject direct calls.
+- [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, lifecycle, transcript, model and stored timestamp.
+- [x] Success returns the pinned confirmation text and `{ agentId, displayName }` details. Agent listing and a later completion notification use the new name.
+
 ### Coordination and lifecycle
 
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Captured agent order selects terminal wakes.
@@ -38,11 +44,13 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ## How it works
 
 - [Frozen symbol/branch trace and proof ledger](../porting/traceability/agents-core.md).
+- [`rename_agent` trace](../porting/traceability/agent-name-tool.md) and [store persistence trace](../porting/traceability/multi-agent-store.md).
 - [Wait slice](agent-wait-slice.md), [mailbox tools](agent-mailbox-tools.md), [runtime acceptance](../porting/traceability/runtime-mailbox-acceptance.md).
 
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — public request routing, runtime handles, formatting and artifact roots.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs` and `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — main-thread rename registration, validation and persisted display-name update.
 - `session_factories.rs`, `spawn_attach_runtime.rs` — child construction, profile admission, attachments and recovery.
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
 - `wait_runtime.rs`, `mailbox_runtime.rs`, `registration.rs`, `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
@@ -54,6 +62,8 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
+- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle.
+- `agents_core_session_factories.rs` and `differential_agents_core_deterministic.rs` — child exclusion and full tool registration metadata.
 
 ## Known gaps (current cycle)
 
