@@ -225,7 +225,7 @@ fn null_birth_defaults_once_and_unknown_status_projects_failed_not_throw() {
 }
 
 #[test]
-fn frozen_source_limit_zero_discrepancy_fixture() {
+fn zero_delivery_limit_leaves_source_and_native_rows_pending() {
     let t = tempfile::tempdir().unwrap();
     let db = t
         .path()
@@ -246,16 +246,7 @@ fn frozen_source_limit_zero_discrepancy_fixture() {
     );
     step(&mut ts, "registerSelf", json!([db, address(), null]));
     let taken = step(&mut ts, "takeAll", json!([db, address(), 0]));
-    let source_claims: Vec<_> = taken
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| json!([row["storeRef"]["messageId"], row["status"]]))
-        .collect();
-    assert_eq!(
-        source_claims,
-        vec![json!(["zero1", "claimed"]), json!(["zero2", "claimed"])]
-    );
+    assert!(taken.as_array().unwrap().is_empty());
     let native_db = t
         .path()
         .join("native.sqlite")
@@ -327,7 +318,7 @@ fn lone_surrogate_receipt_does_not_alias_a_replacement_character_db_key() {
 }
 
 #[test]
-fn frozen_source_empty_host_retry_discrepancy_fixture() {
+fn empty_host_retry_matches_pinned_source_and_is_idempotent() {
     let t = tempfile::tempdir().unwrap();
     let db = t
         .path()
@@ -340,13 +331,8 @@ fn frozen_source_empty_host_retry_discrepancy_fixture() {
     data["recipientHost"] = json!("");
     let response=ts.request(&json!({"id":1,"steps":[{"op":"call","args":["enqueueStoredRuntimeMailboxMessage",[db,data]]},{"op":"call","args":["enqueueStoredRuntimeMailboxMessage",[db,data]]}]}));
     assert_eq!(response["output"][0]["ok"], json!(true));
-    assert_eq!(response["output"][1]["ok"], json!(false));
-    assert_eq!(
-        response["output"][1],
-        json!({"ok":false,"error":{
-            "name":"Error", "message":"Runtime mailbox store reference conflicts with canonical mailbox row: /fixture/source.jsonl#empty-host"
-        }})
-    );
+    assert_eq!(response["output"][1]["ok"], json!(true));
+    assert_eq!(response["output"][1]["value"], response["output"][0]["value"]);
     let native_retry = enqueue_stored_runtime_mailbox_message(&db, &js_json::from_value(&data).unwrap()).unwrap();
     assert_eq!(json!(native_retry), response["output"][0]["value"]);
     step(&mut ts, "registerSelf", json!([db, address(), null]));
@@ -356,7 +342,7 @@ fn frozen_source_empty_host_retry_discrepancy_fixture() {
             .unwrap()
             .len(),
         1,
-        "first empty-host enqueue routes locally; only retry is inconsistent"
+        "retries with an empty recipient host stay idempotent"
     );
 }
 
