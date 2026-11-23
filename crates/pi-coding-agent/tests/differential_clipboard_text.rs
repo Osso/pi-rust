@@ -149,6 +149,25 @@ fn tool_trace(root: &Path) -> Vec<Value> {
         .collect()
 }
 
+fn assert_detached_writers(root: &Path, config: &Value) {
+    let Some(tools) = config.get("detachedTools").and_then(Value::as_array) else {
+        return;
+    };
+    let parent_group = config["parentPgid"].as_i64().expect("parent process group");
+    for tool in tools {
+        let name = tool.as_str().expect("detached tool name");
+        let child_group = std::fs::read_to_string(root.join(format!("{name}.pgid")))
+            .expect("detached writer process group")
+            .trim()
+            .parse::<i64>()
+            .expect("numeric process group");
+        assert_ne!(
+            child_group, parent_group,
+            "{name} must leave its parent's process group"
+        );
+    }
+}
+
 fn await_tools(root: &Path, config: &Value) {
     if config["asyncError"] != true && config["tools"]["which"] == 0 && config["tools"].get("wl-copy").is_some() {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -177,6 +196,8 @@ fn compare_processes(root: &Path, config: &Value, source: Output, native: Output
     let native_root = root.join("native");
     await_tools(&source_root, config);
     await_tools(&native_root, config);
+    assert_detached_writers(&source_root, config);
+    assert_detached_writers(&native_root, config);
     let report = |root: &Path| parse_lossless(std::fs::read_to_string(root.join("result.json")).unwrap()).unwrap();
     if async_error {
         // Promise continuation vs next-tick error ordering is a scheduling gap;
@@ -377,6 +398,27 @@ fn cases() -> Vec<(&'static str, Value)> {
     );
     early["earlyExit"] = json!(["wl-copy"]);
     cases.push(("early-wl-copy-epipe", early));
+    let mut early_xclip = case("linux", x11.clone(), json!({"xclip":27,"xsel":0}), false, false);
+    early_xclip["earlyExit"] = json!(["xclip"]);
+    cases.push(("early-xclip-epipe-xsel", early_xclip));
+    let mut x11_timeout = case("linux", x11.clone(), json!({"xclip":0,"xsel":0}), false, false);
+    x11_timeout["delayRead"] = json!({"xclip":7});
+    cases.push(("x11-writer-timeout-xsel", x11_timeout));
+    #[cfg(target_os = "linux")]
+    {
+        let mut x11_detached = case("linux", x11.clone(), json!({"xclip":0}), false, false);
+        x11_detached["detachedTools"] = json!(["xclip"]);
+        cases.push(("x11-writer-detached", x11_detached));
+        let mut wayland_detached = case(
+            "linux",
+            json!({"WAYLAND_DISPLAY":"fixture","XDG_SESSION_TYPE":"wayland"}),
+            json!({"which":0,"wl-copy":0}),
+            false,
+            false,
+        );
+        wayland_detached["detachedTools"] = json!(["wl-copy"]);
+        cases.push(("wayland-writer-detached", wayland_detached));
+    }
     let mut missing = case(
         "linux",
         json!({"DISPLAY":":fixture","WAYLAND_DISPLAY":"fixture"}),
@@ -456,6 +498,38 @@ async fn clipboard_text_execsync_timeout() {
     run_matrix(Some("execsync-whole-call-timeout")).await;
 }
 
+#[tokio::test]
+async fn clipboard_text_detached_writer_timeout() {
+    run_matrix(Some("x11-writer-timeout-xsel")).await;
+}
+
+#[cfg(target_os = "linux")]
+fn process_group_of(pid: u32) -> i64 {
+    let output = Command::new("ps")
+        .args(["-o", "pgid=", "-p", &pid.to_string()])
+        .output()
+        .expect("query process group");
+    assert!(output.status.success(), "ps must report the test process group");
+    String::from_utf8(output.stdout)
+        .expect("numeric process group output")
+        .trim()
+        .parse()
+        .expect("numeric process group")
+}
+
+#[cfg(target_os = "linux")]
+fn with_parent_process_group(mut config: Value) -> Value {
+    if config.get("detachedTools").is_some() {
+        config["parentPgid"] = json!(process_group_of(std::process::id()));
+    }
+    config
+}
+
+#[cfg(not(target_os = "linux"))]
+fn with_parent_process_group(config: Value) -> Value {
+    config
+}
+
 async fn run_matrix(selected: Option<&str>) {
     if let Some(root) = std::env::var_os("PI_CLIPBOARD_TEXT_CHILD") {
         run_native_child(Path::new(&root)).await;
@@ -463,14 +537,18 @@ async fn run_matrix(selected: Option<&str>) {
     }
     let lock = mode_harness::read_source_lock();
     mode_harness::verify_source_head(&lock);
-    // Frozen clipboard.ts:92-103 never awaits wl-copy's status. Nonzero exit
+    // Frozen clipboard.ts:113-127 never awaits wl-copy's status. Nonzero exit
     // must not trigger X11 fallback after successful spawn/stdin/end/unref.
     for (name, config) in cases().into_iter().filter(|(name, _)| {
         selected.map_or(
-            *name != "execsync-whole-call-timeout" && *name != "osc-broken-pipe" && !name.starts_with("async-spawn"),
+            *name != "execsync-whole-call-timeout"
+                && *name != "x11-writer-timeout-xsel"
+                && *name != "osc-broken-pipe"
+                && !name.starts_with("async-spawn"),
             |selected| selected == *name,
         )
     }) {
+        let config = with_parent_process_group(config);
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let bin = root.join("bin");

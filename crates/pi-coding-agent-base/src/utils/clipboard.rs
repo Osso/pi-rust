@@ -9,9 +9,10 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
 use tokio::io::AsyncWriteExt;
+use tokio::time::timeout;
 
 use crate::utils::child_process::{
-    ChildStdio, ChildStdioOptions, SpawnSyncOptions, node_error_code, spawn_process, spawn_sync,
+    ChildStdio, ChildStdioOptions, SpawnSyncOptions, node_error_code, spawn_detached_process, spawn_sync,
 };
 use crate::utils::clipboard_image::{ClipboardEnvironment, is_wayland_session};
 use crate::utils::clipboard_native::{ClipboardError, ClipboardModule};
@@ -65,7 +66,7 @@ pub async fn copy_to_clipboard(
         copied = match platform {
             "darwin" => run_shell_with_input("pbcopy", text),
             "win32" => run_shell_with_input("clip", text),
-            _ => copy_on_linux(text, environment),
+            _ => copy_on_linux(text, environment).await,
         };
     }
     if remote || !copied {
@@ -79,7 +80,7 @@ pub async fn copy_to_clipboard(
     }
 }
 
-fn copy_on_linux(text: &str, environment: &ClipboardEnvironment) -> bool {
+async fn copy_on_linux(text: &str, environment: &ClipboardEnvironment) -> bool {
     if environment
         .variable("TERMUX_VERSION")
         .is_some_and(|value| !value.is_empty())
@@ -95,13 +96,49 @@ fn copy_on_linux(text: &str, environment: &ClipboardEnvironment) -> bool {
         if run_shell("which wl-copy", None, None) && spawn_wl_copy(text) {
             return true;
         }
-        return has_x11_display && copy_to_x11_clipboard(text);
+        return has_x11_display && copy_to_x11_clipboard(text).await;
     }
-    has_x11_display && copy_to_x11_clipboard(text)
+    has_x11_display && copy_to_x11_clipboard(text).await
 }
 
-fn copy_to_x11_clipboard(text: &str) -> bool {
-    run_shell_with_input("xclip -selection clipboard", text) || run_shell_with_input("xsel --clipboard --input", text)
+async fn copy_to_x11_clipboard(text: &str) -> bool {
+    run_detached_clipboard_writer("xclip", &["-selection", "clipboard"], text).await
+        || run_detached_clipboard_writer("xsel", &["--clipboard", "--input"], text).await
+}
+
+async fn run_detached_clipboard_writer(command: &str, arguments: &[&str], text: &str) -> bool {
+    let mut child = match spawn_detached_process(
+        command,
+        arguments,
+        ChildStdioOptions {
+            stdin: ChildStdio::Pipe,
+            stdout: ChildStdio::Ignore,
+            stderr: ChildStdio::Ignore,
+        },
+    ) {
+        Ok(child) => child,
+        Err(_) => return false,
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        return false;
+    };
+    let result = timeout(COPY_TIMEOUT, async {
+        let _ = stdin.write_all(text.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+        child.wait().await
+    })
+    .await;
+    match result {
+        Ok(Ok(status)) => status.success(),
+        Ok(Err(_)) => false,
+        Err(_) => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            false
+        }
+    }
 }
 
 fn run_shell_with_input(command: &str, text: &str) -> bool {
@@ -132,9 +169,9 @@ fn run_shell(command: &str, input: Option<&[u8]>, timeout: Option<Duration>) -> 
     result.is_ok_and(|result| result.error.is_none() && result.status == Some(0))
 }
 
-/// Frozen :92-103 never waits for wl-copy's status or imposes a timeout.
+/// Frozen clipboard.ts:113-123 never waits for wl-copy's status or imposes a timeout.
 fn spawn_wl_copy(text: &str) -> bool {
-    let mut child = match spawn_process(
+    let mut child = match spawn_detached_process(
         "wl-copy",
         &[],
         ChildStdioOptions {

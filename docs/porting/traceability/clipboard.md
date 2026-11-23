@@ -1,16 +1,16 @@
 # clipboard.ts
 
-Frozen `packages/coding-agent/src/utils/clipboard.ts`,4f9e6f8a4,127lines. Native `utils/clipboard.rs`. [Contract](../../specs/clipboard.md).
+Frozen `packages/coding-agent/src/utils/clipboard.ts`,258073c32,145lines. The `4f9e6f8a4..258073c32` delta detaches X11 writers with a five-second lifecycle timeout and detaches wl-copy. Native `utils/clipboard.rs` and the shared child-process spawn helper. [Contract](../../specs/clipboard.md).
 
 | Source symbols / branches | Native mapping / proof scope |
 |---|---|
-| NativeClipboardExecOptions:6–10; copyToX11Clipboard:12–18 | shared spawn_sync with input, explicit stdio and5000ms whole-call timeout; xclip then xsel on caught failure; private actual-source tool argv/input/status matrix |
-| MAX_OSC52_ENCODED_LENGTH:20; emitOsc52:26–33 |100000encoded cap, shared Node UTF8/Base64; exact cutoff, oversized rejection, raw UTF16 and stdout EPIPE private-process cases |
-| isRemoteSession:22–24 | three truthy env fields; empty strings remain false; native/tool successes still emit OSC52 remotely |
-| copyToClipboard:35–66 | Linux skips native; nonLinux native success/error and local/remote ordering; injected addon boundary and OS-platform seam, not copy-method replacement |
-| execSync dispatch:68–91,104–113 | pbcopy/clip/Termux and Wayland/X11 environment truthiness; shared sync input/stdio timeout authority; no separate process runner |
-| which/spawn/stdin/unref:92–103 | preflight no explicit timeout; shared spawn authority, independent stdin write/end task, no wait/status/timeout; stdin errors deliberately ignored; original asynchronous ENOENT/EACCES deferred to shared uncaught authority |
-| final OSC52/failure:118–126 | exact payload/terminator, copied-or-OSC result, original failure message; stdout Error fields remain uncaught |
+| NativeClipboardExecOptions:6–10; runDetachedClipboardWriter:16–32; copyToX11Clipboard:34–39 | direct spawn in a new process group, piped text, ignored output, and a5000ms timer spanning write/close; xclip then xsel on spawn, input, timeout, or exit failure |
+| MAX_OSC52_ENCODED_LENGTH:41; emitOsc52:47–54 |100000encoded cap, shared Node UTF8/Base64; exact cutoff, oversized rejection, raw UTF16 and stdout EPIPE private-process cases |
+| isRemoteSession:43–45 | three truthy env fields; empty strings remain false; native/tool successes still emit OSC52 remotely |
+| copyToClipboard:56–145 | Linux skips native; nonLinux native success/error and local/remote ordering; injected addon boundary and OS-platform seam, not copy-method replacement |
+| execSync dispatch:85–114 | pbcopy/clip/Termux and Wayland/X11 environment truthiness; shared sync input/stdio timeout authority for synchronous commands |
+| which/spawn/stdin/unref:110–123 | preflight no explicit timeout; wl-copy uses a separate process group and independent stdin write/end task, no wait/status/timeout; stdin errors deliberately ignored; original asynchronous ENOENT/EACCES deferred to shared uncaught authority |
+| final OSC52/failure:137–145 | exact payload/terminator, copied-or-OSC result, original failure message; stdout Error fields remain uncaught |
 
 ## Genuine REDs before production edits
 
