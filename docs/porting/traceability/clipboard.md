@@ -12,6 +12,14 @@ Frozen `packages/coding-agent/src/utils/clipboard.ts`,258073c32,145lines. The `4
 | which/spawn/stdin/unref:110–123 | preflight no explicit timeout; wl-copy uses a separate process group and independent stdin write/end task, no wait/status/timeout; stdin errors deliberately ignored; original asynchronous ENOENT/EACCES deferred to shared uncaught authority |
 | final OSC52/failure:137–145 | exact payload/terminator, copied-or-OSC result, original failure message; stdout Error fields remain uncaught |
 
+## Re-pin proof at 258073c32
+
+- The current-pin `clipboard_text_process_matrix` passes with detached X11 and Wayland process-group assertions, early xclip EPIPE fallback, and full source/native argv and byte comparison. `clipboard_text_detached_writer_timeout` passes the five-second xclip timeout followed by xsel; `clipboard_text_async_spawn_errors` passes both deferred wl-copy spawn-error cases; native `clipboard` tests pass11/11.
+- Pinned TypeScript `clipboard-writer-process-group.test.ts` passes2/2 for wl-copy and xclip outside the caller's process group.
+- First differential run found that Unix Tokio `ChildStdio::poll_shutdown` does not close stdin. Explicitly dropping the writer pipe after `write_all` sends EOF; the matrix and timeout differential pass after the fix. No dependency was added.
+- Native uses `CommandExt::process_group(0)` on Unix to match the tested Ctrl+Z process-group boundary; it does not create a new session.
+- Strict Clippy for `pi-coding-agent-base` and `pi-coding-agent`, format, cargo check, and pre-final source inventory pass. `rust-code-analysis-cli` is unavailable; manual changed-line audit found no readability issue. Final inventory after status update is pending.
+
 ## Genuine REDs before production edits
 
 Artifacts under `/tmp/pi-rust-repin-lossless-interactive/`:
@@ -48,3 +56,4 @@ Removed source-absent callback/options direct mechanical test consumer `interact
 
 
 Final matrix expansion906af555:24 ordinary source/native cases GREEN (`clipboard-text-matrix-final.log`), plus the unchanged two async-spawn, one stdout-error and one timeout cases from the earlier4/4 run: **28 concrete cases**, composite4/4 tests GREEN. Later oracle edits are import/format only. Parent10350c94 merged405217fe. Workspace all-target JSON0errors/0warnings; all-target warning clippy0changed-hunk/1688other warnings; strictTS and Biome PASS, Python fixture syntax and Rust fmt PASS. No whole workspace test-suite rerun: passing runtime evidence is retained across unrelated parent provider/coordination changes and documentation-only status reconciliation.
+
