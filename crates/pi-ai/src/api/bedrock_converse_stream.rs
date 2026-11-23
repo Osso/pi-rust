@@ -36,7 +36,7 @@ use crate::utils::event_stream::{
 };
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::json_parse::parse_streaming_json;
+use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::base64;
@@ -346,6 +346,7 @@ async fn drive(
 
     let mut body = response.body;
     let mut decoder = EventStreamDecoder::new();
+    let mut message_stopped = false;
     loop {
         let Some(chunk) = body.next_chunk().await else {
             break;
@@ -362,7 +363,12 @@ async fn drive(
             .next_message()
             .map_err(|error| BedrockError::stream(error.message()).with_request_id(request_id.as_deref()))?
         {
+            let is_message_stop = message
+                .headers
+                .get(":event-type")
+                .is_some_and(|event_type| event_type == "messageStop");
             handle_message(sender, model, output, &message, request_id.as_deref())?;
+            message_stopped |= is_message_stop;
         }
     }
 
@@ -378,6 +384,17 @@ async fn drive(
         )
         .with_request_id(request_id.as_deref())),
         reason => {
+            if !message_stopped {
+                return Err(BedrockError::stream("Bedrock stream ended before messageStop"));
+            }
+            for block in &mut output.content {
+                if let AssistantContent::ToolCall(tool_call) = block
+                    && tool_call.partial_json.is_some()
+                {
+                    finalize_bedrock_tool_call_arguments(tool_call).map_err(BedrockError::stream)?;
+                }
+                strip_bedrock_stream_scratch(block);
+            }
             let done_reason = match reason {
                 StopReason::Stop => DoneReason::Stop,
                 StopReason::Length => DoneReason::Length,
@@ -1014,7 +1031,7 @@ fn handle_message(
         }
         "contentBlockStart" => start_tool_block(sender, output, &payload),
         "contentBlockDelta" => handle_content_block_delta(sender, output, &payload),
-        "contentBlockStop" => handle_content_block_stop(sender, output, &payload),
+        "contentBlockStop" => handle_content_block_stop(sender, output, &payload)?,
         "messageStop" => {
             let reason = payload
                 .get("stopReason")
@@ -1059,6 +1076,9 @@ fn validate_bedrock_metadata(payload: &JsValue, event_type: &str) -> Result<(), 
 }
 
 fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
+    let Some(provider_index) = payload.get("contentBlockIndex").and_then(JsValue::as_f64) else {
+        return;
+    };
     let Some(tool_use) = payload.get("start").and_then(|start| start.get("toolUse")) else {
         return;
     };
@@ -1074,7 +1094,7 @@ fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut Assistant
         JsObject::new(),
     );
     block.partial_json = Some(JsString::default());
-    block.index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
+    block.index = Some(provider_index);
     output.content.push(AssistantContent::ToolCall(block));
     sender.push(AssistantMessageEvent::ToolCallStart {
         content_index: output.content.len() - 1,
@@ -1083,12 +1103,14 @@ fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut Assistant
 }
 
 fn handle_content_block_delta(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
-    let provider_index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
+    let Some(provider_index) = payload.get("contentBlockIndex").and_then(JsValue::as_f64) else {
+        return;
+    };
     let Some(delta) = payload.get("delta") else { return };
     let index = output
         .content
         .iter()
-        .position(|block| stream_block_index(block) == provider_index);
+        .position(|block| stream_block_index(block) == Some(provider_index));
     if let Some(text) = delta.get("text").and_then(JsValue::as_string) {
         append_text_delta(sender, output, index, provider_index, text);
     } else if let Some(tool_use) = delta.get("toolUse") {
@@ -1201,20 +1223,35 @@ fn append_thinking_delta(
     }
 }
 
-fn handle_content_block_stop(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
+fn finalize_bedrock_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
+    let parsed = parse_tool_call_arguments(block.partial_json.as_ref());
+    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
+        return Err("parseToolCallArguments did not return object arguments".into());
+    };
+    block.arguments = arguments.clone();
+    block.arguments_error = parsed
+        .get("argumentsError")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .map(Box::new);
+    Ok(())
+}
+
+fn handle_content_block_stop(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    payload: &JsValue,
+) -> Result<(), BedrockError> {
     let provider_index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
     let Some(index) = output
         .content
         .iter()
         .position(|block| stream_block_index(block) == provider_index)
     else {
-        return;
+        return Ok(());
     };
     if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-        block.arguments = parse_streaming_json(block.partial_json.as_ref())
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
+        finalize_bedrock_tool_call_arguments(block).map_err(BedrockError::stream)?;
     }
     strip_bedrock_stream_scratch(&mut output.content[index]);
     let event = match &output.content[index] {
@@ -1235,6 +1272,7 @@ fn handle_content_block_stop(sender: &AssistantMessageEventSender, output: &mut 
         },
     };
     sender.push(event);
+    Ok(())
 }
 
 fn handle_metadata(usage: &JsValue, model: &Model, output: &mut AssistantMessage) {

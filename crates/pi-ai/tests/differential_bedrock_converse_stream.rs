@@ -1468,6 +1468,58 @@ async fn bedrock_converse_stream_matches_the_pinned_typescript_module() {
     compare_bedrock_scenarios(scenarios()).await;
 }
 
+fn scripted_stream_scenario(name: &'static str, events: Vec<FrameSpec>) -> Scenario {
+    Scenario {
+        name,
+        model: model(),
+        context: context(),
+        options: options(),
+        process_env: BTreeMap::new(),
+        script: vec![ResponseSpec::eventstream(events)],
+        capture_payload: false,
+        simple: None,
+    }
+}
+
+#[tokio::test]
+async fn bedrock_terminal_tool_arguments_and_missing_indexes_match_frozen() {
+    let message_start = FrameSpec::event("messageStart", json!({"role":"assistant"}));
+    let tool_start = FrameSpec::event(
+        "contentBlockStart",
+        json!({"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"call-eof","name":"lookup"}}}),
+    );
+    let partial_tool_arguments = FrameSpec::event(
+        "contentBlockDelta",
+        json!({"contentBlockIndex":0,"delta":{"toolUse":{"input":r#"{"n":1"#}}}),
+    );
+    let strict_eof = scripted_stream_scenario(
+        "tool-arguments-without-block-stop",
+        vec![
+            message_start.clone(),
+            tool_start.clone(),
+            partial_tool_arguments.clone(),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    let missing_message_stop = scripted_stream_scenario(
+        "stream-without-message-stop",
+        vec![message_start.clone(), tool_start, partial_tool_arguments],
+    );
+    let missing_block_index = scripted_stream_scenario(
+        "content-block-index-omitted",
+        vec![
+            message_start,
+            FrameSpec::event(
+                "contentBlockStart",
+                json!({"start":{"toolUse":{"toolUseId":"call-no-index","name":"lookup"}}}),
+            ),
+            FrameSpec::event("contentBlockDelta", json!({"delta":{"text":"ignored"}})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    compare_bedrock_scenarios(vec![strict_eof, missing_message_stop, missing_block_index]).await;
+}
+
 async fn compare_bedrock_configuration(name: &'static str, field: &str, value: &str) {
     let mut request_options = options();
     request_options.extra.insert(field.to_owned(), json!(value));
