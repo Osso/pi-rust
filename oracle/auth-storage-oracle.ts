@@ -10,6 +10,134 @@ type Storage = {
 	drainErrors(): Error[];
 };
 
+type AuthStorageTestBackend = {
+	withLock(operation: () => { result: unknown; next?: string }): unknown;
+};
+
+type AuthStorageTestApi = {
+	InMemoryAuthStorageBackend: new () => AuthStorageTestBackend;
+	AuthStorage: {
+		fromStorage(storage: AuthStorageTestBackend): {
+			getApiKey(provider: string): Promise<unknown>;
+			settled(): Promise<void>;
+		};
+	};
+};
+
+type OAuthTestApi = {
+	registerOAuthProvider(provider: {
+		id: string;
+		name: string;
+		login: () => Promise<never>;
+		refreshToken: () => Promise<{ refresh: string; access: string; expires: number }>;
+		getApiKey: (credential: { access: string }) => string;
+	}): void;
+	unregisterOAuthProvider(providerId: string): void;
+};
+
+function createDeferred() {
+	let resolvePromise: (() => void) | undefined;
+	const promise = new Promise<void>((resolve) => {
+		resolvePromise = resolve;
+	});
+	return {
+		promise,
+		resolve() {
+			if (!resolvePromise) throw new Error("Deferred resolver is not ready");
+			resolvePromise();
+		},
+	};
+}
+
+async function settlesWithin(
+	promise: Promise<unknown>,
+	timeoutMs: number,
+): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise.then(
+				() => true,
+				() => false,
+			),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), timeoutMs);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+async function runSettledSnapshot(
+	api: AuthStorageTestApi,
+	oauth: OAuthTestApi,
+): Promise<{ bothStarted: boolean; firstSettledWhileSecondPending: boolean }> {
+	const providerId = "auth-settled-snapshot";
+	const refreshStarted = [createDeferred(), createDeferred()] as const;
+	const release = [createDeferred(), createDeferred()] as const;
+	let refreshCount = 0;
+	oauth.registerOAuthProvider({
+		id: providerId,
+		name: "Synthetic settled snapshot",
+		login: async () => {
+			throw new Error("unused login");
+		},
+		refreshToken: async () => {
+			const index = refreshCount++;
+			const started = refreshStarted[index];
+			const gate = release[index];
+			if (!started || !gate) throw new Error("Unexpected extra refresh");
+			started.resolve();
+			await gate.promise;
+			return {
+				refresh: `refresh-${index}`,
+				access: `access-${index}`,
+				expires: 4_000_000_000_000,
+			};
+		},
+		getApiKey: (credential) => credential.access,
+	});
+	const backend = new api.InMemoryAuthStorageBackend();
+	backend.withLock(() => ({
+		result: undefined,
+		next: JSON.stringify({
+			[providerId]: {
+				type: "oauth",
+				refresh: "spent",
+				access: "old",
+				expires: 0,
+			},
+		}),
+	}));
+	const storage = api.AuthStorage.fromStorage(backend);
+	let firstRefresh: Promise<unknown> | undefined;
+	let secondRefresh: Promise<unknown> | undefined;
+	let bothStarted = false;
+	let firstSettledWhileSecondPending = false;
+	try {
+		const first = storage.getApiKey(providerId);
+		firstRefresh = first;
+		const firstStarted = await settlesWithin(refreshStarted[0].promise, 5000);
+		const pendingAtCall = storage.settled();
+		const second = storage.getApiKey(providerId);
+		secondRefresh = second;
+		const secondStarted = await settlesWithin(refreshStarted[1].promise, 5000);
+		bothStarted = firstStarted && secondStarted;
+		release[0].resolve();
+		await first;
+		firstSettledWhileSecondPending = await settlesWithin(pendingAtCall, 5000);
+		release[1].resolve();
+		await second;
+		await storage.settled();
+	} finally {
+		release.forEach((gate) => gate.resolve());
+		await Promise.allSettled([firstRefresh, secondRefresh]);
+		oauth.unregisterOAuthProvider(providerId);
+	}
+	return { bothStarted, firstSettledWhileSecondPending };
+}
+
 async function main(): Promise<void> {
 	const { readFileSync, existsSync } = await import("node:fs");
 	const { pathToFileURL } = await import("node:url");
@@ -132,6 +260,7 @@ async function main(): Promise<void> {
 			second.reload();
 			return { initial, externalEdit, firstReload, secondReload: sample() };
 		}
+		if (request.op === "settled-snapshot") return runSettledSnapshot(api, oauth);
 		const storage: Storage = api.AuthStorage.create(request.authPath);
 		if (request.op === "async-lock-read") {
 			const backend = new api.FileAuthStorageBackend(request.authPath);

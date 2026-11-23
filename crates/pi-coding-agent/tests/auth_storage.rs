@@ -489,3 +489,78 @@ async fn settled_waits_for_a_cancelled_refresh_to_persist() {
     assert_eq!(access, Some(JsString::from("rotated-access")));
     unregister_oauth_provider(PROVIDER_ID);
 }
+
+#[tokio::test]
+async fn settled_snapshots_refreshes_at_call_time_like_frozen() {
+    use auth_refresh_provider::SNAPSHOT_PROVIDER_ID;
+    use pi_ai::oauth::unregister_oauth_provider;
+
+    let mut source = oracle::TsOracle::spawn(
+        "auth-storage-oracle.ts",
+        "packages/coding-agent/src/core/auth-storage.ts",
+    );
+    let expected = source.request(&json!({"id":0,"op":"settled-snapshot"}));
+    let started = [
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    ];
+    let release = [
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    ];
+    auth_refresh_provider::register_snapshot_refresh_provider(
+        [started[0].clone(), started[1].clone()],
+        [release[0].clone(), release[1].clone()],
+    );
+    let storage = AuthStorage::in_memory([(
+        SNAPSHOT_PROVIDER_ID,
+        json!({"type":"oauth","access":"old-access","refresh":"spent-refresh","expires":0}),
+    )]);
+    let first_storage = storage.clone();
+    let first_refresh = tokio::spawn(async move {
+        first_storage
+            .get_api_key(SNAPSHOT_PROVIDER_ID, GetApiKeyOptions::default())
+            .await
+    });
+    let first_started = tokio::time::timeout(std::time::Duration::from_secs(5), started[0].notified())
+        .await
+        .is_ok();
+    let pending_at_call = storage.settled();
+    let second_storage = storage.clone();
+    let second_refresh = tokio::spawn(async move {
+        second_storage
+            .get_api_key(SNAPSHOT_PROVIDER_ID, GetApiKeyOptions::default())
+            .await
+    });
+    let second_started = tokio::time::timeout(std::time::Duration::from_secs(5), started[1].notified())
+        .await
+        .is_ok();
+
+    release[0].notify_one();
+    let first_finished = matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), first_refresh).await,
+        Ok(Ok(Ok(Some(_))))
+    );
+    let first_settled_while_second_pending = tokio::time::timeout(std::time::Duration::from_secs(5), pending_at_call)
+        .await
+        .is_ok();
+    let settled_after_second = storage.settled();
+    release[1].notify_one();
+    let second_finished = matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), second_refresh).await,
+        Ok(Ok(Ok(Some(_))))
+    );
+    let all_refreshes_settled = tokio::time::timeout(std::time::Duration::from_secs(5), settled_after_second)
+        .await
+        .is_ok();
+    unregister_oauth_provider(SNAPSHOT_PROVIDER_ID);
+
+    assert!(first_finished && second_finished && all_refreshes_settled);
+    assert_eq!(
+        json!({
+            "bothStarted": first_started && second_started,
+            "firstSettledWhileSecondPending": first_settled_while_second_pending,
+        }),
+        expected
+    );
+}
