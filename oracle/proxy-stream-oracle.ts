@@ -32,22 +32,25 @@ async function main(): Promise<void> {
 					.map((event: unknown) => `data: ${JSON.stringify(event)}\n\n`)
 					.join("");
 			const bytes = new TextEncoder().encode(wire);
-			return new Response(
-				new ReadableStream({
-					start(controller) {
-						for (
-							let i = 0;
-							i < bytes.length;
-							i += input.chunkSize ?? bytes.length
-						)
-							controller.enqueue(
-								bytes.slice(i, i + (input.chunkSize ?? bytes.length)),
-							);
-						controller.close();
-					},
-				}),
-				{ status: input.status ?? 200, statusText: input.statusText ?? "OK" },
-			);
+			const body = input.nullBody
+				? null
+				: new ReadableStream({
+						start(controller) {
+							for (
+								let i = 0;
+								i < bytes.length;
+								i += input.chunkSize ?? bytes.length
+							)
+								controller.enqueue(
+									bytes.slice(i, i + (input.chunkSize ?? bytes.length)),
+								);
+							controller.close();
+						},
+					});
+			return new Response(body, {
+				status: input.status ?? 200,
+				statusText: input.statusText ?? "OK",
+			});
 		};
 		const stream = streamProxy(input.model, input.context ?? { messages: [] }, {
 			authToken: "token",

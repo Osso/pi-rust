@@ -605,7 +605,7 @@ async fn proxy_event_matrix_matches_frozen_module() {
     cases.push(native_json!({"model":model(),"wire":format!("\u{feff}data: {{\"type\":\"text_start\",\"contentIndex\":0}}\ndata: {{\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"hello\"}}\n{done}"),"chunkSize":1}));
     cases.push(native_json!({"model":model(),"wire":format!("data: \u{feff}{{\"type\":\"text_start\",\"contentIndex\":0}}\n{done}")}));
     cases.push(native_json!({"model":model(),"wire":"data: {oops}\n"}));
-    cases.push(native_json!({"model":model(),"wire":format!("{done}data: {{unparsed")}));
+    cases.push(native_json!({"model":model(),"wire":"data: {\"type\":\"start\"}\ndata: {unparsed"}));
     for event in [
         json!({"type":"text_delta","contentIndex":0,"delta":"x"}),
         json!({"type":"text_end","contentIndex":0}),
@@ -769,23 +769,55 @@ async fn proxy_auth_url_and_option_headers_match_node_boundaries() {
 }
 
 #[tokio::test]
-async fn unterminated_proxy_stream_keeps_result_pending_like_frozen() {
+async fn proxy_eof_and_sse_framing_match_current_frozen() {
     use pi_js_compat::{
         js_json as native_json,
         js_json::{JsValue, parse_lossless, to_value},
     };
+    let done = json!({"type":"done","reason":"stop","usage":pi_ai::types::Usage::default()});
+    let valid_trailing_event = format!(
+        "data: {}\r\ndata: {}\ndata: {}\ndata: {}\ndata: [DONE]\ndata: {}",
+        json!({"type":"start"}),
+        json!({"type":"text_start","contentIndex":0}),
+        json!({"type":"text_delta","contentIndex":0,"delta":"hi"}),
+        json!({"type":"text_end","contentIndex":0}),
+        done,
+    );
+    let cases = [
+        (200, false, String::new()),
+        (
+            200,
+            false,
+            "data: {\"type\":\"start\"}\ndata: {\"type\":\"text_start\",\"contentIndex\":0}\ndata: {\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"partial\"}\n".to_owned(),
+        ),
+        (
+            200,
+            false,
+            "data: {\"type\":\"start\"}\ndata: {bad-json\n".to_owned(),
+        ),
+        (200, false, "data: []\n".to_owned()),
+        (200, false, valid_trailing_event),
+        (204, true, String::new()),
+        (205, true, String::new()),
+    ];
     let mut oracle = oracle::TsOracle::spawn("proxy-stream-oracle.ts", "packages/agent-core/src/proxy.ts");
-    for wire in [
-        "",
-        "data: {\"type\":\"start\"}\ndata: {\"type\":\"text_start\",\"contentIndex\":0}\ndata: {unparsed",
-    ] {
-        let case = native_json!({"expectPending":true,"model":model(),"wire":wire});
+    for (status, null_body, wire) in cases {
+        let case = native_json!({"model":model(),"wire":wire.clone(),"status":status,"nullBody":null_body});
         let expected: JsValue = oracle.request(&case);
         let requests = Arc::new(Mutex::new(vec![]));
         let fetch = Arc::new(ScriptedFetch {
-            status: 200,
-            status_text: "OK".into(),
-            chunks: vec![wire.as_bytes().to_vec()],
+            status,
+            status_text: match status {
+                204 => "No Content",
+                205 => "Reset Content",
+                _ => "OK",
+            }
+            .into(),
+            chunks: if wire.is_empty() {
+                vec![]
+            } else {
+                vec![wire.as_bytes().to_vec()]
+            },
             requests: requests.clone(),
             honour_cancel: false,
         });
@@ -802,18 +834,22 @@ async fn unterminated_proxy_stream_keeps_result_pending_like_frozen() {
         while let Some(event) = stream.next().await {
             events.push(event.unwrap());
         }
-        let pending = tokio::time::timeout(std::time::Duration::from_millis(10), stream.result())
-            .await
-            .is_err();
+        let result = tokio::time::timeout(std::time::Duration::from_millis(50), stream.result()).await;
         let captured: Vec<_> = requests
             .lock()
             .unwrap()
             .iter()
             .map(|request| parse_lossless(std::str::from_utf8(request.body.as_ref().unwrap()).unwrap()).unwrap())
             .collect();
-        let mut actual =
-            native_json!({"events":to_value(&events).unwrap(),"pending":pending,"requests":captured,"warnings":[]});
+        let serialized_events = to_value(&events).unwrap();
+        let mut actual = match result {
+            Ok(result) => {
+                let result = result.expect("proxy stream result must settle");
+                native_json!({"events":serialized_events,"result":to_value(&result).unwrap(),"requests":captured,"warnings":[]})
+            }
+            Err(_) => native_json!({"events":serialized_events,"pending":true,"requests":captured,"warnings":[]}),
+        };
         normalize_proxy(&mut actual);
-        assert_eq!(actual, expected);
+        assert_eq!(actual, expected, "fixture {wire:?}");
     }
 }

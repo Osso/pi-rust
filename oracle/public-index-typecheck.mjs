@@ -28,6 +28,7 @@ import {
 	COMPACTION_SUMMARY_PREFIX,
 	COMPACTION_SUMMARY_SUFFIX,
 	shouldCompact,
+	streamProxy,
 } from ${JSON.stringify(publicIndexPath)};
 import type {
 	AgentHarnessResources,
@@ -170,6 +171,7 @@ type AgentHarnessSystemPromptArguments = FunctionParameters<
 type AgentHarnessSystemPromptModelUsesApi = Assert<
 	IsApiModel<AgentHarnessSystemPromptArguments[0]["model"]>
 >;
+type StreamProxyModelUsesApi = Assert<IsApiModel<Parameters<typeof streamProxy>[0]>>;
 
 type ExpectedPromptTemplateDiagnosticCode = "file_info_failed" | "list_failed" | "read_failed" | "parse_failed";
 type PromptTemplateDiagnosticCodeIsExact = Assert<

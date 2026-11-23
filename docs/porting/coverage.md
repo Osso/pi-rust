@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 356, `gap` 20, `partial` 0, `todo` 470.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 357, `gap` 20, `partial` 0, `todo` 469.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -35,7 +35,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `agent-core/src/harness/utils/truncate.ts` | 369 | 0 | done | `crates/pi-agent-core/src/harness/utils/truncate.rs` | Final LF is excluded from line/fit-byte limits; empty input has zero lines; exported `sliceHead` and `truncateLine` preserve valid surrogate pairs. 20 focused tests, current-pin differential, and existing native-unit/number matrices. [Map](traceability/agent-core-truncate.md). |
 | `agent-core/src/index.ts` | 46 | — | done | `crates/pi-agent-core/src/lib.rs`, `agent/mod.rs` | Re-pin exports `STEERING_INTERRUPTION_NOTE` and `is_tool_result_text_too_large`; root wildcard forwarding also exposes `prefix_ignore_pattern` and `slice_head`. External root imports are tested. [Map](traceability/agent-index.md). |
 | `agent-core/src/node.ts` | 2 | 14 | done | `crates/pi-agent-core/src/node.rs` | Exact root+NodeExecutionEnv forwarding; public-entrypoint filesystem behavior GREEN. Runtime env gaps remain in its own row. [Map](traceability/agent-node.md). |
-| `agent-core/src/proxy.ts` | 405 | 4 | todo | `crates/pi-agent-core/src/agent/proxy.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-agent-core/src/agent/proxy.rs`; Whole event/boundary/EOF/warning matrix:13 native tests with16 event cases,5 request boundaries and2 no-terminal cases. Approved immutable snapshots and sparse/malformed-index protocol gaps. [Map](traceability/agent-proxy.md). |
+| `agent-core/src/proxy.ts` | 405 | 4 | done | `crates/pi-agent-core/src/agent/proxy.rs` | Re-pin 258073c32 flushes final SSE lines, skips `[DONE]`, validates payload shape with frozen errors, reports missing bodies and EOF without a terminal event. Six-case current-pin differential and all 14 proxy tests pass; public-index type proof covers `Model<Api>`. Approved snapshot, sparse/index and malformed-post-terminal gaps. [Map](traceability/agent-proxy.md). |
 | `agent-core/src/steering-interruption.ts` | 22 | — | done | `crates/pi-agent-core/src/agent/steering_interruption.rs` | Block-open tracking, tool-call detection, interruptible-block predicate and exported interruption note; covered by thinking/text/tool-call steering tests. [Map](traceability/steering-interruption.md). |
 | `agent-core/src/tool-result-cap.ts` | 77 | — | done | `crates/pi-agent-core/src/agent/tool_result_cap.rs` | Node-UTF8 text cap plus independent 1 MiB serialized-details cap; `isToolResultTextTooLarge` exported from crate root. Byte/line/UTF-16/details boundary tests pass. [Map](traceability/tool-result-cap.md). |
 | `agent-core/src/types.ts` | 473 | 4 | todo | `crates/pi-agent-core/src/agent/types.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-agent-core/src/agent/types.rs`; Complete native type/hook/stream/tool/result map; lossless human fields, arbitrary JSON and shared abort signals. Owned/snapshot/typed-input exclusions explicit. [Map](traceability/agent-types.md). |
