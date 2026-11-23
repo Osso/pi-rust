@@ -17,9 +17,9 @@ The successor also retired the unused old-only ThinkingFormat::Baseten variant (
 
 ## Re-pin delta (2026-11-23)
 
-VERIFIED — `AssistantMessage.retryAfterMs` is carried as `retry_after_ms`, omitted when absent, and serialized as the same JSON number; `assistant_retry_after_round_trips_and_is_omitted_when_absent` proves the boundary. VERIFIED — `OpenAIResponsesCompat.openRouterRouting` is retained by the existing compat raw-value authority and forwarded as the Responses request `provider` field; the frozen `responses_options_match_frozen_selection_empty_session_and_sdk_retry` scenario 209 proves the request body.
+VERIFIED — `AssistantMessage.retryAfterMs` is carried as `retry_after_ms`, omitted when absent, and serialized as the same JSON number; `assistant_retry_after_round_trips_and_is_omitted_when_absent` proves the boundary. VERIFIED — `OpenAIResponsesCompat.openRouterRouting` is retained by the existing compat raw-value authority and forwarded as the Responses request `provider` field; the frozen `responses_options_match_frozen_selection_empty_session_and_sdk_retry` scenario 209 proves the request body. VERIFIED — `ToolCall.argumentsError` is carried as `arguments_error`; `types::tool_call_argument_error_round_trips` proves its wire shape, and the parser differential proves its source-produced values.
 
-INCOMPLETE — `ProviderDiagnosticEvent` / `StreamOptions.onDiagnostic` and `ToolCall.argumentsError` from the current source delta still need a Rust mapping and proof. `Transport` already exists in Rust; `ToolCall.arguments` and tool-result details already use lossless JSON carriers, so their TypeScript annotation changes do not require runtime behavior. The `ai/src/types.ts` coverage row remains partial until the remaining public type delta is audited.
+INCOMPLETE — `ProviderDiagnosticEvent` and `StreamOptions.onDiagnostic` from the current source delta still need a Rust mapping and proof. `Transport` already exists in Rust; `ToolCall.arguments` and tool-result details already use lossless JSON carriers, so their TypeScript annotation changes do not require runtime behavior. The `ai/src/types.ts` coverage row remains partial until the remaining public type delta is audited.
 
 ## Existing behavioral and wire proof
 

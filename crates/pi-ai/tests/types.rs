@@ -180,6 +180,19 @@ fn assistant_retry_after_round_trips_and_is_omitted_when_absent() {
 }
 
 #[test]
+fn tool_call_argument_error_round_trips() {
+    let wire = json!({
+        "type": "toolCall",
+        "id": "call-1",
+        "name": "read",
+        "arguments": {},
+        "argumentsError": "Tool arguments must be a JSON object\n\nReceived arguments:\n[]"
+    });
+    let parsed: pi_ai::types::ToolCall = serde_json::from_value(wire.clone()).expect("tool call parses");
+    assert_eq!(serde_json::to_value(parsed).expect("tool call serializes"), wire);
+}
+
+#[test]
 fn assistant_message_round_trips_exact_wire_shape() {
     let message: Message = round_trip(&assistant_wire());
     let Message::Assistant(assistant) = message else {

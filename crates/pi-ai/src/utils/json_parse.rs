@@ -2,7 +2,7 @@ use std::fmt;
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
-const VALID_JSON_ESCAPES: [char; 9] = ['"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u'];
+const VALID_JSON_ESCAPES: [char; 8] = ['"', '\\', '/', 'b', 'f', 'n', 'r', 't'];
 const JSON_WHITESPACE: &str = " \n\r\t";
 const NUMBER_DELIMITERS: &str = ",]}";
 
@@ -77,21 +77,19 @@ pub fn repair_json(json: impl Into<JsString>) -> JsString {
 
 fn repair_escape(characters: &[u16], index: usize, repaired: &mut JsString) -> usize {
     let Some(&next_character) = characters.get(index + 1) else {
-        repaired.push_str("\\\\");
-        return index + 1;
+        return characters.len();
     };
 
     if next_character == 0x75 {
-        let unicode_digits = JsString::from_utf16(characters.iter().skip(index + 2).take(4).copied().collect());
-        if unicode_digits.len() == 4
-            && unicode_digits
-                .units()
-                .iter()
-                .all(|unit| char::from_u32(u32::from(*unit)).is_some_and(|digit| digit.is_ascii_hexdigit()))
-        {
+        let digits = characters.iter().skip(index + 2).take(4).copied().collect::<Vec<_>>();
+        let is_hex = |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(|digit| digit.is_ascii_hexdigit());
+        if digits.len() == 4 && digits.iter().all(is_hex) {
             repaired.push_str("\\u");
-            repaired.push_str(&unicode_digits);
+            repaired.push_str(&JsString::from_utf16(digits));
             return index + 6;
+        }
+        if digits.len() < 4 && digits.iter().all(is_hex) && index + 6 > characters.len() {
+            return characters.len();
         }
     }
 
@@ -134,6 +132,31 @@ pub fn parse_json_with_repair(json: impl Into<JsString>) -> Result<JsValue, Json
     }
 }
 
+pub fn parse_tool_call_arguments(json: Option<&JsString>) -> JsObject {
+    let json = json.filter(|json| !json.trim().is_empty());
+    let (arguments, error) = match json {
+        None => (JsObject::new(), None),
+        Some(json) => match parse_json_with_repair(json.clone()) {
+            Ok(JsValue::Object(arguments)) => (arguments, None),
+            Ok(_) => (JsObject::new(), Some("Tool arguments must be a JSON object".into())),
+            Err(error) => (JsObject::new(), Some(error.message().into())),
+        },
+    };
+
+    let mut result = JsObject::new();
+    result.insert("arguments".into(), JsValue::Object(arguments));
+    if let (Some(error), Some(json)) = (error, json) {
+        result.insert(
+            "argumentsError".into(),
+            JsValue::String(JsString::join(
+                [error, "\n\nReceived arguments:\n".into(), json.clone()],
+                "",
+            )),
+        );
+    }
+    result
+}
+
 pub fn parse_streaming_json(partial_json: Option<&JsString>) -> JsValue {
     let Some(partial_json) = partial_json else {
         return JsValue::Object(JsObject::new());
@@ -144,10 +167,6 @@ pub fn parse_streaming_json(partial_json: Option<&JsString>) -> JsValue {
 
     if let Ok(value) = parse_json_with_repair(partial_json) {
         return value;
-    }
-
-    if let Ok(value) = partial_parse(partial_json) {
-        return convert_nullish_result(partial_json, value);
     }
 
     if let Ok(value) = partial_parse(&repair_json(partial_json)) {

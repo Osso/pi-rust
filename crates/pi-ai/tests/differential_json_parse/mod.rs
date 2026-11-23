@@ -1,6 +1,6 @@
 use crate::shared_oracle as oracle;
 
-use pi_ai::utils::json_parse::{parse_json_with_repair, parse_streaming_json, repair_json};
+use pi_ai::utils::json_parse::{parse_json_with_repair, parse_streaming_json, parse_tool_call_arguments, repair_json};
 use serde_json::{Number, Value, json};
 
 pub(crate) fn run() {
@@ -8,6 +8,7 @@ pub(crate) fn run() {
     compare_repair(&mut oracle);
     compare_strict_parsing(&mut oracle);
     compare_streaming_parsing(&mut oracle);
+    compare_tool_call_arguments(&mut oracle);
 }
 
 fn compare_repair(oracle: &mut oracle::TsOracle) {
@@ -97,6 +98,52 @@ fn compare_streaming_parsing(oracle: &mut oracle::TsOracle) {
     }
 }
 
+fn compare_tool_call_arguments(oracle: &mut oracle::TsOracle) {
+    let cases = vec![
+        Some(r#"{"kind":"seek","note":"\url"}"#.to_owned()),
+        Some(String::new()),
+        Some("   \n".to_owned()),
+        Some(r#"{"action":"apply","actions":[{"kind":"seek","time":.5}]}"#.to_owned()),
+        Some(r#"{"kind":"seek","clipId":"clip-fl"#.to_owned()),
+        Some("[1,2]".to_owned()),
+        Some("null".to_owned()),
+        Some("42".to_owned()),
+        None,
+    ];
+    let request_cases = cases
+        .iter()
+        .enumerate()
+        .map(|(index, text)| json!({"name": index.to_string(), "text": text}))
+        .collect::<Vec<_>>();
+    let response = oracle.request(&json!({
+        "id": 4,
+        "operation": "parse_tool_call_arguments",
+        "cases": request_cases,
+    }));
+    assert_eq!(
+        response["ok"],
+        json!(true),
+        "tool-call argument oracle failed: {response}"
+    );
+
+    let results = response["output"]["results"]
+        .as_array()
+        .expect("tool-call argument results must be an array");
+    assert_eq!(results.len(), cases.len());
+    for (result, text) in results.iter().zip(cases.iter()) {
+        let input = text.as_ref().map(pi_js_compat::js_json::JsString::from);
+        let actual = serde_json::to_value(pi_js_compat::js_json::JsValue::Object(parse_tool_call_arguments(
+            input.as_ref(),
+        )))
+        .expect("tool-call arguments serialize");
+        assert_eq!(
+            normalize_numbers(result["value"].clone()),
+            normalize_numbers(actual),
+            "tool-call argument parse mismatch for {text:?}"
+        );
+    }
+}
+
 fn named_cases(cases: &[String]) -> Vec<Value> {
     cases
         .iter()
@@ -140,6 +187,7 @@ fn repair_cases() -> Vec<String> {
         "\"\\u1234\"".to_owned(),
         "\"\\u12\"".to_owned(),
         "\"\\u12xy\"".to_owned(),
+        "\"abc\\u00".to_owned(),
         "\"\\uABCD\"".to_owned(),
         "\"\\uabcd\"".to_owned(),
         "{\"nested\":{\"deep\":[\"a\\qb\",\"c\nd\"]}}".to_owned(),
@@ -218,6 +266,12 @@ fn streaming_cases() -> Vec<Option<String>> {
         "{\"a\":\"\\u12\"}",
         "{\"a\":\"\\q\",",
         "\"abc\\",
+        r#"{"text":"\url{x}"}"#,
+        r#"{"path":"a.tex","content":"\usepackage{x}","mode":"w"}"#,
+        r#"{"text":"caf\u00e9 \url"}"#,
+        r#"{"text":"ab\u00"#,
+        r#"{"pattern":"\d+", "path":"src"#,
+        r##"{"text":"ab\"##,
         "[[[[",
         "{{{{",
         "]}]}",

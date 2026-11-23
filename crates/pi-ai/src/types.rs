@@ -429,6 +429,9 @@ pub struct ToolCall {
     pub execution: Option<ToolCallExecution>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_signature: Option<String>,
+    /// Parse failure for complete provider tool arguments, including the received text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments_error: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
     /// Provider block index while streaming; absent after finalization.
@@ -459,6 +462,7 @@ impl ToolCall {
             arguments,
             execution: None,
             thought_signature: None,
+            arguments_error: None,
             namespace: None,
             index: None,
             partial_json: None,
