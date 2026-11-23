@@ -4321,12 +4321,10 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
             event_sink.lock().unwrap().push(format!("start:{}", event.reason));
         }
         AgentSessionEvent::CompactionEnd(event) => {
-            let error = event
-                .error_message
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            event_sink.lock().unwrap().push(format!("end:{}:{error}", event.reason));
+            event_sink
+                .lock()
+                .unwrap()
+                .push(format!("end:{}:error={}", event.reason, event.error_message.is_some()));
         }
         _ => {}
     }));
