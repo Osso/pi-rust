@@ -1,6 +1,5 @@
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 #[test]
 fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
