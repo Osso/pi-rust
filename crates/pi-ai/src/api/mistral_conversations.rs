@@ -1323,7 +1323,7 @@ fn consume_tool_call_delta(
     if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(block_index) {
         let buffer = block.partial_args.get_or_insert_default();
         buffer.push_str(&args_delta);
-        block.arguments = arguments_object(parse_streaming_json(Some(buffer)));
+        block.arguments = arguments_object(parse_streaming_json(Some(buffer.as_ref())));
     }
     sender.push(AssistantMessageEvent::ToolCallDelta {
         content_index: block_index,
@@ -1350,7 +1350,7 @@ fn finalize_tool_blocks(
             continue;
         }
         if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(index) {
-            block.arguments = arguments_object(parse_streaming_json(block.partial_args.as_ref()));
+            block.arguments = arguments_object(parse_streaming_json(block.partial_args.as_deref()));
             block.partial_args = None;
         }
         let tool_call = match output.content.get(index) {

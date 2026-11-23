@@ -445,8 +445,9 @@ pub struct ToolCall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partial_json: Option<JsString>,
     /// OpenAI Completions argument buffer, retained in streaming snapshots.
+    /// Boxed to keep the containing `AssistantContent` enum compact.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub partial_args: Option<JsString>,
+    pub partial_args: Option<Box<JsString>>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "js_number::serialize_option"

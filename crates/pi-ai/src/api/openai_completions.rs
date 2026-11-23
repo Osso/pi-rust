@@ -1457,7 +1457,7 @@ pub async fn process_completions_stream(
                     if let AssistantContent::ToolCall(block) = &mut output.content[index] {
                         let partial = block.partial_args.get_or_insert_default();
                         partial.push_str(arguments);
-                        block.arguments = parse_arguments(Some(partial));
+                        block.arguments = parse_arguments(Some(partial.as_ref()));
                     }
                 }
                 sender.push(AssistantMessageEvent::ToolCallDelta {
@@ -1487,7 +1487,7 @@ pub async fn process_completions_stream(
 
     for index in 0..output.content.len() {
         if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-            block.arguments = parse_arguments(block.partial_args.as_ref());
+            block.arguments = parse_arguments(block.partial_args.as_deref());
             block.partial_args = None;
             block.stream_index = None;
         }
