@@ -8989,6 +8989,7 @@ impl AgentSession {
             stream_index: None,
             execution: None,
             thought_signature: None,
+            arguments_error: None,
             namespace: None,
         };
         let tool_spec = pi_ai::types::Tool::new(tool_name, tool.description(), tool.parameters().clone());
