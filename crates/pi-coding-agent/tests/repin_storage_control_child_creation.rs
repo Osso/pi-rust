@@ -15,7 +15,7 @@ const SESSION_PATH: &str = "/child-creation.jsonl";
 const SAFE_TIME: &str = "2099-01-02T03:04:05.000Z";
 const OUTBOX_QUERY: &str = r#"
     SELECT session_path, agent_id, terminal_revision, event_kind, status,
-           claim_id, claimed_at, attempt_count, last_error, updated_at
+           claim_id, claimed_at, delivered_at, attempt_count, last_error, updated_at
     FROM multi_agent_terminal_outbox
     WHERE session_path = ? AND agent_id = ?
     ORDER BY rowid
@@ -205,9 +205,10 @@ fn native_outbox_rows(database_path: &JsString, agent_id: &str) -> Vec<Value> {
                     "status": row.get::<_, String>(4)?,
                     "claim_id": row.get::<_, Option<String>>(5)?,
                     "claimed_at": row.get::<_, Option<String>>(6)?,
-                    "attempt_count": row.get::<_, i64>(7)?,
-                    "last_error": row.get::<_, Option<String>>(8)?,
-                    "updated_at": row.get::<_, String>(9)?
+                    "delivered_at": row.get::<_, Option<String>>(7)?,
+                    "attempt_count": row.get::<_, i64>(8)?,
+                    "last_error": row.get::<_, Option<String>>(9)?,
+                    "updated_at": row.get::<_, String>(10)?
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -293,6 +294,7 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
     let source_path = root.path().join("source.sqlite");
     let native_path = JsString::from(root.path().join("native.sqlite").to_str().unwrap());
     let source_path = source_path.to_str().unwrap();
+    let native_path_text = native_path.to_utf8().unwrap();
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
 
     let agent = agent_data("failed-child", "main", "failed", 1);
@@ -343,6 +345,7 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
         "status": "pending",
         "claim_id": null,
         "claimed_at": null,
+        "delivered_at": null,
         "attempt_count": 0,
         "last_error": null,
         "updated_at": SAFE_TIME
@@ -351,6 +354,16 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
     let native_outbox = native_outbox_rows(&native_path, "failed-child");
     assert_eq!(source_outbox, expected_outbox);
     assert_eq!(native_outbox, source_outbox);
+    assert_eq!(
+        source_outbox_rows(&mut source, &native_path_text, "failed-child"),
+        expected_outbox,
+        "frozen TypeScript must read the Rust-written outbox row"
+    );
+    assert_eq!(
+        native_outbox_rows(&JsString::from(source_path), "failed-child"),
+        expected_outbox,
+        "Rust must read the frozen-source outbox row"
+    );
 
     let duplicate_source = source_failed_child(&mut source, source_path, &agent);
     let duplicate_native = native_failed_child(&native_path, &agent);
@@ -413,6 +426,7 @@ fn running_child_creation_matches_source_and_persists_ownership() {
     let native_path = JsString::from(root.path().join("native.sqlite").to_str().unwrap());
     let source_path = source_path.to_str().unwrap();
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let native_path_text = native_path.to_utf8().unwrap();
     seed_parent(&mut source, source_path, &native_path, "waiting_for_input");
     let identity = read_process_identity(std::process::id()).unwrap();
     let owner = MultiAgentRuntimeOwnerIdentity {
@@ -476,7 +490,7 @@ fn running_child_creation_matches_source_and_persists_ownership() {
         "persisted process-identity bytes must match"
     );
     assert_eq!(
-        source_owner_rows(&mut source, &native_path.to_utf8().unwrap(), "running-child"),
+        source_owner_rows(&mut source, &native_path_text, "running-child"),
         native_owner_rows(&native_path, "running-child"),
         "frozen TypeScript must read Rust-written ownership bytes"
     );
