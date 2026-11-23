@@ -253,6 +253,22 @@ fn panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished
             json!([{"question":"First?"},{"question":"Second?"}]),
             json!([{}, {"key":"\u{1b}[Z"}, {"key":"\t"}, {"key":"\t"}, {"key":"\r"}, {"key":"\u{1b}[Z"}, {"key":"\u{1b}[Z"}, {"key":"first"}, {"key":"\r"}, {"key":"second"}, {"key":"\r"}, {"key":"\r"}]),
         ),
+        (
+            json!([
+                {"question":"Which?","header":"Database","options":[{"label":"A"},{"label":"B"}]},
+                {"question":"Which?","header":"Hosting","options":[{"label":"A"},{"label":"B"}]},
+                {"question":"Which?","header":"Caching","options":[{"label":"A"},{"label":"B"}]},
+                {"question":"Which?","header":"Monitoring","options":[{"label":"A"},{"label":"B"}]}
+            ]),
+            json!([
+                {"width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"key":"\u{1b}[C","width":50},
+                {"width":20}
+            ]),
+        ),
     ];
     for (questions, cases) in histories {
         check_panel_history(&mut oracle, json!({"id":1,"questions":questions,"cases":cases}));
