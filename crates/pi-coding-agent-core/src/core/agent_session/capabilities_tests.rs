@@ -26,11 +26,13 @@ fn issued_execution_capability_is_required_only_for_orchestrators() {
 
 #[test]
 fn session_tool_filter_preserves_standalone_and_end_turn_precedence() {
-    let allowed = HashSet::from(["agent_viewer".to_owned(), "read".to_owned()]);
+    let allowed = HashSet::from(["agent_viewer".to_owned(), "rename_agent".to_owned(), "read".to_owned()]);
     let excluded = HashSet::from(["read".to_owned(), "end_turn".to_owned()]);
 
     assert!(!is_allowed_session_tool("agent_viewer", Some(&allowed), None, true));
     assert!(is_allowed_session_tool("agent_viewer", Some(&allowed), None, false));
+    assert!(!is_allowed_session_tool("rename_agent", Some(&allowed), None, true));
+    assert!(is_allowed_session_tool("rename_agent", Some(&allowed), None, false));
     assert!(is_allowed_session_tool("read", Some(&allowed), None, false));
     assert!(!is_allowed_session_tool("read", Some(&allowed), Some(&excluded), false));
     assert!(is_allowed_session_tool("grep", None, None, false));
