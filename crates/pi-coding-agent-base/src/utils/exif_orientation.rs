@@ -142,10 +142,10 @@ fn jpeg_marker_step(bytes: &[u8], offset: i64) -> MarkerStep {
     if marker == 0xff {
         return MarkerStep::Fill;
     }
-    if marker == JPEG_APP1 {
-        if let Some(tiff_offset) = jpeg_app1_tiff_offset(bytes, offset) {
-            return MarkerStep::App1(Some(tiff_offset));
-        }
+    if marker == JPEG_APP1
+        && let Some(tiff_offset) = jpeg_app1_tiff_offset(bytes, offset)
+    {
+        return MarkerStep::App1(Some(tiff_offset));
     }
 
     if offset + 4 > length {
