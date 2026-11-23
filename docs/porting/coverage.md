@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 340, `gap` 20, `partial` 0, `todo` 486.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 341, `gap` 20, `partial` 0, `todo` 485.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -588,7 +588,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/self-restart.ts` | 376 | 22 | todo | `crates/pi-coding-agent-storage/src/core/self_restart.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/self_restart.rs`; Whole common-pin realistic-branch audit; env/request/Args/wait, pending-result/notices, target callbacks and real default exec/spawn. Existing bidirectional persistence/process proofs retained; current module is unchanged from tested7fd6dd94 except moved test include, backend only needless-borrow cleanup. [Map and reuse ledger](traceability/self-restart.md#whole-module-audit-closure-2026-10-25). |
 | `coding-agent/src/core/session-archive-storage.ts` | 107 | — | todo | `crates/pi-coding-agent-storage/src/core/session_archive_storage.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/session_archive_storage.rs`; Whole common-pin six-export/realistic-branch audit; TS/native bidirectional archive/restore, byte/mode/metadata rollback/plain precedence, missing/existing paths, original Node read/codec/DB error records RED→GREEN. Four new focused differential tests plus reciprocal/mode regressions; [trace](traceability/session-archive-storage.md). |
 | `coding-agent/src/core/session-context-ancestry.ts` | 15 | — | todo | — | new on master |
-| `coding-agent/src/core/session-control-db.ts` | 220 | 15 | todo | `crates/pi-coding-agent-storage/src/core/session_control_db/` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/session_control_db/`; re-pin group 1 closes schema/migration columns, atomic column changes, SQLite open contention, and reminder table removal with bidirectional proof. Extracted connection/mailbox/multi-agent/session modules and remaining deltas still need audit. [Module trace](traceability/session-control-db.md). Final workspace integration remains parent-owned. |
+| `coding-agent/src/core/session-control-db.ts` | 220 | 15 | todo | `crates/pi-coding-agent-storage/src/core/session_control_db/` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/session_control_db/`; group 1 closes schema/migrations, SQLite contention and reminder removal; group 2 closes incoming-message session routing. Connection, mailbox, multi-agent, session modules and remaining deltas still need audit. [Module trace](traceability/session-control-db.md). Final workspace integration remains parent-owned. |
 | `coding-agent/src/core/session-control-db/architect.ts` | 172 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/codecs.ts` | 269 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/connection.ts` | 227 | — | todo | — | new on master |
@@ -597,7 +597,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/session-control-db/detached-job-finalization.ts` | 430 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/detached-job-recovery.ts` | 421 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/helpers.ts` | 62 | — | todo | — | new on master |
-| `coding-agent/src/core/session-control-db/incoming-control.ts` | 112 | — | todo | — | new on master |
+| `coding-agent/src/core/session-control-db/incoming-control.ts` | 112 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/incoming.rs` | Optional target on enqueue; claim only messages for the current session or no target, and supersede only other eligible messages. Bidirectional Rust/TS proof: `repin_control_reciprocal::incoming_messages_route_by_session_across_implementations`; existing status and lossless-content tests pass. [Trace](traceability/session-control-db.md). |
 | `coding-agent/src/core/session-control-db/incoming-history.ts` | 134 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/migrations.ts` | 571 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/schema.rs` | Add/drop column batches recheck under `BEGIN IMMEDIATE`; covers `name_revision`, `reply_to_json`, `target_session_id`; 4 migration tests plus concurrent-open and exact schema/PRAGMA proofs pass. [Trace](traceability/session-control-db.md). |
 | `coding-agent/src/core/session-control-db/multi-agent-agent-updates.ts` | 227 | — | todo | — | new on master |

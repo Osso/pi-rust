@@ -43,8 +43,8 @@ function exerciseRetainedReentry(api: Api, path: string): unknown {
 		}
 		return {
 			id,
-			remaining: api.claimLatestIncomingMessage(path),
-			second: normalize(api.claimLatestIncomingMessage(path)),
+			remaining: api.claimLatestIncomingMessage(path, "session-a"),
+			second: normalize(api.claimLatestIncomingMessage(path, "session-a")),
 		};
 	} finally {
 		release();

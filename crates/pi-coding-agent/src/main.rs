@@ -2113,7 +2113,8 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
     time(&"createSessionManager".into(), TimingLabel::Main);
     let control_message = if parsed.no_supervisor != Some(true) && app_mode == AppMode::Interactive {
-        claim_latest_incoming_message(&control_db_path).map_err(CallbackError::from)?
+        claim_latest_incoming_message(&control_db_path, session_manager.get_session_id())
+            .map_err(CallbackError::from)?
     } else {
         None
     };

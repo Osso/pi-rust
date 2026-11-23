@@ -160,12 +160,17 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
             to_value(read_last_message(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
         "enqueueIncomingMessage" => to_value(
-            enqueue_incoming_message(arg_str(args, 0)?, arg_str(args, 1)?)
+            enqueue_incoming_message(
+                arg_str(args, 0)?,
+                arg_str(args, 1)?,
+                args.get(2).and_then(Value::as_string),
+            )
+            .map_err(|error| error.message().to_owned())?,
+        ),
+        "claimLatestIncomingMessage" => to_value(
+            claim_latest_incoming_message(arg_str(args, 0)?, arg_str(args, 1)?)
                 .map_err(|error| error.message().to_owned())?,
         ),
-        "claimLatestIncomingMessage" => {
-            to_value(claim_latest_incoming_message(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
-        }
         "readIncomingMessageStatus" => to_value(
             read_incoming_message_status(arg_str(args, 0)?, arg_i64(args, 1)?)
                 .map_err(|error| error.message().to_owned())?,
@@ -537,7 +542,7 @@ fn script(db: &str) -> Vec<Value> {
         json!({"op":"call","args":["readLastMessage",[db]]}),
         json!({"op":"call","args":["enqueueIncomingMessage",[db, "first"]]}),
         json!({"op":"call","args":["enqueueIncomingMessage",[db, "second"]]}),
-        json!({"op":"call","args":["claimLatestIncomingMessage",[db]]}),
+        json!({"op":"call","args":["claimLatestIncomingMessage",[db, "session-a"]]}),
         json!({"op":"call","args":["readIncomingMessageStatus",[db, 1]]}),
         json!({"op":"call","args":["completeIncomingMessage",[db, 2]]}),
         json!({"op":"call","args":["readIncomingMessageStatus",[db, 2]]}),

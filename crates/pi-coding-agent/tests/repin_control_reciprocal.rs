@@ -196,13 +196,56 @@ fn fresh_rust_supervisor_request_remains_cancelled_after_peer_takeover() {
         json!("cancelled")
     );
 }
+
+#[test]
+fn incoming_messages_route_by_session_across_implementations() {
+    let (_t, db) = temp();
+    let session_a = JsString::from("session-a");
+    let session_b = JsString::from("session-b");
+    let session_c = JsString::from("session-c");
+    let older_a = enqueue_incoming_message(&db, "older for a", Some(&session_a)).unwrap();
+    let unaddressed = enqueue_incoming_message(&db, "for anyone", None).unwrap();
+    let for_b = enqueue_incoming_message(&db, "for b", Some(&session_b)).unwrap();
+    let newer_a = enqueue_incoming_message(&db, "newer for a", Some(&session_a)).unwrap();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    assert_eq!(
+        call(&mut ts, "claimLatestIncomingMessage", json!([db, "session-a"]))["id"],
+        json!(newer_a)
+    );
+    assert_eq!(
+        read_incoming_message_status(&db, older_a).unwrap().as_deref(),
+        Some("superseded")
+    );
+    assert_eq!(
+        read_incoming_message_status(&db, unaddressed).unwrap().as_deref(),
+        Some("superseded")
+    );
+    assert_eq!(
+        read_incoming_message_status(&db, for_b).unwrap().as_deref(),
+        Some("pending")
+    );
+    assert_eq!(
+        call(&mut ts, "claimLatestIncomingMessage", json!([db, "session-b"]))["id"],
+        json!(for_b)
+    );
+    assert!(call(&mut ts, "claimLatestIncomingMessage", json!([db, "session-c"])).is_null());
+
+    let from_ts = call(&mut ts, "enqueueIncomingMessage", json!([db, "for c", "session-c"]))
+        .as_f64()
+        .expect("TypeScript incoming message ID") as i64;
+    let claimed_by_rust = claim_latest_incoming_message(&db, &session_c).unwrap().unwrap();
+    assert_eq!(claimed_by_rust.id, from_ts);
+    assert_eq!(claimed_by_rust.content, JsString::from("for c"));
+}
+
 #[test]
 fn unchanged_incoming_history_health_and_counters_cross_public_producers() {
     let (_t, db) = temp();
-    let id = enqueue_incoming_message(&db, "native incoming").unwrap();
+    let id = enqueue_incoming_message(&db, "native incoming", None).unwrap();
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     assert_eq!(
-        call(&mut ts, "claimLatestIncomingMessage", json!([db]))["id"],
+        call(&mut ts, "claimLatestIncomingMessage", json!([db, "session-a"]))["id"],
         json!(id)
     );
     complete_incoming_message(&db, id).unwrap();

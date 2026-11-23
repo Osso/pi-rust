@@ -226,11 +226,13 @@ fn schema_and_pragmas_match_the_shared_contract() {
 #[test]
 fn incoming_messages_claim_supersedes_pending_rows() {
     let (_dir, db) = temp_db();
-    let first = enqueue_incoming_message(&db, "first").expect("enqueue first");
-    let second = enqueue_incoming_message(&db, "second").expect("enqueue second");
+    let first = enqueue_incoming_message(&db, "first", None).expect("enqueue first");
+    let second = enqueue_incoming_message(&db, "second", None).expect("enqueue second");
     assert_eq!(first + 1, second);
 
-    let claimed = claim_latest_incoming_message(&db).expect("claim").expect("message");
+    let claimed = claim_latest_incoming_message(&db, &JsString::from("session-a"))
+        .expect("claim")
+        .expect("message");
     assert_eq!(claimed.id, second);
     assert_eq!(claimed.content, "second");
     assert_eq!(
@@ -247,7 +249,7 @@ fn incoming_messages_claim_supersedes_pending_rows() {
         Some("completed".into())
     );
 
-    let third = enqueue_incoming_message(&db, "third").expect("enqueue third");
+    let third = enqueue_incoming_message(&db, "third", None).expect("enqueue third");
     fail_incoming_message(&db, third, &JsString::from("boom")).expect("fail");
     assert_eq!(
         read_incoming_message_status(&db, third).expect("status"),
@@ -1624,9 +1626,11 @@ fn unsupported_future_schema_is_rejected() {
 fn retained_connection_survives_and_releases() {
     let (_directory, path) = temp_db();
     let guard = pi_coding_agent::core::session_control_db::retain_control_db_connection(&path).expect("retain");
-    enqueue_incoming_message(&path, "while retained").expect("enqueue");
+    enqueue_incoming_message(&path, "while retained", None).expect("enqueue");
     guard.release();
-    let claimed = claim_latest_incoming_message(&path).expect("claim").expect("message");
+    let claimed = claim_latest_incoming_message(&path, &JsString::from("session-a"))
+        .expect("claim")
+        .expect("message");
     assert_eq!(claimed.content, "while retained");
 }
 
@@ -1847,7 +1851,11 @@ fn control_db_path_joins_control_sqlite() {
 #[test]
 fn incoming_claim_returns_none_when_queue_is_empty() {
     let (_dir, db) = temp_db();
-    assert!(claim_latest_incoming_message(&db).expect("claim").is_none());
+    assert!(
+        claim_latest_incoming_message(&db, &JsString::from("session-a"))
+            .expect("claim")
+            .is_none()
+    );
 }
 
 #[test]

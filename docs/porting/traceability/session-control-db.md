@@ -230,7 +230,7 @@ The shared `control.sqlite` is opened by TypeScript and Rust processes at the sa
 | `CREATE TABLE`/`CREATE INDEX` for all 17 tables | `schema.rs::CREATE_SCHEMA_SQL` | `cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module` |
 | Migration from legacy counters, payloads, runtime owners, outbox, mailbox, lifecycle rows, architect/listener/session-metadata columns | `initialize_schema` + `migrate_*` | `legacy_database_migrates_to_schema_fifteen` |
 | Legacy artifact-field rejection triggers | `create_legacy_artifact_field_triggers` | migration test; trigger names asserted by cross-language schema test |
-| `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000` | `configure_shared_sqlite_database` | `schema_and_pragmas_match_the_shared_contract`, cross-language schema test |
+| `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=10000` | `configure_shared_sqlite_database` | `schema_and_pragmas_match_the_shared_contract`, cross-language schema test |
 | `getControlDbPath(directory = getUserStateRoot())` | `get_control_db_path(&Path)` | `control_db_path_joins_control_sqlite` |
 | `getRuntimeProcessInstanceId()` | `get_runtime_process_instance_id()` | listener registration/claim tests |
 | `retainControlDbConnection()` | `retain_control_db_connection()` + `RetainedControlDbGuard` | `retained_connection_survives_and_releases` |
@@ -246,7 +246,7 @@ unless noted.
 
 | Area | TypeScript exports | Rust functions | Tests |
 |---|---|---|---|
-| Incoming messages | `enqueueIncomingMessage`, `claimLatestIncomingMessage`, `completeIncomingMessage`, `failIncomingMessage`, `readIncomingMessageStatus`, `IncomingControlMessage` | `incoming.rs` | `incoming_claim_returns_none_when_queue_is_empty`, `incoming_messages_claim_supersedes_pending_rows` |
+| Incoming messages | `enqueueIncomingMessage`, `claimLatestIncomingMessage`, `completeIncomingMessage`, `failIncomingMessage`, `readIncomingMessageStatus`, `IncomingControlMessage` | `incoming.rs` | `incoming_claim_returns_none_when_queue_is_empty`, `incoming_messages_claim_supersedes_pending_rows`, `repin_control_reciprocal::incoming_messages_route_by_session_across_implementations` |
 | Runtime mailbox | `enqueueRuntimeMailboxMessage`, `enqueueStoredRuntimeMailboxMessage`, `recoverDeadRuntimeMailboxClaims`, `takeRuntimeMailboxMessagesForDelivery`, `claimRuntimeMailboxMessages`, `readRuntimeMailboxMessageForDelivery`, `deliverRuntimeMailboxMessage`, `consumeRuntimeMailboxMessageByStoreRef`, `markRuntimeMailboxMessageDelivered`, `releaseRuntimeMailboxMessageClaim`, `failRuntimeMailboxMessage`, `readRuntimeMailboxMessage`, `listRuntimeMailboxMessages` | `mailbox.rs` | `runtime_mailbox_routing_preserves_payload_order_and_identity`, `runtime_mailbox_claim_respects_registered_listener_pid`, `runtime_mailbox_claim_deliver_and_consume`, `mailbox_status_transitions_require_pending_state` |
 | Listener registration | `registerRuntimeMailboxListener`, `retireRuntimeMailboxListener`, `readRuntimeMailboxListener`, `listRuntimeMailboxListeners`, `assertMainSessionRuntimeAvailable`, `resolveOwnMainRuntimeCoordinationRecipient`, `RuntimeMailboxListener`, `RuntimeMailboxRegistrationOptions`, `RuntimeMailboxAddress`, `RuntimeMailboxStoreRef` | `mailbox.rs` | `session_health_and_listener_registration_track_generations`, `runtime_mailbox_claim_respects_registered_listener_pid` |
 | Architect requests | `postArchitectRequest`, `listPendingArchitectRequests`, `claimPendingArchitectRequests`, `renewArchitectRequestClaims`, `completeArchitectRequest`, `ArchitectRequest*` | `requests.rs` | `architect_requests_claim_renew_and_complete` |
@@ -340,3 +340,9 @@ The zero-limit and empty-host behaviors formerly tracked as approved deltas (`8f
 - `cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module` compares persisted schema objects and PRAGMAs from separate TS- and Rust-created databases. `repin_control_migrations` covers legacy counters, payloads, names, and lifecycle quiescence against the common source.
 
 The reminders extension, settings accessor, time helper, control-DB API, and feature-specific tests/oracles are removed. Generic settings unknown-field behavior remains. No schema fallback or legacy reminder reader remains.
+
+## Re-pin `258073c32`: session-targeted incoming control
+
+`incoming-control.ts` now stores an optional `target_session_id`. `claimLatestIncomingMessage` requires the running session ID, selects the newest pending row addressed to that session or to no session, and supersedes only other pending rows that the same session could claim. Rows addressed to another session remain pending. Rust passes the active session ID from `main.rs`; the generic `pi control send` producer writes an unaddressed message.
+
+`repin_control_reciprocal::incoming_messages_route_by_session_across_implementations` proves Rust-produced addressed/unaddressed rows are claimed by the frozen TypeScript API with the exact statuses, then proves a TypeScript-produced addressed row is claimed by Rust. `session_control_db::incoming_messages_claim_supersedes_pending_rows` and both lossless incoming tests pass. The new test first failed to compile because the Rust API had no target argument; see `/tmp/pi-rust-repin2/storage/test-incoming-target-red.log`. GREEN: `/tmp/pi-rust-repin2/storage/test-incoming-target-green.log`.
