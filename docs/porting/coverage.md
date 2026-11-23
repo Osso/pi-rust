@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 369, `gap` 20, `partial` 1, `todo` 456.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 370, `gap` 20, `partial` 1, `todo` 455.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -865,7 +865,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/paste-control-keys.ts` | 13 | — | done | `crates/pi-tui/src/paste_control_keys.rs` | Decode pasted CSI-u Ctrl-letter sequences before C0/DEL/C1 filtering; input/editor paste tests; [trace](traceability/paste-control-keys.md) |
 | `tui/src/root-compositor.ts` | 91 | 3 | done | `crates/pi-tui/src/root_compositor.rs` | flow/bottom layout callbacks covered by render-region tests; re-run vs 4f9e6f8a4 pending |
 | `tui/src/scrollback.ts` | 19 | — | done | `crates/pi-tui/src/scrollback.rs` | Preserve viewport identity when rows above it change; repaint without replaying or clearing terminal scrollback; image fallback retained; [trace](traceability/scrollback.md). |
-| `tui/src/stdin-buffer.ts` | 474 | 0 | todo | `crates/pi-tui/src/stdin_buffer.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/stdin_buffer.rs`; Q1 frozen one-timeout/default-10ms behavior, chunk/paste/dedup/flush matrix and real timer differential; typed String/event representation explicit; [proof](q1-tui-core-proof.md). |
+| `tui/src/stdin-buffer.ts` | 474 | 0 | done | `crates/pi-tui/src/stdin_buffer.rs` | Pin reply-header timeout suppression/cancel/restart, control-string timeout recovery, Linux/rxvt CSI, and one-event astral codepoints; stdin target 36/36 and raw input 3/3; [trace](traceability/stdin-buffer.md), [Q1 proof](q1-tui-core-proof.md). |
 | `tui/src/terminal-colors.ts` | 75 | 0 | done | `crates/pi-tui/src/terminal_colors.rs` | Pin accepts concatenated OSC 997 reports (last wins) and trims only OSC11 hash values; RGB values remain raw. Full f64 channels retained; 18 targeted tests including differential; [trace](traceability/terminal-colors.md). |
 | `tui/src/terminal-controls.ts` | 25 | — | done | `crates/pi-tui/src/terminal_controls.rs` | Preserve SGR, remove other terminal controls, and expand tabs after filtering; terminal-control tests in the 92-test Markdown target; [trace](traceability/terminal-controls.md) |
 | `tui/src/terminal-image.ts` | 507 | 0 | done | `crates/pi-tui/src/terminal_image.rs` + `pi-js-compat` Base64 | Pin 258073c32 detects Alacritty by TERM/ALACRITTY_WINDOW_ID and sends reserved rows as iTerm2 height; terminal-image and component differential tests; [trace](traceability/terminal-image.md), [proof](q2-tui-components-proof.md). |
