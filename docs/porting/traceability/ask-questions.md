@@ -17,7 +17,7 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions.ts` at `4f9e6f8a4`; n
 
 ## 258073c32 Supervisor question integration blocker
 
-GAP (VERIFIED): the new source imports `askSupervisorQuestions` and races a local panel against Supervisor replies. That helper submits request kind `question` and handles question answer/escalation replies. Rust `SupervisorRequestKind` and `SupervisorResponse` do not represent those variants; the required `supervisor/mail.ts` implementation is new on master and outside the tools lane. No cross-lane persistence or mailbox algorithm was changed. See the [helper trace](ask-questions-supervisor.md). The 4f9e6f8a4 proof below is historical; the current ask-questions row remains `todo` pending this dependency.
+GAP (VERIFIED): the new source imports `askSupervisorQuestions` and races a local panel against Supervisor replies. That helper submits request kind `question` and handles question answer/escalation replies. Rust `SupervisorRequestKind` and `SupervisorResponse` do not represent those variants; CLI lane wave 2 owns the required `supervisor/*` persistence and mailbox path. No cross-lane algorithm was changed. See the [helper trace](ask-questions-supervisor.md). The 4f9e6f8a4 proof below is historical; the current ask-questions row remains `todo` pending this dependency.
 
 ## Q18 native queue/render checkpoint
 
