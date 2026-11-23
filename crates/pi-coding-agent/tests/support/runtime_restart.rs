@@ -1,4 +1,6 @@
 use super::*;
+#[path = "auth_refresh_provider.rs"]
+mod auth_refresh_provider;
 use std::time::Duration;
 mod oracle {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));
@@ -668,6 +670,70 @@ async fn process_restart_receives_active_run_state() {
         .await
         .expect("in-flight prompt must finish");
     assert_eq!(*observed.lock().unwrap(), Some(true));
+}
+
+#[tokio::test]
+async fn runtime_dispose_waits_for_oauth_refresh_to_settle() {
+    use auth_refresh_provider::PROVIDER_ID;
+    use pi_ai::oauth::unregister_oauth_provider;
+
+    let harness = build_harness(false, false).await;
+    let auth_storage = harness.runtime.services().auth_storage;
+    auth_storage
+        .set(
+            PROVIDER_ID,
+            json!({"type":"oauth","access":"old-access","refresh":"spent-refresh","expires":0}),
+        )
+        .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    auth_refresh_provider::register_delayed_refresh_provider(started.clone(), release.clone());
+    let refresh_storage = auth_storage.clone();
+    let refreshing = tokio::spawn(async move {
+        refresh_storage
+            .get_api_key(
+                PROVIDER_ID,
+                pi_coding_agent::core::auth_storage::GetApiKeyOptions::default(),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("OAuth refresh must start");
+
+    let teardown_started = Arc::new(tokio::sync::Notify::new());
+    let notify = teardown_started.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        notify.notify_one();
+        Ok(())
+    })));
+    let runtime = harness.runtime.clone();
+    let mut disposing = tokio::spawn(async move { runtime.dispose().await });
+    tokio::time::timeout(Duration::from_secs(5), teardown_started.notified())
+        .await
+        .expect("runtime teardown must begin");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut disposing)
+            .await
+            .is_err(),
+        "teardown must wait for the active OAuth refresh"
+    );
+
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), &mut disposing)
+        .await
+        .expect("runtime disposal must finish after refresh settlement")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        refreshing.await.unwrap().unwrap(),
+        Some(JsString::from("rotated-access"))
+    );
+    let access = auth_storage
+        .get(PROVIDER_ID)
+        .and_then(|credential| credential.get("access").and_then(JsValue::as_string).cloned());
+    assert_eq!(access, Some(JsString::from("rotated-access")));
+    unregister_oauth_provider(PROVIDER_ID);
 }
 
 struct DetachOrderHandle {
