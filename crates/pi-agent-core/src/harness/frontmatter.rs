@@ -19,10 +19,11 @@ impl FrontmatterError {
     }
 }
 
-/// Parse YAML frontmatter delimited by a leading `---` and the first `\n---`.
+/// Parse YAML frontmatter delimited by whole `---` lines at the start of the content.
 ///
-/// Missing or unterminated frontmatter yields an empty object and the newline-normalized content.
+/// Missing or unterminated frontmatter yields an empty object and normalized content.
 pub(crate) fn parse_frontmatter(content: &str) -> Result<ParsedFrontmatter, FrontmatterError> {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
     let Some((yaml_string, body)) = extract_frontmatter(&normalized) else {
         return Ok(ParsedFrontmatter {
@@ -53,17 +54,43 @@ pub(crate) fn parse_frontmatter(content: &str) -> Result<ParsedFrontmatter, Fron
 }
 
 fn extract_frontmatter(normalized: &str) -> Option<(&str, String)> {
-    if !normalized.starts_with("---") {
+    let opening_end = normalized.find('\n')?;
+    if !is_frontmatter_delimiter(&normalized[..opening_end]) {
         return None;
     }
-    let end_index = normalized.get(3..)?.find("\n---")? + 3;
-    let yaml_string = if end_index >= 4 {
-        normalized.get(4..end_index)?
-    } else {
-        ""
-    };
-    let body = normalized.get(end_index + 4..)?.trim().to_owned();
-    Some((yaml_string, body))
+
+    let content_start = opening_end + 1;
+    let mut line_start = content_start;
+    while line_start <= normalized.len() {
+        let line_end = normalized[line_start..]
+            .find('\n')
+            .map_or(normalized.len(), |offset| line_start + offset);
+        if is_frontmatter_delimiter(&normalized[line_start..line_end]) {
+            let yaml_end = if line_start == content_start {
+                content_start
+            } else {
+                line_start - 1
+            };
+            let yaml = normalized.get(content_start..yaml_end)?;
+            let body_start = if line_end < normalized.len() {
+                line_end + 1
+            } else {
+                line_end
+            };
+            let body = normalized.get(body_start..)?.trim().to_owned();
+            return Some((yaml, body));
+        }
+        if line_end == normalized.len() {
+            break;
+        }
+        line_start = line_end + 1;
+    }
+    None
+}
+
+fn is_frontmatter_delimiter(line: &str) -> bool {
+    line.strip_prefix("---")
+        .is_some_and(|suffix| suffix.chars().all(|character| matches!(character, ' ' | '\t')))
 }
 
 fn document_text(yaml_string: &str) -> String {

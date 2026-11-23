@@ -61,6 +61,35 @@ async fn loads_markdown_templates_non_recursively_from_one_or_more_dirs() {
 }
 
 #[tokio::test]
+async fn recognizes_whole_frontmatter_delimiters_and_bom_files() {
+    let root = temp_dir();
+    let env = env_at(root.path());
+    write(root.path(), "review.md", "----\nReview $1\n----\nKeep this.");
+    write(
+        root.path(),
+        "bom.md",
+        "\u{feff}---\r\ndescription: BOM template\r\n---\r\nBody.",
+    );
+
+    let result = load_prompt_templates(&env, &[&JsString::from("review.md"), &JsString::from("bom.md")])
+        .await
+        .unwrap();
+
+    assert_eq!(result.diagnostics, Vec::new());
+    assert_eq!(result.prompt_templates.len(), 2);
+    assert!(
+        result
+            .prompt_templates
+            .contains(&template("review", Some("----"), "----\nReview $1\n----\nKeep this."))
+    );
+    assert!(
+        result
+            .prompt_templates
+            .contains(&template("bom", Some("BOM template"), "Body."))
+    );
+}
+
+#[tokio::test]
 async fn preserves_source_info_for_sourced_prompt_templates() {
     let root = temp_dir();
     let env = env_at(root.path());

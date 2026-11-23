@@ -417,3 +417,66 @@ async fn resolves_yaml_binary_tags_to_their_scalar_text() {
     assert_eq!(result.skills[0].description, "aGk=");
     assert_eq!(result.diagnostics, Vec::new());
 }
+
+#[tokio::test]
+async fn rebases_nested_ignore_patterns_without_changing_their_meaning() {
+    let cases: [(&str, &[&str]); 5] = [
+        ("drafts/", &["bang", "hash", "kept", "outside"]),
+        ("/drafts/", &["bang", "deep-draft", "hash", "kept", "outside"]),
+        ("tools/drafts/", &["bang", "direct", "hash", "kept", "outside"]),
+        ("SKILL.md\n!tools/kept/SKILL.md", &["kept", "outside"]),
+        ("\\!literal/\n\\#literal/", &["deep-draft", "direct", "kept", "outside"]),
+    ];
+    let paths = [
+        "collection/drafts/direct",
+        "collection/tools/drafts/deep-draft",
+        "collection/tools/kept",
+        "collection/tools/!literal/bang",
+        "collection/tools/#literal/hash",
+        "outside/drafts/outside",
+    ];
+
+    for (pattern, expected_names) in cases {
+        let root = temp_dir();
+        let env = env_at(root.path());
+        for path in paths {
+            write(
+                root.path(),
+                &format!("skills/{path}/SKILL.md"),
+                "---\ndescription: Test skill\n---\nContent",
+            );
+        }
+        write(root.path(), "skills/collection/.gitignore", &format!("{pattern}\n"));
+
+        let result = load_skills(&env, &[&JsString::from("skills")])
+            .await
+            .expect("load skills");
+        let mut names: Vec<JsString> = result.skills.iter().map(|skill| skill.name.clone()).collect();
+        names.sort_unstable();
+        let expected: Vec<JsString> = expected_names.iter().map(|name| JsString::from(*name)).collect();
+
+        assert_eq!(names, expected, "ignore rules: {pattern}");
+        assert_eq!(result.diagnostics, Vec::new());
+    }
+}
+
+#[tokio::test]
+async fn loads_a_skill_whose_file_starts_with_a_utf8_bom() {
+    let root = temp_dir();
+    let env = env_at(root.path());
+    write(
+        root.path(),
+        "skills/bom/SKILL.md",
+        "\u{feff}---\r\nname: bom\r\ndescription: BOM skill\r\n---\r\nBody.",
+    );
+
+    let result = load_skills(&env, &[&JsString::from("skills")])
+        .await
+        .expect("load skills");
+
+    assert_eq!(result.diagnostics, Vec::new());
+    assert_eq!(result.skills.len(), 1);
+    assert_eq!(result.skills[0].name, "bom");
+    assert_eq!(result.skills[0].description, "BOM skill");
+    assert_eq!(result.skills[0].content, "Body.");
+}

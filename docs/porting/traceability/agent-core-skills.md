@@ -19,3 +19,9 @@ Approved deviations: YAML parser diagnostic wording may differ (`serde_yaml_ng` 
 Proof logs `/tmp/pi-rust-repin-delta-agent-core/{loaders-green,utility-loader-green,utils-native-green}.log`: 13 loaders +8 formatting tests and retained loader/utility differentials GREEN. No old-pin proof substituted.
 
 [Native IO promise-rejection propagation](harness-nodejs-env.md#native-io-rejection-carrier) preserves rejected Node failures separately from returned errors/diagnostics; deleted-cwd direct frozen caller matrix is the proof.
+
+## Re-pin 258073c32 delta
+
+`prefixIgnorePattern` is now exported through the existing package-index wildcard. `prefix_ignore_pattern` preserves anchored and basename rules, negation, escaped markers, and literal glob characters in a nested directory prefix. Proof: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning` and the root-import behavior test in `public_entrypoints::prefix_ignore_pattern_is_available_from_the_root_api`.
+
+Skill files with a leading UTF-8 BOM now parse frontmatter. Whole-line `---` delimiters and shared BOM/newline handling are covered by `skill_loading::loads_a_skill_whose_file_starts_with_a_utf8_bom` and the [frontmatter trace](agent-core-frontmatter.md). `suite_core skill_loading::` (15 passed), `suite_core skill_formatting::` (8 retained), and `suite_core differential_harness_core::` (current-pin differential) pass.
