@@ -577,15 +577,13 @@ fn steering_mutation_refusals_match_source_and_preserve_state() {
 
     execute_both(
         &mut fixture,
-        "DELETE FROM runtime_mailbox_listeners WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
+        "UPDATE multi_agent_agents SET data = json_set(data, '$.parentId', 'other-parent') WHERE session_path = '/steering-parity.jsonl' AND agent_id = 'child'",
     );
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
-    register_source_listener(&mut fixture.source, &fixture.source_path, &sender, Some(SESSION_PATH));
-    register_native_listener(&fixture.native_path, &sender, Some(SESSION_PATH));
 
     execute_both(
         &mut fixture,
-        "UPDATE multi_agent_agents SET data = json_set(data, '$.parentId', 'other-parent') WHERE session_path = '/steering-parity.jsonl' AND agent_id = 'child'",
+        "DELETE FROM runtime_mailbox_listeners WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
     );
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
 }
