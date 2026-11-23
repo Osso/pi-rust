@@ -18,6 +18,7 @@ use pi_coding_agent::core::extensions::{
 };
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, SharedSessionManager};
+use pi_coding_agent::core::settings_manager::SettingsManager;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 
 pub fn in_memory_session(cwd: impl Into<JsString>, id: impl Into<JsString>) -> SharedSessionManager {
@@ -114,6 +115,7 @@ pub struct TestContextBuilder {
     model_registry: Option<Arc<ModelRegistry>>,
     provider_actions: Option<ProviderActions>,
     model: Option<pi_ai::types::Model>,
+    settings_manager: Option<Arc<Mutex<SettingsManager>>>,
 }
 
 impl TestContextBuilder {
@@ -131,6 +133,7 @@ impl TestContextBuilder {
             model_registry: None,
             provider_actions: None,
             model: None,
+            settings_manager: None,
         }
     }
 
@@ -184,6 +187,11 @@ impl TestContextBuilder {
         self
     }
 
+    pub fn settings_manager(mut self, settings_manager: Arc<Mutex<SettingsManager>>) -> Self {
+        self.settings_manager = Some(settings_manager);
+        self
+    }
+
     pub async fn build(self) -> (ExtensionRunner, ExtensionContext) {
         let (runner, context, _) = self.build_with_runtime().await;
         (runner, context)
@@ -201,7 +209,7 @@ impl TestContextBuilder {
             self.cwd,
             Arc::clone(&self.session),
             registry,
-            None,
+            self.settings_manager,
         );
         runner
             .bind_core(

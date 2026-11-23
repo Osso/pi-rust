@@ -10,6 +10,9 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Route parent answers only to active direct children in the same persisted control store; blocking claims only its exact child/request and returns durable-acceptance metadata.
 - [x] Persist tool-result mailbox receipts before deleting claimed answers; do not append the tool result twice.
 - [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId.
+- [ ] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel.
+- [ ] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
+- [ ] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
 - [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 
 - [x] Desktop notification send/close failures log at the frozen catch boundary and do not cancel the question panel. Native notifier/handle boundaries retain `CallbackError`, including arbitrary throws and raw UTF-16.
@@ -25,7 +28,8 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 ## Implementation inventory
 
 - `src/core/tools/ask_questions.rs` — explicit blocking, validation, per-UI FIFO and queued inbox delivery.
-- `src/core/tools/ask_questions_panel.rs` — UI-local tabbed panel.
+- `src/core/tools/ask_questions_panel.rs` — UI-local tabbed panel and first-answer completion.
+- `src/core/tools/ask_questions_supervisor.rs` — routed Supervisor question requests and reply handling.
 - `src/bundled_extensions/agents_core/question_relay_tools.rs` — parent request and direct-child answer routing.
 - `src/core/agent_session.rs` — tool-result receipt acceptance and finally release.
 
@@ -33,11 +37,13 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 ## Tests asserting this spec
 
-- `tests/question_relay.rs`
-- `tests/ask_questions_tool.rs`
-- `tests/differential_agents_core_deterministic.rs::registration_metadata_matches_the_pinned_typescript_registration`
-- `tests/differential_session_tools.rs::ask_questions_tool_differential`
-- `tests/agent_session_runtime_mailbox.rs::question_tool_result_persists_receipt_before_consuming_answer`
+- `crates/pi-coding-agent/tests/question_relay.rs`
+- `crates/pi-coding-agent/tests/ask_questions_tool.rs`
+- `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` (unit tests)
+- `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)
+- `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs::registration_metadata_matches_the_pinned_typescript_registration`
+- `crates/pi-coding-agent/tests/differential_session_tools.rs::ask_questions_tool_differential`
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs::question_tool_result_persists_receipt_before_consuming_answer`
 
 ## Known gaps (current cycle)
 

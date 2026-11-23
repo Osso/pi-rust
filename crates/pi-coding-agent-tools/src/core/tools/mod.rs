@@ -2,6 +2,7 @@ use pi_coding_agent_tool_support::core::tools::abortable;
 pub mod ask_architect;
 pub mod ask_questions;
 pub mod ask_questions_panel;
+mod ask_questions_supervisor;
 pub mod ask_supervisor;
 pub mod bash;
 pub mod change_working_directory;
