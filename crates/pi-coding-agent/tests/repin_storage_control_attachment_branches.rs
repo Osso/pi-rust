@@ -174,7 +174,7 @@ fn attachment_validation_and_parent_results_match_frozen_source() {
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let mut wrong_lifecycle = attached_agent("main");
     wrong_lifecycle["lifecycle"] = json!("running");
-    let mut missing_parent = attached_agent("absent");
+    let missing_parent = attached_agent("absent");
     let mut not_narrowed = attached_agent("parent");
     not_narrowed["permission"]["narrowed"] = json!(false);
     let mut different_policy = attached_agent("parent");
@@ -383,7 +383,7 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
             .unwrap()
     ));
     assert_eq!(native_agent, JsValue::from(source_agent));
-    assert_eq!(native_agent["revision"], JsValue::from(2));
+    assert_eq!(native_agent["revision"], JsValue::from(json!(2)));
 
     let source_ownership = source_call(
         &mut source,
@@ -395,5 +395,5 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
         read_multi_agent_runtime_ownership(&native_path, SESSION_PATH, &JsString::from("child")).unwrap()
     ));
     assert_eq!(native_ownership, JsValue::from(source_ownership));
-    assert_eq!(native_ownership["owner"]["sessionId"], JsValue::from("owner-a"));
+    assert_eq!(native_ownership["owner"]["sessionId"], JsValue::from(json!("owner-a")));
 }
