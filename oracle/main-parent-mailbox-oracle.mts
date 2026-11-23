@@ -2,17 +2,18 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
-type Request = {
+type RequestBase = {
 	id: number;
-	op: "sourceSend" | "nestedSend" | "read";
 	db: string;
 	sessionPath: string;
 	parentSessionId: string;
 	senderSessionId: string;
 	now: string;
-	body?: string;
-	threadId?: string;
 };
+
+type Request =
+	| (RequestBase & { op: "sourceSend" | "nestedSend"; body: string; threadId?: string })
+	| (RequestBase & { op: "read" });
 
 type SessionManager = {
 	getMetadataControlDbPath(): string;
