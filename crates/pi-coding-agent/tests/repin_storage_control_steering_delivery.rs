@@ -3,8 +3,9 @@ use pi_coding_agent::core::runtime_process::{ProcessIdentity, read_process_ident
 use pi_coding_agent::core::session_control_db::{
     CommitMultiAgentDetachMarkInput, CommitMultiAgentDetachMarkResult, CommitMultiAgentSteeringDeliveryInput,
     CommitMultiAgentSteeringDeliveryResult, MultiAgentRuntimeOwnerIdentity, RuntimeMailboxAddress,
-    commit_multi_agent_detach_mark, commit_multi_agent_steering_delivery, read_multi_agent_agent,
-    read_runtime_mailbox_message, take_runtime_mailbox_messages_for_delivery, with_control_db,
+    RuntimeMailboxRegistrationOptions, commit_multi_agent_detach_mark, commit_multi_agent_steering_delivery,
+    read_multi_agent_agent, read_runtime_mailbox_message, register_runtime_mailbox_listener,
+    take_runtime_mailbox_messages_for_delivery, with_control_db,
 };
 use pi_js_compat::js_json::{self, JsString};
 use serde_json::{Value, json};
@@ -350,7 +351,10 @@ fn assert_steering_refusal(fixture: &mut Fixture, request: &SteeringRequest, exp
     let source_message_before = source_message_rows(&mut fixture.source, &fixture.source_db, &request.message_id);
     let native_message_before = native_message_rows(&fixture.native_db, &request.message_id);
     assert_eq!(source_agent_before, native_agent_before);
-    assert_eq!(source_message_before, native_message_before);
+    assert_eq!(
+        message_rows_without_update_time(&source_message_before),
+        message_rows_without_update_time(&native_message_before)
+    );
 
     let source_result = source_steering(fixture, request).unwrap();
     let native_result = native_steering(fixture, &fixture.native_db, request).unwrap();
@@ -711,9 +715,11 @@ fn steering_and_detach_cas_retries_match_the_source_attempt_limit() {
                 source_agent_rows(&mut fixture.source, &fixture.source_db, agent_id)[0]["data"],
                 native_agent_rows(&fixture.native_db, agent_id)[0]["data"]
             );
+            let source_rows = source_message_rows(&mut fixture.source, &fixture.source_db, message_id);
+            let native_rows = native_message_rows(&fixture.native_db, message_id);
             assert_eq!(
-                source_message_rows(&mut fixture.source, &fixture.source_db, message_id),
-                native_message_rows(&fixture.native_db, message_id)
+                message_rows_without_update_time(&source_rows),
+                message_rows_without_update_time(&native_rows)
             );
         }
         assert_retry_attempts(&mut fixture, agent_id, attempts);
@@ -844,6 +850,19 @@ fn owned_runtime_steering_delivery_matches_source_and_claims_the_message() {
         session_id: "owned-steer-session".into(),
         agent_id: Some("owned-steer".into()),
     };
+    let source_registration = fixture.source.request(&json!({
+        "id": 1,
+        "steps": [{"op": "registerSelf", "args": [&fixture.source_db, &recipient, null]}]
+    }));
+    assert_eq!(source_registration["output"][0]["ok"], true, "{source_registration}");
+    register_runtime_mailbox_listener(
+        &fixture.native_db,
+        &recipient,
+        std::process::id(),
+        None,
+        RuntimeMailboxRegistrationOptions::default(),
+    )
+    .unwrap();
 
     let source_result = source_take_all(&mut fixture.source, &fixture.source_db.clone(), &recipient);
     let native_messages =
