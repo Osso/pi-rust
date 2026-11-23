@@ -1,5 +1,6 @@
 //! Shared command execution (`core/exec.ts`).
 
+use std::io;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +11,7 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::process::Command;
 
-use crate::utils::child_process::wait_for_child_process;
+use crate::utils::child_process::{node_spawn_error_message, wait_for_child_process_with_exit_flag};
 
 const SIGKILL_DELAY: Duration = Duration::from_secs(5);
 
@@ -25,12 +26,20 @@ pub struct ExecOptions {
 pub struct ExecResult {
     pub stdout: String,
     pub stderr: String,
+    /// Exit code, or 128 plus the signal number when a signal terminates the child.
     pub code: i32,
     pub killed: bool,
 }
 
 pub async fn exec_command(command: &str, args: &[&str], cwd: &JsString, options: &ExecOptions) -> ExecResult {
-    let spawned = Command::new(command)
+    run_exec_child(command, args, cwd, options)
+        .await
+        .unwrap_or_else(failed_exec_result)
+}
+
+fn spawn_exec_child(command: &str, args: &[&str], cwd: &JsString) -> Result<tokio::process::Child, String> {
+    let command_text: JsString = command.into();
+    Command::new(command)
         .args(args)
         .current_dir(encode_node_utf8(cwd))
         .env_clear()
@@ -38,71 +47,111 @@ pub async fn exec_command(command: &str, args: &[&str], cwd: &JsString, options:
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(_) => return failed_exec_result(),
-    };
-    let killed = Arc::new(AtomicBool::new(false));
-    let terminator = start_terminator(child.id(), killed.clone(), options);
+        .spawn()
+        .map_err(|error| {
+            node_spawn_error_message("spawn", &command_text, &error)
+                .to_utf8()
+                .expect("Rust command names contain valid UTF-8")
+        })
+}
 
-    let output = wait_for_child_process(&mut child).await;
+async fn run_exec_child(
+    command: &str,
+    args: &[&str],
+    cwd: &JsString,
+    options: &ExecOptions,
+) -> Result<ExecResult, String> {
+    let mut child = spawn_exec_child(command, args, cwd)?;
+    let killed = Arc::new(AtomicBool::new(false));
+    let process_exited = Arc::new(AtomicBool::new(false));
+    let terminator = start_terminator(child.id(), killed.clone(), process_exited.clone(), options);
+    let output = wait_for_child_process_with_exit_flag(&mut child, process_exited.clone()).await;
     if let Some(terminator) = terminator {
         terminator.abort();
     }
-    match output {
-        Ok(output) => ExecResult {
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            code: output.status.unwrap_or(0),
-            killed: killed.load(Ordering::SeqCst),
-        },
-        Err(_) => failed_exec_result(),
-    }
+    let output = output.map_err(|error| error.to_string())?;
+    let code = match output.status {
+        Some(code) => code,
+        None => signal_terminated_exit_code(&mut child).map_err(|error| error.to_string())?,
+    };
+    Ok(ExecResult {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        code,
+        killed: killed.load(Ordering::SeqCst),
+    })
 }
 
-fn failed_exec_result() -> ExecResult {
+#[cfg(unix)]
+fn signal_terminated_exit_code(child: &mut tokio::process::Child) -> io::Result<i32> {
+    use std::os::unix::process::ExitStatusExt;
+
+    let Some(status) = child.try_wait()? else {
+        return Ok(1);
+    };
+    Ok(status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(1))
+}
+
+#[cfg(not(unix))]
+fn signal_terminated_exit_code(child: &mut tokio::process::Child) -> io::Result<i32> {
+    Ok(child.try_wait()?.and_then(|status| status.code()).unwrap_or(1))
+}
+
+fn failed_exec_result(stderr: String) -> ExecResult {
     ExecResult {
         stdout: String::new(),
-        stderr: String::new(),
+        stderr,
         code: 1,
         killed: false,
     }
 }
 
-/// Aborts (or times out) the child with SIGTERM, escalating to SIGKILL only when
-/// SIGTERM fails, matching `proc.kill()` and the source's `!proc.killed` guard.
+/// Starts one timeout/abort terminator and escalates to SIGKILL only if the child is still running after five seconds.
 fn start_terminator(
     pid: Option<u32>,
     killed: Arc<AtomicBool>,
+    process_exited: Arc<AtomicBool>,
     options: &ExecOptions,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let pid = pid?;
     let signal = options.signal.clone();
+    let timeout = options.timeout.filter(|timeout| *timeout > 0);
     if signal.as_ref().is_some_and(AbortSignal::aborted) {
         terminate(pid, &killed);
-        return None;
+        return Some(tokio::spawn(kill_after_grace_if_running(pid, process_exited)));
     }
-    let timeout = options.timeout.filter(|timeout| *timeout > 0);
     if signal.is_none() && timeout.is_none() {
         return None;
     }
     Some(tokio::spawn(async move {
-        match (signal, timeout) {
-            (Some(signal), Some(timeout)) => {
-                tokio::select! {
-                    _ = signal.wait() => {}
-                    () = tokio::time::sleep(Duration::from_millis(timeout)) => {}
-                }
-            }
-            (Some(signal), None) => {
-                signal.wait().await;
-            }
-            (None, Some(timeout)) => tokio::time::sleep(Duration::from_millis(timeout)).await,
-            (None, None) => return,
-        }
+        wait_for_termination(signal, timeout).await;
         terminate(pid, &killed);
+        kill_after_grace_if_running(pid, process_exited).await;
     }))
+}
+
+async fn wait_for_termination(signal: Option<AbortSignal>, timeout: Option<u64>) {
+    match (signal, timeout) {
+        (Some(signal), Some(timeout)) => {
+            tokio::select! {
+                _ = signal.wait() => {}
+                () = tokio::time::sleep(Duration::from_millis(timeout)) => {}
+            }
+        }
+        (Some(signal), None) => signal.wait().await,
+        (None, Some(timeout)) => tokio::time::sleep(Duration::from_millis(timeout)).await,
+        (None, None) => {}
+    }
+}
+
+async fn kill_after_grace_if_running(pid: u32, process_exited: Arc<AtomicBool>) {
+    tokio::time::sleep(SIGKILL_DELAY).await;
+    if !process_exited.load(Ordering::SeqCst) {
+        let _ = kill_process(pid, Signal::KILL);
+    }
 }
 
 fn terminate(pid: u32, killed: &AtomicBool) {
@@ -111,10 +160,5 @@ fn terminate(pid: u32, killed: &AtomicBool) {
     };
     if kill_process(pid, Signal::TERM).is_ok() {
         killed.store(true, Ordering::SeqCst);
-        return;
     }
-    std::thread::spawn(move || {
-        std::thread::sleep(SIGKILL_DELAY);
-        let _ = kill_process(pid, Signal::KILL);
-    });
 }

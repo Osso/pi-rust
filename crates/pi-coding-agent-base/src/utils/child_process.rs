@@ -1,5 +1,7 @@
 use std::io;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -171,6 +173,23 @@ pub async fn wait_for_child_process(child: &mut Child) -> io::Result<ProcessOutp
         .map(|capture| capture.output)
 }
 
+/// Wait for a child while setting `process_exited` as soon as its exit status arrives.
+pub async fn wait_for_child_process_with_exit_flag(
+    child: &mut Child,
+    process_exited: Arc<AtomicBool>,
+) -> io::Result<ProcessOutput> {
+    capture_with_sink(
+        child,
+        None,
+        None,
+        rustix::process::Signal::KILL,
+        OutputSink::Capture,
+        Some(process_exited),
+    )
+    .await
+    .map(|capture| capture.output)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureStop {
     StdoutLimit,
@@ -192,7 +211,7 @@ pub async fn capture_child_process(
     signal: Option<&pi_js_compat::abort::AbortSignal>,
     kill_signal: rustix::process::Signal,
 ) -> io::Result<CapturedProcessOutput> {
-    capture_with_sink(child, max_bytes, signal, kill_signal, OutputSink::Capture).await
+    capture_with_sink(child, max_bytes, signal, kill_signal, OutputSink::Capture, None).await
 }
 
 /// Wait with the same post-exit idle grace while forwarding bytes without retaining
@@ -207,6 +226,7 @@ pub async fn wait_for_child_process_streaming(
         None,
         rustix::process::Signal::KILL,
         OutputSink::Stream(on_data),
+        None,
     )
     .await
     .map(|capture| capture.output)
@@ -223,9 +243,16 @@ async fn capture_with_sink(
     signal: Option<&pi_js_compat::abort::AbortSignal>,
     kill_signal: rustix::process::Signal,
     sink: OutputSink,
+    process_exited: Option<Arc<AtomicBool>>,
 ) -> io::Result<CapturedProcessOutput> {
     let (mut receiver, stdout_task, stderr_task) = start_output_readers(child);
-    let mut state = WaitState::new(stdout_task.is_none(), stderr_task.is_none(), max_bytes, sink);
+    let mut state = WaitState::new(
+        stdout_task.is_none(),
+        stderr_task.is_none(),
+        max_bytes,
+        sink,
+        process_exited,
+    );
     collect_child_events(child, &mut receiver, &mut state, signal).await;
     abort_reader(stdout_task).await;
     abort_reader(stderr_task).await;
@@ -348,10 +375,17 @@ struct WaitState {
     stopped: Option<CaptureStop>,
     error: Option<io::Error>,
     sink: OutputSink,
+    process_exited: Option<Arc<AtomicBool>>,
 }
 
 impl WaitState {
-    fn new(stdout_ended: bool, stderr_ended: bool, max_bytes: Option<usize>, sink: OutputSink) -> Self {
+    fn new(
+        stdout_ended: bool,
+        stderr_ended: bool,
+        max_bytes: Option<usize>,
+        sink: OutputSink,
+        process_exited: Option<Arc<AtomicBool>>,
+    ) -> Self {
         Self {
             output: ProcessOutput {
                 status: None,
@@ -366,6 +400,7 @@ impl WaitState {
             stopped: None,
             error: None,
             sink,
+            process_exited,
         }
     }
 
@@ -376,6 +411,9 @@ impl WaitState {
     fn record_exit(&mut self, status: std::process::ExitStatus) {
         self.output.status = status.code();
         self.exited = true;
+        if let Some(process_exited) = &self.process_exited {
+            process_exited.store(true, Ordering::SeqCst);
+        }
         if !self.pipes_ended() {
             self.arm_deadline();
         }
