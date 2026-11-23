@@ -369,7 +369,6 @@ async fn registers_all_small_extensions_under_source_ids() {
             "<first-party:default-footer>",
             "<first-party:effort>",
             "<first-party:loop>",
-            "<first-party:reminders>",
             "<first-party:run-plan>",
             "<first-party:safe>",
             "<first-party:spec-validation>",
@@ -388,7 +387,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         )
         .await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(extensions.len(), 24);
+    assert_eq!(extensions.len(), 23);
     let tool_names: Vec<String> = extensions
         .iter()
         .flat_map(|extension| extension.read().tools.keys().cloned().collect::<Vec<_>>())
@@ -402,7 +401,6 @@ async fn registers_all_small_extensions_under_source_ids() {
         "image_gen",
         "web_search",
         "loop",
-        "reminders",
         "set_session_name",
         "restart_self",
     ]
@@ -426,7 +424,6 @@ async fn registers_all_small_extensions_under_source_ids() {
             "multi-agent",
             "effort",
             "loop",
-            "reminders",
             "run-plan",
             "safe",
             "spec-validation",

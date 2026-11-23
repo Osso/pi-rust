@@ -779,7 +779,7 @@ pub(crate) fn bidirectional() {
     let project = temp.path().join("project");
     fs::create_dir_all(&agent).unwrap();
     fs::create_dir_all(project.join(".pi")).unwrap();
-    let global = json!({"packages":[{"skills":["skill"],"unknown":{"keep":true},"source":"npm:original"}],"unknownRoot":{"producer":"TS"},"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":100,"maxRetries":2},"sentinel":{"ts":true}},"compaction":{"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1}},"terminal":{"unknownChild":{"ts":2}},"permissionRules":{"allow":{"read":["global"]}},"relay":{"peer":"isolated"},"reminders":{"deliverySessionId":"global-session","globalExtra":true}});
+    let global = json!({"packages":[{"skills":["skill"],"unknown":{"keep":true},"source":"npm:original"}],"unknownRoot":{"producer":"TS"},"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":100,"maxRetries":2},"sentinel":{"ts":true}},"compaction":{"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1}},"terminal":{"unknownChild":{"ts":2}},"permissionRules":{"allow":{"read":["global"]}},"relay":{"peer":"isolated"},"supervisor":{"tasksUrl":"https://tasks.example"},"reminders":{"deliverySessionId":"global-session","globalExtra":true}});
     let local = json!({"agents":{"implement":{"thinkingLevel":"low"}},"retry":{"provider":{"maxRetries":3}},"permissionRules":{"allow":{"write":["project"]}},"unknownProject":{"producer":"TS"},"reminders":{"deliverySessionId":"project-session","projectExtra":true}});
     let ask = |oracle: &mut oracle::TsOracle, steps: Vec<Value>| {
         let response = oracle.request(&json!({"id":"bidirectional","managerKey":"shared-fixture","agentDir":agent,"projectDir":project,"steps":steps}));
@@ -812,8 +812,8 @@ pub(crate) fn bidirectional() {
     .unwrap();
     assert_eq!(snapshot(&rust), ts["snapshot"]);
     assert_eq!(
-        rust.get_reminders_delivery_session_id(),
-        Some(&JsString::from("project-session"))
+        rust.get_merged_settings()["supervisor"]["tasksUrl"],
+        JsValue::from(json!("https://tasks.example"))
     );
     assert_eq!(
         rust.get_merged_settings()["reminders"]["globalExtra"],

@@ -10,9 +10,9 @@ Frozen source: `258073c32`, `core/settings-manager.ts` and `core/compaction-thre
 - Compaction uses optional positive-integer `thresholdTokens`, optional positive-integer `backgroundStartTokens` (default 70% of the context window), and `keepRecentMessages` (default 20). The removed `thresholdPercent` key remains unknown JSON and produces a scoped load error that names `thresholdTokens`. Idle compaction defaults true. Both transcript-hide flags default false. Shell paths are returned literally; session directories retain source normalization.
 - `getSupervisorModel` returns the merged `supervisorModel`. A higher-scope approval policy overrides an inherited preset with a different policy; sandbox-profile reads honor runtime overrides. `setWarnings` merges supplied keys and persists only those keys.
 - Agent-profile reads clone configured JSON without whole-profile validation; built-ins apply only when the configured entry is absent or null. Consumers project fields only when accessed. A truthy non-string model fails at model matching with `modelReference.trim is not a function`; unrelated malformed tools must not erase a valid configured context.
-- `reminders.deliverySessionId` is an optional UTF-16 string in the merged settings object. The Rust accessor returns it without normalization; absent or null values return none. Global and trusted project objects merge under the ordinary one-level rule, and unknown reminder fields survive unrelated writes. There is no dedicated setter in TypeScript.
+- `supervisor.tasksUrl` is an optional string in the merged settings object. The manager does not validate or transform it; ordinary nested merge and persistence rules apply.
 - `markdown.mermaid` selects `off`, `final`, or `streaming`; missing or unrecognized values read as `streaming`. The setter writes the global immediate child and preserves other markdown fields; trusted project settings override it.
-- Settings presence does not implement retry timing, compaction triggering/scheduling, display suppression, relay startup, or reminder delivery. Those behaviors belong to their separate module contracts.
+- Settings presence does not implement retry timing, compaction triggering/scheduling, display suppression, or relay startup. Those behaviors belong to their separate module contracts.
 
 ## Staged exclusions
 
