@@ -193,6 +193,34 @@ pub fn sanitize_binary_output(input: &JsString) -> JsString {
     JsString::from_utf16(units.collect())
 }
 
+const WINDOWS_SHUTDOWN_SIGNALS: &[&str] = &["SIGINT", "SIGTERM"];
+const NON_WINDOWS_SHUTDOWN_SIGNALS: &[&str] = &["SIGINT", "SIGTERM", "SIGHUP"];
+const SIGINT_EXIT_CODE: i32 = 130;
+const SIGHUP_EXIT_CODE: i32 = 129;
+const OTHER_SIGNAL_EXIT_CODE: i32 = 143;
+
+/// Signals used by the source print and RPC shutdown handlers.
+pub fn shutdown_signals() -> &'static [&'static str] {
+    shutdown_signals_for_platform(cfg!(windows))
+}
+
+fn shutdown_signals_for_platform(is_windows: bool) -> &'static [&'static str] {
+    if is_windows {
+        WINDOWS_SHUTDOWN_SIGNALS
+    } else {
+        NON_WINDOWS_SHUTDOWN_SIGNALS
+    }
+}
+
+/// Source shell exit status for a process stopped by `signal`.
+pub fn signal_exit_code(signal: &str) -> i32 {
+    match signal {
+        "SIGINT" => SIGINT_EXIT_CODE,
+        "SIGHUP" => SIGHUP_EXIT_CODE,
+        _ => OTHER_SIGNAL_EXIT_CODE,
+    }
+}
+
 fn tracked_detached_child_pids() -> &'static Mutex<Vec<u32>> {
     static TRACKED: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
     TRACKED.get_or_init(|| Mutex::new(Vec::new()))
@@ -238,7 +266,10 @@ pub fn kill_process_tree(pid: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_legacy_wsl_bash_path;
+    use super::{
+        NON_WINDOWS_SHUTDOWN_SIGNALS, WINDOWS_SHUTDOWN_SIGNALS, is_legacy_wsl_bash_path, shutdown_signals,
+        shutdown_signals_for_platform, signal_exit_code,
+    };
 
     #[test]
     fn sync_bash_path_lookup_retains_status_and_first_match() {
@@ -291,5 +322,20 @@ mod tests {
         assert!(!is_legacy_wsl_bash_path("/bin/bash"));
         assert!(!is_legacy_wsl_bash_path("C:\\Program Files\\Git\\bin\\bash.exe"));
         assert!(!is_legacy_wsl_bash_path("C:\\Windows\\System32\\bash.exe.bak"));
+    }
+
+    #[test]
+    fn shutdown_signals_match_source_platform_lists() {
+        assert_eq!(shutdown_signals_for_platform(true), WINDOWS_SHUTDOWN_SIGNALS);
+        assert_eq!(shutdown_signals_for_platform(false), NON_WINDOWS_SHUTDOWN_SIGNALS);
+        assert_eq!(shutdown_signals(), shutdown_signals_for_platform(cfg!(windows)));
+    }
+
+    #[test]
+    fn signal_exit_codes_match_source_mapping() {
+        let cases = [("SIGINT", 130), ("SIGHUP", 129), ("SIGTERM", 143), ("SIGUSR1", 143)];
+        for (signal, expected) in cases {
+            assert_eq!(signal_exit_code(signal), expected, "{signal}");
+        }
     }
 }
