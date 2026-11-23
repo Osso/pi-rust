@@ -162,8 +162,32 @@ async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(summary_requests.load(Ordering::SeqCst), 3);
+
+    let manual_error = session
+        .compact(None)
+        .await
+        .expect_err("manual compaction remains available during the cooldown");
+    assert!(manual_error.message().contains("429 Too Many Requests"));
+    assert_eq!(summary_requests.load(Ordering::SeqCst), 4);
+
+    session
+        .set_model(session.model())
+        .await
+        .expect("model selection clears the cooldown");
+    let continued = session
+        .run_auto_compaction("threshold", false, false)
+        .await
+        .expect("automatic compaction after model selection");
+    assert!(!continued);
+    assert_eq!(summary_requests.load(Ordering::SeqCst), 5);
+
     let errors = compaction_errors.lock().expect("compaction errors").clone();
-    assert_eq!(errors.len(), MAX_CONSECUTIVE_COMPACTION_FAILURES as usize);
-    assert!(errors.last().expect("third failure").contains("429 Too Many Requests"));
+    assert_eq!(errors.len(), MAX_CONSECUTIVE_COMPACTION_FAILURES as usize + 2);
+    assert!(
+        errors
+            .last()
+            .expect("model-selected failure")
+            .contains("429 Too Many Requests")
+    );
     session.dispose();
 }
