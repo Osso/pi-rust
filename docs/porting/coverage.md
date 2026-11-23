@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 365, `gap` 20, `partial` 1, `todo` 460.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 366, `gap` 20, `partial` 1, `todo` 459.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -856,7 +856,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/function-key.ts` | 39 | — | done | `crates/pi-tui/src/keys.rs` | F1–F12 codepoint names, modified Kitty sequences, and repeat/release indicators; 26 native key tests and targeted clippy; [trace](traceability/function-key.md) |
 | `tui/src/fuzzy.ts` | 152 | 0 | done | `crates/pi-tui/src/fuzzy.rs` | Pin 258073c32: best contiguous occurrence scoring and final-sigma folding; 20 native/differential tests; [trace](traceability/fuzzy.md) |
 | `tui/src/grapheme-boundary.ts` | 11 | — | done | `crates/pi-tui/src/grapheme_boundary.rs` | Cursor snaps to the start of any grapheme merged by edits; input/editor integration tests; [trace](traceability/grapheme-boundary.md) |
-| `tui/src/index.ts` | 131 | 7 | todo | `crates/pi-tui/src/lib.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/lib.rs`; Q1 frozen root export mapping, concrete TUI constructor/render, removed later exports and migrated consumers; [proof](q1-tui-core-proof.md), [trace](traceability/tui-index.md). |
+| `tui/src/index.ts` | 131 | 7 | done | `crates/pi-tui/src/lib.rs` | Re-pin root exports `canonical_key_id` and `decode_typed_text`, retain `wrap_text_with_ansi`, and keep removed exports absent; root API regression plus Q1 export map; [trace](traceability/tui-index.md), [proof](q1-tui-core-proof.md). |
 | `tui/src/key-id.ts` | 17 | — | done | `crates/pi-tui/src/key_id.rs` | Plus-key splitting, canonical modifier order/aliases, and conflict identity; key and keybinding behavioral tests; [trace](traceability/key-id.md). |
 | `tui/src/keybindings.ts` | 251 | 1 | partial | `crates/pi-tui/src/keybindings.rs` | Re-pin canonical user-conflict IDs via `key-id.ts`; conflict test preserves original configured keys. Other keybindings pin edits remain for the row audit; Q1 proof: [frozen defaults and manager](q1-tui-core-proof.md); [trace](traceability/keybindings.md). |
 | `tui/src/keys.ts` | 1384 | 0 | done | `crates/pi-tui/src/keys.rs` | Pin 258073c32 function keys, modified Escape, home/end variants, alt symbols, digit layout precedence, printable filtering, and `key-id.ts` plus-key splitting; 33 native tests plus differential; [trace](traceability/keys.md) |

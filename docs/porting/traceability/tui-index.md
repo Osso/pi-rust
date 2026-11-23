@@ -11,3 +11,9 @@ Added missing root aliases `RootFlowLayout`/`RootLayoutRect` and `FlowRenderRegi
 Remaining frozen root exports are unchanged: autocomplete, component/editor types, fuzzy, keybindings, keys, root compositor, StdinBuffer, terminal error/type, terminal colors, image utilities, container/fixed/render/flow/overlay types, four width/slice/truncate/wrap utilities. Their other module proofs belong to their owning slices; this row proves export mapping, not all component behavior.
 
 `TerminalIoError` is a Rust stream-adaptation detail, not a frozen root export; interactive error consumers use `terminal::TerminalIoError`. First workspace check found two lingering root annotations; migrated without changing behavior.
+
+## Re-pin 258073c32 delta (done)
+
+The pin adds root exports `canonicalKeyId` and `decodeTypedText`, represented by `pi_tui::canonical_key_id` and `pi_tui::decode_typed_text`. `wrapTextWithAnsi` moves from `utils.ts` to `wrap-ansi.ts` but keeps the same package-root name; Rust continues to re-export `wrap_text_with_ansi`. The removed later exports listed above remain absent.
+
+`index_exports::pinned_root_helpers_are_exported` exercises both new root functions and compiles the flow-layout aliases. The owning key, keybindings, typed-text and wrap-ANSI tests cover their behavior. Status: done.

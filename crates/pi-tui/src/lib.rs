@@ -77,4 +77,5 @@ pub use tui::{
     is_focusable,
 };
 pub use tui::{FlowRenderRegionLayout as RootFlowLayout, RenderRegionRect as RootLayoutRect};
+pub use typed_text::decode_typed_text;
 pub use utils::{slice_by_column, truncate_to_width, visible_width, wrap_text_with_ansi};

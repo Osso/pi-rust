@@ -157,3 +157,17 @@ fn frozen_root_tui_constructs_and_renders() {
     assert!(terminal.borrow().viewport().iter().any(|line| line.trim() == "root"));
     tui.stop().unwrap();
 }
+
+#[test]
+fn pinned_root_helpers_are_exported() {
+    let plain = pi_js_compat::js_json::JsString::from("plain");
+    let kitty_a = pi_js_compat::js_json::JsString::from("\x1b[97u");
+
+    assert_eq!(pi_tui::decode_typed_text(&plain), Some("plain".into()));
+    assert_eq!(pi_tui::decode_typed_text(&kitty_a), Some("a".into()));
+    assert_eq!(pi_tui::canonical_key_id("Shift+CTRL+x"), "ctrl+shift+x");
+
+    let _: Option<pi_tui::FlowRenderRegionLayout> = None;
+    let _: Option<pi_tui::RootFlowLayout> = None;
+    let _: Option<pi_tui::RootLayoutRect> = None;
+}
