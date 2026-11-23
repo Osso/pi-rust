@@ -93,7 +93,7 @@ Proof: runtime canonical mailbox delivery/parent-contact/callback/route-error/em
 
 The 258073c32 messaging delta rejects a completed direct child before it can mutate either mailbox. The direct and explicit-session routes return the exact closed-agent error and leave both queues unchanged. `agents_core_runtime::send_agent_message_rejects_completed_direct_child_without_queueing` passes 1/1. Storage-side main-child addressing is assigned to the storage2 lane.
 
-An attached-session route test exercises queued offline main delivery, rejects `main`/`supervisor` after a child-only listener appears, and confirms child-ID delivery remains available. Proof pending: `agents_core_runtime::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery`.
+`agents_core_runtime::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` passes 1/1. It proves queued offline main delivery, rejection of `main`/`supervisor` after a child-only listener appears, unchanged queues on rejection, and continued child-ID delivery.
 
 ### Wait notifications and coordination (2138–2524)
 
