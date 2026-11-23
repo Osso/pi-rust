@@ -361,6 +361,13 @@ fn strips_terminal_controls_but_preserves_sgr_and_content() {
 }
 
 #[test]
+fn expands_tabs_after_removing_c1_terminal_controls() {
+    let _guard = lock();
+    let mut markdown = markdown("left\tright\u{0085}!");
+    assert_eq!(plain(&mut markdown, 40), vec!["left   right!"]);
+}
+
+#[test]
 fn renders_non_comment_html_as_plain_text() {
     let _guard = lock();
     let mut markdown = markdown("<span>visible</span>");
