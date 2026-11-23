@@ -15,9 +15,9 @@ Frozen source: `packages/coding-agent/src/core/tools/grep.ts` at `258073c32`, se
 | `GrepLineCollector.add` | `MatchCollection::add`; preserves rg context events, suppresses duplicate matches inside trailing context, and distinguishes a full limit from a cut-off limit | Protocol event histories and real-rg exact/trailing-limit cases |
 | Match/context line formatting and `getFileLines` | `format_grep_line`, `indexed_line`, `read_cached_file_lines`; only missing/omitted line text triggers cached file reads | Real-rg CR, CRLF, overlap, invalid UTF-8, and omitted-long-line cases; protocol omitted/context cases |
 | `formatPath` | `format_path`; directory-relative labels keep names such as `..cfg` inside the search root | Real-rg `..cfg` case and existing path/argv differential |
-| Child stream, abort, and close handling | `collect_matches`, `drain_rg_child`, `record_rg_chunk`, `stop_rg_child`, `cancellation`, `check_rg_exit` | Existing grep abort, close, pipe-error, and protocol targets; rerun against the current pin |
+| Child stream, abort, and close handling | `collect_matches`, `drain_rg_child`, `record_rg_chunk`, `stop_rg_child`, `cancellation`, `check_rg_exit` | `differential_grep_abort_windows`, `differential_grep_child_abort`, `differential_grep_close_error`, `differential_grep_pipe_errors`, and protocol targets pass against the current pin |
 | Partial search errors and output notices | `check_rg_exit`, `format_search_error_notice`, `execute_grep` | Protocol cases for code 2, limit-stop stderr, and long error lines |
-| Shared truncation, details, and returned content | `truncate_head`, `truncate_line`, `format_size`, `text_result` | Existing numeric/protocol/real-rg cases; rerun against the current pin |
+| Shared truncation, details, and returned content | `truncate_head`, `truncate_line`, `format_size`, `text_result` | `differential_grep_numbers`, protocol cases, and real-rg execution pass against the current pin |
 
 ## Removed or changed behavior
 
@@ -28,6 +28,13 @@ Frozen source: `packages/coding-agent/src/core/tools/grep.ts` at `258073c32`, se
 - Code-2 searches can return matches with a bounded unsearchable-path notice instead of discarding all results. The limit-stop path also retains stderr errors.
 - Ripgrep config is disabled. `.gitignore` works outside repositories. Directory-qualified include/exclude globs are filtered relative to the search root, and `./` is anchored there.
 
-## Current-pin gaps
+## Current-pin proof and gaps
 
-Approved runtime gap: Node/V8/libuv scheduling, stream chunk partitioning and CRLF timing, OS/runtime fault shapes outside the tested boundaries, Windows behavior, and V8 stack text are not emulated. No new parity gap is claimed for realistic inputs. Re-run existing grep abort/close/pipe/render/number targets before closing this row.
+- `suite_tools::differential_grep_tool`, `differential_grep_protocol`, `grep_rg`, the grep abort/argv/numeric/child/close/pipe targets, and `suite_interactive::differential_grep_render_sequence` pass against `258073c32`.
+- `suite_core_4::path_utils` passes 11 tests; `suite_core_2::differential_path_utils` passes its pinned-source differential.
+- `cargo clippy -p pi-coding-agent-tool-support -p pi-coding-agent-tools -p pi-coding-agent --all-targets -- -D warnings` and `cargo fmt --all -- --check` pass. Source inventory validates 846 rows / 202,480 lines with statuses done430, gap23, partial2, todo391.
+- `rust-code-analysis-cli` is unavailable; manual changed-line review found no warning suppressions or unresolved readability issues.
+
+INFERRED: ripgrep's parallel directory walk can emit the same matching paths in different orders across separate oracle/native runs. Rust preserves ripgrep's emitted order; multi-file glob assertions compare sorted output lines, like the changed TypeScript regression sorts its results. This is an external scheduling gap, not a sorting deviation.
+
+Approved runtime gaps remain: Node/V8/libuv scheduling, stream chunk partitioning and CRLF timing, OS/runtime fault shapes outside tested boundaries, Windows behavior, and V8 stack text.

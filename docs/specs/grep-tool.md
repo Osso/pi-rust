@@ -7,7 +7,7 @@ Match `coding-agent/src/core/tools/grep.ts` at pin `258073c32`. [Module trace](.
 - Search a path with ripgrep. Return matching lines with file paths and line numbers. Respect `.gitignore`, including outside Git repositories.
 - Ignore ambient ripgrep configuration with `--no-config`. Add `--no-require-git` only when no ancestor of the search path has a `.git` marker.
 - Apply limits as the source does: `context` is zero unless positive, then floor it and cap it at `Number.MAX_SAFE_INTEGER`; `limit` is `Math.max(1, Math.floor(limit ?? 100))`. Preserve JavaScript number behavior.
-- Keep glob filtering compatible with `.gitignore`. A leading `./` anchors to the search root. Directory-qualified patterns use minimatch against paths relative to that root; simple filename patterns use ripgrep's type filter, and simple exclusions use `--glob`. Preserve ripgrep event order; directory traversal order can vary between runs.
+- Keep glob filtering compatible with `.gitignore`. A leading `./` anchors to the search root. Directory-qualified patterns use minimatch against paths relative to that root; simple filename patterns use ripgrep's type filter, and simple exclusions use `--glob`. Preserve ripgrep event order.
 - Use ripgrep's `match` and `context` events for output. Decode `text` fields before base64 `bytes` fields. Read a file only when ripgrep omits a line or supplies no text. Cache those reads per execution.
 - Print each line once. A match inside the last allowed match's trailing context is context output. Show the match-limit notice only when the limit cut off later matches.
 - Preserve ripgrep line numbers for CRLF and bare-CR content. Normalize line text as the source does, truncate long lines, and keep the result within the shared byte cap.
