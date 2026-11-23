@@ -6,6 +6,8 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 
 - [x] The factory DTO carries `Option<SessionStartEvent>`, not flattened reason/previous fields. Initial creation preserves absent or explicit events unchanged; replacement operations supply their frozen event. Main, examples and the convenience factory forward it to SDK binding. Do not synthesize an initial event at the runtime factory boundary.
 - [x] A prepared tool-result cwd relocation prevents a later session replacement from starting until activation releases the lifecycle transition.
+- [ ] When an extension cancels a before-fork of a user message, return that message's selected text and keep the current session.
+- [ ] Fork a persisted session with the live runtime cwd, even when its transcript header records the previous cwd.
 - [x] Keep the transcript at its current path between cwd-relocation preparation and post-batch activation; move it and its control data only during activation.
 - [x] Missing import paths retain `SessionImportFileNotFoundError` name, message and `filePath` through the existing callback carrier. Interactive recovery checks the retained error type, not its message prefix; a later ordinary factory failure with similar text remains fatal.
 - [x] Import basename collisions preserve the existing session file and write the imported session to the next free `-N` filename.

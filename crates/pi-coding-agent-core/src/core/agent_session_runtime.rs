@@ -931,9 +931,19 @@ impl AgentSessionRuntime {
             ForkPosition::At => ExtensionForkPosition::At,
         };
         if self.emit_before_fork(entry_id, extension_position).await {
+            let selected_text = if position == ForkPosition::Before {
+                self.session().session_manager().get_entry(entry_id).and_then(|entry| {
+                    entry.as_message().and_then(|entry| match entry.message.as_ref() {
+                        pi_agent_core::agent::types::AgentMessage::User(user) => Some(user_content_text(&user.content)),
+                        _ => None,
+                    })
+                })
+            } else {
+                None
+            };
             return Ok(ForkResult {
                 cancelled: true,
-                selected_text: None,
+                selected_text,
             });
         }
         let selected_entry = self
@@ -971,6 +981,7 @@ impl AgentSessionRuntime {
                 .session_file()
                 .ok_or_else(|| JsString::from("Persisted session is missing a session file"))?;
             let session_dir = self.session().session_manager().get_session_dir().to_owned();
+            let cwd = self.cwd().to_owned();
             let Some(target_leaf_id) = target_leaf_id else {
                 let mut session_manager =
                     SessionManager::create(&self.cwd(), Some(&session_dir), None).map_err(CallbackError::from)?;
@@ -990,8 +1001,8 @@ impl AgentSessionRuntime {
                     selected_text,
                 });
             };
-            let mut session_manager =
-                SessionManager::open(&current_session_file, Some(&session_dir), None).map_err(CallbackError::from)?;
+            let mut session_manager = SessionManager::open(&current_session_file, Some(&session_dir), Some(&cwd))
+                .map_err(CallbackError::from)?;
             let forked_session_path = session_manager
                 .create_branched_session(&target_leaf_id)
                 .map_err(CallbackError::from)?;
