@@ -1105,7 +1105,10 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
     assert_eq!(
         threshold_starts(),
         1,
-        "the first automatic compaction reaches the provider"
+        "the first automatic compaction reaches the provider; summary requests={}, faux calls={}, events={:?}",
+        summary_request_count(),
+        env.faux.state_snapshot().call_count,
+        env.events.lock().expect("events").as_slice(),
     );
     let first_failure_message = env
         .events
