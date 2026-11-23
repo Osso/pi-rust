@@ -2,7 +2,7 @@
 
 use pi_ai::api::google_shared::{
     FunctionCallingConfigMode, GoogleThinkingLevel, convert_messages, convert_tools, is_thinking_part, map_stop_reason,
-    map_stop_reason_string, map_tool_choice, requires_tool_call_id, retain_thought_signature,
+    map_tool_choice, requires_tool_call_id, retain_thought_signature,
 };
 use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantRole, Context, Message, Model, StopReason, TextContent,
@@ -174,7 +174,7 @@ fn tool_call_ids_are_required_only_for_claude_and_gpt_oss() {
 }
 
 #[test]
-fn signed_empty_blocks_are_dropped_without_losing_a_following_tool_call() {
+fn signed_empty_blocks_are_retained_before_a_following_tool_call() {
     let model = model("google-generative-ai", "google", "gemini-3-pro-preview", false);
     let contents = contents(
         &model,
@@ -195,10 +195,14 @@ fn signed_empty_blocks_are_dropped_without_losing_a_following_tool_call() {
     let model_turn = contents.iter().find(|c| c["role"] == "model").unwrap();
     assert_eq!(
         model_turn["parts"],
-        json!([{
-            "functionCall":{"name":"bash","args":{"command":"ls"}},
-            "thoughtSignature":"skip_thought_signature_validator"
-        }])
+        json!([
+            {"thought":true,"text":"","thoughtSignature":VALID_SIG},
+            {"text":"","thoughtSignature":VALID_SIG},
+            {
+                "functionCall":{"name":"bash","args":{"command":"ls"}},
+                "thoughtSignature":"skip_thought_signature_validator"
+            }
+        ])
     );
 }
 
@@ -536,6 +540,58 @@ fn consecutive_tool_results_share_one_user_turn() {
 }
 
 #[test]
+fn whitespace_only_tool_result_text_uses_the_empty_or_image_response() {
+    let no_image_model = model("google-generative-ai", "google", "gemini-2.5-flash", false);
+    let no_image = contents(
+        &no_image_model,
+        &context(vec![tool_result(
+            "call_bom",
+            "read",
+            pi_ai::types::TextOrImageContent::Text(TextContent::new("\u{FEFF}")),
+        )]),
+    );
+    let no_image_response = function_responses(&no_image);
+    assert_eq!(no_image_response[0]["functionResponse"]["response"]["output"], "");
+
+    let image_model = model("google-vertex", "google-vertex", "gemini-3.1-pro", true);
+    let image_result = ToolResultMessage {
+        role: Default::default(),
+        tool_call_id: "call_image".to_owned(),
+        tool_name: "read".to_owned(),
+        content: vec![
+            pi_ai::types::TextOrImageContent::Text(TextContent::new(" \t ")),
+            pi_ai::types::TextOrImageContent::Image(pi_ai::types::ImageContent::new("AAAA", "image/png")),
+        ],
+        details: None,
+        is_error: false,
+        timestamp: 1.0,
+    };
+    let image_contents = contents(&image_model, &context(vec![Message::ToolResult(image_result)]));
+    let image_response = function_responses(&image_contents);
+    assert_eq!(
+        image_response[0]["functionResponse"]["response"]["output"],
+        "(see attached image)"
+    );
+    assert_eq!(
+        image_response[0]["functionResponse"]["parts"].as_array().unwrap().len(),
+        1
+    );
+
+    let kept_text = contents(
+        &no_image_model,
+        &context(vec![tool_result(
+            "call_text",
+            "read",
+            pi_ai::types::TextOrImageContent::Text(TextContent::new("  keep  ")),
+        )]),
+    );
+    assert_eq!(
+        function_responses(&kept_text)[0]["functionResponse"]["response"]["output"],
+        "  keep  "
+    );
+}
+
+#[test]
 fn tool_result_errors_use_the_error_response_key() {
     let model = model("google-generative-ai", "google", "gemini-2.5-flash", false);
     let result = ToolResultMessage {
@@ -664,9 +720,6 @@ fn finish_reasons_map_to_stop_reasons() {
         assert_eq!(map_stop_reason(reason).unwrap(), StopReason::Error, "{reason}");
     }
     assert_eq!(map_stop_reason("NOVEL").unwrap_err(), "Unhandled stop reason: NOVEL");
-    assert_eq!(map_stop_reason_string("STOP"), StopReason::Stop);
-    assert_eq!(map_stop_reason_string("MAX_TOKENS"), StopReason::Length);
-    assert_eq!(map_stop_reason_string("SAFETY"), StopReason::Error);
 }
 
 #[test]

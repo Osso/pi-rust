@@ -10,8 +10,9 @@ use std::sync::Arc;
 use oracle::TsOracle;
 use pi_ai::api::openai_completions::{stream, stream_simple};
 use pi_ai::request::{Fetch, HttpRequest, ProviderRequestOptions, SimpleStreamOptions, StreamOptions};
-use pi_ai::types::{CacheRetention, Context, Model, ProviderHeaders};
+use pi_ai::types::{AssistantMessage, CacheRetention, Context, Model, ProviderHeaders};
 use pi_ai::utils::event_stream::AssistantMessageEventStream;
+use pi_ai::utils::retry::is_retryable_assistant_error;
 use pi_js_compat::abort::AbortSignal;
 use recording_fetch::{RecordingFetch, ScriptedResponse};
 use serde_json::{Value, json};
@@ -296,7 +297,7 @@ impl Scenario {
     }
 }
 
-async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) {
+async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) -> Value {
     let mut request = json!({
         "id": scenario.id,
         "operation": if scenario.simple { "streamSimple" } else { "stream" },
@@ -394,6 +395,7 @@ async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) {
             scenario.id
         );
     }
+    actual["result"].clone()
 }
 
 fn compat(value: Value) -> Value {
@@ -776,6 +778,162 @@ async fn differential_openai_completions() {
         ),
     )
     .await;
+
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = ids
+        .iter()
+        .map(|id| json!({"type":"toolCall","id":id,"name":tool_name,"arguments":{}}))
+        .collect::<Vec<_>>();
+    let context = json!({"messages":[
+        {"role":"user","content":"look up both","timestamp":1},
+        {"role":"assistant","content":calls,"api":"google-generative-ai","provider":"google","model":"gemini-2.5-pro",
+         "usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,
+             "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+        {"role":"toolResult","toolCallId":ids[0],"toolName":tool_name,"content":[{"type":"text","text":"result 1"}],"isError":false,"timestamp":3},
+        {"role":"toolResult","toolCallId":ids[1],"toolName":tool_name,"content":[{"type":"text","text":"result 2"}],"isError":false,"timestamp":4}
+    ]});
+    run_scenario(
+        &mut oracle,
+        Scenario::new(35, model("openai", "gpt-5", "https://api.openai.com/v1", true), &text).context(context),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn openrouter_tool_ids_empty_user_blocks_and_replayed_reasoning_ids_match_frozen() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+    let events = text_events("re-pin");
+    let id = format!("call_{}", "x".repeat(64));
+    let context = json!({"messages":[
+        {"role":"user","content":"use the tool","timestamp":1},
+        {"role":"assistant","content":[{"type":"toolCall","id":id,"name":"lookup","arguments":{}}],
+         "api":"google-generative-ai","provider":"google","model":"gemini-2.5-pro",
+         "usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,
+             "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+        {"role":"toolResult","toolCallId":id,"toolName":"lookup","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":3}
+    ]});
+    for (scenario_id, provider, base_url) in [
+        (36, "openrouter", "https://openrouter.ai/api/v1"),
+        (37, "custom", "https://openrouter.ai/api/v1"),
+    ] {
+        run_scenario(
+            &mut oracle,
+            Scenario::new(scenario_id, model(provider, "gpt-5", base_url, true), &events).context(context.clone()),
+        )
+        .await;
+    }
+
+    let reasoning_context = json!({"messages":[
+        {"role":"user","content":"continue","timestamp":1},
+        {"role":"assistant","content":[{"type":"toolCall","id":"call_1|item_1","name":"lookup","arguments":{},
+             "thoughtSignature":"{\"type\":\"reasoning.encrypted\",\"id\":\"item_1\",\"data\":\"opaque\"}"}],
+         "api":"openai-completions","provider":"openai","model":"gpt-5",
+         "usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,
+             "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2}
+    ]});
+    run_scenario(
+        &mut oracle,
+        Scenario::new(38, model("openai", "gpt-5", "https://api.openai.com/v1", true), &events)
+            .context(reasoning_context),
+    )
+    .await;
+
+    for (scenario_id, content) in [
+        (
+            39,
+            json!([{"type":"text","text":""},{"type":"image","data":"AAAA","mimeType":"image/png"}]),
+        ),
+        (40, json!([{"type":"text","text":""}])),
+    ] {
+        let context = json!({"messages":[{"role":"user","content":content,"timestamp":1}]});
+        run_scenario(
+            &mut oracle,
+            Scenario::new(
+                scenario_id,
+                model("openai", "gpt-5", "https://api.openai.com/v1", true),
+                &events,
+            )
+            .context(context),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn midstream_gateway_error_body_remains_retryable() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+    let model = model(
+        "openrouter",
+        "stealth/crouton-alpha",
+        "https://openrouter.ai/api/v1",
+        false,
+    );
+    for (id, error) in [
+        (
+            41,
+            json!({"message":"ERROR","code":502,"metadata":{"raw":"ERROR","provider_name":"Stealth"}}),
+        ),
+        (
+            42,
+            json!({"code":"server_error","message":"Provider disconnected unexpectedly"}),
+        ),
+    ] {
+        let events = vec![json!({"id":"gen-1","object":"chat.completion.chunk","created":1,
+            "model":"stealth/crouton-alpha","error":error,
+            "choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]})];
+        let result = run_scenario(&mut oracle, Scenario::new(id, model.clone(), &events)).await;
+        let message: AssistantMessage = serde_json::from_value(result).expect("assistant result");
+
+        assert!(is_retryable_assistant_error(&message));
+    }
+}
+
+#[tokio::test]
+async fn callback_raw_metadata_uses_javascript_string_conversion() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+    let model = model("openai", "gpt-5", "https://api.openai.com/v1", false);
+    let cases = [
+        (
+            43,
+            r#"{"error":{"message":"blocked","metadata":{"raw":{"provider":"Stealth"}}}}"#,
+            Some("\n[object Object]"),
+        ),
+        (
+            44,
+            r#"{"error":{"message":"blocked","metadata":{"raw":"upstream WAF denied"}}}"#,
+            None,
+        ),
+        (
+            45,
+            r#"{"error":{"message":"blocked","metadata":{"raw":["provider","detail"]}}}"#,
+            Some("\nprovider,detail"),
+        ),
+        (46, r#"{"error":{"message":"blocked","metadata":{"raw":false}}}"#, None),
+    ];
+    for (id, body, expected_raw) in cases {
+        let result = run_scenario(
+            &mut oracle,
+            Scenario::new(id, model.clone(), &[]).responses(vec![ScriptedResponse::json(403, body)]),
+        )
+        .await;
+        let error_message = result["errorMessage"].as_str().expect("error message");
+        if let Some(suffix) = expected_raw {
+            assert!(error_message.ends_with(suffix), "{error_message:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -828,7 +986,8 @@ async fn completions_replay_ids_empty_prompt_and_empty_tool_result_match_frozen(
     for (index, id) in [
         "call_123|fc_456".to_owned(),
         "call🙈end|fc_tail".to_owned(),
-        format!("call{}", "🙈".repeat(20)),
+        // INFERRED (approved gap): JS slice can split this ID's surrogate pair at the hash-adjusted prefix boundary.
+        format!("call{}", "x".repeat(40)),
     ]
     .into_iter()
     .enumerate()

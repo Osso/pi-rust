@@ -4,7 +4,7 @@ Private stand-in for the parts of `@google/genai` and `google-auth-library` that
 
 Source of truth (read-only): `node_modules/@google/genai` (`ApiClient`, `Models.generateContentStream`, generated `*ToMldev`/`*ToVertex` transformers, SSE `processStreamResponse`, `throwErrorIfNotOK`, `NodeAuth`) and `node_modules/google-auth-library` (`GoogleAuth`, `JWT`, `UserRefreshClient`, `gtoken`).
 Rust: `crates/pi-ai/src/api/google_client.rs`.
-Tests: `crates/pi-ai/tests/differential_google_api.rs` (66 scenarios), `crates/pi-ai/tests/google_api.rs`.
+Tests: `crates/pi-ai/tests/differential_google_api.rs`, `crates/pi-ai/tests/google_api.rs`.
 
 ## Reason-bearing SDK fetch boundary
 
@@ -30,6 +30,7 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 | `getDefaultHeaders` + `patchHttpOptions` + `Headers.append` semantics | `HeaderList`, `GoogleClient::request_headers` | differential request headers |
 | `NodeAuth.addKeyHeader` / `addGoogleAuthHeaders` | `request_headers` auth branch | differential headers |
 | `processStreamResponse` SSE split (`\n\n`, `\r\r`, `\r\n\r\n`), `data:` prefix, per-chunk error JSON, incomplete tail | `GoogleStream::next_chunk`, `take_sse_event`, `check_chunk_error` | differential ids 39-43 |
+| Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | 24 actual-source cases in `differential_google_api.rs`; all pass |
 | `TextDecoder('utf-8', {stream:true})` | `Utf8Decoder` | differential id 43 (multibyte split) |
 | `throwErrorIfNotOK` (JSON vs text body, `ApiError.status`) | `read_http_error` | differential ids 33, 34 |
 | `JSON.stringify` wire formatting (integral numbers) | `js_json` | differential request bodies (e.g. `maxOutputTokens: 100`) |
@@ -37,6 +38,10 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 | `OAuth2Client.refreshTokenNoCache` | `token_request_body` authorized-user branch | differential id 104; `authorized_user_tokens_use_the_refresh_token_grant` |
 | token caching / expiry | `GoogleClient::fetch_access_token` | `vertex_retries_reuse_the_cached_access_token` |
 | `GoogleAuth` ADC file resolution and deferred I/O | captured keyFilename; request-time `load_credentials`, `well_known_adc_path`, `parse_credentials` | differential ids103-108; onPayload rejection wins over missing credential file; isolated HOME discovery loads authorized-user ADC and proves token + API requests |
+
+## GenerateContent adapter stream re-pin (2026-11-23)
+
+VERIFIED: Studio and Vertex use the current pin's separate-source header merge, preserve same-chunk part boundaries and signature-only parts, promote tool calls only for a mapped stop reason, fail after usage on `promptFeedback.blockReason`, and reject EOF without a truthy `finishReason`. `GoogleChunk.prompt_feedback.block_reason` retains UTF-16 text. The `google_api::` differential target passed 17 tests (2 isolated children ignored), including all 24 new actual-source cases. `cargo check`, Clippy, and fmt pass. The generic `provider_headers_to_record` utility row remains separately open.
 
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.

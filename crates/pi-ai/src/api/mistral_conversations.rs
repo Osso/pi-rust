@@ -30,7 +30,7 @@ use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
 use crate::utils::hash::short_hash;
-use crate::utils::json_parse::parse_streaming_json;
+use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::{js_number_to_string, js_number_value};
 
@@ -198,7 +198,7 @@ async fn produce_stream(
     sender.push(AssistantMessageEvent::Start {
         partial: output.clone(),
     });
-    consume_chat_stream(model, output, sender, response.body, &response.signal).await?;
+    let finished = consume_chat_stream(model, output, sender, response.body, &response.signal).await?;
 
     if user_aborted(options) {
         return Err(MistralError::message("Request was aborted"));
@@ -210,6 +210,9 @@ async fn produce_stream(
                 .clone()
                 .unwrap_or_else(|| "An unknown error occurred".to_owned().into()),
         ));
+    }
+    if !finished {
+        return Err(MistralError::message("Mistral stream ended without finish_reason"));
     }
 
     let reason = done_reason(output.stop_reason)
@@ -988,7 +991,7 @@ async fn consume_chat_stream(
     sender: &AssistantMessageEventSender,
     mut body: Box<dyn crate::request::HttpBody>,
     signal: &RequestSignal,
-) -> Result<(), MistralError> {
+) -> Result<bool, MistralError> {
     let mut state = StreamState::default();
     let mut decoder = Utf8StreamDecoder::new();
     let mut buffer = String::new();
@@ -1037,14 +1040,17 @@ async fn consume_chat_stream(
     }
 
     finish_current_block(output, sender, state.current_block.as_ref());
-    finalize_tool_blocks(output, sender, &state.tool_blocks);
-    Ok(())
+    finalize_tool_blocks(output, sender, &state.tool_blocks)?;
+    Ok(state.has_completion)
 }
 
 #[derive(Default)]
 struct StreamState {
     current_block: Option<CurrentBlock>,
     tool_blocks: Vec<(String, usize)>,
+    tool_blocks_by_index: BTreeMap<String, usize>,
+    /// A truthy `finish_reason` was observed in the SDK stream.
+    has_completion: bool,
 }
 
 /// Applies one parsed event; `true` means the `[DONE]` sentinel ended the stream.
@@ -1083,7 +1089,7 @@ fn process_mistral_event(
     else {
         return Ok(false);
     };
-    apply_finish_reason(output, choice);
+    state.has_completion |= apply_finish_reason(output, choice);
 
     let Some(delta) = choice.get("delta") else {
         return Ok(false);
@@ -1278,42 +1284,80 @@ fn consume_tool_call_delta(
         state.current_block = None;
     }
 
-    let id = tool_call.get("id").and_then(ingress_metadata_text).unwrap_or_default();
-    let call_id = if !id.is_empty() && id != "null" {
-        id.to_owned()
-    } else {
-        let index = tool_call.get("index").and_then(JsValue::as_f64).unwrap_or(0.0);
-        derive_mistral_tool_call_id(&format!("toolcall:{}", js_number_to_string(index)), 0)
-    };
-    let index_value = tool_call.get("index").and_then(JsValue::as_f64).unwrap_or(0.0);
-    let key = format!("{call_id}:{}", js_number_to_string(index_value));
+    let block_index = find_or_start_tool_call_block(output, sender, tool_call, state);
+    append_tool_call_arguments(output, sender, tool_call, block_index);
+}
 
-    let existing = state
+fn find_or_start_tool_call_block(
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    tool_call: &JsValue,
+    state: &mut StreamState,
+) -> usize {
+    let id = tool_call.get("id").and_then(ingress_metadata_text).unwrap_or_default();
+    let id_is_missing = id.is_empty() || id == "null";
+    let index_value = tool_call.get("index").and_then(JsValue::as_f64).unwrap_or(0.0);
+    let index_key = js_number_to_string(index_value);
+    let call_id = if id_is_missing {
+        derive_mistral_tool_call_id(&format!("toolcall:{index_key}"), 0)
+    } else {
+        id.to_owned()
+    };
+    let key = format!("{call_id}:{index_key}");
+
+    if let Some(index) = find_existing_tool_call_block_index(state, &key, &index_key, id_is_missing)
+        && matches!(output.content.get(index), Some(AssistantContent::ToolCall(_)))
+    {
+        return index;
+    }
+
+    let name = extract_tool_call_name(tool_call);
+    let mut block = ToolCall::new(call_id, name, Default::default());
+    block.partial_args = Some(Default::default());
+    output.content.push(AssistantContent::ToolCall(block));
+    let index = output.content.len() - 1;
+    state.tool_blocks.push((key.clone(), index));
+    state.tool_blocks_by_index.insert(index_key, index);
+    sender.push(AssistantMessageEvent::ToolCallStart {
+        content_index: index,
+        partial: output.clone(),
+    });
+    index
+}
+
+fn extract_tool_call_name(tool_call: &JsValue) -> String {
+    tool_call
+        .get("function")
+        .and_then(|function| function.get("name"))
+        .and_then(ingress_metadata_text)
+        .unwrap_or_default()
+}
+
+fn find_existing_tool_call_block_index(
+    state: &StreamState,
+    key: &str,
+    index_key: &str,
+    id_is_missing: bool,
+) -> Option<usize> {
+    let existing_by_key = state
         .tool_blocks
         .iter()
-        .find(|(existing_key, _)| existing_key == &key)
+        .find(|(existing_key, _)| existing_key == key)
         .map(|(_, index)| *index);
-    let block_index = match existing {
-        Some(index) if matches!(output.content.get(index), Some(AssistantContent::ToolCall(_))) => index,
-        _ => {
-            let function = tool_call.get("function");
-            let name = function
-                .and_then(|function| function.get("name"))
-                .and_then(ingress_metadata_text)
-                .unwrap_or_default();
-            let mut block = ToolCall::new(call_id, name, Default::default());
-            block.partial_args = Some(Default::default());
-            output.content.push(AssistantContent::ToolCall(block));
-            let index = output.content.len() - 1;
-            state.tool_blocks.push((key.clone(), index));
-            sender.push(AssistantMessageEvent::ToolCallStart {
-                content_index: index,
-                partial: output.clone(),
-            });
-            index
-        }
+    let continued = if id_is_missing {
+        state.tool_blocks_by_index.get(index_key).copied()
+    } else {
+        None
     };
+    existing_by_key.or(continued)
+}
 
+fn append_tool_call_arguments(
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    tool_call: &JsValue,
+    block_index: usize,
+) {
     let function = tool_call.get("function");
     let args_delta = match function.and_then(|function| function.get("arguments")) {
         Some(JsValue::String(arguments)) => arguments.clone(),
@@ -1343,15 +1387,14 @@ fn finalize_tool_blocks(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
     tool_blocks: &[(String, usize)],
-) {
+) -> Result<(), MistralError> {
     for (_, index) in tool_blocks {
         let index = *index;
         if !matches!(output.content.get(index), Some(AssistantContent::ToolCall(_))) {
             continue;
         }
         if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(index) {
-            block.arguments = arguments_object(parse_streaming_json(block.partial_args.as_deref()));
-            block.partial_args = None;
+            finalize_tool_call_arguments(block)?;
         }
         let tool_call = match output.content.get(index) {
             Some(AssistantContent::ToolCall(tool_call)) => tool_call.clone(),
@@ -1363,6 +1406,24 @@ fn finalize_tool_blocks(
             partial: output.clone(),
         });
     }
+    Ok(())
+}
+
+fn finalize_tool_call_arguments(block: &mut ToolCall) -> Result<(), MistralError> {
+    let parsed = parse_tool_call_arguments(block.partial_args.as_deref());
+    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
+        return Err(MistralError::message(
+            "parseToolCallArguments did not return object arguments",
+        ));
+    };
+    block.arguments = arguments.clone();
+    block.arguments_error = parsed
+        .get("argumentsError")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .map(Box::new);
+    block.partial_args = None;
+    Ok(())
 }
 
 fn update_response_id(output: &mut AssistantMessage, chunk: &JsValue) {
@@ -1418,12 +1479,12 @@ fn cached_prompt_tokens(usage: &JsValue, prompt_tokens: f64) -> f64 {
     prompt_tokens.min(cached.max(0.0))
 }
 
-fn apply_finish_reason(output: &mut AssistantMessage, choice: &JsValue) {
+fn apply_finish_reason(output: &mut AssistantMessage, choice: &JsValue) -> bool {
     let Some(reason) = choice.get("finish_reason").and_then(ingress_metadata_text) else {
-        return;
+        return false;
     };
     if reason.is_empty() {
-        return;
+        return false;
     }
     match reason.as_str() {
         "stop" => output.stop_reason = StopReason::Stop,
@@ -1432,6 +1493,7 @@ fn apply_finish_reason(output: &mut AssistantMessage, choice: &JsValue) {
         "error" => output.stop_reason = StopReason::Error,
         _ => output.stop_reason = StopReason::Stop,
     }
+    true
 }
 
 struct Utf8StreamDecoder {

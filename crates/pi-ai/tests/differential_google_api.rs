@@ -718,6 +718,10 @@ fn sse_events_response(events: &[Value]) -> ScriptedResponse {
     sse_response(sse_events(events))
 }
 
+fn sse_raw_event_response(event: &str) -> ScriptedResponse {
+    sse_response(vec![format!("data: {event}\n\n").into_bytes()])
+}
+
 fn token_response(token: &str) -> ScriptedResponse {
     ScriptedResponse::json(
         200,
@@ -1405,6 +1409,112 @@ async fn google_latest_alias_uses_server_managed_thinking_for_both_apis() {
                 .await;
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn google_stream_repin_cases_match_frozen_for_both_adapters() {
+    let cases = vec![
+        vec![json!({"candidates":[{"content":{"parts":[{"text":"first"},{"text":"second"}]},"finishReason":"STOP"}]})],
+        vec![
+            json!({"candidates":[{"content":{"parts":[{"thought":true,"thoughtSignature":"SIG_ONLY"}]},"finishReason":"STOP"}]}),
+        ],
+        vec![json!({"candidates":[{"content":{"parts":[{"thoughtSignature":"TEXT_SIG"}]},"finishReason":"STOP"}]})],
+        vec![
+            json!({"candidates":[{"content":{"parts":[{"thoughtSignature":"TOOL_SIG","functionCall":{"id":"call_sig","name":"lookup","args":{}}}]},"finishReason":"STOP"}]}),
+        ],
+        vec![
+            json!({"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_length","name":"lookup","args":{"key":"value"}}}]},"finishReason":"MAX_TOKENS"}]}),
+        ],
+        vec![
+            json!({"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_safety","name":"lookup","args":{}}}]},"finishReason":"SAFETY"}]}),
+        ],
+        vec![json!({"candidates":[{"content":{"parts":[{"text":"partial"}]}}]})],
+        vec![json!({"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":""}]})],
+        vec![json!({
+            "candidates":[{"content":{"parts":[{"text":"blocked"}]},"finishReason":"STOP"}],
+            "usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":1,"totalTokenCount":8},
+            "promptFeedback":{"blockReason":"SAFETY"}
+        })],
+        vec![json!({
+            "candidates":[{"content":{"parts":[{"text":"allowed"}]},"finishReason":"STOP"}],
+            "promptFeedback":{"blockReason":""}
+        })],
+    ];
+    let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+
+    for (provider_index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
+        let model = if api == "google-vertex" {
+            vertex_model("gemini-2.5-flash")
+        } else {
+            gemini_model("gemini-2.5-flash")
+        };
+        let first_id = 600 + provider_index as u32 * 20;
+        for (case_index, events) in cases.iter().enumerate() {
+            run_scenario(
+                &mut source,
+                Scenario::new(first_id + case_index as u32, api, model.clone())
+                    .responses(vec![sse_events_response(events)]),
+            )
+            .await;
+        }
+
+        let mut model_with_headers = model.clone();
+        model_with_headers["headers"] = json!({
+            "X-Merge": "model",
+            "X-Remove": "model",
+            "X-Only": "model"
+        });
+        run_scenario(
+            &mut source,
+            Scenario::new(first_id + 10, api, model_with_headers)
+                .stream(json!({
+                    "apiKey": "test-key",
+                    "headers": {"x-merge":"caller","x-remove":null,"X-Only":"caller"}
+                }))
+                .responses(vec![sse_events_response(&text_events("headers"))]),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters() {
+    let raw_prompt_feedback = r#"{"candidates":[{"finishReason":"STOP"}],"promptFeedback":{"blockReason":"\ud800"}}"#;
+    let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+
+    for (index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
+        let model = if api == "google-vertex" {
+            vertex_model("gemini-2.5-flash")
+        } else {
+            gemini_model("gemini-2.5-flash")
+        };
+        let scenario =
+            Scenario::new(640 + index as u32, api, model).responses(vec![sse_raw_event_response(raw_prompt_feedback)]);
+        let request = serde_json::to_string(&scenario.request()).expect("scenario request JSON");
+        let expected = source.request_raw_json(&request);
+        assert_eq!(expected.get("ok").and_then(|value| value.as_bool()), Some(true));
+        let expected_error = expected
+            .get("output")
+            .and_then(|output| output.get("result"))
+            .and_then(|result| result.get("errorMessage"))
+            .and_then(|message| message.as_string())
+            .expect("source prompt-block error message");
+
+        let model = serde_json::from_value(scenario.model.clone()).expect("model");
+        let context = serde_json::from_value(scenario.context.clone()).expect("context");
+        let fetch = RecordingFetch::new(scenario.responses.clone());
+        let options = stream_options(&scenario.stream, &scenario.extra, fetch, None);
+        let mut stream = if api == "google-vertex" {
+            google_vertex::stream(model, context, options)
+        } else {
+            google_generative_ai::stream(model, context, options)
+        };
+        while let Some(event) = stream.next().await {
+            event.expect("stream event");
+        }
+        let actual = stream.result().await.expect("stream result");
+        assert_eq!(actual.error_message.as_ref(), Some(expected_error), "provider {api}");
     }
 }
 

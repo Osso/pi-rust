@@ -679,33 +679,61 @@ fn replay_unicode_ids_and_pipe_segments_match_frozen() {
         &["openai"],
         None,
     );
+
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = assistant(
+        json!(
+            ids.iter()
+                .map(|id| json!({"type":"toolCall","id":id,"name":tool_name,"arguments":{}}))
+                .collect::<Vec<_>>()
+        ),
+        "google-generative-ai",
+        "google",
+        "gemini-2.5-pro",
+    );
+    let results = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            json!({"role":"toolResult","toolCallId":id,"toolName":tool_name,
+            "content":[{"type":"text","text":format!("result {}",index+1)}],"isError":false,"timestamp":1240+index})
+        })
+        .collect::<Vec<_>>();
+    compare_conversion(
+        &mut source,
+        203,
+        &model,
+        &json!({"messages":[calls, results[0], results[1]]}),
+        &["openai"],
+        None,
+    );
 }
 
 #[test]
-fn corrupt_reasoning_signature_returns_the_frozen_parse_error() {
+fn reasoning_signatures_follow_frozen_parse_and_type_filter() {
     let mut source = TsOracle::spawn(
         "openai-responses-shared-oracle.ts",
         "packages/ai/src/api/openai-responses-shared.ts",
     );
     let model = model("openai", "openai-responses", "test", true);
-    let message = assistant(
-        json!([{"type":"thinking","thinking":"replay","thinkingSignature":"{not json}"}]),
-        "openai-responses",
-        "openai",
-        "test",
-    );
-    let context = json!({"messages":[message]});
-    let expected = source
-        .request(&json!({"id":203,"operation":"convertMessages","model":model,"context":context,"allowed":["openai"]}));
-    assert_eq!(expected["ok"], json!(false));
-    let result = convert_responses_messages(
-        &serde_json::from_value(model).unwrap(),
-        &serde_json::from_value(context).unwrap(),
-        &BTreeSet::from(["openai".into()]),
-        None,
-    );
-    let error = result.expect_err("corrupt replay signatures must not silently disappear");
-    assert_eq!(json!(error), expected["error"]);
+    for (scenario_id, signature) in [
+        (203, "{not json}"),
+        (204, r#"{"type":"reasoning.encrypted","id":"r1"}"#),
+        (205, r#"{"type":"reasoning","id":"rs_1","summary":[]}"#),
+    ] {
+        let message = assistant(
+            json!([{"type":"thinking","thinking":"replay","thinkingSignature":signature}]),
+            "openai-responses",
+            "openai",
+            "test",
+        );
+        let context = json!({"messages":[message]});
+        compare_conversion(&mut source, scenario_id, &model, &context, &["openai"], None);
+    }
 }
 
 fn stream_boundary_output() -> Value {
@@ -793,4 +821,70 @@ fn message_phase_does_not_override_existing_stop_reason() {
         &output,
         None,
     );
+}
+
+#[test]
+fn terminal_tool_and_image_deltas_match_frozen() {
+    let mut source = TsOracle::spawn(
+        "openai-responses-shared-oracle.ts",
+        "packages/ai/src/api/openai-responses-shared.ts",
+    );
+    let model = model("openai", "openai-responses", "test", true);
+    let output = stream_boundary_output();
+
+    let malformed_arguments = r#"{"path":"README.md","content":"updated","mode":.5}"#;
+    let malformed_tool = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"edit","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":malformed_arguments},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"edit","arguments":malformed_arguments}},
+        {"type":"response.completed","response":{"id":"resp_bad","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 12, &model, &malformed_tool, &output, None);
+
+    let failed_image = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"image_generation_call","id":"ig_failed","status":"in_progress"}},
+        {"type":"response.image_generation_call.partial_image","output_index":0,"partial_image_b64":"preview"},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"image_generation_call","id":"ig_failed","status":"failed","result":null}},
+        {"type":"response.completed","response":{"id":"resp_image","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 13, &model, &failed_image, &output, None);
+
+    let output_limit_drops_unfinished = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_cut","call_id":"call_cut","name":"read","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"README"},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"function_call","id":"fc_cut","call_id":"call_cut","name":"read","arguments":"{\"path\":\"README","status":"incomplete"}},
+        {"type":"response.incomplete","response":{"id":"resp_cut","incomplete_details":{"reason":"max_output_tokens"}}}
+    ]);
+    compare_stream(&mut source, 14, &model, &output_limit_drops_unfinished, &output, None);
+
+    let non_max_incomplete = json!([
+        {"type":"response.incomplete","response":{"id":"resp_filter","status":"incomplete",
+         "incomplete_details":{"reason":"content_filter"},
+         "usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}
+    ]);
+    compare_stream(&mut source, 15, &model, &non_max_incomplete, &output, None);
+
+    let unfinished_call = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_open","call_id":"call_open","name":"bash","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"command\":\"ls"},
+        {"type":"response.completed","response":{"id":"resp_open","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 16, &model, &unfinished_call, &output, None);
+
+    let incomplete_item = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_item","call_id":"call_item","name":"read","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"part"},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"function_call","id":"fc_item","call_id":"call_item","name":"read","arguments":"{\"path\":\"final\"}","status":"incomplete"}},
+        {"type":"response.completed","response":{"id":"resp_item","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 17, &model, &incomplete_item, &output, None);
 }

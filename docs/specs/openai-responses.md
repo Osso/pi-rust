@@ -1,11 +1,16 @@
 # OpenAI Responses adapters
 
-The OpenAI Responses and Azure OpenAI Responses adapters build streaming Responses API requests and return assistant messages. Frozen sources are `packages/ai/src/api/openai-responses.ts` and `packages/ai/src/api/azure-openai-responses.ts` at the [source lock](../porting/source-lock.json).
+The OpenAI Responses and Azure OpenAI Responses adapters build streaming Responses API requests and return assistant messages. Frozen sources are `packages/ai/src/api/openai-responses.ts`, `packages/ai/src/api/azure-openai-responses.ts`, `packages/ai/src/api/openai-responses-shared.ts`, and `packages/ai/src/api/openai-responses-unfinished-call.ts` at the [source lock](../porting/source-lock.json).
 
 ## What it must do
 
 - [x] Set `max_output_tokens` to at least 16 when `maxTokens` is truthy, for both OpenAI and Azure.
 - [x] Forward a configured `compat.openRouterRouting` value as the Responses request's `provider` field.
+- [x] Truncate replayed tool-call IDs to64 UTF-16 units with a hash suffix so distinct IDs remain distinct and paired with their results.
+- [x] Finalize a function call only when its output item is not incomplete. Parse final arguments as a complete JSON object, record malformed text in `argumentsError`, and remove the streaming scratch field.
+- [x] Clear a streamed image preview when its image-generation item ends as failed.
+- [x] For every `response.incomplete`, finalize response metadata and set `length` before checking the reason; return an error for reasons other than `max_output_tokens`, even when status is absent.
+- [x] After a successful terminal event, drop unfinished tool calls only for `length`; otherwise return the frozen unfinished-call error.
 - [x] Send `session-id` and `x-client-request-id` for nonempty cache-affinity session IDs, unless compat disables `session-id`.
 - [x] Name non-OpenAI providers in HTTP error prefixes; keep `OpenAI API error` for provider `openai`.
 - [x] Price usage at the `service_tier` value after `onPayload`; a response tier takes precedence.
@@ -15,13 +20,15 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 
 ## How it works
 
-- [OpenAI Responses traceability](../porting/traceability/openai-responses.md)
+- [OpenAI Responses adapter traceability](../porting/traceability/openai-responses.md)
+- [Shared Responses conversion and stream traceability](../porting/traceability/openai-responses-shared.md)
 - [Azure OpenAI Responses traceability](../porting/traceability/azure-openai-responses.md)
 - [Retry-after parsing](retry-after.md)
 
 ## Implementation inventory
 
 - `crates/pi-ai/src/api/openai_responses.rs` — OpenAI Responses request, stream, pricing, and failure handling.
+- `crates/pi-ai/src/api/openai_responses_shared.rs` — shared message conversion and Responses stream state, including unfinished-call settlement.
 - `crates/pi-ai/src/api/azure_openai_responses.rs` — Azure Responses request and simple-stream options.
 - `crates/pi-ai/src/types/compat.rs` — Responses compat record.
 - `crates/pi-ai/src/types.rs` — assistant retry delay field and serialization.
@@ -31,6 +38,8 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 ## Tests asserting this spec
 
 - `crates/pi-ai/tests/differential_openai_responses.rs` — request, error, routing, service-tier, reasoning, retry-delay, and session-header differentials.
+- `crates/pi-ai/tests/differential_openai_responses_shared.rs` — frozen conversion and stream behavior, including terminal tool-call and image deltas.
+- `crates/pi-ai/tests/openai_responses_shared.rs` — native output-state assertions for malformed arguments, failed images, incomplete responses, and unfinished calls.
 - `crates/pi-ai/tests/differential_azure_openai_responses.rs` — Azure token floor and reasoning-level differentials.
 - `crates/pi-ai/tests/types.rs` — `AssistantMessage.retryAfterMs` round-trip and omission.
 

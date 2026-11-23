@@ -1,6 +1,7 @@
 use pi_ai::utils::error_body::{
-    ErrorBody, MAX_PROVIDER_ERROR_BODY_CHARS, NormalizedProviderError, ProviderError, ProviderErrorInput,
-    format_provider_error, normalize_provider_error, safe_json_stringify, truncate_error_text,
+    ErrorBody, MAX_PROVIDER_ERROR_BODY_CHARS, NormalizedProviderError, ProviderError, ProviderErrorCause,
+    ProviderErrorInput, format_provider_error, normalize_provider_error, safe_json_stringify, truncate_error_text,
+    with_cause_detail,
 };
 use serde_json::json;
 
@@ -88,7 +89,7 @@ fn extracts_status_and_body_from_a_bedrock_shaped_error() {
 }
 
 #[test]
-fn accepts_nonempty_array_response_bodies() {
+fn ignores_nonempty_array_response_bodies() {
     let mut error = provider_error("Invocation of model ID is not supported.");
     error.metadata_http_status_code = Some(400.0);
     error.response_body = Some(ErrorBody::Json(json!(["stream", "internals"]).into()));
@@ -96,11 +97,34 @@ fn accepts_nonempty_array_response_bodies() {
     let normalized = normalize_provider_error(&ProviderErrorInput::Error(Box::new(error)));
 
     assert_eq!(normalized.status, Some(400.0));
+    assert_eq!(normalized.body, None);
+    assert!(normalized.message_carries_body);
+}
+
+#[test]
+fn deepest_connection_cause_is_appended_with_its_code() {
+    let error = provider_error("Connection error.");
+    let cause = ProviderErrorCause {
+        name: Some("TypeError".into()),
+        message: "fetch failed".into(),
+        code: None,
+        cause: Some(Box::new(ProviderErrorCause {
+            name: Some("Error".into()),
+            message: "other side closed".into(),
+            code: Some(pi_js_compat::js_json::JsValue::String("UND_ERR_SOCKET".into())),
+            cause: None,
+        })),
+    };
+    let normalized = normalize_provider_error(&ProviderErrorInput::ErrorWithCause(Box::new(error), Box::new(cause)));
+
     assert_eq!(
-        normalized.body.as_ref().map(|text| text.to_utf8().unwrap()).as_deref(),
-        Some("[\"stream\",\"internals\"]")
+        normalized.message,
+        "Connection error.: other side closed (UND_ERR_SOCKET)"
     );
-    assert!(!normalized.message_carries_body);
+    assert_eq!(
+        with_cause_detail(&"Connection error.".into(), None),
+        "Connection error."
+    );
 }
 
 #[test]
@@ -219,6 +243,42 @@ fn formats_status_and_body_with_and_without_a_prefix() {
 }
 
 #[test]
+fn formats_midstream_provider_body_after_the_sdk_message_without_status() {
+    let normalized = NormalizedProviderError {
+        status: None,
+        body: Some(r#"{"message":"open tool failed"}"#.to_owned().into()),
+        message: "open tool failed".to_owned().into(),
+        message_carries_body: false,
+    };
+
+    assert_eq!(
+        format_provider_error(&normalized, None),
+        r#"open tool failed: {"message":"open tool failed"}"#
+    );
+    assert_eq!(
+        format_provider_error(&normalized, Some("OpenAI API error")),
+        r#"OpenAI API error: open tool failed: {"message":"open tool failed"}"#
+    );
+}
+
+#[test]
+fn statusless_format_keeps_the_sdk_message_before_a_truncated_body() {
+    let raw_body = json!({
+        "code": 502,
+        "detail": "x".repeat(MAX_PROVIDER_ERROR_BODY_CHARS + 100)
+    });
+    let raw_length = safe_json_stringify(&raw_body.clone().into()).len();
+    let removed = raw_length - MAX_PROVIDER_ERROR_BODY_CHARS;
+    let mut error = provider_error("socket hang up");
+    error.error = Some(raw_body.into());
+    let normalized = normalize_provider_error(&ProviderErrorInput::Error(Box::new(error)));
+    let formatted = format_provider_error(&normalized, Some("OpenAI API error"));
+
+    assert!(formatted.starts_with("OpenAI API error: socket hang up: "));
+    assert!(formatted.contains(format!("... [truncated {removed} chars]")));
+}
+
+#[test]
 fn formats_a_message_that_carries_the_body_with_prefix_and_status() {
     let body = "{\"error\":{\"message\":\"Permission denied\"}}";
     let normalized = NormalizedProviderError {
@@ -236,7 +296,7 @@ fn formats_a_message_that_carries_the_body_with_prefix_and_status() {
 }
 
 #[test]
-fn body_selection_preserves_first_hit_even_when_empty() {
+fn body_selection_skips_arrays_and_empty_first_hits() {
     for text in ["", " \t\r\n", "\u{feff}\u{a0}"] {
         let error = ProviderError {
             body: Some(ErrorBody::Text(text.to_owned().into())),
@@ -260,7 +320,7 @@ fn body_selection_preserves_first_hit_even_when_empty() {
             .as_ref()
             .map(|text| text.to_utf8().unwrap())
             .as_deref(),
-        Some("[\"parsed\"]")
+        Some("response")
     );
 }
 
@@ -368,10 +428,15 @@ fn formatting_covers_independent_optional_fields_and_empty_prefix() {
                             "0"
                         }
                     });
-                    let expected = match (prefix, status_text) {
-                        (Some(prefix), Some(status)) => format!("{prefix} ({status}): {detail}"),
-                        (None, Some(status)) if detail == "body" => format!("{status}: body"),
-                        _ => "message".to_owned(),
+                    let expected = if status.is_none() && !carries && body.is_some() {
+                        let message = "message: body";
+                        prefix.map_or_else(|| message.to_owned(), |prefix| format!("{prefix}: {message}"))
+                    } else {
+                        match (prefix, status_text) {
+                            (Some(prefix), Some(status)) => format!("{prefix} ({status}): {detail}"),
+                            (None, Some(status)) if detail == "body" => format!("{status}: body"),
+                            _ => "message".to_owned(),
+                        }
                     };
                     assert_eq!(format_provider_error(&normalized, prefix), expected);
                 }
