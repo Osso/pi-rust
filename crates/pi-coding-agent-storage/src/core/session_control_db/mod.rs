@@ -67,7 +67,7 @@ pub use channel::{
     is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, post_shared_channel_message,
     read_shared_channel_cursor, read_shared_channel_tail,
 };
-pub use health::{list_session_health, read_session_health, write_session_health};
+pub use health::{list_session_health, read_running_session_id_by_pid, read_session_health, write_session_health};
 
 pub use incoming::{
     claim_codex_restriction_recovery, claim_latest_incoming_message, complete_incoming_message,

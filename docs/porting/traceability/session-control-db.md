@@ -35,6 +35,14 @@ The extracted module maps the former monolith's shared helpers to native storage
 
 Runtime fault gaps: if `COMMIT` fails, frozen JavaScript attempts `ROLLBACK`, while Rust returns the commit error without that attempt. If rollback fails while handling either error, frozen JavaScript surfaces the rollback error; Rust preserves the original callback/commit error. These are SQLite runtime-fault shapes covered by the standing gap policy.
 
+## Control DB path extraction (`control-db-path.ts`)
+
+The current-pin module's storage exports map to `get_control_db_path` (`mod.rs`), `claim_codex_restriction_recovery` (`incoming.rs`), `read_running_session_id_by_pid` (`health.rs`), and `is_known_local_session` (`mailbox.rs`). The PID lookup selects the newest `updated_at` row for that PID with `check_status = 'ok'`; no match returns `undefined` in TypeScript and `None` in Rust.
+
+`differential_control_db::operation_scripts_match_the_pinned_typescript_module` now writes two running rows and a newer non-running row for one PID, then checks the latest eligible session and a missing PID. The RED at `/tmp/pi-rust-repin2/storage/test-control-db-path-red.log` failed because the Rust operation mapper lacked the export; GREEN is `/tmp/pi-rust-repin2/storage/test-control-db-path-green.log`. Existing `repin_control_exports::restriction_claim_and_known_local_admission_share_peer_state` and `session_control_db::control_db_path_joins_control_sqlite` cover the other exports.
+
+Scope note: `cli/control-command.ts` uses this helper to target `pi control send --pid`. The parent assigned that caller to the CLI lane. This storage row closes the API only; it does not close the CLI caller or claim its user-visible behavior is ported.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.

@@ -331,6 +331,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
         "readSessionHealth" => to_value(
             read_session_health(arg_str(args, 0)?, arg_str(args, 1)?).map_err(|error| error.message().to_owned())?,
         ),
+        "readRunningSessionIdByPid" => {
+            let pid = u32::try_from(arg_i64(args, 1)?).map_err(|error| JsString::from(error.to_string()))?;
+            to_value(
+                read_running_session_id_by_pid(arg_str(args, 0)?, pid).map_err(|error| error.message().to_owned())?,
+            )
+        }
         "listSessionHealth" => {
             to_value(list_session_health(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
@@ -512,6 +518,20 @@ fn agent(id: &str, lifecycle: &str) -> Value {
     })
 }
 
+fn health_record(session_id: &str, pid: u32, status: &str, updated_at: &str) -> Value {
+    json!({
+        "sessionId": session_id,
+        "agentGeneration": 3,
+        "pid": pid,
+        "lastActiveAt": "2026-06-21T00:00:00.000Z",
+        "lastCheckedAt": "2026-06-21T00:00:01.000Z",
+        "checkStatus": status,
+        "checkedGeneration": 3,
+        "checkLatencyMs": 12,
+        "updatedAt": updated_at,
+    })
+}
+
 fn script(db: &str) -> Vec<Value> {
     let recipient = json!({"sessionId": "reader", "agentId": null});
     let sender = json!({"sessionId": "sender", "agentId": null});
@@ -587,6 +607,11 @@ fn script(db: &str) -> Vec<Value> {
         json!({"op":"call","args":["writeSessionHealth",[db, {"sessionId":"health","agentGeneration":3,"pid":42,"lastActiveAt":"2026-06-21T00:00:00.000Z","lastCheckedAt":"2026-06-21T00:00:01.000Z","checkStatus":"timeout","checkedGeneration":2,"checkLatencyMs":12,"updatedAt":"2026-06-21T00:00:02.000Z"}]]}),
         json!({"op":"call","args":["readSessionHealth",[db, "health"]]}),
         json!({"op":"call","args":["listSessionHealth",[db]]}),
+        json!({"op":"call","args":["writeSessionHealth",[db, health_record("running-old", 42, "ok", "2026-06-21T00:00:03.000Z")]]}),
+        json!({"op":"call","args":["writeSessionHealth",[db, health_record("running-new", 42, "ok", "2026-06-21T00:00:04.000Z")]]}),
+        json!({"op":"call","args":["writeSessionHealth",[db, health_record("not-running", 42, "timeout", "2026-06-21T00:00:05.000Z")]]}),
+        json!({"op":"call","args":["readRunningSessionIdByPid",[db, 42]]}),
+        json!({"op":"call","args":["readRunningSessionIdByPid",[db, 43]]}),
         json!({"op":"call","args":["registerRuntimeMailboxListener",[db, recipient, 4242, "/sessions/reader.jsonl", {"runtimeInstanceId":"{\"pid\":4242,\"startTimeTicks\":7}"}]]}),
         json!({"op":"call","args":["readRuntimeMailboxListener",[db, recipient]]}),
         json!({"op":"call","args":["listRuntimeMailboxListeners",[db]]}),
