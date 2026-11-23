@@ -9,6 +9,7 @@ Port frozen `idle-session-archive.ts` in the existing [archive storage](../porti
 - [x] Recheck references and dev/ino/size/mtime/ctime before publication; preserve mode and source Date timestamp semantics. Publish by hard link, relocate/archive metadata, then unlink original; remove publication and unarchive metadata on the frozen failure paths.
 - [x] Recover interrupted publication: matching pair completes DB relocation/source removal; surviving changed plain data supersedes archive and unarchives its metadata. Recovery applies before the age cutoff.
 - [x] Public pass returns archived paths/errors. Fire-and-forget wrapper logs frozen prefixes and runtime creation starts it after detached cleanup, before awaiting the factory, unless standalone/no control DB.
+- [ ] Runtime disposal awaits the retained startup task after teardown, including when teardown fails.
 
 ## Proof status
 

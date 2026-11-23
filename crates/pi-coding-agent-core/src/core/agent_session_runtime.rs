@@ -138,6 +138,7 @@ struct RuntimeInner {
     state: Mutex<RuntimeState>,
     create_runtime: CreateAgentSessionRuntimeFactory,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
+    startup_archive: Mutex<Option<tokio::task::JoinHandle<()>>>,
     prepared_tool_result_relocation: Mutex<Option<PreparedToolResultRelocation>>,
 }
 
@@ -223,6 +224,7 @@ impl AgentSessionRuntime {
                 }),
                 create_runtime,
                 lifecycle: Arc::new(tokio::sync::Mutex::new(())),
+                startup_archive: Mutex::new(None),
                 prepared_tool_result_relocation: Mutex::new(None),
             }),
         };
@@ -1137,12 +1139,27 @@ impl AgentSessionRuntime {
         Ok(())
     }
 
+    fn take_startup_archive(&self) -> Option<tokio::task::JoinHandle<()>> {
+        lock(&self.inner.startup_archive).take()
+    }
+
+    async fn await_startup_archive(&self) -> Result<(), CallbackError> {
+        if let Some(archive) = self.take_startup_archive() {
+            archive.await.map_err(|error| CallbackError::new(error.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Disposes the runtime and its session on the host owner, under the same lifecycle permit.
     pub async fn dispose(&self) -> Result<(), CallbackError> {
         let runtime = self.clone();
         self.dispatch_transition(Box::pin(async move {
             runtime
-                .run_lifecycle_transition(runtime.teardown_current(SessionShutdownReason::Quit, None))
+                .run_lifecycle_transition(async {
+                    let teardown = runtime.teardown_current(SessionShutdownReason::Quit, None).await;
+                    runtime.await_startup_archive().await?;
+                    teardown
+                })
                 .await
         }))
         .await
@@ -1340,16 +1357,18 @@ pub async fn create_agent_session_runtime(
         return Err("Standalone worker requires an in-memory session".into());
     }
     assert_session_cwd_exists(&session_manager, cwd)?;
-    if no_supervisor != Some(true)
+    let startup_archive = if no_supervisor != Some(true)
         && let Some(control_db_path) = session_manager.get_metadata_control_db_path()
     {
         crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup(control_db_path, Some(agent_dir), None)?;
-        crate::core::session_archive_storage::run_idle_session_archive(
+        Some(crate::core::session_archive_storage::run_idle_session_archive(
             control_db_path,
             agent_dir,
             session_manager.get_session_file(),
-        );
-    }
+        ))
+    } else {
+        None
+    };
     let result = create_runtime(CreateAgentSessionRuntimeOptions {
         project_trust_context: None,
         no_supervisor,
@@ -1359,13 +1378,15 @@ pub async fn create_agent_session_runtime(
         session_start_event,
     })
     .await?;
-    Ok(AgentSessionRuntime::new(
+    let runtime = AgentSessionRuntime::new(
         result.session,
         result.services,
         create_runtime,
         result.diagnostics,
         result.model_fallback_message,
-    ))
+    );
+    *lock(&runtime.inner.startup_archive) = startup_archive;
+    Ok(runtime)
 }
 
 /// Convenience factory that creates services and a session for one cwd.
