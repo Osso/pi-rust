@@ -310,6 +310,33 @@ fn matches_legacy_function_keys_clear_and_alt_arrows() {
 }
 
 #[test]
+fn parses_and_matches_modified_function_key_sequences() {
+    with_kitty(false, || {
+        let cases = [
+            ("\x1b[1;2P", "shift+f1"),
+            ("\x1b[24;5~", "ctrl+f12"),
+            ("\x1b[57368;6u", "shift+ctrl+f5"),
+            ("\x1b[1;9S", "super+f4"),
+        ];
+        for (sequence, key) in cases {
+            assert_eq!(parse_key(sequence), Some(JsString::from(key)), "{sequence:?}");
+            assert!(matches_key(sequence, key), "{sequence:?}");
+        }
+    });
+}
+
+#[test]
+fn recognizes_function_key_repeat_and_release_events() {
+    with_kitty(false, || {
+        assert!(is_key_release("\x1b[1;1:3P"));
+        assert!(is_key_release("\x1b[1;5:3Q"));
+        assert!(is_key_repeat("\x1b[1;1:2S"));
+        assert!(!is_key_release("\x1b[1;1:1P"));
+        assert!(!is_key_repeat("\x1b[1;1:1P"));
+    });
+}
+
+#[test]
 fn parses_legacy_sequences() {
     with_kitty(false, || {
         assert_eq!(parse_key("\x03"), Some(JsString::from("ctrl+c")));
