@@ -162,7 +162,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         &source_path,
         json!([source_path, supervisor_value.clone(), request_value]),
     );
-    submit_supervisor_request(&native_path.into(), &supervisor, &request).unwrap();
+    submit_supervisor_request(&native_path.as_str().into(), &supervisor, &request).unwrap();
     let request_id = JsString::from(format!("supervisor_request:{}", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &request_id),
@@ -181,7 +181,13 @@ fn remote_mail_producer_bodies_match_frozen_source() {
             cancel_reason
         ]),
     );
-    cancel_submitted_supervisor_request(&native_path.into(), &supervisor, &route, &"request withdrawn".into()).unwrap();
+    cancel_submitted_supervisor_request(
+        &native_path.as_str().into(),
+        &supervisor,
+        &route,
+        &"request withdrawn".into(),
+    )
+    .unwrap();
     let cancel_id = JsString::from(format!("supervisor_cancel:{}", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &cancel_id),
@@ -201,7 +207,13 @@ fn remote_mail_producer_bodies_match_frozen_source() {
             reply.clone()
         ]),
     );
-    send_supervisor_reply(&native_path.into(), &supervisor.session_id, &reply_route, &reply).unwrap();
+    send_supervisor_reply(
+        &native_path.as_str().into(),
+        &supervisor.session_id,
+        &reply_route,
+        &reply,
+    )
+    .unwrap();
     let reply_id = JsString::from(format!("supervisor_response:{}:answer", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &reply_id),
@@ -229,7 +241,7 @@ fn inspection_mail_and_answer_bodies_match_frozen_source() {
             js_json::to_value(&route).unwrap()
         ]),
     );
-    send_session_inspection_request(&native_path.into(), &target_session, &target_host, &route).unwrap();
+    send_session_inspection_request(&native_path.as_str().into(), &target_session, &target_host, &route).unwrap();
     let inspection_id = JsString::from(format!("supervisor_inspect:{}", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &inspection_id),
@@ -265,7 +277,7 @@ fn inspection_mail_and_answer_bodies_match_frozen_source() {
         ]),
     );
     native_mail::answer_session_inspection_request(
-        &native_path.into(),
+        &native_path.as_str().into(),
         &"relay-peer".into(),
         data.as_object().unwrap(),
         |session_id| {
@@ -304,7 +316,7 @@ fn local_submit_and_cancellation_match_frozen_storage() {
             js_json::to_value(&request).unwrap()
         ]),
     );
-    submit_supervisor_request(&native_path.into(), &supervisor, &request).unwrap();
+    submit_supervisor_request(&native_path.as_str().into(), &supervisor, &request).unwrap();
     let source_request = read_supervisor_request(&source_path, 1).unwrap().unwrap();
     let native_request = read_supervisor_request(&native_path, 1).unwrap().unwrap();
     assert_eq!(source_request.kind, native_request.kind);
@@ -323,7 +335,13 @@ fn local_submit_and_cancellation_match_frozen_storage() {
             "cancelled locally"
         ]),
     );
-    cancel_submitted_supervisor_request(&native_path.into(), &supervisor, &route, &"cancelled locally".into()).unwrap();
+    cancel_submitted_supervisor_request(
+        &native_path.as_str().into(),
+        &supervisor,
+        &route,
+        &"cancelled locally".into(),
+    )
+    .unwrap();
     let source_request = read_supervisor_request(&source_path, 1).unwrap().unwrap();
     let native_request = read_supervisor_request(&native_path, 1).unwrap().unwrap();
     assert_eq!(source_request.status, native_request.status);
@@ -365,7 +383,7 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
         .unwrap();
     assert!(
         native_mail::ingest_supervisor_request_mail(
-            &rust_target.into(),
+            &rust_target.as_str().into(),
             &inbound_message(source_message, "asker-host")
         )
         .unwrap()
@@ -376,7 +394,7 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     assert_eq!(native_claim.kind, SupervisorRequestKind::Question);
     assert_eq!(native_claim.reply_to, Some(expected_route_value.clone()));
 
-    submit_supervisor_request(&native_outbox.into(), &supervisor, &request).unwrap();
+    submit_supervisor_request(&native_outbox.as_str().into(), &supervisor, &request).unwrap();
     let native_message = list_runtime_mailbox_messages_for_session(&native_outbox, "supervisor-mail")
         .unwrap()
         .into_iter()
@@ -422,8 +440,11 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     );
     let source_cancel = supervisor_cancel_message(&source_outbox);
     assert!(
-        native_mail::ingest_supervisor_request_mail(&rust_target.into(), &inbound_message(source_cancel, "asker-host"))
-            .unwrap()
+        native_mail::ingest_supervisor_request_mail(
+            &rust_target.as_str().into(),
+            &inbound_message(source_cancel, "asker-host")
+        )
+        .unwrap()
     );
     let rust_row = read_supervisor_request(&rust_target, native_claim.id).unwrap().unwrap();
     assert_eq!(rust_row.status, SupervisorRequestStatus::Cancelled);
@@ -433,7 +454,13 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     );
 
     let native_cancel_reason = JsString::from("native canceled the source request");
-    cancel_submitted_supervisor_request(&native_outbox.into(), &supervisor, &route, &native_cancel_reason).unwrap();
+    cancel_submitted_supervisor_request(
+        &native_outbox.as_str().into(),
+        &supervisor,
+        &route,
+        &native_cancel_reason,
+    )
+    .unwrap();
     let native_cancel = supervisor_cancel_message(&native_outbox);
     assert_eq!(
         oracle_call(
@@ -561,7 +588,7 @@ async fn not_running_notice_becomes_the_same_error_reply_in_both_runtimes() {
         agent_id: route.agent_id.clone(),
     };
     register_runtime_mailbox_listener(&native_path, &recipient, std::process::id(), None, Default::default()).unwrap();
-    let mut watcher = watch_supervisor_replies(&native_path.into(), &route).unwrap();
+    let mut watcher = watch_supervisor_replies(&native_path.as_str().into(), &route).unwrap();
     let message_id = format!("supervisor_request:{}-not-running", route_key_text(&route));
     let message = mailbox_message(&message_id, "Not delivered yet");
     assert!(deliver_supervisor_mail(&message).unwrap());
@@ -632,7 +659,7 @@ async fn source_and_native_reply_watchers_receive_persisted_mail() {
         Default::default(),
     )
     .unwrap();
-    let mut native_watcher = watch_supervisor_replies(&native_path.into(), &native_route).unwrap();
+    let mut native_watcher = watch_supervisor_replies(&native_path.as_str().into(), &native_route).unwrap();
     let mut source = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
     let source_reply = advisory_reply("Received from frozen mail.");
     oracle_call(
@@ -667,7 +694,13 @@ async fn source_and_native_reply_watchers_receive_persisted_mail() {
         json!(true)
     );
     let native_reply = advisory_reply("Received from native mail.");
-    send_supervisor_reply(&source_path.into(), &"supervisor".into(), &source_route, &native_reply).unwrap();
+    send_supervisor_reply(
+        &source_path.as_str().into(),
+        &"supervisor".into(),
+        &source_route,
+        &native_reply,
+    )
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let received = oracle_watch(
         &mut source,
