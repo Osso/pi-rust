@@ -1767,7 +1767,10 @@ async fn dispose_waits_for_startup_archive_after_teardown_fails() {
     let cwd = JsString::from(temp.path().to_str().unwrap());
     let session_dir = JsString::from(temp.path().join("sessions").to_str().unwrap());
     let control_db = JsString::from(temp.path().join("control.db").to_str().unwrap());
-    let session_manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+    let mut session_manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+    session_manager
+        .set_metadata_control_db_path(Some(&control_db), SetMetadataControlDbPathOptions::default())
+        .unwrap();
     let auth_storage = AuthStorage::in_memory(std::iter::empty::<(String, JsValue)>());
     let model_registry = ModelRegistry::in_memory(auth_storage.clone()).unwrap();
     let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
