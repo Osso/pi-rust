@@ -133,6 +133,11 @@ struct HistorySearchOptions {
     cursor_offset: usize,
 }
 
+struct SearchPage {
+    offset: usize,
+    match_indexes: Vec<usize>,
+}
+
 /// `createSearchCurrentSessionHistoryToolDefinition()`.
 #[derive(Debug, Clone, Copy)]
 pub struct SearchCurrentSessionHistoryTool {
@@ -289,7 +294,7 @@ fn searchable_entry(entry: &SessionEntry) -> Option<SearchableSessionEntry> {
     })
 }
 
-fn digits(bytes: &[u8], start: usize, count: usize) -> Option<u32> {
+fn parse_ascii_digits(bytes: &[u8], start: usize, count: usize) -> Option<u32> {
     bytes
         .get(start..start.checked_add(count)?)?
         .iter()
@@ -298,98 +303,110 @@ fn digits(bytes: &[u8], start: usize, count: usize) -> Option<u32> {
         })
 }
 
+fn parse_iso_date_time_prefix(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 19 {
+        return None;
+    }
+    let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
+    if separators
+        .iter()
+        .any(|(index, expected)| bytes.get(*index) != Some(expected))
+    {
+        return None;
+    }
+    parse_ascii_digits(bytes, 0, 4)?;
+    parse_ascii_digits(bytes, 5, 2)?;
+    parse_ascii_digits(bytes, 8, 2)?;
+    let hour = parse_ascii_digits(bytes, 11, 2)?;
+    let minute = parse_ascii_digits(bytes, 14, 2)?;
+    let second = parse_ascii_digits(bytes, 17, 2)?;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(19)
+}
+
+fn parse_fractional_seconds_end(bytes: &[u8], index: usize) -> Option<usize> {
+    if bytes.get(index) != Some(&b'.') {
+        return Some(index);
+    }
+    let mut end = index + 1;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    (end > index + 1).then_some(end)
+}
+
+fn parse_timezone_end(bytes: &[u8], index: usize) -> Option<usize> {
+    match bytes.get(index) {
+        Some(b'Z') => Some(index + 1),
+        Some(b'+') | Some(b'-') => {
+            let hour = parse_ascii_digits(bytes, index + 1, 2)?;
+            let minute = parse_ascii_digits(bytes, index + 4, 2)?;
+            if bytes.get(index + 3) != Some(&b':') || hour > 23 || minute > 59 {
+                return None;
+            }
+            Some(index + 6)
+        }
+        _ => None,
+    }
+}
+
 fn has_iso_timestamp_syntax(value: &str) -> bool {
     let bytes = value.as_bytes();
-    if bytes.len() < 20
-        || bytes.get(4) != Some(&b'-')
-        || bytes.get(7) != Some(&b'-')
-        || bytes.get(10) != Some(&b'T')
-        || bytes.get(13) != Some(&b':')
-        || bytes.get(16) != Some(&b':')
-    {
+    let Some(index) = parse_iso_date_time_prefix(bytes) else {
         return false;
-    }
-    let (Some(_year), Some(_month), Some(_day), Some(hour), Some(minute), Some(second)) = (
-        digits(bytes, 0, 4),
-        digits(bytes, 5, 2),
-        digits(bytes, 8, 2),
-        digits(bytes, 11, 2),
-        digits(bytes, 14, 2),
-        digits(bytes, 17, 2),
+    };
+    let Some(index) = parse_fractional_seconds_end(bytes, index) else {
+        return false;
+    };
+    parse_timezone_end(bytes, index).is_some_and(|end| end == bytes.len())
+}
+
+fn has_valid_calendar_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let day = &value[..10];
+    let midnight = pi_js_compat::date::date_parse(&format!("{day}T00:00:00Z"));
+    let Some(midnight) = pi_js_compat::date::time_clip_millis(midnight) else {
+        return false;
+    };
+    let Some(fields) = pi_js_compat::date::utc_date_fields(midnight) else {
+        return false;
+    };
+    let (Some(year), Some(month), Some(date)) = (
+        parse_ascii_digits(bytes, 0, 4),
+        parse_ascii_digits(bytes, 5, 2),
+        parse_ascii_digits(bytes, 8, 2),
     ) else {
         return false;
     };
-    if hour > 23 || minute > 59 || second > 59 {
-        return false;
-    }
+    fields.year == i64::from(year) && fields.month + 1 == i64::from(month) && fields.day == i64::from(date)
+}
 
-    let mut index = 19;
-    if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let fraction_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        if index == fraction_start {
-            return false;
-        }
-    }
-    match bytes.get(index) {
-        Some(b'Z') => index += 1,
-        Some(b'+') | Some(b'-') => {
-            let Some(offset_hour) = digits(bytes, index + 1, 2) else {
-                return false;
-            };
-            if bytes.get(index + 3) != Some(&b':') {
-                return false;
-            }
-            let Some(offset_minute) = digits(bytes, index + 4, 2) else {
-                return false;
-            };
-            if offset_hour > 23 || offset_minute > 59 {
-                return false;
-            }
-            index += 6;
-        }
-        _ => return false,
-    }
-    index == bytes.len()
+fn invalid_time_bound_format(tool_name: &str, name: &str) -> ToolError {
+    ToolError::new(format!("{tool_name} {name} must be an ISO timestamp with a timezone"))
+}
+
+fn invalid_time_bound_date(tool_name: &str, name: &str) -> ToolError {
+    ToolError::new(format!("{tool_name} {name} must be a valid ISO timestamp"))
 }
 
 fn parse_time_bound(tool_name: &str, name: &str, value: Option<&JsString>) -> Result<Option<f64>, ToolError> {
     let Some(value) = value else {
         return Ok(None);
     };
-    let invalid_format = || ToolError::new(format!("{tool_name} {name} must be an ISO timestamp with a timezone"));
-    let Ok(value_utf8) = value.to_utf8() else {
-        return Err(invalid_format());
-    };
+    let value_utf8 = value
+        .to_utf8()
+        .map_err(|_| invalid_time_bound_format(tool_name, name))?;
     if !has_iso_timestamp_syntax(&value_utf8) {
-        return Err(invalid_format());
+        return Err(invalid_time_bound_format(tool_name, name));
     }
     let timestamp = pi_js_compat::date::date_parse_utf16(value.units());
     if !timestamp.is_finite() {
-        return Err(invalid_format());
+        return Err(invalid_time_bound_format(tool_name, name));
     }
-    let day = &value_utf8[..10];
-    let midnight = pi_js_compat::date::date_parse(&format!("{day}T00:00:00Z"));
-    let Some(midnight) = pi_js_compat::date::time_clip_millis(midnight) else {
-        return Err(ToolError::new(format!(
-            "{tool_name} {name} must be a valid ISO timestamp"
-        )));
-    };
-    let Some(fields) = pi_js_compat::date::utc_date_fields(midnight) else {
-        return Err(ToolError::new(format!(
-            "{tool_name} {name} must be a valid ISO timestamp"
-        )));
-    };
-    let year = digits(value_utf8.as_bytes(), 0, 4).ok_or_else(invalid_format)? as i64;
-    let month = digits(value_utf8.as_bytes(), 5, 2).ok_or_else(invalid_format)? as i64;
-    let date = digits(value_utf8.as_bytes(), 8, 2).ok_or_else(invalid_format)? as i64;
-    if fields.year != year || fields.month + 1 != month || fields.day != date {
-        return Err(ToolError::new(format!(
-            "{tool_name} {name} must be a valid ISO timestamp"
-        )));
+    if !has_valid_calendar_date(&value_utf8) {
+        return Err(invalid_time_bound_date(tool_name, name));
     }
     Ok(Some(timestamp))
 }
@@ -403,6 +420,73 @@ fn cursor_scope(options: &HistorySearchOptions) -> String {
     pi_js_compat::js_json::stringify_lossless(&value)
 }
 
+fn invalid_numeric_cursor(tool_name: &str) -> ToolError {
+    ToolError::new(format!("{tool_name} cursor must be a non-negative integer cursor"))
+}
+
+fn invalid_bounded_cursor(tool_name: &str) -> ToolError {
+    ToolError::new(format!("{tool_name} cursor is invalid for this bounded search"))
+}
+
+fn mismatched_cursor(tool_name: &str) -> ToolError {
+    ToolError::new(format!("{tool_name} cursor does not match this query and date bounds"))
+}
+
+fn parse_unbounded_cursor(tool_name: &str, cursor: &JsString) -> Result<usize, ToolError> {
+    let is_ascii_integer = !cursor.is_empty()
+        && cursor
+            .units()
+            .iter()
+            .all(|unit| (u16::from(b'0')..=u16::from(b'9')).contains(unit));
+    if !is_ascii_integer {
+        return Err(invalid_numeric_cursor(tool_name));
+    }
+    cursor
+        .to_utf8()
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|offset| *offset <= MAX_SAFE_INTEGER)
+        .and_then(|offset| usize::try_from(offset).ok())
+        .ok_or_else(|| invalid_numeric_cursor(tool_name))
+}
+
+fn parse_bounded_cursor_offset(value: &Value) -> Option<usize> {
+    let Value::Number(offset) = value else {
+        return None;
+    };
+    if !offset.is_finite() || offset.fract() != 0.0 {
+        return None;
+    }
+    if *offset < 0.0 || *offset > MAX_SAFE_INTEGER as f64 {
+        return None;
+    }
+    Some(*offset as usize)
+}
+
+fn parse_bounded_cursor(
+    tool_name: &str,
+    cursor: &JsString,
+    options: &HistorySearchOptions,
+) -> Result<usize, ToolError> {
+    let bytes = pi_js_compat::base64::buffer_from_base64(cursor.clone());
+    let decoded = String::from_utf8(bytes).map_err(|_| invalid_bounded_cursor(tool_name))?;
+    let value = pi_js_compat::js_json::parse_lossless(decoded).map_err(|_| invalid_bounded_cursor(tool_name))?;
+    let Some(items) = value.as_array().filter(|items| items.len() == 2) else {
+        return Err(invalid_bounded_cursor(tool_name));
+    };
+    let Some(scope) = items[0].as_string() else {
+        return Err(invalid_bounded_cursor(tool_name));
+    };
+    let Some(offset) = parse_bounded_cursor_offset(&items[1]) else {
+        return Err(mismatched_cursor(tool_name));
+    };
+    let expected_scope = cursor_scope(options);
+    if scope.to_utf8().ok().as_deref() != Some(expected_scope.as_str()) {
+        return Err(mismatched_cursor(tool_name));
+    }
+    Ok(offset)
+}
+
 fn parse_cursor(
     tool_name: &str,
     cursor: Option<&JsString>,
@@ -411,55 +495,27 @@ fn parse_cursor(
     let Some(cursor) = cursor else {
         return Ok(0);
     };
-    if !options.newest_first {
-        if cursor.is_empty()
-            || !cursor
-                .units()
-                .iter()
-                .all(|unit| (u16::from(b'0')..=u16::from(b'9')).contains(unit))
-        {
-            return Err(ToolError::new(format!(
-                "{tool_name} cursor must be a non-negative integer cursor"
-            )));
-        }
-        let offset = cursor
-            .to_utf8()
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|offset| *offset <= MAX_SAFE_INTEGER)
-            .and_then(|offset| usize::try_from(offset).ok())
-            .ok_or_else(|| ToolError::new(format!("{tool_name} cursor must be a non-negative integer cursor")))?;
-        return Ok(offset);
+    if options.newest_first {
+        parse_bounded_cursor(tool_name, cursor, options)
+    } else {
+        parse_unbounded_cursor(tool_name, cursor)
     }
+}
 
-    let invalid = || ToolError::new(format!("{tool_name} cursor is invalid for this bounded search"));
-    let bytes = pi_js_compat::base64::buffer_from_base64(cursor.clone());
-    let decoded = String::from_utf8(bytes).map_err(|_| invalid())?;
-    let value = pi_js_compat::js_json::parse_lossless(decoded).map_err(|_| invalid())?;
-    let Some(items) = value.as_array().filter(|items| items.len() == 2) else {
+fn has_reversed_time_range(since: Option<f64>, until: Option<f64>) -> bool {
+    matches!((since, until), (Some(since), Some(until)) if since > until)
+}
+
+fn parse_search_limit(tool_name: &str, limit: Option<f64>) -> Result<usize, ToolError> {
+    let limit = limit.unwrap_or(DEFAULT_LIMIT as f64);
+    let invalid = || ToolError::new(format!("{tool_name} limit must be a positive integer"));
+    if !limit.is_finite() || limit.fract() != 0.0 {
         return Err(invalid());
-    };
-    let Some(scope) = items[0].as_string() else {
-        return Err(invalid());
-    };
-    let offset = match &items[1] {
-        Value::Number(offset)
-            if offset.is_finite() && offset.fract() == 0.0 && *offset >= 0.0 && *offset <= MAX_SAFE_INTEGER as f64 =>
-        {
-            *offset as usize
-        }
-        _ => {
-            return Err(ToolError::new(format!(
-                "{tool_name} cursor does not match this query and date bounds"
-            )));
-        }
-    };
-    if scope.to_utf8().ok().as_deref() != Some(cursor_scope(options).as_str()) {
-        return Err(ToolError::new(format!(
-            "{tool_name} cursor does not match this query and date bounds"
-        )));
     }
-    Ok(offset)
+    if limit < 1.0 || limit > MAX_SAFE_INTEGER as f64 {
+        return Err(invalid());
+    }
+    Ok((limit as usize).min(MAX_LIMIT))
 }
 
 fn parse_search_options(
@@ -468,23 +524,16 @@ fn parse_search_options(
 ) -> Result<HistorySearchOptions, ToolError> {
     let since = parse_time_bound(tool_name, "since", params.since.as_ref())?;
     let until = parse_time_bound(tool_name, "until", params.until.as_ref())?;
-    if since.zip(until).is_some_and(|(since, until)| since > until) {
+    if has_reversed_time_range(since, until) {
         return Err(ToolError::new(format!("{tool_name} since must be at or before until")));
     }
-    let requested_limit = params.limit.unwrap_or(DEFAULT_LIMIT as f64);
-    if !requested_limit.is_finite()
-        || requested_limit.fract() != 0.0
-        || requested_limit < 1.0
-        || requested_limit > MAX_SAFE_INTEGER as f64
-    {
-        return Err(ToolError::new(format!("{tool_name} limit must be a positive integer")));
-    }
+    let limit = parse_search_limit(tool_name, params.limit)?;
     let mut options = HistorySearchOptions {
         normalized_query: params.query.trim().to_lowercase(),
         since,
         until,
         newest_first: since.is_some() || until.is_some(),
-        limit: (requested_limit as usize).min(MAX_LIMIT),
+        limit,
         context_entries: params.context_entries.unwrap_or(0),
         cursor_offset: 0,
     };
@@ -518,6 +567,51 @@ fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: 
     indexes
 }
 
+fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistorySearchSource, ToolError> {
+    let session = context
+        .session_manager()
+        .map_err(|error| ToolError::new(error.message))?;
+    if session.get_session_file().is_none_or(JsString::is_empty) {
+        return Err(ToolError::new(
+            "search_current_session_history requires a persisted current session",
+        ));
+    }
+    let context_entry_ids = session
+        .build_context_entries()
+        .iter()
+        .filter_map(|entry| entry.id().cloned())
+        .collect();
+    Ok(HistorySearchSource {
+        kind: SearchSourceKind::CurrentSession,
+        session: HistorySession::Current(session),
+        context_entry_ids: Some(context_entry_ids),
+    })
+}
+
+fn resolve_parent_history_source(context: &ExtensionContext) -> Result<HistorySearchSource, ToolError> {
+    let agent_id = context
+        .multi_agent_agent_id()
+        .map_err(|error| ToolError::new(error.message))?;
+    if !agent_id.is_some_and(|agent_id| !agent_id.is_empty()) {
+        return Err(ToolError::new(
+            "search_parent_session_history is only available to child agents",
+        ));
+    }
+    let store = context
+        .multi_agent_store()
+        .map_err(|error| ToolError::new(error.message))?;
+    let parent_session_path = store
+        .and_then(|store| store.get_persistence_target())
+        .map(|target| target.session_path)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| ToolError::new("search_parent_session_history requires a persisted parent session"))?;
+    Ok(HistorySearchSource {
+        kind: SearchSourceKind::ParentSession,
+        session: HistorySession::Parent(parent_session_path),
+        context_entry_ids: None,
+    })
+}
+
 fn resolve_history_source(
     kind: SearchSourceKind,
     context: Option<&ExtensionContext>,
@@ -529,48 +623,8 @@ fn resolve_history_source(
         }));
     };
     match kind {
-        SearchSourceKind::CurrentSession => {
-            let session = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
-            if session.get_session_file().is_none_or(JsString::is_empty) {
-                return Err(ToolError::new(
-                    "search_current_session_history requires a persisted current session",
-                ));
-            }
-            let context_entry_ids = session
-                .build_context_entries()
-                .iter()
-                .filter_map(|entry| entry.id().cloned())
-                .collect();
-            Ok(HistorySearchSource {
-                kind,
-                session: HistorySession::Current(session),
-                context_entry_ids: Some(context_entry_ids),
-            })
-        }
-        SearchSourceKind::ParentSession => {
-            let agent_id = context
-                .multi_agent_agent_id()
-                .map_err(|error| ToolError::new(error.message))?;
-            if !agent_id.is_some_and(|agent_id| !agent_id.is_empty()) {
-                return Err(ToolError::new(
-                    "search_parent_session_history is only available to child agents",
-                ));
-            }
-            let parent_session_path = context
-                .multi_agent_store()
-                .map_err(|error| ToolError::new(error.message))?
-                .and_then(|store| store.get_persistence_target())
-                .map(|target| target.session_path)
-                .filter(|path| !path.is_empty())
-                .ok_or_else(|| ToolError::new("search_parent_session_history requires a persisted parent session"))?;
-            Ok(HistorySearchSource {
-                kind,
-                session: HistorySession::Parent(parent_session_path),
-                context_entry_ids: None,
-            })
-        }
+        SearchSourceKind::CurrentSession => resolve_current_history_source(context),
+        SearchSourceKind::ParentSession => resolve_parent_history_source(context),
     }
 }
 
@@ -602,8 +656,119 @@ fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usiz
         Value::String(cursor_scope(options).into()),
         Value::Number(remaining_matches as f64),
     ]);
-    let encoded = pi_js_compat::base64::buffer_to_base64(pi_js_compat::js_json::stringify_lossless(&value).as_bytes());
-    encoded.replace('+', "-").replace('/', "_").trim_end_matches('=').into()
+    let json = pi_js_compat::js_json::stringify_lossless(&value);
+    let base64 = pi_js_compat::base64::buffer_to_base64(json.as_bytes());
+    base64.replace('+', "-").replace('/', "_").trim_end_matches('=').into()
+}
+
+fn read_searchable_entries(
+    source: &HistorySearchSource,
+    options: &HistorySearchOptions,
+) -> Result<Vec<SearchableSessionEntry>, ToolError> {
+    let history = source.read_history_reverse()?;
+    let mut entries = history
+        .iter()
+        .filter(|entry| is_within_bounds(entry, options))
+        .filter_map(searchable_entry)
+        .collect::<Vec<_>>();
+    if !options.newest_first {
+        entries.reverse();
+    }
+    Ok(entries)
+}
+
+fn find_match_indexes(entries: &[SearchableSessionEntry], query: &JsString) -> Vec<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            entry
+                .search_texts
+                .iter()
+                .any(|text| text.to_lowercase().contains(query))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn select_page(match_indexes: &[usize], options: &HistorySearchOptions, has_cursor: bool) -> SearchPage {
+    let offset = if options.newest_first && has_cursor {
+        match_indexes.len().saturating_sub(options.cursor_offset)
+    } else {
+        options.cursor_offset
+    };
+    let page_end = offset.saturating_add(options.limit).min(match_indexes.len());
+    let match_indexes = match_indexes
+        .get(offset.min(match_indexes.len())..page_end)
+        .unwrap_or_default()
+        .to_vec();
+    SearchPage { offset, match_indexes }
+}
+
+fn select_page_entries(
+    source: &HistorySearchSource,
+    searchable_entries: &[SearchableSessionEntry],
+    options: &HistorySearchOptions,
+    page: &SearchPage,
+) -> Vec<SessionHistorySearchEntry> {
+    let included_indexes = selected_indexes(&page.match_indexes, options.context_entries, searchable_entries.len());
+    let matched_indexes: HashSet<usize> = page.match_indexes.iter().copied().collect();
+    searchable_entries
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| included_indexes.contains(index))
+        .map(|(index, searchable)| {
+            let entry_id = searchable.entry.id().cloned().unwrap_or_default();
+            SessionHistorySearchEntry {
+                id: entry_id.clone(),
+                timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
+                entry_type: searchable.entry.entry_type().to_owned(),
+                role: searchable.role.clone(),
+                content: searchable.content.clone(),
+                matched: matched_indexes.contains(&index),
+                compacted: source
+                    .context_entry_ids
+                    .as_ref()
+                    .map(|context_entry_ids| !context_entry_ids.contains(&entry_id)),
+            }
+        })
+        .collect()
+}
+
+fn next_cursor(options: &HistorySearchOptions, total_matches: usize, page: &SearchPage) -> Option<JsString> {
+    let next_offset = page.offset.saturating_add(page.match_indexes.len());
+    if next_offset >= total_matches {
+        return None;
+    }
+    if options.newest_first {
+        Some(encode_bounded_cursor(options, total_matches - next_offset))
+    } else {
+        Some(next_offset.to_string().into())
+    }
+}
+
+fn build_search_result(
+    source: &HistorySearchSource,
+    query: JsString,
+    total_matches: usize,
+    page: &SearchPage,
+    next_cursor: Option<JsString>,
+    entries: Vec<SessionHistorySearchEntry>,
+) -> Result<AgentToolResult, ToolError> {
+    let details = SearchCurrentSessionHistoryDetails {
+        query,
+        total_matches,
+        returned_matches: page.match_indexes.len(),
+        next_cursor,
+        entries,
+    };
+    let details_value = pi_js_compat::js_json::to_value(&details).map_err(|error| ToolError::new(error.to_string()))?;
+    let text = if total_matches == 0 {
+        source.kind.no_match_text().to_owned()
+    } else {
+        pi_js_compat::js_json::stringify_lossless_pretty(&details_value)
+    };
+    Ok(text_result(text, details_value))
 }
 
 fn execute_search(
@@ -618,82 +783,12 @@ fn execute_search(
         )));
     }
     let options = parse_search_options(source.kind.name(), &params)?;
-    let history = source.read_history_reverse()?;
-    let mut searchable_entries: Vec<SearchableSessionEntry> = history
-        .iter()
-        .filter(|entry| is_within_bounds(entry, &options))
-        .filter_map(searchable_entry)
-        .collect();
-    if !options.newest_first {
-        searchable_entries.reverse();
-    }
-    let mut ordered_match_indexes: Vec<usize> = searchable_entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            entry
-                .search_texts
-                .iter()
-                .any(|text| text.to_lowercase().contains(&options.normalized_query))
-        })
-        .map(|(index, _)| index)
-        .collect();
-    let total_matches = ordered_match_indexes.len();
-    let offset = if options.newest_first && params.cursor.is_some() {
-        total_matches.saturating_sub(options.cursor_offset)
-    } else {
-        options.cursor_offset
-    };
-    let page_end = offset.saturating_add(options.limit).min(total_matches);
-    let page_match_indexes: Vec<usize> = ordered_match_indexes
-        .get(offset.min(total_matches)..page_end)
-        .unwrap_or_default()
-        .to_vec();
-    let included_indexes = selected_indexes(&page_match_indexes, options.context_entries, searchable_entries.len());
-    let match_index_set: HashSet<usize> = page_match_indexes.iter().copied().collect();
-    let entry_indexes: Vec<usize> = (0..searchable_entries.len()).collect();
-    let entries = entry_indexes
-        .into_iter()
-        .filter(|index| included_indexes.contains(index))
-        .map(|index| {
-            let searchable = &searchable_entries[index];
-            let entry_id = searchable.entry.id().cloned().unwrap_or_default();
-            SessionHistorySearchEntry {
-                id: entry_id.clone(),
-                timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
-                entry_type: searchable.entry.entry_type().to_owned(),
-                role: searchable.role.clone(),
-                content: searchable.content.clone(),
-                matched: match_index_set.contains(&index),
-                compacted: source
-                    .context_entry_ids
-                    .as_ref()
-                    .map(|context_entry_ids| !context_entry_ids.contains(&entry_id)),
-            }
-        })
-        .collect();
-    let next_offset = offset.saturating_add(page_match_indexes.len());
-    let next_cursor = (next_offset < total_matches).then(|| {
-        if options.newest_first {
-            encode_bounded_cursor(&options, total_matches - next_offset)
-        } else {
-            next_offset.to_string().into()
-        }
-    });
-    let details = SearchCurrentSessionHistoryDetails {
-        query,
-        total_matches,
-        returned_matches: page_match_indexes.len(),
-        next_cursor,
-        entries,
-    };
-    let details_value = pi_js_compat::js_json::to_value(&details).map_err(|error| ToolError::new(error.to_string()))?;
-    let text = if total_matches == 0 {
-        source.kind.no_match_text().to_owned()
-    } else {
-        pi_js_compat::js_json::stringify_lossless_pretty(&details_value)
-    };
-    Ok(text_result(text, details_value))
+    let searchable_entries = read_searchable_entries(&source, &options)?;
+    let match_indexes = find_match_indexes(&searchable_entries, &options.normalized_query);
+    let page = select_page(&match_indexes, &options, params.cursor.is_some());
+    let entries = select_page_entries(&source, &searchable_entries, &options, &page);
+    let cursor = next_cursor(&options, match_indexes.len(), &page);
+    build_search_result(&source, query, match_indexes.len(), &page, cursor, entries)
 }
 
 impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
