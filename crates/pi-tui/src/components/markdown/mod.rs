@@ -1097,7 +1097,7 @@ fn has_partial_closing_fence(raw: &JsString) -> bool {
     let closing_marker = &last_units[closing_indent..];
     !closing_marker.is_empty()
         && closing_marker.len() < marker_length
-        && closing_marker.iter().all(|unit| **unit == marker)
+        && closing_marker.iter().all(|unit| *unit == marker)
 }
 
 fn trim_partial_closing_fence_text(text: &JsString) -> JsString {
