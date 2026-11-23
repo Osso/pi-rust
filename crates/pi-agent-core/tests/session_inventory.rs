@@ -17,8 +17,10 @@ fn write_header(path: &std::path::Path, value: JsValue, tail: &str) {
 fn populate(root: &std::path::Path) {
     let sessions = root.join("sessions");
     let fixture = sessions.join("--fixture--");
+    let colliding = sessions.join("--my-project--");
     let other = sessions.join("unexpected-name");
     std::fs::create_dir_all(&fixture).unwrap();
+    std::fs::create_dir_all(&colliding).unwrap();
     std::fs::create_dir_all(&other).unwrap();
     for index in 0..80 {
         let date = if index % 5 == 0 {
@@ -30,6 +32,16 @@ fn populate(root: &std::path::Path) {
         let cwd = if index == 1 { "/misplaced-header" } else { "/fixture" };
         write_header(&fixture.join(format!("{index:03}.jsonl")), header(id, &date, cwd), "");
     }
+    write_header(
+        &colliding.join("project-hyphen.jsonl"),
+        header("hyphen-cwd".into(), "2022-01-01T00:00:00.000Z", "/my-project"),
+        "",
+    );
+    write_header(
+        &colliding.join("project-nested.jsonl"),
+        header("nested-cwd".into(), "2021-01-01T00:00:00.000Z", "/my/project"),
+        "",
+    );
     for (name, content) in [
         ("invalid.jsonl", "not json\n"),
         ("empty.jsonl", "\n"),
@@ -79,7 +91,14 @@ async fn jsonl_inventory_filters_only_invalid_headers_and_matches_node_inconsist
         "session-inventory-oracle.ts",
         "packages/agent-core/src/harness/session/jsonl-repo.ts",
     );
-    for cwd in [None, Some("/fixture"), Some("/missing"), Some("")] {
+    for cwd in [
+        None,
+        Some("/fixture"),
+        Some("/missing"),
+        Some(""),
+        Some("/my-project"),
+        Some("/my/project"),
+    ] {
         let input = json!({"root":root.path(),"cwd":cwd});
         let expected = oracle.request(&input);
         let repo = JsonlSessionRepo::new(JsonlSessionRepoOptions {
