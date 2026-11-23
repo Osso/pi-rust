@@ -1855,11 +1855,18 @@ impl UiShared {
     }
 }
 
+struct PendingClipboardTempFileCleanup {
+    session: AgentSession,
+    subscription_id: u64,
+    text: JsString,
+}
+
 /// Requests crossing from extension threads into the TUI thread.
 enum UiRequest {
     LifecycleTransition(pi_ai::request::BoxFuture<'static, ()>),
     RendererCompletion(pi_ai::request::BoxFuture<'static, ()>),
     BashOutput(JsString),
+    ClipboardTempFilesSettled(u64),
     SelectAgentView {
         agent_id: JsString,
         respond: tokio::sync::oneshot::Sender<bool>,
@@ -2818,6 +2825,8 @@ pub struct InteractiveMode {
     editor_component_factory: RefCell<Option<ExtensionEditorFactory>>,
     fd_path: RefCell<Option<JsString>>,
     clipboard_temp_files: RefCell<crate::utils::clipboard_temp_files::ClipboardTempFileTracker>,
+    pending_clipboard_temp_file_cleanups: RefCell<IndexMap<u64, PendingClipboardTempFileCleanup>>,
+    next_clipboard_temp_file_cleanup_id: Cell<u64>,
     pending_compaction_summary_edit_id: RefCell<Option<JsString>>,
     live_compaction_display: RefCell<Option<LiveCompactionDisplay>>,
     active_session_selector: RefCell<Option<Rc<tokio::sync::Mutex<SessionSelectorComponent>>>>,
@@ -3140,6 +3149,8 @@ impl InteractiveMode {
             editor_component_factory: RefCell::new(None),
             fd_path: RefCell::new(None),
             clipboard_temp_files: RefCell::new(crate::utils::clipboard_temp_files::ClipboardTempFileTracker::new()),
+            pending_clipboard_temp_file_cleanups: RefCell::new(IndexMap::new()),
+            next_clipboard_temp_file_cleanup_id: Cell::new(1),
             pending_compaction_summary_edit_id: RefCell::new(None),
             live_compaction_display: RefCell::new(None),
             active_session_selector: RefCell::new(None),
@@ -6376,6 +6387,7 @@ impl InteractiveMode {
         self.dispose_active_bash_components();
         self.clear_pending_tool_components();
         self.close_response_complete_notification();
+        self.unsubscribe_pending_clipboard_temp_file_cleanups();
         self.clipboard_temp_files.borrow_mut().cleanup_all();
         if self.is_initialized.get() {
             self.ui.stop()?;
@@ -7713,11 +7725,62 @@ impl InteractiveMode {
         Ok(())
     }
 
+    fn defer_clipboard_temp_file_cleanup(&self, session: &AgentSession, text: &JsString) {
+        let cleanup_id = self.next_clipboard_temp_file_cleanup_id.get();
+        self.next_clipboard_temp_file_cleanup_id.set(cleanup_id.wrapping_add(1));
+        let sender = self.ui_sender.clone();
+        let is_shutting_down = Arc::clone(&self.is_shutting_down);
+        let notification_sent = Arc::new(AtomicBool::new(false));
+        let notification_sent_in_callback = Arc::clone(&notification_sent);
+        let subscription_id = session.subscribe(Arc::new(move |event| {
+            if !matches!(event, AgentSessionEvent::AgentSettled(_))
+                || notification_sent_in_callback.swap(true, Ordering::SeqCst)
+            {
+                return;
+            }
+            if let Err(error) = sender.send(UiRequest::ClipboardTempFilesSettled(cleanup_id))
+                && !is_shutting_down.load(Ordering::SeqCst)
+            {
+                eprintln!("could not queue clipboard temp-file cleanup after agent settlement: {error}");
+            }
+        }));
+        self.pending_clipboard_temp_file_cleanups.borrow_mut().insert(
+            cleanup_id,
+            PendingClipboardTempFileCleanup {
+                session: session.clone(),
+                subscription_id,
+                text: text.clone(),
+            },
+        );
+    }
+
+    fn cleanup_clipboard_temp_files_after_settled(&self, cleanup_id: u64) {
+        let pending = self
+            .pending_clipboard_temp_file_cleanups
+            .borrow_mut()
+            .shift_remove(&cleanup_id);
+        let Some(pending) = pending else {
+            return;
+        };
+        pending.session.unsubscribe(pending.subscription_id);
+        self.clipboard_temp_files
+            .borrow_mut()
+            .cleanup_referenced_in(&pending.text);
+    }
+
+    fn unsubscribe_pending_clipboard_temp_file_cleanups(&self) {
+        let pending = std::mem::take(&mut *self.pending_clipboard_temp_file_cleanups.borrow_mut());
+        for (_, cleanup) in pending {
+            cleanup.session.unsubscribe(cleanup.subscription_id);
+        }
+    }
+
     async fn submit_main_loop_input(&self, text: &JsString) {
+        let session = self.session();
         let direct_command = text
             .strip_prefix('/')
             .and_then(|command| command.split(' ').next())
-            .is_some_and(|command| self.session().extension_runner().get_prompt_command(&command).is_some());
+            .is_some_and(|command| session.extension_runner().get_prompt_command(&command).is_some());
         let submitted = (!direct_command).then(|| {
             AgentMessage::User(pi_ai::types::UserMessage {
                 role: Default::default(),
@@ -7746,8 +7809,7 @@ impl InteractiveMode {
                 mode.render_prepared_user_message(message);
             }
         });
-        match self
-            .session()
+        match session
             .prompt(
                 text,
                 PromptOptions {
@@ -7758,6 +7820,7 @@ impl InteractiveMode {
             )
             .await
         {
+            Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(&session, text),
             Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(text),
             Err(error) => self.show_error(error.message()),
         }
@@ -11638,6 +11701,9 @@ impl InteractiveMode {
                 Some(NotifyType::Info) | None => self.show_status(&message),
             },
             UiRequest::BashOutput(chunk) => self.append_bash_output(&chunk),
+            UiRequest::ClipboardTempFilesSettled(cleanup_id) => {
+                self.cleanup_clipboard_temp_files_after_settled(cleanup_id);
+            }
             UiRequest::RequestRender => self.ui.request_render(),
             UiRequest::RequestComponentRender(identity) => self.request_extension_component_render(identity)?,
             UiRequest::RequestRenderForce => self.ui.request_render_force(),
@@ -13184,6 +13250,154 @@ mod ui_tests {
                     second.session().get_last_assistant_text(),
                     Some("second session".into())
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn clipboard_temp_file_waits_for_agent_settlement_after_steered_submission() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, faux, temp) = build_mode().await;
+                let mut events = start(&mode).await;
+                let file = temp.path().join("pi-clipboard-image.png");
+                std::fs::write(&file, "data").expect("clipboard file");
+                mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let observed_file = Arc::new(Mutex::new(None));
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                let file_seen_by_model = file.clone();
+                let model_file_state = Arc::clone(&observed_file);
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Working", Default::default()))
+                        })
+                    })),
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let file = file_seen_by_model.clone();
+                        let observed_file = Arc::clone(&model_file_state);
+                        Box::pin(async move {
+                            *observed_file.lock().expect("file-state lock") = Some(file.exists());
+                            Ok(faux_assistant_message("Described", Default::default()))
+                        })
+                    })),
+                ]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("initial response should start");
+
+                let steer = js_format!("describe {}", js_path(&file));
+                mode.submit_main_loop_input(&steer).await;
+                assert!(file.exists(), "the queued prompt still needs the clipboard file");
+
+                release.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("agent run should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
+
+                assert_eq!(*observed_file.lock().expect("file-state lock"), Some(true));
+                assert!(!file.exists(), "settlement should remove the referenced file");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn clipboard_temp_file_is_removed_after_successful_idle_submission() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, faux, temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let file = temp.path().join("pi-clipboard-image.png");
+                std::fs::write(&file, "data").expect("clipboard file");
+                mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
+                faux.set_responses(vec![completed_fixture_response("Described")]);
+
+                let prompt = js_format!("describe {}", js_path(&file));
+                mode.submit_main_loop_input(&prompt).await;
+
+                assert!(!file.exists(), "a successful idle submission should clean the file");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn mode_disposal_cleans_clipboard_files_and_unsubscribes_pending_settlement() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, faux, temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let referenced = temp.path().join("pi-clipboard-image.png");
+                let unreferenced = temp.path().join("unreferenced.png");
+                std::fs::write(&referenced, "data").expect("referenced clipboard file");
+                std::fs::write(&unreferenced, "data").expect("unreferenced clipboard file");
+                mode.clipboard_temp_files.borrow_mut().track(js_path(&referenced));
+                mode.clipboard_temp_files.borrow_mut().track(js_path(&unreferenced));
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Working", Default::default()))
+                        })
+                    })),
+                    completed_fixture_response("Described"),
+                ]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("initial response should start");
+                let steer = js_format!("describe {}", js_path(&referenced));
+                mode.submit_main_loop_input(&steer).await;
+                assert!(
+                    referenced.exists(),
+                    "the queued prompt should keep its file before disposal"
+                );
+
+                mode.stop().unwrap();
+                assert!(!referenced.exists());
+                assert!(!unreferenced.exists(), "disposal should clean every tracked file");
+
+                release.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("agent run should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                let queued_cleanup = mode.ui_requests.borrow_mut().as_mut().is_some_and(|receiver| {
+                    let mut queued = false;
+                    while let Ok(request) = receiver.try_recv() {
+                        queued |= matches!(request, UiRequest::ClipboardTempFilesSettled(_));
+                    }
+                    queued
+                });
+                assert!(!queued_cleanup, "settlement must not call back into a disposed mode");
             })
             .await;
     }
