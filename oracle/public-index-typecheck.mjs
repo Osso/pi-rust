@@ -31,7 +31,16 @@ import {
 	streamProxy,
 } from ${JSON.stringify(publicIndexPath)};
 import type {
+	AgentContext,
+	AgentEvent,
 	AgentHarnessResources,
+	AgentLoopConfig,
+	AgentLoopTurnUpdate,
+	AgentState,
+	AgentTool,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	AfterToolCallContext,
 	BashExecutionMessage,
 	BranchSummaryMessage,
 	CompactionSettings,
@@ -61,6 +70,7 @@ type Exact<Actual, Expected> = [Actual] extends [Expected]
 type Assert<Condition extends true> = Condition;
 // Reject Model<any>: any would otherwise pass the bidirectional assignability check.
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
+type IsExactUnknown<Value> = IsAny<Value> extends true ? false : Exact<Value, unknown>;
 type IsApiModel<Value> = Value extends { api: unknown }
 	? IsAny<Value["api"]> extends true
 		? false
@@ -172,6 +182,33 @@ type AgentHarnessSystemPromptModelUsesApi = Assert<
 	IsApiModel<AgentHarnessSystemPromptArguments[0]["model"]>
 >;
 type StreamProxyModelUsesApi = Assert<IsApiModel<Parameters<typeof streamProxy>[0]>>;
+type AgentLoopConfigModelUsesApi = Assert<IsApiModel<AgentLoopConfig["model"]>>;
+type AgentLoopTurnUpdateModelUsesApi = Assert<IsApiModel<NonNullable<AgentLoopTurnUpdate["model"]>>>;
+type AgentStateModelUsesApi = Assert<IsApiModel<AgentState["model"]>>;
+type AgentLoopInterruptPredicateIsExact = Assert<
+	Exact<AgentLoopConfig["shouldInterruptAfterBlock"], (() => boolean) | undefined>
+>;
+type AgentStateToolsUseDefaultAgentTool = Assert<Exact<AgentState["tools"], AgentTool[]>>;
+type AgentContextToolsUseDefaultAgentTool = Assert<Exact<AgentContext["tools"], AgentTool[] | undefined>>;
+type AgentToolResultDetailsAreUnknown = Assert<IsExactUnknown<AgentToolResult<unknown>["details"]>>;
+type AgentToolUpdateDetailsAreUnknown = Assert<
+	IsExactUnknown<Parameters<AgentToolUpdateCallback>[0]["details"]>
+>;
+type AfterToolResultUsesUnknown = Assert<Exact<AfterToolCallContext["result"], AgentToolResult<unknown>>>;
+type AgentToolDefaultResultDetailsAreUnknown = Assert<
+	IsExactUnknown<Awaited<ReturnType<AgentTool["execute"]>>["details"]>
+>;
+type ToolExecutionStartEvent = Extract<AgentEvent, { type: "tool_execution_start" }>;
+type ToolExecutionUpdateEvent = Extract<AgentEvent, { type: "tool_execution_update" }>;
+type ToolExecutionEndEvent = Extract<AgentEvent, { type: "tool_execution_end" }>;
+type ToolExecutionStartArgsAreUnknown = Assert<IsExactUnknown<ToolExecutionStartEvent["args"]>>;
+type ToolExecutionUpdateArgsAreUnknown = Assert<IsExactUnknown<ToolExecutionUpdateEvent["args"]>>;
+type ToolExecutionUpdateResultIsExact = Assert<
+	Exact<ToolExecutionUpdateEvent["partialResult"], AgentToolResult<unknown>>
+>;
+type ToolExecutionEndResultIsExact = Assert<
+	Exact<ToolExecutionEndEvent["result"], AgentToolResult<unknown>>
+>;
 
 type ExpectedPromptTemplateDiagnosticCode = "file_info_failed" | "list_failed" | "read_failed" | "parse_failed";
 type PromptTemplateDiagnosticCodeIsExact = Assert<

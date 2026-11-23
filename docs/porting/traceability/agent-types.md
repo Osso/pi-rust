@@ -13,7 +13,7 @@ Evidence/exclusions: [slice-1 ledger](agent-core-api-repin.md). Complete with ap
 | BeforeToolCallContext, AfterToolCallContext | named structs; before args use Arc<Mutex<Value>> | before argument mutation and raw-call/validated-argument regression |
 | ShouldStopAfterTurnContext, PrepareNextTurnContext | struct and alias | replaced-context prompt/restoration tests |
 | AgentLoopTurnUpdate | optional context/model/thinking_level | prepare_next_turn differential and behavior tests |
-| AgentLoopConfig | named fields + nested SimpleStreamOptions | forwarded request/queue/hook tests; stop hook has context only |
+| AgentLoopConfig | named fields + nested SimpleStreamOptions | forwarded request/queue/hook tests; block-end steering callback and stop-hook context tests |
 | Queue message callbacks | `MessageQueueHook` returns `Result<Vec<AgentMessage>, AgentError>` | frozen steering/follow-up rejection differentials; native-unit event-boundary regression |
 | CustomAgentMessages, AgentMessage | declaration merging becomes Custom(JsonObject); standard enum variants | agent_types.rs standard/custom round trips |
 | AgentState | owned snapshot, access through Agent methods | state and pending insertion-order tests; built-in mutation consumers use explicit setters, as audited in agent.md |
@@ -33,3 +33,11 @@ Frozen `types.ts:383–385` inherits the human `Tool.description` and adds `labe
 ## Native numeric typed decoding
 
 AgentMessage no longer round-trips its native AST through JSON text when selecting user/assistant/toolResult records. Actual JSONL overflow-number entries now retain typed payloads and context messages; [shared correction/proof](js-json.md#typed-union-and-checked-adapter-follow-up). External JSON output still stringifies nonfinite numbers to null, independently of native numeric authority.
+
+## Re-pin 258073c32
+
+- VERIFIED: `AgentLoopConfig.model`, `AgentLoopTurnUpdate.model`, and `AgentState.model` narrow from `Model<any>` to `Model<Api>`. Rust uses the concrete `pi_ai::types::Model` with a string API identity; pinned `Api` accepts known API names and custom strings. The public-index typecheck asserts all three fields.
+- VERIFIED: tool-result details, callback defaults, and tool collections replace `any` with `unknown` or `AgentTool[]`; tool event arguments are `unknown`, and update/end results are `AgentToolResult<unknown>`. Rust already carries arbitrary values as `JsValue` and results as `AgentToolResult`; public-index assertions check these exact shapes and reject `any`.
+- VERIFIED: `AgentTool` changes function-valued callback properties to method signatures; the Rust `AgentTool` trait already exposes methods, so this type-only change needs no runtime edit.
+- VERIFIED: `AgentLoopConfig.shouldInterruptAfterBlock?: () => boolean` is now part of the public type; it maps to the existing Rust `should_interrupt_after_block` callback. The public-index typecheck checks its optional function shape, and the agent-loop steering tests cover behavior.
+- VERIFIED: `python3 scripts/test-sandbox.py -- node oracle/public-index-typecheck.mjs` passes on the current pin; `suite_core agent_types` passes 8/8. Existing block-steering tests are listed in [agent-loop traceability](agent-loop.md).
