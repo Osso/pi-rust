@@ -4,12 +4,13 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 
 ## What it must do
 
-- [ ] Return no cooldown for errors that are not rate limits.
-- [ ] Parse the first provider `try again in <number><unit>` hint. Accept milliseconds, seconds, and minutes, then round to the nearest millisecond.
-- [ ] Use a 60-second default when a rate-limit error has no usable hint. Clamp usable hints to 1 second through 1 hour.
-- [ ] Block automatic and background compaction until the cooldown expires.
-- [ ] After three rate-limited compaction failures without a successful compaction or model selection, block automatic compaction until one of those reset events occurs.
-- [ ] Do not record a failure when the compaction signal is aborted. Manual compaction remains available during a cooldown.
+- [x] Return no cooldown for errors that are not rate limits.
+- [x] Parse the first provider `try again in <number><unit>` hint. Accept milliseconds, seconds, and minutes, then round to the nearest millisecond.
+- [x] Use a 60-second default when a rate-limit error has no usable hint. Clamp usable hints to 1 second through 1 hour.
+- [x] Block automatic and background compaction until the cooldown expires.
+- [x] After three rate-limited compaction failures without a successful compaction or model selection, block automatic compaction until one of those reset events occurs.
+- [x] Manual compaction remains available during an automatic-compaction cooldown.
+- [ ] Do not record a failure when the compaction signal is aborted.
 
 ## How it works
 
@@ -29,7 +30,7 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 
 ## Known gaps (current cycle)
 
-- [ ] Focused Rust tests and touched-crate Clippy are pending.
+- [ ] Add a direct behavioral test that a rate-limit error arriving after signal abort does not count toward the three-failure cap. The call sites use the signal state, but the full compaction test target still has failures in other open lane rows.
 
 ## Out of scope
 
