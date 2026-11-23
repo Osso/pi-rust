@@ -234,16 +234,6 @@ async fn wait_for_mailbox(path: &JsString, peer: &JsString) -> RelayMailbox {
     panic!("timed out waiting for relay mailbox to {}", peer.to_utf8_lossy());
 }
 
-fn mailbox_frame(frames: &[Value], id_prefix: &str, boundary: &str) -> String {
-    let frame = frames.iter().find(|frame| {
-        frame["type"] == "mailbox" && frame["messageId"].as_str().is_some_and(|id| id.starts_with(id_prefix))
-    });
-    let Some(frame) = frame else {
-        panic!("expected {id_prefix} mailbox from {boundary}; frames: {frames:?}");
-    };
-    serde_json::to_string(frame).unwrap()
-}
-
 fn inspect_start(ts: &mut oracle::TsOracle, waiter_id: &str, path: &str, target_host: &str) {
     let response = ts.request(&json!({
         "op":"inspectStart",
@@ -291,7 +281,12 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
             RelayFrame::Mailbox(request).to_wire(),
         ],
     );
-    let response = mailbox_frame(&source_target_frames, "supervisor_response:", "frozen target relay");
+    assert!(source_target_frames.iter().any(|frame| frame["type"] == "ack"));
+    let response = next_relay_mailbox(&JsString::from(&target_db), &JsString::from("inspector-host"))
+        .unwrap()
+        .unwrap();
+    assert!(response.message_id.starts_with("supervisor_response:"));
+    let response = RelayFrame::Mailbox(response).to_wire();
     native_protocol(
         &native_inspector_path,
         &JsString::from("inspector-host"),
@@ -332,7 +327,12 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
         ],
     )
     .await;
-    let response = mailbox_frame(&native_target_frames, "supervisor_response:", "native target relay");
+    assert!(native_target_frames.iter().any(|frame| frame["type"] == "ack"));
+    let response = next_relay_mailbox(&JsString::from(&native_target_db), &JsString::from("fixture-local"))
+        .unwrap()
+        .unwrap();
+    assert!(response.message_id.starts_with("supervisor_response:"));
+    let response = RelayFrame::Mailbox(response).to_wire();
     source_protocol(
         &mut ts,
         &source_inspector_db,
