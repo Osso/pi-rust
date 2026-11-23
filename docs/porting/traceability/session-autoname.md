@@ -26,7 +26,7 @@ The oracle `oracle/session-name-tool-oracle.ts` calls the unmodified frozen exte
 
 The tool stores the last successful `{sessionId, revision}` pair. The first write passes explicit `null`; later writes pass that revision. A refused or non-persisted write returns the frozen refusal text and does not replace the token. The write result is `{name, hasStoredValue, written, revision}`; the runtime emits `session_info_changed` only when `written` is true. External same-title writes increment the revision and are refused just like distinct-name writes.
 
-Persistence proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares actual frozen TypeScript and Rust storage, including metadata-snapshot preservation and bidirectional stale/accepted/clear writes. `agent_session::stale_session_name_write_adopts_external_name_without_emitting_an_event` proves the stale event boundary. The 17-case extension differential passes at `/tmp/pi-rust-repin2/storage/test-session-autoname-green5.log`.
+Persistence proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares actual frozen TypeScript and Rust storage, including metadata-snapshot preservation and bidirectional stale/accepted/clear writes. `agent_session::stale_session_name_write_adopts_external_name_without_emitting_an_event` proves the stale event boundary. The 17-case extension differential passes after commit at `/tmp/pi-rust-repin2/storage/test-session-autoname-postcommit.log`.
 
 ## Approved intermediate-string gap (2026-10-20)
 
