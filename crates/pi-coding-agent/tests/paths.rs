@@ -64,6 +64,11 @@ fn identifies_local_paths() {
         "http://example.com",
         "https://example.com",
         "ssh://host/repo",
+        "NPM:package",
+        "Git://repo",
+        "HTTP://example.com",
+        "HtTpS://example.com",
+        "SSH://host/repo",
     ] {
         assert!(!is_local_path(value), "{value}");
     }

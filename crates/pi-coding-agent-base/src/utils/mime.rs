@@ -18,7 +18,7 @@ pub fn detect_supported_image_mime_type(buffer: &[u8]) -> Option<String> {
     if starts_with(buffer, &PNG_SIGNATURE) {
         return (is_png(buffer) && !is_animated_png(buffer)).then(|| "image/png".to_owned());
     }
-    if starts_with_ascii(buffer, 0, "GIF") {
+    if starts_with_ascii(buffer, 0, "GIF87a") || starts_with_ascii(buffer, 0, "GIF89a") {
         return Some("image/gif".to_owned());
     }
     if starts_with_ascii(buffer, 0, "RIFF") && starts_with_ascii(buffer, 8, "WEBP") {

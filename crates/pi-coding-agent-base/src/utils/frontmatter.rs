@@ -31,7 +31,9 @@ impl std::error::Error for FrontmatterError {}
 
 /// Parse YAML frontmatter delimited by leading and trailing `---` lines.
 pub fn parse_frontmatter(content: impl Into<JsString>) -> Result<ParsedFrontmatter, FrontmatterError> {
-    let normalized = content.into().replace("\r\n", "\n").replace('\r', "\n");
+    let content = content.into();
+    let content = content.strip_prefix("\u{feff}").unwrap_or(content);
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
     let Some((yaml_string, body)) = extract_frontmatter(&normalized) else {
         return Ok(ParsedFrontmatter {
             frontmatter: JsValue::Object(JsObject::new()),
@@ -43,6 +45,12 @@ pub fn parse_frontmatter(content: impl Into<JsString>) -> Result<ParsedFrontmatt
     } else {
         parse_yaml_frontmatter(&yaml_string)?
     };
+    if !matches!(&frontmatter, JsValue::Object(_)) {
+        return Ok(ParsedFrontmatter {
+            frontmatter: JsValue::Object(JsObject::new()),
+            body: normalized,
+        });
+    }
     Ok(ParsedFrontmatter { frontmatter, body })
 }
 
@@ -52,13 +60,42 @@ pub fn strip_frontmatter(content: impl Into<JsString>) -> Result<JsString, Front
 }
 
 fn extract_frontmatter(normalized: &JsString) -> Option<(JsString, JsString)> {
-    if !normalized.starts_with("---") {
+    let opening_end = normalized.find('\n')?;
+    if !is_frontmatter_delimiter(&normalized.slice(0, opening_end)) {
         return None;
     }
-    let end_index = normalized.find_from("\n---", 3)?;
-    let yaml_string = normalized.slice(4, end_index);
-    let body = normalized.slice(end_index + 4, normalized.len()).trim();
-    Some((yaml_string, body))
+
+    let yaml_start = opening_end + 1;
+    let mut line_start = yaml_start;
+    loop {
+        let line_end = normalized.find_from('\n', line_start).unwrap_or(normalized.len());
+        if is_frontmatter_delimiter(&normalized.slice(line_start, line_end)) {
+            let yaml_end = if line_start == yaml_start {
+                line_start
+            } else {
+                line_start - 1
+            };
+            let yaml_string = normalized.slice(yaml_start, yaml_end);
+            let body_start = if line_end < normalized.len() {
+                line_end + 1
+            } else {
+                line_end
+            };
+            let body = normalized.slice(body_start, normalized.len()).trim();
+            return Some((yaml_string, body));
+        }
+        if line_end == normalized.len() {
+            return None;
+        }
+        line_start = line_end + 1;
+    }
+}
+
+fn is_frontmatter_delimiter(line: &JsString) -> bool {
+    let Some(suffix) = line.strip_prefix("---") else {
+        return false;
+    };
+    suffix.units().iter().all(|unit| matches!(unit, 0x20 | 0x09))
 }
 
 fn parse_yaml_frontmatter(yaml_string: &JsString) -> Result<JsValue, FrontmatterError> {

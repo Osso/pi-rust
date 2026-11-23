@@ -1,13 +1,13 @@
 # coding-agent mime traceability
 
-Pinned source: `packages/coding-agent/src/utils/mime.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/utils/mime.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 
 Differential proof: request `26010` executes the real pinned module across 33 byte buffers (JPEG, PNG, animated PNG, malformed PNG, GIF, WebP, BMP header variants, truncations, unknown data). Focused tests: `crates/pi-coding-agent/tests/mime.rs`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
 | `mime.ts:3-4` | Sniff limit 4100 bytes; PNG signature | `IMAGE_TYPE_SNIFF_BYTES`, `PNG_SIGNATURE`; focused file test and differential |
-| `mime.ts:6-23` | JPEG (reject `0xf7`), PNG, GIF, WebP, BMP detection order | `utils::mime::detect_supported_image_mime_type`; focused format tests, differential `26010` |
+| `mime.ts:6-23` | JPEG (reject `0xf7`), PNG, complete GIF87a/GIF89a signatures, WebP, BMP detection order | `utils::mime::detect_supported_image_mime_type`; focused format tests including incomplete/invalid GIF headers, differential `26010` |
 | `mime.ts:25-34` | Read up to 4100 bytes from a file | `detect_supported_image_mime_type_from_file`; focused file test |
 | `mime.ts:36-40` | PNG requires length ≥ 16, IHDR length 13, and `IHDR` | `is_png`; focused malformed-PNG tests |
 | `mime.ts:42-55` | Animated PNG detection stops at `acTL` (true) or `IDAT` (false); invalid chunk stepping ends false | `is_animated_png`; focused animated/malformed cases |
@@ -23,6 +23,10 @@ Differential proof: request `26010` executes the real pinned module across 33 by
 
 - Focused cases: 8.
 - Differential request: `26010`, 33 buffers.
+
+## Re-pin delta: complete GIF signatures
+
+The 258073c32 source accepts GIF only when the first six bytes are `GIF87a` or `GIF89a`. The Rust detector now uses the same signatures. Behavioral tests cover both valid versions and incomplete/invalid six-byte headers. Targeted test gate is pending.
 
 ## Q5 bounded file-IO correction (2026-10-23)
 

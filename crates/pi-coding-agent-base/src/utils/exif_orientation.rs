@@ -143,7 +143,9 @@ fn jpeg_marker_step(bytes: &[u8], offset: i64) -> MarkerStep {
         return MarkerStep::Fill;
     }
     if marker == JPEG_APP1 {
-        return MarkerStep::App1(jpeg_app1_tiff_offset(bytes, offset));
+        if let Some(tiff_offset) = jpeg_app1_tiff_offset(bytes, offset) {
+            return MarkerStep::App1(Some(tiff_offset));
+        }
     }
 
     if offset + 4 > length {
@@ -158,15 +160,8 @@ fn jpeg_marker_step(bytes: &[u8], offset: i64) -> MarkerStep {
 }
 
 fn jpeg_app1_tiff_offset(bytes: &[u8], offset: i64) -> Option<i64> {
-    let length = bytes.len() as i64;
-    if offset + 4 >= length {
-        return None;
-    }
     let segment_start = offset + 4;
-    if segment_start + 6 > length || !has_exif_header(bytes, segment_start) {
-        return None;
-    }
-    Some(segment_start + 6)
+    has_exif_header(bytes, segment_start).then_some(segment_start + 6)
 }
 
 fn find_webp_tiff_offset(bytes: &[u8]) -> Option<i64> {

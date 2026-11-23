@@ -21,6 +21,28 @@ fn normalizes_newlines_and_handles_crlf() {
 }
 
 #[test]
+fn parses_frontmatter_after_a_bom_and_requires_whole_delimiter_lines() {
+    let parsed = parse_frontmatter("\u{feff}---\r\nname: bom\r\n---\r\nBody").expect("BOM frontmatter");
+    assert_eq!(parsed.frontmatter, json!({"name": "bom"}).into());
+    assert_eq!(parsed.body, "Body");
+
+    let thematic_break = "----\nReview $1\n----\nKeep this.";
+    let parsed = parse_frontmatter(thematic_break).expect("thematic breaks are not frontmatter");
+    assert_eq!(parsed.frontmatter, json!({}).into());
+    assert_eq!(parsed.body, thematic_break);
+
+    let malformed_closer = "---\nname: test\n----\nBody";
+    let parsed = parse_frontmatter(malformed_closer).expect("non-delimiter closer");
+    assert_eq!(parsed.frontmatter, json!({}).into());
+    assert_eq!(parsed.body, malformed_closer);
+
+    let markdown_rules = "---\nReview $1\n---\nKeep this.";
+    let parsed = parse_frontmatter(markdown_rules).expect("YAML scalar is not frontmatter metadata");
+    assert_eq!(parsed.frontmatter, json!({}).into());
+    assert_eq!(parsed.body, markdown_rules);
+}
+
+#[test]
 fn rejects_invalid_yaml() {
     let error = parse_frontmatter("---\nfoo: [bar\n---\nBody").expect_err("invalid YAML");
     assert!(error.to_string().contains("line"), "{error:?}");

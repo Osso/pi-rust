@@ -75,6 +75,18 @@ fn rejects_malformed_png_headers() {
 }
 
 #[test]
+fn detects_only_complete_gif_signatures() {
+    for signature in [b"GIF87a".as_slice(), b"GIF89a".as_slice()] {
+        assert_eq!(
+            detect_supported_image_mime_type(signature),
+            Some("image/gif".to_owned())
+        );
+    }
+    assert_eq!(detect_supported_image_mime_type(b"GIF89"), None);
+    assert_eq!(detect_supported_image_mime_type(b"GIFabc"), None);
+}
+
+#[test]
 fn detects_gif_and_webp() {
     assert_eq!(
         detect_supported_image_mime_type(b"GIF89a\x00\x00"),

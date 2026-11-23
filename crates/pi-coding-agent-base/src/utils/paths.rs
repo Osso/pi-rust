@@ -140,7 +140,20 @@ pub fn is_local_path(value: impl Into<JsString>) -> bool {
     let trimmed = value.into().trim();
     !["npm:", "git:", "github:", "http:", "https:", "ssh:"]
         .iter()
-        .any(|prefix| trimmed.starts_with(*prefix))
+        .any(|prefix| starts_with_ascii_case_insensitive(&trimmed, prefix))
+}
+
+fn starts_with_ascii_case_insensitive(value: &JsString, prefix: &str) -> bool {
+    let units = value.units();
+    units.len() >= prefix.len()
+        && units.iter().zip(prefix.bytes()).all(|(unit, byte)| {
+            let lowered_unit = if (u16::from(b'A')..=u16::from(b'Z')).contains(unit) {
+                unit + 0x20
+            } else {
+                *unit
+            };
+            lowered_unit == u16::from(byte.to_ascii_lowercase())
+        })
 }
 
 pub fn normalize_path(input: impl Into<JsString>, options: &PathInputOptions) -> Result<JsString, PathError> {
