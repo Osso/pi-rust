@@ -142,8 +142,10 @@ fn seed_agent(fixture: &mut Fixture, database_path: &str, agent_id: &str) -> Val
 }
 
 fn seed_agent_pair(fixture: &mut Fixture, agent_id: &str) {
-    let source = seed_agent(fixture, &fixture.source_db.clone(), agent_id);
-    let native = seed_agent(fixture, &fixture.native_db_text.clone(), agent_id);
+    let source_path = fixture.source_db.clone();
+    let native_path = fixture.native_db_text.clone();
+    let source = seed_agent(fixture, &source_path, agent_id);
+    let native = seed_agent(fixture, &native_path, agent_id);
     assert_eq!(source, native, "seed {agent_id}");
     assert_eq!(source["ok"], true, "seed {agent_id}");
     assert_eq!(
@@ -183,8 +185,10 @@ fn enqueue_steer(fixture: &mut Fixture, database_path: &str, agent_id: &str, mes
 }
 
 fn seed_steer_pair(fixture: &mut Fixture, agent_id: &str, message_id: &str) -> i64 {
-    let source = enqueue_steer(fixture, &fixture.source_db.clone(), agent_id, message_id);
-    let native = enqueue_steer(fixture, &fixture.native_db_text.clone(), agent_id, message_id);
+    let source_path = fixture.source_db.clone();
+    let native_path = fixture.native_db_text.clone();
+    let source = enqueue_steer(fixture, &source_path, agent_id, message_id);
+    let native = enqueue_steer(fixture, &native_path, agent_id, message_id);
     assert_eq!(source, native, "seed message {message_id}");
     assert_eq!(
         source_message_rows(&mut fixture.source, &fixture.source_db, message_id),
@@ -260,11 +264,11 @@ fn assert_agent_cross_reads(fixture: &mut Fixture, agent_id: &str) {
     assert_eq!(native_agent_value(&fixture.native_db, agent_id), source_native);
 }
 
-fn source_steering(fixture: &mut Fixture, database_path: &str, request: &SteeringRequest) -> Result<Value, String> {
+fn source_steering(fixture: &mut Fixture, request: &SteeringRequest) -> Result<Value, String> {
     source_call(
         &mut fixture.source,
         "commitMultiAgentSteeringDelivery",
-        json!([database_path, {
+        json!([fixture.source_db.as_str(), {
             "sessionPath": SESSION_PATH,
             "agentId": request.agent_id,
             "processIdentity": &fixture.process_identity,
@@ -297,11 +301,11 @@ fn native_steering(fixture: &Fixture, database_path: &JsString, request: &Steeri
     }
 }
 
-fn source_detach(fixture: &mut Fixture, database_path: &str, request: &DetachRequest) -> Result<Value, String> {
+fn source_detach(fixture: &mut Fixture, request: &DetachRequest) -> Result<Value, String> {
     source_call(
         &mut fixture.source,
         "commitMultiAgentDetachMark",
-        json!([database_path, {
+        json!([fixture.source_db.as_str(), {
             "sessionPath": SESSION_PATH,
             "agentId": request.agent_id,
             "processIdentity": &fixture.process_identity,
@@ -336,7 +340,7 @@ fn assert_steering_refusal(fixture: &mut Fixture, request: &SteeringRequest, exp
     assert_eq!(source_agent_before, native_agent_before);
     assert_eq!(source_message_before, native_message_before);
 
-    let source_result = source_steering(fixture, &fixture.source_db.clone(), request).unwrap();
+    let source_result = source_steering(fixture, request).unwrap();
     let native_result = native_steering(fixture, &fixture.native_db, request).unwrap();
     let expected = json!({"ok": false, "error": expected_error});
     assert_eq!(source_result, expected);
@@ -365,10 +369,7 @@ fn assert_detach_refusal(fixture: &mut Fixture, request: &DetachRequest, expecte
     assert_eq!(source_before, native_before);
 
     let expected = json!({"ok": false, "error": expected_error});
-    assert_eq!(
-        source_detach(fixture, &fixture.source_db.clone(), request).unwrap(),
-        expected
-    );
+    assert_eq!(source_detach(fixture, request).unwrap(), expected);
     assert_eq!(native_detach(fixture, &fixture.native_db, request).unwrap(), expected);
     assert_eq!(
         source_agent_rows(&mut fixture.source, &fixture.source_db, &request.agent_id),
@@ -406,7 +407,7 @@ fn direct_steering_delivery_matches_source_and_deletes_the_message() {
         owner: fixture.owner.clone(),
     };
 
-    let source_result = source_steering(&mut fixture, &fixture.source_db.clone(), &request).unwrap();
+    let source_result = source_steering(&mut fixture, &request).unwrap();
     let native_result = native_steering(&fixture, &fixture.native_db, &request).unwrap();
     assert_eq!(source_result, native_result);
     assert_eq!(source_result["ok"], true);
@@ -541,7 +542,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
         owner: fixture.owner.clone(),
     };
 
-    let source_first = source_detach(&mut fixture, &fixture.source_db.clone(), &request).unwrap();
+    let source_first = source_detach(&mut fixture, &request).unwrap();
     let native_first = native_detach(&fixture, &fixture.native_db, &request).unwrap();
     assert_eq!(source_first, native_first);
     assert_eq!(source_first["ok"], true);
@@ -551,10 +552,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
     let native_after_first = native_agent_rows(&fixture.native_db, "detach-success");
     assert_eq!(source_after_first, native_after_first);
 
-    assert_eq!(
-        source_detach(&mut fixture, &fixture.source_db.clone(), &request).unwrap(),
-        source_first
-    );
+    assert_eq!(source_detach(&mut fixture, &request).unwrap(), source_first);
     assert_eq!(
         native_detach(&fixture, &fixture.native_db, &request).unwrap(),
         native_first
@@ -606,7 +604,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
     );
 }
 
-fn install_retry_probe(fixture: &mut Fixture, agent_id: &str, ignored_attempts: u32) {
+fn install_retry_probes(fixture: &mut Fixture, cases: &[(&str, i64)]) {
     let setup = r#"
         CREATE TABLE fixture_update_attempts (
             agent_id TEXT PRIMARY KEY NOT NULL,
@@ -624,20 +622,25 @@ fn install_retry_probe(fixture: &mut Fixture, agent_id: &str, ignored_attempts: 
             SELECT RAISE(IGNORE);
         END;
     "#;
-    source_exec(&mut fixture.source, &fixture.source_db.clone(), setup);
-    source_exec(&mut fixture.source, &fixture.native_db_text.clone(), setup);
-    let insert = format!(
-        "INSERT INTO fixture_update_attempts (agent_id, attempts, ignore_limit) VALUES ('{agent_id}', 0, {ignored_attempts})"
-    );
-    source_exec(&mut fixture.source, &fixture.source_db.clone(), &insert);
-    source_exec(&mut fixture.source, &fixture.native_db_text.clone(), &insert);
+    let values = cases
+        .iter()
+        .map(|(agent_id, ignored_attempts)| format!("('{agent_id}', 0, {ignored_attempts})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let insert = format!("INSERT INTO fixture_update_attempts (agent_id, attempts, ignore_limit) VALUES {values}");
+    let source_path = fixture.source_db.clone();
+    let native_path = fixture.native_db_text.clone();
+    source_exec(&mut fixture.source, &source_path, setup);
+    source_exec(&mut fixture.source, &source_path, &insert);
+    source_exec(&mut fixture.source, &native_path, setup);
+    source_exec(&mut fixture.source, &native_path, &insert);
 }
 
-fn assert_retry_attempts(fixture: &mut Fixture, agent_id: &str, expected_attempts: u32) {
+fn assert_retry_attempts(fixture: &mut Fixture, agent_id: &str, expected_attempts: i64) {
     let sql = "SELECT attempts FROM fixture_update_attempts WHERE agent_id = ?";
     let source = source_query_rows(&mut fixture.source, &fixture.source_db, sql, json!([agent_id]));
     let native = with_control_db(&fixture.native_db, |db| {
-        let attempts = db.query_row(sql, [agent_id], |row| row.get::<_, u32>(0))?;
+        let attempts = db.query_row(sql, [agent_id], |row| row.get::<_, i64>(0))?;
         Ok(attempts)
     })
     .unwrap();
@@ -659,14 +662,15 @@ fn steering_and_detach_cas_retries_match_the_source_attempt_limit() {
     seed_steer_pair(&mut fixture, "steer-retry-once", "steer-retry-once-message");
     seed_steer_pair(&mut fixture, "steer-retry-exhaust", "steer-retry-exhaust-message");
 
-    for (agent_id, ignored_attempts) in [
-        ("steer-retry-once", 1),
-        ("steer-retry-exhaust", 3),
-        ("detach-retry-once", 1),
-        ("detach-retry-exhaust", 3),
-    ] {
-        install_retry_probe(&mut fixture, agent_id, ignored_attempts);
-    }
+    install_retry_probes(
+        &mut fixture,
+        &[
+            ("steer-retry-once", 1),
+            ("steer-retry-exhaust", 3),
+            ("detach-retry-once", 1),
+            ("detach-retry-exhaust", 3),
+        ],
+    );
 
     for (agent_id, message_id, expected_ok, attempts) in [
         ("steer-retry-once", "steer-retry-once-message", true, 1),
@@ -679,7 +683,7 @@ fn steering_and_detach_cas_retries_match_the_source_attempt_limit() {
             updated_at: UPDATE_TIME.to_owned(),
             owner: fixture.owner.clone(),
         };
-        let source_result = source_steering(&mut fixture, &fixture.source_db.clone(), &request).unwrap();
+        let source_result = source_steering(&mut fixture, &request).unwrap();
         let native_result = native_steering(&fixture, &fixture.native_db, &request).unwrap();
         assert_eq!(source_result, native_result);
         assert_eq!(source_result["ok"], expected_ok);
@@ -707,7 +711,7 @@ fn steering_and_detach_cas_retries_match_the_source_attempt_limit() {
             updated_at: UPDATE_TIME.to_owned(),
             owner: fixture.owner.clone(),
         };
-        let source_result = source_detach(&mut fixture, &fixture.source_db.clone(), &request).unwrap();
+        let source_result = source_detach(&mut fixture, &request).unwrap();
         let native_result = native_detach(&fixture, &fixture.native_db, &request).unwrap();
         assert_eq!(source_result, native_result);
         assert_eq!(source_result["ok"], expected_ok);
@@ -747,7 +751,7 @@ fn steering_message_compare_failure_rolls_back_source_and_rust_state() {
         updated_at: UPDATE_TIME.to_owned(),
         owner: fixture.owner.clone(),
     };
-    let source_error = source_steering(&mut fixture, &fixture.source_db.clone(), &request).unwrap_err();
+    let source_error = source_steering(&mut fixture, &request).unwrap_err();
     let native_error = native_steering(&fixture, &fixture.native_db, &request).unwrap_err();
     assert_eq!(source_error, native_error);
     assert_eq!(
@@ -808,6 +812,15 @@ fn normalize_delivery_fields(value: &Value) -> Value {
     }
 }
 
+fn normalize_agent_rows(rows: &[Value]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let data: Value = serde_json::from_str(row["data"].as_str().unwrap()).unwrap();
+            json!({"data": normalize_delivery_fields(&data)})
+        })
+        .collect()
+}
+
 #[test]
 fn owned_runtime_steering_delivery_matches_source_and_claims_the_message() {
     let mut fixture = fixture();
@@ -833,8 +846,8 @@ fn owned_runtime_steering_delivery_matches_source_and_claims_the_message() {
     let source_agent_rows = source_agent_rows(&mut fixture.source, &fixture.source_db, "owned-steer");
     let native_agent_rows = native_agent_rows(&fixture.native_db, "owned-steer");
     assert_eq!(
-        normalize_delivery_fields(&json!(source_agent_rows)),
-        normalize_delivery_fields(&json!(native_agent_rows))
+        normalize_agent_rows(&source_agent_rows),
+        normalize_agent_rows(&native_agent_rows)
     );
     let source_message = source_call(
         &mut fixture.source,
