@@ -10,10 +10,13 @@ fn repairs_raw_control_characters_inside_strings() {
 }
 
 #[test]
-fn repairs_invalid_escapes_by_doubling_the_backslash() {
+fn repairs_invalid_escapes_and_drops_truncated_escapes() {
     assert_eq!(repair_json("{\"a\":\"\\q\"}"), "{\"a\":\"\\\\q\"}");
     assert_eq!(repair_json("\"\\x41\""), "\"\\\\x41\"");
-    assert_eq!(repair_json("\"abc\\"), "\"abc\\\\");
+    assert_eq!(repair_json("\"abc\\"), "\"abc");
+    assert_eq!(repair_json("\"\\u12\""), "\"\\\\u12\"");
+    assert_eq!(repair_json("\"\\u12xy\""), "\"\\\\u12xy\"");
+    assert_eq!(repair_json("\"abc\\u00"), "\"abc");
 }
 
 #[test]
@@ -24,8 +27,6 @@ fn preserves_valid_escapes_and_structure_outside_strings() {
     );
     assert_eq!(repair_json("\"\\u1234\""), "\"\\u1234\"");
     assert_eq!(repair_json("{\"a\":1}\n\t "), "{\"a\":1}\n\t ");
-    assert_eq!(repair_json("\"\\u12\""), "\"\\u12\"");
-    assert_eq!(repair_json("\"\\u12xy\""), "\"\\u12xy\"");
 }
 
 #[test]
@@ -170,7 +171,7 @@ fn returns_an_empty_object_for_missing_blank_or_unparseable_input() {
     );
     assert_eq!(
         parse_streaming_json(Some(&pi_js_compat::js_json::JsString::from("{\"a\":\"\\u12\"}"))),
-        pi_js_compat::js_json::JsValue::from(json!({}))
+        pi_js_compat::js_json::JsValue::from(json!({"a": "\\u12"}))
     );
 }
 
@@ -178,10 +179,30 @@ fn returns_an_empty_object_for_missing_blank_or_unparseable_input() {
 fn repairs_before_partial_parsing() {
     assert_eq!(
         parse_streaming_json(Some(&pi_js_compat::js_json::JsString::from("{\"a\":\"\\q\","))),
-        pi_js_compat::js_json::JsValue::from(json!({}))
+        pi_js_compat::js_json::JsValue::from(json!({"a": "\\q"}))
     );
     assert_eq!(
         parse_streaming_json(Some(&pi_js_compat::js_json::JsString::from("{\"text\":\"line\n"))),
-        pi_js_compat::js_json::JsValue::from(json!({"text": "line"}))
+        pi_js_compat::js_json::JsValue::from(json!({"text": "line\n"}))
     );
+}
+
+#[test]
+fn keeps_invalid_unicode_escapes_and_drops_truncated_ones() {
+    for (text, expected) in [
+        (r#"{"text":"\url{x}"}"#, json!({"text": "\\url{x}"})),
+        (
+            r#"{"path":"a.tex","content":"\usepackage{x}","mode":"w"}"#,
+            json!({"path":"a.tex","content":"\\usepackage{x}","mode":"w"}),
+        ),
+        (r#"{"text":"caf\u00e9 \url"}"#, json!({"text": "café \\url"})),
+        (r#"{"text":"ab\u00"#, json!({"text": "ab"})),
+        ("{\"text\":\"ab\\", json!({"text": "ab"})),
+    ] {
+        assert_eq!(
+            parse_streaming_json(Some(&pi_js_compat::js_json::JsString::from(text))),
+            pi_js_compat::js_json::JsValue::from(expected),
+            "text: {text:?}"
+        );
+    }
 }

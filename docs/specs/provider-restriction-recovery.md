@@ -26,4 +26,4 @@ Supervised main sessions record a fresh request UUID and exact original user tex
 
 Native execution state lives in `core/agent_session/restriction.rs`, a child of the existing AgentSession module. The actual-frozen session oracle observes requester kinds, per-call tool sets, model, pending count, assistant/custom/tool-result contents and agent_end continuation/willRetry fields for twenty-three scenarios, including eligible quota fallback, overflow and active-tool revision changes. This is bounded lifecycle proof, not whole transcript equivalence or final acceptance.
 
-Quota fallback order and the literal case-insensitive quota matcher follow `core/codex-quota-fallback.ts`. Only error-stop messages with truthy matching error text qualify. These helpers do not switch models or execute advice.
+Quota fallback order remains in `core/codex-quota-fallback.ts`; its predicate now uses the shared AI classifier from [the retry specification](retry.md). Only error-stop messages with nonempty matching error text qualify. These helpers do not switch models or execute advice.

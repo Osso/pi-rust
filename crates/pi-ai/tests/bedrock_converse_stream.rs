@@ -583,6 +583,7 @@ async fn converts_replayed_messages_and_documents() {
             usage: Default::default(),
             stop_reason: StopReason::ToolUse,
             error_message: None,
+            retry_after_ms: None,
             timestamp: 0.0,
         })),
         pi_ai::types::Message::ToolResult(pi_ai::types::ToolResultMessage {

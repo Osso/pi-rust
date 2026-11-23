@@ -475,6 +475,17 @@ async fn azure_options_match_frozen_empty_precedence_map_splits_and_sdk_retry() 
             .stream(json!({"samplingParams":{"seed":42,"store":true},"maxTokens":4.5})),
     )
     .await;
+
+    let mut extended_reasoning_model = model("https://test.openai.azure.com");
+    extended_reasoning_model["thinkingLevelMap"] = json!({"max":"max","ultra":"ultra"});
+    for (index, reasoning) in ["max", "ultra"].into_iter().enumerate() {
+        run_scenario(
+            &mut source,
+            Scenario::new(210 + index as i64, extended_reasoning_model.clone(), &text).reasoning(reasoning),
+        )
+        .await;
+    }
+
     for (index, map) in ["gpt-4.1=first=ignored", "gpt-4.1=   ", "gpt-4.1=first,gpt-4.1=last"]
         .into_iter()
         .enumerate()

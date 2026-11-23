@@ -117,6 +117,7 @@ async fn run_rust(dir: &str) -> Value {
                 .collect::<pi_js_compat::js_json::JsObject>(),
             execution: None,
             thought_signature: None,
+            arguments_error: None,
             namespace: None,
             index: None,
             partial_json: None,

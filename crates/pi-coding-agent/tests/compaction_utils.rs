@@ -36,6 +36,7 @@ fn assistant(content: Vec<AssistantContent>) -> Message {
         usage: Usage::default(),
         stop_reason: StopReason::Stop,
         error_message: None,
+        retry_after_ms: None,
         timestamp: 0.0,
     }))
 }

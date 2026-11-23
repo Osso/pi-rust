@@ -53,6 +53,7 @@ fn assistant(content: Vec<AssistantContent>, provider: &str, api: &str, id: &str
         usage: Default::default(),
         stop_reason: StopReason::ToolUse,
         error_message: None,
+        retry_after_ms: None,
         timestamp: 1.0,
     }
 }

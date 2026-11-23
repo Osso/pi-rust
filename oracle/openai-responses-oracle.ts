@@ -38,6 +38,7 @@ interface Request {
 	thinkingBudgets?: Record<string, unknown>;
 	responses: ScriptedResponse[];
 	abortAfterChunks?: number;
+	onPayloadServiceTier?: string | null;
 }
 
 interface Response {
@@ -150,6 +151,17 @@ function createFetch(
 	}) as typeof fetch;
 }
 
+function createPayloadMutation(request: Request): ((payload: unknown) => unknown) | undefined {
+	if (request.onPayloadServiceTier === undefined) return undefined;
+
+	return (payload) => {
+		const nextPayload = { ...(payload as Record<string, unknown>) };
+		if (request.onPayloadServiceTier === null) delete nextPayload.service_tier;
+		else nextPayload.service_tier = request.onPayloadServiceTier;
+		return nextPayload;
+	};
+}
+
 async function execute(request: Request, module: Module): Promise<unknown> {
 	const controller = new AbortController();
 	const requests: Array<Record<string, unknown>> = [];
@@ -158,6 +170,7 @@ async function execute(request: Request, module: Module): Promise<unknown> {
 	const previousCapture = activeConsoleErrors;
 	if (request.captureConsole) activeConsoleErrors = consoleErrors;
 	try {
+		const onPayload = createPayloadMutation(request);
 		const baseOptions: Record<string, unknown> = {
 			...(request.stream ?? {}),
 			...(request.extra ?? {}),
@@ -165,6 +178,7 @@ async function execute(request: Request, module: Module): Promise<unknown> {
 			...(request.abortAfterChunks !== undefined
 				? { signal: controller.signal }
 				: {}),
+			...(onPayload !== undefined ? { onPayload } : {}),
 		};
 		const options: Record<string, unknown> =
 			request.operation === "streamSimple"

@@ -45,6 +45,7 @@ fn assistant_message(text: &str, timestamp: i64) -> AgentMessage {
         usage: Usage::default(),
         stop_reason: StopReason::Stop,
         error_message: None,
+        retry_after_ms: None,
         timestamp: timestamp as f64,
     }))
 }
@@ -330,6 +331,7 @@ fn drops_orphaned_tool_results_from_capped_pre_compaction_suffix() {
         usage: Usage::default(),
         stop_reason: StopReason::ToolUse,
         error_message: None,
+        retry_after_ms: None,
         timestamp: 1.0,
     }));
     let entries = vec![

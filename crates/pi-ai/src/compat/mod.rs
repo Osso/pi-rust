@@ -32,6 +32,7 @@ pub use crate::legacy_api_aliases::*;
 pub use crate::providers::all::BuiltinProvider;
 pub use crate::providers::images::register_builtins::*;
 pub use crate::utils::retry::*;
+pub use crate::utils::retry_after::*;
 
 /// Deprecated static catalog read (`getModel`).
 pub fn get_model(provider: &str, model_id: &str) -> Option<Model> {
@@ -227,9 +228,10 @@ pub fn unregister_api_providers(source_id: &str) {
 /// `registerBuiltInApiProviders()`: never clobbers an existing api entry.
 pub fn register_built_in_api_providers() {
     for (api, streams) in builtin_apis() {
-        if get_registered(api).is_none() {
-            insert_provider(Arc::new(ApiProvider::from_streams(api, streams)), None);
+        if get_registered(api).is_some() {
+            continue;
         }
+        insert_provider(Arc::new(ApiProvider::from_streams(api, streams)), None);
         let instance = get_registered(api);
         let mut registry = lock();
         match registry.builtins.iter_mut().find(|(registered, _)| registered == api) {

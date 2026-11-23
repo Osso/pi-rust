@@ -18,7 +18,7 @@ use crate::api::openai_responses_shared::{
 use crate::api::openai_sdk::{
     AzureClientConfig, SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error,
 };
-use crate::api::simple_options::{build_base_options, clamp_standard_reasoning_level, model_thinking_level};
+use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
 use crate::request::{
     BoxFuture, CallbackError, ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
@@ -32,6 +32,7 @@ use pi_js_compat::number::js_number_value;
 
 const DEFAULT_AZURE_API_VERSION: &str = "v1";
 const AZURE_TOOL_CALL_PROVIDERS: [&str; 4] = ["openai", "openai-codex", "opencode", "azure-openai-responses"];
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: f64 = 16.0;
 
 /// `AzureOpenAIResponsesOptions`.
 #[derive(Debug, Clone, Default)]
@@ -231,7 +232,10 @@ pub fn build_params(
         .max_tokens
         .filter(|max_tokens| *max_tokens != 0.0 && !max_tokens.is_nan())
     {
-        params.insert("max_output_tokens".into(), js_number_value(max_tokens).into());
+        params.insert(
+            "max_output_tokens".into(),
+            js_number_value(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)).into(),
+        );
     }
     if let Some(temperature) = stream_options.temperature {
         params.insert("temperature".into(), js_number_value(temperature).into());
@@ -495,12 +499,14 @@ pub fn stream_simple(
     let clamped_reasoning = options
         .reasoning
         .map(|reasoning| clamp_thinking_level(&model, model_thinking_level(reasoning)));
-    let reasoning_effort = clamp_standard_reasoning_level(clamped_reasoning);
+    let reasoning_effort = clamped_reasoning
+        .filter(|effort| *effort != ModelThinkingLevel::Off)
+        .map(model_thinking_level_name);
     let mut stream_options = base;
     if let Some(reasoning_effort) = reasoning_effort {
         stream_options
             .extra
-            .insert("reasoningEffort".to_owned(), Value::String(reasoning_effort));
+            .insert("reasoningEffort".to_owned(), Value::String(reasoning_effort.to_owned()));
     }
     Ok(run_and_emit(&model, &context, stream_options))
 }
