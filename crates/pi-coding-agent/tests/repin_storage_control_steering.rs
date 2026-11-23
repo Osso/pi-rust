@@ -475,6 +475,11 @@ fn steering_mutation_refusals_match_source_and_preserve_state() {
         session_id: OWNER_SESSION.into(),
         agent_id: None,
     };
+    let wrong_pid = fixture
+        .source_identity
+        .pid
+        .max(fixture.native_identity.pid)
+        .saturating_add(1);
 
     let mut request = default_request(&fixture);
     request.agent_id = "missing-agent".to_owned();
@@ -512,10 +517,10 @@ fn steering_mutation_refusals_match_source_and_preserve_state() {
     register_source_listener(&mut fixture.source, &fixture.source_path, &sender, Some(SESSION_PATH));
     register_native_listener(&fixture.native_path, &sender, Some(SESSION_PATH));
 
-    execute_both(
-        &mut fixture,
-        "UPDATE runtime_mailbox_listeners SET pid = -1 WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
+    let sql = format!(
+        "UPDATE runtime_mailbox_listeners SET pid = {wrong_pid} WHERE recipient_session_id = '{OWNER_SESSION}' AND recipient_agent_id_key = ''"
     );
+    execute_both(&mut fixture, &sql);
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
     register_source_listener(&mut fixture.source, &fixture.source_path, &sender, Some(SESSION_PATH));
     register_native_listener(&fixture.native_path, &sender, Some(SESSION_PATH));
@@ -553,10 +558,10 @@ fn steering_mutation_refusals_match_source_and_preserve_state() {
     request.recipient = wrong_recipient_session;
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
 
-    execute_both(
-        &mut fixture,
-        "UPDATE runtime_mailbox_listeners SET pid = -1 WHERE recipient_session_id = 'steering-child-session' AND recipient_agent_id_key = 'child'",
+    let sql = format!(
+        "UPDATE runtime_mailbox_listeners SET pid = {wrong_pid} WHERE recipient_session_id = '{AGENT_SESSION}' AND recipient_agent_id_key = 'child'"
     );
+    execute_both(&mut fixture, &sql);
     let request = default_request(&fixture);
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
     register_source_listener(&mut fixture.source, &fixture.source_path, &fixture.recipient, None);
