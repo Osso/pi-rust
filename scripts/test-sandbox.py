@@ -47,6 +47,16 @@ def locked_delta_paths(lock):
         yield checkout
 
 
+def node_modules_dependency_roots(reference):
+    node_modules = Path(reference) / "node_modules"
+    if not node_modules.is_symlink():
+        return
+    dependency_root = node_modules.resolve()
+    if not dependency_root.is_dir():
+        raise RuntimeError(f"node_modules symlink target is missing: {dependency_root}")
+    yield dependency_root
+
+
 def reference_inputs():
     lock = json.loads((ROOT / "docs/porting/source-lock.json").read_text())
     deltas = json.loads((ROOT / "docs/porting/delta-lock.json").read_text())
@@ -57,6 +67,7 @@ def reference_inputs():
     ]
     for reference in references:
         yield reference
+        yield from node_modules_dependency_roots(reference)
         git_file = reference / ".git"
         if git_file.is_file():
             git_dir = (

@@ -41,6 +41,31 @@ class SandboxTests(unittest.TestCase):
         return {"deltas": [{"checkout": str(checkout), "commit": commit,
                             "modules": {"resident.ts": hashlib.sha256(module.read_bytes()).hexdigest()}}]}
 
+    def test_node_modules_symlink_exposes_only_its_dependency_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reference = Path(directory) / "reference"
+            dependency_root = Path(directory) / "frozen-node-modules"
+            reference.mkdir()
+            dependency_root.mkdir()
+            (reference / "node_modules").symlink_to(dependency_root, target_is_directory=True)
+
+            self.assertEqual(
+                list(SANDBOX.node_modules_dependency_roots(reference)),
+                [dependency_root],
+            )
+
+    def test_node_modules_symlink_rejects_missing_dependency_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reference = Path(directory) / "reference"
+            reference.mkdir()
+            (reference / "node_modules").symlink_to(
+                Path(directory) / "missing-node-modules",
+                target_is_directory=True,
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "node_modules symlink target is missing"):
+                list(SANDBOX.node_modules_dependency_roots(reference))
+
     def test_locked_delta_exposes_verified_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             lock = self.delta_fixture(directory)
