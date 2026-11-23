@@ -396,7 +396,7 @@ fn vertical_moves_snap_to_grapheme_starts_and_keep_the_aimed_cell_column() {
         send(&mut editor, "\x1b[B");
         assert_eq!(cursor(&editor), (1, snapped_col));
         let rendered = JsString::join(editor.render(80), "\n");
-        assert!(rendered.contains(&format!("\x1b[7m{grapheme}\x1b[0m")));
+        assert!(rendered.contains(format!("\x1b[7m{grapheme}\x1b[0m")));
         send(&mut editor, "\x1b[B");
         assert_eq!(cursor(&editor), (2, column));
         send(&mut editor, "\x1b[A");
@@ -414,7 +414,7 @@ fn terminal_cell_columns_convert_to_utf16_offsets_after_combining_graphemes() {
     send(&mut editor, "\x1b[B");
     assert_eq!(cursor(&editor), (1, 5));
     send(&mut editor, "\x1b[A");
-    assert_eq!(cursor(&mut editor), (0, 4));
+    assert_eq!(cursor(&editor), (0, 4));
 }
 
 #[test]
