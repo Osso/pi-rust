@@ -702,14 +702,23 @@ async fn source_and_native_reply_watchers_receive_persisted_mail() {
         &native_reply,
     )
     .unwrap();
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let received = oracle_watch(
-        &mut source,
-        "mailWatchRead",
-        &source_path,
-        &source_route,
-        "source-watcher",
-    );
+    let received = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let replies = oracle_watch(
+                &mut source,
+                "mailWatchRead",
+                &source_path,
+                &source_route,
+                "source-watcher",
+            );
+            if replies.as_array().is_some_and(|replies| !replies.is_empty()) {
+                break replies;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("source watcher deadline");
     assert_eq!(received[0]["response"]["answer"], json!("Received from native mail."));
     assert_eq!(
         oracle_watch(
