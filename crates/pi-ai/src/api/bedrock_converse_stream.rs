@@ -1615,15 +1615,33 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn smithy_abort_error(signal: &AbortSignal) -> BedrockError {
     use pi_js_compat::abort::AbortReason;
-    match signal.reason().expect("aborted request signal") {
+    let Some(reason) = signal.reason() else {
+        return BedrockError::abort("Request aborted");
+    };
+    match reason {
         AbortReason::Value(value) if pi_js_compat::js_json::is_truthy(&value) => {
             match pi_js_compat::js_json::to_js_string(&value) {
                 Ok(message) => BedrockError::abort(message),
                 Err(message) => BedrockError::other(message),
             }
         }
-        _ => BedrockError::abort("Request aborted"),
+        AbortReason::Error(error) => BedrockError::abort(request_aborted_message(error.message, None)),
+        AbortReason::DomException(error) => {
+            let code = error.value().get("code").and_then(JsValue::as_f64);
+            BedrockError::abort(request_aborted_message(error.message, code))
+        }
+        AbortReason::Value(_) => BedrockError::abort("Request aborted"),
     }
+}
+
+fn request_aborted_message(message: JsString, code: Option<f64>) -> JsString {
+    let mut parts = vec![JsString::from("Request aborted: "), message];
+    if let Some(code) = code {
+        parts.push(" (".into());
+        parts.push(js_number_to_string(code).into());
+        parts.push(")".into());
+    }
+    JsString::join(parts, "")
 }
 
 async fn read_body(mut body: Box<dyn HttpBody>) -> Result<Vec<u8>, BedrockError> {
