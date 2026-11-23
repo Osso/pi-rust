@@ -212,6 +212,32 @@ async fn rejects_resuming_the_current_session_by_path_id_or_name() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn rejects_resuming_current_session_through_symlink_path() {
+    let fixture = Fixture::new();
+    let session_path = fixture
+        .current
+        .get_session_file()
+        .expect("current session file")
+        .to_utf8()
+        .unwrap();
+    let symlink_path = fixture._temp_dir.path().join("current-session-alias.jsonl");
+    std::os::unix::fs::symlink(session_path, &symlink_path).expect("current session symlink");
+    let recorder = SwitchRecorder::new(false);
+    let context = fixture.context(Some(Arc::clone(&recorder)), None).await;
+
+    let error = execute(
+        context,
+        json!({"path": symlink_path.to_str().expect("utf-8 test path")}),
+    )
+    .await
+    .expect_err("symlink alias must count as the current session");
+
+    assert_eq!(error.to_string(), "resume_session cannot resume the current session");
+    assert!(recorder.path.lock().expect("switch path").is_none());
+}
+
 #[tokio::test]
 async fn resolves_target_sessions_by_id_and_name() {
     let fixture = Fixture::new();

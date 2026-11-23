@@ -1378,7 +1378,7 @@ async fn resume_session_tool_differential() {
         next_id: 0,
     };
     let mut failures = Vec::new();
-    for (name, params) in [
+    let mut cases = vec![
         ("by-id", json!({ "id": "019f7421-2000" })),
         ("no-db", json!({"id": "019f7421-2000"})),
         ("empty-db", json!({"id": "019f7421-2000"})),
@@ -1436,7 +1436,17 @@ async fn resume_session_tool_differential() {
             "cancelled",
             json!({ "path": target_path, "starter_prompt": "continue" }),
         ),
-    ] {
+    ];
+    #[cfg(unix)]
+    {
+        let symlink_path = root.path().join("sessions/current-alias.jsonl");
+        std::os::unix::fs::symlink(&current_path, &symlink_path).expect("current session symlink");
+        cases.push((
+            "current-symlink",
+            json!({"path": symlink_path.to_str().expect("utf-8 test path")}),
+        ));
+    }
+    for (name, params) in cases {
         let selected_db = if name == "no-db" {
             None
         } else if name == "empty-db" {
