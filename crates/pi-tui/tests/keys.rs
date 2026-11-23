@@ -326,6 +326,32 @@ fn parses_and_matches_modified_function_key_sequences() {
 }
 
 #[test]
+fn parses_all_function_key_codes_and_tilde_encodings() {
+    with_kitty(false, || {
+        let function_keys = [
+            ("f1", 11, 57_364),
+            ("f2", 12, 57_365),
+            ("f3", 13, 57_366),
+            ("f4", 14, 57_367),
+            ("f5", 15, 57_368),
+            ("f6", 17, 57_369),
+            ("f7", 18, 57_370),
+            ("f8", 19, 57_371),
+            ("f9", 20, 57_372),
+            ("f10", 21, 57_373),
+            ("f11", 23, 57_374),
+            ("f12", 24, 57_375),
+        ];
+        for (key, tilde_code, codepoint) in function_keys {
+            for sequence in [format!("\x1b[{tilde_code}~"), format!("\x1b[{codepoint}u")] {
+                assert_eq!(parse_key(sequence.as_str()), Some(JsString::from(key)), "{sequence:?}");
+                assert!(matches_key(sequence.as_str(), key), "{sequence:?}");
+            }
+        }
+    });
+}
+
+#[test]
 fn recognizes_function_key_repeat_and_release_events() {
     with_kitty(false, || {
         assert!(is_key_release("\x1b[1;1:3P"));
