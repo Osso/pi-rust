@@ -1134,12 +1134,12 @@ fn append_text_delta(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     index: Option<usize>,
-    provider_index: Option<f64>,
+    provider_index: f64,
     text: &JsString,
 ) {
     let index = index.unwrap_or_else(|| {
         let mut block = crate::types::TextContent::new("");
-        block.index = provider_index;
+        block.index = Some(provider_index);
         output.content.push(AssistantContent::Text(block));
         let index = output.content.len() - 1;
         sender.push(AssistantMessageEvent::TextStart {
@@ -1185,13 +1185,13 @@ fn append_thinking_delta(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     index: Option<usize>,
-    provider_index: Option<f64>,
+    provider_index: f64,
     reasoning: &JsValue,
 ) {
     let index = index.unwrap_or_else(|| {
         let mut block = ThinkingContent::new("");
         block.thinking_signature = Some(String::new());
-        block.index = provider_index;
+        block.index = Some(provider_index);
         output.content.push(AssistantContent::Thinking(block));
         let index = output.content.len() - 1;
         sender.push(AssistantMessageEvent::ThinkingStart {
