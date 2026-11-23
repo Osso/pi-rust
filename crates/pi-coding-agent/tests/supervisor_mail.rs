@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+/// Keep the process-global watcher registry inside one Tokio test runtime at a time.
+static REPLY_WATCHER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,
@@ -580,6 +583,9 @@ fn unclaimed_question_reply_retention_matches_frozen_mail() {
 
 #[tokio::test]
 async fn not_running_notice_becomes_the_same_error_reply_in_both_runtimes() {
+    let _watcher_test_guard = REPLY_WATCHER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let temporary = tempfile::tempdir().unwrap();
     let native_path = database(&temporary, "native-not-running.sqlite");
     let route = route("asker", "not-running-7", None);
@@ -644,6 +650,9 @@ async fn not_running_notice_becomes_the_same_error_reply_in_both_runtimes() {
 
 #[tokio::test]
 async fn source_and_native_reply_watchers_receive_persisted_mail() {
+    let _watcher_test_guard = REPLY_WATCHER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let temporary = tempfile::tempdir().unwrap();
     let native_path = database(&temporary, "native-watcher.sqlite");
     let native_route = route("native-asker", "source-reply", None);
