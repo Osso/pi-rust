@@ -1364,19 +1364,7 @@ fn finalize_tool_blocks(
             continue;
         }
         if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(index) {
-            let parsed = parse_tool_call_arguments(block.partial_args.as_deref());
-            let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
-                return Err(MistralError::message(
-                    "parseToolCallArguments did not return object arguments",
-                ));
-            };
-            block.arguments = arguments.clone();
-            block.arguments_error = parsed
-                .get("argumentsError")
-                .and_then(JsValue::as_string)
-                .cloned()
-                .map(Box::new);
-            block.partial_args = None;
+            finalize_tool_call_arguments(block)?;
         }
         let tool_call = match output.content.get(index) {
             Some(AssistantContent::ToolCall(tool_call)) => tool_call.clone(),
@@ -1388,6 +1376,23 @@ fn finalize_tool_blocks(
             partial: output.clone(),
         });
     }
+    Ok(())
+}
+
+fn finalize_tool_call_arguments(block: &mut ToolCall) -> Result<(), MistralError> {
+    let parsed = parse_tool_call_arguments(block.partial_args.as_deref());
+    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
+        return Err(MistralError::message(
+            "parseToolCallArguments did not return object arguments",
+        ));
+    };
+    block.arguments = arguments.clone();
+    block.arguments_error = parsed
+        .get("argumentsError")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .map(Box::new);
+    block.partial_args = None;
     Ok(())
 }
 
