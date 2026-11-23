@@ -21,6 +21,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] Bounded4d: detach all registered tools before restart; persist active model/thinking before beforeProcessRestart; transfer metadata DB before new-session factory; restore archived switches after outgoing-manager DB validation; forward supplied project-trust UI through runtime/main/interactive; repair physical cwd before prepared activation teardown. Preserve frozen persisted-restart lost-DB discrepancy. Source/native matrices and completed callback work are recorded in [traceability](../porting/traceability/agent-session-runtime.md#bounded4d-checkpoint).
 - [x] beforeProcessRestart/setup/withSession reject at their frozen await boundaries, preserving original error/value and setup writes while skipping later steps. Setup receives the live `SharedSessionManager`, so writes before and after an await remain visible even on rejection. Do not clone/publish manager snapshots or hold its lock across awaits. Shared extension adapters must not recover outside runtime. Interactive switch/fork preserve withSession, fork defaults Before and applies frozen editor/pending-summary success state.
 - [x] Preserve existing standalone/noSupervisor rejection boundaries, common-pin fork behavior and native CallbackError projections during re-port.
+- [ ] Service creation preserves an SDK-supplied false value for boolean extension flags; a bare/string-valued flag keeps the frozen true behavior.
 
 ## How it works
 

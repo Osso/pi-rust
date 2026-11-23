@@ -16,6 +16,10 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session_services.rs`.
 
 Empty `agentDir` now selects `getAgentDir()` rather than resolving the empty path. Actual-frozen RED: `/tmp/repin-agent-session-services-red3.log` showed the private default agent dir versus process cwd mismatch. Settings are created before model registry, matching frozen initialization order.
 
+## Pinned explicit-false extension flag (2026-11-23)
+
+Frozen commit `2be9c78a3` keeps an SDK-supplied `false` for a boolean extension flag; non-boolean input follows the frozen `true` value. Rust previously forced every boolean flag to `true`. The actual-source differential `services_paths_and_flag_diagnostics_match_frozen` reproduces `true` versus `false` in `/tmp/pi-rust-repin2/session-runtime2/session-services-explicit-false-red.log`. Rust now preserves `UnknownFlagValue::Boolean(value)` and keeps the `true` branch for string values. The frozen `Model<any>` to `Model<Api>` change is type-only; Rust already uses concrete model types. GREEN verification is pending.
+
 ## Rust-only seams and gaps
 
 The existing injected `resource_loader`, `base_tools` and shared-channel delivery callback remain SDK/embedding seams; normal unset behavior follows frozen. No new API or dependency was added. Adversarial inputs, OS-fault shapes and Node runtime oddities are excluded by the repository parity bar. UTF-16 flag names/values remain governed by the existing extension/CLI carriers; this module adds no scalar projection.
