@@ -1045,6 +1045,45 @@ async fn transition_teardown_does_not_abort_or_emit_extra_queue_updates_before_i
 }
 
 #[tokio::test]
+async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
+    let harness = build_harness(false, false).await;
+    let original_session_file = harness.runtime.session().session_file().expect("session file");
+    let original_path = encode_node_utf8(&original_session_file);
+    assert!(std::path::Path::new(&original_path).exists());
+    let original_cwd = harness.runtime.cwd().to_owned();
+    let target = harness._temp.path().join("relocated-after-batch");
+    std::fs::create_dir(&target).expect("target directory");
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+
+    harness
+        .runtime
+        .prepare_tool_result_relocation(&target_cwd)
+        .await
+        .expect("prepare relocation");
+
+    assert_eq!(harness.runtime.cwd(), original_cwd);
+    assert!(
+        std::path::Path::new(&original_path).exists(),
+        "the current transcript must stay at its original path until the tool batch completes"
+    );
+
+    harness
+        .runtime
+        .activate_tool_result_relocation()
+        .await
+        .expect("activate relocation");
+
+    assert_eq!(harness.runtime.cwd(), target_cwd);
+    let relocated_session_file = harness
+        .runtime
+        .session()
+        .session_file()
+        .expect("relocated session file");
+    assert_ne!(relocated_session_file, original_session_file);
+    assert!(!std::path::Path::new(&original_path).exists());
+}
+
+#[tokio::test]
 async fn prepared_relocation_holds_lifecycle_gate_until_activation() {
     mod oracle {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));

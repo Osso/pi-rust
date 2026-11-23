@@ -6,6 +6,10 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`.
 
 Frozen commit `8ef833020` rejects direct runtime reload while a response or compaction runs; RPC and print-mode reload bypass the interactive `/reload` checks. Rust checks `AgentSession::is_streaming()` and `is_compacting()` inside the serialized `reload_unlocked` transition and returns the exact source messages. `reload_rejects_while_a_response_is_streaming` and `reload_rejects_while_compaction_is_running` reproduce RED before the guard, then pass 2/2 in `/tmp/pi-rust-repin2/session-runtime2/reload-guard-green-final.log`; both tests keep the active operation running until it completes.
 
+## Pinned batch cwd relocation (2026-11-23)
+
+Frozen commit `425174585` keeps the current session path stable while `change_working_directory` and tools such as `spawn_agent` run in the same batch, then moves the transcript and control data at activation. Rust previously moved the session during preparation. `prepared_relocation_keeps_the_transcript_in_place_until_activation` reproduces RED in `/tmp/pi-rust-repin2/session-runtime2/cwd-relocation-red.log`. Rust now stores the resolved target during preparation and performs the move plus `cwd_changed` entry at activation; GREEN verification is pending.
+
 ## Pinned import collision (2026-11-23)
 
 Frozen commit `54f22777b` chooses the first available numbered filename when an import basename exists in the session directory, then copies with `COPYFILE_EXCL`. The source test `agent-session-runtime.test.ts` verifies that `collision.jsonl` stays unchanged and the import becomes `collision-1.jsonl`. Rust previously overwrote the stored transcript; `importing_a_session_with_a_colliding_name_preserves_the_existing_session` reproduces RED in `/tmp/pi-rust-repin2/session-runtime2/import-collision-red.log` and passes after the fix in `import-collision-green.log`. Rust now checks the destination name sequence and creates the selected file exclusively.
