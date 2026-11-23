@@ -1,6 +1,7 @@
 pub mod agent_session;
 pub mod agent_session_runtime;
 pub mod agent_session_services;
+pub(crate) mod compaction_retry;
 pub mod provider_restriction_recovery;
 pub mod sdk;
 

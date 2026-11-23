@@ -71,8 +71,7 @@ async fn default_entrypoint_registers_handler_and_writes_real_stdout() {
     let request = json!({"steps":[
         {"op":"event","event":{"type":"model_select","model":first,"source":"set"}},
         {"op":"event","event":{"type":"model_select","model":next,"previousModel":first,"source":"cycle"}},
-        {"op":"event","event":{"type":"model_select","model":first,"previousModel":next,"source":"restore"}},
-        {"op":"event","event":{"type":"model_select","model":next,"source":"fallback"}}
+        {"op":"event","event":{"type":"model_select","model":first,"previousModel":next,"source":"restore"}}
     ]});
     if std::env::var_os(CHILD).is_some() {
         let actual = harness::run(harness::factory(example::model_status_extension), &request).await;
@@ -133,8 +132,7 @@ async fn all_model_sources_update_status_and_log_but_restore_does_not_notify() {
         json!({"steps":[
             {"op":"event","event":{"type":"model_select","model":first,"source":"set"}},
             {"op":"event","event":{"type":"model_select","model":next,"previousModel":first,"source":"cycle"}},
-            {"op":"event","event":{"type":"model_select","model":first,"previousModel":next,"source":"restore"}},
-            {"op":"event","event":{"type":"model_select","model":next,"source":"fallback"}}
+            {"op":"event","event":{"type":"model_select","model":first,"previousModel":next,"source":"restore"}}
         ]}),
     )
     .await;
@@ -148,10 +146,7 @@ async fn all_model_sources_update_status_and_log_but_restore_does_not_notify() {
             ["status", "model", "🤖 next𐀀"],
             ["log", "[model_select] faux/first → other/🚀/next𐀀 (cycle)"],
             ["status", "model", "🤖 first"],
-            ["log", "[model_select] other/🚀/next𐀀 → faux/first (restore)"],
-            ["notify", "Model: other/🚀/next𐀀", "info"],
-            ["status", "model", "🤖 next𐀀"],
-            ["log", "[model_select] none → other/🚀/next𐀀 (fallback)"]
+            ["log", "[model_select] other/🚀/next𐀀 → faux/first (restore)"]
         ])
     );
 }

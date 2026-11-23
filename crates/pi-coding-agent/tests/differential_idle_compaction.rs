@@ -11,22 +11,25 @@ fn idle_due_at_matches_frozen_token_and_api_boundaries() {
         "packages/coding-agent/src/core/idle-compaction.ts",
     );
     let mut messages = Vec::new();
-    let apis = [
-        "claude-bridge".to_owned(),
-        "openai-codex-responses".to_owned(),
-        "faux".to_owned(),
-        "anthropic-messages".to_owned(),
+    let api_models = [
+        ("claude-bridge", "model"),
+        ("openai-codex-responses", "model"),
+        ("openai-codex-responses", "claude-opus-5-5"),
+        ("faux", "model"),
+        ("anthropic-messages", "claude-opus-5-5"),
     ];
-    for api in apis {
+    for (api, model) in api_models {
         for tokens in [99_999.0, 100_000.0, 100_001.0] {
             for timestamp in [-0.5, 1_700_000_000_000.25] {
-                let mut message = AssistantMessage::empty(&api, "provider", "model", timestamp);
-                message.usage.input = 40_000.0;
-                message.usage.output = 10.0;
-                message.usage.cache_read = tokens - 40_010.0;
-                // Deliberately unrelated total: context sum, not totalTokens, is authoritative.
-                message.usage.total_tokens = 1.0;
-                messages.push(message);
+                for total_tokens in [0.0, 1.0] {
+                    let mut message = AssistantMessage::empty(api, "provider", model, timestamp);
+                    message.usage.input = 40_000.0;
+                    message.usage.output = 10.0;
+                    message.usage.cache_read = tokens - 40_010.0;
+                    // Zero selects the component sum; one verifies a truthy totalTokens value wins.
+                    message.usage.total_tokens = total_tokens;
+                    messages.push(message);
+                }
             }
         }
     }

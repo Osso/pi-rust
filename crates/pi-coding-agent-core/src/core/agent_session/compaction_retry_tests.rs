@@ -1,0 +1,272 @@
+use super::*;
+use crate::core::auth_storage::AuthStorage;
+use crate::core::compaction_retry::MAX_CONSECUTIVE_COMPACTION_FAILURES;
+use crate::core::resource_loader::StaticResourceLoader;
+use crate::core::sdk::{CreateAgentSessionOptions, NoTools, create_agent_session};
+use crate::core::settings_manager::SettingsManagerCreateOptions;
+use pi_agent_core::agent::types::{AgentError, StreamFn};
+use pi_ai::providers::faux::{FauxModelDefinition, RegisterFauxProviderOptions, faux_assistant_message, faux_provider};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
+
+mod scripted_registry {
+    use crate as pi_coding_agent;
+    include!(concat!(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
+        "/tests/support/scripted_registry.rs"
+    ));
+}
+
+async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) {
+    let directory = tempfile::tempdir().expect("temporary session directory");
+    let cwd = JsString::from(directory.path().to_string_lossy().to_string());
+    let faux = faux_provider(RegisterFauxProviderOptions {
+        provider: Some("faux".to_owned()),
+        models: Some(vec![FauxModelDefinition {
+            id: "faux-1".to_owned(),
+            name: Some("Faux Model".into()),
+            reasoning: Some(true),
+            input: None,
+            cost: None,
+            context_window: Some(100_000.0),
+            max_tokens: Some(4096.0),
+        }]),
+        ..Default::default()
+    });
+    let mut auth_data = serde_json::Map::new();
+    auth_data.insert(
+        "faux".to_owned(),
+        serde_json::json!({"type": "api_key", "key": "faux-key"}),
+    );
+    let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(auth_data)).expect("model registry");
+    scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+
+    let mut manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
+    seed_compactable_session(&mut manager);
+    let mut settings = JsObject::new();
+    settings.insert(
+        JsString::from("compaction"),
+        JsValue::from(serde_json::json!({
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "reserveTokens": 5_000
+        })),
+    );
+    let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
+    let control_db_path = JsString::from(directory.path().join("control.db").to_string_lossy().to_string());
+    let session = create_agent_session(CreateAgentSessionOptions {
+        no_supervisor: Some(true),
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(model_registry),
+        model: Some(faux.get_model(None).expect("faux model")),
+        thinking_level: Some(ThinkingLevel::Off),
+        no_tools: Some(NoTools::All),
+        resource_loader: Some(StaticResourceLoader::new()),
+        session_manager: Some(manager),
+        settings_manager: Some(Arc::new(Mutex::new(settings_manager))),
+        control_db_path: Some(control_db_path),
+        ..Default::default()
+    })
+    .await
+    .expect("agent session")
+    .session;
+    (session, directory)
+}
+
+fn seed_compactable_session(manager: &mut SessionManager) {
+    manager
+        .append_message(AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("older message to compact")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 0.0,
+        }))
+        .expect("older user message");
+    manager
+        .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+            "assistant response to compact",
+            Default::default(),
+        ))))
+        .expect("older assistant message");
+    for index in 0..4 {
+        manager
+            .append_message(AgentMessage::User(UserMessage {
+                role: UserRole::Tag,
+                content: UserContent::Text(format!("newer request {index}").into()),
+                input_source: None,
+                provider_native: None,
+                timestamp: f64::from(index + 1),
+            }))
+            .expect("newer user message");
+    }
+    manager
+        .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+            "latest answer",
+            Default::default(),
+        ))))
+        .expect("latest assistant message");
+}
+
+#[tokio::test]
+async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let summary_requests = Arc::new(AtomicUsize::new(0));
+    let request_count = Arc::clone(&summary_requests);
+    let stream_fn: StreamFn = Arc::new(move |_, _, _| {
+        let request_count = Arc::clone(&request_count);
+        Box::pin(async move {
+            request_count.fetch_add(1, Ordering::SeqCst);
+            Err(AgentError::new(
+                "Summarization failed: 429 Too Many Requests; try again in 0.001s",
+            ))
+        })
+    });
+    session.agent().set_stream_fn(stream_fn);
+    let compaction_errors = Arc::new(Mutex::new(Vec::new()));
+    let errors = Arc::clone(&compaction_errors);
+    session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event
+            && let Some(message) = &end.error_message
+        {
+            errors.lock().expect("compaction errors").push(message.clone());
+        }
+    }));
+
+    for attempt in 0..MAX_CONSECUTIVE_COMPACTION_FAILURES {
+        let continued = session
+            .run_auto_compaction("threshold", false, false)
+            .await
+            .expect("automatic compaction");
+        assert!(!continued);
+        if attempt + 1 < MAX_CONSECUTIVE_COMPACTION_FAILURES {
+            tokio::time::sleep(RETRY_EXPIRY_WAIT).await;
+        }
+    }
+    let continued = session
+        .run_auto_compaction("threshold", false, false)
+        .await
+        .expect("automatic compaction after failure limit");
+    assert!(!continued);
+
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("background compaction after failure limit");
+    for _ in 0..20 {
+        if summary_requests.load(Ordering::SeqCst) > 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(summary_requests.load(Ordering::SeqCst), 3);
+
+    let manual_error = session
+        .compact(None)
+        .await
+        .expect_err("manual compaction remains available during the cooldown");
+    assert!(manual_error.message().contains("429 Too Many Requests"));
+    assert_eq!(summary_requests.load(Ordering::SeqCst), 4);
+
+    session
+        .set_model(session.model())
+        .await
+        .expect("model selection clears the cooldown");
+    let continued = session
+        .run_auto_compaction("threshold", false, false)
+        .await
+        .expect("automatic compaction after model selection");
+    assert!(!continued);
+    assert_eq!(summary_requests.load(Ordering::SeqCst), 5);
+
+    let errors = compaction_errors.lock().expect("compaction errors").clone();
+    assert_eq!(errors.len(), MAX_CONSECUTIVE_COMPACTION_FAILURES as usize + 2);
+    assert!(
+        errors
+            .last()
+            .expect("model-selected failure")
+            .contains("429 Too Many Requests")
+    );
+    session.dispose();
+}
+
+#[tokio::test]
+async fn transient_background_failure_waits_before_restarting() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let request_count = Arc::new(AtomicUsize::new(0));
+    let request_count_for_stream = Arc::clone(&request_count);
+    let stream_started = Arc::new(tokio::sync::Notify::new());
+    let release_stream = Arc::new(tokio::sync::Semaphore::new(0));
+    let stream_started_for_stream = Arc::clone(&stream_started);
+    let release_stream_for_stream = Arc::clone(&release_stream);
+    let stream_fn: StreamFn = Arc::new(move |_, _, _| {
+        let request_count = Arc::clone(&request_count_for_stream);
+        let stream_started = Arc::clone(&stream_started_for_stream);
+        let release_stream = Arc::clone(&release_stream_for_stream);
+        Box::pin(async move {
+            request_count.fetch_add(1, Ordering::SeqCst);
+            stream_started.notify_one();
+            release_stream
+                .acquire()
+                .await
+                .expect("release background stream")
+                .forget();
+            Err(AgentError::new("Request timed out"))
+        })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("start first background compaction");
+    let first_generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .expect("first background cache")
+        .generation
+        .clone();
+    stream_started.notified().await;
+    release_stream.add_permits(1);
+    first_generation.await;
+    assert_eq!(request_count.load(Ordering::SeqCst), 1);
+
+    let taken = session
+        .take_background_compaction()
+        .await
+        .expect("take failed background cache");
+    assert!(taken.is_none());
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("attempt a background retry before the local deadline");
+    let retry_generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .map(|cache| cache.generation.clone());
+    if let Some(generation) = retry_generation {
+        stream_started.notified().await;
+        release_stream.add_permits(1);
+        generation.await;
+    }
+
+    assert_eq!(
+        request_count.load(Ordering::SeqCst),
+        1,
+        "a retryable failure must block a new background request during its cooldown"
+    );
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+
+    *lock(&session.inner.background_compaction_retry_at_ms) = pi_js_compat::date::js_now_millis() - 1.0;
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("start background compaction after the local deadline");
+    let retry_generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .expect("background cache after the local deadline")
+        .generation
+        .clone();
+    stream_started.notified().await;
+    release_stream.add_permits(1);
+    retry_generation.await;
+    assert_eq!(request_count.load(Ordering::SeqCst), 2);
+    session.dispose();
+}

@@ -196,6 +196,32 @@ fn done_error_matches_frozen_rpc_session_events() {
 }
 
 #[test]
+fn rpc_emits_agent_settled_after_agent_end() {
+    let (mut session, _root) = Session::start();
+    let (source, native) = session.command(json!({"id":"prompt","type":"prompt","message":"hello"}));
+    session.assert_same(&source, &native);
+    let agent_end = |line: &str| line.contains("\"type\":\"agent_end\"");
+    let source_agent_end = session.ts.wait_for(agent_end);
+    let native_agent_end = session.rust.wait_for(agent_end);
+    session.assert_same(&source_agent_end, &native_agent_end);
+    let agent_settled = |line: &str| line.contains("\"type\":\"agent_settled\"");
+    let source_settled = session.ts.wait_for(agent_settled);
+    let native_settled = session.rust.wait_for(agent_settled);
+    session.assert_same(&source_settled, &native_settled);
+    assert_eq!(
+        serde_json::from_str::<Value>(&source_settled).unwrap(),
+        json!({"type":"agent_settled","aborted":false})
+    );
+    let (_, source_exit, source_error) = session.ts.finish();
+    let (_, native_exit, native_error) = session.rust.finish();
+    assert_eq!(source_exit, native_exit);
+    assert_eq!(
+        session.normalizer.normalize(&source_error),
+        session.normalizer.normalize(&native_error)
+    );
+}
+
+#[test]
 fn rpc_callable_status_evaluates_undefined_and_preserves_original_throw() {
     for config in [r#"{"status":"value"}"#, r#"{"status":"omit"}"#, r#"{"status":"throw"}"#] {
         let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", config)]);

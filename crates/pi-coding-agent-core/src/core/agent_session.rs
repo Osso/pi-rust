@@ -35,6 +35,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::compaction_retry::CompactionRetryState;
 use crate::core::defaults::DEFAULT_THINKING_LEVEL;
 use crate::core::model_registry::{ModelRegistry, ResolvedRequestAuth};
 use crate::core::model_resolver::{ScopedModel, find_exact_model_reference_match, resolve_model_scope};
@@ -522,6 +523,7 @@ pub enum AgentSessionEvent {
     Agent(AgentEvent),
     Message(AgentMessageEvent),
     AgentEnd(AgentEndEvent),
+    AgentSettled(AgentSettledEvent),
     QueueUpdate(QueueUpdateEvent),
     SteeringMessageQueued(SteeringMessageQueuedEvent),
     CompactionStart(CompactionStartEvent),
@@ -578,6 +580,13 @@ impl AgentEndEvent {
             session_continuation,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentSettledEvent {
+    #[serde(rename = "type")]
+    pub event_type: &'static str,
+    pub aborted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1058,9 +1067,9 @@ struct Inner {
     supervisor_review_cancellation_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     retry_attempt: AtomicU64,
     retry_abort_controller: Mutex<Option<AbortController>>,
-    quota_fallback_visited_providers: Mutex<HashSet<String>>,
     compaction_abort_controller: Mutex<Option<AbortController>>,
     auto_compaction_abort_controller: Mutex<Option<AbortController>>,
+    compaction_retry: Mutex<CompactionRetryState>,
     compaction_summary_materialization_abort_controller: Mutex<Option<AbortController>>,
     branch_summary_abort_controller: Mutex<Option<AbortController>>,
     pending_bash_messages: Mutex<Vec<BashExecutionMessage>>,
@@ -1099,6 +1108,7 @@ struct Inner {
     terminal_outbox_last_cleanup_at: Mutex<Option<i64>>,
     multi_agent_active_tools: Mutex<Vec<(String, ActiveTool)>>,
     background_compaction_cache: Mutex<Option<BackgroundCompactionCache>>,
+    background_compaction_retry_at_ms: Mutex<f64>,
     runtime_mailbox_drain_lock: tokio::sync::Mutex<()>,
     runtime_mailbox_steering_agent_ids: Mutex<Vec<JsString>>,
     runtime_mailbox_acceptance: Mutex<crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptance>,
@@ -1169,6 +1179,7 @@ struct BackgroundCompactionCache {
 }
 
 const BACKGROUND_COMPACTION_CONTEXT_RATIO: f64 = 0.7;
+const BACKGROUND_COMPACTION_RETRY_DELAY_MS: f64 = 60_000.0;
 
 enum CompactionExtensionDecision {
     None,
@@ -1490,9 +1501,9 @@ impl AgentSession {
             supervisor_review_cancellation_handler: Mutex::new(None),
             retry_attempt: AtomicU64::new(0),
             retry_abort_controller: Mutex::new(None),
-            quota_fallback_visited_providers: Mutex::new(HashSet::new()),
             compaction_abort_controller: Mutex::new(None),
             auto_compaction_abort_controller: Mutex::new(None),
+            compaction_retry: Mutex::new(CompactionRetryState::default()),
             compaction_summary_materialization_abort_controller: Mutex::new(None),
             branch_summary_abort_controller: Mutex::new(None),
             pending_bash_messages: Mutex::new(Vec::new()),
@@ -1531,6 +1542,7 @@ impl AgentSession {
             terminal_outbox_last_cleanup_at: Mutex::new(None),
             multi_agent_active_tools: Mutex::new(Vec::new()),
             background_compaction_cache: Mutex::new(None),
+            background_compaction_retry_at_ms: Mutex::new(0.0),
             runtime_mailbox_drain_lock: tokio::sync::Mutex::new(()),
             runtime_mailbox_steering_agent_ids: Mutex::new(Vec::new()),
             runtime_mailbox_acceptance: Mutex::new(Default::default()),
@@ -3885,7 +3897,33 @@ impl AgentSession {
         self.start_background_compaction(context_tokens, context_window)
     }
 
+    fn compaction_retry_cooldown_active(&self) -> bool {
+        let now_ms = pi_js_compat::date::js_now_millis();
+        self.compaction_retry_cooldown_active_at(now_ms)
+    }
+
+    fn compaction_retry_cooldown_active_at(&self, now_ms: f64) -> bool {
+        lock(&self.inner.compaction_retry).should_block_auto_compaction(now_ms)
+    }
+
+    fn background_compaction_retry_active(&self, now_ms: f64) -> bool {
+        now_ms < *lock(&self.inner.background_compaction_retry_at_ms)
+    }
+
+    fn record_compaction_failure(&self, error_message: &JsString) {
+        let now_ms = pi_js_compat::date::js_now_millis();
+        lock(&self.inner.compaction_retry).record_failure(error_message, now_ms);
+    }
+
+    fn clear_compaction_failure(&self) {
+        lock(&self.inner.compaction_retry).clear();
+    }
+
     fn start_background_compaction(&self, context_tokens: f64, context_window: f64) -> Result<(), AgentSessionError> {
+        let now_ms = pi_js_compat::date::js_now_millis();
+        if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
+            return Ok(());
+        }
         if context_window <= 0.0 {
             return Ok(());
         }
@@ -3901,7 +3939,13 @@ impl AgentSession {
         if context_tokens < start_tokens {
             return Ok(());
         }
-        if lock(&self.inner.background_compaction_cache).is_some()
+        let now_ms = pi_js_compat::date::js_now_millis();
+        let background_cache_or_retry_active = {
+            let cache = lock(&self.inner.background_compaction_cache);
+            let retry_at_ms = *lock(&self.inner.background_compaction_retry_at_ms);
+            cache.is_some() || now_ms < retry_at_ms
+        };
+        if background_cache_or_retry_active
             || lock(&self.inner.auto_compaction_abort_controller).is_some()
             || lock(&self.inner.compaction_abort_controller).is_some()
         {
@@ -4004,21 +4048,34 @@ impl AgentSession {
             return;
         }
         let mut cache_guard = lock(&self.inner.background_compaction_cache);
-        let Some(cache) = cache_guard.as_mut().filter(|cache| cache.token == token) else {
+        let Some(mut cache) = cache_guard.take() else {
             return;
         };
+        if cache.token != token {
+            *cache_guard = Some(cache);
+            return;
+        }
         match generated {
             Ok(compaction) => {
                 cache.compaction = Some(compaction);
                 cache.from_extension = from_extension;
                 cache.generation_duration_ms = Some(now_millis() - started_at);
                 cache.state = BackgroundCompactionState::Ready;
+                *cache_guard = Some(cache);
                 drop(cache_guard);
                 self.schedule_background_compaction_install(token);
             }
             Err(error) => {
-                cache.state = BackgroundCompactionState::Failed;
+                self.record_compaction_failure(error.message());
                 eprintln!("Background compaction cache generation failed: {error}");
+                let retryable = pi_ai::utils::retry::classify_provider_error_text(error.message(), None).retryable;
+                if retryable {
+                    let retry_at_ms = pi_js_compat::date::js_now_millis() + BACKGROUND_COMPACTION_RETRY_DELAY_MS;
+                    *lock(&self.inner.background_compaction_retry_at_ms) = retry_at_ms;
+                } else {
+                    cache.state = BackgroundCompactionState::Failed;
+                    *cache_guard = Some(cache);
+                }
             }
         }
     }
@@ -4211,7 +4268,6 @@ impl AgentSession {
                 }
                 self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
                 self.inner.length_recovery_attempted.store(false, Ordering::SeqCst);
-                lock(&self.inner.quota_fallback_visited_providers).clear();
                 let text = user_message_text(&user.content);
                 if text.is_empty() {
                     return;
@@ -4358,9 +4414,6 @@ impl AgentSession {
             let AgentMessage::Assistant(assistant) = message else {
                 continue;
             };
-            if self.find_quota_fallback_model(assistant)?.is_some() {
-                return Ok(true);
-            }
             let settings = lock(&self.inner.settings_manager)
                 .get_retry_settings()
                 .map_err(|failure| error(failure.message().clone()))?;
@@ -4488,11 +4541,12 @@ impl AgentSession {
             Ok(()) => self.continue_post_agent_runs(&dispatch).await,
             Err(error) => Err(error),
         };
-        self.finish_thinking_timeout_dispatch(&dispatch, result.as_ref().err());
+        self.finish_thinking_timeout_dispatch(&dispatch, result.as_ref().err())
+            .await;
         result
     }
 
-    fn finish_thinking_timeout_dispatch(
+    async fn finish_thinking_timeout_dispatch(
         &self,
         dispatch: &Arc<Mutex<ThinkingTimeoutDispatch>>,
         final_error: Option<&AgentSessionError>,
@@ -4532,6 +4586,19 @@ impl AgentSession {
         *lock(&self.inner.system_prompt_override) = None;
         self.flush_pending_bash_messages();
         self.schedule_idle_compaction();
+        let aborted = cancelled
+            || (final_error.is_none()
+                && self
+                    .find_last_assistant_message()
+                    .is_some_and(|message| message.stop_reason == StopReason::Aborted));
+        let runner = self.runner();
+        let event = AgentSettledEvent {
+            event_type: "agent_settled",
+            aborted,
+        };
+        runner
+            .emit_agent_settled_before(|| self.emit(AgentSessionEvent::AgentSettled(event)))
+            .await;
     }
 
     async fn continue_post_agent_runs(
@@ -5286,6 +5353,7 @@ impl AgentSession {
             model_thinking_level(thinking_level),
         ));
         self.publish_child_agent_model(&model, effective)?;
+        self.clear_compaction_failure();
         let previous_model = self.inner.agent.model();
         self.inner.agent.set_model(model.clone());
         lock(&self.inner.session_manager)
@@ -5491,60 +5559,6 @@ impl AgentSession {
             return false;
         }
         pi_ai::utils::retry::is_retryable_assistant_error(message)
-    }
-
-    fn find_quota_fallback_model(
-        &self,
-        message: &AssistantMessage,
-    ) -> Result<Option<Model>, pi_js_compat::node_error::NativeNodeError> {
-        use crate::core::codex_quota_fallback::{CODEX_FALLBACK_PROVIDERS, is_quota_exhaustion_error};
-
-        if !is_quota_exhaustion_error(message) {
-            return Ok(None);
-        }
-        let current_model = self.inner.agent.model();
-        if message.provider != current_model.provider || message.model != current_model.id {
-            return Ok(None);
-        }
-        let Some((_, providers)) = CODEX_FALLBACK_PROVIDERS
-            .iter()
-            .find(|(provider, _)| *provider == message.provider)
-        else {
-            return Ok(None);
-        };
-        for provider in providers {
-            if lock(&self.inner.quota_fallback_visited_providers).contains(*provider) {
-                continue;
-            }
-            if let Some(fallback) = self.inner.model_registry.find(*provider, &message.model)
-                && self.inner.model_registry.has_configured_auth(&fallback)?
-            {
-                return Ok(Some(fallback));
-            }
-        }
-        Ok(None)
-    }
-
-    async fn prepare_quota_fallback(&self, message: &AssistantMessage) -> Result<bool, AgentSessionError> {
-        let Some(fallback_model) = self.find_quota_fallback_model(message)? else {
-            return Ok(false);
-        };
-        lock(&self.inner.quota_fallback_visited_providers).insert(message.provider.clone());
-        let messages = self.inner.agent.messages();
-        if matches!(messages.last(), Some(AgentMessage::Assistant(_))) {
-            self.inner.agent.truncate_messages(messages.len() - 1);
-        }
-        let previous_model = self.inner.agent.model();
-        self.inner.agent.set_model(fallback_model.clone());
-        lock(&self.inner.session_manager)
-            .set_session_model(
-                &JsString::from(&fallback_model.provider),
-                &JsString::from(&fallback_model.id),
-            )
-            .map_err(AgentSessionError::from)?;
-        self.emit_model_select(&fallback_model, Some(&previous_model), ModelSelectSource::Fallback)
-            .await;
-        Ok(true)
     }
 
     async fn prepare_retry(&self, message: &AssistantMessage) -> Result<bool, AgentSessionError> {
@@ -6230,6 +6244,7 @@ impl AgentSession {
                     will_retry: should_continue,
                     error_message: None,
                 })));
+                self.clear_compaction_failure();
                 self.reconnect_to_agent();
                 if should_continue {
                     self.continue_after_manual_compaction(was_running_agent_turn, guard)
@@ -6238,7 +6253,10 @@ impl AgentSession {
                 Ok(compaction_result)
             }
             Err(error) => {
-                let aborted = error.message() == "Compaction cancelled";
+                let aborted = controller_abort.signal().aborted();
+                if !aborted {
+                    self.record_compaction_failure(error.message());
+                }
                 self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: "manual".to_owned(),
@@ -6803,6 +6821,9 @@ impl AgentSession {
         continue_after_compaction: bool,
     ) -> Result<bool, AgentSessionError> {
         let settings = compaction_settings(&self.inner.settings_manager)?;
+        if self.compaction_retry_cooldown_active() {
+            return Ok(false);
+        }
         let cached = self.take_background_compaction().await?;
         let path_entries = cached
             .as_ref()
@@ -6915,6 +6936,7 @@ impl AgentSession {
         };
         let should_continue = match result {
             Ok((compaction_result, _)) => {
+                self.clear_compaction_failure();
                 self.emit_session_compact_event(&compaction_result.summary, from_extension, reason, will_retry)
                     .await;
                 self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
@@ -6938,7 +6960,10 @@ impl AgentSession {
                 }
             }
             Err(error) => {
-                let aborted = abort.aborted() || error.message() == "Compaction cancelled";
+                let aborted = abort.aborted();
+                if !aborted {
+                    self.record_compaction_failure(error.message());
+                }
                 self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: reason.to_owned(),
@@ -7293,6 +7318,11 @@ impl AgentSession {
         target_id: &JsString,
         options: NavigateTreeOptions,
     ) -> Result<NavigateTreeResult, AgentSessionError> {
+        if self.is_streaming() {
+            return Err(error(
+                "Wait for the current response to finish before navigating the session tree.",
+            ));
+        }
         let (old_leaf_id, target_entry, entries_to_summarize, common_ancestor_id) = {
             let manager = lock(&self.inner.session_manager);
             let old_leaf_id = manager.get_leaf_id().cloned();
@@ -9224,3 +9254,6 @@ mod supervisor_project_failure_tests {
         session.dispose();
     }
 }
+
+#[cfg(test)]
+mod compaction_retry_tests;

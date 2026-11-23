@@ -95,7 +95,7 @@ HandlerError retains one boxed source variant (native error or CallbackError). F
 | Session events (`SessionStart` … `SessionTree`) | same names; `SessionEntry`/`CompactionEntry`/`BranchSummaryEntry` reused | differential `session_events` |
 | `RuntimeMailboxEvent` | same name (`RuntimeMailboxMessage` reused) | differential `mailbox` |
 | Agent events (`Context` … `ToolExecutionEnd`) | same names (`AgentMessage`, `AssistantMessageEvent`, `ToolResultMessage` reused) | differential `dispatch`, `errors` |
-| `ModelSelectEvent`, `ThinkingLevelSelectEvent` | same names (`ThinkingLevel` from agent-core) | compile-time |
+| `ModelSelectEvent`, `ModelSelectSource` (`set`/`cycle`/`restore`), `ThinkingLevelSelectEvent` | same names (`ThinkingLevel` from agent-core) | `example_model_status`, compile-time |
 | `UserBashEvent/Result` | same names; typed BashOperations and BashResult | differential `dispatch` |
 | `InputEvent`, `InputEventResult`, `InputSource` | same names; `InputImages` carries array identity | differential `input`, `input_images` |
 | `ToolCallEvent`, `ToolResultEvent`, unions, guards | single structs + `ToolName` + guards | differential `dispatch`, `errors`; `gates_and_reviewers_patch_tool_input` |

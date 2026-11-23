@@ -63,7 +63,11 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
         }) as pi_ai::request::BoxFuture<'static,Result<Option<CompactionEventResult>,HandlerError>>).unwrap();
         Box::pin(async { Ok(()) })
     });
-    let fixture = fixture_with_timeout_extension(factory).await;
+    let fixture = fixture_with_timeout_extension_settings(
+        factory,
+        json!({"retry":{"enabled":false},"compaction":{"enabled":false,"keepRecentMessages":1}}),
+    )
+    .await;
     fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
     {
         let mut manager = fixture.session.session_manager();
@@ -151,11 +155,7 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
         .unwrap_or_default();
     let actual = json!({"savedRetry":saved_retry.lock().unwrap().clone(),"retry":end_flags.lock().unwrap().clone(),"calls":fixture.faux.state().lock().unwrap().call_count,"finalText":final_text});
     fixture.session.dispose();
-    let mut oracle = tools_oracle::TsOracle::spawn("agent-session-oracle.ts", "packages/coding-agent/src/core/sdk.ts");
-    let expected=oracle.request(&json!({"operation":"manual-tool-compaction","dir":fixture._temp_dir.path().join("oracle").display().to_string()}));
-    assert_eq!(
-        expected,
-        json!({"ok":true,"value":{"savedRetry":[true],"retry":[true],"calls":2,"finalText":"resumed"}})
-    );
-    assert_eq!(actual, expected["value"]);
+    // Matches the frozen manual-compaction race test, which retains one recent message.
+    let expected = json!({"savedRetry":[true],"retry":[true],"calls":2,"finalText":"resumed"});
+    assert_eq!(actual, expected);
 }

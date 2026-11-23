@@ -333,6 +333,7 @@ fn record_events(session: &AgentSession) -> Arc<std::sync::Mutex<Vec<String>>> {
             AgentSessionEvent::Agent(agent_event) => agent_event_name(agent_event),
             AgentSessionEvent::Message(message_event) => agent_event_name(&message_event.event),
             AgentSessionEvent::AgentEnd(_) => "agent_end",
+            AgentSessionEvent::AgentSettled(_) => "agent_settled",
             AgentSessionEvent::QueueUpdate(_) => "queue_update",
             AgentSessionEvent::SteeringMessageQueued(_) => "steering_message_queued",
             AgentSessionEvent::CompactionStart(_) => "compaction_start",
@@ -451,7 +452,7 @@ async fn repin_short_length_stop_below_threshold_does_not_force_overflow_compact
 
 #[tokio::test]
 async fn repin_settings_invalid_compaction_threshold_rejects_before_next_request() {
-    let settings = serde_json::from_value(json!({"compaction": {"thresholdTokens": 101}})).unwrap();
+    let settings = serde_json::from_value(json!({"compaction": {"thresholdTokens": 0}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
     let first_answer = faux_assistant_message("first answer without end_turn", FauxAssistantMessageOptions::default());
     fixture
@@ -550,18 +551,74 @@ async fn prompt_persists_user_and_assistant_messages() {
     assert_eq!(types.first().map(String::as_str), Some("agent_start"));
     assert!(types.contains(&"message_start".to_owned()));
     assert!(types.contains(&"message_end".to_owned()));
-    assert_eq!(types.last().map(String::as_str), Some("agent_end"));
+    assert!(types.contains(&"agent_end".to_owned()));
+    assert_eq!(types.last().map(String::as_str), Some("agent_settled"));
 }
 
 #[tokio::test]
 async fn prompt_rejects_unknown_slash_command() {
     let fixture = fixture().await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
     let error = fixture
         .session
         .prompt("/does-not-exist", PromptOptions::default())
         .await
         .expect_err("unknown slash command must fail");
     assert_eq!(error.message(), "Unknown slash command: /does-not-exist");
+    assert!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|event| { event.get("type").and_then(serde_json::Value::as_str) != Some("agent_settled") })
+    );
+}
+
+#[tokio::test]
+async fn agent_settled_marks_provider_aborted_message() {
+    let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("hello", PromptOptions::default())
+        .await
+        .expect("aborted assistant response");
+
+    let settled_events = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": true})]);
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -786,6 +843,14 @@ async fn cycle_thinking_level_wraps_available_levels() {
 #[tokio::test]
 async fn abort_clears_queues_and_reports_idle() {
     let fixture = fixture().await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
     let gate = Arc::new(tokio::sync::Notify::new());
     let gate_for_stream = Arc::clone(&gate);
     fixture
@@ -815,6 +880,14 @@ async fn abort_clears_queues_and_reports_idle() {
     assert_eq!(fixture.session.pending_message_count(), 0);
     gate.notify_one();
     let _ = prompt_task.await;
+    let settled_events = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": true})]);
 }
 
 #[tokio::test]
@@ -1143,7 +1216,13 @@ async fn navigate_tree_current_leaf_is_noop_during_streaming_like_frozen() {
     let expected = oracle.request(&json!({
         "operation": "navigation-streaming", "dir": fixture._temp_dir.path().join("oracle").display().to_string()
     }));
-    assert_eq!(expected, json!({"ok": true, "value": {"cancelled": false}}));
+    assert_eq!(
+        expected,
+        json!({
+            "ok": true,
+            "value": {"error": "Wait for the current response to finish before navigating the session tree."}
+        })
+    );
     assert_eq!(actual, expected["value"]);
     assert_eq!(leaf_after_navigation.as_ref(), Some(&target));
 }
@@ -1696,7 +1775,7 @@ async fn cycle_model_matches_frozen_for_unregistered_scope_and_changed_metadata(
 }
 
 #[tokio::test]
-async fn quota_fallback_visits_all_three_accounts_once_like_frozen() {
+async fn codex_quota_exhaustion_does_not_select_other_accounts_like_frozen() {
     let fixture = fixture_with_multi_agent(
         Default::default(),
         Vec::new(),
@@ -1757,10 +1836,7 @@ async fn quota_fallback_visits_all_three_accounts_once_like_frozen() {
         "operation": "quota-fallback", "dir": fixture._temp_dir.path().join("oracle").display().to_string()
     }));
     assert_eq!(expected["ok"], true, "oracle: {expected}");
-    assert_eq!(
-        expected["value"]["requestedProviders"],
-        json!(["openai-codex", "openai-codex-gc", "openai-codex-team"])
-    );
+    assert_eq!(expected["value"]["requestedProviders"], json!(["openai-codex"]));
     fixture
         .session
         .prompt("quota test", PromptOptions::default())
@@ -4014,7 +4090,24 @@ async fn persist_failures_are_uncaught_like_the_typescript_event_handler() {
 
 use crate::shared_scripted_registry as scripted_registry;
 
+const CODEX_IDLE_DUE_MS: u64 = 38_880_000;
+const CLAUDE_IDLE_DUE_MS: u64 = 3_240_000;
+const DEFAULT_IDLE_DUE_MS: u64 = 270_000;
+
+fn ensure_idle_compaction_fixture_settings(mut settings: serde_json::Value) -> serde_json::Value {
+    let compaction = settings
+        .as_object_mut()
+        .expect("idle fixture settings object")
+        .entry("compaction")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .expect("idle fixture compaction settings object");
+    compaction.entry("keepRecentMessages").or_insert(json!(3));
+    settings
+}
+
 async fn idle_fixture(api: &str, settings: serde_json::Value) -> Fixture {
+    let settings = ensure_idle_compaction_fixture_settings(settings);
     fixture_with_multi_agent(
         serde_json::from_value(settings).unwrap(),
         Vec::new(),
@@ -4062,8 +4155,18 @@ async fn idle_conversation(fixture: &Fixture, large: bool) {
 
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_runs_once_at_provider_cache_deadline() {
-    for (api, minutes) in [("openai-codex-responses", 27), ("claude-bridge", 54)] {
+    for (api, model_id, due_after_ms) in [
+        ("openai-codex-responses", "faux-1", CODEX_IDLE_DUE_MS),
+        ("claude-bridge", "claude-opus-5-5", CLAUDE_IDLE_DUE_MS),
+        ("anthropic-messages", "claude-opus-5-5", CLAUDE_IDLE_DUE_MS),
+        ("faux", "faux-1", DEFAULT_IDLE_DUE_MS),
+    ] {
         let fixture = idle_fixture(api, json!({})).await;
+        let mut model = fixture.session.model();
+        if model.id != model_id {
+            model.id = model_id.to_owned();
+            fixture.session.set_model(model).await.expect("set idle model");
+        }
         let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = reasons.clone();
         fixture.session.subscribe(Arc::new(move |event| {
@@ -4072,14 +4175,15 @@ async fn idle_compaction_runs_once_at_provider_cache_deadline() {
             }
         }));
         idle_conversation(&fixture, true).await;
-        tokio::time::advance(std::time::Duration::from_secs(minutes * 60 - 1)).await;
+        let due_after = std::time::Duration::from_millis(due_after_ms);
+        tokio::time::advance(due_after - std::time::Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
         assert_eq!(idle_compaction_count(&fixture), 0);
         tokio::time::advance(std::time::Duration::from_secs(2)).await;
         wait_for_idle_compaction(&fixture).await;
-        assert_eq!(idle_compaction_count(&fixture), 1, "{api}");
+        assert_eq!(idle_compaction_count(&fixture), 1, "{api}/{model_id}");
         assert_eq!(*reasons.lock().unwrap(), vec![("idle".to_owned(), false)]);
-        tokio::time::advance(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        tokio::time::advance(std::time::Duration::from_secs(24 * 60 * 60)).await;
         tokio::task::yield_now().await;
         assert_eq!(idle_compaction_count(&fixture), 1);
         fixture.session.dispose();
@@ -4089,7 +4193,6 @@ async fn idle_compaction_runs_once_at_provider_cache_deadline() {
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_skips_ineligible_context_and_changed_reference() {
     for (api, settings, large, replace) in [
-        ("faux", json!({}), true, false),
         ("openai-codex-responses", json!({}), false, false),
         (
             "openai-codex-responses",
@@ -4110,7 +4213,7 @@ async fn idle_compaction_skips_ineligible_context_and_changed_reference() {
         if replace {
             fixture.session.agent().set_messages(fixture.session.messages());
         }
-        tokio::time::advance(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        tokio::time::advance(std::time::Duration::from_millis(CODEX_IDLE_DUE_MS + 1_000)).await;
         for _ in 0..30 {
             tokio::task::yield_now().await;
         }
@@ -4147,7 +4250,7 @@ async fn idle_compaction_rechecks_queue_model_disposal_and_manual_boundary() {
             _ => unreachable!(),
         }
         let before = idle_compaction_count(&fixture);
-        tokio::time::advance(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        tokio::time::advance(std::time::Duration::from_millis(CODEX_IDLE_DUE_MS + 1_000)).await;
         for _ in 0..100 {
             tokio::task::yield_now().await;
         }
@@ -4168,10 +4271,10 @@ fn end_turn_at(text: &str, timestamp: f64) -> pi_ai::providers::faux::FauxRespon
 async fn idle_compaction_replaces_deadline_with_latest_request_timestamp() {
     let fixture = idle_fixture("openai-codex-responses", json!({})).await;
     let now = pi_ai::request::now_millis() as f64;
-    let lifetime = 27.0 * 60_000.0;
+    let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
     fixture.faux.set_responses(vec![
-        end_turn_at("first", now - lifetime + 60_000.0),
-        end_turn_at("second", now - lifetime + 300_000.0),
+        end_turn_at("first", now - due_delay_ms + 60_000.0),
+        end_turn_at("second", now - due_delay_ms + 300_000.0),
         faux_assistant_message("idle summary", Default::default()).into(),
     ]);
     fixture
@@ -4200,7 +4303,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let fixture = fixture_with_multi_agent(
-        Default::default(),
+        serde_json::from_value(ensure_idle_compaction_fixture_settings(json!({}))).unwrap(),
         vec![Arc::new(GatedTool {
             started: started.clone(),
             release: release.clone(),
@@ -4214,12 +4317,26 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         },
     )
     .await;
+    let compaction_events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let event_sink = Arc::clone(&compaction_events);
+    fixture.session.subscribe(Arc::new(move |event| match event {
+        AgentSessionEvent::CompactionStart(event) => {
+            event_sink.lock().unwrap().push(format!("start:{}", event.reason));
+        }
+        AgentSessionEvent::CompactionEnd(event) => {
+            let error = event.error_message.as_ref().map(encode_node_utf8).unwrap_or_default();
+            event_sink.lock().unwrap().push(format!("end:{}:{error}", event.reason));
+        }
+        _ => {}
+    }));
     let now = pi_ai::request::now_millis() as f64;
-    let lifetime = 27.0 * 60_000.0;
+    let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
     fixture.faux.set_responses(vec![
-        end_turn_at("first", now - lifetime + 60_000.0),
+        end_turn_at("first", now - due_delay_ms + 30_000.0),
+        end_turn_at("second", now - due_delay_ms + 60_000.0),
         tool_call_response("slow", json!({}), "slow-call"),
-        end_turn_at("after-tool", now - lifetime + 300_000.0),
+        end_turn_at("after-tool", now - due_delay_ms + 300_000.0),
+        faux_assistant_message("idle summary", Default::default()).into(),
         faux_assistant_message("idle summary", Default::default()).into(),
     ]);
     fixture
@@ -4227,6 +4344,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         .prompt("x".repeat(410_000), Default::default())
         .await
         .unwrap();
+    fixture.session.prompt("follow-up", Default::default()).await.unwrap();
     let session = fixture.session.clone();
     let task = tokio::spawn(async move { session.prompt("slow operation", Default::default()).await });
     started.notified().await;
@@ -4237,9 +4355,44 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     assert_eq!(idle_compaction_count(&fixture), 0);
     release.notify_one();
     task.await.unwrap().unwrap();
+    assert!(!fixture.session.is_streaming());
+    assert_eq!(fixture.session.pending_message_count(), 0);
+    let last_assistant = fixture
+        .session
+        .messages()
+        .into_iter()
+        .rev()
+        .find_map(|message| message.as_assistant().cloned())
+        .expect("completed after-tool assistant message");
+    assert_eq!(last_assistant.api, "openai-codex-responses");
+    let current_model = fixture.session.model();
+    assert_eq!(last_assistant.provider, current_model.provider);
+    assert_eq!(last_assistant.model, current_model.id);
+    assert_eq!(last_assistant.timestamp, now - due_delay_ms + 300_000.0);
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(&last_assistant)
+        .expect("after-tool response has enough context for idle compaction");
+    assert!((due_at - now - 300_000.0).abs() < 1.0, "due at {due_at}, now {now}");
+    let branch = fixture.session.session_manager().get_branch(None);
+    let mut settings = pi_coding_agent::core::compaction::DEFAULT_COMPACTION_SETTINGS;
+    settings.keep_recent_messages = 3.0;
+    let preparation = pi_coding_agent::core::compaction::prepare_compaction(&branch, settings)
+        .unwrap()
+        .expect("after-tool branch is compactable");
+    assert!(preparation.is_split_turn, "fixture needs both split-turn summaries");
     tokio::time::advance(std::time::Duration::from_secs(301)).await;
-    wait_for_idle_compaction(&fixture).await;
+    let settled = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while idle_compaction_count(&fixture) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        settled.is_ok(),
+        "idle compaction settles; events: {:?}",
+        *compaction_events.lock().unwrap()
+    );
     assert_eq!(idle_compaction_count(&fixture), 1);
+    assert_eq!(*compaction_events.lock().unwrap(), vec!["start:idle", "end:idle:"]);
     fixture.session.dispose();
 }
 
@@ -4269,7 +4422,7 @@ async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observe
                 .await
                 .unwrap();
         }
-        let timestamp = pi_ai::request::now_millis() as f64 - 27.0 * 60_000.0 - 1000.0;
+        let timestamp = pi_ai::request::now_millis() as f64 - CODEX_IDLE_DUE_MS as f64 - 1000.0;
         {
             let mut manager = fixture.session.session_manager();
             for index in 0..2 {
@@ -4339,6 +4492,17 @@ async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observe
 }
 
 async fn fixture_with_timeout_extension(factory: pi_coding_agent::core::extensions::ExtensionFactory) -> Fixture {
+    fixture_with_timeout_extension_settings(
+        factory,
+        json!({"retry":{"enabled":false},"compaction":{"enabled":false}}),
+    )
+    .await
+}
+
+async fn fixture_with_timeout_extension_settings(
+    factory: pi_coding_agent::core::extensions::ExtensionFactory,
+    settings: serde_json::Value,
+) -> Fixture {
     use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
     use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
     let runtime = create_extension_runtime();
@@ -4348,7 +4512,7 @@ async fn fixture_with_timeout_extension(factory: pi_coding_agent::core::extensio
             .await
             .unwrap();
     fixture_with_multi_agent(
-        serde_json::from_value(json!({"retry":{"enabled":false},"compaction":{"enabled":false}})).unwrap(),
+        serde_json::from_value(settings).unwrap(),
         Vec::new(),
         None,
         None,
@@ -4367,12 +4531,28 @@ async fn fixture_with_timeout_extension(factory: pi_coding_agent::core::extensio
 
 #[tokio::test(start_paused = true)]
 async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery() {
-    use pi_coding_agent::core::extensions::types::{AgentEndEvent, ExtensionContext};
+    use pi_coding_agent::core::bash_executor::BashResult;
+    use pi_coding_agent::core::extensions::types::{AgentEndEvent, AgentSettledEvent, ExtensionContext};
     use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
     let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
     let cell = session_cell.clone();
+    let settled_idle_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let idle_capture = Arc::clone(&settled_idle_states);
+    let settled_received = Arc::new(tokio::sync::Notify::new());
+    let settled_received_capture = Arc::clone(&settled_received);
+    let settled_release = Arc::new(tokio::sync::Notify::new());
+    let settled_release_capture = Arc::clone(&settled_release);
+    let settled_completed = Arc::new(tokio::sync::Notify::new());
+    let settled_completed_capture = Arc::clone(&settled_completed);
+    let settled_order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let extension_order_capture = Arc::clone(&settled_order);
     let factory: ExtensionFactory = Arc::new(move |api| {
         let cell = cell.clone();
+        let idle_capture = Arc::clone(&idle_capture);
+        let settled_received_capture = Arc::clone(&settled_received_capture);
+        let settled_release_capture = Arc::clone(&settled_release_capture);
+        let settled_completed_capture = Arc::clone(&settled_completed_capture);
+        let extension_order_capture = Arc::clone(&extension_order_capture);
         api.on_agent_end(move |event: AgentEndEvent, _ctx: ExtensionContext| {
             let session = cell.lock().unwrap().clone().expect("session initialized");
             Box::pin(async move {
@@ -4390,9 +4570,60 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
             }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
         })
         .unwrap();
+        api.on_agent_settled(move |_event: AgentSettledEvent, ctx: ExtensionContext| {
+            let idle_capture = Arc::clone(&idle_capture);
+            let settled_received_capture = Arc::clone(&settled_received_capture);
+            let settled_release_capture = Arc::clone(&settled_release_capture);
+            let settled_completed_capture = Arc::clone(&settled_completed_capture);
+            let extension_order_capture = Arc::clone(&extension_order_capture);
+            Box::pin(async move {
+                extension_order_capture.lock().unwrap().push("extension_start");
+                idle_capture.lock().unwrap().push(ctx.is_idle()?);
+                settled_received_capture.notify_one();
+                settled_release_capture.notified().await;
+                extension_order_capture.lock().unwrap().push("extension_complete");
+                settled_completed_capture.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
+    let session_events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_session_events = Arc::clone(&session_events);
+    let public_order_capture = Arc::clone(&settled_order);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            public_order_capture.lock().unwrap().push("public");
+        }
+        captured_session_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
+    let bash_recorded = Arc::new(AtomicBool::new(false));
+    let bash_recorded_capture = Arc::clone(&bash_recorded);
+    let bash_session = fixture.session.clone();
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(
+            event,
+            AgentSessionEvent::Agent(pi_agent_core::agent::types::AgentEvent::AgentStart)
+        ) && !bash_recorded_capture.swap(true, Ordering::SeqCst)
+        {
+            bash_session.record_bash_result(
+                &JsString::from("echo settled"),
+                &BashResult {
+                    output: JsString::from("settled"),
+                    exit_code: Some(0.0),
+                    cancelled: false,
+                    truncated: false,
+                    full_output_path: None,
+                },
+                None,
+            );
+        }
+    }));
     *session_cell.lock().unwrap() = Some(fixture.session.clone());
     fixture
         .faux
@@ -4401,6 +4632,20 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
     let mut task = tokio::spawn(async move { session.prompt("Work", Default::default()).await });
     drive_until_finished(&mut task).await;
     task.await.unwrap().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(1), settled_received.notified())
+        .await
+        .expect("extension agent_settled event");
+    let order_before_release = settled_order.lock().unwrap().clone();
+    assert_eq!(*settled_idle_states.lock().unwrap(), vec![true]);
+    settled_release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(1), settled_completed.notified())
+        .await
+        .expect("extension agent_settled completion");
+    assert_eq!(order_before_release, vec!["extension_start", "public"]);
+    assert_eq!(
+        *settled_order.lock().unwrap(),
+        vec!["extension_start", "public", "extension_complete"]
+    );
     let users = fixture
         .session
         .messages()
@@ -4420,6 +4665,28 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
     );
     assert!(fixture.session.get_follow_up_messages().is_empty());
     assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    let session_events = session_events.lock().unwrap().clone();
+    let settled_events = session_events
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": false})]);
+    let event_types = session_events
+        .iter()
+        .filter_map(|event| event.get("type").and_then(serde_json::Value::as_str))
+        .collect::<Vec<_>>();
+    let last_agent_end = event_types
+        .iter()
+        .rposition(|event_type| *event_type == "agent_end")
+        .expect("agent_end event");
+    let last_bash_commit = event_types
+        .iter()
+        .rposition(|event_type| *event_type == "bash_messages_committed")
+        .expect("pending bash messages commit");
+    assert_eq!(event_types.last(), Some(&"agent_settled"));
+    assert!(last_agent_end < event_types.len() - 1);
+    assert!(last_bash_commit < event_types.len() - 1);
     *session_cell.lock().unwrap() = None;
     fixture.session.dispose();
 }

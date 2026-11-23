@@ -4,7 +4,13 @@
 
 Bounded [terminal-outbox slice](terminal-outbox-delivery.md#stage2-numericclock-and-caller-slice2026-10-25): synchronous drain now returns CallbackError Result, coordination retains the literal frozen catch/log at3492-3495, and old-only prompt-entry draining is removed (frozen direct callers only1892/3493). A real public-session/source regression uses registered commands, faux turns and persisted outbox attempts; RED native command/start/final1/2/4 versus source0/0/2, then GREEN0/0/2. Source `prompt:3014-3025` handles commands before any prompted-turn/post-prompt coordination. Stage4 dependency closed: reserved-finalize now returns Result and the store catches/logs subscriber failures at frozen multi-agent-store.ts:1202–1211. Frozen AgentSession._emit also catches subscriber exceptions; it does not expose an escaping terminal-finalize listener rejection. No additional AgentSession Result-listener migration is reserved. See the terminal-outbox trace for the actual-source durable-finalize/claim-failure and store-local catch/log proof. No uncaught workaround or new semantic deviation is claimed.
 
-Q15 correction2026-10-23: agent_settled/AgentSettledEvent is removed old-only; common-pin packages have no counterpart. This removes the session emission/variant, extension event/registration/dispatch, mode consumers and exports. RPC test waits now observe actual agent_end/command responses. Process RED exposed an extra native JSON line and a frozen RPC wait that could never settle; common-pin RPC differential is now6/6 after context persistence and the source fork/clone error boundary were restored.
+Historical Q15 correction (2026-10-23) applied to `4f9e6f8a4`: `agent_settled` was absent, so the old-only session/extension event, mode consumers, and exports were removed. The locked re-pin `258073c32` includes upstream `e9fa5a68a` and restores this behavior. See the [AgentSettled contract](../../specs/agent-settled.md).
+
+## Re-pin AgentSettled event (258073c32)
+
+Frozen `agent-session.ts:2183–2203` calls `_finishThinkingTimeoutDispatch` from `finally`, after `_continuePostAgentRuns` completes or fails. The finalizer reports retry completion, rejects a stale dispatch, resets dispatch state, flushes pending run messages, and schedules idle compaction. It starts the extension event `{type: "agent_settled"}`; the first handler runs through its synchronous prefix before the public `{type: "agent_settled", aborted}` event, while later handler work remains fire-and-forget. `aborted` is true when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
+
+Rust `run_thinking_timeout_dispatch` calls `finish_thinking_timeout_dispatch` after `continue_post_agent_runs`. The finalizer starts the first extension handler before it emits the public event, then lets handler completion continue without blocking the prompt. `thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery` checks the event order, non-blocking completion, one public event after recovery and the queued correction, and idle extension context; it passed 1/1. `agent_settled_extension_event_matches_frozen_wire_shape` passed 1/1. `rpc_emits_agent_settled_after_agent_end` passed 1/1 through the actual frozen/native JSONL harness. The full `agent_session` target reported 93 passed, 8 failed, and 2 ignored; the failures were outside AgentSettled assertions and were not baseline-compared.
 
 Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs` (module `core::agent_session`).
 
@@ -113,10 +119,10 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
   clamping, `cycleThinkingLevel`, queue modes, extension `model_select` /
   `thinking_level_select`, control-db model/thinking persistence. Control-db
   write failures propagate (`set_model`, `cycle_model`, `set_thinking_level`,
-  `cycle_thinking_level`, quota fallback) as the source throws; the approval
+  `cycle_thinking_level`) as the source throws; the approval
   reviewer cannot reject through its `Option`-returning hook, so a goal-read
   error blocks the tool call (fail closed, recorded in `session-manager.md`).
-- Retry: `_isRetryableError`, quota fallback, `_prepareRetry`, `auto_retry_*` events,
+- Retry: `_isRetryableError`, `_prepareRetry`, `auto_retry_*` events,
   `notifyProviderRetry`.
 - Compaction: `compact`, `_checkCompaction`, `_runAutoCompaction`, `appendCompaction`,
   context estimate, materialization, abort hooks, compaction extension overrides.
@@ -185,7 +191,8 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
 - Background compaction: speculative cache generated during tool turns at 70% of the
   context window, reused by the next threshold compaction, invalidated on session/model/
   prompt/settings drift. The cache snapshots branch entries and the extension runner
-  and honors the `compaction` hook before the local summarizer.
+  and honors the `compaction` hook before the local summarizer. See the
+  [extracted-module trace](agent-session-background-compaction.md) for retry and branch proof.
 - Compaction extension boundary: `session_before_compact` preflight and the
   `compaction` provider event for manual and automatic compaction, cancel handling,
   extension-provided results when built-in compaction is disabled, and `fromHook` on
@@ -295,9 +302,9 @@ Frozen :4120–4326 audited against native model selection, scope cycling, think
 
 Whole-module re-pin remains partial: prompting/queues/hooks, compaction/retry, branching/tree, bash/export and event audit still open; runtime helper wiring awaits the activity-detail lane. Runtime scheduling and adversarial input gaps follow the repository parity bar.
 
-## Re-pin quota fallback (2026-10-25)
+## Session-level Codex quota fallback removed (2026-11-23)
 
-Frozen :1514,5650–5691 now uses the existing shared `codex_quota_fallback` map/predicate, a provider-visited set cleared on each user message, ordered authenticated fallback lookup across all three accounts, source-preserving assistant removal, model persistence and the `model_select` fallback event. Deleted the old two-provider pair helper, duplicate quota matcher and single-attempt boolean. Actual-frozen `quota_fallback_visits_all_three_accounts_once_like_frozen` stamps each error through a distinct account-owned Faux core, records requested providers and compares final model; both sides must visit codex → gc → team exactly once. RED `/tmp/repin-agent-session-quota-red6.log` proves native stopped at gc while frozen reached team. Earlier fixture probes are not proof: a shared Faux core overwrote error provider metadata with the initial account.
+The 2026-10-25 entry described pre-removal source and was wrong for the locked pin. VERIFIED: source commit `7370862a76504ecfd172574ecf433d22f1fed4a3` (`fix(coding-agent): remove session-level OpenAI quota fallback`) deletes `_findQuotaFallbackModel`, `_prepareQuotaFallback`, visited-provider state and fallback `model_select` emission from `packages/coding-agent/src/core/agent-session.ts`; `git merge-base --is-ancestor 7370862a76504ecfd172574ecf433d22f1fed4a3 258073c32` succeeds. The pinned `AgentSession` does not switch accounts after quota exhaustion. Keep `codex-quota-fallback.ts` for supervisor request evaluation. Native `codex_quota_exhaustion_does_not_select_other_accounts_like_frozen` compares the provider sequence with the pinned session oracle; `packages/coding-agent/test/agent-session-retry.test.ts` also asserts no account selection for Codex quota errors.
 
 ## Re-pin tool activity detail wiring (2026-10-25)
 
@@ -327,9 +334,9 @@ Frozen :6156/6168/6182 tests summary and label truthiness before persistence. Na
 
 Frozen :6353–6390 retains Node filesystem failures. JSONL export now checks whether the parent exists before mkdir, distinguishes file open from write, and retains native message/name/code/errno/syscall/path via the shared Node error carrier instead of wrapping errors in Rust prose. Actual-frozen `jsonl_export_directory_target_preserves_frozen_native_error` compares complete errors for a directory output, an existing-file parent and an intermediate non-directory component; the original file bytes must remain unchanged. RED `/tmp/repin-agent-session-export-red.log` showed EISDIR metadata lost; RED2 showed native EEXIST mkdir versus frozen ENOTDIR open when the parent file already exists. OS-fault shapes remain the repository's one-line gap, not additional recovery behavior.
 
-## Re-pin navigation during streaming (2026-10-25)
+## Re-pin navigation during streaming (corrected 2026-11-23)
 
-Frozen :6011–6022 returns a no-op for the current leaf before any streaming restriction; the module contains no streaming navigation ban. Removed the old native-only error. `navigate_tree_current_leaf_is_noop_during_streaming_like_frozen` starts a real gated provider turn, navigates to its current persisted leaf, verifies frozen/native `{cancelled:false}`, aborts/settles the provider, and checks the leaf is unchanged. RED `/tmp/repin-agent-session-tree-streaming-red.log` observed the old-only error instead of the frozen result. This restores source behavior rather than introducing a deviation.
+The 2026-10-25 note above was wrong. At the 258073c32 pin, `agent-session.ts:4942–4951` checks streaming before the current-leaf no-op and throws `Wait for the current response to finish before navigating the session tree.` The locked-source oracle returns this error while a provider response is active, even when the target is the current leaf. `AgentSession::navigate_tree` now returns the same error before its current-leaf check. The existing gated-provider test asserts the oracle error and unchanged leaf; the frozen-source assertion was RED against the prior Rust `cancelled:false` result.
 
 ## Re-pin recovery-flag lifetime (2026-10-25)
 

@@ -30,14 +30,23 @@ type Request = {
 
 async function loadApi(root: string) {
     const load = (file: string) => import(pathToFileURL(`${root}/${file}.ts`).href);
-    return { store: await load("core/host-relay-store"), db: await load("core/session-control-db"),
-        relay: await load("core/host-relay"), client: await load("core/host-relay-client"),
-        resident: await load("core/host-relay-resident"), process: await load("core/runtime-process"),
-        mail: await load("supervisor/mail"), config: await load("config") };
+    return {
+        store: await load("core/host-relay-store"),
+        db: await load("core/session-control-db"),
+        relay: await load("core/host-relay"),
+        client: await load("core/host-relay-client"),
+        resident: await load("core/host-relay-resident"),
+        process: await load("core/runtime-process"),
+        mail: await load("supervisor/mail"),
+        inspection: await load("supervisor/inspect-session"),
+        config: await load("config"),
+    };
 }
 type Api = Awaited<ReturnType<typeof loadApi>>;
 
 const supervisorMailWaiters = new Map<string, { replies: unknown[]; stop: () => void }>();
+type InspectionWaiter = { controller: AbortController; done: boolean; value?: string; error?: string };
+const inspectionWaiters = new Map<string, InspectionWaiter>();
 
 function runSupervisorMailOracle(api: Api, request: Request): unknown {
     switch (request.op) {
@@ -94,6 +103,55 @@ function stopSupervisorMailWatch(request: Request): boolean {
     return waiter !== undefined;
 }
 
+function runInspectionOracle(api: Api, request: Request): unknown {
+    if (request.op === "inspect") {
+        const target = api.inspection as Record<string, (...args: unknown[]) => unknown>;
+        return Reflect.apply(target[request.fn], undefined, JSON.parse(request.args));
+    }
+    const waiterId = request.waiterId;
+    if (!waiterId) throw new Error("host relay oracle requires an inspection waiter ID");
+    if (request.op === "inspectStart") return startRemoteInspection(api, request, waiterId);
+    if (request.op === "inspectRead" || request.op === "inspectCancel") {
+        return readRemoteInspection(request, waiterId);
+    }
+    throw new Error(`unknown inspection oracle operation: ${request.op}`);
+}
+
+function startRemoteInspection(api: Api, request: Request, waiterId: string): true {
+    const [path, inspectorSessionId, target] = JSON.parse(request.args) as [
+        string,
+        string,
+        { sessionId: string; host: string },
+    ];
+    api.db.registerRuntimeMailboxListener(path, { sessionId: inspectorSessionId, agentId: null }, process.pid);
+    const waiter: InspectionWaiter = { controller: new AbortController(), done: false };
+    inspectionWaiters.set(waiterId, waiter);
+    const inspect = api.inspection.inspectRemoteSession as (...args: unknown[]) => Promise<string>;
+    void inspect(path, inspectorSessionId, target, waiter.controller.signal).then(
+        (value) => {
+            waiter.value = value;
+            waiter.done = true;
+        },
+        (failure: unknown) => {
+            waiter.error = failure instanceof Error ? failure.message : String(failure);
+            waiter.done = true;
+        },
+    );
+    return true;
+}
+
+function readRemoteInspection(request: Request, waiterId: string): unknown {
+    const waiter = inspectionWaiters.get(waiterId);
+    if (!waiter) throw new Error("host relay oracle has no inspection waiter");
+    if (request.op === "inspectCancel") {
+        waiter.controller.abort();
+        return true;
+    }
+    if (!waiter.done) return { done: false };
+    inspectionWaiters.delete(waiterId);
+    return { done: true, value: waiter.value, error: waiter.error };
+}
+
 async function runProtocol(api: Api, request: Request): Promise<unknown> {
     const input = new PassThrough();
     let text = "";
@@ -146,6 +204,7 @@ async function runClient(api: Api, request: Request): Promise<unknown> {
 
 async function execute(api: Api, request: Request): Promise<unknown> {
     if (request.op.startsWith("mail")) return runSupervisorMailOracle(api, request);
+    if (request.op.startsWith("inspect")) return runInspectionOracle(api, request);
     if (request.op === "protocol") return runProtocol(api, request);
     if (request.op === "client") return runClient(api, request);
     if (request.op === "identity") {
