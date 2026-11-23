@@ -1216,7 +1216,13 @@ async fn navigate_tree_current_leaf_is_noop_during_streaming_like_frozen() {
     let expected = oracle.request(&json!({
         "operation": "navigation-streaming", "dir": fixture._temp_dir.path().join("oracle").display().to_string()
     }));
-    assert_eq!(expected, json!({"ok": true, "value": {"cancelled": false}}));
+    assert_eq!(
+        expected,
+        json!({
+            "ok": true,
+            "value": {"error": "Wait for the current response to finish before navigating the session tree."}
+        })
+    );
     assert_eq!(actual, expected["value"]);
     assert_eq!(leaf_after_navigation.as_ref(), Some(&target));
 }
