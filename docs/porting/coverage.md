@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 503, `gap` 23, `partial` 11, `todo` 309.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 506, `gap` 23, `partial` 10, `todo` 307.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
