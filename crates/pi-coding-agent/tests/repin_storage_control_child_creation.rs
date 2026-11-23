@@ -517,7 +517,7 @@ fn running_child_creation_matches_source_and_persists_ownership() {
     );
     let missing_native = native_running_child(&native_path, "orphan-running-child", &missing_parent, &identity, &owner);
     let missing_result = json!({"ok": false, "error": "parent_not_found"});
-    assert_eq!(missing_source, Ok(missing_result));
+    assert_eq!(missing_source, Ok(missing_result.clone()));
     assert_eq!(missing_native, missing_source);
     assert_child_absent(&mut source, source_path, &native_path, "orphan-running-child");
 
