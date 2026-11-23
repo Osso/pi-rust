@@ -12,5 +12,5 @@ pub fn max_cursor_column(text: &JsString, allow_end: bool) -> usize {
     } else {
         grapheme_indices(text).last().map_or(0, |(index, _)| index)
     };
-    visible_width(&text.slice(0, end))
+    visible_width(text.slice(0, end))
 }

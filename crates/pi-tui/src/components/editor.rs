@@ -1184,7 +1184,7 @@ impl Editor {
 
         self.state.cursor_line = target_vl.logical_line;
         self.state.cursor_col = target_col.min(logical_line.len());
-        if visible_width(&target_text.slice(0, target_col - target_vl.start_col)) < move_to_visual_col {
+        if visible_width(target_text.slice(0, target_col - target_vl.start_col)) < move_to_visual_col {
             self.preferred_visual_col = Some(move_to_visual_col);
         }
         self.snap_vertical_cursor_to_grapheme(
@@ -1215,7 +1215,7 @@ impl Editor {
         let source_index = self.find_visual_line_at(visual_lines, current_visual_line.logical_line, current_cursor_col);
         let (source_visual_line, _, _) = self.visual_line_data(visual_lines, source_index)?;
         let source_line = self.state.lines.get(current_visual_line.logical_line)?;
-        let current_visual_col = visible_width(&source_line.slice(source_visual_line.start_col, current_cursor_col));
+        let current_visual_col = visible_width(source_line.slice(source_visual_line.start_col, current_cursor_col));
         let cursor_tail = source_line.slice(current_cursor_col, source_line.len());
         let cursor_grapheme_width = self
             .segment_graphemes(&cursor_tail)
@@ -1514,7 +1514,7 @@ impl Editor {
                     self.set_cursor_col(0);
                 } else if let Some(current_vl) = visual_lines.get(current_visual_line) {
                     self.preferred_visual_col = Some(visible_width(
-                        &current_line.slice(current_vl.start_col, self.state.cursor_col),
+                        current_line.slice(current_vl.start_col, self.state.cursor_col),
                     ));
                 }
             } else if self.state.cursor_col > 0 {
@@ -1716,7 +1716,7 @@ impl Editor {
                 } else {
                     Some(line.len())
                 };
-                maximum.and_then(|maximum| starts.into_iter().filter(|start| *start <= maximum).last())
+                maximum.and_then(|maximum| starts.into_iter().filter(|start| *start <= maximum).next_back())
             };
             if let Some(index) = match_index {
                 self.state.cursor_line = current_index;
