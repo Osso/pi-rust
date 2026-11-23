@@ -15,7 +15,7 @@ use pi_js_compat::js_json::JsValue as Value;
 
 const SOURCE_MODULE: &str = "packages/coding-agent/src/supervisor/service.ts";
 
-fn stringify_supervisor_response(response: &SupervisorResponse) -> JsString {
+fn stringify_supervisor_response(response: &SupervisorResponse) -> String {
     json::stringify_lossless(&json::to_value(response).expect("Supervisor response serializes"))
 }
 
@@ -281,7 +281,11 @@ fn prompts_and_parsed_responses_match_the_typescript_module() {
             .map(|response| stringify_supervisor_response(&response))
             .unwrap_or_else(|| "null".into());
         assert_eq!(ts_results[index]["name"], json!(*name));
-        assert_eq!(parsed, *ts_results[index]["value"].as_string().unwrap(), "parse {name}");
+        assert_eq!(
+            JsString::from(parsed),
+            *ts_results[index]["value"].as_string().unwrap(),
+            "parse {name}"
+        );
         index += 1;
     }
     for (name, payload, raw) in &parse_question_cases {
@@ -291,7 +295,7 @@ fn prompts_and_parsed_responses_match_the_typescript_module() {
             .unwrap_or_else(|| "null".into());
         assert_eq!(ts_results[index]["name"], json!(*name));
         assert_eq!(
-            parsed.clone(),
+            JsString::from(parsed.clone()),
             *ts_results[index]["value"].as_string().unwrap(),
             "parse {name}"
         );
@@ -363,7 +367,7 @@ fn question_response_preserves_lone_surrogate_keys_both_ways() {
     let rust_wire = stringify_supervisor_response(&rust_response);
     assert_eq!(
         source_output["output"]["results"][0]["value"],
-        Value::String(rust_wire.clone()),
+        Value::String(rust_wire.clone().into()),
         "Rust serialization matches frozen parsing"
     );
 
@@ -380,7 +384,7 @@ fn question_response_preserves_lone_surrogate_keys_both_ways() {
     }));
     assert_eq!(
         source_roundtrip["output"]["results"][0]["value"],
-        Value::String(rust_wire),
+        Value::String(rust_wire.into()),
         "frozen parser accepts the Rust response"
     );
 }

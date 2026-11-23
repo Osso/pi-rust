@@ -3,8 +3,9 @@ use std::time::Duration;
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,
-    RuntimeMailboxStoreRef, SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request,
-    list_runtime_mailbox_messages_for_session, read_supervisor_request, register_runtime_mailbox_listener,
+    RuntimeMailboxStoreRef, SupervisorReplyRoute, SupervisorRequestKind, SupervisorRequestStatus,
+    claim_next_supervisor_request, list_runtime_mailbox_messages_for_session, read_supervisor_request,
+    register_runtime_mailbox_listener,
 };
 use pi_coding_agent::core::supervisor_mail::supervisor_route_key;
 use pi_coding_agent::supervisor::mail::{
@@ -12,8 +13,8 @@ use pi_coding_agent::supervisor::mail::{
     deliver_supervisor_mail, mark_supervisor_question_answered_locally, send_session_inspection_request,
     send_supervisor_reply, submit_supervisor_request, watch_supervisor_replies,
 };
+use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
-use pi_js_compat::{js_json, js_json as json};
 use tempfile::TempDir;
 
 fn database(directory: &TempDir, name: &str) -> String {
@@ -31,6 +32,12 @@ fn route(session_id: &str, request_id: &str, host: Option<&str>) -> SupervisorRe
         request_id: request_id.into(),
         host: host.map(Into::into),
     }
+}
+
+fn route_key_text(route: &SupervisorReplyRoute) -> String {
+    supervisor_route_key(route)
+        .to_utf8()
+        .expect("test route keys are valid UTF-8")
 }
 
 fn request(route: SupervisorReplyRoute) -> SupervisorRequestInput {
@@ -138,8 +145,8 @@ fn remote_mail_producer_bodies_match_frozen_source() {
     let temporary = tempfile::tempdir().unwrap();
     let source_path = database(&temporary, "source.sqlite");
     let native_path = database(&temporary, "native.sqlite");
-    let route = route("asker", "question-42", None);
     let reply_route = route("asker", "question-42", Some("asker-host"));
+    let route = route("asker", "question-42", None);
     let request = request(route.clone());
     let supervisor = SupervisorAddress {
         session_id: "supervisor".into(),
@@ -156,7 +163,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         json!([source_path, supervisor_value.clone(), request_value]),
     );
     submit_supervisor_request(&native_path.into(), &supervisor, &request).unwrap();
-    let request_id = JsString::from(format!("supervisor_request:{}", supervisor_route_key(&route)));
+    let request_id = JsString::from(format!("supervisor_request:{}", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &request_id),
         native_message_body(&native_path, &request_id)
@@ -175,7 +182,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         ]),
     );
     cancel_submitted_supervisor_request(&native_path.into(), &supervisor, &route, &"request withdrawn".into()).unwrap();
-    let cancel_id = JsString::from(format!("supervisor_cancel:{}", supervisor_route_key(&route)));
+    let cancel_id = JsString::from(format!("supervisor_cancel:{}", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &cancel_id),
         native_message_body(&native_path, &cancel_id)
@@ -195,7 +202,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         ]),
     );
     send_supervisor_reply(&native_path.into(), &supervisor.session_id, &reply_route, &reply).unwrap();
-    let reply_id = JsString::from(format!("supervisor_response:{}:answer", supervisor_route_key(&route)));
+    let reply_id = JsString::from(format!("supervisor_response:{}:answer", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &reply_id),
         native_message_body(&native_path, &reply_id)
@@ -223,7 +230,7 @@ fn inspection_mail_and_answer_bodies_match_frozen_source() {
         ]),
     );
     send_session_inspection_request(&native_path.into(), &target_session, &target_host, &route).unwrap();
-    let inspection_id = JsString::from(format!("supervisor_inspect:{}", supervisor_route_key(&route)));
+    let inspection_id = JsString::from(format!("supervisor_inspect:{}", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &inspection_id),
         native_message_body(&native_path, &inspection_id)
@@ -267,10 +274,7 @@ fn inspection_mail_and_answer_bodies_match_frozen_source() {
         },
     )
     .unwrap();
-    let answer_id = JsString::from(format!(
-        "supervisor_response:{}:inspection",
-        supervisor_route_key(&route)
-    ));
+    let answer_id = JsString::from(format!("supervisor_response:{}:inspection", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &answer_id),
         native_message_body(&native_path, &answer_id)
@@ -333,8 +337,8 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     let native_outbox = database(&temporary, "native-outbox.sqlite");
     let rust_target = database(&temporary, "rust-target.sqlite");
     let source_target = database(&temporary, "source-target.sqlite");
-    let route = route("asker", "question-source", None);
     let expected_route = route("asker", "question-source", Some("asker-host"));
+    let route = route("asker", "question-source", None);
     let expected_route_value = js_json::to_value(&expected_route).unwrap();
     let request = request(route.clone());
     let supervisor = SupervisorAddress {
@@ -499,7 +503,7 @@ fn unclaimed_question_reply_retention_matches_frozen_mail() {
     let temporary = tempfile::tempdir().unwrap();
     let path = database(&temporary, "control.sqlite");
     let route = route("asker", "question-stale", None);
-    let route_key = supervisor_route_key(&route);
+    let route_key = route_key_text(&route);
     let answer = mailbox_message(
         &format!("supervisor_response:{route_key}:answer"),
         &format!(
@@ -558,7 +562,7 @@ async fn not_running_notice_becomes_the_same_error_reply_in_both_runtimes() {
     };
     register_runtime_mailbox_listener(&native_path, &recipient, std::process::id(), None, Default::default()).unwrap();
     let mut watcher = watch_supervisor_replies(&native_path.into(), &route).unwrap();
-    let message_id = format!("supervisor_request:{}-not-running", supervisor_route_key(&route));
+    let message_id = format!("supervisor_request:{}-not-running", route_key_text(&route));
     let message = mailbox_message(&message_id, "Not delivered yet");
     assert!(deliver_supervisor_mail(&message).unwrap());
     let native_reply = watcher.recv().await.expect("native not-running notice delivered");

@@ -190,6 +190,16 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
     }
 }
 
+fn question_answers_value(
+    answers: &IndexMap<JsString, SupervisorQuestionAnswer>,
+) -> Result<JsValue, serde_json::Error> {
+    let mut values = JsObject::new();
+    for (question, answer) in answers {
+        values.insert(question.clone(), js_json::to_value(answer)?);
+    }
+    Ok(JsValue::Object(values))
+}
+
 impl Serialize for SupervisorResponse {
     /// Serializes in the TypeScript object-literal key order for each decision branch.
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -236,7 +246,8 @@ impl Serialize for SupervisorResponse {
             }
             Self::Answer { answers } => {
                 map.serialize_entry("kind", "answer")?;
-                map.serialize_entry("answers", answers)?;
+                let answer_values = question_answers_value(answers).map_err(serde::ser::Error::custom)?;
+                map.serialize_entry("answers", &answer_values)?;
             }
             Self::Escalate { reason } => {
                 map.serialize_entry("kind", "escalate")?;
