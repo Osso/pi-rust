@@ -15,6 +15,12 @@ The successor also retired the unused old-only ThinkingFormat::Baseten variant (
 - Stream events: all twelve tags, contentIndex, delta/content/toolCall/partial/final payloads, done/error reason subsets. Source-discrepant done/error producers remain supported literally; ErrorReason stays error/aborted only. Event deserialization dispatches on JsValue rather than Serde's string-projecting internal-tag buffer. Existing `types` event/native-text tests cover this repaired boundary.
 - Models/routing: Model and ImagesModel, all three compat interfaces and flags, OpenRouterRouting (including sorting/prices/percentile thresholds), VercelGatewayRouting. ImagesModel inherits thinkingLevelMap/autoCompactionThreshold/headers and omits chat-only api/provider/reasoning/contextWindow/maxTokens/compat before redeclaring image API/provider/output. Model/ImagesModel/cost/compat unknowns use one ModelProperties authority and retain original order.
 
+## Re-pin delta (2026-11-23)
+
+VERIFIED — `AssistantMessage.retryAfterMs` is carried as `retry_after_ms`, omitted when absent, and serialized as the same JSON number; `assistant_retry_after_round_trips_and_is_omitted_when_absent` proves the boundary. VERIFIED — `OpenAIResponsesCompat.openRouterRouting` is retained by the existing compat raw-value authority and forwarded as the Responses request `provider` field; the frozen `responses_options_match_frozen_selection_empty_session_and_sdk_retry` scenario 209 proves the request body.
+
+INCOMPLETE — `ProviderDiagnosticEvent` / `StreamOptions.onDiagnostic` and `ToolCall.argumentsError` from the current source delta still need a Rust mapping and proof. `Transport` already exists in Rust; `ToolCall.arguments` and tool-result details already use lossless JSON carriers, so their TypeScript annotation changes do not require runtime behavior. The `ai/src/types.ts` coverage row remains partial until the remaining public type delta is audited.
+
 ## Existing behavioral and wire proof
 
 `tests/types.rs` covers complete message/event/model/image/context records, initial stop, retired reasons, fractional and JS-number timestamps, stream scratch properties, native event text, image model display/inherited/unknown fields, and retained historical sampling keys. `public_oauth_types` proves the OAuth names exported through the AI entry. The predecessor's frozen-builder type witness and fixtures passed (`/tmp/ai3-contracts-typecheck.log`); this successor adds no frozen fixture/matrix.

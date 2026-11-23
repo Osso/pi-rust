@@ -650,6 +650,12 @@ pub struct AssistantMessage {
     pub diagnostics: Option<Vec<AssistantMessageDiagnostic>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<pi_js_compat::js_json::JsString>,
+    /// Provider-requested delay before retrying, in milliseconds, from headers or error text.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "pi_js_compat::number::serialize_option"
+    )]
+    pub retry_after_ms: Option<f64>,
 }
 
 impl AssistantMessage {
@@ -673,6 +679,7 @@ impl AssistantMessage {
             usage: Usage::default(),
             stop_reason: StopReason::Stop,
             error_message: None,
+            retry_after_ms: None,
             timestamp,
         }
     }

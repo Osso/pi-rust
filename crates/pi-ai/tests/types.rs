@@ -163,6 +163,23 @@ fn empty_stream_message_starts_with_frozen_stop_reason() {
 }
 
 #[test]
+fn assistant_retry_after_round_trips_and_is_omitted_when_absent() {
+    let mut message = AssistantMessage::empty("openai-responses", "openai", "gpt-6-luna", 1.0);
+    message.stop_reason = StopReason::Error;
+    message.error_message = Some("Rate limit reached".into());
+    message.retry_after_ms = Some(520_526_000.0);
+
+    let wire = serde_json::to_value(&message).expect("assistant message serializes");
+    assert_eq!(wire["retryAfterMs"].as_f64(), Some(520_526_000.0));
+    let round_trip: AssistantMessage = serde_json::from_value(wire).expect("retryAfterMs deserializes");
+    assert_eq!(round_trip.retry_after_ms, Some(520_526_000.0));
+
+    let absent = serde_json::to_value(AssistantMessage::empty("openai-responses", "openai", "model", 1.0))
+        .expect("empty assistant message serializes");
+    assert!(absent.get("retryAfterMs").is_none());
+}
+
+#[test]
 fn assistant_message_round_trips_exact_wire_shape() {
     let message: Message = round_trip(&assistant_wire());
     let Message::Assistant(assistant) = message else {

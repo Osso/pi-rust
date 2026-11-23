@@ -523,6 +523,7 @@ fn scenarios() -> Vec<Scenario> {
             usage: Default::default(),
             stop_reason: StopReason::ToolUse,
             error_message: None,
+            retry_after_ms: None,
             timestamp: 0.0,
         })),
         Message::ToolResult(ToolResultMessage {

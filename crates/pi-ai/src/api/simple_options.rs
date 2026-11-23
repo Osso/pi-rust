@@ -77,6 +77,19 @@ pub fn model_thinking_level(level: ThinkingLevel) -> ModelThinkingLevel {
     }
 }
 
+pub fn model_thinking_level_name(level: ModelThinkingLevel) -> &'static str {
+    match level {
+        ModelThinkingLevel::Off => "off",
+        ModelThinkingLevel::Minimal => "minimal",
+        ModelThinkingLevel::Low => "low",
+        ModelThinkingLevel::Medium => "medium",
+        ModelThinkingLevel::High => "high",
+        ModelThinkingLevel::Xhigh => "xhigh",
+        ModelThinkingLevel::Max => "max",
+        ModelThinkingLevel::Ultra => "ultra",
+    }
+}
+
 /// `clampStandardReasoningLevel`: `off` becomes absent, `max`/`ultra` become `high`.
 pub fn clamp_standard_reasoning_level(level: Option<ModelThinkingLevel>) -> Option<String> {
     let level = level?;

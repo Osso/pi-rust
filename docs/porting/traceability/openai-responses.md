@@ -1,6 +1,6 @@
 # OpenAI Responses API traceability
 
-Frozen: `packages/ai/src/api/openai-responses.ts` at [source lock](../source-lock.json), 297 lines. Native: `crates/pi-ai/src/api/openai_responses.rs`; SDK transport: `openai_sdk.rs`; message/tool/event algorithms: [shared module](openai-responses-shared.md).
+Frozen: `packages/ai/src/api/openai-responses.ts` at [source lock](../source-lock.json), 303 lines. Native: `crates/pi-ai/src/api/openai_responses.rs`; SDK transport: `openai_sdk.rs`; message/tool/event algorithms: [shared module](openai-responses-shared.md).
 
 ## Whole-module audit (2026-10-25)
 
@@ -16,6 +16,18 @@ Frozen: `packages/ai/src/api/openai-responses.ts` at [source lock](../source-loc
 | lazy factory | native `LazyApi` factory | [lazy EOF/acquisition/uncaught proof](api-lazy.md) |
 
 Genuine REDs removed old-only toolChoice/sampling request fields, empty session headers, dropped valid null serviceTier, and capped SDK retries with pi's unrelated maxRetryDelayMs. SDK retry attempt counts remain exact. Callback catches no longer erase raw rejection strings/objects or branded status/body fields. No frozen logic correction or new dependency.
+
+## Re-pin delta (2026-11-23)
+
+| Changed behavior | Native path and proof |
+|---|---|
+| VERIFIED — truthy `maxTokens` uses a minimum of 16; `compat.openRouterRouting` is forwarded as the request `provider` field. | `build_params`; frozen scenarios 200 and 209 in `responses_options_match_frozen_selection_empty_session_and_sdk_retry`. |
+| VERIFIED — cache affinity uses `session-id`; non-OpenAI HTTP failures use the model provider name; OpenAI failures retain `OpenAI API error`. | `create_client`, provider-aware failure formatting; scenario 0 in `differential_openai_responses_stream` and scenario 205 in the options differential. |
+| VERIFIED — usage pricing follows the final `service_tier` after `onPayload`, including adding or removing the field; response service tier still takes precedence. | Frozen scenarios 207–208 in the options differential and `response_auth_headers_and_service_tier_precedence_match_frozen`. |
+| VERIFIED — supported `max` and `ultra` reasoning levels pass through `streamSimple` without the former standard-level clamp; `off` remains omitted. | `stream_simple`; frozen scenarios 210–211 in the options differential. |
+| VERIFIED — failed assistant messages keep a delay from response headers or provider error text in `retryAfterMs`. | Failure handling; HTTP-header scenario 204 and streamed-text scenario 206 in the options differential; assistant-message round-trip in `types::assistant_retry_after_round_trips_and_is_omitted_when_absent`. |
+
+These changes are frozen against the pinned TypeScript oracle. `docs/specs/openai-responses.md` records the shared OpenAI/Azure request contract and the exact test targets.
 
 ## Explicit gaps
 
