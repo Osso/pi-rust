@@ -14,7 +14,7 @@ Differential proof: request `26004` executes the real pinned module across 6 san
 
 ## Re-pin delta: mission status line
 
-The 258073c32 source removes `mission` from the joined extension-status line and emits it on its own line between ordinary extension statuses and `goal`. Rust now follows that order. Behavioral tests cover mission-only ordering, separate default-footer lines, narrow-width truncation, and child-session output. The differential corpus includes mission-only and combined status maps; targeted test gate is pending.
+The 258073c32 source removes `mission` from the joined extension-status line and emits it on its own line between ordinary extension statuses and `goal`. Rust now follows that order. `suite_interactive footer_status::` passes 9 tests; default-footer status/width/child tests and the interactive narrow-width test pass. Common-pin `differential_footer_status`, `differential_footer`, and `differential_interactive_components` pass. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Discrepancies
 
@@ -28,6 +28,6 @@ The 258073c32 source removes `mission` from the joined extension-status line and
 
 ## Order audit
 
-`formatExtensionStatusTextLines` sorts ordinary extension keys with `pi_js_compat::locale_compare`. Mission and goal use dedicated lines after that group. Input insertion order is not observable. Differential `26004` covers the resulting lines.
+`formatExtensionStatusTextLines` sorts ordinary extension keys with `pi_js_compat::locale_compare`. Mission and goal use dedicated lines after that group. Input insertion order is not observable. Differential `26004` covers the resulting lines. Token formatting and CWD formatting are audited separately through the common-pin footer and interactive-component differentials.
 
 Native status text uses `JsString`, with native IndexMap input and ICU UTF16 locale comparison. Control whitespace flattening and repeated-space collapse retain every other native unit; final trim follows JS, not Rust Unicode whitespace. `raw_footer_statuses` compares high/low/pair formatting, goal-line separation and sort output to frozen helpers. The pre-migration sanitizer removed U+0085 although JS trim preserves it (behavioral RED), now corrected. Direct renderer consumers must remain native; no encoding adapter is provided.
