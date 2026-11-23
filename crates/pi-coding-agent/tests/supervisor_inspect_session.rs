@@ -83,14 +83,7 @@ fn build_transcript_tail_messages() -> impl Iterator<Item = String> {
             "long",
             json!({"role":"user","content":format!("{}😀b", "a".repeat(599))}),
         ),
-        (
-            "assistant",
-            json!({"role":"assistant","content":[
-                {"type":"text","text":"  Reading schema\n first.\u{00a0}"},
-                {"type":"image","data":"ignored"},
-                {"type":"toolCall","name":"read","arguments":{"path":"schema.sql"}}
-            ]}),
-        ),
+        ("assistant", assistant_transcript_message()),
         (
             "tool-result",
             json!({"role":"toolResult","toolName":"read","content":[
@@ -107,6 +100,14 @@ fn build_transcript_tail_messages() -> impl Iterator<Item = String> {
         ),
     ];
     messages.into_iter().map(|(id, message)| transcript_line(id, message))
+}
+
+fn assistant_transcript_message() -> Value {
+    json!({"role":"assistant","content":[
+        {"type":"text","text":"  Reading schema\n first.\u{00a0}"},
+        {"type":"image","data":"ignored"},
+        {"type":"toolCall","name":"read","arguments":{"path":"schema.sql"}}
+    ]})
 }
 
 fn transcript_line(id: &str, message: Value) -> String {
