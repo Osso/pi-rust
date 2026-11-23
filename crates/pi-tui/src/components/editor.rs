@@ -1716,7 +1716,7 @@ impl Editor {
                 } else {
                     Some(line.len())
                 };
-                maximum.and_then(|maximum| starts.into_iter().filter(|start| *start <= maximum).next_back())
+                maximum.and_then(|maximum| starts.into_iter().rfind(|start| *start <= maximum))
             };
             if let Some(index) = match_index {
                 self.state.cursor_line = current_index;
