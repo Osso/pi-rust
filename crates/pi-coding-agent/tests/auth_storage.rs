@@ -11,8 +11,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use pi_ai::auth::AuthError;
 use pi_ai::auth::types::OAuthCredential;
-use pi_ai::request::BoxFuture;
+use pi_ai::oauth::{OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface, register_oauth_provider};
+use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::ProviderEnv;
 use pi_coding_agent::core::auth_storage::{
     AsyncLockOperation, AuthStorage, AuthStorageBackend, FileAuthStorageBackend, GetApiKeyOptions, LockOperation,
@@ -70,6 +72,67 @@ impl AuthStorageBackend for CountingBackend {
     fn with_lock_async(&self, operation: AsyncLockOperation) -> BoxFuture<'_, Result<(), StorageError>> {
         self.locks.fetch_add(1, Ordering::SeqCst);
         self.inner.with_lock_async(operation)
+    }
+}
+
+const SNAPSHOT_PROVIDER_ID: &str = "refresh-settled-snapshot-fixture";
+
+fn register_snapshot_refresh_provider(started: [Arc<tokio::sync::Notify>; 2], release: [Arc<tokio::sync::Notify>; 2]) {
+    register_oauth_provider(Arc::new(SnapshotRefreshProvider {
+        started,
+        release,
+        calls: AtomicUsize::new(0),
+    }));
+}
+
+struct SnapshotRefreshProvider {
+    started: [Arc<tokio::sync::Notify>; 2],
+    release: [Arc<tokio::sync::Notify>; 2],
+    calls: AtomicUsize,
+}
+
+impl OAuthProviderInterface for SnapshotRefreshProvider {
+    fn id(&self) -> &str {
+        SNAPSHOT_PROVIDER_ID
+    }
+
+    fn name(&self) -> &str {
+        "Snapshot refresh fixture"
+    }
+
+    fn login(&self, _: Arc<dyn OAuthLoginCallbacks>) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
+        Box::pin(async { Err(AuthError::failed("login is not used by refresh settlement tests")) })
+    }
+
+    fn refresh_token(&self, _: OAuthCredentials) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let gate = match call {
+            0 => Some((
+                self.started[0].clone(),
+                self.release[0].clone(),
+                "refresh-one",
+                "access-one",
+            )),
+            1 => Some((
+                self.started[1].clone(),
+                self.release[1].clone(),
+                "refresh-two",
+                "access-two",
+            )),
+            _ => None,
+        };
+        let Some((started, release, refresh, access)) = gate else {
+            return Box::pin(async { Err(AuthError::failed("unexpected extra refresh")) });
+        };
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            Ok(OAuthCredentials::new(refresh, access, 4_000_000_000_000.0))
+        })
+    }
+
+    fn get_api_key(&self, credentials: &OAuthCredentials) -> Result<JsString, CallbackError> {
+        Ok(credentials.access.clone())
     }
 }
 
@@ -492,7 +555,6 @@ async fn settled_waits_for_a_cancelled_refresh_to_persist() {
 
 #[tokio::test]
 async fn settled_snapshots_refreshes_at_call_time_like_frozen() {
-    use auth_refresh_provider::SNAPSHOT_PROVIDER_ID;
     use pi_ai::oauth::unregister_oauth_provider;
 
     let mut source = oracle::TsOracle::spawn(
@@ -509,7 +571,7 @@ async fn settled_snapshots_refreshes_at_call_time_like_frozen() {
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(tokio::sync::Notify::new()),
     ];
-    auth_refresh_provider::register_snapshot_refresh_provider(
+    register_snapshot_refresh_provider(
         [started[0].clone(), started[1].clone()],
         [release[0].clone(), release[1].clone()],
     );
