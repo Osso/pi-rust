@@ -1064,7 +1064,7 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
     let summary_system_prompt = JsString::from(pi_coding_agent::core::compaction::SUMMARIZATION_SYSTEM_PROMPT);
     let summary_requests = Arc::new(Mutex::new(0));
     let request_count = Arc::clone(&summary_requests);
-    let response_factory: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |context, _, _, _| {
+    let response_factory: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |context, _, state, _| {
         let is_summary_request = context
             .system_prompt
             .as_ref()
@@ -1082,7 +1082,10 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
                 },
             )
         } else {
-            faux_assistant_message("answer", FauxAssistantMessageOptions::default())
+            faux_assistant_message(
+                format!("answer-{}", state.call_count),
+                FauxAssistantMessageOptions::default(),
+            )
         };
         Box::pin(async move { Ok(response) })
     });
@@ -1105,10 +1108,9 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
     assert_eq!(
         threshold_starts(),
         1,
-        "the first automatic compaction reaches the provider; summary requests={}, faux calls={}, events={:?}",
+        "the first automatic compaction reaches the provider; summary requests={}, faux calls={}",
         summary_request_count(),
         env.faux.state().lock().expect("faux state").call_count,
-        env.events.lock().expect("events").as_slice(),
     );
     let first_failure_message = env
         .events
