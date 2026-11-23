@@ -99,7 +99,7 @@ fn skip_js_whitespace(units: &[u16], mut index: usize) -> usize {
 }
 
 fn starts_with_ascii_case_insensitive(units: &[u16], start: usize, expected: &str) -> bool {
-    let Some(candidate) = units.get(start..start.saturating_add(expected.len())) else {
+    let Some(candidate) = units.get(start..start + expected.len()) else {
         return false;
     };
     candidate
@@ -129,16 +129,16 @@ fn is_js_whitespace(unit: u16) -> bool {
 }
 
 fn parse_js_decimal(units: &[u16]) -> f64 {
-    let mut bytes = Vec::with_capacity(units.len());
+    let mut number = String::with_capacity(units.len());
     let mut dots = 0;
     let mut digits = 0;
     for unit in units {
         if *unit == u16::from(b'.') {
             dots += 1;
-            bytes.push(b'.');
+            number.push('.');
         } else if (u16::from(b'0')..=u16::from(b'9')).contains(unit) {
             digits += 1;
-            bytes.push(*unit as u8);
+            number.push(char::from(*unit as u8));
         } else {
             return f64::NAN;
         }
@@ -147,7 +147,6 @@ fn parse_js_decimal(units: &[u16]) -> f64 {
         return f64::NAN;
     }
 
-    let mut number = String::from_utf8(bytes).expect("numeric hint contains ASCII only");
     if number.starts_with('.') {
         number.insert(0, '0');
     }
