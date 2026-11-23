@@ -122,7 +122,7 @@ async fn find_abort_sends_sigterm_even_after_child_stdio_has_closed() {
 }
 
 #[test]
-fn abort_during_git_discovery_does_not_retroactively_kill_the_later_source_child() {
+fn abort_during_git_discovery_prevents_starting_fd() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
         .enable_all()
@@ -140,8 +140,8 @@ fn abort_during_git_discovery_does_not_retroactively_kill_the_later_source_child
         );
         let expected: JsValue = source.request(&json!({"id":1,"cwd":root.path(),"directory":source_directory}));
         assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-        assert_eq!(expected["output"]["started"], JsValue::Bool(true));
-        assert_eq!(expected["output"]["naturalExit"], JsValue::Bool(true));
+        assert_eq!(expected["output"]["started"], JsValue::Bool(false));
+        assert_eq!(expected["output"]["naturalExit"], JsValue::Bool(false));
         assert_eq!(expected["output"]["sigterm"], JsValue::Bool(false));
 
         let old_path = pi_js_compat::process_env::get("PATH").unwrap();
@@ -186,10 +186,15 @@ fn abort_during_git_discovery_does_not_retroactively_kill_the_later_source_child
         release.send(()).unwrap();
         blocked.await.unwrap();
         let child_started = wait_for_file(&directory.join("ready"), Duration::from_secs(5)).await;
-        std::fs::write(directory.join("finish"), "finish").unwrap();
-        let natural_exit = wait_for_file(&directory.join("natural-exit"), Duration::from_secs(5)).await;
+        let natural_exit = if child_started {
+            std::fs::write(directory.join("finish"), "finish").unwrap();
+            let exited = wait_for_file(&directory.join("natural-exit"), Duration::from_secs(5)).await;
+            stop_fixture_child(&directory);
+            exited
+        } else {
+            false
+        };
         let sigterm = directory.join("sigterm").exists();
-        stop_fixture_child(&directory);
         pi_js_compat::process_env::set("PATH", &old_path);
         let actual =
             json!({"result":outcome(observed),"started":child_started,"naturalExit":natural_exit,"sigterm":sigterm});

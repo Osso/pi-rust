@@ -44,8 +44,11 @@ void runOracle(async (module, request) => {
 	const observed = await result;
 	gate.release.resolve();
 	const started = await waitForFile(join(directory, "ready"));
-	await fs.writeFile(join(directory, "finish"), "finish");
-	const naturalExit = await waitForFile(join(directory, "natural-exit"));
+	let naturalExit = false;
+	if (started) {
+		await fs.writeFile(join(directory, "finish"), "finish");
+		naturalExit = await waitForFile(join(directory, "natural-exit"));
+	}
 	let sigterm = false;
 	try { await access(join(directory, "sigterm")); sigterm = true; }
 	catch (error) { if ((error as { code?: string }).code !== "ENOENT") throw error; }

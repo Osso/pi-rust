@@ -33,9 +33,15 @@ fn process_cases(root: &Path) -> Vec<JsValue> {
     for case in &mut cases {
         case.as_object_mut().unwrap().insert("stdout".into(), json!(ordinary));
     }
-    for pattern in ["src/**/*.ts", "**/x", "/absolute/**", "**"] {
+    for pattern in ["src/**/*.ts", "**/x", "/absolute/**", "**", "./*.ts", "././src/**/*.ts"] {
         cases.push(json!({"stdout":ordinary,"pattern":pattern}));
     }
+    let metachar_search = root.join("search[meta]*").to_str().unwrap().to_owned();
+    cases.push(json!({
+        "stdout":format!("{metachar_search}/one\n"),
+        "pattern":"src/**/*.ts",
+        "path":"search[meta]*"
+    }));
     let invalid_line = [ordinary.as_bytes(), format!("{search}/bad").as_bytes(), &[255, 10]].concat();
     let many: String = (0..650)
         .map(|index| format!("{search}/{index:03}-long-xxxxxxxxxxxxxxxx\n"))
@@ -50,6 +56,7 @@ fn process_cases(root: &Path) -> Vec<JsValue> {
         json!({"stdout":format!("{search}/leaf\u{feff}\n")}),
         json!({"stdout":format!("{search}/\u{85}\n")}),
         json!({"stdout":format!("{search}x/leaf\n")}),
+        json!({"stdout":format!("{search}/ leading trailing \n")}),
         json!({"stdout":"relative.txt\n"}),
         json!({"stdout":format!("{search}/tail\\\n")}),
         json!({"stdout":format!("{search}/one\r{search}/two\r")}),
@@ -68,7 +75,8 @@ fn process_cases(root: &Path) -> Vec<JsValue> {
 
 fn find_args(case: &JsValue) -> JsValue {
     let pattern = case.get("pattern").cloned().unwrap_or_else(|| json!("*.x"));
-    let mut args = json!({"pattern":pattern,"path":"search"});
+    let path = case.get("path").cloned().unwrap_or_else(|| json!("search"));
+    let mut args = json!({"pattern":pattern,"path":path});
     let number = match case.get("number").and_then(JsValue::as_string) {
         Some(number) => Some(match number.to_utf8().unwrap().as_str() {
             "-0" => -0.0,
@@ -126,6 +134,7 @@ fn create_fake_fd(root: &Path) -> String {
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     std::fs::create_dir(root.join("search")).unwrap();
+    std::fs::create_dir(root.join("search[meta]*")).unwrap();
     let node = std::process::Command::new("node")
         .args(["-p", "process.execPath"])
         .output()
