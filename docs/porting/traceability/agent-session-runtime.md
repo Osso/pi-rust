@@ -18,6 +18,12 @@ Frozen commit `1a2bc009c` returns selected text when an extension cancels a befo
 
 Frozen commit `54f22777b` chooses the first available numbered filename when an import basename exists in the session directory, then copies with `COPYFILE_EXCL`. The source test `agent-session-runtime.test.ts` verifies that `collision.jsonl` stays unchanged and the import becomes `collision-1.jsonl`. Rust previously overwrote the stored transcript; `importing_a_session_with_a_colliding_name_preserves_the_existing_session` reproduces RED in `/tmp/pi-rust-repin2/session-runtime2/import-collision-red.log` and passes after the fix in `import-collision-green.log`. Rust now checks the destination name sequence and creates the selected file exclusively.
 
+## Pinned interrupted-run continuation (2026-11-23)
+
+Rust captures `AgentSession::is_streaming()` at the start of `restart_unlocked`, before tool detachment or teardown. The value is passed to `ProcessRestartOptions.interrupted_run`; in-process restart notices persist it as `details.interruptedRun`. The shared continuation predicate recognizes only boolean `true` on a trailing `self_restart` message, then falls back to the existing message rules for false or absent details. `suite_session_1 session_continuation` passes 8/8, and `differential_rpc_mode::rpc_mode_continues_an_interrupted_restored_session` passes 1/1. The in-process notice and held-provider process-restarter tests pass 1/1 each (`restart-continuation-green.log`, `rpc-interrupted-restored-session.log`, `restart-notice-details-green-final.log`, `process-restart-active-run-green-final.log`).
+
+**Remaining:** the default process adapter does not yet carry this value through `SelfRestartRequest`, the exec environment and the persisted restart notice. Storage2 owns that handoff and is implementing it. The three runtime tests prove the producer, in-process notice and predicate; they do not prove continuation across an actual process exec. Runtime coverage therefore remains partial.
+
 ## Whole-module audit closure (2026-10-25)
 
 The locked718-line module at `4f9e6f8a4` is accepted at the user-observable bar. Audit covers every constructor/getter/setter, exported result/factory and services/Error re-export, lifecycle operation and helper. Existing pinned process/persistence proofs remain valid where behavior is unchanged; no fault/extreme matrices were repeated. Native service/Error re-exports now match the frozen module; SDK example13 and the runtime integration fixture compile through that public surface.
