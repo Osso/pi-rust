@@ -1,6 +1,7 @@
 //! Architect and supervisor request queues.
 
 use indexmap::IndexMap;
+use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue as Value;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
