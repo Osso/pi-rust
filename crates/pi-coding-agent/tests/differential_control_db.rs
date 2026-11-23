@@ -528,6 +528,7 @@ fn artifact_agent(id: &str, lifecycle: &str, updated_at: &str, label: &str) -> V
         "result".into(),
         json!({"fileRefs":[{"label":label,"path":format!("/tmp/{id}.log")}] }),
     );
+    fields.insert("futureData".into(), json!({"ordered": ["first", "second"]}));
     agent
 }
 
