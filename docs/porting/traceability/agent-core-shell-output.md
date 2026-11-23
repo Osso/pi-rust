@@ -15,3 +15,11 @@ DISCREPANCY preserved: `outputBytes` in frozen :94–98 actually counts UTF-16 u
 Proof: seven `shell_output_capture` tests GREEN after the raw-byte spill RED; native utility differential includes sanitize. Artifacts `/tmp/pi-rust-repin-delta-agent-core/shell-red.log`, `utils-green.log`, `utils-native-green.log`.
 
 Additional common-pin proof: `differential_shell_capture` runs 13 deterministic environment cases through frozen `executeShellWithCapture`: CR/control sanitization, raw-byte spill, whole-chunk retention, line-only spill, create/append failures, callback failures, write-error precedence over callback errors, timeout, aborted execution, already-aborted signal, and callback-error precedence over abort. It compares complete result/error fields, captured file content and callback text; no internal call-count assertions. `shell-matrix.log`: GREEN. These complement seven real subprocess tests. No unapproved module gap remains.
+
+## Re-pin 258073c32
+
+`c645aa438` changes the rolling retention condition: drop the oldest chunk only when the remaining chunks still contain at least `DEFAULT_MAX_BYTES * 2` UTF-16 units. The previous Rust loop dropped an oversized chunk before a short final chunk and left only that short chunk for `truncate_tail`; `CaptureState::retain_chunk` now follows the pinned condition. The frozen variable name `outputBytes` still counts JavaScript string length, so Rust continues to track UTF-16 units.
+
+The changed `nodejs-env.test.ts` adds a chunk-controlled case with 40,000 `xx\n` lines followed by `done\n`. `suite_core::differential_shell_capture::retains_chunks_needed_for_tail_truncation` mirrors it: the old Rust loop failed the suffix assertion (RED), and the new loop passes (GREEN), retaining more than 1,000 output lines and ending in `xx\nxx\ndone`. The seven existing `shell_output_capture` tests and 13-case `chunk_retention_spill_errors_callbacks_and_cancellation_match_frozen` differential also pass.
+
+`17dab823f` replaces non-null assertions with guards. The capture array is private and populated only with `push`, so those guards add no realistic runtime branch; Rust `VecDeque::front`/`pop_front` handles the same dense chunks directly.
