@@ -239,7 +239,7 @@ async fn mailbox_interceptor_failure_releases_unaccepted_claim() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn mailbox_turn_failure_after_acceptance_keeps_message_delivered() {
+async fn mailbox_provider_failure_after_acceptance_keeps_message_delivered() {
     use pi_ai::providers::faux::FauxResponseStep;
 
     let env = test_env(false).await;
@@ -255,9 +255,15 @@ async fn mailbox_turn_failure_after_acceptance_keeps_message_delivered() {
     env.faux.set_responses(vec![FauxResponseStep::Factory(response)]);
     let id = enqueue_stored_message(&env, "accepted then failed", "after-acceptance", None);
 
-    let error = env.session.drain_runtime_coordination().await.unwrap_err();
+    env.session
+        .drain_runtime_coordination()
+        .await
+        .expect("record provider failure as assistant error");
 
-    assert_eq!(error.message(), &JsString::from("turn failed later"));
+    assert_eq!(
+        env.session.agent().error_message(),
+        Some(JsString::from("turn failed later"))
+    );
     assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
     assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "after-acceptance")]);
 }
