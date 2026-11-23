@@ -8,7 +8,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - [x] Send body verbatim; do not accept retired model-tool message arguments as a fallback.
 - [x] Reject blank toHost, remote host without target session, and unknown local sessions before producing mailbox rows.
 - [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
-- [ ] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
+- [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
 - [ ] Reject main/supervisor routing to known local sessions with only child listeners.
 
 ## How it works
@@ -30,7 +30,6 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 
 ## Known gaps (current cycle)
 
-- [ ] Reciprocal frozen/native persisted-message and parent-session IPC proof for the direct main-child route is pending post-commit verification.
 - [ ] Local hostname/child-only listeners/callback behavior need focused branch proof.
 
 ## Out of scope
