@@ -27,7 +27,7 @@ use crate::types::{
     ThinkingContent, ThinkingFormat, Tool, ToolCall, Usage, UsageCost, spread_compat_properties,
 };
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
-use crate::utils::hash::truncate_with_hash;
+use crate::utils::hash::{sanitize_and_truncate_tool_call_id, truncate_with_hash};
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
@@ -298,22 +298,12 @@ fn has_tool_history(messages: &[Message]) -> bool {
 
 fn normalize_tool_call_id(id: &str, model: &Model) -> String {
     if let Some((call_id, _)) = id.split_once('|') {
-        return truncate_with_hash(&sanitize_id_part(call_id), 40);
+        return sanitize_and_truncate_tool_call_id(call_id, 40);
     }
     if model.provider == "openai" || model.provider == "openrouter" || model.base_url.contains("openrouter.ai") {
         return truncate_with_hash(id, 40);
     }
     id.to_owned()
-}
-
-fn sanitize_id_part(part: &str) -> String {
-    part.encode_utf16()
-        .map(|unit| {
-            char::from_u32(u32::from(unit))
-                .filter(|character| character.is_ascii_alphanumeric() || *character == '_' || *character == '-')
-                .unwrap_or('_')
-        })
-        .collect()
 }
 
 fn lossless_object(entries: Vec<(&str, JsValue)>) -> JsValue {

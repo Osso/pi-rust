@@ -21,7 +21,7 @@ use crate::types::{
     ThinkingContent, Tool, ToolCall, Usage, UsageCost,
 };
 use crate::utils::event_stream::AssistantMessageEventSender;
-use crate::utils::hash::{short_hash, truncate_with_hash};
+use crate::utils::hash::{sanitize_and_truncate_tool_call_id, short_hash};
 use crate::utils::json_parse::parse_streaming_json;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
@@ -430,15 +430,9 @@ fn normalize_citation_text(text: &pi_js_compat::js_json::JsString) -> pi_js_comp
 // =============================================================================
 
 fn normalize_id_part(part: &str) -> String {
-    let sanitized: String = part
-        .encode_utf16()
-        .map(|unit| {
-            char::from_u32(u32::from(unit))
-                .filter(|character| character.is_ascii_alphanumeric() || *character == '_' || *character == '-')
-                .unwrap_or('_')
-        })
-        .collect();
-    truncate_with_hash(&sanitized, 64).trim_end_matches('_').to_owned()
+    sanitize_and_truncate_tool_call_id(part, 64)
+        .trim_end_matches('_')
+        .to_owned()
 }
 
 fn build_foreign_responses_item_id(item_id: &str) -> String {

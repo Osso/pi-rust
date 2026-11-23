@@ -20,6 +20,18 @@ pub fn truncate_with_hash(value: &str, max_length: usize) -> String {
     format!("{prefix}_{hash}")
 }
 
+pub(crate) fn sanitize_and_truncate_tool_call_id(id: &str, max_length: usize) -> String {
+    let sanitized = id
+        .encode_utf16()
+        .map(|unit| {
+            char::from_u32(u32::from(unit))
+                .filter(|character| character.is_ascii_alphanumeric() || *character == '_' || *character == '-')
+                .unwrap_or('_')
+        })
+        .collect::<String>();
+    truncate_with_hash(&sanitized, max_length)
+}
+
 pub fn short_hash(text: &str) -> String {
     let mut h1: i32 = 0xdeadbeefu32 as i32;
     let mut h2: i32 = 0x41c6ce57u32 as i32;
@@ -54,4 +66,15 @@ fn to_base36(mut value: u32) -> String {
     }
     reversed.reverse();
     String::from_utf8(reversed).expect("base36 digits are ASCII")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_and_truncate_tool_call_id;
+
+    #[test]
+    fn tool_id_sanitization_replaces_each_utf16_unit_before_truncation() {
+        assert_eq!(sanitize_and_truncate_tool_call_id("call🙈end", 64), "call__end");
+        assert_eq!(sanitize_and_truncate_tool_call_id("call", 64), "call");
+    }
 }

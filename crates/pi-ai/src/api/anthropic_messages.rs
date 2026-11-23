@@ -32,7 +32,7 @@ use crate::types::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
-use crate::utils::hash::truncate_with_hash;
+use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json};
 use crate::utils::provider_env::get_provider_env_value;
@@ -370,14 +370,7 @@ fn normalize_tool_call_id(id: &str, _model: &Model, _source: &AssistantMessage) 
 }
 
 fn normalize_tool_call_id_value(id: &str) -> String {
-    let sanitized = id
-        .encode_utf16()
-        .map(|unit| match u8::try_from(unit) {
-            Ok(byte) if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') => char::from(byte),
-            _ => '_',
-        })
-        .collect::<String>();
-    truncate_with_hash(&sanitized, 64)
+    sanitize_and_truncate_tool_call_id(id, 64)
 }
 
 fn convert_content_blocks(content: &[TextOrImageContent]) -> JsValue {
