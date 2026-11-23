@@ -1311,11 +1311,7 @@ fn find_or_start_tool_call_block(
         return index;
     }
 
-    let function = tool_call.get("function");
-    let name = function
-        .and_then(|function| function.get("name"))
-        .and_then(ingress_metadata_text)
-        .unwrap_or_default();
+    let name = extract_tool_call_name(tool_call);
     let mut block = ToolCall::new(call_id, name, Default::default());
     block.partial_args = Some(Default::default());
     output.content.push(AssistantContent::ToolCall(block));
@@ -1327,6 +1323,14 @@ fn find_or_start_tool_call_block(
         partial: output.clone(),
     });
     index
+}
+
+fn extract_tool_call_name(tool_call: &JsValue) -> String {
+    tool_call
+        .get("function")
+        .and_then(|function| function.get("name"))
+        .and_then(ingress_metadata_text)
+        .unwrap_or_default()
 }
 
 fn find_existing_tool_call_block_index(
