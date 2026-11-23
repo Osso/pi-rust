@@ -4087,6 +4087,10 @@ async fn persist_failures_are_uncaught_like_the_typescript_event_handler() {
 
 use crate::shared_scripted_registry as scripted_registry;
 
+const CODEX_IDLE_DUE_MS: u64 = 38_880_000;
+const CLAUDE_IDLE_DUE_MS: u64 = 3_240_000;
+const DEFAULT_IDLE_DUE_MS: u64 = 270_000;
+
 async fn idle_fixture(api: &str, settings: serde_json::Value) -> Fixture {
     fixture_with_multi_agent(
         serde_json::from_value(settings).unwrap(),
@@ -4135,8 +4139,18 @@ async fn idle_conversation(fixture: &Fixture, large: bool) {
 
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_runs_once_at_provider_cache_deadline() {
-    for (api, minutes) in [("openai-codex-responses", 27), ("claude-bridge", 54)] {
+    for (api, model_id, due_after_ms) in [
+        ("openai-codex-responses", "faux-1", CODEX_IDLE_DUE_MS),
+        ("claude-bridge", "claude-opus-5-5", CLAUDE_IDLE_DUE_MS),
+        ("anthropic-messages", "claude-opus-5-5", CLAUDE_IDLE_DUE_MS),
+        ("faux", "faux-1", DEFAULT_IDLE_DUE_MS),
+    ] {
         let fixture = idle_fixture(api, json!({})).await;
+        let mut model = fixture.session.model();
+        if model.id != model_id {
+            model.id = model_id.to_owned();
+            fixture.session.set_model(model).await.expect("set idle model");
+        }
         let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = reasons.clone();
         fixture.session.subscribe(Arc::new(move |event| {
@@ -4145,14 +4159,15 @@ async fn idle_compaction_runs_once_at_provider_cache_deadline() {
             }
         }));
         idle_conversation(&fixture, true).await;
-        tokio::time::advance(std::time::Duration::from_secs(minutes * 60 - 1)).await;
+        let due_after = std::time::Duration::from_millis(due_after_ms);
+        tokio::time::advance(due_after - std::time::Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
         assert_eq!(idle_compaction_count(&fixture), 0);
         tokio::time::advance(std::time::Duration::from_secs(2)).await;
         wait_for_idle_compaction(&fixture).await;
-        assert_eq!(idle_compaction_count(&fixture), 1, "{api}");
+        assert_eq!(idle_compaction_count(&fixture), 1, "{api}/{model_id}");
         assert_eq!(*reasons.lock().unwrap(), vec![("idle".to_owned(), false)]);
-        tokio::time::advance(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        tokio::time::advance(std::time::Duration::from_secs(24 * 60 * 60)).await;
         tokio::task::yield_now().await;
         assert_eq!(idle_compaction_count(&fixture), 1);
         fixture.session.dispose();
@@ -4162,7 +4177,6 @@ async fn idle_compaction_runs_once_at_provider_cache_deadline() {
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_skips_ineligible_context_and_changed_reference() {
     for (api, settings, large, replace) in [
-        ("faux", json!({}), true, false),
         ("openai-codex-responses", json!({}), false, false),
         (
             "openai-codex-responses",
@@ -4183,7 +4197,7 @@ async fn idle_compaction_skips_ineligible_context_and_changed_reference() {
         if replace {
             fixture.session.agent().set_messages(fixture.session.messages());
         }
-        tokio::time::advance(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        tokio::time::advance(std::time::Duration::from_millis(CODEX_IDLE_DUE_MS + 1_000)).await;
         for _ in 0..30 {
             tokio::task::yield_now().await;
         }
@@ -4220,7 +4234,7 @@ async fn idle_compaction_rechecks_queue_model_disposal_and_manual_boundary() {
             _ => unreachable!(),
         }
         let before = idle_compaction_count(&fixture);
-        tokio::time::advance(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        tokio::time::advance(std::time::Duration::from_millis(CODEX_IDLE_DUE_MS + 1_000)).await;
         for _ in 0..100 {
             tokio::task::yield_now().await;
         }
@@ -4241,10 +4255,10 @@ fn end_turn_at(text: &str, timestamp: f64) -> pi_ai::providers::faux::FauxRespon
 async fn idle_compaction_replaces_deadline_with_latest_request_timestamp() {
     let fixture = idle_fixture("openai-codex-responses", json!({})).await;
     let now = pi_ai::request::now_millis() as f64;
-    let lifetime = 27.0 * 60_000.0;
+    let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
     fixture.faux.set_responses(vec![
-        end_turn_at("first", now - lifetime + 60_000.0),
-        end_turn_at("second", now - lifetime + 300_000.0),
+        end_turn_at("first", now - due_delay_ms + 60_000.0),
+        end_turn_at("second", now - due_delay_ms + 300_000.0),
         faux_assistant_message("idle summary", Default::default()).into(),
     ]);
     fixture
@@ -4288,11 +4302,11 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     )
     .await;
     let now = pi_ai::request::now_millis() as f64;
-    let lifetime = 27.0 * 60_000.0;
+    let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
     fixture.faux.set_responses(vec![
-        end_turn_at("first", now - lifetime + 60_000.0),
+        end_turn_at("first", now - due_delay_ms + 60_000.0),
         tool_call_response("slow", json!({}), "slow-call"),
-        end_turn_at("after-tool", now - lifetime + 300_000.0),
+        end_turn_at("after-tool", now - due_delay_ms + 300_000.0),
         faux_assistant_message("idle summary", Default::default()).into(),
     ]);
     fixture
@@ -4342,7 +4356,7 @@ async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observe
                 .await
                 .unwrap();
         }
-        let timestamp = pi_ai::request::now_millis() as f64 - 27.0 * 60_000.0 - 1000.0;
+        let timestamp = pi_ai::request::now_millis() as f64 - CODEX_IDLE_DUE_MS as f64 - 1000.0;
         {
             let mut manager = fixture.session.session_manager();
             for index in 0..2 {
