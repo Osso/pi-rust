@@ -334,9 +334,9 @@ Frozen :6156/6168/6182 tests summary and label truthiness before persistence. Na
 
 Frozen :6353–6390 retains Node filesystem failures. JSONL export now checks whether the parent exists before mkdir, distinguishes file open from write, and retains native message/name/code/errno/syscall/path via the shared Node error carrier instead of wrapping errors in Rust prose. Actual-frozen `jsonl_export_directory_target_preserves_frozen_native_error` compares complete errors for a directory output, an existing-file parent and an intermediate non-directory component; the original file bytes must remain unchanged. RED `/tmp/repin-agent-session-export-red.log` showed EISDIR metadata lost; RED2 showed native EEXIST mkdir versus frozen ENOTDIR open when the parent file already exists. OS-fault shapes remain the repository's one-line gap, not additional recovery behavior.
 
-## Re-pin navigation during streaming (2026-10-25)
+## Re-pin navigation during streaming (corrected 2026-11-23)
 
-Frozen :6011–6022 returns a no-op for the current leaf before any streaming restriction; the module contains no streaming navigation ban. Removed the old native-only error. `navigate_tree_current_leaf_is_noop_during_streaming_like_frozen` starts a real gated provider turn, navigates to its current persisted leaf, verifies frozen/native `{cancelled:false}`, aborts/settles the provider, and checks the leaf is unchanged. RED `/tmp/repin-agent-session-tree-streaming-red.log` observed the old-only error instead of the frozen result. This restores source behavior rather than introducing a deviation.
+The 2026-10-25 note above was wrong. At the 258073c32 pin, `agent-session.ts:4942–4951` checks streaming before the current-leaf no-op and throws `Wait for the current response to finish before navigating the session tree.` The locked-source oracle returns this error while a provider response is active, even when the target is the current leaf. `AgentSession::navigate_tree` now returns the same error before its current-leaf check. The existing gated-provider test asserts the oracle error and unchanged leaf; the frozen-source assertion was RED against the prior Rust `cancelled:false` result.
 
 ## Re-pin recovery-flag lifetime (2026-10-25)
 
