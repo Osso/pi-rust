@@ -518,6 +518,19 @@ fn agent(id: &str, lifecycle: &str) -> Value {
     })
 }
 
+fn artifact_agent(id: &str, lifecycle: &str, updated_at: &str, label: &str) -> Value {
+    let mut agent = agent(id, lifecycle);
+    let Value::Object(fields) = &mut agent else {
+        unreachable!("agent fixture is an object");
+    };
+    fields.insert("updatedAt".into(), updated_at.into());
+    fields.insert(
+        "result".into(),
+        json!({"fileRefs":[{"label":label,"path":format!("/tmp/{id}.log")}] }),
+    );
+    agent
+}
+
 fn health_record(session_id: &str, pid: u32, status: &str, updated_at: &str) -> Value {
     json!({
         "sessionId": session_id,
@@ -725,6 +738,70 @@ fn prompt_history_migration_matches_trimmed_persisted_rows_bidirectionally() {
         "source read failed: {source_reads_rust:?}"
     );
     assert_eq!(source_reads_rust["output"][0]["value"], rust_stored);
+}
+
+#[test]
+fn detached_artifact_listing_reads_source_and_rust_databases() {
+    let (_source_directory, source_db) = temp_db();
+    let (_rust_directory, rust_db) = temp_db();
+    let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+    let agents = [
+        artifact_agent("eligible-bash", "completed", "2026-06-21T00:00:01.000Z", "Bash output"),
+        artifact_agent("eligible-pyrun", "failed", "2026-06-21T00:00:02.000Z", "Pyrun output"),
+        artifact_agent("excluded-label", "completed", "2026-06-21T00:00:01.000Z", "Other"),
+        artifact_agent("excluded-running", "running", "2026-06-21T00:00:01.000Z", "Bash output"),
+        artifact_agent("excluded-new", "completed", "2026-06-21T00:00:10.000Z", "Bash output"),
+    ];
+    let session_path = "/sessions/artifacts.jsonl";
+    let cutoff = "2026-06-21T00:00:05.000Z";
+    let mut source_steps = agents
+        .iter()
+        .map(|agent| {
+            json!({"op":"call","args":["bootstrapMultiAgentAgent",[source_db, session_path, agent["id"], agent]]})
+        })
+        .collect::<Vec<_>>();
+    source_steps.push(json!({"op":"call","args":["listDetachedArtifactAgentsUpdatedAtOrBefore",[source_db, cutoff]]}));
+    let source_response = oracle.request(&json!({"id": 9203, "steps": source_steps}));
+    assert_eq!(
+        source_response["ok"],
+        Value::Bool(true),
+        "source failed: {source_response:?}"
+    );
+    let source_outputs = source_response["output"].as_array().expect("source outputs");
+    let source_records = source_outputs.last().expect("listing output")["value"].clone();
+
+    for agent in &agents {
+        bootstrap_multi_agent_agent(
+            &rust_db,
+            session_path,
+            agent["id"].as_string().expect("agent id"),
+            agent,
+        )
+        .expect("native bootstrap");
+    }
+    let rust_reads_source = to_value(
+        list_detached_artifact_agents_updated_at_or_before(&source_db, cutoff).expect("native read of source rows"),
+    )
+    .expect("serialize native listing");
+    assert_eq!(rust_reads_source, source_records, "native read of source rows differs");
+
+    let rust_records =
+        to_value(list_detached_artifact_agents_updated_at_or_before(&rust_db, cutoff).expect("native listing"))
+            .expect("serialize native records");
+    let source_reads_rust = oracle.request(&json!({
+        "id": 9204,
+        "steps": [{"op":"call","args":["listDetachedArtifactAgentsUpdatedAtOrBefore",[rust_db, cutoff]]}],
+    }));
+    assert_eq!(
+        source_reads_rust["ok"],
+        Value::Bool(true),
+        "source read failed: {source_reads_rust:?}"
+    );
+    assert_eq!(
+        source_reads_rust["output"][0]["value"], rust_records,
+        "source read of native rows differs"
+    );
+    assert_eq!(rust_records, source_records, "source and native databases differ");
 }
 
 #[test]
