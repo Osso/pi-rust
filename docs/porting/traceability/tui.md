@@ -11,7 +11,7 @@ Rust frozen-mapped implementation: `crates/pi-tui/src/tui.rs::TuiRenderer`, expo
 | FlowRenderRegionLayout/FlowRenderRegion; build/splice/shift/plan/apply/getWritable | same layout/state planning, fixed-cell/cursor placement shifts | render_region + empty-flow source differential |
 | Overlay options/anchors/margins/percent sizing; resolve/composite functions | same data and segment compositing; frozen min-then-max bound clamp | overlay_options, CJK/style/short-content regressions, oversized-margin source differential |
 | focus restoration/ancestor/mounted/retarget/topmost/visibility; overlay handle methods | explicit eligible/blocked/inactive state and focus-order stack | overlay_non_capturing + full-stream focus scenarios |
-| start/stop, input listeners, debug handler, focus reports, release/repeat filter | shared core drives regular renderer; exact terminal output | tui_focus, cell-size input, repeat start/stop source scenarios |
+| start/stop, input listeners, debug handler, focus reports, release/repeat filter | shared core drives regular renderer; focus reports are consumed without toggling terminal reporting or gating renders | tui_focus, fixed_cell focus-report regression, render_region focus-report regression, cell-size input, repeat start/stop source scenarios |
 | requestRender/schedule/renderPendingState | driver-owned scheduling; forced state reset deferred until execution, not request | full-stream `requestRender(true); stop()` RED/GREEN |
 | OSC11/color-scheme queries/notifications, consume methods | pollable handles instead of promises; expired OSC11 queries retain reply order | color parser proof + late-reply full-stream differential |
 | line resets, cursor extraction/positioning | same normalization/segment reset/visible viewport cursor search | tui_render, render_region and source byte streams |
@@ -23,7 +23,7 @@ Rust frozen-mapped implementation: `crates/pi-tui/src/tui.rs::TuiRenderer`, expo
 
 Frozen `packages/tui/src` has no `TuiMode`, fullscreen renderer or alternate-screen 1049 sequence. Removed remaining native enum and renderer mode methods, plus stop options/preserve-screen/leading-space branches only used by that deleted renderer. Native extension UI backend no longer invents a mode property; all fixtures use the single renderer. Coding-agent assistant streaming always follows its frozen regular transcript-tail path.
 
-Frozen tui.ts:881–884 enables focus reporting whenever not already enabled, :939–942 disables it when enabled, and :1016–1040 consumes focus reports without a mode gate. Native retains those exact conditions after removing mode dispatch. PTY worker-crash tests no longer branch on unsupported fullscreen settings or assert 1049 output; raw-mode restoration, cursor/paste/keyboard restoration, exit status and crash text assertions remain.
+The 258073c32 pin removes focus-report enable/disable writes and the focus-state render gate. Rust consumes `CSI I`/`CSI O` reports without forwarding them; normal renders, fixed-cell writes and render-region writes remain available after a focus report. PTY worker-crash tests do not branch on unsupported fullscreen settings or assert 1049 output; raw-mode restoration, cursor/paste/keyboard restoration, exit status and crash text assertions remain.
 
 ## Representation details
 
@@ -54,10 +54,12 @@ fallible. It now reads the returned error and compares the same first line
 and terminal-stop bytes against the frozen throw/catch oracle. No panic
 catching, relaxed comparison or runtime change is introduced.
 
-## Re-pin 258073c32 delta (partial)
+## Re-pin 258073c32 delta (closed)
 
 The new `scrollback.ts` helper and its `tui.ts` call site are ported. When a changed row is above the viewport, Rust compares the previous viewport rows with the corresponding suffix in the next render. It repaints from the shifted top only when that suffix is unchanged; otherwise it keeps the previous top. Kitty-image rows still force a full-render fallback. See [scrollback traceability](scrollback.md).
 
-Behavioral proof: `tui_render` passes 30/30, including repeated table-row growth/shrink and a changed visible suffix; `render_region` passes 18/18.
+Other observable deltas are covered: same-size resize events repaint only the live viewport, including reserved Kitty-image rows; stale cursor markers are all removed after the first marker selects the hardware-cursor position; overlays default their maximum height to available space and hide the highest-focus-order overlay; and cursor hiding is skipped after stop. Focus reports do not enable terminal reporting, defer normal renders, or block fixed-cell/render-region updates. Region-line assignment and Rust's splice are equivalent for valid regions because rendering must return exactly `rect.height` rows and placement is bounded by the existing frame.
 
-VERIFIED: `cargo test -p pi-tui --test suite_interactive differential_tui::` currently fails all 7 selected tests at byte 11. Rust emits `\x1b[?1004h` at startup; the pinned `tui.ts` removed that focus-reporting enable. These failures occur before the scrollback branch and remain for the unfinished `tui.ts` row audit. The pinned source diff also changes stop/restore behavior and adds viewport redraw-on-same-size-resize handling; those branches are not closed by this slice.
+The pin adds an `exit` listener that calls `restoreOnExit`. Rust covers Pi-controlled stop and restore paths, but direct native `std::process::exit` bypasses Rust destructors and has no equivalent hook. This is the approved runtime gap; no unsafe hook or new dependency is added. Added TypeScript missing-index errors cover sparse or malformed array shapes that Rust's typed TUI API does not represent, within the approved typed-input gap.
+
+Behavioral proof: `differential_tui` 7/7; `tui_focus` 6/6; `overlay_options` 26/26; focus-order hide regression 1/1; fixed-cell and render-region focus-report regressions 1/1 each; and `tui_render` includes same-size viewport and multi-row Kitty-image repaint cases.

@@ -23,8 +23,18 @@ fn send<T: TuiExt>(tui: &Rc<T>, terminal: &Rc<RefCell<VirtualTerminal>>, data: &
     tui.process_events();
 }
 
+fn writes_contain(terminal: &Rc<RefCell<VirtualTerminal>>, sequence: &str) -> bool {
+    let units = sequence.encode_utf16().collect::<Vec<_>>();
+    terminal
+        .borrow()
+        .writes()
+        .units()
+        .windows(units.len())
+        .any(|window| window == units)
+}
+
 #[test]
-fn enables_focus_reporting_once_while_running_and_disables_it_once_on_stop() {
+fn does_not_enable_or_disable_terminal_focus_reporting() {
     let (terminal, handle) = concrete(80, 24);
     let tui = TUI::new(handle);
 
@@ -34,27 +44,12 @@ fn enables_focus_reporting_once_while_running_and_disables_it_once_on_stop() {
     tui.stop().unwrap();
     tui.stop().unwrap();
 
-    let writes = terminal.borrow().writes();
-    assert_eq!(
-        writes
-            .units()
-            .windows("\x1b[?1004h".len())
-            .filter(|window| window.iter().copied().eq("\x1b[?1004h".encode_utf16()))
-            .count(),
-        1
-    );
-    assert_eq!(
-        writes
-            .units()
-            .windows("\x1b[?1004l".len())
-            .filter(|window| window.iter().copied().eq("\x1b[?1004l".encode_utf16()))
-            .count(),
-        1
-    );
+    assert!(!writes_contain(&terminal, "\x1b[?1004h"));
+    assert!(!writes_contain(&terminal, "\x1b[?1004l"));
 }
 
 #[test]
-fn defers_rendering_while_unfocused_and_renders_latest_state_on_focus() {
+fn focus_reports_do_not_defer_rendering() {
     let (terminal, handle) = concrete(80, 24);
     let tui = TUI::new(handle);
     let (component, state) = test_component(&["initial"]);
@@ -70,21 +65,20 @@ fn defers_rendering_while_unfocused_and_renders_latest_state_on_focus() {
     tui.request_render(false);
     wait(&tui, &terminal);
 
-    assert_eq!(render_count(&state), focused_render_count);
-
-    send(&tui, &terminal, FOCUS_IN);
-    wait(&tui, &terminal);
-
     assert_eq!(render_count(&state), focused_render_count + 1);
     assert_eq!(
         &terminal.borrow_mut().flush_and_get_viewport()[..2],
         ["latest", "state"]
     );
+
+    send(&tui, &terminal, FOCUS_IN);
+    wait(&tui, &terminal);
+    assert_eq!(render_count(&state), focused_render_count + 1);
     tui.stop().unwrap();
 }
 
 #[test]
-fn cancels_a_queued_forced_render_when_focus_is_lost() {
+fn focus_reports_do_not_cancel_a_queued_forced_render() {
     let (terminal, handle) = concrete(80, 24);
     let tui = TUI::new(handle);
     let (component, state) = test_component(&["initial"]);
@@ -99,8 +93,12 @@ fn cancels_a_queued_forced_render_when_focus_is_lost() {
     send(&tui, &terminal, FOCUS_OUT);
     wait(&tui, &terminal);
 
-    assert_eq!(render_count(&state), focused_render_count);
-    assert_eq!(tui.full_redraws(), redraws_before_force);
+    assert_eq!(render_count(&state), focused_render_count + 1);
+    assert_eq!(tui.full_redraws(), redraws_before_force + 1);
+    assert_eq!(
+        &terminal.borrow_mut().flush_and_get_viewport()[..1],
+        ["forced while hidden"]
+    );
 
     send(&tui, &terminal, FOCUS_IN);
     wait(&tui, &terminal);
@@ -110,7 +108,7 @@ fn cancels_a_queued_forced_render_when_focus_is_lost() {
 }
 
 #[test]
-fn renders_pending_unfocused_state_after_stop_and_restart() {
+fn focus_reports_do_not_defer_state_before_stop_and_restart() {
     let (terminal, handle) = concrete(80, 24);
     let tui = TUI::new(handle);
     let (component, state) = test_component(&["initial"]);
@@ -122,11 +120,14 @@ fn renders_pending_unfocused_state_after_stop_and_restart() {
     send(&tui, &terminal, FOCUS_OUT);
     set_lines(&state, &["updated while hidden"]);
     tui.request_render(false);
+    wait(&tui, &terminal);
+    assert_eq!(render_count(&state), initial_render_count + 1);
+
     tui.stop().unwrap();
     tui.start().unwrap();
     wait(&tui, &terminal);
 
-    assert_eq!(render_count(&state), initial_render_count + 1);
+    assert_eq!(render_count(&state), initial_render_count + 2);
     assert_eq!(
         &terminal.borrow_mut().flush_and_get_viewport()[..1],
         ["updated while hidden"]

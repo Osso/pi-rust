@@ -91,6 +91,24 @@ fn descendant_ref(f: &Fixture) -> pi_tui::tui::ComponentRef {
 }
 
 #[test]
+fn writes_a_region_after_a_terminal_focus_report() {
+    let f = start_fixture();
+    let unrelated_renders = render_count(&f.unrelated);
+    set_lines(&f.descendant, &["region changed", "second changed"]);
+    f.terminal.borrow_mut().send_input("\x1b[O");
+    f.tui.process_events();
+
+    assert!(f.region.request_render().unwrap());
+    wait(&f.tui, &f.terminal);
+    assert_eq!(
+        &f.terminal.borrow().viewport()[..3],
+        ["region changed", "second changed", "unrelated row"]
+    );
+    assert_eq!(render_count(&f.unrelated), unrelated_renders);
+    stop_fixture(&f);
+}
+
+#[test]
 fn grows_a_flow_tail_without_rendering_surrounding_components() {
     let (terminal, handle) = concrete(24, 8);
     let tui = TuiRenderer::new(handle);

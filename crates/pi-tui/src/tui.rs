@@ -26,8 +26,6 @@ use crate::utils::{extract_segments, normalize_terminal_output, slice_by_column,
 
 const TERMINAL_FOCUS_IN: &str = "\x1b[I";
 const TERMINAL_FOCUS_OUT: &str = "\x1b[O";
-const ENABLE_TERMINAL_FOCUS_REPORTING: &str = "\x1b[?1004h";
-const DISABLE_TERMINAL_FOCUS_REPORTING: &str = "\x1b[?1004l";
 const KITTY_SEQUENCE_PREFIX: &str = "\x1b_G";
 const SEGMENT_RESET: &str = "\x1b[0m\x1b]8;;\x07";
 
@@ -638,6 +636,7 @@ impl TerminalColorSchemeQuery {
 pub trait RendererApi {
     fn do_render(&self) -> Result<(), CallbackError>;
     fn reset_render_state(&self);
+    fn handle_terminal_resize(&self) {}
     fn before_terminal_start(&self) {}
     fn before_terminal_stop(&self);
     fn after_terminal_stop(&self) {}
@@ -662,8 +661,6 @@ struct TuiBaseInner {
     force_render_requested: Cell<bool>,
     immediate_render_scheduled: Cell<bool>,
     render_timer_scheduled: Cell<bool>,
-    terminal_focused: Cell<bool>,
-    focus_reporting_enabled: Cell<bool>,
     show_hardware_cursor: Cell<bool>,
     clear_on_shrink: Cell<bool>,
     termux_session: Cell<Option<bool>>,
@@ -713,8 +710,6 @@ impl TuiBase {
             force_render_requested: Cell::new(false),
             immediate_render_scheduled: Cell::new(false),
             render_timer_scheduled: Cell::new(false),
-            terminal_focused: Cell::new(true),
-            focus_reporting_enabled: Cell::new(false),
             show_hardware_cursor: Cell::new(
                 show_hardware_cursor.unwrap_or_else(|| environment_flag("PI_HARDWARE_CURSOR")),
             ),
@@ -768,7 +763,7 @@ impl TuiBase {
         }
         self.inner.show_hardware_cursor.set(enabled);
         if !enabled {
-            self.inner.terminal.borrow_mut().hide_cursor();
+            self.hide_terminal_cursor();
         }
         self.request_render(false);
     }
@@ -846,19 +841,11 @@ impl TuiBase {
 
     pub fn start(&self) -> Result<(), CallbackError> {
         self.inner.stopped.set(false);
-        self.inner.terminal_focused.set(true);
         self.inner.render_requested.set(false);
         if let Some(renderer) = self.renderer() {
             renderer.before_terminal_start();
         }
         self.inner.terminal.borrow_mut().start()?;
-        if !self.inner.focus_reporting_enabled.get() {
-            self.inner
-                .terminal
-                .borrow_mut()
-                .write(&JsString::from(ENABLE_TERMINAL_FOCUS_REPORTING));
-            self.inner.focus_reporting_enabled.set(true);
-        }
         self.inner.terminal.borrow_mut().hide_cursor();
         if self.inner.terminal_color_scheme_notifications_enabled.get() {
             self.inner.terminal.borrow_mut().write(&JsString::from("\x1b[?2031h"));
@@ -874,9 +861,6 @@ impl TuiBase {
             return;
         };
         let mut before = JsString::default();
-        if self.inner.focus_reporting_enabled.get() {
-            before.push_str(DISABLE_TERMINAL_FOCUS_REPORTING);
-        }
         if self.inner.terminal_color_scheme_notifications_enabled.get() {
             before.push_str("\x1b[?2031l");
         }
@@ -894,13 +878,6 @@ impl TuiBase {
         self.cancel_render_timer();
         self.inner.render_requested.set(false);
         self.inner.force_render_requested.set(true);
-        if self.inner.focus_reporting_enabled.get() {
-            self.inner
-                .terminal
-                .borrow_mut()
-                .write(&JsString::from(DISABLE_TERMINAL_FOCUS_REPORTING));
-            self.inner.focus_reporting_enabled.set(false);
-        }
         if self.inner.terminal_color_scheme_notifications_enabled.get() {
             self.inner.terminal.borrow_mut().write(&JsString::from("\x1b[?2031l"));
         }
@@ -1013,10 +990,6 @@ impl TuiBase {
         self.inner
             .force_render_requested
             .set(self.inner.force_render_requested.get() || force);
-        if !self.inner.terminal_focused.get() {
-            self.inner.render_requested.set(true);
-            return;
-        }
         if force {
             self.request_immediate_render();
             return;
@@ -1042,18 +1015,14 @@ impl TuiBase {
     }
 
     fn schedule_render(&self) {
-        if self.inner.stopped.get()
-            || !self.inner.terminal_focused.get()
-            || self.inner.render_timer_scheduled.get()
-            || !self.inner.render_requested.get()
-        {
+        if self.inner.stopped.get() || self.inner.render_timer_scheduled.get() || !self.inner.render_requested.get() {
             return;
         }
         self.inner.render_timer_scheduled.set(true);
     }
 
     fn render_pending_state(&self) -> Result<(), CallbackError> {
-        if self.inner.stopped.get() || !self.inner.terminal_focused.get() || !self.inner.render_requested.get() {
+        if self.inner.stopped.get() || !self.inner.render_requested.get() {
             return Ok(());
         }
         if self.inner.force_render_requested.get() {
@@ -1089,7 +1058,12 @@ impl TuiBase {
         for event in events {
             match event {
                 TerminalEvent::Input(data) => self.handle_terminal_input(&data),
-                TerminalEvent::Resize => self.request_render(false),
+                TerminalEvent::Resize => {
+                    if let Some(renderer) = self.renderer() {
+                        renderer.handle_terminal_resize();
+                    }
+                    self.request_render(false);
+                }
             }
         }
         self.settle_terminal_queries();
@@ -1179,26 +1153,6 @@ impl TuiBase {
         }
     }
 
-    fn consume_terminal_focus_report(&self, data: &JsString) -> bool {
-        if data == TERMINAL_FOCUS_OUT {
-            self.inner.terminal_focused.set(false);
-            self.cancel_render_timer();
-            return true;
-        }
-        if data != TERMINAL_FOCUS_IN {
-            return false;
-        }
-        if !self.inner.terminal_focused.get() {
-            self.inner.terminal_focused.set(true);
-            if self.inner.render_requested.get() {
-                let force = self.inner.force_render_requested.get();
-                self.inner.render_requested.set(false);
-                self.request_render(force);
-            }
-        }
-        true
-    }
-
     fn consume_osc11_background_response(&self, data: &JsString) -> bool {
         if self.inner.pending_osc11_replies.get() == 0 {
             return false;
@@ -1261,7 +1215,7 @@ impl TuiBase {
     }
 
     fn handle_terminal_input(&self, data: &JsString) {
-        if self.consume_terminal_focus_report(data) {
+        if data == TERMINAL_FOCUS_IN || data == TERMINAL_FOCUS_OUT {
             return;
         }
         if self.consume_osc11_background_response(data) {
@@ -1665,7 +1619,7 @@ impl TuiBase {
         if !non_capturing && self.is_overlay_visible(&entry) {
             self.set_focus(Some(component));
         }
-        self.inner.terminal.borrow_mut().hide_cursor();
+        self.hide_terminal_cursor();
         self.request_render(false);
         OverlayHandle {
             base: self.clone(),
@@ -1673,30 +1627,23 @@ impl TuiBase {
         }
     }
 
-    pub fn hide_overlay(&self) {
-        let overlay = self.inner.overlay_stack.borrow().last().cloned();
-        let Some(overlay) = overlay else {
-            return;
-        };
-        self.clear_overlay_focus_restore_for(&overlay);
-        self.retarget_overlay_pre_focus(&overlay);
-        self.inner.overlay_stack.borrow_mut().pop();
-        let overlay_component = overlay.borrow().component.clone();
-        let focused = self.get_focused_component();
-        if focused
-            .as_ref()
-            .is_some_and(|focused| same_component(focused, &overlay_component))
-        {
-            let fallback = self
-                .get_topmost_visible_overlay()
-                .map(|top| top.borrow().component.clone())
-                .or_else(|| overlay.borrow().pre_focus.clone());
-            self.set_focus(fallback);
-        }
-        if self.inner.overlay_stack.borrow().is_empty() {
+    fn hide_terminal_cursor(&self) {
+        if !self.inner.stopped.get() {
             self.inner.terminal.borrow_mut().hide_cursor();
         }
-        self.request_render(false);
+    }
+
+    pub fn hide_overlay(&self) {
+        let overlay = self
+            .inner
+            .overlay_stack
+            .borrow()
+            .iter()
+            .max_by_key(|entry| entry.borrow().focus_order)
+            .cloned();
+        if let Some(overlay) = overlay {
+            self.remove_overlay(&overlay);
+        }
     }
 
     fn remove_overlay(&self, entry: &OverlayEntryRef) {
@@ -1725,7 +1672,7 @@ impl TuiBase {
             self.set_focus(fallback);
         }
         if self.inner.overlay_stack.borrow().is_empty() {
-            self.inner.terminal.borrow_mut().hide_cursor();
+            self.hide_terminal_cursor();
         }
         self.request_render(false);
     }
@@ -1888,10 +1835,6 @@ impl TuiBase {
         self.inner.stopped.get()
     }
 
-    fn is_terminal_focused(&self) -> bool {
-        self.inner.terminal_focused.get()
-    }
-
     fn is_render_requested(&self) -> bool {
         self.inner.render_requested.get()
     }
@@ -1987,10 +1930,8 @@ impl TuiBase {
             };
             let first = self.resolve_overlay_layout(options.as_ref(), 0, term_width, term_height);
             let mut overlay_lines = component.borrow_mut().render(first.width);
-            if let Some(max_height) = first.max_height
-                && overlay_lines.len() > max_height
-            {
-                overlay_lines.truncate(max_height);
+            if overlay_lines.len() > first.max_height {
+                overlay_lines.truncate(first.max_height);
             }
             let layout = self.resolve_overlay_layout(options.as_ref(), overlay_lines.len(), term_width, term_height);
             min_lines_needed = min_lines_needed.max((layout.row as usize) + overlay_lines.len());
@@ -2042,14 +1983,11 @@ impl TuiBase {
         }
         width = width.max(1.0).min(avail_width as f64);
 
-        let mut max_height = parse_size_value(options.max_height, term_height);
-        if let Some(limit) = max_height {
-            max_height = Some(limit.max(1.0).min(avail_height as f64));
-        }
-        let effective_height = match max_height {
-            Some(limit) => (overlay_height as f64).min(limit),
-            None => overlay_height as f64,
-        };
+        let max_height = parse_size_value(options.max_height, term_height)
+            .unwrap_or(avail_height as f64)
+            .max(1.0)
+            .min(avail_height as f64);
+        let effective_height = (overlay_height as f64).min(max_height);
 
         let row = match options.row {
             Some(SizeValue::Percent(percent)) => {
@@ -2090,14 +2028,15 @@ impl TuiBase {
             width: width as usize,
             row,
             col,
-            max_height: max_height.map(|limit| limit as usize),
+            max_height: max_height as usize,
         }
     }
 
     pub(crate) fn apply_line_resets(&self, lines: &mut [JsString]) {
         for line in lines.iter_mut() {
             if !is_image_line(&*line) {
-                *line = normalize_terminal_output(&*line) + SEGMENT_RESET;
+                let without_cursor_markers = line.replace(CURSOR_MARKER, "");
+                *line = normalize_terminal_output(&without_cursor_markers) + SEGMENT_RESET;
             }
         }
     }
@@ -2111,7 +2050,7 @@ impl TuiBase {
             };
             let before_marker = line.slice(0, marker_index);
             let col = visible_width(&before_marker);
-            lines[row] = before_marker + line.slice(marker_index + CURSOR_MARKER.len(), line.len());
+            lines[row] = line.replace(CURSOR_MARKER, "");
             return Some(CursorPosition { row, col });
         }
         None
@@ -2147,7 +2086,7 @@ struct OverlayLayout {
     width: usize,
     row: i64,
     col: i64,
-    max_height: Option<usize>,
+    max_height: usize,
 }
 
 fn parse_size_value(value: Option<SizeValue>, reference_size: usize) -> Option<f64> {
@@ -2621,31 +2560,7 @@ fn full_render(
         buffer.push_str(delete_kitty_images(&state.previous_kitty_image_ids));
         buffer.push_str("\x1b[2J\x1b[H\x1b[3J");
     }
-    let mut index = 0;
-    while index < new_lines.len() {
-        if index > 0 {
-            buffer.push_str("\r\n");
-        }
-        let line = &new_lines[index];
-        let image = is_image_line(line);
-        let image_reserved_rows = if image {
-            get_kitty_image_reserved_rows(new_lines, index, new_lines.len() - 1)
-        } else {
-            1
-        };
-        if image_reserved_rows > 1 && image_reserved_rows <= height {
-            for _ in 1..image_reserved_rows {
-                buffer.push_str("\r\n");
-            }
-            buffer.push_str(format!("\x1b[{}A", image_reserved_rows - 1));
-            buffer.push_str(line);
-            buffer.push_str(format!("\x1b[{}B", image_reserved_rows - 1));
-            index += image_reserved_rows;
-            continue;
-        }
-        buffer.push_str(line);
-        index += 1;
-    }
+    buffer.push_str(&render_rows_with_prefix(new_lines, "", height));
     buffer.push_str("\x1b[?2026l");
     base.terminal().borrow_mut().write(&buffer);
     state.cursor_row = (new_lines.len() as i64 - 1).max(0);
@@ -2664,6 +2579,38 @@ fn full_render(
     state.previous_height = height as i64;
 }
 
+fn render_rows_with_prefix(lines: &[JsString], row_prefix: &str, max_rows: usize) -> JsString {
+    let mut output = JsString::default();
+    let mut index = 0;
+    while index < lines.len() {
+        if index > 0 {
+            output.push_str("\r\n");
+        }
+        let line = &lines[index];
+        let reserved_rows = if is_image_line(line) {
+            get_kitty_image_reserved_rows(lines, index, lines.len() - 1)
+        } else {
+            1
+        };
+        if reserved_rows > 1 && reserved_rows <= max_rows {
+            output.push_str(row_prefix);
+            for _ in 1..reserved_rows {
+                output.push_str("\r\n");
+                output.push_str(row_prefix);
+            }
+            output.push_str(format!("\x1b[{}A", reserved_rows - 1));
+            output.push_str(line);
+            output.push_str(format!("\x1b[{}B", reserved_rows - 1));
+            index += reserved_rows;
+            continue;
+        }
+        output.push_str(row_prefix);
+        output.push_str(line);
+        index += 1;
+    }
+    output
+}
+
 fn repaint_viewport_from(base: &TuiBase, state: &mut RenderFrameState, frame: &CommitFrame<'_>, start_row: usize) {
     let visible = frame.new_lines.get(start_row..).unwrap_or_default();
     let deleted_images = if start_row < state.previous_lines.len() {
@@ -2671,7 +2618,7 @@ fn repaint_viewport_from(base: &TuiBase, state: &mut RenderFrameState, frame: &C
     } else {
         JsString::default()
     };
-    let lines = JsString::join(visible.iter().map(|line| JsString::from("\x1b[2K") + line), "\r\n");
+    let lines = render_rows_with_prefix(visible, "\x1b[2K", frame.height);
     let mut buffer = JsString::from("\x1b[?2026h");
     buffer.push_str(deleted_images);
     buffer.push_str("\x1b[H");
@@ -2696,6 +2643,7 @@ pub(crate) struct CommitFrame<'a> {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) allow_full_render: bool,
+    pub(crate) repaint_viewport: bool,
 }
 
 pub(crate) fn commit_rendered_frame(
@@ -2711,6 +2659,7 @@ pub(crate) fn commit_rendered_frame(
         width,
         height,
         allow_full_render,
+        repaint_viewport,
     } = frame;
     let width_changed = state.previous_width != 0 && state.previous_width != width as i64;
     let height_changed = state.previous_height != 0 && state.previous_height != height as i64;
@@ -2766,6 +2715,10 @@ pub(crate) fn commit_rendered_frame(
             return Ok(false);
         }
         full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
+        return Ok(true);
+    }
+    if repaint_viewport {
+        repaint_viewport_from(base, &mut state, &frame, new_lines.len().saturating_sub(height));
         return Ok(true);
     }
     if base.get_clear_on_shrink() && new_lines.len() < state.max_lines_rendered && !base.has_overlay_entries() {
@@ -3234,6 +3187,7 @@ pub struct TuiRenderer {
     base: TuiBase,
     frame: RefCell<RenderFrameState>,
     cached_cursor_position: Cell<Option<CursorPosition>>,
+    viewport_render_requested: Cell<bool>,
 }
 
 impl TuiRenderer {
@@ -3251,6 +3205,7 @@ impl TuiRenderer {
             base,
             frame: RefCell::new(RenderFrameState::default()),
             cached_cursor_position: Cell::new(None),
+            viewport_render_requested: Cell::new(false),
         });
         let trait_object: Rc<dyn RendererApi> = renderer.clone();
         renderer.base.install_renderer(Rc::downgrade(&trait_object));
@@ -3399,11 +3354,7 @@ impl TuiRenderer {
         if value.is_empty() {
             return false;
         }
-        if self.base.is_stopped()
-            || !self.base.is_terminal_focused()
-            || self.base.is_render_requested()
-            || self.base.has_overlay()
-        {
+        if self.base.is_stopped() || self.base.is_render_requested() || self.base.has_overlay() {
             return false;
         }
         let terminal_columns = self.base.terminal().borrow().columns();
@@ -3473,6 +3424,7 @@ impl TuiRenderer {
                 width,
                 height,
                 allow_full_render: false,
+                repaint_viewport: false,
             },
         )? {
             return Ok(false);
@@ -3800,7 +3752,6 @@ impl TuiRenderer {
         let terminal_rows = terminal.borrow().rows() as i64;
         !self.base.is_stopped()
             && !self.base.is_rendering()
-            && self.base.is_terminal_focused()
             && !self.base.is_render_requested()
             && !self.base.has_overlay()
             && previous_width == terminal_columns
@@ -3893,10 +3844,23 @@ impl TuiRenderer {
 }
 
 impl RendererApi for TuiRenderer {
+    fn handle_terminal_resize(&self) {
+        let terminal = self.base.terminal();
+        let (width, height) = {
+            let terminal = terminal.borrow();
+            (terminal.columns() as i64, terminal.rows() as i64)
+        };
+        let frame = self.frame.borrow();
+        if frame.previous_width == width && frame.previous_height == height {
+            self.viewport_render_requested.set(true);
+        }
+    }
+
     fn do_render(&self) -> Result<(), CallbackError> {
         if self.base.is_stopped() {
             return Ok(());
         }
+        let repaint_viewport = self.viewport_render_requested.replace(false);
         let width = self.base.terminal().borrow().columns();
         let height = self.base.terminal().borrow().rows();
         self.base.advance_render_generation();
@@ -3922,6 +3886,7 @@ impl RendererApi for TuiRenderer {
                 width,
                 height,
                 allow_full_render: true,
+                repaint_viewport,
             },
         )? {
             self.cached_cursor_position.set(cursor_pos);

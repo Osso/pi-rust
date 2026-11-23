@@ -583,6 +583,29 @@ fn tui_render_scenarios_match_typescript_byte_streams() {
                 {"kind": "stop"}, {"kind": "stop"}
             ]
         }),
+        json!({
+            "kind": "renderer", "columns": 20, "rows": 5,
+            "steps": [
+                {"kind": "add", "lines": ["one", "two", "three"]},
+                {"kind": "start"}, {"kind": "wait"},
+                {"kind": "resize", "columns": 20, "rows": 5}, {"kind": "wait"},
+                {"kind": "stop"}
+            ]
+        }),
+        json!({
+            "kind": "main", "columns": 30, "rows": 8,
+            "steps": [
+                {"kind": "add", "lines": ["base"]},
+                {"kind": "add", "lines": ["A"], "focusable": true},
+                {"kind": "add", "lines": ["B"], "focusable": true},
+                {"kind": "start"}, {"kind": "wait"},
+                {"kind": "overlay", "component": 1}, {"kind": "wait"},
+                {"kind": "overlay", "component": 2}, {"kind": "wait"},
+                {"kind": "focus", "component": 1}, {"kind": "wait"},
+                {"kind": "hide_overlay"}, {"kind": "wait"},
+                {"kind": "stop"}
+            ]
+        }),
     ];
     for scenario in scenarios {
         assert_scenario(&mut oracle, scenario);

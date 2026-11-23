@@ -478,6 +478,60 @@ fn row_percent_hundred_positions_at_bottom() {
 }
 
 #[test]
+fn clips_overlay_to_available_height_without_max_height() {
+    let (terminal, handle) = concrete(20, 5);
+    let tui = TUI::new(handle);
+    tui.add_child(test_component(&[]).0);
+    let (content, _state) = overlay(&["L0", "L1", "L2", "L3", "L4", "L5", "L6"]);
+    tui.start().unwrap();
+    tui.show_overlay(
+        content,
+        Some(OverlayOptions {
+            width: absolute(20.0),
+            anchor: Some(OverlayAnchor::TopLeft),
+            ..Default::default()
+        }),
+    );
+    wait(&tui, &terminal);
+
+    let content = terminal.borrow().viewport().join("\n");
+    for line in ["L0", "L1", "L2", "L3", "L4"] {
+        assert!(content.contains(line), "missing {line}: {content}");
+    }
+    let writes = terminal.borrow().writes();
+    assert!(
+        writes.find("L5").is_none(),
+        "row beyond available height was written: {writes:?}"
+    );
+    assert!(
+        writes.find("L6").is_none(),
+        "row beyond available height was written: {writes:?}"
+    );
+    let scrollback = terminal.borrow().scroll_buffer();
+    assert_eq!(
+        scrollback.len(),
+        5,
+        "overlay must fit the viewport without adding rows to scrollback: {scrollback:?}"
+    );
+    tui.stop().unwrap();
+}
+
+#[test]
+fn showing_overlay_after_stop_does_not_hide_the_shell_cursor() {
+    let (terminal, handle) = concrete(20, 5);
+    terminal.borrow_mut().set_capture_cursor_writes(true);
+    let tui = TUI::new(handle);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+    tui.stop().unwrap();
+    let writes_before_overlay = terminal.borrow().writes();
+
+    tui.show_overlay(test_component(&["OVERLAY"]).0, None);
+
+    assert_eq!(terminal.borrow().writes(), writes_before_overlay);
+}
+
+#[test]
 fn truncates_overlay_to_max_height() {
     let (terminal, handle) = concrete(80, 24);
     let tui = TUI::new(handle);

@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 371, `gap` 20, `partial` 1, `todo` 454.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 372, `gap` 20, `partial` 0, `todo` 454.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -870,7 +870,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/terminal-controls.ts` | 25 | — | done | `crates/pi-tui/src/terminal_controls.rs` | Preserve SGR, remove other terminal controls, and expand tabs after filtering; terminal-control tests in the 92-test Markdown target; [trace](traceability/terminal-controls.md) |
 | `tui/src/terminal-image.ts` | 507 | 0 | done | `crates/pi-tui/src/terminal_image.rs` + `pi-js-compat` Base64 | Pin 258073c32 detects Alacritty by TERM/ALACRITTY_WINDOW_ID and sends reserved rows as iTerm2 height; terminal-image and component differential tests; [trace](traceability/terminal-image.md), [proof](q2-tui-components-proof.md). |
 | `tui/src/terminal.ts` | 599 | 1 | done | `crates/pi-tui/src/terminal.rs` | Re-pin OSC clear bytes and Unix initial/same-size SIGWINCH notifications pass. Approved gap: arbitrary direct `std::process::exit` from native code bypasses Pi-controlled restore paths; approved numeric-domain gaps remain; [trace](traceability/terminal.md), [Q1 proof](q1-tui-core-proof.md). |
-| `tui/src/tui.ts` | 2377 | — | partial | `crates/pi-tui/src/tui.rs` | Ported the scrollback viewport branch; remaining pin audit open. VERIFIED: `differential_tui` has 7 startup-stream failures at byte 11 because Rust emits `ESC[?1004h` and pinned TS does not; [trace](traceability/tui.md), [Q1 proof](q1-tui-core-proof.md). |
+| `tui/src/tui.ts` | 2377 | — | done | `crates/pi-tui/src/tui.rs` | Re-pin 258073c32: viewport-preserving offscreen and same-size resize redraws; focus reports no longer gate renders; overlay max-height/order and post-stop cursor handling; stale cursor-marker removal; [trace](traceability/tui.md), [Q1 proof](q1-tui-core-proof.md). Approved gaps: direct native `std::process::exit` restore hook and malformed/sparse TS array shapes. |
 | `tui/src/typed-text.ts` | 15 | — | done | `crates/pi-tui/src/typed_text.rs` | Shared Kitty/modifyOtherKeys decoding and plain-text control rejection; input/editor tests; [trace](traceability/typed-text.md) |
 | `tui/src/undo-stack.ts` | 28 | 0 | done | `crates/pi-tui/src/undo_stack.rs` | clone-on-push; differential N/A (structuredClone); re-run vs 4f9e6f8a4 pending |
 | `tui/src/utils.ts` | 892 | 0 | done | `crates/pi-tui/src/utils.rs` + generated `unicode_tables.rs` | Pin 258073c32: visible tab/Thai-Lao normalization, OSC 8 truncation closure, ANSI boundary ordering, wide-grapheme segment overlap, and removal of `isPunctuationChar`; native and pinned differential plus raw UTF-16 tests; [trace](traceability/utils.md). |

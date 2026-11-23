@@ -42,6 +42,20 @@ fn updates_one_visible_cell_without_rendering_the_component_tree() {
 }
 
 #[test]
+fn updates_a_fixed_cell_after_a_terminal_focus_report() {
+    let (terminal, tui, _state) = fixture(20, 5);
+    let cell = tui.create_fixed_cell();
+    cell.place(1, 0);
+    terminal.borrow_mut().send_input("\x1b[O");
+    tui.process_events();
+
+    assert!(cell.update("⠋"));
+    terminal.borrow_mut().flush();
+    assert_eq!(terminal.borrow().viewport()[1], "⠋ prompt");
+    tui.stop().unwrap();
+}
+
+#[test]
 fn synchronizes_the_previous_frame_so_the_next_normal_render_writes_nothing() {
     let (terminal, tui, state) = fixture(20, 5);
     let cell = tui.create_fixed_cell();

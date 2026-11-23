@@ -131,6 +131,23 @@ fn resets_styles_after_each_rendered_line() {
 }
 
 #[test]
+fn strips_stale_cursor_markers_from_rendered_lines() {
+    let (terminal, handle) = concrete(20, 5);
+    terminal.borrow_mut().set_capture_cursor_writes(true);
+    let tui = TUI::new(handle);
+    let first = format!("first{}", pi_tui::tui::CURSOR_MARKER);
+    let second = format!("second{}", pi_tui::tui::CURSOR_MARKER);
+    let (child, _state) = test_component(&[&first, &second]);
+    tui.add_child(child);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+
+    let writes = terminal.borrow().writes();
+    assert!(writes.find(pi_tui::tui::CURSOR_MARKER).is_none());
+    tui.stop().unwrap();
+}
+
+#[test]
 fn renders_first_line_change_and_keeps_rest() {
     let (terminal, handle) = concrete(40, 10);
     let tui = TUI::new(handle);
@@ -405,6 +422,16 @@ fn clears_reserved_kitty_image_rows_before_drawing_appended_placements() {
             !writes.contains(&(image.clone() + "\r\n\x1b[2K")),
             "reserved row clears must not run after the image placement is drawn"
         );
+
+        terminal.borrow_mut().clear_writes();
+        terminal.borrow_mut().resize(40, 10);
+        wait(&tui, &terminal);
+        let resize_writes = terminal.borrow().writes();
+        assert!(
+            resize_writes.contains(&(JsString::from("\x1b[2K\r\n\x1b[2K\x1b[1A") + &image + "\x1b[1B")),
+            "same-size viewport repaint must clear every reserved image row before drawing: {resize_writes:?}"
+        );
+        assert!(!resize_writes.contains("\x1b[2J"));
         tui.stop().unwrap();
     });
 }
