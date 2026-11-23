@@ -13299,16 +13299,22 @@ mod ui_tests {
                     .expect("initial response should start");
 
                 let steer = js_format!("describe {}", js_path(&file));
-                mode.submit_main_loop_input(&steer).await;
+                let submit_mode = Rc::clone(&mode);
+                let submit_text = steer.clone();
+                let submission = tokio::task::spawn_local(async move {
+                    submit_mode.submit_main_loop_input(&submit_text).await;
+                });
+                pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+                submission.await.expect("interactive submission task");
                 assert!(file.exists(), "the queued prompt still needs the clipboard file");
 
                 release.notify_one();
+                pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
                 tokio::time::timeout(Duration::from_secs(5), initial)
                     .await
                     .expect("agent run should settle")
                     .expect("prompt task")
                     .expect("prompt result");
-                pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
 
                 assert_eq!(*observed_file.lock().expect("file-state lock"), Some(true));
                 assert!(!file.exists(), "settlement should remove the referenced file");
@@ -13321,15 +13327,21 @@ mod ui_tests {
     async fn clipboard_temp_file_is_removed_after_successful_idle_submission() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let (mode, _terminal, faux, temp) = build_mode().await;
-                let _events = start(&mode).await;
+                let (mode, terminal, faux, temp) = build_mode().await;
+                let mut events = start(&mode).await;
                 let file = temp.path().join("pi-clipboard-image.png");
                 std::fs::write(&file, "data").expect("clipboard file");
                 mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
                 faux.set_responses(vec![completed_fixture_response("Described")]);
 
                 let prompt = js_format!("describe {}", js_path(&file));
-                mode.submit_main_loop_input(&prompt).await;
+                let submit_mode = Rc::clone(&mode);
+                let submit_text = prompt.clone();
+                let submission = tokio::task::spawn_local(async move {
+                    submit_mode.submit_main_loop_input(&submit_text).await;
+                });
+                pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+                submission.await.expect("interactive submission task");
 
                 assert!(!file.exists(), "a successful idle submission should clean the file");
                 mode.stop().unwrap();
@@ -13341,8 +13353,8 @@ mod ui_tests {
     async fn mode_disposal_cleans_clipboard_files_and_unsubscribes_pending_settlement() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let (mode, _terminal, faux, temp) = build_mode().await;
-                let _events = start(&mode).await;
+                let (mode, terminal, faux, temp) = build_mode().await;
+                let mut events = start(&mode).await;
                 let referenced = temp.path().join("pi-clipboard-image.png");
                 let unreferenced = temp.path().join("unreferenced.png");
                 std::fs::write(&referenced, "data").expect("referenced clipboard file");
@@ -13374,7 +13386,13 @@ mod ui_tests {
                     .await
                     .expect("initial response should start");
                 let steer = js_format!("describe {}", js_path(&referenced));
-                mode.submit_main_loop_input(&steer).await;
+                let submit_mode = Rc::clone(&mode);
+                let submit_text = steer.clone();
+                let submission = tokio::task::spawn_local(async move {
+                    submit_mode.submit_main_loop_input(&submit_text).await;
+                });
+                pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+                submission.await.expect("interactive submission task");
                 assert!(
                     referenced.exists(),
                     "the queued prompt should keep its file before disposal"
