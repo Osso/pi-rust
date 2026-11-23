@@ -9256,4 +9256,7 @@ mod supervisor_project_failure_tests {
 }
 
 #[cfg(test)]
+mod capabilities_tests;
+
+#[cfg(test)]
 mod compaction_retry_tests;
