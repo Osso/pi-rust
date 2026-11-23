@@ -1047,6 +1047,11 @@ async fn transition_teardown_does_not_abort_or_emit_extra_queue_updates_before_i
 #[tokio::test]
 async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
     let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist session before relocation");
     let original_session_file = harness.runtime.session().session_file().expect("session file");
     let original_path = encode_node_utf8(&original_session_file);
     assert!(std::path::Path::new(&original_path).exists());
