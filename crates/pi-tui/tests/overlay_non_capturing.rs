@@ -944,6 +944,10 @@ fn focus_on_lower_overlay_renders_it_on_top() {
     tui.request_render(true);
     wait(&tui, &terminal);
     assert_eq!(terminal.borrow().viewport()[0].chars().next(), Some('A'));
+    tui.hide_overlay();
+    tui.request_render(true);
+    wait(&tui, &terminal);
+    assert_eq!(terminal.borrow().viewport()[0].chars().next(), Some('B'));
     tui.stop().unwrap();
 }
 

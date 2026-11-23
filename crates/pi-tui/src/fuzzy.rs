@@ -23,8 +23,8 @@ const NO_MATCH: FuzzyMatch = FuzzyMatch {
 pub fn fuzzy_match(query: impl Into<JsString>, text: impl Into<JsString>) -> FuzzyMatch {
     let query = query.into();
     let text = text.into();
-    let query_lower = query.to_lowercase();
-    let text_lower = text.to_lowercase();
+    let query_lower = fold_case(&query);
+    let text_lower = fold_case(&text);
 
     let primary_match = match_query(&query_lower, &text_lower);
     if primary_match.matches {
@@ -46,6 +46,10 @@ pub fn fuzzy_match(query: impl Into<JsString>, text: impl Into<JsString>) -> Fuz
     }
 }
 
+fn fold_case(value: &JsString) -> JsString {
+    value.to_lowercase().replace("ς", "σ")
+}
+
 fn match_query(normalized_query: &JsString, text_lower: &JsString) -> FuzzyMatch {
     let query = normalized_query.units();
     let text = text_lower.units();
@@ -60,46 +64,23 @@ fn match_query(normalized_query: &JsString, text_lower: &JsString) -> FuzzyMatch
         return NO_MATCH;
     }
 
-    let mut query_index = 0;
-    let mut score = 0.0;
-    // The TypeScript source starts this at -1, so the first match counts as
-    // consecutive (lastMatchIndex === i - 1 at i === 0). Preserve that scoring.
-    let mut last_match_index: i64 = -1;
-    let mut consecutive_matches = 0;
-
-    for (i, unit) in text.iter().enumerate() {
-        if query_index >= query.len() {
-            break;
-        }
-        if *unit != query[query_index] {
-            continue;
-        }
-
-        let is_word_boundary = i == 0 || is_word_boundary_unit(text[i - 1]);
-        let is_consecutive = last_match_index == i as i64 - 1;
-
-        if is_consecutive {
-            consecutive_matches += 1;
-            score -= f64::from(consecutive_matches) * 5.0;
-        } else {
-            consecutive_matches = 0;
-            if last_match_index >= 0 {
-                score += (i as i64 - last_match_index - 1) as f64 * 2.0;
-            }
-        }
-
-        if is_word_boundary {
-            score -= 10.0;
-        }
-
-        score += i as f64 * 0.1;
-
-        last_match_index = i as i64;
-        query_index += 1;
+    let mut positions = Vec::with_capacity(query.len());
+    let mut search_from = 0;
+    for unit in query {
+        let Some(offset) = text[search_from..].iter().position(|candidate| candidate == unit) else {
+            return NO_MATCH;
+        };
+        search_from += offset;
+        positions.push(search_from);
+        search_from += 1;
     }
 
-    if query_index < query.len() {
-        return NO_MATCH;
+    let mut score = score_positions(text, &positions);
+    for start in 0..=text.len() - query.len() {
+        if &text[start..start + query.len()] == query {
+            let contiguous: Vec<usize> = (start..start + query.len()).collect();
+            score = score.min(score_positions(text, &contiguous));
+        }
     }
 
     if normalized_query == text_lower {
@@ -107,6 +88,32 @@ fn match_query(normalized_query: &JsString, text_lower: &JsString) -> FuzzyMatch
     }
 
     FuzzyMatch { matches: true, score }
+}
+
+fn score_positions(text: &[u16], positions: &[usize]) -> f64 {
+    let mut score = 0.0;
+    let mut last_match_index: i64 = -1;
+    let mut consecutive_matches = 0;
+
+    for &index in positions {
+        let is_consecutive = last_match_index == index as i64 - 1;
+        if is_consecutive {
+            consecutive_matches += 1;
+            score -= f64::from(consecutive_matches) * 5.0;
+        } else {
+            consecutive_matches = 0;
+            if last_match_index >= 0 {
+                score += (index as i64 - last_match_index - 1) as f64 * 2.0;
+            }
+        }
+
+        if index == 0 || is_word_boundary_unit(text[index - 1]) {
+            score -= 10.0;
+        }
+        score += index as f64 * 0.1;
+        last_match_index = index as i64;
+    }
+    score
 }
 
 fn is_word_boundary_unit(unit: u16) -> bool {

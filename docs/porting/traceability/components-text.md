@@ -2,10 +2,10 @@
 
 ## Q2 frozen revalidation
 
-Frozen text.ts (118 lines) audited whole. Text/setText/setPadding/setCustomBgFn/invalidate/render, width/text cache, blank JS whitespace, tab3 normalization, content width, margins/background/padding map to text.rs. Default is empty text with padding1/1. Added padding mutator invalidates only when changed; JS trim replaces Rust trim. Native text tests, differential_components text corpus and repin_components default/padding/lifecycle tests pass. Mutants for wrong defaults and image fallback boundaries are killed. [Q2 proof](../q2-tui-components-proof.md).
+Pinned text.ts (120 lines) audited whole. Text/setText/setPadding/setCustomBgFn/invalidate/render, width/text cache, blank JS whitespace and tab3 normalization map to text.rs. Horizontal padding now shrinks at narrow widths so content and margins fit; `text::shrinks_horizontal_padding_at_narrow_widths` and `text::renders_wide_graphemes_within_narrow_padded_widths` cover columns 1–5. Default empty text/padding1/1, padding mutation, background and cache behavior remain covered by native/frozen tests. [Q2 proof](../q2-tui-components-proof.md).
 
 
-Source: `packages/tui/src/components/text.ts` (106 lines). Rust:
+Source: `packages/tui/src/components/text.ts` (120 lines). Rust:
 `crates/pi-tui/src/components/text.rs`.
 
 Tests: `crates/pi-tui/tests/text.rs`,
@@ -29,7 +29,7 @@ Tests: `crates/pi-tui/tests/text.rs`,
 | cache hit on text + width | `cached_lines/cached_width/cached_text` check | `caches_render_until_text_or_width_changes` |
 | empty or whitespace-only text returns `[]` | `text.trim().is_empty()` | `renders_nothing_for_empty_or_whitespace_text` |
 | tabs replaced by three spaces | `replace('\t', "   ")` | `wraps_words_and_expands_tabs`, differential |
-| content width `max(1, width - paddingX*2)` | `saturating_sub(...).max(1)` | differential `界界界` width 3 |
+| shrink `paddingX` to `min(paddingX, floor((width - 1) / 2))`, then wrap at the remaining width | `build_lines` | narrow-padding tests and differential |
 | word wrap via `wrapTextWithAnsi` | `wrap_text_with_ansi` | `wraps_words_and_expands_tabs`, differential |
 | margins + background padding vs plain space padding | `pad_to_width` | padding/background tests, differential |
 | top/bottom padding lines (background-aware) | `build_lines` empty lines | `applies_background_to_content_and_padding_lines` |

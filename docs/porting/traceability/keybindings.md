@@ -5,7 +5,7 @@ Rust: `crates/pi-tui/src/keybindings.rs`. [Q1 proof](../q1-tui-core-proof.md).
 
 | Frozen export/function/branch | Rust mapping | Proof |
 |---|---|---|
-| Keybindings, Keybinding, KeybindingDefinition(s), KeybindingsConfig | named ids, public definitions, ordered configuration pairs | 12 unit tests + source differential |
+| Keybindings, Keybinding, KeybindingDefinition(s), KeybindingsConfig | named ids, public definitions, ordered configuration pairs | 13 unit tests + source differential |
 | TUI_KEYBINDINGS | ordered 32-action `tui_keybindings` table | complete resolved-key differential |
 | normalizeKeys | first-occurrence deduplication | repeated keys, empty overrides and default cases |
 | constructor/rebuild | definition filtering, ordered user claims, conflicts only for multiple user claimants, no default eviction | seven concrete source configurations |
@@ -24,3 +24,13 @@ Typed representation: string-or-array key unions become Vec; configuration objec
 ## Native registry authority
 
 Registry IDs, default/user keys, descriptions, resolved bindings and conflict claimants use `JsString`; get/match lookups accept native strings. `raw_keybindings` compares frozen source snapshots for high/low/pair/mixed IDs and keys, duplicate normalization, descriptions, conflicts, resolved/user bindings and matching. `keybindings` retains the legacy default/override/conflict/lifetime behavior corpus with native typed fixtures.
+
+## Re-pin 258073c32 delta (done)
+
+The exact source changes are: import `canonicalKeyId` and canonicalize only normalized user-claim keys; widen `getDefinition`'s return annotation to include `undefined`; and guard the singleton branch of `getResolvedBindings` with `keys[0] !== undefined`.
+
+Rust canonicalizes only conflict claims. `get_keys` keeps configured spellings unchanged. `get_definition` returns `Option`, which represents the source's missing-definition `undefined`; existing known/unknown cases cover it. For valid typed key lists, the resolved-binding guard does not change results. The oracle normalizes the source's single-string-or-array return into arrays, matching Rust's `Vec<KeyId>` representation. The new conflict test covers modifier order, aliases, case folding, and preserved configured values; `differential_keybindings` passes 2/2. See [key-id traceability](key-id.md).
+
+GAP (typed-input exclusion): a malformed JavaScript key array with one `undefined` value (including a hole) makes the pinned guard return an array instead of a scalar `undefined`. Rust `KeybindingsConfig` uses `Vec<JsString>` and cannot represent that input. This is excluded by the repository's typed-runtime-input rule.
+
+Proof: 13 keybinding unit tests, the source resolved/conflict differential, and the global-manager identity differential. Status: done.

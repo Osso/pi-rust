@@ -280,12 +280,26 @@ pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Opti
     None
 }
 
-/// Normalize text for terminal output without changing logical editor content.
+/// Normalize visible text for terminal output without changing ANSI payloads.
 pub fn normalize_terminal_output(value: impl Into<JsString>) -> JsString {
-    let value = &value.into();
-    value
-        .replace("\u{0e33}", "\u{0e4d}\u{0e32}")
-        .replace("\u{0eb3}", "\u{0ecd}\u{0eb2}")
+    let value = value.into();
+    let mut normalized = Vec::with_capacity(value.units().len());
+    let mut index = 0;
+    while index < value.len() {
+        if let Some(ansi) = extract_ansi_code(&value, index) {
+            normalized.extend_from_slice(ansi.code.units());
+            index += ansi.length;
+            continue;
+        }
+        match value.units()[index] {
+            0x0009 => normalized.extend([0x0020, 0x0020, 0x0020]),
+            0x0e33 => normalized.extend([0x0e4d, 0x0e32]),
+            0x0eb3 => normalized.extend([0x0ecd, 0x0eb2]),
+            unit => normalized.push(unit),
+        }
+        index += 1;
+    }
+    JsString::from_utf16(normalized)
 }
 
 fn parse_osc8_url(ansi_code: &JsString) -> Option<Option<JsString>> {
@@ -523,6 +537,9 @@ impl AnsiCodeTracker {
         if self.underline {
             result.push_str("\x1b[24m");
         }
+        if self.strikethrough {
+            result.push_str("\x1b[29m");
+        }
         if let Some(hyperlink) = &self.active_hyperlink {
             result.push_str(format_osc8_close(hyperlink.terminator));
         }
@@ -540,6 +557,36 @@ fn update_tracker_from_text(text: &JsString, tracker: &mut AnsiCodeTracker) {
             index += next_char_len(text, index);
         }
     }
+}
+
+fn extract_ansi_codes(token: &JsString) -> JsString {
+    let mut codes = JsString::default();
+    let mut index = 0;
+    while index < token.len() {
+        if let Some(ansi) = extract_ansi_code(token, index) {
+            codes.push_str(&ansi.code);
+            index += ansi.length;
+        } else {
+            index += 1;
+        }
+    }
+    codes
+}
+
+fn is_whitespace_token(token: &JsString) -> bool {
+    let mut index = 0;
+    while index < token.len() {
+        if let Some(ansi) = extract_ansi_code(token, index) {
+            index += ansi.length;
+        } else {
+            let character = token.slice(index, index + 1);
+            if !character.trim().is_empty() {
+                return false;
+            }
+            index += 1;
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -573,6 +620,7 @@ fn split_into_tokens_with_ansi(text: &JsString) -> Vec<JsString> {
                 if !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));
                 }
+                current_kind = None;
                 let mut token = std::mem::take(&mut pending_ansi);
                 token.push_str(&segment);
                 tokens.push(token);
@@ -630,15 +678,20 @@ pub(crate) fn wrap_text_with_ansi_signed(text: impl Into<JsString>, width: i128)
     let mut result = Vec::new();
     let mut tracker = AnsiCodeTracker::default();
 
-    for input_line in input_lines {
+    for (index, input_line) in input_lines.iter().enumerate() {
         let prefix = if result.is_empty() {
             JsString::default()
         } else {
             tracker.get_active_codes()
         };
-        let wrapped_lines = wrap_single_line(&(prefix + &input_line), width);
+        let mut wrapped_lines = wrap_single_line(&(prefix + input_line), width);
+        update_tracker_from_text(input_line, &mut tracker);
+        if index + 1 < input_lines.len()
+            && let Some(last_line) = wrapped_lines.last_mut()
+        {
+            last_line.push_str(tracker.get_line_end_reset());
+        }
         result.extend(wrapped_lines);
-        update_tracker_from_text(&input_line, &mut tracker);
     }
 
     if result.is_empty() {
@@ -649,7 +702,24 @@ pub(crate) fn wrap_text_with_ansi_signed(text: impl Into<JsString>, width: i128)
 }
 
 fn split_lines(text: &JsString) -> Vec<JsString> {
-    text.split('\n').collect()
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while index < text.len() {
+        if matches!(text.units()[index], 0x000a | 0x000d) {
+            lines.push(text.slice(start, index));
+            index += if text.units()[index] == 0x000d && text.units().get(index + 1) == Some(&0x000a) {
+                2
+            } else {
+                1
+            };
+            start = index;
+        } else {
+            index += 1;
+        }
+    }
+    lines.push(text.slice(start, text.len()));
+    lines
 }
 
 fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
@@ -661,44 +731,53 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
         return vec![line.clone()];
     }
 
-    let mut wrapped: Vec<JsString> = Vec::new();
+    let mut wrapped = Vec::new();
     let mut tracker = AnsiCodeTracker::default();
     let tokens = split_into_tokens_with_ansi(line);
-
     let mut current_line = JsString::default();
     let mut current_visible_length = 0;
 
     for token in tokens {
         let token_visible_length = visible_width(&token);
-        let is_whitespace = token.trim().is_empty();
+        let is_whitespace = is_whitespace_token(&token);
 
         if token_visible_length as i128 > width && !is_whitespace {
             if !current_line.is_empty() {
-                current_line.push_str(tracker.get_line_end_reset());
-                wrapped.push(std::mem::take(&mut current_line));
+                let line_to_wrap = current_line.trim_end().clone() + tracker.get_line_end_reset();
+                wrapped.push(line_to_wrap);
+                current_line = JsString::default();
             }
 
             let broken = break_long_word(&token, width, &mut tracker);
-            for line in &broken[..broken.len() - 1] {
-                wrapped.push(line.clone());
+            if let Some((last_line, previous_lines)) = broken.split_last() {
+                wrapped.extend(previous_lines.iter().cloned());
+                current_line = last_line.clone();
             }
-            current_line = broken.last().cloned().unwrap_or_default();
             current_visible_length = visible_width(&current_line);
             continue;
         }
 
         let total_needed = current_visible_length + token_visible_length;
         if total_needed as i128 > width && current_visible_length > 0 {
-            let mut line_to_wrap = current_line.trim_end().clone();
-            line_to_wrap.push_str(tracker.get_line_end_reset());
+            let dropped_codes = if is_whitespace {
+                extract_ansi_codes(&token)
+            } else {
+                JsString::default()
+            };
+            if is_whitespace {
+                update_tracker_from_text(&token, &mut tracker);
+            }
+            let line_to_wrap = current_line.trim_end().clone() + dropped_codes + tracker.get_line_end_reset();
             wrapped.push(line_to_wrap);
             if is_whitespace {
                 current_line = tracker.get_active_codes();
                 current_visible_length = 0;
-            } else {
-                current_line = tracker.get_active_codes() + &token;
-                current_visible_length = token_visible_length;
+                continue;
             }
+            current_line = tracker.get_active_codes() + &token;
+            current_visible_length = token_visible_length;
+        } else if is_whitespace && total_needed as i128 > width && token.contains("\x1b") {
+            current_line.push_str(extract_ansi_codes(&token));
         } else {
             current_line.push_str(&token);
             current_visible_length += token_visible_length;
@@ -757,6 +836,9 @@ fn break_long_word(word: &JsString, width: i128, tracker: &mut AnsiCodeTracker) 
                     continue;
                 }
                 let grapheme_width = visible_width(&grapheme);
+                if grapheme_width as i128 > width {
+                    continue;
+                }
                 if (current_width + grapheme_width) as i128 > width {
                     current_line.push_str(tracker.get_line_end_reset());
                     lines.push(std::mem::take(&mut current_line));
@@ -788,12 +870,6 @@ pub fn is_whitespace_char(value: impl Into<JsString>) -> bool {
 }
 
 const PUNCTUATION: &str = "(){}[]<>.,;:'\"!?+-=*/\\|&%^$#@~`";
-
-/// Check if a character is punctuation.
-pub fn is_punctuation_char(value: impl Into<JsString>) -> bool {
-    let value = &value.into();
-    scalar_values(value).any(is_punctuation_char_value)
-}
 
 pub(crate) fn is_punctuation_char_value(character: char) -> bool {
     PUNCTUATION.contains(character)
@@ -882,11 +958,22 @@ fn finalize_truncated_result(
     pad: bool,
 ) -> JsString {
     let visible = prefix_width + ellipsis_width;
-    let mut result = if ellipsis.is_empty() {
-        prefix.clone() + "\x1b[0m"
-    } else {
-        prefix.clone() + "\x1b[0m" + ellipsis + "\x1b[0m"
-    };
+    let hyperlink_start = "\x1b]8;".encode_utf16().collect::<Vec<_>>();
+    let active_hyperlink = prefix
+        .units()
+        .windows(hyperlink_start.len())
+        .rposition(|units| units == hyperlink_start.as_slice())
+        .and_then(|start| extract_ansi_code(prefix, start))
+        .and_then(|ansi| parse_osc8_hyperlink(&ansi.code).flatten());
+    let mut result = prefix.clone();
+    if let Some(hyperlink) = active_hyperlink {
+        result.push_str(format_osc8_close(hyperlink.terminator));
+    }
+    result.push_str("\x1b[0m");
+    if !ellipsis.is_empty() {
+        result.push_str(ellipsis);
+        result.push_str("\x1b[0m");
+    }
     if pad {
         result.push_str(" ".repeat(max_width.saturating_sub(visible)));
     }
@@ -1095,8 +1182,10 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
     while index < line.len() {
         if let Some(ansi) = extract_ansi_code(line, index) {
             if current_col >= start_col && current_col < end_col {
+                result.push_str(&pending_ansi);
+                clear(&mut pending_ansi);
                 result.push_str(&ansi.code);
-            } else if current_col < start_col {
+            } else if current_col < start_col && !ansi.code.starts_with("\x1b_") {
                 pending_ansi.push_str(&ansi.code);
             }
             index += ansi.length;
@@ -1180,6 +1269,10 @@ pub fn extract_segments(
                 clear(&mut pending_ansi_before);
                 before.push_str(&segment);
                 before_width += width;
+            } else if current_col < after_start && current_col + width > after_start && after_len > 0 {
+                let overlap_width = current_col + width - after_start;
+                after.push_str(" ".repeat(overlap_width));
+                after_width += overlap_width;
             } else if current_col >= after_start && current_col < after_end {
                 let fits = !strict_after || current_col + width <= after_end;
                 if fits {

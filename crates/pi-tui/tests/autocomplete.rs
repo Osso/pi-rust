@@ -522,6 +522,159 @@ fn home_directory_expansion_is_used_for_tilde_prefixes() {
     assert!(suggestions.items.iter().any(|item| item.value == expected));
 }
 
+#[tokio::test]
+async fn slash_commands_allow_leading_whitespace_and_replace_the_full_name() {
+    let provider = provider(vec![CommandEntry::Command(command("model"))], "/tmp", None);
+    for (line, expected) in [(" /", " /model "), ("  /mod", "  /model "), ("\t/mod", "\t/model ")] {
+        let result = suggestions(&provider, &[line], 0, line.len(), false)
+            .await
+            .expect("command suggestions");
+        assert_eq!(result.prefix, line.trim_start());
+        let selected = result
+            .items
+            .iter()
+            .find(|candidate| candidate.value == "model")
+            .expect("model");
+        let applied = provider.apply_completion(&[line.into()], 0, line.len(), selected, &result.prefix);
+        assert_eq!(applied.lines[0], expected);
+        assert_eq!(applied.cursor_col, expected.len());
+    }
+
+    for (line, cursor, expected) in [
+        ("/model sonnet", 4, "/model sonnet"),
+        ("/mod sonnet", 4, "/model sonnet"),
+        ("/model", 4, "/model "),
+    ] {
+        let result = suggestions(&provider, &[line], 0, cursor, false)
+            .await
+            .expect("partial command suggestions");
+        let selected = result
+            .items
+            .iter()
+            .find(|candidate| candidate.value == "model")
+            .expect("model");
+        let applied = provider.apply_completion(&[line.into()], 0, cursor, selected, &result.prefix);
+        assert_eq!(applied.lines[0], expected);
+        assert_eq!(applied.cursor_col, "/model ".len());
+    }
+}
+
+#[tokio::test]
+async fn slash_command_arguments_allow_leading_whitespace() {
+    let mut model = command("model");
+    model.get_argument_completions = Some(Box::new(|prefix| {
+        assert_eq!(prefix, "son");
+        Some(vec![item("sonnet")])
+    }));
+    let provider = provider(vec![CommandEntry::Command(model)], "/tmp", None);
+    let line = "  /model son";
+    let result = suggestions(&provider, &[line], 0, line.len(), false)
+        .await
+        .expect("argument suggestions");
+    assert_eq!(result.prefix, "son");
+    let applied = provider.apply_completion(&[line.into()], 0, line.len(), &result.items[0], &result.prefix);
+    assert_eq!(applied.lines[0], "  /model sonnet");
+}
+
+#[test]
+fn forced_file_completion_is_allowed_for_an_empty_slash_command_argument() {
+    let provider = provider(Vec::new(), "/tmp", None);
+    assert!(provider.should_trigger_file_completion(&["/model ".into()], 0, 7));
+    assert!(!provider.should_trigger_file_completion(&["/model".into()], 0, 6));
+}
+
+#[tokio::test]
+async fn fuzzy_queries_treat_options_regex_metacharacters_and_case_literally() {
+    let fd = required_fd::require_fd(find_fd());
+    let base = TempDir::new().expect("temp dir");
+    setup_folder(
+        base.path(),
+        &["pages"],
+        &[
+            ("-draft.md", "draft"),
+            ("pages/[id].tsx", "page"),
+            ("README.md", "readme"),
+        ],
+    );
+    let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
+    for (query, expected) in [
+        ("@-draft", "@-draft.md"),
+        ("@[id", "@pages/[id].tsx"),
+        ("@Read", "@README.md"),
+    ] {
+        let result = suggestions(&provider, &[query], 0, query.len(), false)
+            .await
+            .unwrap_or_else(|| panic!("no suggestions for {query}"));
+        assert!(
+            result.items.iter().any(|candidate| candidate.value == expected),
+            "{query}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn scoped_fuzzy_queries_apply_project_ignore_rules_and_exclude_git() {
+    let fd = required_fd::require_fd(find_fd());
+    let base = TempDir::new().expect("temp dir");
+    setup_folder(
+        base.path(),
+        &["sub/build", "build", ".git"],
+        &[
+            (".gitignore", "*.log\n/build\n"),
+            ("sub/x.log", "ignored"),
+            ("sub/y.ts", "visible"),
+            ("sub/build/z.ts", "nested visible"),
+            ("build/b.ts", "root build ignored"),
+            (".git/config", "git data"),
+        ],
+    );
+    let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
+    let result = suggestions(&provider, &["@sub/"], 0, 5, false)
+        .await
+        .expect("scoped suggestions");
+    let mut values: Vec<JsString> = result.items.iter().map(|candidate| candidate.value.clone()).collect();
+    values.sort_by(|left, right| left.units().cmp(right.units()));
+    assert_eq!(values, ["@sub/build/", "@sub/build/z.ts", "@sub/y.ts"]);
+
+    let nested = suggestions(&provider, &["@sub/z"], 0, 6, false)
+        .await
+        .expect("nested scoped match");
+    assert!(
+        nested
+            .items
+            .iter()
+            .any(|candidate| candidate.value == "@sub/build/z.ts")
+    );
+    assert!(suggestions(&provider, &["@.git/"], 0, 6, false).await.is_none());
+}
+
+#[tokio::test]
+async fn quoted_directories_sort_before_files() {
+    let base = TempDir::new().expect("temp dir");
+    setup_folder(base.path(), &["z folder"], &[("a-file.txt", "file")]);
+    let provider = provider(Vec::new(), base.path().to_str().unwrap(), None);
+    let result = suggestions(&provider, &[""], 0, 0, true)
+        .await
+        .expect("root suggestions");
+    assert_eq!(
+        result
+            .items
+            .iter()
+            .map(|candidate| candidate.value.clone())
+            .collect::<Vec<_>>(),
+        ["\"z folder/\"", "a-file.txt"]
+    );
+}
+
+#[test]
+fn applies_at_completion_by_replacing_the_remainder_of_the_path_token() {
+    let provider = provider(Vec::new(), "/tmp", None);
+    let line = "@src/main.ts";
+    let item = AutocompleteItem::new("@src/main.ts", "main.ts");
+    let applied = provider.apply_completion(&[line.into()], 0, 7, &item, &"@src/ma".into());
+    assert_eq!(applied.lines[0], "@src/main.ts ");
+}
+
 fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -23,17 +23,23 @@ Frozen editor.ts:2478–2483 serializes provider tasks by awaiting the previous 
 Frozen `4f9e6f8a4` editor.ts (2630 lines). Editor/EditorTheme/EditorOptions/TextChunk/wordWrapLine remain mapped below; whole editor targets and direct frozen scenario corpus are re-run. Oracle instantiates frozen tui.ts/TUI, not absent TuiMainScreen. Removed historyPrevious/historyNext handling and its old-only test. Top scroll indicator uses frozen truncateToWidth reset bytes. The frozen untruncated bottom bug (editor.ts:883-889) is superseded only by the [approved bottom-indicator delta](#approved-bottom-indicator-delta-2026-10-24); its byte/width proofs retain the original discrepancy evidence. Existing frozen editor-wide-wrap.test.ts is authoritative; the historical note calling the wide-wrap fix post-pin is obsolete for the current common pin. Poll-driven animation/autocomplete and UTF8 byte cursor adaptation remain explicit driver/type boundaries. See [Q2 proof](../q2-tui-components-proof.md).
 
 
+## Re-pin 258073c32 delta (2026-11-22)
+
+Ported the pinned editor and coupled helper changes. Cursors remain lossless UTF-16 offsets; edits snap to a grapheme start when an edit joins clusters. Vertical navigation uses terminal-cell columns, keeps wide graphemes intact, and can move past a wrapped grapheme or paste marker. Paste controls decode CSI-u control keys before filtering C0/DEL/C1 units; only registered markers with exact rendered text expand, and killed paste content expands before its registry resets. Reverse-search accept adds an undo snapshot, backspace removes a grapheme, and rendering keeps narrow lines within the viewport. Stale autocomplete refreshes after Home, End, and word movement.
+
+Focused proof: `input::` 43, `word_navigation::` 20, `kill_ring::` 9, `editor_history::` 26, `editor_editing::` 85, `editor_paste::` 29, `editor_autocomplete::` 24, `editor_rendering::` 20, and `editor_sticky::` 25 tests passed. The existing editor oracle passes 2/2; the input oracle passes 1/1. Logs are under `/tmp/pi-rust-repin2/tui/` (`postcommit-*.log`, `final3-editor-sticky.log`, `final3-editor-differential.log`).
+
 Rust: `crates/pi-tui/src/components/editor.rs`.
 
 Tests:
 
 - `crates/pi-tui/tests/editor_word_wrap.rs` (22)
-- `crates/pi-tui/tests/editor_editing.rs` (80)
-- `crates/pi-tui/tests/editor_history.rs` (24)
-- `crates/pi-tui/tests/editor_rendering.rs` (19)
-- `crates/pi-tui/tests/editor_sticky.rs` (19)
-- `crates/pi-tui/tests/editor_paste.rs` (22)
-- `crates/pi-tui/tests/editor_autocomplete.rs` (20)
+- `crates/pi-tui/tests/editor_editing.rs` (85)
+- `crates/pi-tui/tests/editor_history.rs` (26)
+- `crates/pi-tui/tests/editor_rendering.rs` (20)
+- `crates/pi-tui/tests/editor_sticky.rs` (25)
+- `crates/pi-tui/tests/editor_paste.rs` (29)
+- `crates/pi-tui/tests/editor_autocomplete.rs` (24)
 - `crates/pi-tui/tests/editor_working.rs` (3)
 - `crates/pi-tui/tests/differential_editor.rs` (28 scripted scenarios against the real TS editor)
 
@@ -74,6 +80,7 @@ converts TS columns to bytes.
 | `getText` / `setText` / `getLines` / `getCursor` / `getExpandedText` | same names | accessor/normalization/paste tests |
 | `insertTextAtCursor` | `insert_text_at_cursor` | insert-text tests |
 | `isShowingAutocomplete` | `is_showing_autocomplete` | autocomplete tests |
+| `isHistorySearchActive` | `is_history_search_active` | reverse-search tests |
 
 ## Internal behavior map
 
@@ -81,24 +88,25 @@ converts TS columns to bytes.
 |---|---|---|
 | `segmentWithMarkers`, `isPasteMarker` | `merge_paste_markers`, `is_paste_marker`, `segment_graphemes`, `word_segments` | paste-marker tests, word movement tests |
 | `normalizeText` | `normalize_text` | setText CRLF/tab test, paste tests |
-| `expandPasteMarkers` | `expand_paste_markers` | `expands_large_pasted_content_literally_in_get_expanded_text`, submit tests |
+| `setCursorCol` after text changes | `set_cursor_col`, `grapheme_start_at` | grapheme-join editing tests, sticky movement tests |
+| `expandPasteMarkers` | `expand_registered_paste_markers`, `paste_marker_spans` | exact registered-marker, getExpandedText, submit, and kill-ring tests |
 | `layoutText` / `buildVisualLineMap` / `findVisualLineAt` | same behavior in `layout_text`, `build_visual_line_map`, `find_visual_line_at` | wrapping, sticky, paste marker navigation |
 | `render` prompt/scroll/cursor/padding branches | `Component::render` | all `editor_rendering`, differential renders |
 | `renderHistorySearchLines` | `render_history_search_lines` | reverse-search tests |
 | `handleHistorySearchInput` | `handle_history_search_input` | reverse-search tests |
 | `navigateHistory` / drafts / cursor placement | `navigate_history` | history tests |
 | `insertCharacter` undo coalescing | `insert_character` | undo tests |
-| `handlePaste` (bracketed paste, CSI-u Ctrl decode, large markers, path spacing) | `handle_input` paste branch, `handle_paste`, `decode_csi_u_ctrl_letters` | paste tests |
+| `handlePaste` (bracketed paste, CSI-u Ctrl decode, large markers, path spacing) | `handle_input` paste branch, `handle_paste`, `decode_pasted_control_keys`, `is_terminal_control_unit` | paste tests |
 | `handleBackspace` marker renumbering | `handle_backspace`, `renumber_paste_markers` | paste marker deletion/renumber tests |
 | `handleForwardDelete` | `handle_forward_delete` | undo/delete tests, paste marker forward delete |
 | `deleteToStartOfLine` / `deleteToEndOfLine` / `deleteWordBackwards` / `deleteWordForward` | same names in snake_case | kill-ring and undo tests |
-| `moveToVisualLine`, `computeVerticalMoveColumn`, snapping | same names in snake_case | all `editor_sticky`, marker navigation tests |
+| `moveToVisualLine`, `computeVerticalMoveColumn`, snapping | `move_to_visual_line`, `compute_vertical_move_column`, `max_cursor_column`, `snap_vertical_cursor_to_grapheme` | all `editor_sticky`, marker navigation tests |
 | `moveCursor`, `pageScroll` | same names in snake_case | sticky/page tests |
 | `moveWordBackwards` / `moveWordForwards` | same names in snake_case | Unicode/CJK word movement tests |
 | `yank` / `yankPop` / insert/delete yanked text | same names in snake_case | kill-ring tests |
 | `pushUndoSnapshot` / `undo` | same names | undo tests |
 | `jumpToChar` + jump mode | `jump_to_char`, `JumpMode` | jump tests |
-| `submitValue` | `submit_value` | submit/backslash/paste tests |
+| `submitValue` | `submit_value`; expands and maps registered paste markers before registry reset | submit/backslash/paste and kill-ring tests |
 | `requestAutocomplete`, debounce patterns, force gating, stale request checks | `request_autocomplete`, `start_autocomplete_request`, `poll_autocomplete`, `build_trigger_pattern`, `build_debounce_pattern` | autocomplete tests, differential autocomplete scenarios |
 | `applyAutocompleteSuggestions`, `getBestAutocompleteMatchIndex`, `createAutocompleteList` | same names in snake_case | autocomplete tests |
 | `cancelAutocomplete` / request cancellation | `cancel_autocomplete`, `cancel_autocomplete_request`, cancelled-request queue | abort test |
@@ -117,8 +125,7 @@ converts TS columns to bytes.
   `Rc<dyn Fn(&str) -> String>` rather than assignable JS properties.
 - `AutocompleteProvider` is a trait (see `autocomplete.rs`) with an owned
   boxed future; the TS structural object is replaced by typed methods.
-- Cursor columns are byte offsets, not UTF-16 code units. All editing and
-  navigation operations use grapheme boundaries.
+- Cursor columns are UTF-16 code-unit offsets carried by `JsString`. Grapheme-aware editing and vertical movement preserve those offsets without lossy UTF-8 projection.
 
 ## Driver-owned behavior (deviations)
 
@@ -136,8 +143,8 @@ converts TS columns to bytes.
 ## Gaps / discrepancies
 
 - Locale case folding: TS `toLocaleLowerCase()` vs Rust `to_lowercase()` in
-  reverse history search. ASCII behavior matches; locale-specific folding
-  (e.g. Turkish dotted I) can differ. Documented gap.
+  reverse history search. ASCII behavior matches; locale-specific folding can
+  differ. The match window itself uses original UTF-16 offsets.
 - Source bug preserved: forward-deleting a paste marker removes the marker text
   but leaves the paste registry entry; undo restores it through the snapshot.
 - Source behavior preserved: backspace on a paste marker decrements

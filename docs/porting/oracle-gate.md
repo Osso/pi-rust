@@ -59,7 +59,7 @@ wrong HEAD/hash or Git failure aborts the guard: no skip, fallback or alternate
 source. Verified checkouts and linked-worktree Git metadata are exposed read-only
 at their actual paths, exactly as the common reference. Parent/nested guards
 validate the same lock; writable fixture state stays private. Required
-`node_modules` setup may reuse the frozen dependency directory by read-only symlink.
+`node_modules` setup may reuse the frozen dependency directory by read-only symlink. If a locked checkout links its root `node_modules` elsewhere, the sandbox also mounts only that resolved dependency directory read-only.
 
 The user-approved Mermaid reference at `532f7d12` is a separate historical lineage, not a descendant of the common pin. Its `base` is the introducing commit `66534fbdc`; the locked module hashes also cover the installed `grok-mermaid` 0.2.2 JavaScript oracle. It does not repin other modules.
 

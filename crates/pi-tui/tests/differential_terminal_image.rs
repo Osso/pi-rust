@@ -45,6 +45,7 @@ fn environment(values: &[(&str, &str)]) -> TerminalEnvironment {
         warp_terminal_session_uuid: has("WARP_TERMINAL_SESSION_UUID"),
         iterm_session_id: has("ITERM_SESSION_ID"),
         wt_session: has("WT_SESSION"),
+        alacritty_window_id: has("ALACRITTY_WINDOW_ID"),
     }
 }
 
@@ -420,6 +421,9 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         ),
         (&[("COLORTERM", "24bit")], false),
         (&[("TERM_PROGRAM", "alacritty")], false),
+        (&[("TERM", "alacritty")], false),
+        (&[("TERM", "alacritty-direct")], false),
+        (&[("TERM", "xterm-256color"), ("ALACRITTY_WINDOW_ID", "1")], false),
         (&[("GHOSTTY_RESOURCES_DIR", "x")], false),
         (&[("ITERM_SESSION_ID", "x")], false),
     ];
@@ -506,6 +510,22 @@ fn terminal_image_matches_the_pinned_typescript_source() {
             ImageRenderOptions {
                 max_width_cells: Some(20.0),
                 preserve_aspect_ratio: Some(false),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Iterm2), true, true),
+            CellDimensions {
+                width_px: 10,
+                height_px: 10,
+            },
+            ImageDimensions {
+                width_px: 10,
+                height_px: 100,
+            },
+            ImageRenderOptions {
+                max_width_cells: Some(10.0),
+                max_height_cells: Some(5.0),
                 ..Default::default()
             },
         ),

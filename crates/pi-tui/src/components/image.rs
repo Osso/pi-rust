@@ -12,6 +12,7 @@ use crate::terminal_image::{
     get_image_dimensions, image_fallback, render_image,
 };
 use crate::tui::Component;
+use crate::utils::truncate_to_width;
 
 const DEFAULT_MAX_WIDTH_CELLS: f64 = 60.0;
 
@@ -71,8 +72,9 @@ impl Image {
         self.image_id
     }
 
-    fn fallback_line(&self) -> JsString {
+    fn fallback_line(&self, width: usize) -> JsString {
         let fallback = image_fallback(&self.mime_type, Some(self.dimensions), self.options.filename.as_ref());
+        let fallback = truncate_to_width(fallback, width);
         (self.theme.fallback_color)(&fallback)
     }
 }
@@ -142,10 +144,10 @@ impl Component for Image {
                             lines
                         }
                     }
-                    None => vec![self.fallback_line()],
+                    None => vec![self.fallback_line(width)],
                 }
             }
-            None => vec![self.fallback_line()],
+            None => vec![self.fallback_line(width)],
         };
 
         self.cached_lines = Some(lines.clone());

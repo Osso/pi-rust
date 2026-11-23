@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::key_id::split_key_id;
 use crate::text_units::ascii_protocol;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::utf16_len;
@@ -28,6 +29,9 @@ const CP_TAB: i64 = 9;
 const CP_ENTER: i64 = 13;
 const CP_SPACE: i64 = 32;
 const CP_BACKSPACE: i64 = 127;
+const CP_C1_CONTROL_END: i64 = 159;
+const CP_KITTY_FUNCTIONAL_START: i64 = 57344;
+const CP_KITTY_FUNCTIONAL_END: i64 = 63743;
 const CP_KP_ENTER: i64 = 57414;
 
 const CP_UP: i64 = -1;
@@ -41,6 +45,9 @@ const CP_PAGE_UP: i64 = -12;
 const CP_PAGE_DOWN: i64 = -13;
 const CP_HOME: i64 = -14;
 const CP_END: i64 = -15;
+
+const FIRST_FUNCTION_KEY_CODEPOINT: i64 = 57364;
+const FUNCTION_KEY_TILDE_CODES: [u32; 12] = [11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24];
 
 const SYMBOL_KEYS: &str = "`-=[]\\;',./!@#$%^&*()_+|~{}:<>?";
 
@@ -257,7 +264,53 @@ fn parse_kitty_sequence(data: &str) -> Option<ParsedKittySequence> {
         });
     }
 
-    None
+    parse_function_key_sequence(data)
+}
+
+fn parse_function_key_sequence(data: &str) -> Option<ParsedKittySequence> {
+    let body = data.strip_prefix("\x1b[")?;
+    let final_byte = *body.as_bytes().last()?;
+    let parameters = body.strip_suffix(char::from(final_byte))?;
+    let (function_index, modifier) = match final_byte {
+        b'P' => (Some(0), parse_function_key_modifier(parameters, true)?),
+        b'Q' => (Some(1), parse_function_key_modifier(parameters, true)?),
+        b'R' => (Some(2), parse_function_key_modifier(parameters, true)?),
+        b'S' => (Some(3), parse_function_key_modifier(parameters, true)?),
+        b'~' => {
+            let (tilde_code, modifier) = match parameters.split_once(';') {
+                Some((code, modifier_event)) => {
+                    let code = code.parse::<u32>().ok()?;
+                    (code, parse_function_key_modifier(modifier_event, false)?)
+                }
+                None => (parameters.parse::<u32>().ok()?, 0),
+            };
+            (
+                FUNCTION_KEY_TILDE_CODES.iter().position(|code| *code == tilde_code),
+                modifier,
+            )
+        }
+        _ => return None,
+    };
+    let codepoint = FIRST_FUNCTION_KEY_CODEPOINT + i64::try_from(function_index?).ok()?;
+    Some(ParsedKittySequence {
+        codepoint,
+        shifted_key: None,
+        base_layout_key: None,
+        modifier,
+    })
+}
+
+fn parse_function_key_modifier(parameters: &str, require_function_key_prefix: bool) -> Option<i64> {
+    if parameters.is_empty() {
+        return Some(0);
+    }
+    let parameters = if require_function_key_prefix {
+        parameters.strip_prefix("1;")?
+    } else {
+        parameters
+    };
+    let (modifier, _event) = split_modifier_and_event(parameters)?;
+    Some(modifier - 1)
 }
 
 fn parse_modify_other_keys_sequence(data: &str) -> Option<ParsedModifyOtherKeysSequence> {
@@ -303,8 +356,9 @@ fn matches_kitty_sequence(data: &str, expected_codepoint: i64, expected_modifier
         .is_some_and(|key| i64::from(key) == expected_codepoint)
     {
         let is_latin_letter = (97..=122).contains(&normalized_codepoint);
+        let is_digit = (48..=57).contains(&normalized_codepoint);
         let is_known_symbol = is_symbol_codepoint(normalized_codepoint);
-        if !is_latin_letter && !is_known_symbol {
+        if !is_latin_letter && !is_digit && !is_known_symbol {
             return true;
         }
     }
@@ -411,18 +465,17 @@ fn format_key_name_with_modifiers(key_name: &str, modifier: i64) -> Option<Strin
 }
 
 fn parse_key_id(key_id: &str) -> Option<ParsedKeyId> {
-    let lowercase = key_id.to_lowercase();
-    let parts: Vec<&str> = lowercase.split('+').collect();
-    let key = parts.last()?;
+    let parts = split_key_id(&JsString::from(key_id));
+    let key = ascii_protocol(parts.last()?)?;
     if key.is_empty() {
         return None;
     }
     Some(ParsedKeyId {
-        key: (*key).to_string(),
-        ctrl: parts.contains(&"ctrl"),
-        shift: parts.contains(&"shift"),
-        alt: parts.contains(&"alt"),
-        super_modifier: parts.contains(&"super"),
+        key: key.to_string(),
+        ctrl: parts.iter().any(|part| part == "ctrl"),
+        shift: parts.iter().any(|part| part == "shift"),
+        alt: parts.iter().any(|part| part == "alt"),
+        super_modifier: parts.iter().any(|part| part == "super"),
     })
 }
 
@@ -616,12 +669,9 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
 
     match parsed.key.as_str() {
         "escape" | "esc" => {
-            if modifier != 0 {
-                return false;
-            }
-            data == "\x1b"
-                || matches_kitty_sequence(data, CP_ESCAPE, 0)
-                || matches_modify_other_keys(data, CP_ESCAPE, 0)
+            (modifier == 0 && data == "\x1b")
+                || matches_kitty_sequence(data, CP_ESCAPE, modifier)
+                || matches_modify_other_keys(data, CP_ESCAPE, modifier)
         }
         "space" => {
             if !is_kitty_protocol_active() {
@@ -830,9 +880,6 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
             }
         },
         "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => {
-            if modifier != 0 {
-                return false;
-            }
             let sequences = match parsed.key.as_str() {
                 "f1" => LEGACY_F1,
                 "f2" => LEGACY_F2,
@@ -847,7 +894,9 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
                 "f11" => LEGACY_F11,
                 _ => LEGACY_F12,
             };
-            matches_legacy_sequence(data, sequences)
+            (modifier == 0 && matches_legacy_sequence(data, sequences))
+                || function_key_codepoint(&parsed.key)
+                    .is_some_and(|codepoint| matches_kitty_sequence(data, codepoint, modifier))
         }
         _ => match_single_key(data, &parsed, modifier),
     }
@@ -872,7 +921,10 @@ fn match_single_key(data: &str, parsed: &ParsedKeyId, modifier: i64) -> bool {
         return true;
     }
 
-    if modifier == MOD_ALT && (is_digit || (!is_kitty_protocol_active() && is_letter)) && data == format!("\x1b{key}") {
+    if modifier == MOD_ALT
+        && (is_digit || (!is_kitty_protocol_active() && (is_letter || SYMBOL_KEYS.contains(key))))
+        && data == format!("\x1b{key}")
+    {
         return true;
     }
 
@@ -907,6 +959,20 @@ fn match_single_key(data: &str, parsed: &ParsedKeyId, modifier: i64) -> bool {
     data == key || matches_kitty_sequence(data, codepoint, 0)
 }
 
+fn function_key_codepoint(key: &str) -> Option<i64> {
+    let number = key.strip_prefix('f')?.parse::<i64>().ok()?;
+    (1..=12)
+        .contains(&number)
+        .then_some(FIRST_FUNCTION_KEY_CODEPOINT + number - 1)
+}
+
+fn format_function_key_name(codepoint: i64) -> Option<String> {
+    let function_number = codepoint - FIRST_FUNCTION_KEY_CODEPOINT + 1;
+    (1..=12)
+        .contains(&function_number)
+        .then(|| format!("f{function_number}"))
+}
+
 fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>) -> Option<String> {
     let normalized_codepoint = normalize_kitty_functional_codepoint(codepoint);
     let identity_codepoint = normalize_shifted_letter_identity_codepoint(normalized_codepoint, modifier);
@@ -919,6 +985,10 @@ fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>
     } else {
         base_layout_key.map_or(identity_codepoint, i64::from)
     };
+
+    if let Some(function_key) = format_function_key_name(effective_codepoint) {
+        return format_key_name_with_modifiers(&function_key, modifier);
+    }
 
     let key_name = match effective_codepoint {
         CP_ESCAPE => "escape",
@@ -979,6 +1049,13 @@ fn parse_ascii_key(data: &str) -> Option<String> {
         return Some("shift+enter".to_string());
     }
 
+    if matches_legacy_sequence(data, LEGACY_HOME) {
+        return Some("home".to_string());
+    }
+    if matches_legacy_sequence(data, LEGACY_END) {
+        return Some("end".to_string());
+    }
+
     if let Some(key_id) = legacy_sequence_key_id(data) {
         return Some(key_id.to_string());
     }
@@ -1037,9 +1114,9 @@ fn parse_ascii_key(data: &str) -> Option<String> {
             let digit = char::from_u32(u32::from(code))?;
             return Some(format!("alt+{digit}"));
         }
-        if !is_kitty_protocol_active() && (97..=122).contains(&code) {
-            let letter = char::from_u32(u32::from(code))?;
-            return Some(format!("alt+{letter}"));
+        if !is_kitty_protocol_active() && ((97..=122).contains(&code) || is_symbol_codepoint(i64::from(code))) {
+            let key = char_from_utf16_code(i64::from(code))?;
+            return Some(format!("alt+{key}"));
         }
     }
 
@@ -1083,7 +1160,10 @@ fn decode_ascii_kitty_printable(data: &str) -> Option<JsString> {
         effective_codepoint = i64::from(shifted_key);
     }
     effective_codepoint = normalize_kitty_functional_codepoint(effective_codepoint);
-    if effective_codepoint < 32 {
+    if effective_codepoint < CP_SPACE
+        || (CP_BACKSPACE..=CP_C1_CONTROL_END).contains(&effective_codepoint)
+        || (CP_KITTY_FUNCTIONAL_START..=CP_KITTY_FUNCTIONAL_END).contains(&effective_codepoint)
+    {
         return None;
     }
 
@@ -1096,7 +1176,7 @@ fn decode_modify_other_keys_printable(data: &str) -> Option<JsString> {
     if modifier & !MOD_SHIFT != 0 {
         return None;
     }
-    if parsed.codepoint < 32 {
+    if parsed.codepoint < CP_SPACE || (CP_BACKSPACE..=CP_C1_CONTROL_END).contains(&parsed.codepoint) {
         return None;
     }
     native_codepoint(parsed.codepoint)
@@ -1123,9 +1203,11 @@ pub fn is_key_release(data: impl Into<JsString>) -> bool {
     if data.contains("\x1b[200~") {
         return false;
     }
-    [":3u", ":3~", ":3A", ":3B", ":3C", ":3D", ":3H", ":3F"]
-        .iter()
-        .any(|marker| data.contains(*marker))
+    [
+        ":3u", ":3~", ":3A", ":3B", ":3C", ":3D", ":3H", ":3F", ":3P", ":3Q", ":3S",
+    ]
+    .iter()
+    .any(|marker| data.contains(*marker))
 }
 
 /// Check if the input contains a Kitty key-repeat event.
@@ -1134,9 +1216,11 @@ pub fn is_key_repeat(data: impl Into<JsString>) -> bool {
     if data.contains("\x1b[200~") {
         return false;
     }
-    [":2u", ":2~", ":2A", ":2B", ":2C", ":2D", ":2H", ":2F"]
-        .iter()
-        .any(|marker| data.contains(*marker))
+    [
+        ":2u", ":2~", ":2A", ":2B", ":2C", ":2D", ":2H", ":2F", ":2P", ":2Q", ":2S",
+    ]
+    .iter()
+    .any(|marker| data.contains(*marker))
 }
 
 /// Typed key-identifier helpers, mirroring the source `Key` object.

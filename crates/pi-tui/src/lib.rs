@@ -1,7 +1,14 @@
 //! Rust port of Pi's terminal UI library.
 
+mod editor_columns;
+mod grapheme_boundary;
+mod key_id;
 mod mermaid;
+mod paste_control_keys;
+mod scrollback;
+mod terminal_controls;
 pub mod text_units;
+mod typed_text;
 mod unicode_tables;
 
 pub mod autocomplete;
@@ -43,6 +50,7 @@ pub use components::text::Text;
 pub use components::truncated_text::TruncatedText;
 pub use editor_component::EditorComponent;
 pub use fuzzy::{FuzzyMatch, fuzzy_filter, fuzzy_match};
+pub use key_id::canonical_key_id;
 pub use keybindings::{
     KeyId, Keybinding, KeybindingConflict, KeybindingDefinition, KeybindingDefinitions, Keybindings, KeybindingsConfig,
     KeybindingsManager, get_keybindings, set_keybindings, tui_keybindings,
@@ -70,4 +78,5 @@ pub use tui::{
     is_focusable,
 };
 pub use tui::{FlowRenderRegionLayout as RootFlowLayout, RenderRegionRect as RootLayoutRect};
+pub use typed_text::decode_typed_text;
 pub use utils::{slice_by_column, truncate_to_width, visible_width, wrap_text_with_ansi};

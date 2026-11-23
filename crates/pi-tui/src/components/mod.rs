@@ -4,6 +4,7 @@ pub mod r#box;
 pub mod cancellable_loader;
 pub mod dynamic_border;
 pub mod editor;
+mod editor_history_search;
 pub mod image;
 pub mod input;
 pub mod loader;

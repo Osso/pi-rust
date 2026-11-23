@@ -636,3 +636,123 @@ async fn undoes_autocomplete() {
     send(&mut editor, "\x1b[45;5u");
     assert_eq!(editor.get_text(), "di");
 }
+
+fn stale_command_provider() -> Rc<dyn AutocompleteProvider> {
+    provider(Rc::new(|lines, _line, cursor_col, _options| {
+        let before = lines[0].slice(0, cursor_col);
+        if !before.starts_with("/") {
+            return immediate(None);
+        }
+        if let Some(space) = before.find(" ") {
+            return immediate(Some(AutocompleteSuggestions {
+                items: vec![
+                    AutocompleteItem::new("repo", "repo"),
+                    AutocompleteItem::new("remote", "remote"),
+                ],
+                prefix: before.slice(space + 1, before.len()),
+            }));
+        }
+        immediate(Some(AutocompleteSuggestions {
+            items: vec![AutocompleteItem::new("/cmd", "cmd")],
+            prefix: before,
+        }))
+    }))
+}
+
+async fn flush_with_debounce(editor: &mut Editor) {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    settle(editor).await;
+}
+
+#[tokio::test]
+async fn refreshes_picker_after_ctrl_w_before_tab() {
+    let (mut editor, _) = editor();
+    editor.set_autocomplete_provider(stale_command_provider());
+    editor.set_text("/cmd re");
+    send(&mut editor, "\t");
+    flush_with_debounce(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "\x17");
+    flush_with_debounce(&mut editor).await;
+    send(&mut editor, "\t");
+    assert_eq!(editor.get_text(), "/cmd repo");
+}
+
+#[tokio::test]
+async fn refreshes_picker_after_undo_before_tab() {
+    let (mut editor, _) = editor();
+    editor.set_autocomplete_provider(stale_command_provider());
+    for character in ["/", "c", "m", "d", " ", "r", "e"] {
+        send(&mut editor, character);
+    }
+    flush_with_debounce(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "\x1b[45;5u");
+    flush_with_debounce(&mut editor).await;
+    assert_eq!(editor.get_text(), "/cmd");
+    send(&mut editor, "\t");
+    assert_eq!(editor.get_text(), "/cmd");
+}
+
+#[tokio::test]
+async fn refreshes_picker_after_home_before_tab() {
+    let (mut editor, _) = editor();
+    editor.set_autocomplete_provider(provider(Rc::new(|lines, _line, cursor_col, _options| {
+        let before = lines[0].slice(0, cursor_col);
+        if before.starts_with("/") {
+            immediate(Some(AutocompleteSuggestions {
+                items: vec![AutocompleteItem::new("help", "help")],
+                prefix: before,
+            }))
+        } else {
+            immediate(None)
+        }
+    })));
+    for character in ["/", "h", "e"] {
+        send(&mut editor, character);
+    }
+    flush_with_debounce(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "\x01");
+    flush_with_debounce(&mut editor).await;
+    assert!(!editor.is_showing_autocomplete());
+    send(&mut editor, "\t");
+    flush_with_debounce(&mut editor).await;
+    assert_eq!(editor.get_text(), "/he");
+}
+
+#[tokio::test]
+async fn refreshes_picker_after_end_and_word_moves_before_tab() {
+    for (line, movement) in [("/he ", "\x05"), ("/he help", "\x1b[1;5C")] {
+        let (mut editor, _) = editor();
+        editor.set_autocomplete_provider(provider(Rc::new(|lines, _line, cursor_col, _options| {
+            let before = lines[0].slice(0, cursor_col);
+            if before == "/he" {
+                immediate(Some(AutocompleteSuggestions {
+                    items: vec![AutocompleteItem::new("help", "help")],
+                    prefix: before,
+                }))
+            } else {
+                immediate(None)
+            }
+        })));
+        editor.set_text(line);
+        send(&mut editor, "\x01");
+        for _ in 0..3 {
+            send(&mut editor, "\x1b[C");
+        }
+        send(&mut editor, "\t");
+        flush_with_debounce(&mut editor).await;
+        assert!(editor.is_showing_autocomplete());
+
+        send(&mut editor, movement);
+        flush_with_debounce(&mut editor).await;
+        assert!(!editor.is_showing_autocomplete());
+        send(&mut editor, "\t");
+        flush_with_debounce(&mut editor).await;
+        assert_eq!(editor.get_text(), line);
+    }
+}

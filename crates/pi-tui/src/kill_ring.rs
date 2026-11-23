@@ -47,6 +47,13 @@ impl KillRing {
         }
     }
 
+    /// Rewrite every entry, e.g. to expand references before their registry is cleared.
+    pub fn map(&mut self, mut transform: impl FnMut(&JsString) -> JsString) {
+        for entry in &mut self.ring {
+            *entry = transform(entry);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.ring.len()
     }

@@ -173,13 +173,13 @@ fn replays_buffered_csi_prefix_input_when_it_is_not_a_kitty_response() {
 }
 
 #[test]
-fn writes_a_valid_osc_9_4_clear_sequence() {
+fn writes_the_pinned_osc_9_4_clear_sequence() {
     let writer = SharedWriter::default();
     let mut terminal = ProcessTerminal::with_output(Box::new(writer.clone()));
 
     terminal.set_progress(false);
 
-    assert_eq!(writer.contents(), "\x1b]9;4;0;\x07");
+    assert_eq!(writer.contents(), "\x1b]9;4;0\x07");
 }
 
 #[test]

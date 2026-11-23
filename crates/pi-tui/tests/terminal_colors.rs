@@ -126,6 +126,11 @@ fn rejects_incomplete_or_invalid_rgb_channels() {
 }
 
 #[test]
+fn does_not_trim_whitespace_from_osc11_rgb_values() {
+    assert_eq!(parse_osc11_background_color("\x1b]11; rgb:ff/80/00 \x07"), None);
+}
+
+#[test]
 fn trims_surrounding_whitespace_in_osc11_values() {
     assert_eq!(
         parse_osc11_background_color("\x1b]11;  #ffffff  \x07"),
@@ -149,13 +154,16 @@ fn parses_color_scheme_reports() {
     );
     assert_eq!(
         parse_terminal_color_scheme_report("\x1b[?997;2n\x1b[?997;1n\x1b[?997;1n"),
-        None
+        Some(TerminalColorScheme::Dark)
     );
     assert_eq!(
         parse_terminal_color_scheme_report("\x1b[?997;1n\x1b[?997;2n\x1b[?997;2n"),
-        None
+        Some(TerminalColorScheme::Light)
     );
-    assert_eq!(parse_terminal_color_scheme_report("\x1b[?997;1n\x1b[?997;2n"), None);
+    assert_eq!(
+        parse_terminal_color_scheme_report("\x1b[?997;1n\x1b[?997;2n"),
+        Some(TerminalColorScheme::Light)
+    );
 }
 
 #[test]

@@ -122,6 +122,18 @@ fn detects_screen_without_hyperlinks() {
 }
 
 #[test]
+fn detects_alacritty_from_term_without_term_program() {
+    let mut environment = env();
+    environment.term = Some("alacritty".to_string());
+
+    let caps = detect_capabilities_in(&environment, || false);
+
+    assert_eq!(caps.images, None);
+    assert!(caps.true_color);
+    assert!(caps.hyperlinks);
+}
+
+#[test]
 fn detects_known_terminals() {
     let cases = [
         ("TERM_PROGRAM", "ghostty", Some(ImageProtocol::Kitty), true, true),
@@ -242,6 +254,39 @@ fn encodes_kitty_with_cursor_movement_controls() {
 fn emits_kitty_delete_commands() {
     assert_eq!(delete_kitty_image(42), "\x1b_Ga=d,d=I,i=42,q=2\x1b\\");
     assert_eq!(delete_all_kitty_images(), "\x1b_Ga=d,d=A,q=2\x1b\\");
+}
+
+#[test]
+fn bounds_iterm2_image_metadata_to_the_reserved_rows() {
+    with_caps(
+        TerminalCapabilities {
+            images: Some(ImageProtocol::Iterm2),
+            true_color: true,
+            hyperlinks: true,
+        },
+        || {
+            set_cell_dimensions(CellDimensions {
+                width_px: 10,
+                height_px: 20,
+            });
+            let result = render_image(
+                "AAAA",
+                ImageDimensions {
+                    width_px: 40,
+                    height_px: 80,
+                },
+                &ImageRenderOptions {
+                    max_width_cells: Some(18.0),
+                    max_height_cells: Some(3.0),
+                    ..Default::default()
+                },
+            )
+            .expect("image");
+
+            assert_eq!(result.rows, 3.0);
+            assert!(result.sequence.contains("width=3;height=3"));
+        },
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@ use pi_js_compat::js_json::{JsString, parse_lossless};
 use pi_tui::stdin_buffer::{StdinBuffer, StdinBufferEvent};
 use serde_json::json;
 #[test]
-fn stdin_astral_plain_text_emits_source_code_units_not_scalar_characters() {
+fn stdin_astral_plain_text_emits_one_codepoint_event() {
     let mut oracle = oracle::TsOracle::spawn("raw-tui-oracle.ts", "packages/tui/src");
     let expected = oracle.request(&json!({"operation":"stdin_native","chunks":[JsString::from("😀").units()]}));
     assert_eq!(expected["ok"], true, "{expected}");
@@ -97,8 +97,7 @@ fn process_terminal_routes_native_stdin_units_and_paste_without_encoding() {
     assert_eq!(
         inputs,
         vec![
-            JsString::from_utf16(vec![0xd800]),
-            JsString::from_utf16(vec![0xdc00]),
+            JsString::from_utf16(vec![0xd800, 0xdc00]),
             JsString::from("\x1b[200~") + JsString::from_utf16(vec![0xd800]) + "\x1b[201~"
         ]
     );

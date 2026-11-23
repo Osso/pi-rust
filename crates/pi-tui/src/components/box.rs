@@ -70,13 +70,6 @@ impl BoxComponent {
         self.bg_fn = bg_fn;
     }
 
-    fn match_cache(&self, width: usize, child_lines: &[JsString], bg_sample: Option<&JsString>) -> bool {
-        let Some(cache) = &self.cache else {
-            return false;
-        };
-        cache.width == width && cache.bg_sample.as_ref() == bg_sample && cache.child_lines == child_lines
-    }
-
     fn apply_bg(&self, line: &JsString, width: usize) -> JsString {
         let padding_needed = width.saturating_sub(visible_width(line));
         let padded = line.clone() + " ".repeat(padding_needed);
@@ -93,8 +86,9 @@ impl Component for BoxComponent {
             return Vec::new();
         }
 
-        let content_width = width.saturating_sub(self.padding_x * 2).max(1);
-        let left_pad = " ".repeat(self.padding_x);
+        let padding_x = self.padding_x.min(width.saturating_sub(1) / 2);
+        let content_width = width.saturating_sub(padding_x * 2).max(1);
+        let left_pad = " ".repeat(padding_x);
         let mut child_lines = Vec::new();
         for child in &self.children {
             for line in child.borrow_mut().render(content_width) {
@@ -106,8 +100,12 @@ impl Component for BoxComponent {
         }
 
         let bg_sample = self.bg_fn.as_ref().map(|bg_fn| bg_fn(&JsString::from("test")));
-        if self.match_cache(width, &child_lines, bg_sample.as_ref()) {
-            return self.cache.as_ref().expect("cache matched").lines.clone();
+        if let Some(cache) = &self.cache
+            && cache.width == width
+            && cache.bg_sample.as_ref() == bg_sample.as_ref()
+            && cache.child_lines == child_lines
+        {
+            return cache.lines.clone();
         }
 
         let mut result = Vec::new();

@@ -44,6 +44,19 @@ fn accumulate_with_empty_ring_creates_entry() {
 }
 
 #[test]
+fn map_rewrites_every_entry_without_changing_ring_order() {
+    let mut ring = KillRing::new();
+    ring.push(&JsString::from("first"), false, false);
+    ring.push(&JsString::from("second"), false, false);
+
+    ring.map(|entry| JsString::from("[") + entry + "]");
+
+    assert_eq!(ring.peek(), Some(&JsString::from("[second]")));
+    ring.rotate();
+    assert_eq!(ring.peek(), Some(&JsString::from("[first]")));
+}
+
+#[test]
 fn rotate_moves_last_entry_to_front() {
     let mut ring = KillRing::new();
     ring.push(&JsString::from("one"), false, false);

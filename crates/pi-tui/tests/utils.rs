@@ -1,9 +1,9 @@
 use pi_js_compat::js_json::JsString;
 use pi_tui::utils::{
     AnsiCode, GraphemeCellRange, Segments, apply_background_to_line, extract_ansi_code, extract_segments,
-    get_grapheme_cell_range, get_osc8_link_at_column, is_punctuation_char, is_whitespace_char,
-    normalize_terminal_output, slice_by_column, slice_with_width, strip_terminal_sequences, truncate_to_width,
-    truncate_to_width_with, visible_width, wrap_text_with_ansi,
+    get_grapheme_cell_range, get_osc8_link_at_column, is_whitespace_char, normalize_terminal_output, slice_by_column,
+    slice_with_width, strip_terminal_sequences, truncate_to_width, truncate_to_width_with, visible_width,
+    wrap_text_with_ansi,
 };
 
 #[test]
@@ -176,13 +176,15 @@ fn extract_ansi_code_recognizes_osc_and_apc_with_both_terminators() {
 fn normalize_terminal_output_replaces_thai_and_lao_am_vowels() {
     assert_eq!(normalize_terminal_output("ำ"), "ํา");
     assert_eq!(normalize_terminal_output("ຳ"), "ໍາ");
+    assert_eq!(normalize_terminal_output("ำabc"), "ําabc");
+    assert_eq!(normalize_terminal_output("ຳabc"), "ໍາabc");
     assert_eq!(visible_width(normalize_terminal_output("ำabc")), visible_width("ำabc"));
     assert_eq!(visible_width(normalize_terminal_output("ຳabc")), visible_width("ຳabc"));
 }
 
 #[test]
-fn normalize_terminal_output_preserves_tabs() {
-    assert_eq!(normalize_terminal_output("a\tb"), "a\tb");
+fn normalizes_visible_tabs_and_preserves_ansi_payloads() {
+    assert_eq!(normalize_terminal_output("a\tb"), "a   b");
     for control in [
         "\x1b]8;;https://example.test/a\tb\x07",
         "\x1b]0;window\ttitle\x1b\\",
@@ -190,9 +192,14 @@ fn normalize_terminal_output_preserves_tabs() {
     ] {
         assert_eq!(
             normalize_terminal_output(format!("{control}label\ttext")),
-            format!("{control}label\ttext")
+            format!("{control}label   text")
         );
     }
+    let hyperlink = "\x1b]8;;https://example.test/\u{0e01}\u{0e33}\x1b\\\u{0e01}\u{0e33}\x1b]8;;\x1b\\";
+    assert_eq!(
+        normalize_terminal_output(hyperlink),
+        "\x1b]8;;https://example.test/\u{0e01}\u{0e33}\x1b\\\u{0e01}\u{0e4d}\u{0e32}\x1b]8;;\x1b\\"
+    );
 }
 
 #[test]
@@ -270,6 +277,16 @@ fn extract_segments_returns_before_and_after() {
 }
 
 #[test]
+fn extract_segments_fills_a_wide_grapheme_cut_by_the_after_boundary() {
+    let segments = extract_segments("a界b", 1, 2, 1, false);
+
+    assert_eq!(segments.before, "a");
+    assert_eq!(segments.before_width, 1);
+    assert_eq!(segments.after, " ");
+    assert_eq!(segments.after_width, 1);
+}
+
+#[test]
 fn extract_segments_inherits_styling_from_before_the_overlay() {
     let segments = extract_segments("\x1b[31mabcdef\x1b[0m", 2, 4, 2, false);
     assert_eq!(segments.before, "\x1b[31mab");
@@ -295,7 +312,7 @@ fn apply_background_pads_to_full_width() {
 }
 
 #[test]
-fn whitespace_and_punctuation_helpers_match_javascript_regexes() {
+fn whitespace_helper_matches_javascript_regex() {
     assert!(is_whitespace_char(" "));
     assert!(is_whitespace_char("\t"));
     assert!(is_whitespace_char("\u{00a0}"));
@@ -303,20 +320,13 @@ fn whitespace_and_punctuation_helpers_match_javascript_regexes() {
     assert!(!is_whitespace_char(""));
     assert!(!is_whitespace_char("a"));
     assert!(!is_whitespace_char("\u{0085}"));
-
-    for punctuation in "(){}[]<>.,;:'\"!?+-=*/\\|&%^$#@~`".chars() {
-        assert!(is_punctuation_char(punctuation.to_string()), "{punctuation:?}");
-    }
-    assert!(!is_punctuation_char("a"));
-    assert!(!is_punctuation_char(" "));
-    assert!(is_punctuation_char("a,b"));
 }
 
 #[test]
 fn wrapping_handles_line_endings() {
     assert_eq!(
         wrap_text_with_ansi("first\nsecond\r\nthird\rfourth", 80),
-        vec!["first", "second\r", "third\rfourth"]
+        vec!["first", "second", "third", "fourth"]
     );
 }
 
@@ -326,7 +336,23 @@ fn wrapping_preserves_ansi_state_across_line_endings() {
     let reset = "\x1b[0m";
     assert_eq!(
         wrap_text_with_ansi(format!("{red}first\r\nsecond\rthird{reset}"), 80),
-        vec![format!("{red}first\r"), format!("{red}second\rthird{reset}"),]
+        vec![
+            format!("{red}first"),
+            format!("{red}second"),
+            format!("{red}third{reset}"),
+        ]
+    );
+}
+
+#[test]
+fn slices_preserve_ansi_codes_in_boundary_order() {
+    let line = "\x1b[32mfoo\x1b[39m bar";
+    assert_eq!(slice_by_column(line, 3, 4, true), "\x1b[32m\x1b[39m bar");
+
+    let line = "Another \x1b[35malpha\x1b[39m line with \x1b[35mbeta\x1b[39m later.";
+    assert_eq!(
+        slice_by_column(line, 13, 100, true),
+        "\x1b[35m\x1b[39m line with \x1b[35mbeta\x1b[39m later."
     );
 }
 
@@ -515,14 +541,17 @@ fn truncation_preserves_styling_and_resets_around_ellipsis() {
 }
 
 #[test]
-fn truncation_retains_frozen_unclosed_osc8_link() {
-    let open = "\x1b]8;;https://example.com\x07";
-    let close = "\x1b]8;;\x07";
-    let text = format!("{open}some-longer-label-here{close}");
-    assert_eq!(
-        truncate_to_width(&text, 15),
-        format!("{open}some-longer-\x1b[0m...\x1b[0m")
-    );
+fn truncation_closes_osc8_before_the_ellipsis() {
+    for terminator in ["\x1b\\", "\x07"] {
+        let open = format!("\x1b]8;;https://example.com{terminator}");
+        let close = format!("\x1b]8;;{terminator}");
+        let text = format!("{open}abcdefghij{close}");
+
+        assert_eq!(
+            truncate_to_width_with(&text, 6, "…", true),
+            format!("{open}abcde{close}\x1b[0m…\x1b[0m")
+        );
+    }
 }
 
 #[test]

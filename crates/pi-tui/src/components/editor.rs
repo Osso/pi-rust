@@ -6,7 +6,7 @@
 //! deadline. Autocomplete requests are likewise resolved by
 //! [`Editor::poll_autocomplete`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -14,23 +14,28 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use crate::text_units::{clear, grapheme_indices, graphemes, remove_first, repeat, rfind};
+use crate::editor_columns::max_cursor_column;
+use crate::grapheme_boundary::grapheme_start_at;
+use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
+use crate::text_units::{clear, grapheme_indices, graphemes, remove_first, repeat};
+use crate::typed_text::decode_typed_text;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_regex::{JsCaptures, JsRegex as Regex};
 
 use crate::autocomplete::{AutocompleteItem, AutocompleteOptions, AutocompleteProvider, AutocompleteSuggestions};
+use crate::components::editor_history_search::{highlight_history_search_match, history_search_preview_line};
 use crate::components::loader::{
     DEFAULT_FRAMES as DEFAULT_PROMPT_FRAMES, DEFAULT_INTERVAL_MS as DEFAULT_PROMPT_INTERVAL_MS, LoaderIndicatorOptions,
 };
 use crate::components::select_list::{SelectItem, SelectList, SelectListLayoutOptions, SelectListTheme};
 use crate::components::text::StyleFn;
 use crate::keybindings::{KeybindingsManager, get_keybindings};
-use crate::keys::{decode_printable_key, matches_key};
+use crate::keys::matches_key;
 use crate::kill_ring::KillRing;
 use crate::tui::{CURSOR_MARKER, Component, FixedCell, Focusable, TuiRenderer};
 use crate::undo_stack::UndoStack;
 use crate::unicode_tables::is_cjk_break;
-use crate::utils::{is_whitespace_char, truncate_to_width, truncate_to_width_with, visible_width};
+use crate::utils::{is_whitespace_char, slice_by_column, truncate_to_width, truncate_to_width_with, visible_width};
 use crate::word_navigation::{WordNavigationOptions, WordSegment, find_word_backward, find_word_forward};
 
 static PASTE_MARKER_REGEX: LazyLock<Regex> =
@@ -273,6 +278,7 @@ pub struct Editor {
     history_search_index: i64,
     history_search_draft: Option<EditorState>,
     kill_ring: KillRing,
+    yank_end_col: usize,
     last_action: Option<LastAction>,
     jump_mode: Option<JumpMode>,
     preferred_visual_col: Option<usize>,
@@ -357,6 +363,7 @@ impl Editor {
             history_search_index: -1,
             history_search_draft: None,
             kill_ring: KillRing::new(),
+            yank_end_col: 0,
             last_action: None,
             jump_mode: None,
             preferred_visual_col: None,
@@ -410,6 +417,11 @@ impl Editor {
 
     pub fn is_showing_autocomplete(&self) -> bool {
         self.autocomplete_state.is_some()
+    }
+
+    /// Whether reverse history search is open.
+    pub fn is_history_search_active(&self) -> bool {
+        self.history_search_draft.is_some()
     }
 
     pub fn set_working(&mut self, working: bool) {
@@ -695,11 +707,20 @@ impl Editor {
         } else {
             None
         };
+        let draft = self.history_search_draft.take();
         clear(&mut self.history_search_query);
         self.history_search_index = -1;
-        self.history_search_draft = None;
         if let Some(selected) = selected {
             self.set_text_internal(&selected, CursorPlacement::End);
+        }
+        if let Some(draft) = draft
+            && JsString::join(draft.lines.iter(), "\n") != self.get_text()
+        {
+            self.undo_stack.push(&EditorSnapshot {
+                state: draft,
+                pastes: self.pastes.clone(),
+                paste_counter: self.paste_counter,
+            });
         }
         self.tui.request_render();
     }
@@ -742,19 +763,14 @@ impl Editor {
             return true;
         }
         if keybindings.matches(data, "tui.editor.deleteCharBackward") {
-            let end = self.history_search_query.len().saturating_sub(1);
+            let end = grapheme_indices(&self.history_search_query)
+                .last()
+                .map_or(0, |(index, _)| index);
             self.history_search_query = self.history_search_query.slice(0, end);
             self.update_history_search(0);
             return true;
         }
-        let printable = decode_printable_key(data).or_else(|| {
-            if data.units().first().is_some_and(|unit| *unit >= 32) {
-                Some(data.clone())
-            } else {
-                None
-            }
-        });
-        if let Some(printable) = printable {
+        if let Some(printable) = decode_typed_text(data) {
             self.history_search_query.push_str(&printable);
             self.update_history_search(0);
             return true;
@@ -764,37 +780,11 @@ impl Editor {
     }
 
     fn history_search_preview_line(&self, entry: &JsString) -> JsString {
-        let lines: Vec<JsString> = entry.replace("\r\n", "\n").split('\n').collect();
-        let displayable: Vec<JsString> = lines
-            .into_iter()
-            .filter(|line| self.is_history_search_preview_line(line))
-            .collect();
-        let query = self.history_search_query.to_lowercase();
-        let preview = displayable
-            .iter()
-            .find(|line| line.to_lowercase().contains(&query))
-            .cloned()
-            .or_else(|| displayable.first().cloned())
-            .unwrap_or_default();
-        preview.trim_start().clone()
-    }
-
-    fn is_history_search_preview_line(&self, line: &JsString) -> bool {
-        let trimmed = line.trim();
-        !trimmed.is_empty() && trimmed != "```"
+        history_search_preview_line(entry, &self.history_search_query)
     }
 
     fn highlight_history_search_match(&self, text: &JsString) -> JsString {
-        let query = &self.history_search_query;
-        if query.is_empty() {
-            return text.clone();
-        }
-        let lower = text.to_lowercase();
-        let Some(match_index) = lower.find(query.to_lowercase()) else {
-            return text.clone();
-        };
-        let end = match_index + query.len();
-        text.slice(0, match_index) + "\x1b[7m" + text.slice(match_index, end) + "\x1b[27m" + text.slice(end, text.len())
+        highlight_history_search_match(text, &self.history_search_query)
     }
 
     fn render_history_search_lines(&self, width: usize) -> Vec<JsString> {
@@ -871,6 +861,11 @@ impl Editor {
         }
     }
 
+    fn notify_text_changed(&mut self) {
+        self.emit_change();
+        self.refresh_stale_autocomplete();
+    }
+
     pub fn get_text(&self) -> JsString {
         JsString::join(self.state.lines.iter(), "\n")
     }
@@ -888,14 +883,7 @@ impl Editor {
     }
 
     fn expand_paste_markers(&self, text: &JsString) -> JsString {
-        let mut result = text.clone();
-        for (paste_id, content) in &self.pastes {
-            let pattern = format!(r"\[paste #{}( (\+\d+ lines|\d+ chars))?\]", paste_id);
-            let regex = Regex::new(&pattern).expect("paste expansion pattern");
-            let content = content.clone();
-            result = regex.replace_all_with(&result, move |_: &JsCaptures| content.clone());
-        }
-        result
+        expand_registered_paste_markers(text, &self.pastes)
     }
 
     pub fn set_text(&mut self, text: impl Into<JsString>) {
@@ -1008,14 +996,14 @@ impl Editor {
         self.last_action = None;
         self.push_undo_snapshot();
 
-        let decoded = decode_csi_u_ctrl_letters(pasted_text);
+        let decoded = decode_pasted_control_keys(pasted_text);
         let clean_text = normalize_text(&decoded);
         let mut filtered = JsString::from_utf16(
             clean_text
                 .units()
                 .iter()
                 .copied()
-                .filter(|unit| *unit == 10 || *unit >= 32)
+                .filter(|unit| *unit == 10 || !is_terminal_control_unit(*unit))
                 .collect(),
         );
         if filtered
@@ -1039,12 +1027,7 @@ impl Editor {
             self.paste_counter += 1;
             let paste_id = self.paste_counter;
             self.pastes.insert(paste_id, filtered.clone());
-            let marker = if pasted_lines.len() > 10 {
-                format!("[paste #{paste_id} +{} lines]", pasted_lines.len())
-            } else {
-                format!("[paste #{paste_id} {total_chars} chars]")
-            };
-            self.insert_text_at_cursor_internal(&JsString::from(marker));
+            self.insert_text_at_cursor_internal(&paste_marker(paste_id, &filtered));
             return;
         }
         self.insert_text_at_cursor_internal(&filtered);
@@ -1089,6 +1072,9 @@ impl Editor {
             .expand_paste_markers(&JsString::join(self.state.lines.iter(), "\n"))
             .trim()
             .clone();
+        let pastes = &self.pastes;
+        self.kill_ring
+            .map(|entry| expand_registered_paste_markers(entry, pastes));
         self.state = EditorState::empty();
         self.pastes.clear();
         self.paste_counter = 0;
@@ -1152,7 +1138,19 @@ impl Editor {
     }
 
     fn set_cursor_col(&mut self, col: usize) {
-        self.state.cursor_col = col;
+        let line = self
+            .state
+            .lines
+            .get(self.state.cursor_line)
+            .cloned()
+            .unwrap_or_default();
+        let segments = self.segment_graphemes(&line);
+        self.state.cursor_col = grapheme_start_at(
+            segments
+                .iter()
+                .map(|segment| (segment.index, segment.index + segment.text.len())),
+            col,
+        );
         self.preferred_visual_col = None;
         self.snapped_from_cursor_col = None;
     }
@@ -1163,54 +1161,83 @@ impl Editor {
         current_visual_line: usize,
         target_visual_line: usize,
     ) {
-        let (Some(current_vl), Some(target_vl)) = (
+        let (Some(current_vl), Some((target_vl, target_text, target_is_last))) = (
             visual_lines.get(current_visual_line),
-            visual_lines.get(target_visual_line),
+            self.visual_line_data(visual_lines, target_visual_line),
         ) else {
             return;
         };
-        let current_visual_col = if let Some(snapped) = self.snapped_from_cursor_col {
-            let index = self.find_visual_line_at(visual_lines, current_vl.logical_line, snapped);
-            snapped - visual_lines[index].start_col
-        } else {
-            self.state.cursor_col - current_vl.start_col
+        let Some(current_visual_col) = self.current_visual_column(visual_lines, current_vl) else {
+            return;
         };
-
-        let is_last_source_segment = current_visual_line + 1 == visual_lines.len()
-            || visual_lines[current_visual_line + 1].logical_line != current_vl.logical_line;
-        let source_max_visual_col = if is_last_source_segment {
-            current_vl.length
-        } else {
-            current_vl.length.saturating_sub(1)
+        let Some((_, source_text, source_is_last)) = self.visual_line_data(visual_lines, current_visual_line) else {
+            return;
         };
-        let is_last_target_segment = target_visual_line + 1 == visual_lines.len()
-            || visual_lines[target_visual_line + 1].logical_line != target_vl.logical_line;
-        let target_max_visual_col = if is_last_target_segment {
-            target_vl.length
-        } else {
-            target_vl.length.saturating_sub(1)
-        };
-
+        let source_max_visual_col = max_cursor_column(&source_text, source_is_last);
+        let target_max_visual_col = max_cursor_column(&target_text, target_is_last);
         let move_to_visual_col =
             self.compute_vertical_move_column(current_visual_col, source_max_visual_col, target_max_visual_col);
+        let Some(logical_line) = self.state.lines.get(target_vl.logical_line).cloned() else {
+            return;
+        };
+        let target_col = target_vl.start_col + slice_by_column(&target_text, 0, move_to_visual_col, true).len();
 
         self.state.cursor_line = target_vl.logical_line;
-        let target_col = target_vl.start_col + move_to_visual_col;
-        let logical_line = self
-            .state
-            .lines
-            .get(target_vl.logical_line)
-            .cloned()
-            .unwrap_or_default();
         self.state.cursor_col = target_col.min(logical_line.len());
+        if visible_width(target_text.slice(0, target_col - target_vl.start_col)) < move_to_visual_col {
+            self.preferred_visual_col = Some(move_to_visual_col);
+        }
+        self.snap_vertical_cursor_to_grapheme(
+            visual_lines,
+            current_visual_line,
+            target_visual_line,
+            target_vl,
+            &logical_line,
+        );
+    }
 
-        let logical_line = self.state.lines[target_vl.logical_line].clone();
-        let segments = self.segment_graphemes(&logical_line);
+    fn visual_line_data<'a>(
+        &self,
+        visual_lines: &'a [VisualLine],
+        index: usize,
+    ) -> Option<(&'a VisualLine, JsString, bool)> {
+        let visual_line = visual_lines.get(index)?;
+        let logical_line = self.state.lines.get(visual_line.logical_line)?;
+        let text = logical_line.slice(visual_line.start_col, visual_line.start_col + visual_line.length);
+        let is_last = visual_lines
+            .get(index + 1)
+            .is_none_or(|next| next.logical_line != visual_line.logical_line);
+        Some((visual_line, text, is_last))
+    }
+
+    fn current_visual_column(&self, visual_lines: &[VisualLine], current_visual_line: &VisualLine) -> Option<usize> {
+        let current_cursor_col = self.snapped_from_cursor_col.unwrap_or(self.state.cursor_col);
+        let source_index = self.find_visual_line_at(visual_lines, current_visual_line.logical_line, current_cursor_col);
+        let (source_visual_line, _, _) = self.visual_line_data(visual_lines, source_index)?;
+        let source_line = self.state.lines.get(current_visual_line.logical_line)?;
+        let current_visual_col = visible_width(source_line.slice(source_visual_line.start_col, current_cursor_col));
+        let cursor_tail = source_line.slice(current_cursor_col, source_line.len());
+        let cursor_grapheme_width = self
+            .segment_graphemes(&cursor_tail)
+            .first()
+            .map_or(0, |segment| visible_width(&segment.text));
+        let aimed_col = self.preferred_visual_col.filter(|aimed_col| {
+            *aimed_col > current_visual_col && *aimed_col < current_visual_col + cursor_grapheme_width
+        });
+        Some(aimed_col.unwrap_or(current_visual_col))
+    }
+
+    fn snap_vertical_cursor_to_grapheme(
+        &mut self,
+        visual_lines: &[VisualLine],
+        current_visual_line: usize,
+        target_visual_line: usize,
+        target_vl: &VisualLine,
+        logical_line: &JsString,
+    ) {
+        let segments = self.segment_graphemes(logical_line);
         for segment in &segments {
-            if segment.index > self.state.cursor_col {
-                break;
-            }
-            if segment.text.len() <= 1 {
+            if segment.index > self.state.cursor_col || segment.text.len() <= 1 {
                 continue;
             }
             if self.state.cursor_col < segment.index + segment.text.len() {
@@ -1218,17 +1245,16 @@ impl Editor {
                 let is_moving_down = target_visual_line > current_visual_line;
                 if is_continuation && is_moving_down {
                     let segment_end = segment.index + segment.text.len();
-                    let mut next = target_visual_line + 1;
-                    while next < visual_lines.len()
-                        && visual_lines[next].logical_line == target_vl.logical_line
-                        && visual_lines[next].start_col < segment_end
-                    {
-                        next += 1;
-                    }
+                    let next = visual_lines[target_visual_line + 1..]
+                        .iter()
+                        .position(|line| line.logical_line != target_vl.logical_line || line.start_col >= segment_end)
+                        .map_or(visual_lines.len(), |offset| target_visual_line + 1 + offset);
                     if next < visual_lines.len() {
                         self.move_to_visual_line(visual_lines, current_visual_line, next);
-                        return;
+                    } else {
+                        self.set_cursor_col(segment_end);
                     }
+                    return;
                 }
                 self.snapped_from_cursor_col = Some(self.state.cursor_col);
                 self.state.cursor_col = segment.index;
@@ -1300,7 +1326,7 @@ impl Editor {
             self.state.cursor_line -= 1;
             self.set_cursor_col(previous_line.len());
         }
-        self.emit_change();
+        self.notify_text_changed();
     }
 
     fn delete_to_end_of_line(&mut self) {
@@ -1322,7 +1348,8 @@ impl Editor {
             self.state.lines[self.state.cursor_line] = current_line.clone() + &next_line;
             self.state.lines.remove(self.state.cursor_line + 1);
         }
-        self.emit_change();
+        self.set_cursor_col(self.state.cursor_col);
+        self.notify_text_changed();
     }
 
     fn delete_word_backwards(&mut self) {
@@ -1354,7 +1381,7 @@ impl Editor {
                 current_line.slice(0, delete_from) + current_line.slice(self.state.cursor_col, current_line.len());
             self.set_cursor_col(delete_from);
         }
-        self.emit_change();
+        self.notify_text_changed();
     }
 
     fn delete_word_forward(&mut self) {
@@ -1383,7 +1410,8 @@ impl Editor {
             self.state.lines[self.state.cursor_line] =
                 current_line.slice(0, self.state.cursor_col) + current_line.slice(delete_to, current_line.len());
         }
-        self.emit_change();
+        self.set_cursor_col(self.state.cursor_col);
+        self.notify_text_changed();
     }
 
     fn handle_forward_delete(&mut self) {
@@ -1404,6 +1432,7 @@ impl Editor {
             self.state.lines[self.state.cursor_line] = current_line.clone() + &next_line;
             self.state.lines.remove(self.state.cursor_line + 1);
         }
+        self.set_cursor_col(self.state.cursor_col);
         self.emit_change();
         self.update_autocomplete_after_edit();
     }
@@ -1484,7 +1513,9 @@ impl Editor {
                     self.state.cursor_line += 1;
                     self.set_cursor_col(0);
                 } else if let Some(current_vl) = visual_lines.get(current_visual_line) {
-                    self.preferred_visual_col = Some(self.state.cursor_col - current_vl.start_col);
+                    self.preferred_visual_col = Some(visible_width(
+                        current_line.slice(current_vl.start_col, self.state.cursor_col),
+                    ));
                 }
             } else if self.state.cursor_col > 0 {
                 let before = current_line.slice(0, self.state.cursor_col);
@@ -1499,9 +1530,7 @@ impl Editor {
             }
         }
 
-        if self.autocomplete_state.is_some() {
-            self.update_autocomplete();
-        }
+        self.refresh_stale_autocomplete();
     }
 
     fn page_scroll(&mut self, direction: isize) {
@@ -1589,8 +1618,8 @@ impl Editor {
             let before = current_line.slice(0, self.state.cursor_col);
             let after = current_line.slice(self.state.cursor_col, current_line.len());
             self.state.lines[self.state.cursor_line] = before.clone() + text + &after;
-            let col = self.state.cursor_col + text.len();
-            self.set_cursor_col(col);
+            self.yank_end_col = self.state.cursor_col + text.len();
+            self.set_cursor_col(self.yank_end_col);
         } else {
             let current_line = self.state.lines[self.state.cursor_line].clone();
             let before = current_line.slice(0, self.state.cursor_col);
@@ -1605,9 +1634,10 @@ impl Editor {
             let last = &lines[lines.len() - 1];
             self.state.lines.insert(last_line_index, last.clone() + &after);
             self.state.cursor_line = last_line_index;
-            self.set_cursor_col(last.len());
+            self.yank_end_col = last.len();
+            self.set_cursor_col(self.yank_end_col);
         }
-        self.emit_change();
+        self.notify_text_changed();
     }
 
     fn delete_yanked_text(&mut self) {
@@ -1617,17 +1647,16 @@ impl Editor {
         let yank_lines: Vec<JsString> = yanked_text.split('\n').collect();
         if yank_lines.len() == 1 {
             let current_line = self.state.lines[self.state.cursor_line].clone();
-            let delete_length = yanked_text.len();
-            let before = current_line.slice(0, self.state.cursor_col - delete_length);
-            let after = current_line.slice(self.state.cursor_col, current_line.len());
-            self.state.lines[self.state.cursor_line] = before.clone() + &after;
-            let col = self.state.cursor_col - delete_length;
-            self.set_cursor_col(col);
+            let start_col = self.yank_end_col - yanked_text.len();
+            let before = current_line.slice(0, start_col);
+            let after = current_line.slice(self.yank_end_col, current_line.len());
+            self.state.lines[self.state.cursor_line] = before + &after;
+            self.set_cursor_col(start_col);
         } else {
             let start_line = self.state.cursor_line - (yank_lines.len() - 1);
             let start_col = self.state.lines[start_line].len() - yank_lines[0].len();
             let after_cursor = self.state.lines[self.state.cursor_line]
-                .slice(self.state.cursor_col, self.state.lines[self.state.cursor_line].len());
+                .slice(self.yank_end_col, self.state.lines[self.state.cursor_line].len());
             let before_yank = self.state.lines[start_line].slice(0, start_col);
             self.state.lines.splice(
                 start_line..start_line + yank_lines.len(),
@@ -1636,7 +1665,7 @@ impl Editor {
             self.state.cursor_line = start_line;
             self.set_cursor_col(start_col);
         }
-        self.emit_change();
+        self.notify_text_changed();
     }
 
     fn push_undo_snapshot(&mut self) {
@@ -1657,7 +1686,8 @@ impl Editor {
         self.paste_counter = snapshot.paste_counter;
         self.last_action = None;
         self.preferred_visual_col = None;
-        self.emit_change();
+        self.snapped_from_cursor_col = None;
+        self.notify_text_changed();
     }
 
     fn jump_to_char(&mut self, character: &JsString, mode: JumpMode) {
@@ -1668,22 +1698,28 @@ impl Editor {
         let end = if forward { lines.len() as isize } else { -1 };
         let step = if forward { 1 } else { -1 };
         while line_index != end {
-            let line = &lines[line_index as usize];
-            let is_current = line_index as usize == self.state.cursor_line;
-            let index = if forward {
-                let start = if is_current { self.state.cursor_col + 1 } else { 0 };
-                line.find_from(character, start)
+            let current_index = line_index as usize;
+            let line = &lines[current_index];
+            let is_current = current_index == self.state.cursor_line;
+            let starts: Vec<usize> = self
+                .segment_graphemes(line)
+                .into_iter()
+                .filter(|segment| segment.text.starts_with(character))
+                .map(|segment| segment.index)
+                .collect();
+            let match_index = if forward {
+                let minimum = if is_current { self.state.cursor_col + 1 } else { 0 };
+                starts.into_iter().find(|start| *start >= minimum)
             } else {
-                let start = if is_current {
-                    self.state.cursor_col.saturating_sub(1)
+                let maximum = if is_current {
+                    self.state.cursor_col.checked_sub(1)
                 } else {
-                    line.len()
+                    Some(line.len())
                 };
-                let end = start.saturating_add(character.len()).min(line.len());
-                rfind(&line.slice(0, end), character)
+                maximum.and_then(|maximum| starts.into_iter().rfind(|start| *start <= maximum))
             };
-            if let Some(index) = index {
-                self.state.cursor_line = line_index as usize;
+            if let Some(index) = match_index {
+                self.state.cursor_line = current_index;
                 self.set_cursor_col(index);
                 return;
             }
@@ -2004,6 +2040,12 @@ impl Editor {
         });
     }
 
+    fn refresh_stale_autocomplete(&mut self) {
+        if self.autocomplete_state.is_some() {
+            self.update_autocomplete();
+        }
+    }
+
     fn update_autocomplete_after_edit(&mut self) {
         if self.autocomplete_state.is_some() {
             self.update_autocomplete();
@@ -2023,16 +2065,12 @@ impl Editor {
                 index,
             })
             .collect();
-        merge_paste_markers(text, base, &self.valid_paste_ids())
+        merge_paste_markers(text, base, &self.pastes)
     }
 
     fn word_segments(&self, text: &JsString) -> Vec<WordSegment> {
         let base = crate::word_navigation::word_segments(text);
-        merge_word_paste_markers(text, base, &self.valid_paste_ids())
-    }
-
-    fn valid_paste_ids(&self) -> BTreeSet<i64> {
-        self.pastes.keys().copied().collect()
+        merge_word_paste_markers(text, base, &self.pastes)
     }
 
     fn layout_text(&self, content_width: usize) -> Vec<LayoutLine> {
@@ -2094,9 +2132,10 @@ impl Component for Editor {
         let max_padding = width.saturating_sub(1) / 2;
         let padding_x = self.padding_x.min(max_padding);
         let content_width = 1.max(width.saturating_sub(padding_x * 2));
-        let prompt_prefix_width = (visible_width(&self.prompt_prefix) + usize::from(!self.prompt_prefix.is_empty()))
-            .min(content_width.saturating_sub(1));
-        let editor_content_width = 1.max(content_width.saturating_sub(prompt_prefix_width));
+        let min_text_width = if padding_x > 0 { 2 } else { 3 };
+        let prompt_width = visible_width(&self.prompt_prefix) + usize::from(!self.prompt_prefix.is_empty());
+        let prompt_prefix_width = prompt_width.min(content_width.saturating_sub(min_text_width));
+        let editor_content_width = content_width - prompt_prefix_width;
         let layout_width = 1.max(editor_content_width - usize::from(padding_x == 0));
         self.last_width = layout_width;
 
@@ -2207,7 +2246,14 @@ impl Component for Editor {
 
         self.prompt_position = prompt_position;
         self.update_prompt_cell_placement();
-        result
+        if content_width < min_text_width {
+            result
+                .iter()
+                .map(|line| truncate_to_width_with(line, width, "", false))
+                .collect()
+        } else {
+            result
+        }
     }
 
     fn handle_input(&mut self, data: &JsString) {
@@ -2223,14 +2269,7 @@ impl Component for Editor {
                 self.jump_mode = None;
                 return;
             }
-            let printable = decode_printable_key(data).or_else(|| {
-                if data.units().first().is_some_and(|unit| *unit >= 32) {
-                    Some(data.clone())
-                } else {
-                    None
-                }
-            });
-            if let Some(printable) = printable {
+            if let Some(printable) = decode_typed_text(data) {
                 self.jump_mode = None;
                 self.jump_to_char(&printable, jump_mode);
                 return;
@@ -2382,18 +2421,22 @@ impl Component for Editor {
         }
         if keybindings.matches(&data, "tui.editor.cursorLineStart") {
             self.move_to_line_start();
+            self.refresh_stale_autocomplete();
             return;
         }
         if keybindings.matches(&data, "tui.editor.cursorLineEnd") {
             self.move_to_line_end();
+            self.refresh_stale_autocomplete();
             return;
         }
         if keybindings.matches(&data, "tui.editor.cursorWordLeft") {
             self.move_word_backwards();
+            self.refresh_stale_autocomplete();
             return;
         }
         if keybindings.matches(&data, "tui.editor.cursorWordRight") {
             self.move_word_forwards();
+            self.refresh_stale_autocomplete();
             return;
         }
 
@@ -2477,12 +2520,8 @@ impl Component for Editor {
             self.insert_character(&JsString::from(" "), false);
             return;
         }
-        if let Some(printable) = decode_printable_key(&data) {
-            self.insert_character(&printable, false);
-            return;
-        }
-        if data.units().first().is_some_and(|unit| *unit >= 32) {
-            self.insert_character(&data, false);
+        if let Some(text) = decode_typed_text(&data) {
+            self.insert_character(&text, false);
         }
     }
 
@@ -2547,17 +2586,29 @@ fn is_paste_marker(segment: &JsString) -> bool {
     segment.len() >= 10 && PASTE_MARKER_SINGLE.is_match(segment)
 }
 
-fn decode_csi_u_ctrl_letters(text: &JsString) -> JsString {
-    static REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[(\d+);5u").expect("CSI-u ctrl-letter regex"));
-    REGEX.replace_all_with(text, |captures: &JsCaptures| {
-        let code: u32 = parse_capture_number(captures, 1).unwrap_or(0);
-        if (97..=122).contains(&code) {
-            return JsString::from(char::from_u32(code - 96).unwrap_or('\0'));
+fn paste_marker(id: i64, content: &JsString) -> JsString {
+    let line_count = content.split('\n').count();
+    if line_count > 10 {
+        JsString::from(format!("[paste #{id} +{line_count} lines]"))
+    } else {
+        JsString::from(format!("[paste #{id} {} chars]", content.len()))
+    }
+}
+
+fn expand_registered_paste_markers(text: &JsString, pastes: &BTreeMap<i64, JsString>) -> JsString {
+    PASTE_MARKER_REGEX.replace_all_with(text, |captures: &JsCaptures| {
+        let Some(id) = parse_capture_number::<i64>(captures, 1) else {
+            return captures.get(0).expect("whole capture").text();
+        };
+        let marker = captures.get(0).expect("whole capture").text();
+        let Some(content) = pastes.get(&id) else {
+            return marker;
+        };
+        if marker == paste_marker(id, content) {
+            content.clone()
+        } else {
+            marker
         }
-        if (65..=90).contains(&code) {
-            return JsString::from(char::from_u32(code - 64).unwrap_or('\0'));
-        }
-        captures.get(0).expect("whole capture").text()
     })
 }
 
@@ -2585,11 +2636,11 @@ fn create_scroll_border(direction: &str, hidden_line_count: usize, width: usize)
     indicator + &"─".repeat(width.saturating_sub(indicator_width))
 }
 
-fn merge_paste_markers(text: &JsString, base: Vec<TextSegment>, valid_ids: &BTreeSet<i64>) -> Vec<TextSegment> {
-    if valid_ids.is_empty() || !text.contains("[paste #") {
+fn merge_paste_markers(text: &JsString, base: Vec<TextSegment>, pastes: &BTreeMap<i64, JsString>) -> Vec<TextSegment> {
+    if pastes.is_empty() || !text.contains("[paste #") {
         return base;
     }
-    let markers = paste_marker_spans(text, valid_ids);
+    let markers = paste_marker_spans(text, pastes);
     if markers.is_empty() {
         return base;
     }
@@ -2617,11 +2668,15 @@ fn merge_paste_markers(text: &JsString, base: Vec<TextSegment>, valid_ids: &BTre
     result
 }
 
-fn merge_word_paste_markers(text: &JsString, base: Vec<WordSegment>, valid_ids: &BTreeSet<i64>) -> Vec<WordSegment> {
-    if valid_ids.is_empty() || !text.contains("[paste #") {
+fn merge_word_paste_markers(
+    text: &JsString,
+    base: Vec<WordSegment>,
+    pastes: &BTreeMap<i64, JsString>,
+) -> Vec<WordSegment> {
+    if pastes.is_empty() || !text.contains("[paste #") {
         return base;
     }
-    let markers = paste_marker_spans(text, valid_ids);
+    let markers = paste_marker_spans(text, pastes);
     if markers.is_empty() {
         return base;
     }
@@ -2652,15 +2707,16 @@ fn merge_word_paste_markers(text: &JsString, base: Vec<WordSegment>, valid_ids: 
     result
 }
 
-fn paste_marker_spans(text: &JsString, valid_ids: &BTreeSet<i64>) -> Vec<(usize, usize)> {
+fn paste_marker_spans(text: &JsString, pastes: &BTreeMap<i64, JsString>) -> Vec<(usize, usize)> {
     PASTE_MARKER_REGEX
         .captures_iter(text)
         .filter_map(|captures| {
-            let id: i64 = parse_capture_number(&captures, 1)?;
-            if !valid_ids.contains(&id) {
+            let id = parse_capture_number::<i64>(&captures, 1)?;
+            let content = pastes.get(&id)?;
+            let matched = captures.get(0)?;
+            if matched.text() != paste_marker(id, content) {
                 return None;
             }
-            let matched = captures.get(0)?;
             Some((matched.start(), matched.end()))
         })
         .collect()

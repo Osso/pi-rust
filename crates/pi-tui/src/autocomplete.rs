@@ -19,6 +19,7 @@ use tokio::process::Command;
 use crate::fuzzy::fuzzy_filter;
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::string::is_js_whitespace_unit;
 
 const PATH_DELIMITERS: [u16; 5] = [32, 9, 34, 39, 61];
 
@@ -184,10 +185,11 @@ impl CombinedAutocompleteProvider {
             });
         }
 
-        if text_before_cursor.starts_with("/") {
-            if let Some(space_index) = text_before_cursor.find(" ") {
-                let command_name = text_before_cursor.slice(1, space_index);
-                let argument_text = text_before_cursor.slice(space_index + 1, text_before_cursor.len());
+        let command_text = text_before_cursor.trim_start();
+        if command_text.starts_with("/") {
+            if let Some(space_index) = command_text.find(" ") {
+                let command_name = command_text.slice(1, space_index);
+                let argument_text = command_text.slice(space_index + 1, command_text.len());
                 let command = self.commands.iter().find(|command| *command.name() == command_name);
                 if let Some(CommandEntry::Command(command)) = command
                     && let Some(completions) = &command.get_argument_completions
@@ -208,7 +210,7 @@ impl CombinedAutocompleteProvider {
                     return None;
                 }
             } else {
-                return self.command_name_suggestions(&text_before_cursor);
+                return self.command_name_suggestions(&command_text);
             }
         }
 
@@ -283,11 +285,22 @@ impl CombinedAutocompleteProvider {
         let after_cursor = current_line.slice(clamp_boundary(&current_line, cursor_col), current_line.len());
 
         let is_quoted_prefix = prefix.starts_with("\"") || prefix.starts_with("@\"");
-        let has_leading_quote_after_cursor = after_cursor.starts_with("\"");
-        let has_trailing_quote_in_item = item.value.ends_with("\"");
-        let adjusted_after_cursor = if is_quoted_prefix && has_trailing_quote_in_item && has_leading_quote_after_cursor
-        {
-            after_cursor.slice(1, after_cursor.len())
+        let token_rest_end = if is_quoted_prefix {
+            after_cursor
+                .units()
+                .iter()
+                .position(|unit| *unit == u16::from(b'\"'))
+                .map_or(0, |index| index + 1)
+        } else {
+            after_cursor
+                .units()
+                .iter()
+                .position(|unit| is_js_whitespace_unit(*unit))
+                .unwrap_or(after_cursor.len())
+        };
+        let token_rest = after_cursor.slice(0, token_rest_end);
+        let adjusted_after_cursor = if item.value.ends_with(&token_rest) {
+            after_cursor.slice(token_rest.len(), after_cursor.len())
         } else {
             after_cursor
         };
@@ -295,7 +308,14 @@ impl CombinedAutocompleteProvider {
         let is_slash_command =
             prefix.starts_with("/") && before_prefix.trim().is_empty() && !prefix.slice(1, prefix.len()).contains("/");
         if is_slash_command {
-            let new_line = before_prefix.clone() + "/" + &item.value + " " + &adjusted_after_cursor;
+            let remainder_start = adjusted_after_cursor
+                .units()
+                .iter()
+                .position(|unit| is_js_whitespace_unit(*unit))
+                .unwrap_or(adjusted_after_cursor.len());
+            let remainder = adjusted_after_cursor.slice(remainder_start, adjusted_after_cursor.len());
+            let separator = if remainder.starts_with(" ") { "" } else { " " };
+            let new_line = before_prefix.clone() + "/" + &item.value + separator + &remainder;
             let mut new_lines = lines.to_vec();
             if let Some(line) = new_lines.get_mut(cursor_line) {
                 *line = new_line;
@@ -354,7 +374,7 @@ impl CombinedAutocompleteProvider {
     pub fn should_trigger_file_completion(&self, lines: &[JsString], cursor_line: usize, cursor_col: usize) -> bool {
         let current_line = lines.get(cursor_line).cloned().unwrap_or_default();
         let text_before_cursor = current_line.slice(0, clamp_boundary(&current_line, cursor_col));
-        let trimmed = text_before_cursor.trim();
+        let trimmed = text_before_cursor.trim_start();
         if trimmed.starts_with("/") && !trimmed.contains(" ") {
             return false;
         }
@@ -474,7 +494,7 @@ impl CombinedAutocompleteProvider {
         let fd_query = scoped_query
             .as_ref()
             .map_or_else(|| query.clone(), |scoped| scoped.query.clone());
-        let entries = walk_directory_with_fd(&fd_base_dir, fd_path, &fd_query, 100, signal).await;
+        let entries = walk_directory_with_fd(&fd_base_dir, &self.base_path, fd_path, &fd_query, 100, signal).await;
         if signal.is_some_and(AbortSignal::aborted) {
             return Vec::new();
         }
@@ -660,7 +680,7 @@ fn escape_regex(value: &JsString) -> JsString {
 fn build_fd_path_query(query: &JsString) -> JsString {
     let normalized = to_display_path(query);
     if !normalized.contains("/") {
-        return normalized;
+        return escape_regex(&normalized);
     }
 
     let has_trailing_separator = normalized.ends_with("/");
@@ -685,10 +705,6 @@ fn build_fd_path_query(query: &JsString) -> JsString {
         .filter(|segment| !segment.is_empty())
         .map(|value| escape_regex(&value))
         .collect();
-    if segments.is_empty() {
-        return normalized;
-    }
-
     let mut pattern = JsString::join(segments.iter(), separator_pattern);
     if has_trailing_separator {
         pattern.push_str(separator_pattern);
@@ -807,8 +823,8 @@ fn relative_completion_path(display_prefix: &JsString, name: &JsString) -> JsStr
 }
 
 fn compare_suggestions(left: &AutocompleteItem, right: &AutocompleteItem) -> std::cmp::Ordering {
-    let left_is_dir = left.value.ends_with("/");
-    let right_is_dir = right.value.ends_with("/");
+    let left_is_dir = left.label.ends_with("/");
+    let right_is_dir = right.label.ends_with("/");
     if left_is_dir != right_is_dir {
         return right_is_dir.cmp(&left_is_dir);
     }
@@ -922,16 +938,31 @@ pub fn posix_basename(path: impl Into<JsString>) -> JsString {
     }
 }
 
+fn relative_project_scope(project_dir: &JsString, base_dir: &JsString) -> Option<JsString> {
+    let project = normalize_path(project_dir);
+    let base = normalize_path(base_dir);
+    let project_text = encode_node_utf8(&project);
+    let base_text = encode_node_utf8(&base);
+    let project_path = Path::new(&project_text);
+    let base_path = Path::new(&base_text);
+    let relative = base_path.strip_prefix(project_path).ok()?;
+    Some(JsString::from(relative.to_string_lossy().replace('\\', "/")))
+}
+
 async fn walk_directory_with_fd(
     base_dir: &JsString,
+    project_dir: &JsString,
     fd_path: &JsString,
     query: &JsString,
     max_results: usize,
     signal: Option<&AbortSignal>,
 ) -> Vec<FdEntry> {
+    let scope = relative_project_scope(project_dir, base_dir).unwrap_or_default();
+    let in_project = !scope.is_empty() && !scope.starts_with("..");
+    let fd_root = if in_project { project_dir } else { base_dir };
     let mut args: Vec<JsString> = vec![
         JsString::from("--base-directory"),
-        base_dir.clone(),
+        fd_root.clone(),
         JsString::from("--max-results"),
         JsString::from(max_results.to_string()),
         JsString::from("--type"),
@@ -940,6 +971,7 @@ async fn walk_directory_with_fd(
         JsString::from("d"),
         JsString::from("--follow"),
         JsString::from("--hidden"),
+        JsString::from("--ignore-case"),
         JsString::from("--no-ignore-vcs"),
         JsString::from("--exclude"),
         JsString::from(".git"),
@@ -949,7 +981,7 @@ async fn walk_directory_with_fd(
         JsString::from(".git/**"),
     ];
 
-    let project_ignore_file = posix_join(&[base_dir.clone(), JsString::from(".gitignore")]);
+    let project_ignore_file = posix_join(&[fd_root.clone(), JsString::from(".gitignore")]);
     if Path::new(&encode_node_utf8(&project_ignore_file)).exists() {
         args.push(JsString::from("--ignore-file"));
         args.push(project_ignore_file);
@@ -957,8 +989,16 @@ async fn walk_directory_with_fd(
     if to_display_path(query).contains("/") {
         args.push(JsString::from("--full-path"));
     }
-    if !query.is_empty() {
-        args.push(build_fd_path_query(query));
+    if !query.is_empty() || in_project {
+        args.push(JsString::from("--"));
+        args.push(if query.is_empty() {
+            JsString::from(".")
+        } else {
+            build_fd_path_query(query)
+        });
+        if in_project {
+            args.push(scope.clone());
+        }
     }
 
     if signal.is_some_and(AbortSignal::aborted) {
@@ -1011,16 +1051,19 @@ async fn walk_directory_with_fd(
 
     let mut results = Vec::new();
     for line in trimmed.split('\n').filter(|line| !line.is_empty()) {
-        let display_line = to_display_path(&line);
-        let has_trailing_separator = display_line.ends_with("/");
-        let normalized_path = if has_trailing_separator {
-            display_line.slice(0, display_line.len() - 1)
-        } else {
-            display_line.clone()
-        };
-        if normalized_path == ".git" || normalized_path.starts_with(".git/") || normalized_path.contains("/.git/") {
+        let normalized_line = to_display_path(&line);
+        let git_check_path = normalized_line.strip_prefix("./").unwrap_or(normalized_line.clone());
+        if git_check_path.split('/').any(|part| part == ".git") {
             continue;
         }
+        let display_line = if in_project {
+            normalized_line.slice(scope.len() + 1, normalized_line.len())
+        } else if normalized_line.starts_with("./") {
+            normalized_line.slice(2, normalized_line.len())
+        } else {
+            normalized_line
+        };
+        let has_trailing_separator = display_line.ends_with("/");
         results.push(FdEntry {
             path: display_line,
             is_directory: has_trailing_separator,

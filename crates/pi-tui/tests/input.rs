@@ -515,6 +515,114 @@ fn undoes_alt_d() {
 }
 
 #[test]
+fn accepts_shifted_printable_kitty_and_modify_other_keys_sequences() {
+    let mut input = input();
+    for key in ["a", "\x1b[32;2u", "b", "\x1b[27;2;32~", "\x1b[27;2;65~"] {
+        input.handle_input(JsString::from(key));
+    }
+    assert_eq!(input.get_value(), "a b A");
+}
+
+#[test]
+fn keeps_cursor_out_of_graphemes_joined_by_edits_and_insertions() {
+    let mut input = input();
+    input.set_value("🇺x🇸");
+    input.handle_input(JsString::from("\x01"));
+    input.handle_input(JsString::from("\x1b[C"));
+    input.handle_input(JsString::from("\x1b[3~"));
+    input.handle_input(JsString::from("a"));
+    assert_eq!(input.get_value(), "a🇺🇸");
+
+    input.set_value("🇺x🇸");
+    input.handle_input(JsString::from("\x05"));
+    input.handle_input(JsString::from("\x1b[D"));
+    input.handle_input(JsString::from("\x7f"));
+    input.handle_input(JsString::from("a"));
+    assert_eq!(input.get_value(), "a🇺🇸");
+
+    input.set_value("🇸");
+    input.handle_input(JsString::from("\x01"));
+    input.handle_input(JsString::from("🇺"));
+    input.handle_input(JsString::from("a"));
+    assert_eq!(input.get_value(), "a🇺🇸");
+
+    input.set_value("🇸");
+    input.handle_input(JsString::from("\x01"));
+    input.handle_input(JsString::from("\x1b[200~🇺\x1b[201~"));
+    input.handle_input(JsString::from("a"));
+    assert_eq!(input.get_value(), "a🇺🇸");
+}
+
+#[test]
+fn set_value_clears_undo_and_snaps_cursor_to_a_grapheme_boundary() {
+    let mut input = input();
+    input.set_value("Alpha");
+    input.handle_input(JsString::from("X"));
+    input.set_value("Beta");
+    input.handle_input(JsString::from("\x1f"));
+    assert_eq!(input.get_value(), "Beta");
+
+    let mut snap_input = Input::new(InputOptions::default());
+    snap_input.handle_input(JsString::from("x"));
+    snap_input.set_value("🙂");
+    snap_input.handle_input(JsString::from("a"));
+    assert_eq!(snap_input.get_value(), "a🙂");
+}
+
+#[test]
+fn paste_decodes_tmux_controls_and_drops_all_terminal_control_bytes() {
+    let mut input = input();
+    input.handle_input(JsString::from(
+        "\x1b[200~line1\x1b[106;5uline2\x1b[106;5uline3\x1b[201~",
+    ));
+    assert_eq!(input.get_value(), "line1line2line3");
+
+    input.set_value("");
+    input.handle_input(JsString::from("\x1b[200~a\x7fb\u{009b}2Jc\u{0085}d\x1b\te\x1b[201~"));
+    assert_eq!(input.get_value(), "ab2Jcd    e");
+}
+
+#[test]
+fn clips_prompt_to_the_available_narrow_width() {
+    let mut input = input();
+    assert_eq!(input.render(0), vec![JsString::default()]);
+    assert_eq!(input.render(1), vec![JsString::from(">")]);
+    assert_eq!(input.render(2), vec![JsString::from("> ")]);
+}
+
+#[test]
+fn scrolls_a_wide_character_under_the_cursor_into_view() {
+    let mut input = input();
+    input.set_value("a界b");
+    input.handle_input(JsString::from("\x01"));
+    input.handle_input(JsString::from("\x1b[C"));
+    assert_eq!(input.render(4)[0], "> \x1b[7m界\x1b[27m");
+    assert!(visible_width(&input.render(1)[0]) <= 1);
+}
+
+#[test]
+fn word_movement_at_the_line_edge_breaks_kill_accumulation() {
+    let mut input = input();
+    input.set_value("one two");
+    input.handle_input(JsString::from("\x05"));
+    input.handle_input(JsString::from("\x17"));
+    input.handle_input(JsString::from("\x1bf"));
+    input.handle_input(JsString::from("\x17"));
+    assert_eq!(input.get_value(), "");
+    input.handle_input(JsString::from("\x19"));
+    assert_eq!(input.get_value(), "one ");
+}
+
+#[test]
+fn backward_word_delete_keeps_combining_marks_with_ascii_punctuation() {
+    let mut input = input();
+    input.set_value("one'\u{0301}two");
+    input.handle_input(JsString::from("\x05"));
+    input.handle_input(JsString::from("\x17"));
+    assert_eq!(input.get_value(), "one'\u{0301}");
+}
+
+#[test]
 fn cursor_movement_starts_new_undo_unit() {
     let mut input = input();
     for character in ["a", "b", "c"] {

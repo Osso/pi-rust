@@ -1,6 +1,7 @@
 use pi_js_compat::js_json::JsString;
 use std::sync::Mutex;
 
+use pi_tui::canonical_key_id;
 use pi_tui::keys::{
     KeyEventType, decode_kitty_printable, decode_printable_key, is_key_release, is_key_repeat,
     is_kitty_protocol_active, matches_key, parse_key, set_kitty_protocol_active,
@@ -310,6 +311,127 @@ fn matches_legacy_function_keys_clear_and_alt_arrows() {
 }
 
 #[test]
+fn parses_and_matches_modified_function_key_sequences() {
+    with_kitty(false, || {
+        let cases = [
+            ("\x1b[1;2P", "shift+f1"),
+            ("\x1b[24;5~", "ctrl+f12"),
+            ("\x1b[57368;6u", "shift+ctrl+f5"),
+            ("\x1b[1;9S", "super+f4"),
+        ];
+        for (sequence, key) in cases {
+            assert_eq!(parse_key(sequence), Some(JsString::from(key)), "{sequence:?}");
+            assert!(matches_key(sequence, key), "{sequence:?}");
+        }
+    });
+}
+
+#[test]
+fn parses_all_function_key_codes_and_tilde_encodings() {
+    with_kitty(false, || {
+        let function_keys = [
+            ("f1", 11, 57_364),
+            ("f2", 12, 57_365),
+            ("f3", 13, 57_366),
+            ("f4", 14, 57_367),
+            ("f5", 15, 57_368),
+            ("f6", 17, 57_369),
+            ("f7", 18, 57_370),
+            ("f8", 19, 57_371),
+            ("f9", 20, 57_372),
+            ("f10", 21, 57_373),
+            ("f11", 23, 57_374),
+            ("f12", 24, 57_375),
+        ];
+        for (key, tilde_code, codepoint) in function_keys {
+            for sequence in [format!("\x1b[{tilde_code}~"), format!("\x1b[{codepoint}u")] {
+                assert_eq!(parse_key(sequence.as_str()), Some(JsString::from(key)), "{sequence:?}");
+                assert!(matches_key(sequence.as_str(), key), "{sequence:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn recognizes_function_key_repeat_and_release_events() {
+    with_kitty(false, || {
+        assert!(is_key_release("\x1b[1;1:3P"));
+        assert!(is_key_release("\x1b[1;5:3Q"));
+        assert!(is_key_repeat("\x1b[1;1:2S"));
+        assert!(!is_key_release("\x1b[1;1:1P"));
+        assert!(!is_key_repeat("\x1b[1;1:1P"));
+    });
+}
+
+#[test]
+fn parses_vt_and_rxvt_home_end_sequences() {
+    with_kitty(false, || {
+        for sequence in ["\x1b[1~", "\x1b[7~"] {
+            assert_eq!(parse_key(sequence), Some(JsString::from("home")), "{sequence:?}");
+        }
+        for sequence in ["\x1b[4~", "\x1b[8~"] {
+            assert_eq!(parse_key(sequence), Some(JsString::from("end")), "{sequence:?}");
+        }
+    });
+}
+
+#[test]
+fn matches_modified_escape_only_with_matching_modifiers() {
+    with_kitty(true, || {
+        assert_eq!(parse_key("\x1b[27;2u"), Some(JsString::from("shift+escape")));
+        assert!(matches_key("\x1b[27;2u", "shift+escape"));
+        assert!(!matches_key("\x1b[27;2u", "escape"));
+    });
+    with_kitty(false, || {
+        assert_eq!(parse_key("\x1b[27;5;27~"), Some(JsString::from("ctrl+escape")));
+        assert!(matches_key("\x1b[27;5;27~", "ctrl+escape"));
+        assert!(!matches_key("\x1b[27;5;27~", "escape"));
+        assert!(!matches_key("\x1b", "shift+escape"));
+    });
+}
+
+#[test]
+fn matches_legacy_alt_symbols_only_without_kitty_protocol() {
+    with_kitty(false, || {
+        for (sequence, key) in [("\x1b,", "alt+,"), ("\x1b.", "alt+.")] {
+            assert_eq!(parse_key(sequence), Some(JsString::from(key)));
+            assert!(matches_key(sequence, key));
+        }
+    });
+    with_kitty(true, || {
+        assert_eq!(parse_key("\x1b."), None);
+        assert!(!matches_key("\x1b.", "alt+."));
+    });
+}
+
+#[test]
+fn prefers_reported_digit_to_base_layout() {
+    with_kitty(true, || {
+        let remapped_alt_two = "\x1b[50::49;3u";
+        assert_eq!(parse_key(remapped_alt_two), Some(JsString::from("alt+2")));
+        assert!(matches_key(remapped_alt_two, "alt+2"));
+        assert!(!matches_key(remapped_alt_two, "alt+1"));
+    });
+}
+
+#[test]
+fn filters_kitty_functional_keys_and_c1_controls_from_printable_decode() {
+    for sequence in [
+        "\x1b[57376u",
+        "\x1b[57398u",
+        "\x1b[57441u",
+        "\x1b[57428u",
+        "\x1b[57376;2u",
+        "\x1b[127u",
+        "\x1b[133u",
+        "\x1b[27;1;127~",
+    ] {
+        assert_eq!(decode_printable_key(sequence), None, "{sequence:?}");
+    }
+    assert_eq!(decode_printable_key("\x1b[160u"), Some(JsString::from("\u{00a0}")));
+}
+
+#[test]
 fn parses_legacy_sequences() {
     with_kitty(false, || {
         assert_eq!(parse_key("\x03"), Some(JsString::from("ctrl+c")));
@@ -391,4 +513,21 @@ fn detects_key_release_and_repeat_events() {
 fn key_event_type_is_exported() {
     assert_eq!(KeyEventType::Press, KeyEventType::Press);
     assert_ne!(KeyEventType::Press, KeyEventType::Release);
+}
+
+#[test]
+fn matches_literal_plus_and_control_plus_key_ids() {
+    assert!(matches_key("+", "+"));
+    assert!(matches_key("\x1b[43;5u", "ctrl++"));
+}
+
+#[test]
+fn canonicalizes_key_ids_for_conflict_identity() {
+    assert_eq!(canonical_key_id("Shift+CTRL+x"), "ctrl+shift+x");
+    assert_eq!(canonical_key_id("ALT+Esc"), "alt+escape");
+    assert_eq!(canonical_key_id("return"), "enter");
+    assert_eq!(canonical_key_id("unknown+CTRL+X"), "ctrl+x");
+    assert_eq!(canonical_key_id("+"), "+");
+    assert_eq!(canonical_key_id("ctrl++"), "ctrl++");
+    assert_eq!(canonical_key_id("ctrl+"), "ctrl+");
 }

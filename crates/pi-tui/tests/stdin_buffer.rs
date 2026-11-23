@@ -311,6 +311,78 @@ fn handles_paste_with_newlines_and_unicode() {
 }
 
 #[test]
+fn recognizes_terminal_reply_headers_without_timeout() {
+    for header in [
+        "\x1b]10;",
+        "\x1b]11;",
+        "\x1b]4;1;",
+        "\x1b]7501;?",
+        "\x1bP>|",
+        "\x1b_Ga=1;",
+    ] {
+        let mut buffer = buffer();
+        assert!(buffer.process(header).is_empty(), "{header:?}");
+        assert_eq!(buffer.next_deadline(), None, "{header:?}");
+    }
+
+    let mut incomplete_header = buffer();
+    assert!(incomplete_header.process("\x1b]11").is_empty());
+    assert!(incomplete_header.next_deadline().is_some());
+}
+
+#[test]
+fn keeps_fragmented_terminal_replies_out_of_keyboard_input() {
+    let mut buffer = buffer();
+    let partial = "\x1b]11;rgb:1e1e/1e1e/2e2e\x1b";
+    assert!(buffer.process(partial).is_empty());
+    assert_eq!(buffer.next_deadline(), None);
+    assert!(poll_later(&mut buffer).is_empty());
+    assert_eq!(buffer.process("\\"), vec![data("\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\")]);
+}
+
+#[test]
+fn cancels_or_restarts_recognized_terminal_replies() {
+    for cancel in ["\x18", "\x1a"] {
+        let mut buffer = buffer();
+        let input = format!("\x1b]11;partial{cancel}x");
+        assert_eq!(buffer.process(input), vec![data("x")]);
+    }
+
+    let mut buffer = buffer();
+    assert_eq!(buffer.process("\x1b]11;partial\x1b[A"), vec![data("\x1b[A")]);
+}
+
+#[test]
+fn recovers_alt_prefix_and_typed_tail_when_control_string_times_out() {
+    let mut buffer = buffer();
+    assert!(buffer.process("\x1b]ab").is_empty());
+    assert!(buffer.next_deadline().is_some());
+    assert_eq!(poll_later(&mut buffer), vec![data("\x1b]"), data("a"), data("b")]);
+}
+
+#[test]
+fn keeps_linux_console_and_rxvt_csi_keys_whole() {
+    let mut buffer = buffer();
+    assert_eq!(
+        buffer.process("\x1b[[5~\x1b[[A"),
+        vec![data("\x1b[[5~"), data("\x1b[[A")]
+    );
+    assert_eq!(
+        buffer.process("\x1b[2$a\x1b[5^b"),
+        vec![data("\x1b[2$"), data("a"), data("\x1b[5^"), data("b")]
+    );
+}
+
+#[test]
+fn groups_plain_unicode_codepoints_and_suppresses_kitty_emoji_duplicates() {
+    let mut plain_buffer = buffer();
+    assert_eq!(plain_buffer.process("a😀b"), vec![data("a"), data("😀"), data("b")]);
+
+    let mut duplicate_buffer = buffer();
+    assert_eq!(duplicate_buffer.process("\x1b[128512u😀"), vec![data("\x1b[128512u")]);
+}
+
+#[test]
 fn destroy_clears_buffer_and_pending_timeout() {
     let mut buffer = buffer();
     assert!(buffer.process("\x1b[<35").is_empty());

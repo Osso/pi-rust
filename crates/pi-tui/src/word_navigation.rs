@@ -189,11 +189,26 @@ fn is_atomic_segment(is_atomic: Option<&dyn Fn(&JsString) -> bool>, segment: &Js
 
 /// Native-unit distance to the last ASCII punctuation boundary.
 fn word_backward_offset(segment: &JsString) -> usize {
-    segment
-        .units()
-        .iter()
-        .rposition(|unit| is_punctuation_unit(*unit))
-        .map_or(segment.len(), |index| segment.len() - index - 1)
+    let units = segment.units();
+    let mut index = 0;
+    let mut last_match_end = None;
+    while index < units.len() {
+        if is_punctuation_unit(units[index]) {
+            let mut match_end = index + 1;
+            while let Some(character) = char::decode_utf16(units[match_end..].iter().copied()).next() {
+                let Ok(character) = character else {
+                    break;
+                };
+                if !is_mark(character) {
+                    break;
+                }
+                match_end += character.len_utf16();
+            }
+            last_match_end = Some(match_end);
+        }
+        index += 1;
+    }
+    last_match_end.map_or(segment.len(), |end| segment.len() - end)
 }
 
 fn word_forward_offset(segment: &JsString) -> usize {

@@ -37,6 +37,21 @@ fn matching_is_case_insensitive() {
 }
 
 #[test]
+fn matches_uppercase_greek_queries_ending_in_sigma_inside_a_word() {
+    assert!(fuzzy_match("ΟΣ", "Ταξίδι στο ΟΣΛΟ").matches);
+    assert!(fuzzy_match("οσλο", "ΟΣΛΟΣ").matches);
+}
+
+#[test]
+fn ranks_a_later_consecutive_match_over_a_scattered_match() {
+    let items = ["Hide coordination messages", "HTTP idle timeout"];
+    assert_eq!(
+        fuzzy_filter(&items, "time", |label| vec![label.to_string()]),
+        ["HTTP idle timeout", "Hide coordination messages"]
+    );
+}
+
+#[test]
 fn consecutive_matches_score_better_than_scattered_matches() {
     let consecutive = fuzzy_match("foo", "foobar");
     let scattered = fuzzy_match("foo", "f_o_o_bar");

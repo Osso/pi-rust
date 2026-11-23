@@ -13,8 +13,9 @@ use pi_tui::TUI;
 use pi_tui::components::markdown::{DefaultTextStyle, Markdown, MarkdownOptions, MarkdownTheme};
 use pi_tui::terminal_image::{TerminalCapabilities, reset_capabilities_cache, set_capabilities};
 use pi_tui::tui::{Component, TuiExt, component};
+use pi_tui::utils::visible_width;
 
-use self::markdown_theme::{CYAN, ChalkTheme, GRAY, MAGENTA, YELLOW, apply as apply_chalk};
+use self::markdown_theme::{BG_BLUE, CYAN, ChalkTheme, GRAY, MAGENTA, YELLOW, apply as apply_chalk};
 use self::virtual_terminal::concrete;
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -337,6 +338,36 @@ fn hides_html_comments() {
 }
 
 #[test]
+fn returns_a_stable_empty_line_for_comment_only_markdown() {
+    let _guard = lock();
+    let mut markdown = markdown("<!-- hidden -->");
+    assert_eq!(render(&mut markdown, 40), vec![JsString::default()]);
+    assert_eq!(render(&mut markdown, 40), vec![JsString::default()]);
+}
+
+#[test]
+fn strips_terminal_controls_but_preserves_sgr_and_content() {
+    let _guard = lock();
+    let source = "hello\x1b]0;owned\x07world \x1b[31mred\x1b[39m\r\n\n<b>\x1b[2Jbold\x1b]52;c;cGk=\x07</b>";
+    let mut markdown = markdown(source);
+    let output = JsString::join(render(&mut markdown, 80), "\n");
+
+    assert!(!output.contains("\x1b]"), "{output:?}");
+    assert!(!output.contains("\x1b[2J"), "{output:?}");
+    assert!(!output.contains("\x07"), "{output:?}");
+    assert!(!output.contains("\r"), "{output:?}");
+    assert!(output.contains("\x1b[31mred\x1b[39m"), "{output:?}");
+    assert_eq!(plain(&mut markdown, 80), vec!["helloworld red", "", "<b>bold</b>"]);
+}
+
+#[test]
+fn expands_tabs_after_removing_c1_terminal_controls() {
+    let _guard = lock();
+    let mut markdown = markdown("left\tright\u{0085}!");
+    assert_eq!(plain(&mut markdown, 40), vec!["left   right!"]);
+}
+
+#[test]
 fn renders_non_comment_html_as_plain_text() {
     let _guard = lock();
     let mut markdown = markdown("<span>visible</span>");
@@ -381,6 +412,30 @@ fn normalizes_ordered_list_markers_by_default() {
     let _guard = lock();
     let mut markdown = markdown("1. alpha\n1. beta\n1. gamma");
     assert_eq!(plain(&mut markdown, 80), vec!["1. alpha", "2. beta", "3. gamma"]);
+}
+
+#[test]
+fn preserves_the_source_marker_of_an_empty_ordered_item() {
+    let _guard = lock();
+    let mut markdown = markdown_with(
+        "3) three\n8)",
+        0,
+        0,
+        None,
+        MarkdownOptions {
+            preserve_ordered_list_markers: true,
+            ..MarkdownOptions::default()
+        },
+    );
+
+    assert_eq!(plain(&mut markdown, 80), vec!["3) three", "8)"]);
+}
+
+#[test]
+fn keeps_the_parent_bullet_when_a_nested_list_is_the_first_child() {
+    let _guard = lock();
+    let mut markdown = markdown("- - child\n- sibling");
+    assert_eq!(plain(&mut markdown, 80), vec!["-", "    - child", "- sibling"]);
 }
 
 #[test]
@@ -435,6 +490,16 @@ fn renders_blank_lines_between_loose_list_items() {
             "3. Beep boop",
         ]
     );
+}
+
+#[test]
+fn separates_a_list_from_a_following_heading_or_code_fence() {
+    let _guard = lock();
+    let mut heading = markdown("- a\n- b\n## Head");
+    let mut fence = markdown("- a\n- b\n```\nx\n```");
+
+    assert_eq!(plain(&mut heading, 40), vec!["- a", "- b", "", "Head"]);
+    assert_eq!(plain(&mut fence, 40), vec!["- a", "- b", "", "```", "  x", "```"]);
 }
 
 #[test]
@@ -585,6 +650,14 @@ fn renders_table_with_alignment() {
 }
 
 #[test]
+fn table_cells_follow_left_center_and_right_alignment() {
+    let _guard = lock();
+    let mut markdown = markdown("| Left | Center | Right |\n| :--- | :---: | ---: |\n| A | B | C |");
+    let lines = plain(&mut markdown, 80);
+    assert!(lines.contains(&"│ A    │   B    │     C │".into()), "{lines:?}");
+}
+
+#[test]
 fn handles_tables_with_varying_column_widths() {
     let _guard = lock();
     let mut markdown = markdown(
@@ -597,6 +670,95 @@ fn handles_tables_with_varying_column_widths() {
             .iter()
             .any(|line| line.contains("This is a much longer cell content"))
     );
+}
+
+#[test]
+fn keeps_wide_character_columns_visible_when_a_long_cell_wraps() {
+    let _guard = lock();
+    let mut markdown = markdown_with(
+        "| File | 状 |\n| --- | ---: |\n| very-long-fixture-filename.txt | 済 |",
+        1,
+        0,
+        None,
+        MarkdownOptions::default(),
+    );
+    let lines = plain(&mut markdown, 36);
+
+    for line in &lines {
+        assert!(visible_width(line) <= 36, "line exceeds width: {line:?}");
+    }
+    assert!(lines.iter().any(|line| line.ends_with("│ 状 │")), "{lines:?}");
+    assert!(lines.iter().any(|line| line.ends_with("│ 済 │")), "{lines:?}");
+}
+
+#[test]
+fn wrapped_table_code_does_not_color_the_next_cell() {
+    let _guard = lock();
+    let mut markdown = markdown("| Code | Note |\n| --- | --- |\n| `abcdefghijklmnopqrstuv` | ok |");
+    let output = JsString::join(render(&mut markdown, 24), "\n");
+    let ok_position = output.find("ok").expect("plain cell");
+    let before_plain_cell = output.slice(0, ok_position).to_utf8().expect("valid output");
+    let code_start = before_plain_cell.rfind("\x1b[33m").expect("inline code color");
+    let code_reset = before_plain_cell
+        .rfind("\x1b[22;23;24;25;27;28;29;39m")
+        .unwrap_or_else(|| panic!("inline code color reset missing from {output:?}"));
+
+    assert!(code_reset > code_start, "{before_plain_cell:?}");
+}
+
+#[test]
+fn wraps_table_links_without_leaking_link_style_into_borders_or_plain_cells() {
+    let _guard = lock();
+    let source =
+        "| Link | Plain |\n| --- | --- |\n| [**one two three four five six**](https://example.com) | normal text |";
+    let mut markdown = markdown(source);
+    let output = JsString::join(render(&mut markdown, 24), "\n");
+    let plain_position = output.find("norm").expect("plain cell");
+    let before_plain_cell = output.slice(0, plain_position).to_utf8().expect("valid output");
+    let link_start = before_plain_cell.rfind("\x1b[34m").expect("link color");
+    let link_reset = before_plain_cell
+        .rfind("\x1b[22;23;24;25;27;28;29;39m")
+        .unwrap_or_else(|| panic!("link color reset missing from {output:?}"));
+
+    assert!(link_reset > link_start, "{before_plain_cell:?}");
+}
+
+#[test]
+fn wraps_links_in_blockquote_tables_and_restores_quote_style() {
+    let _guard = lock();
+    let source =
+        "> | Link | Plain |\n> | --- | --- |\n> | [one two three four five six](https://example.com) | normal text |";
+    let mut markdown = markdown(source);
+    let output = JsString::join(render(&mut markdown, 28), "\n");
+    let plain_position = output.find("norm").expect("plain cell");
+    let before_plain_cell = output.slice(0, plain_position).to_utf8().expect("valid output");
+    let quote_style = before_plain_cell.rfind("\x1b[3m").expect("quote style");
+    let border = before_plain_cell.rfind("│ ").expect("table border");
+
+    let quote_reset = before_plain_cell.rfind("\x1b[23m").unwrap_or(0);
+    assert!(quote_style < border, "{before_plain_cell:?}");
+    assert!(quote_style > quote_reset, "{output:?}");
+}
+
+#[test]
+fn keeps_empty_table_columns_within_the_available_width() {
+    let _guard = lock();
+    let mut markdown = markdown("| | A |\n| --- | --- |\n| | BC |");
+    let lines = plain(&mut markdown, 9);
+
+    for line in &lines {
+        assert!(visible_width(line) <= 9, "line exceeds width: {line:?}");
+        if !line.is_empty() {
+            assert!(
+                ["│", "├", "┌", "└"].iter().any(|prefix| line.starts_with(*prefix)),
+                "{line:?}"
+            );
+            assert!(
+                ["│", "┤", "┐", "┘"].iter().any(|suffix| line.ends_with(*suffix)),
+                "{line:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -727,6 +889,16 @@ fn renders_table_correctly_when_it_fits_naturally() {
     assert!(header.contains('│'));
     assert!(lines.iter().any(|line| line.contains('├') && line.contains('┼')));
     assert!(lines.iter().any(|line| line.contains('1') && line.contains('2')));
+}
+
+#[test]
+fn shrinks_horizontal_padding_to_fit_narrow_markdown_widths() {
+    let _guard = lock();
+    let mut markdown = markdown_with("x", 5, 0, None, MarkdownOptions::default());
+    let lines = plain(&mut markdown, 4);
+    assert!(!lines.is_empty());
+    assert!(lines.iter().all(|line| visible_width(line) <= 4), "{lines:?}");
+    assert!(JsString::join(&lines, " ").contains('x'));
 }
 
 #[test]
@@ -1044,6 +1216,23 @@ fn applies_consistent_styling_to_explicit_multiline_blockquote() {
 }
 
 #[test]
+fn omits_blockquote_borders_when_the_viewport_cannot_fit_them() {
+    let _guard = lock();
+    let mut markdown = markdown("> x");
+    assert_eq!(plain(&mut markdown, 2), vec!["x"]);
+}
+
+#[test]
+fn renders_deeply_nested_blockquotes_without_exploding() {
+    let _guard = lock();
+    let source = ">".repeat(60) + "x";
+    let mut markdown = markdown_with(&source, 1, 0, None, MarkdownOptions::default());
+    let lines = plain(&mut markdown, 80);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].ends_with('x'), "{lines:?}");
+}
+
+#[test]
 fn renders_list_content_inside_blockquotes() {
     let _guard = lock();
     let mut markdown = markdown("> 1. bla bla\n> - nested bullet");
@@ -1351,9 +1540,50 @@ fn stabilizes_partial_closing_fence_rendering() {
         assert_eq!(plain(&mut markdown, 80), expected, "{input:?}");
     }
 
+    let mut indented_partial = markdown("intro\n\n  ```ts\n  x\n  ``");
+    let mut indented_complete = markdown("intro\n\n  ```ts\n  x\n  ```");
+    assert_eq!(render(&mut indented_partial, 80), render(&mut indented_complete, 80));
+
     let mut partial = markdown("```ts\nconst x = 1;\n``");
     let mut complete = markdown("```ts\nconst x = 1;\n```");
     assert_eq!(render(&mut partial, 80).len(), render(&mut complete, 80).len());
+}
+
+#[test]
+fn incremental_text_change_updates_rendered_output() {
+    let _guard = lock();
+    let mut markdown = markdown("first paragraph");
+    assert_eq!(plain(&mut markdown, 40), vec!["first paragraph"]);
+
+    markdown.set_text("second paragraph");
+    assert_eq!(plain(&mut markdown, 40), vec!["second paragraph"]);
+}
+
+#[test]
+fn styled_words_wrap_without_leading_spaces_or_styles_in_background_padding() {
+    let _guard = lock();
+    let background = color_style(BG_BLUE);
+    let style = DefaultTextStyle {
+        bg_color: Some(background),
+        ..DefaultTextStyle::default()
+    };
+    let mut markdown = markdown_with(
+        "aaaa **bold** next ~~strk~~ more words",
+        1,
+        0,
+        Some(style),
+        MarkdownOptions::default(),
+    );
+
+    assert_eq!(
+        render(&mut markdown, 11),
+        vec![
+            JsString::from("\x1b[44m aaaa \x1b[1mbold\x1b[22m \x1b[49m"),
+            JsString::from("\x1b[44m next \x1b[9mstrk\x1b[29m \x1b[49m"),
+            JsString::from("\x1b[44m more      \x1b[49m"),
+            JsString::from("\x1b[44m words     \x1b[49m"),
+        ]
+    );
 }
 
 #[test]

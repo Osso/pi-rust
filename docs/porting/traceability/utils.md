@@ -1,27 +1,39 @@
-# utils.ts frozen traceability
+# `utils.ts` traceability — pin 258073c32
 
-Reference: immutable `4f9e6f8a4`, `packages/tui/src/utils.ts` (1188 lines).
-Rust: `crates/pi-tui/src/utils.rs` + generated `unicode_tables.rs`. [Q1 proof](../q1-tui-core-proof.md).
+Source: `packages/tui/src/utils.ts`. Rust: `crates/pi-tui/src/utils.rs` plus generated `unicode_tables.rs`. The ANSI wrapper moved to `wrap-ansi.ts`; see [its trace](wrap-ansi.md).
 
-| Frozen export/function/branch | Rust mapping | Proof |
+## Exported symbols and branches
+
+| TypeScript symbol / behavior | Rust mapping | Proof |
 |---|---|---|
-| getGraphemeSegmenter/getWordSegmenter | internal unicode-segmentation/ICU4X, not JS Intl objects | typed host-object adaptation; segmentation exercised through text APIs |
-| cjkBreakRegex, PUNCTUATION_REGEX | generated CJK predicate and punctuation predicate | unit + character-class differential |
-| couldBeEmoji/graphemeWidth/visibleWidth | frozen base code point, marks/emoji/regional-indicator/halfwidth/Thai-Lao rules; tabs are width 3 | corpus + approximately 11k code point/emoji/flag samples |
-| normalizeTerminalOutput | Thai/Lao AM decomposition only; tabs preserved | unit + source normalization corpus |
-| extractAnsiCode | CSI m/G/K/H/J and OSC/APC BEL/ST scan | complete extracted-sequence stream comparison |
-| parse/format OSC8 hyperlink/close, AnsiCodeTracker reset/clear/process/active/line-end methods | same SGR attributes, foreground/background state, link terminator preservation | wrapping, slicing and segment source differential |
-| splitIntoTokensWithAnsi/wrapTextWithAnsi/wrapSingleLine/breakLongWord/updateTrackerFromText | LF-only line split; style/link carry; CJK tokens; whitespace/long-token handling | unit + source wrap matrix |
-| isWhitespaceChar/isPunctuationChar | JS whitespace/punctuation predicates | ECMAScript character-class source matrix |
-| applyBackgroundToLine | visible-width padding then caller style function | unit + source callback-output comparison |
-| truncateFragmentToWidth/finalizeTruncatedResult/truncateToWidth | empty/zero/ellipsis clipping, ASCII/Unicode/tab/ANSI paths, contiguous prefix, padding/reset placement; no added OSC8 close | unit + source truncation matrix |
-| sliceByColumn/sliceWithWidth | strict/non-strict wide-grapheme boundaries, inherited ANSI and width | unit + source slice matrix |
-| extractSegments | before/after extraction, inherited styling, strict after bound, zero-after-length early exit | unit + source segment matrix |
+| `getGraphemeSegmenter`, `getWordSegmenter` | internal `unicode-segmentation` / ICU4X operations | segmentation through text and word-navigation tests |
+| `cjkBreakRegex`, `PUNCTUATION_REGEX` | generated CJK predicate and internal punctuation predicate used by `word_navigation.rs` | CJK wrapping and word-navigation tests |
+| `visibleWidth`, `graphemeWidth`, emoji and Unicode-width branches | Unicode tables, `grapheme_width`, `visible_width`; tab width is 3 | native corpus, pinned differential, broad codepoint/emoji/flag corpus |
+| `normalizeTerminalOutput` | `normalize_terminal_output` | pinned differential; tabs and Thai/Lao vowels normalize only in visible text, not OSC/APC payloads |
+| `extractAnsiCode` | `extract_ansi_code` | complete extracted-sequence stream comparison, including OSC/APC BEL/ST |
+| `AnsiCodeTracker`, OSC 8 parse/format and line-end closure | internal `AnsiCodeTracker`, `parse_osc8_hyperlink`, `format_osc8_*` | wrap behavior tests and pinned differential |
+| `isWhitespaceChar` | `is_whitespace_char` | ECMAScript whitespace differential |
+| `applyBackgroundToLine` | `apply_background_to_line` | native and pinned callback-output comparison |
+| `truncateToWidth` and internal fragment/finalization helpers | `truncate_to_width`, `truncate_to_width_with`, `truncate_fragment_to_width`, `finalize_truncated_result` | ASCII/Unicode/tab/ANSI/padding differential, including OSC 8 closure before ellipsis |
+| `sliceByColumn`, `sliceWithWidth` | `slice_by_column`, `slice_with_width` | wide-grapheme, strict-boundary, ANSI-order and pinned differential tests |
+| `extractSegments` | `extract_segments` | before/after/style differential; wide grapheme overlap at `afterStart` becomes spaces |
 
-Removed later terminal-spacing-mark/conjunct corrections, tab normalization, CR splitting and truncation hyperlink closing. Those later improvements are not frozen behavior. Removed unused generated nonprinting/spacing-mark tables and their generator entries; remaining Unicode 17.0 properties and EAW/RGI data are unchanged.
+`wrapTextWithAnsi` and its token helpers are no longer exported from this file. Rust retains their implementation beside the shared ANSI tracker; see [wrap-ansi trace](wrap-ansi.md).
 
-Later-only stripTerminalSequences/getGraphemeCellRange/getOsc8LinkAtColumn are absent from frozen exports. Their internal Rust implementations remain for Q2/Q13 consumers with local unit tests only; impossible differential calls to nonexistent frozen exports were removed. The retained inventory is in the Q1 report.
+## Re-pin changes
 
-Representation boundaries: positions/lengths are UTF-8 bytes rather than UTF-16 units; tests compare extracted ANSI streams at valid character boundaries. JS Intl.Segmenter/RegExp objects are represented by Rust operations/predicates, not returned JS host objects. Width caching and pooled tracker reuse are omitted because pure recomputation has the same outputs. Invalid JS runtime input types remain excluded by the typed API.
+- `normalizeTerminalOutput` expands visible tabs to three spaces and decomposes Thai/Lao AM vowels. It leaves OSC/APC payloads unchanged.
+- Truncation closes an active OSC 8 hyperlink before the reset and ellipsis. BEL and ST terminators stay unchanged.
+- `sliceWithWidth` emits pending style codes before a code at the slice boundary and does not carry APC sequences as styling.
+- `extractSegments` fills the overlap with spaces when `afterStart` cuts through a wide grapheme.
+- The unused `isPunctuationChar` export was removed in TypeScript and Rust. The internal punctuation predicate remains for `word-navigation.ts`.
+- TS-only `noUncheckedIndexedAccess` guards do not change valid-input behavior; Rust already uses checked access.
 
-F6 closure (2026-10-21): SGR tracking searches extracted codes for the first ESC[digits/semicolons+m match, rather than anchoring the whole extracted string. The nested/restarted CSI string `ESC[x ESC[31mabcdef` (without the space), width 3, carries red into the second line. This preserves frozen parser behavior, not a parser tightening. Proof: `verifier_regressions::nested_csi_keeps_sgr_on_wrapped_line`.
+## Proof
+
+- Native utility tests: `crates/pi-tui/tests/utils.rs`.
+- Frozen-source matrix: `crates/pi-tui/tests/differential_utils.rs` (all 10 tests pass against the new pin, including the broad width corpus).
+- Lossless UTF-16 cases: `crates/pi-tui/tests/raw_utils.rs` through `oracle/raw-tui-oracle.ts`.
+- Wrapping tests and oracle selection: [wrap-ansi trace](wrap-ansi.md).
+
+No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; invalid JavaScript runtime input types remain outside typed API scope.
