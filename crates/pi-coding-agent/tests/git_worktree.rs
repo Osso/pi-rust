@@ -102,12 +102,16 @@ fn creates_a_new_sibling_worktree_from_origin_main() {
         vec![
             vec!["rev-parse".to_owned(), "--show-toplevel".to_owned()],
             vec!["worktree".to_owned(), "list".to_owned(), "--porcelain".to_owned()],
-            vec!["rev-parse".to_owned(), "--verify".to_owned(), "origin/main".to_owned()],
+            vec![
+                "rev-parse".to_owned(),
+                "--verify".to_owned(),
+                "refs/remotes/origin/main".to_owned()
+            ],
             vec![
                 "worktree".to_owned(),
                 "add".to_owned(),
                 "/repo/project-feature".to_owned(),
-                "origin/main".to_owned()
+                "refs/remotes/origin/main".to_owned()
             ],
         ]
     );
@@ -134,7 +138,7 @@ fn falls_back_to_origin_master() {
         JsString::from("worktree"),
         JsString::from("add"),
         JsString::from("/repo/project-feature"),
-        JsString::from("origin/master")
+        JsString::from("refs/remotes/origin/master")
     ]));
 }
 
@@ -184,6 +188,73 @@ fn surfaces_git_stderr_when_worktree_creation_fails() {
     assert!(
         error.to_string().contains("fatal: 'feature' is already checked out"),
         "{error}"
+    );
+}
+
+#[test]
+fn creates_from_remote_tracking_ref_when_a_local_origin_main_branch_shadows_it() {
+    let dir = TempDir::new().expect("temp dir");
+    let repo = dir.path().join("project");
+    std::fs::create_dir(&repo).expect("create repo");
+
+    let git = |arguments: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(arguments)
+            .current_dir(&repo)
+            .output()
+            .expect("git must run");
+        assert!(
+            output.status.success(),
+            "git {arguments:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+
+    git(&["init", "--quiet"]);
+    git(&[
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        "remote base",
+    ]);
+    let remote_commit = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout)
+        .expect("git commit id is UTF-8")
+        .trim()
+        .to_owned();
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&[
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        "local only",
+    ]);
+    git(&["branch", "origin/main"]);
+
+    let worktree = resolve_worktree(
+        &JsString::from("feature"),
+        &JsString::from(repo.to_str().expect("UTF-8 temp path")),
+    )
+    .expect("create worktree");
+    let checked_out_commit = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(encode_node_utf8(&worktree))
+        .output()
+        .expect("git rev-parse must run");
+    assert!(checked_out_commit.status.success());
+    assert_eq!(
+        String::from_utf8(checked_out_commit.stdout).unwrap().trim(),
+        remote_commit
     );
 }
 
@@ -238,6 +309,65 @@ fn creates_and_reuses_a_real_worktree() {
     )
     .expect("reuse worktree");
     assert_eq!(reused, worktree);
+}
+
+#[test]
+fn preserves_trailing_space_in_the_repository_root() {
+    let dir = TempDir::new().expect("temp dir");
+    let repo = dir.path().join("project ");
+    std::fs::create_dir(&repo).expect("create repo");
+    let git = |arguments: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(arguments)
+            .current_dir(&repo)
+            .output()
+            .expect("git must run");
+        assert!(
+            output.status.success(),
+            "git {arguments:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    git(&["init", "--quiet"]);
+    git(&[
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        "init",
+    ]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let worktree = resolve_worktree(
+        &JsString::from("feature"),
+        &JsString::from(repo.to_str().expect("UTF-8 temp path")),
+    )
+    .expect("create worktree from root ending in whitespace");
+    assert_eq!(
+        worktree,
+        JsString::from(dir.path().join("project -feature").to_str().unwrap())
+    );
+    assert!(Path::new(&encode_node_utf8(&worktree)).is_dir());
+}
+
+#[test]
+fn ignores_prunable_registered_worktrees() {
+    let git = MockGitExec::with_results(vec![
+        success("/repo/project\n"),
+        success("worktree /repo/project\nHEAD abc\n\nworktree /repo/project-feature\nHEAD def\nprunable /gone\n"),
+        success("refs/remotes/origin/main\n"),
+        success(""),
+    ]);
+
+    let worktree = resolve_worktree_with_exec(&JsString::from("feature"), &JsString::from("/repo/project"), &git)
+        .expect("do not reuse a prunable worktree");
+    assert_eq!(worktree, "/repo/project-feature");
+    assert_eq!(git.calls().len(), 4);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 341, `gap` 20, `partial` 0, `todo` 485.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 341, `gap` 20, `partial` 2, `todo` 483.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -785,8 +785,8 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/utils/footer-status.ts` | 47 | 0 | todo | `crates/pi-coding-agent-base/src/utils/footer_status.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/footer_status.rs`; Differential 26004; focused tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/frontmatter.ts` | 33 | 0 | done | `crates/pi-coding-agent-base/src/utils/frontmatter.rs` | Re-pin delta: strip BOM, require whole delimiter lines, and preserve full input when YAML is not a mapping; suite_core_3 10 tests + common-pin differential pass; targeted clippy clean. [Traceability](traceability/frontmatter.md). |
 | `coding-agent/src/utils/fs-watch.ts` | 30 | 0 | done | `crates/pi-coding-agent-base/src/utils/fs_watch.rs` | Focused notify-backed tests; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/utils/git-worktree.ts` | 114 | 0 | todo | `crates/pi-coding-agent-base/src/utils/git_worktree.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/git_worktree.rs`; Differential 26011; real git tests; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/utils/git.ts` | 230 | 0 | todo | `crates/pi-coding-agent-base/src/utils/git.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/git.rs`; Differential 26008 (55 cases); focused tests; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/utils/git-worktree.ts` | 114 | 0 | partial | `crates/pi-coding-agent-base/src/utils/git_worktree.rs` | Re-pin delta: full remote refs, exact line-ending removal, preserve path whitespace, skip prunable records; mock and real-git behavioral cases added. Targeted verification pending. [Traceability](traceability/git-worktree.md). |
+| `coding-agent/src/utils/git.ts` | 230 | 0 | partial | `crates/pi-coding-agent-base/src/utils/git.rs` | Re-pin delta: distinguish `git:` shorthand from `git://` and normalize uppercase schemes; regression cases added. Targeted verification pending. [Traceability](traceability/git.md). |
 | `coding-agent/src/utils/highlight-js-lib-index.d.ts` | 19 | — | gap | — | User-approved JS-toolchain waiver 2026-10-20: no runtime behavior. TypeScript-only declaration.; carried to 4f9e6f8a4 (user 2026-10-25) |
 | `coding-agent/src/utils/html.ts` | 51 | 0 | done | `crates/pi-coding-agent-base/src/utils/html.rs` | Differential 26002; focused tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/image-convert.ts` | 49 | 2 | done | `crates/pi-coding-agent-base/src/utils/image_convert.rs` | Differential 27101/27102; synchronous (no loadPhoton); re-run vs 4f9e6f8a4 pending |
