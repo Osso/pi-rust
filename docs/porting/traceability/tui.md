@@ -53,3 +53,11 @@ F3: Container/TuiBase remove only the first Rc-identical child. F4: listener reg
 fallible. It now reads the returned error and compares the same first line
 and terminal-stop bytes against the frozen throw/catch oracle. No panic
 catching, relaxed comparison or runtime change is introduced.
+
+## Re-pin 258073c32 delta (partial)
+
+The new `scrollback.ts` helper and its `tui.ts` call site are ported. When a changed row is above the viewport, Rust compares the previous viewport rows with the corresponding suffix in the next render. It repaints from the shifted top only when that suffix is unchanged; otherwise it keeps the previous top. Kitty-image rows still force a full-render fallback. See [scrollback traceability](scrollback.md).
+
+Behavioral proof: `tui_render` passes 30/30, including repeated table-row growth/shrink and a changed visible suffix; `render_region` passes 18/18.
+
+VERIFIED: `cargo test -p pi-tui --test suite_interactive differential_tui::` currently fails all 7 selected tests at byte 11. Rust emits `\x1b[?1004h` at startup; the pinned `tui.ts` removed that focus-reporting enable. These failures occur before the scrollback branch and remain for the unfinished `tui.ts` row audit. The pinned source diff also changes stop/restore behavior and adds viewport redraw-on-same-size-resize handling; those branches are not closed by this slice.

@@ -5,6 +5,7 @@ mod grapheme_boundary;
 mod key_id;
 mod mermaid;
 mod paste_control_keys;
+mod scrollback;
 mod terminal_controls;
 pub mod text_units;
 mod typed_text;

@@ -296,6 +296,88 @@ fn renders_chat_growth_before_the_editor_without_clearing_scrollback() {
 }
 
 #[test]
+fn keeps_rows_once_in_scrollback_when_rows_are_inserted_above_viewport() {
+    let (terminal, handle) = concrete(20, 5);
+    let tui = TUI::new(handle);
+    let (heading, heading_state) = test_component(&["| table pending |"]);
+    let (body, body_state) = test_component(&[]);
+    let body_lines: Vec<String> = (0..12).map(|index| format!("line {index}")).collect();
+
+    set_lines_owned(&body_state, body_lines.clone());
+    tui.add_child(heading);
+    tui.add_child(body);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+    let initial_redraws = tui.full_redraws();
+
+    for (extra_rows, label) in [
+        (3, "| table |"),
+        (0, "| table |"),
+        (3, "| table |"),
+        (3, "| table complete |"),
+    ] {
+        let mut heading_lines = vec![label.to_string()];
+        heading_lines.extend((0..extra_rows).map(|index| format!("| wrapped row {index} |")));
+        set_lines_owned(&heading_state, heading_lines);
+        terminal.borrow_mut().clear_writes();
+        tui.request_render(false);
+        wait(&tui, &terminal);
+
+        assert_eq!(tui.full_redraws(), initial_redraws);
+        let writes = terminal.borrow().writes();
+        assert!(!writes.contains("\x1b[2J"));
+        assert!(!writes.contains("\x1b[3J"));
+        let body_rows: Vec<String> = terminal
+            .borrow()
+            .scroll_buffer()
+            .into_iter()
+            .filter(|line| line.starts_with("line "))
+            .collect();
+        assert_eq!(body_rows, body_lines);
+        assert_eq!(
+            terminal.borrow().viewport(),
+            vec!["line 7", "line 8", "line 9", "line 10", "line 11"]
+        );
+    }
+
+    tui.stop().unwrap();
+}
+
+#[test]
+fn repaints_the_viewport_when_offscreen_change_also_changes_visible_rows() {
+    let (terminal, handle) = concrete(20, 5);
+    let tui = TUI::new(handle);
+    let (heading, heading_state) = test_component(&["| table pending |"]);
+    let (body, body_state) = test_component(&[]);
+    let mut body_lines: Vec<String> = (0..12).map(|index| format!("line {index}")).collect();
+
+    set_lines_owned(&body_state, body_lines.clone());
+    tui.add_child(heading);
+    tui.add_child(body);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+    let initial_redraws = tui.full_redraws();
+
+    set_lines_owned(&heading_state, vec!["| table changed |".to_string()]);
+    body_lines[8] = "changed line 8".to_string();
+    set_lines_owned(&body_state, body_lines);
+    terminal.borrow_mut().clear_writes();
+    tui.request_render(false);
+    wait(&tui, &terminal);
+
+    assert_eq!(tui.full_redraws(), initial_redraws);
+    let writes = terminal.borrow().writes();
+    assert!(!writes.contains("\x1b[2J"));
+    assert!(!writes.contains("\x1b[3J"));
+    assert_eq!(
+        terminal.borrow().viewport(),
+        vec!["line 7", "changed line 8", "line 9", "line 10", "line 11"]
+    );
+    assert!(terminal.borrow().scroll_buffer()[0].contains("table pending"));
+    tui.stop().unwrap();
+}
+
+#[test]
 fn clears_reserved_kitty_image_rows_before_drawing_appended_placements() {
     with_kitty_caps(|| {
         let (terminal, handle) = concrete(40, 10);

@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 367, `gap` 20, `partial` 0, `todo` 459.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 368, `gap` 20, `partial` 1, `todo` 457.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -864,13 +864,13 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/native-modifiers.ts` | 59 | 0 | gap | `crates/pi-tui/src/native_modifiers.rs` | Q1 direct frozen Linux differential passes; frozen loader is Darwin-only, native Darwin helper remains gap; [trace](traceability/native-modifiers.md). |
 | `tui/src/paste-control-keys.ts` | 13 | — | done | `crates/pi-tui/src/paste_control_keys.rs` | Decode pasted CSI-u Ctrl-letter sequences before C0/DEL/C1 filtering; input/editor paste tests; [trace](traceability/paste-control-keys.md) |
 | `tui/src/root-compositor.ts` | 91 | 3 | done | `crates/pi-tui/src/root_compositor.rs` | flow/bottom layout callbacks covered by render-region tests; re-run vs 4f9e6f8a4 pending |
-| `tui/src/scrollback.ts` | 19 | — | todo | — | new on master |
+| `tui/src/scrollback.ts` | 19 | — | done | `crates/pi-tui/src/scrollback.rs` | Preserve viewport identity when rows above it change; repaint without replaying or clearing terminal scrollback; image fallback retained; [trace](traceability/scrollback.md). |
 | `tui/src/stdin-buffer.ts` | 474 | 0 | todo | `crates/pi-tui/src/stdin_buffer.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/stdin_buffer.rs`; Q1 frozen one-timeout/default-10ms behavior, chunk/paste/dedup/flush matrix and real timer differential; typed String/event representation explicit; [proof](q1-tui-core-proof.md). |
 | `tui/src/terminal-colors.ts` | 75 | 0 | todo | `crates/pi-tui/src/terminal_colors.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/terminal_colors.rs`; Strict framing/report and full f64 channels incl NaN/Infinity; old NaN restriction superseded by approved widening.17 parser tests, real TUI query and8 actual parser→theme detector vectors GREEN; [trace](traceability/terminal-colors.md). |
 | `tui/src/terminal-controls.ts` | 25 | — | done | `crates/pi-tui/src/terminal_controls.rs` | Preserve SGR, remove other terminal controls, and expand tabs after filtering; terminal-control tests in the 92-test Markdown target; [trace](traceability/terminal-controls.md) |
 | `tui/src/terminal-image.ts` | 507 | 0 | done | `crates/pi-tui/src/terminal_image.rs` + `pi-js-compat` Base64 | Pin 258073c32 detects Alacritty by TERM/ALACRITTY_WINDOW_ID and sends reserved rows as iTerm2 height; terminal-image and component differential tests; [trace](traceability/terminal-image.md), [proof](q2-tui-components-proof.md). |
 | `tui/src/terminal.ts` | 599 | 1 | todo | `crates/pi-tui/src/terminal.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/terminal.rs`; Q1 helper/log-date and real PTY/pipe lifecycle proof pass; non-finite flags and negative/fractional/non-finite env dimension restrictions user-approved 2026-10-21; [proof](q1-tui-core-proof.md). |
-| `tui/src/tui.ts` | 2377 | — | todo | `crates/pi-tui/src/tui.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/tui.rs`; Q1 frozen renderer plus F1–F5 cleanup/try-render/first-child/live callback Set/dynamic Termux proof; F4b old/repeated unsubscribe after re-registration matches frozen in both registries ([trace](traceability/tui.md)); >u32 cell-size restriction user-approved 2026-10-21; [proof](q1-tui-core-proof.md). |
+| `tui/src/tui.ts` | 2377 | — | partial | `crates/pi-tui/src/tui.rs` | Ported the scrollback viewport branch; remaining pin audit open. VERIFIED: `differential_tui` has 7 startup-stream failures at byte 11 because Rust emits `ESC[?1004h` and pinned TS does not; [trace](traceability/tui.md), [Q1 proof](q1-tui-core-proof.md). |
 | `tui/src/typed-text.ts` | 15 | — | done | `crates/pi-tui/src/typed_text.rs` | Shared Kitty/modifyOtherKeys decoding and plain-text control rejection; input/editor tests; [trace](traceability/typed-text.md) |
 | `tui/src/undo-stack.ts` | 28 | 0 | done | `crates/pi-tui/src/undo_stack.rs` | clone-on-push; differential N/A (structuredClone); re-run vs 4f9e6f8a4 pending |
 | `tui/src/utils.ts` | 892 | 0 | done | `crates/pi-tui/src/utils.rs` + generated `unicode_tables.rs` | Pin 258073c32: visible tab/Thai-Lao normalization, OSC 8 truncation closure, ANSI boundary ordering, wide-grapheme segment overlap, and removal of `isPunctuationChar`; native and pinned differential plus raw UTF-16 tests; [trace](traceability/utils.md). |

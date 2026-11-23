@@ -15,6 +15,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::keys::{is_key_release, is_key_repeat, matches_key};
+use crate::scrollback::viewport_top_after_offscreen_change;
 use crate::terminal::{Terminal, TerminalEvent};
 use crate::terminal_colors::{
     RgbColor, TerminalColorScheme, is_osc11_background_color_response, parse_osc11_background_color,
@@ -2663,16 +2664,24 @@ fn full_render(
     state.previous_height = height as i64;
 }
 
-fn repaint_visible_window(base: &TuiBase, state: &mut RenderFrameState, frame: &CommitFrame<'_>, top: i64) {
-    let end = (top as usize + frame.height).min(frame.new_lines.len());
-    let visible = &frame.new_lines[top as usize..end];
+fn repaint_viewport_from(base: &TuiBase, state: &mut RenderFrameState, frame: &CommitFrame<'_>, start_row: usize) {
+    let visible = frame.new_lines.get(start_row..).unwrap_or_default();
+    let deleted_images = if start_row < state.previous_lines.len() {
+        delete_changed_kitty_images(start_row, state.previous_lines.len() - 1, &state.previous_lines)
+    } else {
+        JsString::default()
+    };
     let lines = JsString::join(visible.iter().map(|line| JsString::from("\x1b[2K") + line), "\r\n");
-    let buffer = JsString::from("\x1b[?2026h\x1b[H") + lines + "\x1b[J\x1b[?2026l";
+    let mut buffer = JsString::from("\x1b[?2026h");
+    buffer.push_str(deleted_images);
+    buffer.push_str("\x1b[H");
+    buffer.push_str(lines);
+    buffer.push_str("\x1b[J\x1b[?2026l");
     base.terminal().borrow_mut().write(&buffer);
     state.cursor_row = (frame.new_lines.len() as i64 - 1).max(0);
-    state.hardware_cursor_row = top + (visible.len() as i64 - 1).max(0);
+    state.hardware_cursor_row = start_row as i64 + (visible.len() as i64 - 1).max(0);
     state.max_lines_rendered = frame.new_lines.len();
-    state.previous_viewport_top = top;
+    state.previous_viewport_top = start_row.max(frame.new_lines.len().saturating_sub(frame.height)) as i64;
     position_hardware_cursor(base, state, frame.cursor_pos, frame.new_lines.len());
     state.previous_lines = frame.new_lines.to_vec();
     state.previous_kitty_image_ids = collect_kitty_image_ids(frame.new_lines);
@@ -2796,7 +2805,7 @@ pub(crate) fn commit_rendered_frame(
             }
             full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
         } else {
-            repaint_visible_window(base, &mut state, &frame, upward);
+            repaint_viewport_from(base, &mut state, &frame, upward as usize);
         }
         return Ok(true);
     }
@@ -2914,17 +2923,28 @@ pub(crate) fn commit_rendered_frame(
     }
 
     if first_changed < prev_viewport_top {
-        if !allow_full_render {
-            return Ok(false);
+        let viewport_start = prev_viewport_top as usize;
+        let viewport_has_images = new_lines
+            .get(viewport_start..)
+            .unwrap_or_default()
+            .iter()
+            .any(is_image_line);
+        if viewport_has_images {
+            if !allow_full_render {
+                return Ok(false);
+            }
+            log_redraw(
+                base,
+                &format!("firstChanged < viewportTop ({first_changed} < {prev_viewport_top})"),
+                state.previous_lines.len(),
+                new_lines.len(),
+                height,
+            );
+            full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
+        } else {
+            let start_row = viewport_top_after_offscreen_change(&state.previous_lines, new_lines, viewport_start);
+            repaint_viewport_from(base, &mut state, &frame, start_row);
         }
-        log_redraw(
-            base,
-            &format!("firstChanged < viewportTop ({first_changed} < {prev_viewport_top})"),
-            state.previous_lines.len(),
-            new_lines.len(),
-            height,
-        );
-        full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
         return Ok(true);
     }
 
