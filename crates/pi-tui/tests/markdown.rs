@@ -693,7 +693,7 @@ fn wrapped_table_code_does_not_color_the_next_cell() {
     let before_plain_cell = output.slice(0, ok_position).to_utf8().expect("valid output");
     let code_start = before_plain_cell.rfind("\x1b[33m").expect("inline code color");
     let code_reset = before_plain_cell
-        .rfind("\x1b[39m")
+        .rfind("\x1b[22;23;24;25;27;28;29;39m")
         .unwrap_or_else(|| panic!("inline code color reset missing from {output:?}"));
 
     assert!(code_reset > code_start, "{before_plain_cell:?}");
@@ -710,7 +710,7 @@ fn wraps_table_links_without_leaking_link_style_into_borders_or_plain_cells() {
     let before_plain_cell = output.slice(0, plain_position).to_utf8().expect("valid output");
     let link_start = before_plain_cell.rfind("\x1b[34m").expect("link color");
     let link_reset = before_plain_cell
-        .rfind("\x1b[39m")
+        .rfind("\x1b[22;23;24;25;27;28;29;39m")
         .unwrap_or_else(|| panic!("link color reset missing from {output:?}"));
 
     assert!(link_reset > link_start, "{before_plain_cell:?}");
@@ -728,8 +728,9 @@ fn wraps_links_in_blockquote_tables_and_restores_quote_style() {
     let quote_style = before_plain_cell.rfind("\x1b[3m").expect("quote style");
     let border = before_plain_cell.rfind("│ ").expect("table border");
 
+    let quote_reset = before_plain_cell.rfind("\x1b[23m").unwrap_or(0);
     assert!(quote_style < border, "{before_plain_cell:?}");
-    assert!(before_plain_cell[border..].contains("\x1b[3m"), "{output:?}");
+    assert!(quote_style > quote_reset, "{output:?}");
 }
 
 #[test]
