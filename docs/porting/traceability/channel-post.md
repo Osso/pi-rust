@@ -6,7 +6,7 @@ The `4f9e6f8a4..258073c32` diff removes the urgent-targeted-wakeup broadcast gui
 
 | Frozen symbol/branch | Native | Proof |
 |---|---|---|
-| channelPostSchema; input/details; factory name/label/description/snippet/six guidelines/sequential mode | Exact native schema and ToolDefinition | Current-pin complete enumerable definition differential in `differential_change_cwd_renderers::channel_post_complete_definition_matches_frozen` (run pending); it detects the removed urgent-targeted-wakeup guideline |
+| channelPostSchema; input/details; factory name/label/description/snippet/six guidelines/sequential mode | Exact native schema and ToolDefinition | Current-pin complete enumerable definition differential passed in `suite_interactive::differential_change_cwd_renderers::channel_post_complete_definition_matches_frozen`; it detects the removed urgent-targeted-wakeup guideline |
 | execute child guard: nonempty agent ID OR required flag; absent context accepted until control-path requirement | Source truthiness, not Option presence | 7 execution/DB-state histories include ordinary/required/empty-ID controls; real RED empty-ID main rejected before f829a1b3 |
 | requireControlDbPath: absent or empty rejected before message access | Native context getter with nonempty filter | 2 source/native path-before-message controls; real RED empty path reached message validation |
 | message trim/nonempty check | Native JsString JS whitespace trim | ASCII/Unicode blank and raw-D800 message histories; complete source/native persisted body comparison at actual SQLite encoding boundary |
@@ -32,6 +32,7 @@ Frozen ignores abort/update/tool-call arguments. Typed message inputs exclude mi
 
 ## Proof ledger
 
+- Re-pin at 258073c32: `suite_interactive` focused channel-post definition and renderer history tests passed 2/2; the definition comparison confirms the six-guideline prompt without the removed broadcast advice.
 - f829a1b3: `channel-post-truthiness-red.log` behavioral RED2 before guard/path correction; `channel-post-truthiness-green.log` GREEN7 complete execution/state histories and2 path-order controls.
 - `channel-post-render-red.log`: complete descriptor already GREEN, real renderer RED at incompatible-component frame8. 86ba5bdd routes existing fallible Text helper. `channel-post-render-green.log` GREEN4: channel descriptor/11frames plus retained cwd descriptor/11frames.
 - Former cwd-only source oracle renamed to `coordination-render-sequence-oracle.ts`; factory name is required explicitly. Native test shares existing descriptor/history helpers instead of duplicating them. No alternate path or default factory remains. f47bcef3 contains the rename only because a removed-path staging error aborted staging; remaining edits committed immediately in86ba5bdd, whose exact code is covered by the GREEN log.
