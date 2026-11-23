@@ -976,11 +976,13 @@ pub fn register_runtime_mailbox_listener(
             registration.recipient.session_id
         )))
     })?;
-    if pid == std::process::id() && registration.runtime_instance_id == get_runtime_process_instance_id()? {
-        if let Some(is_accepted) = registration.options.is_mailbox_store_ref_accepted.as_ref() {
-            recover_dead_runtime_mailbox_claims(control_db_path, recipient, is_accepted.as_ref())?;
-        }
+    if pid != std::process::id() || registration.runtime_instance_id != get_runtime_process_instance_id()? {
+        return Ok(());
     }
+    let Some(is_accepted) = registration.options.is_mailbox_store_ref_accepted.as_ref() else {
+        return Ok(());
+    };
+    recover_dead_runtime_mailbox_claims(control_db_path, recipient, is_accepted.as_ref())?;
     Ok(())
 }
 

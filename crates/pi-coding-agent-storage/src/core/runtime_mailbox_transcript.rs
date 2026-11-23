@@ -44,14 +44,10 @@ fn entry_mailbox_store_refs(entry: &SessionEntry) -> Option<JsValue> {
     let entry = entry.known()?;
     match entry.as_ref() {
         KnownSessionEntry::Message(message) => message.mailbox_store_refs.as_ref().map(|refs| refs.as_value().clone()),
-        KnownSessionEntry::Custom(custom)
-            if custom.custom_type == JsString::from(RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE) =>
-        {
-            custom
-                .data
-                .as_ref()
-                .and_then(|data| data.get("mailboxStoreRefs").cloned())
-        }
+        KnownSessionEntry::Custom(custom) if custom.custom_type == RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE => custom
+            .data
+            .as_ref()
+            .and_then(|data| data.get("mailboxStoreRefs").cloned()),
         _ => None,
     }
 }
