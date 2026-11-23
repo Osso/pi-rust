@@ -841,6 +841,24 @@ fn normalize_agent_rows(rows: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+fn normalized_claimed_message_bytes(row: &Value) -> String {
+    let raw = row["data"].as_str().unwrap();
+    let data: Value = serde_json::from_str(raw).unwrap();
+    let mut normalized = raw.to_owned();
+    for field in ["claimedAt", "updatedAt"] {
+        normalized = normalized.replace(data[field].as_str().unwrap(), "<runtime-time>");
+    }
+    normalized.replace(data["claimantProcessIdentity"].as_str().unwrap(), "<runtime-instance>")
+}
+
+fn assert_claimed_message_row(row: &Value) {
+    let data: Value = serde_json::from_str(row["data"].as_str().unwrap()).unwrap();
+    assert_eq!(data["status"], "claimed");
+    assert_eq!(data["claimedAt"], row["updated_at"]);
+    assert_eq!(data["updatedAt"], row["updated_at"]);
+    assert!(!data["claimantProcessIdentity"].as_str().unwrap().is_empty());
+}
+
 #[test]
 fn owned_runtime_steering_delivery_matches_source_and_claims_the_message() {
     let mut fixture = fixture();
@@ -875,6 +893,17 @@ fn owned_runtime_steering_delivery_matches_source_and_claims_the_message() {
     assert_eq!(source_result[0]["status"], "claimed");
     assert_eq!(native_result[0]["status"], "claimed");
     assert_eq!(source_result[0]["id"], source_id);
+
+    let source_stored_rows = source_message_rows(&mut fixture.source, &fixture.source_db, "owned-message");
+    let native_stored_rows = native_message_rows(&fixture.native_db, "owned-message");
+    assert_eq!(source_stored_rows.len(), 1);
+    assert_eq!(native_stored_rows.len(), 1);
+    assert_claimed_message_row(&source_stored_rows[0]);
+    assert_claimed_message_row(&native_stored_rows[0]);
+    assert_eq!(
+        normalized_claimed_message_bytes(&source_stored_rows[0]),
+        normalized_claimed_message_bytes(&native_stored_rows[0])
+    );
 
     let source_agent_rows = source_agent_rows(&mut fixture.source, &fixture.source_db, "owned-steer");
     let native_agent_rows = native_agent_rows(&fixture.native_db, "owned-steer");
