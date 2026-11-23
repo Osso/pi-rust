@@ -64,6 +64,7 @@ fn assistant(text: &str, usage: Usage) -> AgentMessage {
         usage,
         stop_reason: StopReason::Stop,
         error_message: None,
+        retry_after_ms: None,
         timestamp: 0.0,
     }))
 }

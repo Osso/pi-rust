@@ -99,6 +99,7 @@ fn runtime_replacement_probe_rejection_preserves_listener_state_and_original_err
         std::process::id(),
         None,
         RuntimeMailboxRegistrationOptions {
+            is_mailbox_store_ref_accepted: None,
             runtime_instance_id: Some("replacement".into()),
             reconcile_runtime_replacement: None,
             is_runtime_process_alive: Some(Arc::new(move |_| {

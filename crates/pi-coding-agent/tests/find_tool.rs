@@ -33,26 +33,44 @@ fn includes_hidden_files_and_respects_gitignore() {
     std::fs::write(temp.path().join("ignored.txt"), "x").expect("ignored");
     std::fs::write(temp.path().join(".gitignore"), "ignored.txt\n").expect("gitignore");
     std::fs::create_dir(temp.path().join(".git")).expect("git dir");
+    std::fs::write(temp.path().join(".git/secret.txt"), "x").expect("git internals");
     let tool = FindTool::new(temp.path().to_str().expect("utf-8 test path"));
     let result = execute(&tool, json!({"pattern": "*hidden*"})).expect("hidden find");
     assert_eq!(text(&result), ".hidden.txt");
     let result = execute(&tool, json!({"pattern": "ignored.txt"})).expect("ignored find");
     assert_eq!(text(&result), "No files found matching pattern");
+    let result = execute(&tool, json!({"pattern": "secret.txt"})).expect("git internals find");
+    assert_eq!(text(&result), "No files found matching pattern");
+}
+
+#[test]
+fn limit_schema_requires_a_positive_number() {
+    let tool = FindTool::new("/repo");
+    assert_eq!(
+        tool.parameters()["properties"]["limit"]["minimum"],
+        serde_json::json!(1)
+    );
 }
 
 #[test]
 fn reports_result_limits_and_flag_like_patterns() {
     let temp = tempfile::tempdir().expect("temp dir");
     std::fs::write(temp.path().join("-dash.txt"), "x").expect("dash file");
+    std::fs::write(temp.path().join("-dash-two.txt"), "x").expect("second dash file");
     let tool = FindTool::new(temp.path().to_str().expect("utf-8 test path"));
     let result = execute(&tool, json!({"pattern": "-dash.txt"})).expect("dash find");
     assert_eq!(text(&result), "-dash.txt");
-    let result = execute(&tool, json!({"pattern": "-dash.txt", "limit": 1})).expect("limit find");
-    assert_eq!(
-        text(&result),
-        "-dash.txt\n\n[1 results limit reached. Use limit=2 for more, or refine pattern]"
-    );
-    assert_eq!(result.details.expect("details")["resultLimitReached"], json!(1));
+
+    let exact_limit = execute(&tool, json!({"pattern": "-dash.txt", "limit": 1})).expect("exact limit");
+    assert_eq!(text(&exact_limit), "-dash.txt");
+    assert!(exact_limit.details.is_none());
+
+    let over_limit = execute(&tool, json!({"pattern": "-dash*", "limit": 1})).expect("over limit");
+    let output = text(&over_limit).to_utf8().expect("UTF-8 test output");
+    let listed = output.split("\n\n[").next().expect("listed results");
+    assert_eq!(listed.lines().count(), 1);
+    assert!(output.contains("[1 results limit reached. Use limit=2 for more, or refine pattern]"));
+    assert_eq!(over_limit.details.expect("details")["resultLimitReached"], json!(1));
 }
 
 struct GlobOperations {

@@ -70,6 +70,7 @@ fn assistant_message(text: &str) -> AgentMessage {
         usage: Usage::default(),
         stop_reason: StopReason::Stop,
         error_message: None,
+        retry_after_ms: None,
         timestamp: 1.0,
     }))
 }

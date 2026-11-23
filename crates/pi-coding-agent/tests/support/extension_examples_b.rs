@@ -282,9 +282,14 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
             Ok(())
         });
         let log = effects.clone();
-        actions.set_session_name = Arc::new(move |name| {
+        actions.set_session_name = Arc::new(move |name, _| {
             log.lock().unwrap().push(json!(["setSessionName", name]));
-            Ok(())
+            Ok(pi_coding_agent::core::session_control_db::SessionNameWriteResult {
+                name: Some(name.clone()),
+                has_stored_value: true,
+                written: true,
+                revision: None,
+            })
         });
     }
     let mut context = fixture::context_actions();

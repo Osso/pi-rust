@@ -53,11 +53,20 @@ pub struct TextReplacement {
     pub new_text: JsString,
 }
 
+/// A line range changed by the edit, with its content in the matching space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffectedLineGroup {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub edited_content: JsString,
+}
+
 /// A direct-module result record from edit application.
 #[derive(Debug)]
 pub struct AppliedEditsResult {
     pub base_content: JsString,
     pub new_content: JsString,
+    pub affected_line_groups: Vec<AffectedLineGroup>,
 }
 
 /// Failure produced by exact-text edit application.
@@ -213,6 +222,9 @@ fn find_text(content: &JsString, old_text: &JsString) -> Option<TextMatch> {
 
     let fuzzy_content = normalize_for_fuzzy_match(content);
     let fuzzy_old_text = normalize_for_fuzzy_match(old_text);
+    if fuzzy_old_text.is_empty() {
+        return None;
+    }
     let unit_index = fuzzy_content.find(&fuzzy_old_text)?;
     Some(TextMatch {
         unit_index,
@@ -222,19 +234,17 @@ fn find_text(content: &JsString, old_text: &JsString) -> Option<TextMatch> {
     })
 }
 
-fn count_occurrences(content: &JsString, old_text: &JsString) -> usize {
-    let content = normalize_for_fuzzy_match(content);
-    let old_text = normalize_for_fuzzy_match(old_text);
+fn find_text_occurrences(content: &JsString, old_text: &JsString) -> Vec<(usize, usize)> {
     if old_text.is_empty() {
-        return 0;
+        return Vec::new();
     }
-    let mut count = 0;
-    let mut offset = 0;
-    while let Some(index) = content.find_from(&old_text, offset) {
-        count += 1;
-        offset = index + old_text.len();
+    let mut occurrences = Vec::new();
+    let mut start = 0;
+    while let Some(index) = content.find_from(old_text, start) {
+        occurrences.push((index, old_text.len()));
+        start = index + 1;
     }
-    count
+    occurrences
 }
 
 /// Applies one or more exact-text replacements to LF-normalized content.
@@ -244,40 +254,50 @@ pub fn apply_edits_to_normalized_content(
     path: impl Into<JsString>,
 ) -> Result<AppliedEditsResult, EditError> {
     let normalized_content = normalized_content.into();
-    let normalized_content = &normalized_content;
     let path = path.into();
-    let path = &path;
-
     let normalized_edits = normalize_edits(edits);
-    ensure_nonempty_edits(&normalized_edits, path)?;
+    ensure_nonempty_edits(&normalized_edits, &path)?;
 
-    let used_fuzzy_match = normalized_edits
-        .iter()
-        .any(|edit| find_text(normalized_content, &edit.old_text).is_some_and(|found| found.used_fuzzy_match));
-    let replacement_base_content = if used_fuzzy_match {
-        normalize_for_fuzzy_match(normalized_content)
-    } else {
-        normalized_content.to_owned()
+    let initial_matches = find_initial_matches(&normalized_content, &normalized_edits);
+    let replacement_base_content = select_replacement_base(&normalized_content, &initial_matches);
+
+    let match_context = MatchContext {
+        original_content: &normalized_content,
+        replacement_base_content: &replacement_base_content,
+        path: &path,
+        total_edits: normalized_edits.len(),
     };
+    let matched_edits = match_edits(&normalized_edits, &initial_matches, &match_context)?;
+    ensure_disjoint(&matched_edits, &path)?;
+    let (new_content, affected_line_groups) = apply_matched_replacements_preserving_unchanged_lines(
+        &normalized_content,
+        &replacement_base_content,
+        &matched_edits,
+    )?;
 
-    let matched_edits = match_edits(&normalized_edits, &replacement_base_content, path)?;
-    let replacements = matched_edits
-        .iter()
-        .map(|matched| matched.replacement.clone())
-        .collect::<Vec<_>>();
-    let new_content = if used_fuzzy_match {
-        apply_replacements_preserving_unchanged_lines(normalized_content, &replacement_base_content, &replacements)?
-    } else {
-        apply_replacements(&replacement_base_content, &replacements, 0)
-    };
-
-    if normalized_content == &new_content {
-        return Err(no_change_error(path, normalized_edits.len()));
+    if normalized_content == new_content {
+        return Err(no_change_error(&path, normalized_edits.len()));
     }
     Ok(AppliedEditsResult {
-        base_content: normalized_content.to_owned(),
+        base_content: normalized_content,
         new_content,
+        affected_line_groups,
     })
+}
+
+fn find_initial_matches(content: &JsString, edits: &[Edit]) -> Vec<FuzzyMatchResult> {
+    edits
+        .iter()
+        .map(|edit| fuzzy_find_text(content, &edit.old_text))
+        .collect()
+}
+
+fn select_replacement_base(content: &JsString, matches: &[FuzzyMatchResult]) -> JsString {
+    if matches.iter().any(|found| found.used_fuzzy_match) {
+        normalize_for_fuzzy_match(content)
+    } else {
+        content.clone()
+    }
 }
 
 fn normalize_edits(edits: &[Edit]) -> Vec<Edit> {
@@ -303,47 +323,114 @@ fn ensure_nonempty_edits(edits: &[Edit], path: &JsString) -> Result<(), EditErro
 struct MatchedEdit {
     edit_index: usize,
     replacement: TextReplacement,
+    in_original: bool,
+}
+
+struct MatchContext<'a> {
+    original_content: &'a JsString,
+    replacement_base_content: &'a JsString,
+    path: &'a JsString,
+    total_edits: usize,
 }
 
 fn match_edits(
     edits: &[Edit],
-    replacement_base_content: &JsString,
-    path: &JsString,
+    initial_matches: &[FuzzyMatchResult],
+    context: &MatchContext<'_>,
 ) -> Result<Vec<MatchedEdit>, EditError> {
-    let mut matched = Vec::with_capacity(edits.len());
-    for (index, edit) in edits.iter().enumerate() {
-        let Some(found) = find_text(replacement_base_content, &edit.old_text) else {
-            return Err(not_found_error(path, index, edits.len()));
-        };
-        let occurrences = count_occurrences(replacement_base_content, &edit.old_text);
-        if occurrences > 1 {
-            return Err(duplicate_error(path, index, edits.len(), occurrences));
-        }
-        matched.push(MatchedEdit {
-            edit_index: index,
-            replacement: TextReplacement {
-                match_index: found.unit_index,
-                match_length: found.unit_length,
-                new_text: edit.new_text.clone(),
-            },
-        });
-    }
-
+    let mut matched = edits
+        .iter()
+        .zip(initial_matches)
+        .enumerate()
+        .map(|(index, (edit, found))| match_one_edit(index, edit, found, context))
+        .collect::<Result<Vec<_>, _>>()?;
     matched.sort_by_key(|edit| edit.replacement.match_index);
-    for pair in matched.windows(2) {
-        let previous = &pair[0];
-        let current = &pair[1];
-        if previous.replacement.match_index + previous.replacement.match_length > current.replacement.match_index {
-            return Err(EditError::new(
-                JsString::from(format!(
-                    "edits[{}] and edits[{}] overlap in ",
-                    previous.edit_index, current.edit_index
-                )) + path
-                    + ". Merge them into one edit or target disjoint regions.",
-            ));
+    Ok(matched)
+}
+
+fn match_one_edit(
+    index: usize,
+    edit: &Edit,
+    found: &FuzzyMatchResult,
+    context: &MatchContext<'_>,
+) -> Result<MatchedEdit, EditError> {
+    if !found.found {
+        return Err(not_found_error(context.path, index, context.total_edits));
+    }
+    let (in_original, search_content, search_text) = match_search_space(edit, found, context);
+    ensure_unique_match(index, search_content, &search_text, context)?;
+
+    Ok(MatchedEdit {
+        edit_index: index,
+        replacement: TextReplacement {
+            match_index: found.index as usize,
+            match_length: found.match_length as usize,
+            new_text: edit.new_text.clone(),
+        },
+        in_original,
+    })
+}
+
+fn match_search_space<'a>(
+    edit: &Edit,
+    found: &FuzzyMatchResult,
+    context: &MatchContext<'a>,
+) -> (bool, &'a JsString, JsString) {
+    let in_original = !found.used_fuzzy_match;
+    let content = if in_original {
+        context.original_content
+    } else {
+        context.replacement_base_content
+    };
+    let text = if in_original {
+        edit.old_text.clone()
+    } else {
+        normalize_for_fuzzy_match(&edit.old_text)
+    };
+    (in_original, content, text)
+}
+
+fn ensure_unique_match(
+    edit_index: usize,
+    content: &JsString,
+    old_text: &JsString,
+    context: &MatchContext<'_>,
+) -> Result<(), EditError> {
+    let occurrences = find_text_occurrences(content, old_text);
+    if occurrences.len() > 1 {
+        return Err(duplicate_error(
+            context.path,
+            edit_index,
+            context.total_edits,
+            occurrences.len(),
+            content,
+            old_text,
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_disjoint(matched: &[MatchedEdit], path: &JsString) -> Result<(), EditError> {
+    for in_original in [true, false] {
+        let same_content = matched
+            .iter()
+            .filter(|edit| edit.in_original == in_original)
+            .collect::<Vec<_>>();
+        for pair in same_content.windows(2) {
+            let previous = &pair[0].replacement;
+            let current = &pair[1].replacement;
+            if previous.match_index + previous.match_length > current.match_index {
+                return Err(EditError::new(
+                    JsString::from(format!(
+                        "edits[{}] and edits[{}] overlap in ",
+                        pair[0].edit_index, pair[1].edit_index
+                    )) + path
+                        + ". Merge them into one edit or target disjoint regions.",
+                ));
+            }
         }
     }
-    Ok(matched)
+    Ok(())
 }
 
 pub fn empty_old_text_error(path: impl Into<JsString>, edit_index: usize, total_edits: usize) -> EditError {
@@ -377,18 +464,102 @@ pub fn not_found_error(path: impl Into<JsString>, edit_index: usize, total_edits
     }
 }
 
-fn duplicate_error(path: &JsString, edit_index: usize, total_edits: usize, occurrences: usize) -> EditError {
+const DEFAULT_DUPLICATE_CONTEXT_MATCHES: usize = 5;
+const DEFAULT_DUPLICATE_CONTEXT_LINES: usize = 2;
+const DEFAULT_CONTEXT_LINE_MAX_LENGTH: usize = 160;
+const CARRIAGE_RETURN: u16 = 0x000d;
+const LINE_FEED: u16 = 0x000a;
+
+fn line_number_at_offset(content: &JsString, offset: usize) -> usize {
+    content.units()[..offset.min(content.len())]
+        .iter()
+        .filter(|unit| **unit == LINE_FEED)
+        .count()
+        + 1
+}
+
+fn truncate_context_line(line: &JsString) -> JsString {
+    if line.len() <= DEFAULT_CONTEXT_LINE_MAX_LENGTH {
+        line.clone()
+    } else {
+        line.slice(0, DEFAULT_CONTEXT_LINE_MAX_LENGTH - 1) + "…"
+    }
+}
+
+fn pad_left(value: usize, width: usize) -> String {
+    format!("{value:>width$}")
+}
+
+fn format_duplicate_match_block(
+    content: &JsString,
+    lines: &[JsString],
+    ordinal: usize,
+    index: usize,
+    length: usize,
+) -> JsString {
+    let start_line = line_number_at_offset(content, index);
+    let end_line = line_number_at_offset(content, index + length.saturating_sub(1));
+    let first_context_line = start_line.saturating_sub(DEFAULT_DUPLICATE_CONTEXT_LINES).max(1);
+    let last_context_line = (end_line + DEFAULT_DUPLICATE_CONTEXT_LINES).min(lines.len());
+    let line_number_width = lines.len().to_string().len();
+    let context = (first_context_line..=last_context_line).map(|line_number| {
+        let marker = if line_number >= start_line && line_number <= end_line {
+            ">"
+        } else {
+            " "
+        };
+        let padded = pad_left(line_number, line_number_width);
+        let text = lines.get(line_number - 1).cloned().unwrap_or_default();
+        JsString::from(format!("{marker} {padded}: ")) + truncate_context_line(&text)
+    });
+    JsString::from(format!("{}) line {start_line}\n", ordinal + 1)) + JsString::join(context, "\n")
+}
+
+fn format_duplicate_match_contexts(content: &JsString, old_text: &JsString) -> JsString {
+    let occurrences = find_text_occurrences(content, old_text);
+    if occurrences.is_empty() {
+        return JsString::default();
+    }
+    let mut lines = content.split('\n').collect::<Vec<_>>();
+    if lines.len() > 1 && lines.last().is_some_and(JsString::is_empty) {
+        lines.pop();
+    }
+    let blocks = occurrences
+        .iter()
+        .take(DEFAULT_DUPLICATE_CONTEXT_MATCHES)
+        .enumerate()
+        .map(|(ordinal, (index, length))| format_duplicate_match_block(content, &lines, ordinal, *index, *length));
+    let omitted_count = occurrences.len().saturating_sub(DEFAULT_DUPLICATE_CONTEXT_MATCHES);
+    let omitted = if omitted_count > 0 {
+        format!("\n... {omitted_count} more match(es) omitted.")
+    } else {
+        String::new()
+    };
+    JsString::from("\n\nDuplicate match context:\n") + JsString::join(blocks, "\n\n") + omitted
+}
+
+fn duplicate_error(
+    path: &JsString,
+    edit_index: usize,
+    total_edits: usize,
+    occurrences: usize,
+    content: &JsString,
+    old_text: &JsString,
+) -> EditError {
+    let context = format_duplicate_match_contexts(content, old_text);
     if total_edits == 1 {
         EditError::new(
             JsString::from(format!("Found {occurrences} occurrences of the text in "))
                 + path
-                + ". The text must be unique. Please provide more context to make it unique.",
+                + ". The text must be unique. Please provide more context to make it unique."
+                + context,
         )
     } else {
         EditError::new(
             JsString::from(format!("Found {occurrences} occurrences of edits[{edit_index}] in "))
                 + path
-                + ". Each oldText must be unique. Please provide more context to make it unique.",
+                + ". Each oldText must be unique. Please provide more context to make it unique."
+                + context,
         )
     }
 }
@@ -470,80 +641,435 @@ pub fn apply_replacements_preserving_unchanged_lines(
     base_content: impl Into<JsString>,
     replacements: &[TextReplacement],
 ) -> Result<JsString, EditError> {
-    let original_content = original_content.into();
-    let original_content = &original_content;
-    let base_content = base_content.into();
-    let base_content = &base_content;
-
-    let original_lines = split_lines_with_endings(original_content);
-    let base_lines = get_line_spans(base_content);
-    if original_lines.len() != base_lines.len() {
-        return Err(EditError::new(
-            "Cannot preserve unchanged lines because the base content has a different line count.",
-        ));
-    }
-    let groups = group_replacements(&base_lines, replacements)?;
-    Ok(render_preserved_groups(
-        base_content,
-        &original_lines,
-        &base_lines,
-        &groups,
-    ))
+    let matched = replacements
+        .iter()
+        .cloned()
+        .map(|replacement| MatchedEdit {
+            edit_index: 0,
+            replacement,
+            in_original: false,
+        })
+        .collect::<Vec<_>>();
+    apply_matched_replacements_preserving_unchanged_lines(&original_content.into(), &base_content.into(), &matched)
+        .map(|(content, _)| content)
 }
 
 struct ReplacementGroup {
     start_line: usize,
     end_line: usize,
-    replacements: Vec<TextReplacement>,
+    in_original: bool,
+    replacements: Vec<MatchedEdit>,
 }
 
-fn group_replacements(
-    base_lines: &[LineSpan],
-    replacements: &[TextReplacement],
+fn apply_matched_replacements_preserving_unchanged_lines(
+    original_content: &JsString,
+    base_content: &JsString,
+    replacements: &[MatchedEdit],
+) -> Result<(JsString, Vec<AffectedLineGroup>), EditError> {
+    let original_lines = split_lines_with_endings(original_content);
+    let original_spans = get_line_spans(original_content);
+    let base_spans = get_line_spans(base_content);
+    ensure_matching_line_counts(original_lines.len(), base_spans.len())?;
+
+    let groups = group_matched_replacements(&original_spans, &base_spans, replacements)?;
+    let affected = groups
+        .iter()
+        .map(|group| {
+            let (content, spans) = if group.in_original {
+                (original_content, &original_spans)
+            } else {
+                (base_content, &base_spans)
+            };
+            apply_replacement_group(content, spans, group)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let new_content = merge_original_and_edited_lines(&original_lines, &affected)?;
+    Ok((new_content, affected))
+}
+
+fn ensure_matching_line_counts(original_count: usize, base_count: usize) -> Result<(), EditError> {
+    if original_count != base_count {
+        return Err(EditError::new(
+            "Cannot preserve unchanged lines because the base content has a different line count.",
+        ));
+    }
+    Ok(())
+}
+
+fn apply_replacement_group(
+    content: &JsString,
+    spans: &[LineSpan],
+    group: &ReplacementGroup,
+) -> Result<AffectedLineGroup, EditError> {
+    let start = spans
+        .get(group.start_line)
+        .ok_or_else(|| EditError::new("Replacement range is outside the base content."))?
+        .start;
+    let end = group
+        .end_line
+        .checked_sub(1)
+        .and_then(|index| spans.get(index))
+        .ok_or_else(|| EditError::new("Replacement range is outside the base content."))?
+        .end;
+    let replacements = group
+        .replacements
+        .iter()
+        .map(|matched| matched.replacement.clone())
+        .collect::<Vec<_>>();
+    let edited_content = apply_replacements(content.slice(start, end), &replacements, start);
+    Ok(AffectedLineGroup {
+        start_line: group.start_line,
+        end_line: group.end_line,
+        edited_content,
+    })
+}
+
+fn merge_original_and_edited_lines(
+    original_lines: &[JsString],
+    affected_groups: &[AffectedLineGroup],
+) -> Result<JsString, EditError> {
+    let mut pieces = Vec::new();
+    let mut original_line_index = 0;
+    for group in affected_groups {
+        let unchanged = original_lines
+            .get(original_line_index..group.start_line)
+            .ok_or_else(|| EditError::new("Replacement range is outside the base content."))?;
+        pieces.extend(unchanged.iter().cloned());
+        pieces.push(group.edited_content.clone());
+        original_line_index = group.end_line;
+    }
+    let remaining = original_lines
+        .get(original_line_index..)
+        .ok_or_else(|| EditError::new("Replacement range is outside the base content."))?;
+    pieces.extend(remaining.iter().cloned());
+    Ok(JsString::join(pieces, ""))
+}
+
+fn group_matched_replacements(
+    original_spans: &[LineSpan],
+    base_spans: &[LineSpan],
+    replacements: &[MatchedEdit],
 ) -> Result<Vec<ReplacementGroup>, EditError> {
-    let mut groups: Vec<ReplacementGroup> = Vec::new();
-    let mut sorted = replacements.to_vec();
-    sorted.sort_by_key(|replacement| replacement.match_index);
-    for replacement in sorted {
-        let (start_line, end_line) = get_replacement_line_range(base_lines, &replacement)?;
-        match groups.last_mut() {
-            Some(current) if start_line < current.end_line => {
-                current.end_line = current.end_line.max(end_line);
-                current.replacements.push(replacement);
-            }
-            _ => groups.push(ReplacementGroup {
-                start_line,
-                end_line,
-                replacements: vec![replacement],
-            }),
-        }
+    let mut located = locate_matched_replacements(original_spans, base_spans, replacements)?;
+    located.sort_by_key(|(start_line, _, replacement)| (*start_line, replacement.replacement.match_index));
+
+    let mut groups = Vec::new();
+    for (start_line, end_line, replacement) in located {
+        append_grouped_replacement(&mut groups, start_line, end_line, replacement)?;
     }
     Ok(groups)
 }
 
-fn render_preserved_groups(
-    base_content: &JsString,
-    original_lines: &[JsString],
-    base_lines: &[LineSpan],
-    groups: &[ReplacementGroup],
-) -> JsString {
+fn locate_matched_replacements(
+    original_spans: &[LineSpan],
+    base_spans: &[LineSpan],
+    replacements: &[MatchedEdit],
+) -> Result<Vec<(usize, usize, MatchedEdit)>, EditError> {
+    replacements
+        .iter()
+        .map(|replacement| {
+            let spans = if replacement.in_original {
+                original_spans
+            } else {
+                base_spans
+            };
+            let (start, end) = get_replacement_line_range(spans, &replacement.replacement)?;
+            Ok((start, end, replacement.clone()))
+        })
+        .collect()
+}
+
+fn append_grouped_replacement(
+    groups: &mut Vec<ReplacementGroup>,
+    start_line: usize,
+    end_line: usize,
+    replacement: MatchedEdit,
+) -> Result<(), EditError> {
+    if let Some(current) = groups.last_mut()
+        && start_line < current.end_line
+    {
+        if let Some(other) = current
+            .replacements
+            .iter()
+            .find(|other| other.in_original != replacement.in_original)
+        {
+            return Err(EditError::new(format!(
+                "edits[{}] and edits[{}] change the same line, but only one matched exactly. Merge them into one edit.",
+                other.edit_index, replacement.edit_index
+            )));
+        }
+        current.end_line = current.end_line.max(end_line);
+        current.replacements.push(replacement);
+        return Ok(());
+    }
+
+    groups.push(ReplacementGroup {
+        start_line,
+        end_line,
+        in_original: replacement.in_original,
+        replacements: vec![replacement],
+    });
+    Ok(())
+}
+
+/// Restores original line endings outside the edited line groups.
+pub fn restore_original_line_endings(
+    original: impl Into<JsString>,
+    normalized_base: impl Into<JsString>,
+    affected_line_groups: &[AffectedLineGroup],
+) -> Result<JsString, EditError> {
+    let original = original.into();
+    let normalized_base = normalized_base.into();
+    let original_lines = split_original_lines(&original);
+    let base_lines = split_lines_with_endings(&normalized_base);
+    let mut chunks = Vec::new();
     let mut original_line_index = 0;
-    let mut result = JsString::default();
-    for group in groups {
-        result.push_str(JsString::join(
-            &original_lines[original_line_index..group.start_line],
-            "",
-        ));
-        let group_start_offset = base_lines[group.start_line].start;
-        let group_end_offset = base_lines[group.end_line - 1].end;
-        result.push_str(apply_replacements(
-            base_content.slice(group_start_offset, group_end_offset),
-            &group.replacements,
-            group_start_offset,
-        ));
+
+    for group in affected_line_groups {
+        let Some(unchanged) = original_lines.get(original_line_index..group.start_line) else {
+            return Err(EditError::new(
+                "Cannot restore original line endings for the edited line group.",
+            ));
+        };
+        chunks.extend(unchanged.iter().cloned());
+        chunks.extend(restore_edited_group(&original, &original_lines, &base_lines, group)?);
         original_line_index = group.end_line;
     }
-    result.push_str(JsString::join(&original_lines[original_line_index..], ""));
+    let Some(remaining) = original_lines.get(original_line_index..) else {
+        return Err(EditError::new(
+            "Cannot restore original line endings for the edited line group.",
+        ));
+    };
+    chunks.extend(remaining.iter().cloned());
+    Ok(join_line_pieces(&chunks))
+}
+
+fn split_original_lines(content: &JsString) -> Vec<JsString> {
+    let units = content.units();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while index < units.len() {
+        let end = match units[index] {
+            CARRIAGE_RETURN if units.get(index + 1) == Some(&LINE_FEED) => Some(index + 2),
+            CARRIAGE_RETURN | LINE_FEED => Some(index + 1),
+            _ => None,
+        };
+        if let Some(end) = end {
+            lines.push(content.slice(start, end));
+            start = end;
+            index = end;
+        } else {
+            index += 1;
+        }
+    }
+    if start < units.len() {
+        lines.push(content.slice(start, units.len()));
+    }
+    lines
+}
+
+fn restore_edited_group(
+    original: &JsString,
+    original_lines: &[JsString],
+    base_lines: &[JsString],
+    group: &AffectedLineGroup,
+) -> Result<Vec<JsString>, EditError> {
+    let base_group = lines_in_range(base_lines, group.start_line, group.end_line)?;
+    let edited_lines = split_lines_with_endings(&group.edited_content);
+    let (prefix, suffix) = count_unchanged_edges(base_group, &edited_lines);
+    let first_changed = group.start_line + prefix;
+    let end_changed = group.end_line.saturating_sub(suffix);
+    let changed_base = lines_in_range(base_lines, first_changed, end_changed)?;
+    let edited_end = edited_lines.len().saturating_sub(suffix);
+    let changed_edited = lines_in_range(&edited_lines, prefix, edited_end)?;
+
+    let mut chunks = lines_in_range(original_lines, group.start_line, first_changed)?.to_vec();
+    chunks.extend(restore_changed_lines(
+        original,
+        original_lines,
+        first_changed,
+        changed_base,
+        changed_edited,
+    )?);
+    chunks.extend(
+        lines_in_range(original_lines, end_changed, group.end_line)?
+            .iter()
+            .cloned(),
+    );
+    Ok(chunks)
+}
+
+fn lines_in_range(lines: &[JsString], start: usize, end: usize) -> Result<&[JsString], EditError> {
+    lines
+        .get(start..end)
+        .ok_or_else(|| EditError::new("Cannot restore original line endings for the edited line group."))
+}
+
+fn restore_changed_lines(
+    original: &JsString,
+    original_lines: &[JsString],
+    first_changed: usize,
+    changed_base: &[JsString],
+    changed_edited: &[JsString],
+) -> Result<Vec<JsString>, EditError> {
+    let old_text = JsString::join(changed_base, "");
+    let new_text = JsString::join(changed_edited, "");
+    let parts = jsdiff::diff_lines(old_text, new_text);
+    restore_diff_parts(original, original_lines, first_changed, &parts)
+}
+
+struct RestoreDiffState {
+    base_index: usize,
+    removed_start: Option<usize>,
+    chunks: Vec<JsString>,
+}
+
+fn restore_diff_parts(
+    original: &JsString,
+    original_lines: &[JsString],
+    first_changed: usize,
+    parts: &[Part],
+) -> Result<Vec<JsString>, EditError> {
+    let mut state = RestoreDiffState {
+        base_index: first_changed,
+        removed_start: None,
+        chunks: Vec::new(),
+    };
+    for part in parts {
+        restore_diff_part(original, original_lines, part, &mut state)?;
+    }
+    Ok(state.chunks)
+}
+
+fn restore_diff_part(
+    original: &JsString,
+    original_lines: &[JsString],
+    part: &Part,
+    state: &mut RestoreDiffState,
+) -> Result<(), EditError> {
+    let lines = split_lines_with_endings(&part.value);
+    if part.removed {
+        state.removed_start = Some(state.base_index);
+    } else if part.added {
+        let ending = hunk_ending(original, original_lines, state.removed_start, state.base_index);
+        state
+            .chunks
+            .extend(lines.iter().map(|line| replace_trailing_lf(line, &ending)));
+    } else {
+        let end = state.base_index + lines.len();
+        state
+            .chunks
+            .extend(lines_in_range(original_lines, state.base_index, end)?.iter().cloned());
+    }
+    if !part.added {
+        state.base_index += lines.len();
+    }
+    if !part.removed {
+        state.removed_start = None;
+    }
+    Ok(())
+}
+
+fn count_unchanged_edges(base: &[JsString], edited: &[JsString]) -> (usize, usize) {
+    let mut prefix = 0;
+    while prefix < base.len() && prefix < edited.len() && base[prefix] == edited[prefix] {
+        prefix += 1;
+    }
+    let max_suffix = base.len().min(edited.len()).saturating_sub(prefix);
+    let mut suffix = 0;
+    while suffix < max_suffix && base[base.len() - 1 - suffix] == edited[edited.len() - 1 - suffix] {
+        suffix += 1;
+    }
+    (prefix, suffix)
+}
+
+fn ending_of(line: Option<&JsString>) -> JsString {
+    let Some(units) = line.map(JsString::units) else {
+        return JsString::default();
+    };
+    if units.ends_with(&[CARRIAGE_RETURN, LINE_FEED]) {
+        "\r\n".into()
+    } else if units.ends_with(&[LINE_FEED]) {
+        "\n".into()
+    } else if units.ends_with(&[CARRIAGE_RETURN]) {
+        "\r".into()
+    } else {
+        JsString::default()
+    }
+}
+
+fn first_line_ending(original: &JsString) -> JsString {
+    let units = original.units();
+    for (index, unit) in units.iter().enumerate() {
+        match *unit {
+            CARRIAGE_RETURN if units.get(index + 1) == Some(&LINE_FEED) => return "\r\n".into(),
+            CARRIAGE_RETURN => return "\r".into(),
+            LINE_FEED => return "\n".into(),
+            _ => {}
+        }
+    }
+    "\n".into()
+}
+
+fn hunk_ending(
+    original: &JsString,
+    original_lines: &[JsString],
+    removed_start: Option<usize>,
+    base_index: usize,
+) -> JsString {
+    let ending = neighboring_line_ending(original_lines, removed_start, base_index)
+        .unwrap_or_else(|| first_line_ending(original));
+    if ending == "\r" && original.units().contains(&LINE_FEED) {
+        "\n".into()
+    } else {
+        ending
+    }
+}
+
+fn neighboring_line_ending(
+    original_lines: &[JsString],
+    removed_start: Option<usize>,
+    base_index: usize,
+) -> Option<JsString> {
+    let neighbors = if let Some(start) = removed_start {
+        [Some(start), start.checked_sub(1)]
+    } else {
+        [base_index.checked_sub(1), Some(base_index)]
+    };
+    for index in neighbors.into_iter().flatten() {
+        let Some(line) = original_lines.get(index) else {
+            continue;
+        };
+        let ending = ending_of(Some(line));
+        if !ending.is_empty() {
+            return Some(ending);
+        }
+    }
+    None
+}
+
+fn replace_trailing_lf(line: &JsString, ending: &JsString) -> JsString {
+    if line.units().last() == Some(&LINE_FEED) {
+        line.slice(0, line.len() - 1) + ending
+    } else {
+        line.clone()
+    }
+}
+
+fn join_line_pieces(pieces: &[JsString]) -> JsString {
+    let mut result = JsString::default();
+    let mut ends_with_cr = false;
+    for piece in pieces {
+        let starts_with_lf = piece.units().first() == Some(&LINE_FEED);
+        if ends_with_cr && starts_with_lf {
+            result.push_str("\n");
+        }
+        result.push_str(piece.clone());
+        if !piece.is_empty() {
+            ends_with_cr = piece.units().last() == Some(&CARRIAGE_RETURN);
+        }
+    }
     result
 }
 

@@ -429,6 +429,10 @@ pub struct ToolCall {
     pub execution: Option<ToolCallExecution>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_signature: Option<String>,
+    /// Parse failure for complete provider tool arguments, including the received text.
+    /// Boxed to keep `AssistantContent`'s tool-call variant compact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments_error: Option<Box<JsString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
     /// Provider block index while streaming; absent after finalization.
@@ -441,8 +445,9 @@ pub struct ToolCall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partial_json: Option<JsString>,
     /// OpenAI Completions argument buffer, retained in streaming snapshots.
+    /// Boxed to keep the containing `AssistantContent` enum compact.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub partial_args: Option<JsString>,
+    pub partial_args: Option<Box<JsString>>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "js_number::serialize_option"
@@ -459,6 +464,7 @@ impl ToolCall {
             arguments,
             execution: None,
             thought_signature: None,
+            arguments_error: None,
             namespace: None,
             index: None,
             partial_json: None,
@@ -650,6 +656,12 @@ pub struct AssistantMessage {
     pub diagnostics: Option<Vec<AssistantMessageDiagnostic>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<pi_js_compat::js_json::JsString>,
+    /// Provider-requested delay before retrying, in milliseconds, from headers or error text.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "pi_js_compat::number::serialize_option"
+    )]
+    pub retry_after_ms: Option<f64>,
 }
 
 impl AssistantMessage {
@@ -673,6 +685,7 @@ impl AssistantMessage {
             usage: Usage::default(),
             stop_reason: StopReason::Stop,
             error_message: None,
+            retry_after_ms: None,
             timestamp,
         }
     }

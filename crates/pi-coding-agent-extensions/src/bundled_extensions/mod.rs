@@ -35,7 +35,6 @@ mod hosted_deadline;
 #[path = "loop/mod.rs"]
 pub mod r#loop;
 pub mod pyrun;
-pub mod reminders;
 pub mod run_plan;
 pub mod safe;
 pub mod self_restart;
@@ -178,13 +177,6 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
         "<first-party:loop>",
         Arc::new(|pi| {
             let result = r#loop::loop_extension(pi);
-            Box::pin(async move { result })
-        }),
-    );
-    registry.register(
-        "<first-party:reminders>",
-        Arc::new(|pi| {
-            let result = reminders::registration::reminders_extension(pi);
             Box::pin(async move { result })
         }),
     );

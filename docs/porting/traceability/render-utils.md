@@ -2,9 +2,9 @@
 
 ## Native shared Text support
 
-`set_text_component` moves the existing strict ls reuse/downcast behavior unchanged into one helper for ls/find. Reuse preserves component identity and updates text; incompatible prior kinds return original native TypeError, never an alternate replacement. This is native support for repeated frozen renderer callback logic, not an additional TS export or whole render-utils re-pin. Find16/LS16 frames and raw-path controls GREEN14/0 (`find-render-green.log`); find's19-frame follow-up includes two frozen incompatible-kind TypeErrors with retained native source and successful subsequent reuse (`find-render-branding-green-2.log`).
+`set_text_component` moves strict ls reuse/downcast behavior into one helper for ls/find. Reuse preserves component identity and updates text; incompatible prior kinds return the native TypeError, never an alternate replacement. Find16/LS16 frames and raw-path controls GREEN14/0 (`find-render-green.log`); find's19-frame follow-up includes two frozen incompatible-kind TypeErrors and successful subsequent reuse (`find-render-branding-green-2.log`).
 
-Pinned source: `packages/coding-agent/src/core/tools/render-utils.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/tools/render-utils.ts` at `258073c32`.
 
 Rust: `pi_coding_agent::core::tools::render_utils`.
 
@@ -14,15 +14,23 @@ Rust: `pi_coding_agent::core::tools::render_utils`.
 | `render-utils.ts:21-25` | `linkPath` returns styled text unchanged without hyperlink support, otherwise wraps it in an OSC 8 link to `pathToFileURL(resolvePath(rawPath, cwd)).href` | `link_path`; `capability_dependent_output_matches_the_source` covers both capability states. `pi_tui::path_to_file_url` supplies the Node file URL. |
 | `render-utils.ts:27-31` | `str` maps strings to themselves, `null`/`undefined` to `""`, every other type to `null` | `str_value`; `str_value_maps_types_like_the_source` plus differential `str` cases (number, boolean, object, array). |
 | `render-utils.ts:33-35` | `replaceTabs` replaces each tab with three spaces | `replace_tabs`; focused and differential cases. |
-| `render-utils.ts:37-39` | `normalizeDisplayText` removes every `\r` | `normalize_display_text`; focused and differential cases. |
-| `render-utils.ts:41-66` | `getTextOutput` returns `""` for an undefined result, joins text blocks after `sanitizeBinaryOutput(stripAnsi(text))` + CR removal, and appends image fallbacks when images are unsupported or hidden | `get_text_output`; focused join/ANSI/control-character, undefined, and capability cases; differential text-block cases. Image fallback text comes from `pi_tui::image_fallback`, covered by the capability test. |
-| `render-utils.ts:68-72` | `ToolRenderResultLike` generic alias | Not representable; Rust tools return `AgentToolResult`. |
+| `render-utils.ts:52-57` | `normalizeDisplayText` removes ANSI, binary controls and C1 controls, then removes every `\r`; `sanitizeToolDisplayText` performs the first three steps | `normalize_display_text` and `sanitize_tool_display_text`; focused and differential control-character cases. |
+| `render-utils.ts:69-88` | `getTextOutput` returns `""` for an undefined result, joins text blocks after `sanitizeToolDisplayText` + CR removal, and appends image fallbacks when images are unsupported or hidden | `get_text_output`; focused join/ANSI/C0/C1 control, undefined, and capability cases; differential text-block cases. Image fallback text comes from `pi_tui::image_fallback`, covered by the capability test. |
+| `render-utils.ts:35-50` | `formatReadLineRange` accepts finite numbers and numeric strings, defaults a nullish offset to 1, and omits malformed ranges | `format_read_line_range`; nine frozen differential cases, focused tests, and read renderer cases. |
 | `render-utils.ts:74-76` | `invalidArgText` | `invalid_arg_text`; renderer differential `invalidArg`. |
 | `render-utils.ts:78-85` | `renderToolPath` | `render_tool_path`; renderer differential `toolPath` cases (null, empty fallback, shortened, linked). |
 
 Key-hint helpers (`formatKeyText`, `keyText`, `keyDisplayText`, `keyHint`, `rawKeyHint`) are imported from `modes::interactive::components::keybinding_hints`, the module matching the source import. `render_utils` has no copies.
 
-Differential: `oracle/coding-agent-render-utils-oracle.ts` calls the real pinned module with the built-in dark theme (request `27100`, 23 cases) and compares real ANSI output byte-for-byte.
+Differential: `oracle/coding-agent-render-utils-oracle.ts` calls the real pinned module with the built-in dark theme (request `27100`), including nine `formatReadLineRange` cases and ANSI/C1 text cases, and compares output byte-for-byte.
+
+## 258073c32 re-pin proof
+
+`formatReadLineRange` is now shared by `read.rs` and the render-utils API. Rust accepts finite numbers and numeric strings, applies the nullish offset default, and omits invalid ranges. `normalizeDisplayText` now removes ANSI, binary controls, C1 controls and carriage returns; `getTextOutput` uses the same projection. The Rust oracle includes the added line-range cases and C1 fixtures.
+
+The frozen helper also drives read previews in the session tree and embedded HTML viewer. Their Rust read-range adapters now use the same finite-number/numeric-string rules. The tree-adapter differential and a full HTML export comparison with string offsets verify these dependent displays.
+
+Proof: `suite_interactive differential_render_utils::` passes the current-pin utility differential; the standalone `render_utils` target passes its focused line-range and control-sanitization tests; `differential_tool_renderers::read_renderer_branch_matrix_matches_frozen` passes numeric-string read labels and collapsed image warnings; `tree_tool_arguments_and_entry_truthiness_match_frozen` and `differential_read_line_range_in_html_preview_matches_frozen` pass.
 
 ## Discrepancies
 

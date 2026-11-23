@@ -41,7 +41,7 @@ async fn name_and_clear_extension_effects_start_before_the_setter_returns() {
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
-    fixture.session.set_session_name(&"named".into()).unwrap();
+    fixture.session.set_session_name(Some(&"named".into()), None).unwrap();
     let after_name = names.lock().unwrap().clone();
     fixture.session.clear_session_name().unwrap();
     let after_clear = names.lock().unwrap().clone();

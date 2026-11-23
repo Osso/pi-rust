@@ -85,3 +85,19 @@ Rust: `pi_coding_agent::core::tools::edit_diff`. Functions whose TypeScript body
 - `truncate_context_line` keeps whole scalars where the source can split a surrogate pair; the same approved class of deviation as `truncate_line`.
 - Error codes are mapped from `io::ErrorKind`; only `ENOENT`, `EACCES`, `EISDIR`, `ENOTDIR`, `EEXIST`, and `EINVAL` are named, other read failures fall back to the Rust error text.
 - `compute_edits_diff` is async (Tokio file I/O) and returns `Result<EditDiffOutcome, PathError>`; the path-resolution failure is the only `Err`, mirroring the source's uncaught throw from `resolveToCwd`.
+
+## Re-pin delta: 258073c32
+
+The TypeScript baseline is `4f9e6f8a4`. The current implementation places edit application and ending restoration in `pi-coding-agent-tool-support/src/core/tools/edit_primitives.rs`; preview file I/O remains in `edit_diff.rs`.
+
+| Current source behavior | Rust mapping | Proof |
+|---|---|---|
+| Exact matches use original text even when another edit needs fuzzy matching; fuzzy matches use normalized text. Duplicate checks apply to the matching space, and different match spaces cannot edit the same line. | `MatchedEdit.in_original`, `match_search_space`, `ensure_disjoint`, and line-group conflict detection | `exact_edits_keep_original_match_space_when_another_edit_is_fuzzy`; frozen `differential_edit_diff` |
+| A fuzzy-normalized empty `oldText` is not a match. Duplicate detection counts overlapping occurrences; context omits the empty line after a final newline. | `find_text` rejects empty fuzzy text; `find_text_occurrences` advances one UTF-16 unit; duplicate context drops only the terminal empty split line | `fuzzy_whitespace_only_text_is_not_an_empty_insertion`, duplicate-context and overlap tests; frozen `differential_edit_diff` |
+| `AppliedEditsResult` includes `affectedLineGroups` with zero-based `startLine`/exclusive `endLine` and `editedContent`. | `AffectedLineGroup` and `AppliedEditsResult.affected_line_groups` | The existing frozen differential now compares all three result fields; direct record and focused application tests pass |
+| Restore each added line's hunk ending from the replaced line or adjacent line; keep untouched original line endings and avoid joining a lone CR with a following LF. | `restore_original_line_endings`, `hunk_ending`, and `join_line_pieces` | Mixed exact/fuzzy distant edits with repeated lines, CRLF/BOM file tests, and frozen `differential_edit_filesystem` pass |
+| `computeEditDiff` is removed from the source API. | Removed Rust `compute_edit_diff` and its single-edit test; no fallback remains | Source audit; `compute_edits_diff` preview tests pass |
+
+Proof logs under `/tmp/pi-rust-repin2/tools2/`: `edit-diff-red2.log`, `edit-diff-final.log`, `edit-filesystem-final.log`, and `edit-filesystem-differential-final.log`.
+
+Source guards for sparse diff arrays and the mocked `generateDiffString` throw are not reproducible with Rust's dense `Vec<Part>` and infallible pure diff function. Rust still computes the diff and patch before the write. These injected/adversarial failure cases are outside realistic-input parity.

@@ -25,10 +25,10 @@ use crate::config::{get_agent_dir, get_sessions_dir};
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::resident_session::is_resident_session;
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SessionMetadata, WritableSessionMetadata, clear_session_sandbox_profile,
-    list_resume_session_metadata, list_session_metadata, normalize_session_name, read_session_goal,
-    read_session_metadata, read_session_name_state, read_session_sandbox_profile, write_session_goal,
-    write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
+    ResumeSessionMetadataOptions, SessionMetadata, SessionNameWriteResult, WritableSessionMetadata,
+    clear_session_sandbox_profile, list_resume_session_metadata, list_session_metadata, normalize_session_name,
+    read_session_goal, read_session_metadata, read_session_name_state, read_session_sandbox_profile,
+    write_session_goal, write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
     write_session_thinking_level,
 };
 use crate::core::session_tool_output::serialize_session_entry_for_persistence;
@@ -354,6 +354,10 @@ pub struct NewSessionOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersistedJsonValue(pi_js_compat::js_json::JsValue);
 impl PersistedJsonValue {
+    pub(crate) fn as_value(&self) -> &JsValue {
+        &self.0
+    }
+
     pub(crate) fn is_null(&self) -> bool {
         matches!(self.0, JsValue::Null)
     }
@@ -3184,16 +3188,38 @@ impl SessionManager {
     }
 
     /// `setSessionName`: set or clear the display name.
-    pub fn set_session_name(&mut self, name: Option<&JsString>) -> Result<(), SessionManagerError> {
-        self.session_name = normalize_session_name(name);
-        self.has_stored_session_name = true;
-        let Some((control_db_path, session_file)) = self.metadata_target() else {
-            return Ok(());
+    pub fn set_session_name(
+        &mut self,
+        name: Option<&JsString>,
+        expected_revision: Option<Option<f64>>,
+    ) -> Result<SessionNameWriteResult, SessionManagerError> {
+        let target = if self.persist { self.metadata_target() } else { None };
+        let Some((control_db_path, session_file)) = target else {
+            if expected_revision.is_some() {
+                return Ok(SessionNameWriteResult {
+                    name: self.session_name.clone(),
+                    has_stored_value: self.has_stored_session_name,
+                    written: false,
+                    revision: None,
+                });
+            }
+            self.session_name = normalize_session_name(name);
+            self.has_stored_session_name = true;
+            return Ok(SessionNameWriteResult {
+                name: self.session_name.clone(),
+                has_stored_value: true,
+                written: true,
+                revision: None,
+            });
         };
         let control_db_path = control_db_path.to_owned();
         let session_file = session_file.to_owned();
         self.write_metadata_snapshot()?;
-        write_session_name(&control_db_path, &session_file, self.session_name.as_ref()).map_err(control_db_error)
+        let result =
+            write_session_name(&control_db_path, &session_file, name, expected_revision).map_err(control_db_error)?;
+        self.session_name = result.name.clone();
+        self.has_stored_session_name = result.has_stored_value;
+        Ok(result)
     }
 
     /// `getSessionName`.

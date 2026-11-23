@@ -143,6 +143,10 @@ fn coding_agent_tool_renderers_match_the_pinned_typescript_source() {
 fn read_renderer_branch_matrix_matches_frozen() {
     let theme = dark_theme();
     let mut cases = vec![
+        json!({"tool":"read", "kind":"call", "args":{"path":"file.txt", "offset":"25", "limit":"13"}}),
+        json!({"tool":"read", "kind":"result", "args":{"path":"pixel.png"}, "expanded":false,
+            "result":{"content":[{"type":"text", "text":"Read image file [image/png]"}],
+                "details":{"imageUnsupportedByModel":"text-only"}}}),
         json!({"tool":"read", "kind":"call", "args":{"path":"file.txt", "offset":0, "limit":1}}),
         json!({"tool":"read", "kind":"call", "args":{"path":"file.txt", "offset":1.5, "limit":0.5}}),
         json!({"tool":"read", "kind":"call", "args":{"path":"AGENTS.override.md"}, "expanded":false}),

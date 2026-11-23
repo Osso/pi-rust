@@ -1,7 +1,7 @@
 //! Run the actual native retention module against source-created SQLite with an
 //! explicit relative clock, without adding production runtime clock flags.
 use crate::shared_oracle as oracle;
-use pi_coding_agent::core::session_control_db::ControlDbError;
+use pi_coding_agent::core::session_control_db::{ControlDbError, with_immediate_transaction};
 use pi_coding_agent::utils;
 use pi_js_compat::js_json::JsString;
 #[path = "../../pi-coding-agent-storage/src/core/session_control_db/retention.rs"]

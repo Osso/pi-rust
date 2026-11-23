@@ -30,4 +30,10 @@ This specification covers the direct-module interface `packages/agent/src/harnes
 
 `applyEditsToNormalizedContent` remains unported. Fuzzy matching, Unicode normalization, matching/validation, offsets, overlap and replacement ordering, edit application, filesystem/tool behavior, extra traits/APIs, dependencies, deployment, protocol behavior, and unrelated APIs remain excluded. This slice proves only the direct-module record shape, not the algorithm that produces it.
 
+## Coding-agent companion record at `258073c32`
+
+The separate `packages/coding-agent/src/core/tools/edit-diff.ts` record has a third required field, `affectedLineGroups: AffectedLineGroup[]`. Each group has `startLine` and exclusive `endLine` as zero-based line indexes, plus `editedContent` in the exact/fuzzy matching space. `applyEditsToNormalizedContent` returns these groups so the edit tool can preserve original line endings outside changed groups.
+
+Rust maps this coding-agent result to `pi_coding_agent::core::tools::edit_primitives::AppliedEditsResult`; its `affected_line_groups` field uses `AffectedLineGroup`. The frozen edit-diff differential compares all three returned fields. This does not change the separate `pi_agent_core::harness::tools::edit_diff::AppliedEditsResult` two-field contract above.
+
 No dependency or deployment applies.

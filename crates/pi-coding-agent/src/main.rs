@@ -158,7 +158,6 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "bwrap",
     "pyrun",
     "loop",
-    "reminders",
     "run-plan",
     "safe",
     "spec-validation",
@@ -2106,7 +2105,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             return Ok(Some(1));
         }
         session_manager
-            .set_session_name(Some(&JsString::from(name)))
+            .set_session_name(Some(&JsString::from(name)), None)
             .map_err(CallbackError::from)?;
     }
     if should_take_over_stdout {
@@ -2114,7 +2113,8 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
     time(&"createSessionManager".into(), TimingLabel::Main);
     let control_message = if parsed.no_supervisor != Some(true) && app_mode == AppMode::Interactive {
-        claim_latest_incoming_message(&control_db_path).map_err(CallbackError::from)?
+        claim_latest_incoming_message(&control_db_path, session_manager.get_session_id())
+            .map_err(CallbackError::from)?
     } else {
         None
     };

@@ -6,7 +6,7 @@ type Api = {
 		execute(id: string, args: unknown): Promise<unknown>;
 	};
 };
-type Input = { pattern?: string; limit?: number; number?: string };
+type Input = { pattern?: string; path?: string; limit?: number; number?: string };
 
 void runOracle(async (module, request) => {
 	const cwd = String(request.cwd);
@@ -20,7 +20,12 @@ void runOracle(async (module, request) => {
 		const limit = input.number === undefined ? input.limit : Number(input.number);
 		let result: unknown;
 		try {
-			result = { ok: true, value: await tool.execute("fd-process", { pattern: input.pattern ?? "*.x", path: "search", limit }) };
+			const args = {
+				pattern: input.pattern ?? "*.x",
+				path: input.path ?? "search",
+				limit,
+			};
+			result = { ok: true, value: await tool.execute("fd-process", args) };
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
 			result = { ok: false, error: error.message };

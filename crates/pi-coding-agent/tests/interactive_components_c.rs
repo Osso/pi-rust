@@ -159,6 +159,7 @@ fn assistant_message(content: Vec<AssistantContent>, stop_reason: StopReason) ->
         image_generation_result: None,
         diagnostics: None,
         error_message: None,
+        retry_after_ms: None,
     }
 }
 
@@ -1936,7 +1937,7 @@ async fn footer_renders_override_stats_context_and_model() {
     {
         let mut manager = session.session_manager();
         manager
-            .set_session_name(Some(&JsString::from("Test Session")))
+            .set_session_name(Some(&JsString::from("Test Session")), None)
             .expect("session name");
         manager
             .append_message(AgentMessage::Assistant(Box::new(assistant_with_usage(

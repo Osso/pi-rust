@@ -1,6 +1,6 @@
 # Azure OpenAI Responses traceability
 
-Frozen: `packages/ai/src/api/azure-openai-responses.ts` at [source lock](../source-lock.json),297 lines. Native: `crates/pi-ai/src/api/azure_openai_responses.rs`, shared SDK and [Responses algorithms](openai-responses-shared.md).
+Frozen: `packages/ai/src/api/azure-openai-responses.ts` at [source lock](../source-lock.json), 298 lines. Native: `crates/pi-ai/src/api/azure_openai_responses.rs`, shared SDK and [Responses algorithms](openai-responses-shared.md).
 
 ## Whole-module audit (2026-10-25)
 
@@ -17,6 +17,15 @@ Frozen: `packages/ai/src/api/azure-openai-responses.ts` at [source lock](../sour
 | lazy factory | [lazy proof](api-lazy.md) |
 
 SDK request maxRetries is honored with exact attempt headers. pi's maxRetryDelayMs is not a frozen SDK request option and is ignored here. No source correction, dependency, fallback or deployment.
+
+## Re-pin delta (2026-11-23)
+
+| Changed behavior | Native path and proof |
+|---|---|
+| VERIFIED — truthy `maxTokens` is raised to the Responses API minimum of 16. | `build_params`; frozen scenario 200 in `azure_options_match_frozen_empty_precedence_map_splits_and_sdk_retry`. |
+| VERIFIED — supported `max` and `ultra` reasoning levels pass through `streamSimple` without the former standard-level clamp; `off` remains omitted. | `stream_simple`; frozen scenarios 210–211 in the same Azure options differential. |
+
+The OpenAI Responses spec records the shared token-floor contract. Existing Azure URL, deployment, callback, SDK, and stream proofs remain as listed above.
 
 ## Explicit gaps
 

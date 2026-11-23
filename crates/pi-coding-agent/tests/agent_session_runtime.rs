@@ -1447,7 +1447,7 @@ async fn fork_does_not_inherit_the_parent_session_name() {
     session.prompt("hello", PromptOptions::default()).await.expect("prompt");
     session.prompt("again", PromptOptions::default()).await.expect("prompt");
     session
-        .set_session_name(&JsString::from("Parent Session Name"))
+        .set_session_name(Some(&JsString::from("Parent Session Name")), None)
         .expect("set name");
     let previous_session_file = session.session_file();
     let leaf_id = lock_session_manager(&session.session_manager_handle())
@@ -1556,7 +1556,7 @@ async fn session_replacement_rebinds_the_shared_extension_handle() {
     assert_eq!(extension_session_id, session.session_id());
 
     session
-        .set_session_name(&JsString::from("renamed-by-extension"))
+        .set_session_name(Some(&JsString::from("renamed-by-extension")), None)
         .expect("set session name through the API action");
     assert_eq!(extension_handle.get_session_name(), Some("renamed-by-extension".into()));
     assert_eq!(

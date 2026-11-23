@@ -8,7 +8,7 @@ fn incoming_error_reaches_sql_binding_without_changing_native_input() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("control.sqlite");
     let db: JsString = path.to_str().unwrap().into();
-    let id = enqueue_incoming_message(&db, "fixture").unwrap();
+    let id = enqueue_incoming_message(&db, "fixture", None).unwrap();
     let message = JsString::from("error-") + JsString::from_utf16(vec![0xd800, 0xdfff, 0xd801]);
     let original = message.clone();
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");

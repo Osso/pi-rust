@@ -120,6 +120,89 @@ fn caps_oversized_user_limits_before_returning_content() {
     assert_eq!(result.details.expect("details")["truncation"]["truncated"], json!(true));
 }
 
+#[test]
+fn blank_lines_at_read_page_boundaries_are_not_skipped() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let cases = [
+        ("xxxx\n".repeat(2000), format!("\n{}\n", "y".repeat(500)), None, "file"),
+        (
+            format!("{}{}", "é".repeat(4120), "\n".repeat(2000)),
+            "\n".to_owned(),
+            None,
+            "file",
+        ),
+        ("x\n".repeat(2000), "\nlast".to_owned(), Some(2001), "2002"),
+    ];
+
+    for (index, (prefix, rest, limit, total)) in cases.into_iter().enumerate() {
+        let file = temp.path().join(format!("blank-page-{index}.txt"));
+        std::fs::write(&file, format!("{prefix}{rest}")).expect("fixture");
+        let mut params = json!({"path": file.to_str().expect("utf-8 test path")});
+        if let Some(limit) = limit {
+            params["limit"] = json!(limit);
+        }
+        let tool = ReadTool::new(temp.path().to_str().expect("utf-8 test path"));
+        let page = execute(&tool, params).expect("first page");
+        let displayed_prefix = prefix.strip_suffix('\n').expect("fixture ends with newline");
+        assert_eq!(
+            text(&page),
+            format!("{displayed_prefix}\n\n[Showing lines 1-2000 of {total}. Use offset=2001 to continue.]"),
+            "first page case {index}"
+        );
+        assert_eq!(page.details.as_ref().unwrap()["truncation"]["outputLines"], json!(2000));
+
+        let next_page = execute(&tool, json!({"path": file.to_str().unwrap(), "offset": 2001})).expect("next page");
+        assert_eq!(text(&next_page), rest, "next page case {index}");
+    }
+}
+
+#[test]
+fn oversized_first_line_reports_the_actual_file_size() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("oversized-first-line.txt");
+    let bytes = format!("{}é\nnext\n", "a".repeat(DEFAULT_MAX_BYTES)).into_bytes();
+    std::fs::write(&file, &bytes).expect("fixture");
+
+    let result = execute(
+        &ReadTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({"path": file.to_str().expect("utf-8 test path")}),
+    )
+    .expect("read result");
+    let truncation = &result.details.as_ref().expect("details")["truncation"];
+    assert_eq!(truncation["firstLineExceedsLimit"], json!(true));
+    assert_eq!(truncation["totalBytes"], json!(bytes.len()));
+    assert_eq!(truncation["outputBytes"], json!(0));
+}
+
+#[test]
+fn oversized_line_fallback_uses_the_resolved_shell_quoted_path() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("long line's file.txt");
+    std::fs::write(&file, "x".repeat(DEFAULT_MAX_BYTES + 20)).expect("fixture");
+    let result = execute(
+        &ReadTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({"path": "long line's file.txt"}),
+    )
+    .expect("read result");
+    let output = text(&result);
+    assert!(
+        output.contains(temp.path().to_str().expect("utf-8 test path")),
+        "{output:?}"
+    );
+    assert!(output.contains("long line'\\''s file.txt'"), "{output:?}");
+    assert!(output.contains("Use bash: sed -n '1p'"), "{output:?}");
+}
+
+#[test]
+fn read_schema_uses_integer_offsets_and_positive_limits() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let tool = ReadTool::new(temp.path().to_str().expect("utf-8 test path"));
+    let properties = &tool.parameters()["properties"];
+    assert_eq!(properties["offset"]["type"].as_str(), Some("integer"));
+    assert_eq!(properties["limit"]["type"].as_str(), Some("integer"));
+    assert_eq!(properties["limit"]["minimum"].as_u64(), Some(1));
+}
+
 struct RangeOperations {
     full_reads: AtomicUsize,
     range_reads: AtomicUsize,
@@ -134,7 +217,7 @@ impl ReadOperations for RangeOperations {
     fn read_range(&self) -> Option<ReadRange<'_>> {
         Some(Box::new(move |_absolute_path, start, end| {
             self.range_reads.fetch_add(1, Ordering::SeqCst);
-            assert_eq!((start, end), (0.0, DEFAULT_MAX_BYTES as f64));
+            assert_eq!((start, end), (0.0, (DEFAULT_MAX_BYTES + 1) as f64));
             Box::pin(async { Ok(b"Line 1\nLine 2\nLine 3".to_vec()) })
         }))
     }

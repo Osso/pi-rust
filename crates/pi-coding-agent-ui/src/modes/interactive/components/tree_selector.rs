@@ -14,7 +14,7 @@ use pi_js_compat::date::{date_parse_utf16, local_date_fields};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use pi_js_compat::js_regex::JsRegex;
-use pi_js_compat::number::{js_math_max, js_math_min};
+use pi_js_compat::number::{js_math_max, js_math_min, js_number_to_string, parse_number};
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
@@ -248,6 +248,12 @@ mod js_value_tests {
         let args = serde_json::from_str(r#"{"2":2.0,"1":1.0}"#).unwrap();
         assert_eq!(format_tool_call("unknown", &args), r#"[unknown: {"1":1,"2":2}]"#);
     }
+
+    #[test]
+    fn read_preview_formats_numeric_string_ranges_like_frozen() {
+        let args = serde_json::json!({"path":"file.txt","offset":"25","limit":"13"});
+        assert_eq!(format_tool_call("read", &JsValue::from(args)), "[read: file.txt:25-37]");
+    }
 }
 
 fn stringify_argument(value: &JsValue) -> JsString {
@@ -260,46 +266,41 @@ fn stringify_first_truthy(args: &JsValue, keys: &[&str], default: &str) -> JsStr
         .map_or_else(|| default.into(), stringify_argument)
 }
 
-fn argument_primitive(value: &JsValue) -> JsValue {
-    match value {
-        JsValue::Array(_) | JsValue::Object(_) => JsValue::String(stringify_argument(value)),
-        primitive => primitive.clone(),
-    }
-}
-
-fn argument_number(value: &JsValue) -> f64 {
-    js_json::to_js_number(value).unwrap_or_else(|message| crate::utils::uncaught::throw_uncaught("TypeError", message))
-}
-
-fn read_range_end(start: &JsValue, limit: &JsValue) -> f64 {
-    let start = argument_primitive(start);
-    let limit = argument_primitive(limit);
-    let sum = if matches!(start, JsValue::String(_)) || matches!(limit, JsValue::String(_)) {
-        argument_number(&JsValue::String(
-            stringify_argument(&start) + stringify_argument(&limit),
-        ))
-    } else {
-        argument_number(&start) + argument_number(&limit)
+fn parse_read_line_number(value: Option<&JsValue>) -> Option<f64> {
+    let number = match value? {
+        JsValue::String(text) if !text.trim().is_empty() => parse_number(&text.to_utf8().ok()?),
+        JsValue::Number(number) => *number,
+        _ => return None,
     };
-    sum - 1.0
+    number.is_finite().then_some(number)
 }
 
 fn format_read_path(args: &JsValue, mut path: JsString) -> JsString {
     let offset = args.get("offset");
     let limit = args.get("limit");
-    if offset.is_none() && limit.is_none() {
+    let offset_is_nullish = offset.is_none_or(JsValue::is_null);
+    let limit_is_nullish = limit.is_none_or(JsValue::is_null);
+    if offset_is_nullish && limit_is_nullish {
         return path;
     }
-    let start = offset
-        .filter(|value| !matches!(value, JsValue::Null))
-        .cloned()
-        .unwrap_or(JsValue::Number(1.0));
-    let end = limit.map(|limit| read_range_end(&start, limit));
-    path.push_unit(u16::from(b':'));
-    path.push_str(stringify_argument(&start));
-    if let Some(end) = end.filter(|end| *end != 0.0 && !end.is_nan()) {
-        path.push_str(js_format!("-{}", pi_js_compat::number::js_number_to_string(end)));
+    let start = if offset_is_nullish {
+        1.0
+    } else if let Some(start) = parse_read_line_number(offset) {
+        start
+    } else {
+        return path;
+    };
+    let mut range = js_format!(":{}", js_number_to_string(start));
+    if !limit_is_nullish {
+        let Some(count) = parse_read_line_number(limit) else {
+            return path;
+        };
+        let end = start + count - 1.0;
+        if end != 0.0 {
+            range.push_str(js_format!("-{}", js_number_to_string(end)));
+        }
     }
+    path.push_str(range);
     path
 }
 

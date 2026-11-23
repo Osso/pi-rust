@@ -386,7 +386,7 @@ fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Re
                 return Err("Session name cannot be empty".into());
             }
             session
-                .set_session_name(&name)
+                .set_session_name(Some(&name), None)
                 .map_err(|error| error.message().to_owned())?;
         }
         _ => unreachable!("settings dispatch is selected above"),

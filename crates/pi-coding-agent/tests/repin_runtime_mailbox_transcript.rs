@@ -1,147 +1,83 @@
 use crate::shared_oracle as oracle;
-use pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs;
-use pi_js_compat::js_json::{JsString, JsValue};
-use serde_json::json;
+use pi_coding_agent::core::runtime_mailbox_transcript::{is_mailbox_store_ref_accepted, mailbox_store_refs_equal};
+use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
+use pi_coding_agent::core::session_manager::SessionManager;
+use pi_js_compat::js_json::{self, JsValue, parse_lossless};
+use serde_json::{Value, json};
+
+fn source_value(ts: &mut oracle::TsOracle, op: &str, args: Value) -> Value {
+    let response = ts.request(&json!({"id":1,"steps":[{"op":op,"args":args}]}));
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["output"][0]["ok"], true, "{response}");
+    response["output"][0]["value"].clone()
+}
+
 #[test]
-fn whole_transcript_complete_lf_raw_refs_and_error_order_match_frozen_helper() {
-    let t = tempfile::tempdir().unwrap();
-    let path = t.path().join("receipt.jsonl");
+fn loaded_message_and_custom_entries_match_current_source_acceptance_check() {
+    let root = tempfile::tempdir().unwrap();
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    let fixtures = [
-        ("{\"type\":\"message\",\"mailboxStoreRefs\":[{}]}\n", true),
-        ("null\n", false),
-        (
-            "{\"type\":\"message\",\"mailboxStoreRefs\":[{\"sessionPath\":\"/partial\",\"messageId\":\"last\"}]}",
-            true,
-        ),
-        ("{broken\n", false),
-        (
-            "{\"type\":\"message\",\"id\":\"old\",\"mailboxStoreRefs\":[{\"sessionPath\":\"/old\",\"messageId\":\"one\"}]}\n{\"type\":\"branch_summary\",\"parentId\":null}\n{\"type\":\"custom\",\"customType\":\"runtime_mailbox_acceptance\",\"data\":{\"mailboxStoreRefs\":[{\"sessionPath\":\"/new\",\"messageId\":\"two\"}]}}\n",
-            true,
-        ),
-    ];
-    for (contents, success) in fixtures {
-        std::fs::write(&path, contents).unwrap();
-        let response = ts.request(&json!({"id":1,"steps":[{"op":"acceptedRefs","path":path}]}));
-        let peer = &response["output"][0];
-        assert_eq!(peer["ok"], success, "{response}");
-        let rust =
-            read_accepted_runtime_mailbox_store_refs(Some(&JsString::from(path.to_str().expect("utf-8 test path"))));
-        if success {
-            assert_eq!(
-                JsValue::Array(rust.expect("TS accepts raw refs")),
-                JsValue::from(&peer["value"])
-            )
-        } else {
-            assert!(rust.is_err(), "TS failure must not be silently skipped: {peer}")
+    let refs = json!([
+        {"sessionPath":"/mail/canonical.jsonl","messageId":"mail-1"},
+        {"sessionPath":"/mail/canonical.jsonl","messageId":"mail-2"}
+    ]);
+
+    for (index, custom_only) in [false, true].into_iter().enumerate() {
+        let directory = root.path().join(format!("case-{index}"));
+        let wire = serde_json::to_string(&json!({"mailboxStoreRefs":refs})).unwrap();
+        let path = source_value(&mut ts, "createReceipt", json!([directory, wire, custom_only]));
+        let path = path.as_str().unwrap();
+        let session = SessionManager::open(&path.into(), None, None).unwrap();
+        let entries = session.get_entries();
+        for (reference, expected) in [
+            (refs[0].clone(), true),
+            (refs[1].clone(), true),
+            (json!({"sessionPath":"/mail/other.jsonl","messageId":"mail-1"}), false),
+        ] {
+            let peer = source_value(&mut ts, "acceptedRef", json!([path, reference]));
+            let target: RuntimeMailboxStoreRef =
+                js_json::from_value(&JsValue::from(&reference)).expect("typed mailbox ref");
+            let actual = is_mailbox_store_ref_accepted(&entries, &target).unwrap();
+            assert_eq!(peer, json!(expected));
+            assert_eq!(actual, expected, "custom_only={custom_only}, ref={target:?}");
         }
     }
-    let absent = t.path().join("absent");
-    assert_eq!(
-        read_accepted_runtime_mailbox_store_refs(Some(&JsString::from(absent.to_str().expect("utf-8 test path"))))
-            .unwrap()
-            .len(),
-        0
+
+    let missing_directory = root.path().join("missing-refs");
+    let missing_path = source_value(&mut ts, "createReceipt", json!([missing_directory, "{}", false]));
+    let missing_path = missing_path.as_str().unwrap();
+    let missing_session = SessionManager::open(&missing_path.into(), None, None).unwrap();
+    let missing_entries = missing_session.get_entries();
+    let missing_peer = source_value(&mut ts, "acceptedRef", json!([missing_path, refs[0]]));
+    let target: RuntimeMailboxStoreRef = js_json::from_value(&JsValue::from(&refs[0])).unwrap();
+    assert_eq!(missing_peer, json!(false));
+    assert!(!is_mailbox_store_ref_accepted(&missing_entries, &target).unwrap());
+
+    let null_directory = root.path().join("null-refs");
+    let null_path = source_value(
+        &mut ts,
+        "createReceipt",
+        json!([null_directory, r#"{"mailboxStoreRefs":null}"#, true]),
     );
-    assert_eq!(read_accepted_runtime_mailbox_store_refs(None).unwrap().len(), 0);
-}
+    let null_path = null_path.as_str().unwrap();
+    let null_session = SessionManager::open(&null_path.into(), None, None).unwrap();
+    let null_entries = null_session.get_entries();
+    let null_peer = source_value(&mut ts, "acceptedRef", json!([null_path, refs[0]]));
+    assert_eq!(null_peer, json!(false));
+    assert!(!is_mailbox_store_ref_accepted(&null_entries, &target).unwrap());
 
-#[test]
-fn transcript_read_errors_match_frozen_node_diagnostics() {
-    let tmp = tempfile::tempdir().unwrap();
-    let file = tmp.path().join("transcript.jsonl");
-    std::fs::write(&file, "{}").unwrap();
-    let paths = [tmp.path().to_path_buf(), file.join("child")];
-    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    for path in paths {
-        let peer = ts.request(&json!({"id":1,"steps":[{"op":"acceptedRefs","path":path}]}));
-        assert_eq!(peer["output"][0]["ok"], false, "{peer}");
-        let error =
-            read_accepted_runtime_mailbox_store_refs(Some(&JsString::from(path.to_str().unwrap()))).unwrap_err();
-        assert_eq!(error.message(), peer["output"][0]["error"]["message"].as_str().unwrap());
-        let native = std::error::Error::source(&error)
-            .unwrap()
-            .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
-            .unwrap();
-        assert_eq!(native.name, peer["output"][0]["error"]["name"].as_str().unwrap());
-    }
-}
-
-#[test]
-fn malformed_complete_transcript_retains_frozen_syntax_error() {
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("malformed.jsonl");
-    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    for contents in ["{broken\n", "{\"type\":\"message\",\"mailboxStoreRefs\":[}\n"] {
-        std::fs::write(&path, contents).unwrap();
-        let peer = ts.request(&json!({"id":1,"steps":[{"op":"acceptedRefs","path":path}]}));
-        assert_eq!(peer["output"][0]["ok"], false, "{peer}");
-        let error =
-            read_accepted_runtime_mailbox_store_refs(Some(&JsString::from(path.to_str().unwrap()))).unwrap_err();
-        assert_eq!(error.message(), peer["output"][0]["error"]["message"].as_str().unwrap());
-        let native = std::error::Error::source(&error)
-            .expect("JSON.parse must retain its SyntaxError")
-            .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
-            .unwrap();
-        assert_eq!(native.name, peer["output"][0]["error"]["name"].as_str().unwrap());
-        assert_eq!(native.constructor_class().name(), "SyntaxError");
-    }
-}
-
-#[test]
-fn source_manager_receipts_preserve_lone_surrogate_values_keys_and_raw_items() {
-    let t = tempfile::tempdir().unwrap();
-    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    let payloads = [
-        (
-            r#"{"mailboxStoreRefs":[{"sessionPath":"/\ud800/source","messageId":"msg\udfff","\ud800":1,"�":2}]}"#,
-            false,
-        ),
-        (
-            r#"{"mailboxStoreRefs":[{},null,7,false,[],{"sessionPath":null,"messageId":0}]}"#,
-            true,
-        ),
-        (r#"{"mailboxStoreRefs":"a\ud83d\udca5\ud800"}"#, true),
-    ];
-    for (index, (wire, custom_only)) in payloads.into_iter().enumerate() {
-        let directory = t.path().join(format!("case{index}"));
-        let made = ts.request(&json!({"id":1,"steps":[{"op":"createReceipt","args":[directory,wire,custom_only]}]}));
-        assert_eq!(made["output"][0]["ok"], true, "{made}");
-        let path = made["output"][0]["value"].as_str().unwrap();
-        let peer = ts.request(&json!({"id":1,"steps":[{"op":"acceptedRefsWire","path":path}]}));
-        assert_eq!(peer["output"][0]["ok"], true, "{peer}");
-        let rust = read_accepted_runtime_mailbox_store_refs(Some(&JsString::from(path))).unwrap();
-        let encoded = pi_js_compat::js_json::stringify_lossless(&JsValue::Array(rust));
-        assert_eq!(
-            encoded,
-            peer["output"][0]["value"].as_str().unwrap(),
-            "source manager case{index}"
-        );
-    }
-}
-
-#[test]
-fn noniterable_ref_collection_throws_at_the_source_spread_boundary() {
-    let t = tempfile::tempdir().unwrap();
-    let path = t.path().join("bad.jsonl");
-    std::fs::write(
-        &path,
-        "{\"type\":\"custom\",\"customType\":\"runtime_mailbox_acceptance\",\"data\":{\"mailboxStoreRefs\":{}}}\n",
-    )
-    .unwrap();
-    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    let peer = ts.request(&json!({"id":1,"steps":[{"op":"acceptedRefsWire","path":path}]}));
-    assert_eq!(peer["output"][0]["ok"], false);
-    let error =
-        read_accepted_runtime_mailbox_store_refs(Some(&JsString::from(path.to_str().expect("utf-8 test path"))))
-            .unwrap_err();
-    assert_eq!(error.message(), peer["output"][0]["error"]["message"].as_str().unwrap());
+    let inactive_directory = root.path().join("inactive-receipt");
+    let wire = serde_json::to_string(&json!({"mailboxStoreRefs":[refs[0].clone()]})).unwrap();
+    let inactive_path = source_value(&mut ts, "createReceipt", json!([inactive_directory, wire, false, true]));
+    let inactive_path = inactive_path.as_str().unwrap();
+    let inactive_session = SessionManager::open(&inactive_path.into(), None, None).unwrap();
+    let inactive_entries = inactive_session.get_entries();
+    let inactive_peer = source_value(&mut ts, "acceptedRef", json!([inactive_path, refs[0]]));
+    assert_eq!(inactive_peer, json!(true));
+    assert!(is_mailbox_store_ref_accepted(&inactive_entries, &target).unwrap());
 }
 
 #[test]
 fn raw_ref_equality_uses_js_property_access_strict_equality_and_utf16() {
-    use pi_coding_agent::core::runtime_mailbox_transcript::mailbox_store_refs_equal;
-    use pi_js_compat::js_json::parse_lossless;
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let cases = [
         ("{}", "{}"),
@@ -162,18 +98,19 @@ fn raw_ref_equality_uses_js_property_access_strict_equality_and_utf16() {
         ),
     ];
     for (left, right) in cases {
-        let peer = ts.request(&json!({"id":1,"steps":[{"op":"refsEqualWire","args":[left,right]}]}));
+        let response = ts.request(&json!({"id":1,"steps":[{"op":"refsEqualWire","args":[left,right]}]}));
+        let expected = &response["output"][0];
         let actual = mailbox_store_refs_equal(&parse_lossless(left).unwrap(), &parse_lossless(right).unwrap());
-        if peer["output"][0]["ok"] == true {
+        if expected["ok"] == true {
             assert_eq!(
                 actual.unwrap(),
-                peer["output"][0]["value"].as_bool().unwrap(),
+                expected["value"].as_bool().unwrap(),
                 "{left} / {right}"
-            )
+            );
         } else {
             assert_eq!(
                 actual.unwrap_err().message(),
-                peer["output"][0]["error"]["message"].as_str().unwrap()
+                expected["error"]["message"].as_str().unwrap()
             );
         }
     }

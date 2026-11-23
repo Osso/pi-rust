@@ -16,7 +16,7 @@ use crate::api::openai_responses_shared::{
     push_responses_done,
 };
 use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error};
-use crate::api::simple_options::{build_base_options, clamp_standard_reasoning_level, model_thinking_level};
+use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
 use crate::request::{
     BoxFuture, CallbackError, ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
@@ -29,9 +29,11 @@ use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_m
 use crate::utils::headers::headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
+use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::number::js_number_value;
 
 const OPENAI_TOOL_CALL_PROVIDERS: [&str; 3] = ["openai", "openai-codex", "opencode"];
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: f64 = 16.0;
 
 /// `OpenAIResponsesOptions`.
 #[derive(Debug, Clone, Default)]
@@ -179,11 +181,23 @@ pub fn build_params(
     }
     params.insert("store".into(), JsValue::Bool(false));
 
+    if let Some(routing) = model
+        .compat
+        .as_ref()
+        .and_then(|compat| compat.raw("openRouterRouting"))
+        .filter(|routing| pi_js_compat::js_json::is_truthy(routing))
+    {
+        params.insert("provider".into(), routing.clone());
+    }
+
     if let Some(max_tokens) = stream_options
         .max_tokens
         .filter(|max_tokens| *max_tokens != 0.0 && !max_tokens.is_nan())
     {
-        params.insert("max_output_tokens".into(), js_number_value(max_tokens).into());
+        params.insert(
+            "max_output_tokens".into(),
+            js_number_value(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)).into(),
+        );
     }
     if let Some(temperature) = stream_options.temperature {
         params.insert("temperature".into(), js_number_value(temperature).into());
@@ -281,7 +295,7 @@ fn create_client(
     let mut headers = merge_provider_headers(model.headers.as_ref(), dynamic, None);
     if let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) {
         if compat.send_session_id_header {
-            headers.insert("session_id".to_owned(), Some(session_id.clone()));
+            headers.insert("session-id".to_owned(), Some(session_id.clone()));
         }
         headers.insert("x-client-request-id".to_owned(), Some(session_id.clone()));
     }
@@ -304,12 +318,39 @@ enum Failure {
     Message(pi_js_compat::js_json::JsString),
 }
 
+fn provider_error_prefix(provider: &str) -> String {
+    let provider_name = if provider == "openai" { "OpenAI" } else { provider };
+    format!("{provider_name} API error")
+}
+
 impl Failure {
-    fn format(self) -> pi_js_compat::js_json::JsString {
+    fn format(self, provider: &str) -> JsString {
+        let prefix = provider_error_prefix(provider);
         match self {
-            Self::Sdk(error) => format_sdk_error(&error, Some("OpenAI API error")),
-            Self::Request(error) => format_request_error(&error, Some("OpenAI API error")),
+            Self::Sdk(error) => format_sdk_error(&error, Some(&prefix)),
+            Self::Request(error) => format_request_error(&error, Some(&prefix)),
             Self::Message(message) => message,
+        }
+    }
+
+    fn retry_after_ms(&self) -> Option<f64> {
+        match self {
+            Self::Sdk(SdkError::Provider(error)) => {
+                get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
+            }
+            Self::Sdk(SdkError::Message(message)) | Self::Message(message) => {
+                get_error_retry_after_ms(None, Some(message))
+            }
+            Self::Request(error) => match error.as_ref() {
+                ProviderRequestError::Provider(error) => {
+                    get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
+                }
+                ProviderRequestError::RetryDelayLimit(error) => {
+                    let message = error.message();
+                    get_error_retry_after_ms(None, Some(&message))
+                }
+                ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
+            },
         }
     }
 }
@@ -351,10 +392,8 @@ async fn run_stream(
     let mut params = params;
     if let Some(on_payload) = &stream_options.request.on_payload
         && let Some(next_params) = on_payload(params.clone(), model.clone()).await.map_err(|error| {
-            Failure::Message(super::openai_sdk::format_callback_error(
-                &error,
-                Some("OpenAI API error"),
-            ))
+            let prefix = provider_error_prefix(&model.provider);
+            Failure::Message(super::openai_sdk::format_callback_error(&error, Some(&prefix)))
         })?
     {
         params = next_params;
@@ -385,10 +424,8 @@ async fn run_stream(
         )
         .await
         .map_err(|error| {
-            Failure::Message(super::openai_sdk::format_callback_error(
-                &error,
-                Some("OpenAI API error"),
-            ))
+            let prefix = provider_error_prefix(&model.provider);
+            Failure::Message(super::openai_sdk::format_callback_error(&error, Some(&prefix)))
         })?;
     }
     sender.push(crate::types::AssistantMessageEvent::Start {
@@ -396,8 +433,12 @@ async fn run_stream(
     });
 
     let mut stream = response.stream;
+    let service_tier = params.get("service_tier").and_then(|value| match value {
+        JsValue::String(value) => value.to_utf8().ok(),
+        _ => None,
+    });
     let stream_options_for_shared = OpenAIResponsesStreamOptions {
-        service_tier: options.service_tier.as_ref().and_then(Value::as_str).map(str::to_owned),
+        service_tier,
         apply_service_tier_pricing: Some(Arc::new({
             let model_id = model.id.clone();
             move |usage: &mut Usage, service_tier: Option<&str>| {
@@ -459,7 +500,10 @@ fn run_and_emit(
             } else {
                 crate::types::StopReason::Error
             };
-            output.error_message = Some(failure.format());
+            let retry_after_ms = failure.retry_after_ms();
+            let error_message = failure.format(&model.provider);
+            output.retry_after_ms = retry_after_ms.or_else(|| get_retry_after_ms_from_text(Some(&error_message)));
+            output.error_message = Some(error_message);
             sender.push(crate::types::AssistantMessageEvent::Error {
                 reason: if output.stop_reason == crate::types::StopReason::Aborted {
                     ErrorReason::Aborted
@@ -501,12 +545,14 @@ pub fn stream_simple(
     let clamped_reasoning = options
         .reasoning
         .map(|reasoning| clamp_thinking_level(&model, model_thinking_level(reasoning)));
-    let reasoning_effort = clamp_standard_reasoning_level(clamped_reasoning);
+    let reasoning_effort = clamped_reasoning
+        .filter(|effort| *effort != ModelThinkingLevel::Off)
+        .map(model_thinking_level_name);
     let mut stream_options = base;
     if let Some(reasoning_effort) = reasoning_effort {
         stream_options
             .extra
-            .insert("reasoningEffort".to_owned(), Value::String(reasoning_effort));
+            .insert("reasoningEffort".to_owned(), Value::String(reasoning_effort.to_owned()));
     }
     Ok(run_and_emit(&model, &context, stream_options))
 }

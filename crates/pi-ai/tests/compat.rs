@@ -17,11 +17,14 @@ fn compatibility_entrypoint_forwards_the_public_root() {
 use std::sync::{Arc, Mutex};
 
 use pi_ai::compat::{
-    ApiProvider, complete, get_api_provider, get_api_providers, register_api_provider, register_faux_provider,
-    reset_api_providers, stream, unregister_api_providers,
+    ApiProvider, complete, get_api_provider, get_api_providers, get_model, register_api_provider,
+    register_built_in_api_providers, register_faux_provider, reset_api_providers, stream, unregister_api_providers,
 };
 use pi_ai::providers::faux::{FauxAssistantMessageOptions, faux_assistant_message};
-use pi_ai::request::{ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions};
+use pi_ai::request::{
+    BoxFuture, CallbackError, Fetch, HttpRequest, HttpResponse, ProviderRequestOptions, ProviderStreams,
+    SimpleStreamOptions, StreamOptions,
+};
 use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, Context, DoneReason, Modality, Model, ModelCost,
     ModelCostRates, ProviderEnv, StopReason, TextContent,
@@ -116,6 +119,18 @@ fn fake_provider(api: &str, captured: Arc<Mutex<Vec<Option<pi_js_compat::js_json
             Ok(fake_stream(&model))
         },
     )
+}
+
+struct RejectingFetch;
+
+impl Fetch for RejectingFetch {
+    fn fetch(
+        &self,
+        _request: HttpRequest,
+        _signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        Box::pin(async { Err(CallbackError::new("live provider request blocked in test")) })
+    }
 }
 
 fn stream_options() -> StreamOptions {
@@ -322,6 +337,40 @@ fn override_replaces_the_builtin_instance_until_reset() {
     let restored = get_api_provider("openai-responses").expect("restored builtin");
     assert!(!Arc::ptr_eq(&builtin, &restored));
     assert!(!Arc::ptr_eq(&override_instance, &restored));
+}
+
+#[test]
+fn registering_builtins_again_keeps_an_existing_override_active() {
+    let _guard = serial();
+    reset_api_providers();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    register_api_provider(fake_provider("openai-responses", Arc::clone(&captured)), None);
+    let override_instance = get_api_provider("openai-responses").expect("override");
+
+    let model = get_model("openai", "gpt-4o-mini").expect("builtin model");
+    let options = StreamOptions {
+        request: ProviderRequestOptions {
+            api_key: Some("test-key".into()),
+            fetch: Some(Arc::new(RejectingFetch)),
+            ..ProviderRequestOptions::default()
+        },
+        ..StreamOptions::default()
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(complete(model.clone(), context(), options.clone()))
+        .expect("initial override dispatch");
+
+    register_built_in_api_providers();
+    assert!(Arc::ptr_eq(
+        &override_instance,
+        &get_api_provider("openai-responses").expect("override remains registered")
+    ));
+    runtime
+        .block_on(complete(model, context(), options))
+        .expect("re-registered builtins must not replace the override route");
+    assert_eq!(captured.lock().unwrap().len(), 2);
+    reset_api_providers();
 }
 
 #[test]

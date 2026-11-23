@@ -3,16 +3,18 @@
 //! Port of `core/sqlite.ts`. The TypeScript module wraps two drivers (`bun:sqlite` and
 //! `node:sqlite`); the Rust port has one driver (`rusqlite`), so the `SqliteDatabase`
 //! capability interface collapses into [`rusqlite::Connection`]. Observable behavior is
-//! unchanged: WAL journal mode, `synchronous=NORMAL`, and a 5000 ms busy timeout.
+//! unchanged: WAL journal mode, `synchronous=NORMAL`, and a 10000 ms busy timeout.
 
 use std::fmt;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 /// Default multi-consumer open settings for shared process-local SQLite DBs.
-pub const DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS: u64 = 5000;
+pub const DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS: u64 = 10000;
 
 /// Error raised by a control-database operation.
 ///
@@ -182,7 +184,7 @@ pub fn configure_shared_sqlite_database(db: &Connection, busy_timeout_ms: u64) -
     db.execute_batch(&format!("PRAGMA busy_timeout = {busy_timeout_ms}"))?;
     let journal_mode = read_pragma_value(db, "PRAGMA journal_mode")?;
     if journal_mode != "wal" {
-        db.execute_batch("PRAGMA journal_mode = WAL")?;
+        enable_wal_journal_mode(db, busy_timeout_ms)?;
     }
     let synchronous = read_pragma_value(db, "PRAGMA synchronous")?;
     // 1 == NORMAL. WAL + NORMAL is the standard multi-consumer throughput tradeoff.
@@ -190,6 +192,38 @@ pub fn configure_shared_sqlite_database(db: &Connection, busy_timeout_ms: u64) -
         db.execute_batch("PRAGMA synchronous = NORMAL")?;
     }
     Ok(())
+}
+
+fn enable_wal_journal_mode(db: &Connection, busy_timeout_ms: u64) -> Result<(), ControlDbError> {
+    let started = Instant::now();
+    let timeout = Duration::from_millis(busy_timeout_ms);
+    let mut delay_ms = 5;
+    loop {
+        match db.execute_batch("PRAGMA journal_mode = WAL") {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let is_contention = matches!(
+                    error.sqlite_error_code(),
+                    Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+                );
+                let remaining = timeout.saturating_sub(started.elapsed());
+                if !is_contention || remaining.is_zero() {
+                    return Err(error.into());
+                }
+                let delay = sqlite_retry_delay_ms(delay_ms)?;
+                thread::sleep(remaining.min(Duration::from_millis(delay)));
+                delay_ms = (delay_ms * 2).min(200);
+            }
+        }
+    }
+}
+
+fn sqlite_retry_delay_ms(delay_ms: u64) -> Result<u64, ControlDbError> {
+    let mut random_bytes = [0; 8];
+    getrandom::fill(&mut random_bytes)
+        .map_err(|error| ControlDbError::new(format!("Could not generate SQLite retry delay: {error}")))?;
+    let random = u64::from_ne_bytes(random_bytes);
+    Ok(delay_ms * (500 + random % 501) / 1000)
 }
 
 /// `isSqliteContentionError`.

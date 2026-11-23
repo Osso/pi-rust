@@ -1,5 +1,11 @@
 # coding-agent session-manager traceability
 
+## Session-name revision write delta (91f3a0265)
+
+`setSessionName(name, expectedRevision?)` returns `{name, hasStoredValue, written, revision}`. With a persisted target it writes a metadata snapshot, calls the revision-aware storage writer, and adopts the returned name state. Without a persisted target, a supplied revision returns `written: false` without changing the current name; an omitted revision updates in-memory state. The full manager row remains `todo` for the re-pin.
+
+Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares native and frozen DB writes, including a stale snapshot, stale writer, accepted revision and clear. `repin_control_sessions::in_memory_session_name_rejects_revision_checked_writes_without_mutating_state` covers the in-memory branch; the stale AgentSession event proof is in [AgentSession traceability](agent-session.md#session-names-v15-store-and-revision-write-delta-91f3a0265).
+
 ## Whole-module audit at 4f9e6f8a4 (2026-10-25, closed)
 
 [Contract](../../specs/session-manager.md) · [Exact proof ledger](../session-manager-repin-proof.md). All exports and realistic branches of the 2430-line common-pin module were audited against the current native module. This section supersedes historical partial/blocker statements below for this module only; it does not promote downstream provider or full-port acceptance.
@@ -15,6 +21,10 @@
 ## Re-pin delta: uncapped kept context (2026-11-23)
 
 The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMessages`, message truncation, and leading-tool-result removal. `build_compacted_context_messages` now projects every kept entry. `session_manager::retains_full_kept_messages_over_the_removed_byte_cap` verifies that a 25,000-character tool-call message and its result remain in context. The session-manager coverage row stays `todo` until its full re-pin delta is audited.
+
+## Current-pin custom-root backfill fixture correction (2026-11-23)
+
+`SessionManager.list` passes a custom `sessionDir` as `scanDir`; `listMetadataSessions` backfills that root before it queries metadata. With a populated control DB and an unindexed session in another custom root, the current source lists the session and writes its metadata row. The old `metadata_filtered_empty_does_not_fall_back_or_cache_unindexed_files` test expected an empty list and no row; its source-oracle assertion failed before it reached Rust. The corrected fixture compares Rust with the current source result and checks the backfilled row. `listing_backfills_an_unindexed_custom_root_before_scoped_query` passes 1/1; no production listing change was needed.
 
 Frozen discrepancies retained: leading blank header probe retains process cwd; missing/empty explicit files regenerate identity; frozen v1 collision Set omission is replaced only by the locked approved fix. Native-created AssistantMessages retain the approved fixed key order; imported records retain their original order. User-approved owned-return semantics remain; no built-in consumer was found to depend on manager getter mutation.
 

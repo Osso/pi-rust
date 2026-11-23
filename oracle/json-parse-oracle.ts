@@ -6,7 +6,8 @@ type NamedText = { name: string; text: string };
 type Request =
 	| { id: RequestId; operation: "repair_json"; cases: NamedText[] }
 	| { id: RequestId; operation: "parse_json_with_repair"; cases: NamedText[] }
-	| { id: RequestId; operation: "parse_streaming_json"; cases: Array<{ name: string; text: string | null }> };
+	| { id: RequestId; operation: "parse_streaming_json"; cases: Array<{ name: string; text: string | null }> }
+	| { id: RequestId; operation: "parse_tool_call_arguments"; cases: Array<{ name: string; text: string | null }> };
 
 type Response =
 	| { id: RequestId; ok: true; output: unknown }
@@ -51,6 +52,19 @@ function execute(request: Request, api: Record<string, unknown>): Response {
 				results: request.cases.map((item) => ({
 					name: item.name,
 					value: parseStreamingJson(item.text ?? undefined),
+				})),
+			},
+		};
+	}
+	if (request.operation === "parse_tool_call_arguments") {
+		const parseToolCallArguments = api.parseToolCallArguments as (text: string | undefined) => unknown;
+		return {
+			id: request.id,
+			ok: true,
+			output: {
+				results: request.cases.map((item) => ({
+					name: item.name,
+					value: parseToolCallArguments(item.text ?? undefined),
 				})),
 			},
 		};

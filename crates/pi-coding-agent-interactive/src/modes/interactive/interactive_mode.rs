@@ -9511,7 +9511,9 @@ impl InteractiveMode {
             self.ui.request_render();
             return Ok(());
         }
-        session.set_session_name(&name).map_err(CallbackError::from)?;
+        session
+            .set_session_name(Some(&name), None)
+            .map_err(CallbackError::from)?;
         let stored = session.session_manager().get_session_name();
         self.warn_if_name_normalized(&name, stored.as_ref());
         self.append_command_output(with_theme(|theme| {
@@ -10334,8 +10336,13 @@ impl InteractiveMode {
                     let Some(control_db_path) = control_db_path else {
                         return Ok(());
                     };
-                    crate::core::session_control_db::write_session_name(&control_db_path, &path, next_name.as_ref())
-                        .map_err(|error| error.message().clone())?;
+                    crate::core::session_control_db::write_session_name(
+                        &control_db_path,
+                        &path,
+                        next_name.as_ref(),
+                        None,
+                    )
+                    .map_err(|error| error.message().clone())?;
                     Ok(())
                 })
             })
@@ -13465,7 +13472,7 @@ mod ui_tests {
                     if populated {
                         let session = mode.session();
                         let mut manager = session.session_manager();
-                        manager.set_session_name(Some(&JsString::from_utf16(vec![83,55296,32,73]))).unwrap();
+                        manager.set_session_name(Some(&JsString::from_utf16(vec![83,55296,32,73])), None).unwrap();
                         let mut message = AssistantMessage::empty("faux","faux","faux-1",0.0);
                         message.usage.input = 12345.25; message.usage.output = 6789.5; message.usage.cache_read = 23456.75; message.usage.cache_write = 1000.0; message.usage.cost.total = 0.123456;
                         manager.append_message(AgentMessage::Assistant(Box::new(message))).unwrap();

@@ -97,7 +97,16 @@ fn actual_case(case: &Case, cwd: &str) -> Value {
             })
         }
         Case::ApplyEdits(content, edits, path) => match apply_edits_to_normalized_content(content, edits, path) {
-            Ok(applied) => json!({"ok": true, "baseContent": applied.base_content, "newContent": applied.new_content}),
+            Ok(applied) => json!({
+                "ok": true,
+                "baseContent": applied.base_content,
+                "newContent": applied.new_content,
+                "affectedLineGroups": applied.affected_line_groups.iter().map(|group| json!({
+                    "startLine": group.start_line,
+                    "endLine": group.end_line,
+                    "editedContent": group.edited_content,
+                })).collect::<Vec<_>>(),
+            }),
             Err(error) => json!({"ok": false, "error": error.message}),
         },
         Case::DiffString(old_content, new_content, context) => {

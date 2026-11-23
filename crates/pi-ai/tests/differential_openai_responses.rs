@@ -261,6 +261,7 @@ struct Scenario {
     responses: Vec<ScriptedResponse>,
     reasoning: Option<String>,
     abort_after_chunks: Option<usize>,
+    on_payload_service_tier: Option<Option<String>>,
     simple: bool,
 }
 
@@ -277,6 +278,7 @@ impl Scenario {
             )],
             reasoning: None,
             abort_after_chunks: None,
+            on_payload_service_tier: None,
             simple: false,
         }
     }
@@ -311,6 +313,11 @@ impl Scenario {
         self.abort_after_chunks = Some(chunks);
         self
     }
+
+    fn on_payload_service_tier(mut self, service_tier: Option<&str>) -> Self {
+        self.on_payload_service_tier = Some(service_tier.map(str::to_owned));
+        self
+    }
 }
 
 async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) {
@@ -333,6 +340,12 @@ async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) {
     if let Some(chunks) = scenario.abort_after_chunks {
         request["abortAfterChunks"] = json!(chunks);
     }
+    if let Some(service_tier) = &scenario.on_payload_service_tier {
+        request["onPayloadServiceTier"] = service_tier
+            .as_ref()
+            .map(|service_tier| Value::String(service_tier.clone()))
+            .unwrap_or(Value::Null);
+    }
     let expected = oracle.request(&request);
     assert_eq!(expected["ok"], Value::Bool(true), "oracle failed: {expected}");
     let expected = &expected["output"];
@@ -349,7 +362,24 @@ async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) {
         }
         _ => RecordingFetch::new(scenario.responses.clone()),
     };
-    let options = stream_options(&scenario.stream, &scenario.extra, fetch.clone(), signal.clone());
+    let mut options = stream_options(&scenario.stream, &scenario.extra, fetch.clone(), signal.clone());
+    if let Some(service_tier) = scenario.on_payload_service_tier.clone() {
+        options.request.on_payload = Some(Arc::new(move |mut payload, _model| {
+            let service_tier = service_tier.clone();
+            Box::pin(async move {
+                let payload = payload.as_object_mut().expect("Responses request payload is an object");
+                if let Some(service_tier) = service_tier {
+                    payload.insert(
+                        "service_tier".into(),
+                        pi_js_compat::js_json::JsValue::String(service_tier.into()),
+                    );
+                } else {
+                    payload.shift_remove(&pi_js_compat::js_json::JsString::from("service_tier"));
+                }
+                Ok(Some(pi_js_compat::js_json::JsValue::Object(payload.clone())))
+            })
+        }));
+    }
 
     let stream = if scenario.simple {
         let reasoning = scenario
@@ -664,6 +694,64 @@ async fn responses_options_match_frozen_selection_empty_session_and_sdk_retry() 
             ]),
     )
     .await;
+    run_scenario(
+        &mut source,
+        Scenario::new(204, base_model("openai", "gpt-5.5", true), &text)
+            .stream(json!({"maxRetries":0}))
+            .responses(vec![
+                ScriptedResponse::json(429, r#"{"error":{"message":"Rate limit reached"}}"#)
+                    .with_header("retry-after", "520526"),
+            ]),
+    )
+    .await;
+
+    run_scenario(
+        &mut source,
+        Scenario::new(205, base_model("openrouter", "deepseek/deepseek-v4-pro", true), &text).responses(vec![
+            ScriptedResponse::json(402, r#"{"error":{"message":"Insufficient credits"}}"#),
+        ]),
+    )
+    .await;
+
+    let streamed_rate_limit = vec![
+        json!({"type":"response.created","response":{"id":"resp_rate_limited"}}),
+        json!({"type":"error","code":"rate_limit_exceeded","message":"Rate limit reached for gpt-6-luna in organization org-test on tokens per min (TPM): Limit 100000, Used 93334, Requested 26472. Please try again in 142h36m11.52s."}),
+    ];
+    run_scenario(
+        &mut source,
+        Scenario::new(206, base_model("openai", "gpt-6-luna", true), &streamed_rate_limit),
+    )
+    .await;
+
+    run_scenario(
+        &mut source,
+        Scenario::new(207, base_model("openai", "gpt-5.5", true), &text).on_payload_service_tier(Some("priority")),
+    )
+    .await;
+    run_scenario(
+        &mut source,
+        Scenario::new(208, base_model("openai", "gpt-5.5", true), &text)
+            .extra(json!({"serviceTier":"priority"}))
+            .on_payload_service_tier(None),
+    )
+    .await;
+
+    let routing_model = model_with_compat(
+        "openrouter",
+        "deepseek/deepseek-v4-pro",
+        json!({"openRouterRouting":{"zdr":true}}),
+    );
+    run_scenario(&mut source, Scenario::new(209, routing_model, &text)).await;
+
+    let mut extended_reasoning_model = base_model("openai", "gpt-5.5", true);
+    extended_reasoning_model["thinkingLevelMap"] = json!({"max":"max","ultra":"ultra"});
+    for (index, reasoning) in ["max", "ultra"].into_iter().enumerate() {
+        run_scenario(
+            &mut source,
+            Scenario::new(210 + index as i64, extended_reasoning_model.clone(), &text).reasoning(reasoning),
+        )
+        .await;
+    }
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::render_utils::{
-    get_text_output, link_path, normalize_display_text, replace_tabs, shorten_path, str_value,
+    format_read_line_range, get_text_output, link_path, normalize_display_text, replace_tabs, shorten_path, str_value,
 };
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
@@ -49,6 +49,25 @@ fn str_value_maps_types_like_the_source() {
 fn replace_tabs_and_normalize_display_text() {
     assert_eq!(replace_tabs(&JsString::from("a\tb\t\tc")), "a   b      c");
     assert_eq!(normalize_display_text(&JsString::from("a\r\nb\rc")), "a\nbc");
+}
+
+#[test]
+fn format_read_line_range_accepts_finite_numeric_strings() {
+    assert_eq!(format_read_line_range(None, None), "");
+    let offset = JsValue::from(json!("25"));
+    let limit = JsValue::from(json!("13"));
+    assert_eq!(format_read_line_range(Some(&offset), Some(&limit)), ":25-37");
+    assert_eq!(format_read_line_range(None, Some(&limit)), ":1-13");
+    let empty = JsValue::from(json!(" "));
+    assert_eq!(format_read_line_range(Some(&offset), Some(&empty)), "");
+}
+
+#[test]
+fn normalize_display_text_removes_ansi_and_c1_controls() {
+    assert_eq!(
+        normalize_display_text(&JsString::from("a\u{1b}[31mred\u{1b}[0m\u{7f}\u{80}\r\nb")),
+        "ared\nb"
+    );
 }
 
 #[test]

@@ -156,6 +156,7 @@ compat_record!(OpenAIResponsesCompat, ResponsesWire, ResponsesCatalog {
     supports_developer_role: bool => "supportsDeveloperRole",
     send_session_id_header: bool => "sendSessionIdHeader",
     supports_long_cache_retention: bool => "supportsLongCacheRetention",
+    open_router_routing: OpenRouterRouting => "openRouterRouting",
 });
 
 compat_record!(AnthropicMessagesCompat, AnthropicWire, AnthropicCatalog {

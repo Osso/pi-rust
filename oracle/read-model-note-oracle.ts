@@ -4,7 +4,7 @@ type ReadApi = { createReadToolDefinition(cwd: string, options: {
     autoResizeImages: boolean;
     operations: { access(): Promise<void>; detectImageMimeType(): Promise<string>; readFile(): Promise<Buffer> };
 }): { execute(id: string, args: { path: string }, signal: undefined, update: undefined,
-    context: { model: { input: string[] } } | undefined): Promise<unknown> } };
+    context: { model: { id: string; input: string[] } } | undefined): Promise<unknown> } };
 
 void runOracle(async (module, request) => {
     const api = module as unknown as ReadApi;
@@ -19,7 +19,7 @@ void runOracle(async (module, request) => {
                 readFile: async () => Buffer.from("not-an-image"),
             },
         });
-        const context = input.input ? { model: { input: input.input } } : undefined;
+        const context = input.input ? { model: { id: "fixture", input: input.input } } : undefined;
         results.push(await definition.execute("image-note", { path: "image" }, undefined, undefined, context));
     }
     return results;

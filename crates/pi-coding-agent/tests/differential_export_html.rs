@@ -74,6 +74,67 @@ fn differential_export_from_file_matches_byte_for_byte() {
     export_fixture::run_export_probe("differential_export_probe", package.path());
 }
 
+#[test]
+fn differential_read_line_range_in_html_preview_matches_frozen() {
+    let package = export_fixture::fixture_package_dir();
+    export_fixture::run_export_probe("differential_read_line_range_export_probe", package.path());
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn differential_read_line_range_export_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use pi_coding_agent::core::export_html::{ExportOptions, export_from_file};
+
+    let directory = tempfile::tempdir().expect("temporary export directory");
+    let input_path = directory.path().join("read-range.jsonl");
+    let fixture = fs::read_to_string(fixture_path())
+        .expect("read fixture")
+        .lines()
+        .map(|line| {
+            let mut entry: Value = serde_json::from_str(line).expect("fixture entry");
+            if let Some(content) = entry["message"]["content"].as_array_mut() {
+                for block in content {
+                    if block["type"] == "toolCall" && block["name"] == "read" {
+                        block["arguments"]["offset"] = json!("25");
+                        block["arguments"]["limit"] = json!("13");
+                    }
+                }
+            }
+            serde_json::to_string(&entry).expect("serialize fixture entry")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&input_path, fixture).expect("write fixture");
+
+    let mut oracle = Oracle::new();
+    let expected = oracle.request(
+        "exportFromFile",
+        json!({
+            "inputPath": input_path.display().to_string(),
+            "outputPath": directory.path().join("source.html").display().to_string(),
+            "themeName": "dark",
+        }),
+    );
+    assert_eq!(expected["ok"], json!(true), "oracle export failed: {expected}");
+
+    let output_path = directory.path().join("native.html");
+    export_from_file(
+        &JsString::from(input_path.display().to_string()),
+        Some(ExportOptions {
+            output_path: Some(JsString::from(output_path.display().to_string())),
+            theme_name: Some("dark".into()),
+            ..ExportOptions::default()
+        }),
+    )
+    .await
+    .expect("native export");
+    let actual_html = fs::read_to_string(output_path).expect("read native HTML");
+    assert_same_html(&actual_html, expected["html"].as_str().expect("oracle HTML"), "dark");
+}
+
 #[tokio::test]
 #[ignore = "child process probe"]
 async fn differential_export_probe() {
@@ -87,6 +148,11 @@ async fn differential_export_probe() {
     let input = dir.path().join("numeric-session.jsonl");
     let fixture = fs::read_to_string(fixture_path()).unwrap();
     let fixture = fixture.replace("\"arguments\":{", "\"arguments\":{\"2\":2.0,\"1\":1.0,");
+    let fixture = fixture.replace(
+        "\"path\":\"src/a.ts\"",
+        "\"path\":\"src/a.ts\",\"offset\":\"25\",\"limit\":\"13\"",
+    );
+    assert!(fixture.contains("\"offset\":\"25\""));
     // Append arbitrary details to an existing message without changing session topology.
     let fixture = fixture
         .lines()
