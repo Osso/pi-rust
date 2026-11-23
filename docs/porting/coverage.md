@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 347, `gap` 20, `partial` 0, `todo` 479.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 347, `gap` 20, `partial` 1, `todo` 478.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -802,7 +802,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/utils/pi-user-agent.ts` | 4 | 0 | done | `crates/pi-coding-agent-base/src/utils/pi_user_agent.rs` | Differential 26005; runtime token is `rust`; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/shell.ts` | 236 | 3 | todo | `crates/pi-coding-agent-base/src/utils/shell.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/shell.rs`; Shell resolution, PATH env, output sanitization, tracked process-group kill; behavioral tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/sleep.ts` | 18 | 0 | done | `crates/pi-coding-agent-base/src/utils/sleep.rs` | Focused timing/abort tests; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/utils/syntax-highlight.ts` | 152 | 1 | todo | `crates/pi-coding-agent-base/src/utils/syntax_highlight/` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/syntax_highlight/`; render + engine; all 189 generated grammars raw-differentialed; themed cases per grammar; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/utils/syntax-highlight.ts` | 152 | 1 | partial | `crates/pi-coding-agent-base/src/utils/syntax_highlight/` | Re-pin delta: apply formatters separately to nonempty lines in multiline tokens; behavioral regression added. Targeted verification pending. [Traceability](traceability/syntax-highlight.md). |
 | `coding-agent/src/utils/terminal-current-directory.ts` | 13 | 0 | done | `crates/pi-coding-agent-base/src/utils/terminal_current_directory.rs` | Differential 26006; focused tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/tools-manager.ts` | 67 | 3 | done | `crates/pi-coding-agent-base/src/utils/tools_manager.rs` | Whole common-pin PATH-only lookup/ensure; old managed-bin/config/HOME/HTTP/download/install code and tests removed. Eight frozen lookup/console/probe cases +explicit default-maxBuffer runtime-gap case, Android native unit, caller7/0 and workspace all-target0/0. Typed invalid tool values excluded. [Map](traceability/tools-manager.md). |
 | `coding-agent/src/utils/utf8-boundary.ts` | 31 | — | todo | — | new on master |

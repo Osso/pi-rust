@@ -1,6 +1,6 @@
 # Coding-agent syntax-highlight — Q18 native UTF-16
 
-Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, `highlight.js@10.7.3`.
+Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `258073c32c31095f6c887f64585f3820893aa130`, `highlight.js@10.7.3`.
 
 `mod.rs` owns the native formatter/options/error API and HTML renderer; `hljs.rs` interprets generated grammars over `JsString` and shared `pi_js_compat::js_regex::JsRegex`. The scalar Plain/Fancy engines and their regex translation module are removed, not retained as alternate paths. Immutable generated grammar metadata remains scalar; runtime code, captures, buffers, dynamic regexes, keywords and emitted HTML retain UTF-16 units without encoding.
 
@@ -12,9 +12,13 @@ Frozen source: `packages/coding-agent/src/utils/syntax-highlight.ts` at `4f9e6f8
 | registered name/alias lookup | `supports_language(&JsString)` | existing supports cases, raw unknown names |
 | legacy UTF-16 RegExp with `m` / `mi` | shared `JsRegex` directly | all-grammar differential; raw code in 19 languages/aliases and 5-language insertion matrix |
 | text buffering, captures, zero-width advance | native `JsString` slices and single-unit advancement | lone high/low units, valid pairs, replacement character, mixed pairs; no scalar roundtrip |
-| span stack, class extraction, formatter inheritance, dot/dash prefixes | `render_highlighted_html` | existing render differential, raw text/scopes, JS whitespace in attributes |
+| span stack, class extraction, formatter inheritance, dot/dash prefixes; apply formatter to each nonempty line separately | `render_highlighted_html`, `format_each_line` | multiline-token behavioral test, common-pin render differential, raw text/scopes, JS whitespace in attributes |
 | inherited `constructor` scope identity | native identity formatter | existing ReasonML corpus and raw HTML scope case; preserved source behavior |
 | HTML entities and consumed lengths | shared [HTML decoder](html.md) | numeric surrogate/astral values, unit offsets and raw entity suffixes |
+
+## Re-pin delta: multiline token formatting
+
+The 258073c32 source formats each nonempty line in a highlighted text buffer separately. Rust now keeps newlines outside formatter calls. `suite_interactive syntax_highlight::` and the common-pin renderer differential are pending.
 
 ## Grammar integrity and performance
 
