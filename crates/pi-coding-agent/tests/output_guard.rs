@@ -35,6 +35,16 @@ fn writes_raw_stdout_in_order_and_reports_takeover_state() {
 }
 
 #[test]
+fn preserves_an_astral_character_at_a_raw_stdout_chunk_boundary() {
+    let (stdout, _) = probe();
+    let text = format!("{}😀Z\n", "a".repeat(1023));
+    assert!(
+        stdout.contains(&text),
+        "raw stdout must preserve the complete UTF-8 character"
+    );
+}
+
+#[test]
 #[ignore = "child process probe"]
 fn output_guard_probe_child() {
     if !env_probe::in_probe() {
@@ -48,6 +58,7 @@ fn output_guard_probe_child() {
     restore_stdout();
     let after_second_restore = is_stdout_taken_over();
     write_raw_stdout(&format!("{}\n", "b".repeat(2050)));
+    write_raw_stdout(&format!("{}😀Z\n", "a".repeat(1023)));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

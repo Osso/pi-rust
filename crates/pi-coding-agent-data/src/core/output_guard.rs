@@ -166,12 +166,13 @@ mod tests {
     }
 
     #[test]
-    fn cuts_astral_characters_at_the_utf16_boundary_like_slice() {
-        let text = format!("{}\u{1F600}", "a".repeat(1023));
+    fn keeps_surrogate_pairs_together_at_the_utf16_boundary() {
+        let text = format!("{}😀Z\n", "a".repeat(1023));
         let chunks = split_raw_stdout_text(&text);
         assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0], format!("{}\u{fffd}", "a".repeat(1023)));
-        assert_eq!(chunks[1], "\u{fffd}");
+        assert_eq!(chunks[0], "a".repeat(1023));
+        assert_eq!(chunks[1], "😀Z\n");
+        assert_eq!(chunks.concat(), text);
     }
 
     #[test]
