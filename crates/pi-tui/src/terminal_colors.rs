@@ -105,11 +105,9 @@ pub fn parse_terminal_color_scheme_report(data: impl Into<JsString>) -> Option<T
         if let Some(tail) = remaining.strip_prefix("\x1b[?997;1n") {
             scheme = Some(TerminalColorScheme::Dark);
             remaining = tail;
-        } else if let Some(tail) = remaining.strip_prefix("\x1b[?997;2n") {
-            scheme = Some(TerminalColorScheme::Light);
-            remaining = tail;
         } else {
-            return None;
+            remaining = remaining.strip_prefix("\x1b[?997;2n")?;
+            scheme = Some(TerminalColorScheme::Light);
         }
     }
     scheme
