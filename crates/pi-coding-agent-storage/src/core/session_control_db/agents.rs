@@ -2577,7 +2577,14 @@ pub fn update_multi_agent_agent_activity(
     let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert("lastActivity".into(), last_activity.cloned().unwrap_or(JsValue::Null));
-    update_multi_agent_agent_metadata(&control_db_path, session_path, agent_id, &metadata, updated_at, None)
+    update_multi_agent_agent_metadata(
+        &control_db_path,
+        session_path,
+        agent_id,
+        &metadata,
+        Some(updated_at),
+        None,
+    )
 }
 
 /// `updateMultiAgentAgentCurrentActivity`.
@@ -2606,7 +2613,7 @@ pub fn update_multi_agent_agent_current_activity(
         session_path,
         agent_id,
         &metadata,
-        updated_at,
+        Some(updated_at),
         Some(ownership),
     )
 }
@@ -2630,9 +2637,23 @@ pub fn update_multi_agent_agent_model(
         session_path,
         agent_id,
         &metadata,
-        updated_at,
+        Some(updated_at),
         Some(ownership),
     )
+}
+
+/// `updateMultiAgentAgentDisplayName`.
+pub fn update_multi_agent_agent_display_name(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    agent_id: &JsString,
+    display_name: &JsString,
+) -> Result<Option<JsValue>, ControlDbError> {
+    let session_path: &JsString = &session_path.into();
+    let control_db_path = control_db_path.into();
+    let mut metadata = JsObject::new();
+    metadata.insert("displayName".into(), JsValue::String(display_name.clone()));
+    update_multi_agent_agent_metadata(&control_db_path, session_path, agent_id, &metadata, None, None)
 }
 
 /// `updateMultiAgentAgentSlot`.
@@ -2648,7 +2669,14 @@ pub fn update_multi_agent_agent_slot(
     let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert("slot".into(), slot.cloned().unwrap_or(JsValue::Null));
-    update_multi_agent_agent_metadata(&control_db_path, session_path, agent_id, &metadata, updated_at, None)
+    update_multi_agent_agent_metadata(
+        &control_db_path,
+        session_path,
+        agent_id,
+        &metadata,
+        Some(updated_at),
+        None,
+    )
 }
 
 /// `updateMultiAgentAgentTranscript`.
@@ -2664,7 +2692,14 @@ pub fn update_multi_agent_agent_transcript(
     let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert("transcript".into(), transcript.cloned().unwrap_or(JsValue::Null));
-    update_multi_agent_agent_metadata(&control_db_path, session_path, agent_id, &metadata, updated_at, None)
+    update_multi_agent_agent_metadata(
+        &control_db_path,
+        session_path,
+        agent_id,
+        &metadata,
+        Some(updated_at),
+        None,
+    )
 }
 
 fn update_multi_agent_agent_metadata(
@@ -2672,7 +2707,7 @@ fn update_multi_agent_agent_metadata(
     session_path: &JsString,
     agent_id: &JsString,
     metadata: &JsObject,
-    updated_at: &JsString,
+    updated_at: Option<&JsString>,
     activity_ownership: Option<&crate::core::multi_agent_store::AgentCurrentActivityOwner>,
 ) -> Result<Option<JsValue>, ControlDbError> {
     with_control_db(control_db_path, |db| {
@@ -2684,13 +2719,16 @@ fn update_multi_agent_agent_metadata(
             else {
                 return Ok(None);
             };
+            let effective_updated_at = updated_at
+                .cloned()
+                .unwrap_or_else(|| JsString::from(row_updated_at.as_str()));
             apply_metadata_patch(&mut agent, metadata, updated_at);
             let serialized = js_json::stringify_lossless(&JsValue::Object(agent.clone()));
             let update = MetadataUpdate {
                 data: &data,
                 row_updated_at: &row_updated_at,
                 serialized: &serialized,
-                updated_at,
+                updated_at: &effective_updated_at,
                 activity_ownership,
             };
             let changed = persist_metadata_update(db, session_path, agent_id, &update)?;
@@ -2742,7 +2780,7 @@ fn read_metadata_agent(
     Ok(Some(agent))
 }
 
-fn apply_metadata_patch(agent: &mut JsObject, metadata: &JsObject, updated_at: &JsString) {
+fn apply_metadata_patch(agent: &mut JsObject, metadata: &JsObject, updated_at: Option<&JsString>) {
     for (key, value) in metadata {
         if value.is_null() {
             agent.shift_remove(key);
@@ -2750,7 +2788,9 @@ fn apply_metadata_patch(agent: &mut JsObject, metadata: &JsObject, updated_at: &
             agent.insert(key.clone(), value.clone());
         }
     }
-    agent.insert("updatedAt".into(), JsValue::String(updated_at.clone()));
+    if let Some(updated_at) = updated_at {
+        agent.insert("updatedAt".into(), JsValue::String(updated_at.clone()));
+    }
 }
 
 struct MetadataUpdate<'a> {
