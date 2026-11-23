@@ -374,7 +374,9 @@ async fn aborts_before_the_request() {
     assert_eq!(message.stop_reason, StopReason::Aborted);
     assert_eq!(
         message.error_message.as_ref(),
-        Some(&pi_js_compat::js_json::JsString::from("Request aborted"))
+        Some(&pi_js_compat::js_json::JsString::from(
+            "Request aborted: This operation was aborted (20)",
+        ))
     );
     assert_eq!(fetch.request_count(), 1);
     assert!(message.diagnostics.is_none());
