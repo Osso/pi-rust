@@ -121,3 +121,14 @@ concurrent environment readers (root cause and proof in
 [test-infrastructure.md](test-infrastructure.md#6-self_restart-suite-corruption-flake-root-cause-commandext-exec)).
 `nix::unistd::execve` gives the same `execve` semantics (same PID, no PATH search) without touching
 `environ`. Non-UTF-8 environment entries follow Node's lossy decoding via `process_env::vars()`.
+
+## Re-pin 258073c32: interrupted-run marker
+
+VERIFIED: pinned commit `a4f72e9a6` adds optional `interruptedRun` to the restart request, writes `PI_SELF_RESTART_INTERRUPTED_RUN` as `1` only for true, consumes and deletes that variable, and persists `{ interruptedRun: boolean }` on each displayed `self_restart` notice. Rust carries `Option<bool>` before the environment boundary; a consumed handoff always contains `Some(true|false)`, while a direct request can preserve an absent property.
+
+| Frozen boundary | Rust mapping | Bidirectional proof |
+|---|---|---|
+| `buildSelfRestartEnv` / `consumeSelfRestartRequest` | `build_self_restart_env` / `consume_self_restart_request`, `ENV_SELF_RESTART_INTERRUPTED_RUN` | `self_restart_process::environment_order_boundary_matches_actual_frozen_builder_in_both_directions` compares actual TS/Rust env ordering and TS-built→Rust-consumed and Rust-built→TS-consumed handoffs. `self_restart_state::restart_consumption_matches_frozen_empty_numeric_and_environment_cleanup_branches` checks absent, exact `1`, empty, and non-`1` values. |
+| `appendSelfRestartNotice` / `appendRestartNotice` | `append_self_restart_notice` stores the boolean in `CustomMessageEntry.details` | `self_restart::restart_notice_reopen_matches_the_actual_frozen_module` checks TS-written→Rust-read and Rust-written→TS-read notice details, including true and false. |
+
+UNVERIFIED: focused tests and touched-crate Clippy have not run for this delta yet. The active-session producer and continuation consumer belong to the separate `agent-session-runtime` lane.

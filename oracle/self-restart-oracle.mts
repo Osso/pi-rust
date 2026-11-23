@@ -12,14 +12,37 @@ const { SessionManager } = await import(
 );
 
 interface Request {
-	root: string;
+	mode?: "read";
+	root?: string;
+	sessionFile?: string;
 	prompt?: string;
-	oldPid: "same" | number;
+	oldPid?: "same" | number;
+	interruptedRun?: boolean;
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
 	try {
 		const request = JSON.parse(line) as Request;
+		if (request.mode === "read") {
+			if (!request.sessionFile) throw new Error("sessionFile is required for read mode");
+			const reopened = SessionManager.open(request.sessionFile);
+			const notice = reopened.getEntries().find(
+				(entry) => entry.type === "custom_message" && entry.customType === "self_restart",
+			);
+			const response = {
+				notice: notice
+					? {
+							customType: notice.customType,
+							content: notice.content,
+							display: notice.display,
+							details: notice.details,
+						}
+					: null,
+			};
+			console.log(JSON.stringify(response));
+			continue;
+		}
+		if (!request.root) throw new Error("root is required for write mode");
 		const manager = SessionManager.create(
 			request.root,
 			join(request.root, "sessions"),
@@ -28,6 +51,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			sessionFile: manager.getSessionFile(),
 			prompt: request.prompt,
 			oldPid: request.oldPid === "same" ? process.pid : request.oldPid,
+			interruptedRun: request.interruptedRun,
 		});
 		manager.appendMessage({ role: "assistant", content: [], timestamp: 0 });
 		const reopened = SessionManager.open(manager.getSessionFile());
@@ -37,11 +61,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 		console.log(
 			JSON.stringify({
 				pid: process.pid,
+				sessionFile: manager.getSessionFile(),
 				notice: notice
 					? {
 							customType: notice.customType,
 							content: notice.content,
 							display: notice.display,
+							details: notice.details,
 						}
 					: null,
 			}),

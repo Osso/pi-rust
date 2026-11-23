@@ -167,6 +167,7 @@ fn consumer_error(consumer: &str) -> pi_ai::request::CallbackError {
                     session_file: "/session.jsonl".into(),
                     prompt: None,
                     old_pid: None,
+                    interrupted_run: None,
                 },
                 &pi_coding_agent::core::self_restart::SelfRestartDependencies::default(),
             ))

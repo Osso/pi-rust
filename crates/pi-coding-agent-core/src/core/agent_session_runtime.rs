@@ -189,6 +189,7 @@ fn default_process_restarter() -> ProcessRestarter {
                 session_file: options.session_file,
                 prompt: options.prompt,
                 old_pid: None,
+                interrupted_run: None,
             };
             crate::core::self_restart::restart_current_process(
                 request,

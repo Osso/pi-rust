@@ -21,6 +21,7 @@ fn request() -> SelfRestartRequest {
         session_file: JsString::from("/tmp/session.jsonl"),
         prompt: None,
         old_pid: None,
+        interrupted_run: None,
     }
 }
 
