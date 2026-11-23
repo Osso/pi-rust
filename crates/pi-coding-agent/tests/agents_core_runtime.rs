@@ -33,7 +33,7 @@ use pi_coding_agent::core::multi_agent_store::{
     AgentLifecycle, AgentSnapshot, MultiAgentStore, MultiAgentStoreOptions, SessionPersistence,
 };
 use pi_coding_agent::core::session_control_db::{
-    get_control_db_path, list_runtime_mailbox_messages, read_multi_agent_agent,
+    get_control_db_path, list_runtime_mailbox_messages, read_multi_agent_agent, write_session_metadata,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, SharedSessionManager};
 use pi_js_compat::js_json as json;
@@ -1657,6 +1657,61 @@ async fn mailbox_delivers_to_child_session_and_records_outbound_message() {
         Some(JsString::from("child"))
     );
     assert_eq!(runtime_rows[0].sender.agent_id, None);
+}
+
+#[tokio::test]
+async fn send_agent_message_rejects_completed_direct_child_without_queueing() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let mut child = seed_child(&store, &test, "child", "child-session");
+    child.lifecycle = AgentLifecycle::Completed;
+    child.revision += 1;
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+
+    let timestamp = pi_coding_agent::utils::iso_time::now_iso_string();
+    let session_metadata = json!({
+        "sessionPath": format!("{}/child.jsonl", test.cwd),
+        "id": "child-session",
+        "cwd": test.cwd,
+        "createdAt": timestamp,
+        "modifiedAt": pi_coding_agent::utils::iso_time::now_iso_string(),
+        "messageCount": 0,
+        "firstMessage": "",
+    });
+    let session_metadata = pi_js_compat::js_json::from_value(&session_metadata).unwrap();
+    write_session_metadata(&test.control_db_path, &session_metadata).unwrap();
+
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    for (to_session_id, target) in [
+        (None, "child"),
+        (Some(JsString::from("child-session")), "child in session child-session"),
+    ] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                file_refs: None,
+                message: "do not queue".into(),
+                thread_id: None,
+                to_agent_id: "child".into(),
+                to_session_id,
+                to_host: None,
+            },
+            Some(&ctx),
+            None,
+        )
+        .expect("send result");
+
+        assert_eq!(
+            text(&result),
+            format!("Could not send agent message to {target}: agent is closed; use attach_session_agent.")
+        );
+        assert_eq!(result.is_error, Some(true));
+        let details = result.details.expect("result details");
+        assert_eq!(details["message"]["status"], json!("failed"));
+        assert_eq!(details["message"]["body"], json!("do not queue"));
+        assert!(store.list_mailbox_messages().is_empty());
+        assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

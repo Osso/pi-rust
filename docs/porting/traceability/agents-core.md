@@ -91,6 +91,8 @@ Send/contact-parent/current-sender helpers, failed transport handling, mirror bi
 
 Proof: runtime canonical mailbox delivery/parent-contact/callback/route-error/empty-session/parent-header/detached-mirror tests, drift observer regression and existing deterministic registration/list cases. [Route](session-message-route.md), [mailbox-tool](mailbox-tools.md), [control DB](session-control-db.md) and [mailbox acceptance](runtime-mailbox-acceptance.md) retain frozen bidirectional persistence proof. Storage algorithms were not changed in this lane.
 
+The 258073c32 messaging delta rejects a completed direct child before it can mutate either mailbox. The direct and explicit-session routes return the exact closed-agent error and leave both queues unchanged. Storage-side main-child addressing is assigned to the storage2 lane. Proof pending: `agents_core_runtime::send_agent_message_rejects_completed_direct_child_without_queueing`.
+
 ### Wait notifications and coordination (2138–2524)
 
 Wait wake variants, watcher, exported wait/consume functions, coordination recipient/claim/channel helpers, terminal notification listing/consumption and in-flight predicate map to `wait_runtime.rs` and `shared.rs`.
