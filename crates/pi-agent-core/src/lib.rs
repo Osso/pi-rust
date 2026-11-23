@@ -12,8 +12,9 @@ pub use harness::session::uuid::uuidv7;
 pub use agent::types::*;
 pub use agent::{
     Agent, AgentEventSink, AgentEventStream, AgentInitialState, AgentListener, AgentOptions, ContinueOptions,
-    PrepareNextTurnSignalHook, PromptInput, ProxyAssistantMessageEvent, ProxyStreamOptions, agent_loop,
-    agent_loop_continue, restored_pending_tool_message, run_agent_loop, run_agent_loop_continue, stream_proxy,
+    PrepareNextTurnSignalHook, PromptInput, ProxyAssistantMessageEvent, ProxyStreamOptions, STEERING_INTERRUPTION_NOTE,
+    agent_loop, agent_loop_continue, is_tool_result_text_too_large, restored_pending_tool_message, run_agent_loop,
+    run_agent_loop_continue, stream_proxy,
 };
 pub use harness::agent_harness::*;
 pub use harness::compaction::{

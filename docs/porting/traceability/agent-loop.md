@@ -27,3 +27,15 @@ New actual-source `model_registry_agent_stream_throw::low_level_default_loops_pr
 | emitToolExecutionEnd / Start / createToolResultMessage / emitToolResultMessage | corresponding snake_case functions | exact differential event/message output |
 
 Typed boundaries retain owned native UTF-16 messages and arbitrary argument/detail JSON. JSON-object tool argument shape remains an explicit typed-input exclusion. Native iterator-return callbacks now preserve synchronous/asynchronous close failures and continued producer-future lifetime, proven by nine frozen scenarios (agent-core-api-repin.md). Immutable partial snapshots/owned return values follow approved rules; no dropped-receiver-only cleanup claim remains.
+
+## Re-pin 258073c32 delta
+
+| Changed behavior | Rust mapping | Behavioral proof |
+|---|---|---|
+| Continue a restored pending tool batch with a new `turn_start` after its prior `turn_end` | `resume_pending_tool_batch` | `differential_agent_loop::agent_loop_scenarios_match_the_pinned_typescript_source`; initial RED showed the missing event |
+| Aborted sequential and parallel batches still produce a tool result and start/end event for each call; calls not yet started do not execute | `prepare_tool_call`, `execute_tool_calls_sequential`, `build_parallel_entry` | `agent_loop::aborted_tool_batches_emit_results_for_every_call` |
+| Preserve explicit `afterToolCall.details: null` | `apply_after_tool_call_result` | `agent_loop::after_tool_call_can_replace_details_with_null` |
+| Cap text at 11,264 Node-UTF8 bytes / 2,010 lines; cap serialized details separately at 1 MiB and omit the old `maxLines` field | `agent::tool_result_cap` | `agent_loop::caps_tool_result_text_*`, `caps_tool_result_details_with_a_capped_preview`, and `js_details_at_storage_boundary_are_not_truncated` |
+| End a steered request after a completed thinking/text block, retain that block, append the fixed interruption note, and preserve immediate abort for tool calls or before a block | `stream_assistant_response`, `consume_assistant_stream` | `agent::steering_waits_for_a_thinking_block_and_replays_its_completed_content`, `agent::steering_waits_for_a_text_block_and_replays_its_completed_content`, `agent::steering_aborts_before_a_block_and_during_a_tool_call` |
+
+The focused `agent_loop::` suite passes 48 tests. The new-pin agent-loop differential passes. Detailed module exports for the two extracted helpers: [steering interruption](steering-interruption.md) and [tool result cap](tool-result-cap.md).

@@ -81,3 +81,54 @@ async fn processes_agent_end_follow_up_before_continuing_terminal_tool_result_ta
     });
     assert!(queued);
 }
+
+#[tokio::test]
+async fn continues_an_empty_transcript_from_queued_steering() {
+    let requests = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let requests_hook = Arc::clone(&requests);
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(Arc::new(move |_model, context, _options| {
+            requests_hook
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(context.messages).unwrap());
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                sender.push(pi_ai::types::AssistantMessageEvent::Done {
+                    reason: pi_ai::types::DoneReason::Stop,
+                    message: text_assistant("Processed"),
+                });
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+    agent.steer(AgentMessage::User(user("Idle steering")));
+
+    agent
+        .continue_run(ContinueOptions {
+            process_queued_messages_first: true,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(requests.lock().unwrap()[0][0]["content"], "Idle steering");
+    assert_eq!(
+        agent.messages().iter().map(AgentMessage::role).collect::<Vec<_>>(),
+        vec!["user", "assistant"]
+    );
+}
+
+#[tokio::test]
+async fn clear_all_queues_returns_steering_then_follow_up_messages() {
+    let agent = Agent::new(AgentOptions::default()).unwrap();
+    let steering = AgentMessage::User(user_block("steering"));
+    let follow_up = AgentMessage::User(user_block("follow-up"));
+    agent.steer(steering.clone());
+    agent.follow_up(follow_up.clone());
+
+    assert_eq!(agent.clear_all_queues(), vec![steering, follow_up]);
+    assert!(!agent.has_queued_messages());
+}
