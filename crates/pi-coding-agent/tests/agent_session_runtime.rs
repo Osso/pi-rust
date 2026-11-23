@@ -1347,6 +1347,55 @@ async fn import_does_not_inherit_stale_metadata_or_historical_jsonl_names() {
 }
 
 #[tokio::test]
+async fn importing_a_session_with_a_colliding_name_preserves_the_existing_session() {
+    let harness = build_harness(false, false).await;
+    let session_dir = lock_session_manager(&harness.runtime.session().session_manager_handle())
+        .get_session_dir()
+        .to_owned();
+    let session_dir = encode_node_utf8(&session_dir);
+    let session_dir = std::path::Path::new(&session_dir);
+    let import_dir = harness._temp.path().join("import");
+    let stored_path = session_dir.join("collision.jsonl");
+    let import_path = import_dir.join("collision.jsonl");
+    std::fs::create_dir_all(&import_dir).expect("import dir");
+    let header = |id: &str| {
+        json!({
+            "type": "session",
+            "version": 3,
+            "id": id,
+            "timestamp": "2026-08-23T00:00:00.000Z",
+            "cwd": harness._temp.path().display().to_string(),
+        })
+        .to_string()
+            + "\n"
+    };
+    let stored_session = header("stored");
+    std::fs::write(&stored_path, &stored_session).expect("stored session");
+    std::fs::write(&import_path, header("imported")).expect("import source");
+
+    harness
+        .runtime
+        .import_from_jsonl(&JsString::from(&import_path.display().to_string()), None)
+        .await
+        .expect("import");
+
+    assert_eq!(
+        std::fs::read_to_string(&stored_path).expect("stored transcript"),
+        stored_session
+    );
+    let imported_path = session_dir.join("collision-1.jsonl");
+    assert_eq!(
+        harness.runtime.session().session_file(),
+        Some(JsString::from(&imported_path.display().to_string()))
+    );
+    assert!(
+        std::fs::read_to_string(imported_path)
+            .expect("imported transcript")
+            .contains("\"id\":\"imported\"")
+    );
+}
+
+#[tokio::test]
 async fn fork_does_not_inherit_the_parent_session_name() {
     let harness = build_harness(false, false).await;
     let control_db_path = attach_control_db(&harness);

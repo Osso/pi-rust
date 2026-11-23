@@ -1,5 +1,8 @@
 //! Port of `packages/coding-agent/src/core/agent-session-runtime.ts`.
 
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{BoxFuture, CallbackError};
@@ -24,7 +27,9 @@ use crate::core::session_control_db::assert_main_session_runtime_available;
 use crate::core::session_cwd::{assert_session_cwd_exists, find_nearest_existing_cwd};
 pub use crate::core::session_errors::SessionImportFileNotFoundError;
 use crate::core::session_manager::{SessionManager, SharedSessionManager};
-use crate::utils::paths::{PathInputOptions, process_cwd, resolve_path};
+use crate::utils::paths::{
+    PathInputOptions, node_basename, node_extname, node_join, node_resolve, process_cwd, resolve_path,
+};
 
 /// Result returned by runtime creation.
 pub struct CreateAgentSessionRuntimeResult {
@@ -1047,8 +1052,7 @@ impl AgentSessionRuntime {
         if !std::path::Path::new(&encode_node_utf8(&session_dir)).exists() {
             create_import_session_directory(&session_dir)?;
         }
-        let file_name = crate::utils::paths::node_basename(&resolved);
-        let destination_path = crate::utils::paths::node_join(&session_dir, file_name);
+        let destination_path = import_destination_path(&resolved, &session_dir)?;
         if self
             .emit_before_switch(SessionSwitchReason::Resume, Some(destination_path.clone()))
             .await
@@ -1124,13 +1128,48 @@ impl AgentSessionRuntime {
 /// Copies an imported session file. `copyFileSync` treats source and destination
 /// that name the same file as a no-op, which is reachable once the caller
 /// compares lexical `path.resolve` paths instead of canonical paths.
+fn import_destination_path(source: &JsString, session_dir: &JsString) -> Result<JsString, CallbackError> {
+    let file_name = node_basename(source);
+    let extension = node_extname(&file_name);
+    let name = file_name.slice(0, file_name.len() - extension.len());
+    let mut destination = node_join(session_dir.clone(), file_name);
+    let mut suffix = 1_u64;
+
+    loop {
+        let resolved_destination = node_resolve("", destination.clone()).map_err(CallbackError::from)?;
+        let encoded_destination = encode_node_utf8(&destination);
+        if resolved_destination == *source || !Path::new(&encoded_destination).exists() {
+            return Ok(destination);
+        }
+        destination = node_join(
+            session_dir.clone(),
+            name.clone() + JsString::from(format!("-{suffix}")) + extension.clone(),
+        );
+        suffix += 1;
+    }
+}
+
 fn copy_imported_session(source: &JsString, destination: &JsString) -> Result<(), CallbackError> {
     if is_same_file(source, destination) {
         return Ok(());
     }
-    std::fs::copy(encode_node_utf8(source), encode_node_utf8(destination))
-        .map(|_| ())
-        .map_err(|error| CallbackError::new(error.to_string()))
+    let copy_error = |cause: std::io::Error| {
+        let record = pi_js_compat::node_fs::node_fs_error_record(&cause, "copyfile", source);
+        let mut native = pi_js_compat::node_error::NativeNodeError::from(record);
+        native.message = pi_js_compat::node_fs::node_fs_dest_error(&cause, "copyfile", source, destination);
+        CallbackError::from(native.with_property("dest", JsValue::String(encode_node_utf8(destination).into())))
+    };
+    let permissions = fs::metadata(encode_node_utf8(source))
+        .map_err(copy_error)?
+        .permissions();
+    let content = fs::read(encode_node_utf8(source)).map_err(copy_error)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(encode_node_utf8(destination))
+        .map_err(copy_error)?;
+    file.write_all(&content).map_err(copy_error)?;
+    file.set_permissions(permissions).map_err(copy_error)
 }
 
 #[cfg(unix)]
