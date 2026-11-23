@@ -18,6 +18,20 @@ function acceptanceRefs(entries: unknown[]): unknown[] {
 	});
 }
 
+type RawSessionManager = {
+	getEntries(): unknown[];
+	getHeader(): unknown;
+	getSessionFile(): string | undefined;
+};
+
+// Persist fixture-only raw field edits that `persistForRecovery()` does not write.
+function persistRawSession(session: RawSessionManager): void {
+	const path = session.getSessionFile();
+	if (!path) throw new Error("Raw session fixture has no transcript file");
+	const entries = [session.getHeader(), ...session.getEntries()];
+	writeFileSync(path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+}
+
 async function main() {
 	const root = process.argv[2];
 	const manager = await import(
@@ -98,6 +112,14 @@ async function main() {
 				}
 			}
 			m.persistForRecovery();
+			const hasRawSessionOverride = [
+				r.splitSurrogate,
+				r.splitExtra,
+				"legacyUsage" in r,
+				"rawRefs" in r,
+				r.legacy1,
+			].some(Boolean);
+			if (hasRawSessionOverride) persistRawSession(m);
 			if (r.oversizedRaw) {
 				const entries = m.getEntries();
 				entries.find(
