@@ -118,7 +118,7 @@ WHERE (CASE WHEN json_valid(agent.data) THEN json_extract(agent.data, '$.updated
         WHERE active_parent.session_path = agent.session_path AND active_parent.agent_id = agent.agent_id
     )"#;
 
-const TERMINAL_AGENT_ROW_TABLES: [&str; 3] = [
+pub(super) const TERMINAL_AGENT_ROW_TABLES: [&str; 3] = [
     "multi_agent_terminal_outbox",
     "multi_agent_runtime_owners",
     "multi_agent_agents",

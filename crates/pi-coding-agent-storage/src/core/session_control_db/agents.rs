@@ -1,5 +1,7 @@
 //! Multi-agent persistence: lifecycle mutations, runtime ownership, outbox, counters.
 
+use std::collections::HashSet;
+
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject as Map, JsValue as Value};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -409,6 +411,13 @@ pub struct DetachedArtifactAgentRecord {
 pub struct MultiAgentCounters {
     pub next_agent_number: i64,
     pub next_message_number: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiAgentAgentKey {
+    pub session_path: JsString,
+    pub agent_id: JsString,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3466,6 +3475,96 @@ pub fn list_detached_artifact_agents_updated_at_or_before(
             });
         }
         Ok(records)
+    })
+}
+
+/// `readActiveMultiAgentAgents`.
+pub fn read_active_multi_agent_agents(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+) -> Result<Vec<AgentSnapshot>, ControlDbError> {
+    let session_path: &JsString = &session_path.into();
+    let control_db_path = control_db_path.into();
+    with_control_db(&control_db_path, |db| {
+        let mut statement = db.prepare(
+            "SELECT agent_id, data FROM multi_agent_agents
+             WHERE session_path = ?
+               AND (NOT json_valid(data) OR json_extract(data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted'))
+             ORDER BY rowid",
+        )?;
+        let rows = statement
+            .query_map(params![session_path], |row| {
+                Ok((row.get::<_, JsString>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut agents = Vec::with_capacity(rows.len());
+        for (agent_id, data) in rows {
+            let context = js_format!("multi_agent_agents:{}#{}", session_path, agent_id);
+            agents.push(parse_agent_snapshot(&data, &context)?);
+        }
+        Ok(agents)
+    })
+}
+
+const ACTIVE_PARENT_KEYS_SQL: &str =
+    "SELECT DISTINCT session_path || char(0) || json_extract(data, '$.parentId') AS key
+    FROM multi_agent_agents
+    WHERE json_valid(data) AND json_extract(data, '$.parentId') IS NOT NULL
+        AND json_extract(data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted')";
+
+const RELEASABLE_TERMINAL_AGENT_SQL: &str = "SELECT 1 FROM multi_agent_agents AS agent
+    WHERE agent.session_path = ? AND agent.agent_id = ? AND json_valid(agent.data)
+        AND json_extract(agent.data, '$.lifecycle') IN ('completed', 'failed', 'aborted')
+        AND NOT EXISTS (
+            SELECT 1 FROM multi_agent_terminal_outbox AS outbox
+            WHERE outbox.session_path = agent.session_path AND outbox.agent_id = agent.agent_id
+                AND outbox.delivered_at IS NULL
+        )";
+
+/// `deleteReleasedTerminalMultiAgentAgents`.
+pub fn delete_released_terminal_multi_agent_agents(
+    control_db_path: impl Into<JsString>,
+    keys: &[MultiAgentAgentKey],
+) -> Result<usize, ControlDbError> {
+    if keys.is_empty() {
+        return Ok(0);
+    }
+    let control_db_path = control_db_path.into();
+    with_control_db(&control_db_path, |db| {
+        with_immediate_transaction(db, |db| {
+            let active_parents = {
+                let mut statement = db.prepare(ACTIVE_PARENT_KEYS_SQL)?;
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<HashSet<_>, _>>()?
+            };
+            let mut releasable = db.prepare(RELEASABLE_TERMINAL_AGENT_SQL)?;
+            let mut delete_rows = super::retention::TERMINAL_AGENT_ROW_TABLES
+                .iter()
+                .map(|table| db.prepare(&format!("DELETE FROM {table} WHERE session_path = ? AND agent_id = ?")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut deleted = 0;
+            for key in keys {
+                let active_parent_key = format!(
+                    "{}\0{}",
+                    encode_node_utf8(&key.session_path),
+                    encode_node_utf8(&key.agent_id)
+                );
+                let is_active_parent = active_parents.contains(&active_parent_key);
+                let is_releasable = releasable
+                    .query_row(params![&key.session_path, &key.agent_id], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                if is_active_parent || !is_releasable {
+                    continue;
+                }
+                for statement in &mut delete_rows {
+                    statement.execute(params![&key.session_path, &key.agent_id])?;
+                }
+                deleted += 1;
+            }
+            Ok(deleted)
+        })
     })
 }
 
