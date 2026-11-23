@@ -136,6 +136,30 @@ UNVERIFIED: external concurrent owner/message-authority changes are not forced. 
 
 VERIFIED: `repin_storage_control_steering_delivery` passes 6/6 at `/tmp/pi-rust-repin2/storage/test-multi-agent-steering-delivery-final2.log`; targeted `suite_session_1` Clippy passes with `-D warnings` at `/tmp/pi-rust-repin2/storage/clippy-multi-agent-steering-delivery-final3.log`. Manual readability review found no issue; `rust-code-analysis-cli` and `readability-audit` are unavailable.
 
+## Multi-agent steering mutation (`multi-agent-steering.ts`)
+
+VERIFIED: The parent `session-control-db.ts` barrel re-exports `commitMultiAgentSteeringMutation`; the plan, preflight, and payload helpers remain child-module exports. The 17 source exports map as follows.
+
+| Source exports / types | Rust mapping |
+|---|---|
+| `CommitMultiAgentSteeringMutationInput`, `CommitMultiAgentSteeringMutationResult`; `commitMultiAgentSteeringMutation` | Same-named public Rust records in `agents.rs` (`file_refs: Option<JsValue>`); `commit_multi_agent_steering_mutation` |
+| `MULTI_AGENT_STEERING_MUTATION_MAX_ATTEMPTS` | Private `MULTI_AGENT_STEERING_MUTATION_MAX_ATTEMPTS`, value `3` |
+| `MultiAgentSteeringMutationPlan`, `MultiAgentSteeringMutationPreflight`; `prepareMultiAgentSteeringMutation` | Private `SteeringMutationPlan`, `SteeringMutationPreflight`, and `prepare_multi_agent_steering_mutation` |
+| `readSteeringMutationAgent`, `steeringMutationHasAuthority`, `runtimeListenerMatchesProcessIdentity` | Private `read_steering_mutation_agent`, `steering_mutation_has_authority`, and `runtime_listener_matches_process_identity` |
+| `persistMultiAgentSteeringMutation`, `compareAndPersistSteeringAgent` | Private `persist_multi_agent_steering_mutation` and `compare_and_persist_steering_agent` |
+| `STEERING_MESSAGE_ID_PLACEHOLDER`, `PreparedSteeringMailboxMessage`; `buildSteeringMailboxMessage`, `prepareSteeringMailboxMessage`, `persistPreparedSteeringMailboxMessage` | Private same-named placeholder and prepared-message record; `build_steering_mailbox_message`, `prepare_steering_mailbox_message`, and `persist_prepared_steering_mailbox_message` |
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Preflight returns `agent_not_found` before lifecycle validation, `invalid_transition` for disallowed steering, and `mutation_mismatch` for missing listeners or failed authority | `prepare_multi_agent_steering_mutation`, `steering_mutation_has_authority` | `steering_mutation_refusals_match_source_and_preserve_state` compares actual-source and Rust results and confirms unchanged agent, message, and counter rows for missing agent, invalid lifecycle, forged sender, wrong owner, untrusted sender path, wrong sender PID/runtime ID, wrong recipient agent/session/PID, missing listeners, and wrong parent ID. |
+| Authorized steering advances lifecycle/revision/time and persists the generated pending `steer` message with optional `fileRefs`, checkpoint, and thread fields | `prepare_multi_agent_steering_mutation`, `compare_and_persist_steering_agent`, `prepare_steering_mailbox_message`, `persist_prepared_steering_mailbox_message` | `steering_mutation_persists_source_equivalent_optional_message_fields` compares source/Rust results, exact stored agent and message JSON bytes, the updated timestamp, and next message counter. The retry-success result comparison also exercises omitted optional fields. |
+| Stored state is readable across implementations | `read_multi_agent_agent`, `get_multi_agent_mailbox_message_status` | The tests call frozen TypeScript to read the Rust-written agent and message status, and call Rust to read the TypeScript-written message status; raw agent/message rows also match across both databases. |
+| Compare-and-update false results retry up to three attempts; exhaustion returns `mutation_mismatch` without advancing the message counter or writing a message | `commit_multi_agent_steering_mutation`, `persist_multi_agent_steering_mutation` | `steering_mutation_retries_one_compare_failure_and_stops_after_three` forces one ignored agent update before success and three before exhaustion, comparing source/Rust results, persisted attempts, rows, and cross-reads. |
+
+UNVERIFIED: The nested-owner branch (`owner.agentId !== null`) and real concurrent changes to ownership/listener rows between preflight and compare-and-update are not forced. SQLite insert-failure rollback and malformed persisted rows remain fault-shape gaps; the deterministic CAS test only forces a zero-row agent update.
+
+VERIFIED: `repin_storage_control_steering` passes 3/3 at `/tmp/pi-rust-repin2/storage/test-multi-agent-steering-final4.log`; targeted `suite_session_1` Clippy passes with `-D warnings` at `/tmp/pi-rust-repin2/storage/clippy-multi-agent-steering-session1-final2.log`. Manual readability review found no issue; `rust-code-analysis-cli` and `readability-audit` are unavailable.
+
 ## Multi-agent mailbox (`multi-agent-mailbox.ts`)
 
 `multi-agent-mailbox.ts` exports `consumeRuntimeMailboxMessageByStoreRef`, `MULTI_AGENT_MAILBOX_UPSERT_MAX_ATTEMPTS`, `ParentRequestTargetSnapshot`, `MultiAgentMailboxRowSnapshot`, `MultiAgentMailboxUpsertPlan`, `upsertMultiAgentMailboxMessage`, `prepareMultiAgentMailboxUpsert`, `commitMultiAgentMailboxUpsert`, `readMultiAgentMailboxRowSnapshot`, `mergeCanonicalMailboxUpdate`, `getMultiAgentMailboxMessageStatus`, `listLiveMultiAgentMailboxMessageIds`, `markMultiAgentMailboxMessageDelivered`, `markMultiAgentMailboxMessageFailed`, `updateMultiAgentMailboxMessageStatus`, `readParentRequestTargetSnapshot`, and `readParentRequestTargetRow`. The parent barrel re-exports the six operations used by sibling modules; the snapshots and plans are type-only, and child helper exports map to private paths in `agents.rs`. The retry limit is three in both runtimes. The source store calls `listLiveMultiAgentMailboxMessageIds` only for `.has(id)` membership checks. Rust returns an `IndexSet<JsString>` from the same SQL row order, preserving set membership and insertion order without a new dependency.

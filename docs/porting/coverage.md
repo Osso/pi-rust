@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 357, `gap` 20, `partial` 0, `todo` 469.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 358, `gap` 20, `partial` 0, `todo` 468.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -608,7 +608,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/session-control-db/multi-agent-mailbox.ts` | 284 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | Live message IDs now use the pinned per-session retention query and return an insertion-ordered set. Actual-source comparison covers live/expired fixtures, status independence, and session scoping; control-DB opener retention can remove the expired fixture before the query, so this is public-result proof, not isolated SQL-cutoff proof. Existing upsert/status/delivery tests cover persisted row behavior. [Trace](traceability/session-control-db.md#multi-agent-mailbox). |
 | `coding-agent/src/core/session-control-db/multi-agent-state.ts` | 230 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | Ported the active-agent reader and released-terminal per-key cleanup, including parent/outbox retention and the empty-key no-open branch. Actual-source persistence tests cover row order, lifecycle filtering, unknown fields, duplicate/missing keys, associated-row deletion and native/source parity. [Trace](traceability/session-control-db.md#multi-agent-state). |
 | `coding-agent/src/core/session-control-db/multi-agent-steering-delivery.ts` | 283 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | VERIFIED: Actual-source/Rust tests cover direct steering result/persistence, refusal branches, detach success/idempotence/refusals, the optional runtime-mailbox claim path, exact stable payload bytes, rollback, and one-retry/three-attempt CAS outcomes. Both runtimes cross-read the written rows. UNVERIFIED: real concurrent authority changes and an isolated expired-message cutoff; the control-DB opener may retain or delete old rows before this query. [Traceability](traceability/session-control-db.md#multi-agent-steering-delivery). |
-| `coding-agent/src/core/session-control-db/multi-agent-steering.ts` | 311 | — | todo | — | new on master |
+| `coding-agent/src/core/session-control-db/multi-agent-steering.ts` | 311 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | VERIFIED: Actual-source/Rust tests compare steering results, authority refusals, exact stored agent/mailbox JSON, optional fields, lifecycle/revision/counter changes, and cross-reads. Deterministic compare-and-update retry and exhaustion match the source. UNVERIFIED: nested-owner authority and real concurrent owner/listener changes. [Trace](traceability/session-control-db.md#multi-agent-steering-mutation). |
 | `coding-agent/src/core/session-control-db/runtime-coordination.ts` | 55 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/runtime-mailbox-delivery.ts` | 206 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/runtime-mailbox-enqueue.ts` | 483 | — | todo | — | new on master |
