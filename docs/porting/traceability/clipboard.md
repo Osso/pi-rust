@@ -56,4 +56,3 @@ Removed source-absent callback/options direct mechanical test consumer `interact
 
 
 Final matrix expansion906af555:24 ordinary source/native cases GREEN (`clipboard-text-matrix-final.log`), plus the unchanged two async-spawn, one stdout-error and one timeout cases from the earlier4/4 run: **28 concrete cases**, composite4/4 tests GREEN. Later oracle edits are import/format only. Parent10350c94 merged405217fe. Workspace all-target JSON0errors/0warnings; all-target warning clippy0changed-hunk/1688other warnings; strictTS and Biome PASS, Python fixture syntax and Rust fmt PASS. No whole workspace test-suite rerun: passing runtime evidence is retained across unrelated parent provider/coordination changes and documentation-only status reconciliation.
-
