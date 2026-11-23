@@ -303,6 +303,18 @@ fn grep_notices(
 ) -> (Vec<JsString>, Map) {
     let mut notices = Vec::new();
     let mut details = Map::new();
+    add_limit_notices(matches, effective_limit, truncation, &mut notices, &mut details);
+    add_line_and_search_notices(matches, lines_truncated, &mut notices, &mut details);
+    (notices, details)
+}
+
+fn add_limit_notices(
+    matches: &MatchCollection,
+    effective_limit: f64,
+    truncation: &TruncationResult,
+    notices: &mut Vec<JsString>,
+    details: &mut Map,
+) {
     if matches.match_limit_reached {
         notices.push(js_format!(
             "{} matches limit reached. Use limit={} for more, or refine pattern",
@@ -318,6 +330,14 @@ fn grep_notices(
             pi_js_compat::js_json::to_value(truncation).expect("truncation metadata must serialize"),
         );
     }
+}
+
+fn add_line_and_search_notices(
+    matches: &MatchCollection,
+    lines_truncated: bool,
+    notices: &mut Vec<JsString>,
+    details: &mut Map,
+) {
     if lines_truncated {
         notices.push(
             format!("Some lines truncated to {GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines").into(),
@@ -327,7 +347,6 @@ fn grep_notices(
     if !matches.search_errors.is_empty() {
         notices.push(format_search_error_notice(&matches.search_errors));
     }
-    (notices, details)
 }
 
 struct MatchEntry {
