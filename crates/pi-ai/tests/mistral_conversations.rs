@@ -443,7 +443,7 @@ async fn serializes_assistant_thinking_tool_calls_and_tool_results_for_replay() 
 }
 
 #[tokio::test]
-async fn parses_native_thinking_text_tool_calls_and_cached_token_usage() {
+async fn parses_native_thinking_text_tool_call_continuations_and_cached_usage() {
     let events = vec![
         json!({
             "id": "response-1",
@@ -468,7 +468,7 @@ async fn parses_native_thinking_text_tool_calls_and_cached_token_usage() {
             "id": "response-1",
             "model": "mistral-large-latest",
             "choices": [{"index": 0, "finish_reason": "tool_calls",
-                "delta": {"tool_calls": [{"id": "abc123456", "index": 0,
+                "delta": {"tool_calls": [{"index": 0,
                     "function": {"name": "lookup", "arguments": "\"pi\"}"}}]}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14,
                 "prompt_tokens_details": {"cached_tokens": 3}},
@@ -811,6 +811,51 @@ async fn errors_when_no_api_key_is_provided() {
 }
 
 #[tokio::test]
+async fn malformed_final_tool_arguments_report_the_complete_input() {
+    let raw = r#"{"action":"apply","actions":[{"kind":"seek","time":.5}]}"#;
+    let event = json!({
+        "id": "response-2",
+        "model": "mistral-large-latest",
+        "choices": [{
+            "index": 0,
+            "finish_reason": "tool_calls",
+            "delta": {"tool_calls": [{
+                "id": "call00001",
+                "index": 0,
+                "function": {"name": "edit", "arguments": raw}
+            }]}
+        }]
+    });
+    let (fetch, _) = fetch_with(sse(&[event]));
+    let (_, message) = collect(stream(
+        model("mistral-large-latest", false),
+        context(),
+        options(fetch, "test"),
+    ))
+    .await;
+
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    let call = message
+        .content
+        .iter()
+        .find_map(|block| match block {
+            AssistantContent::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .expect("tool call must remain in the final message");
+    assert!(call.arguments.is_empty());
+    assert!(call.partial_args.is_none());
+    let error = call
+        .arguments_error
+        .as_deref()
+        .expect("malformed complete arguments must report an error")
+        .to_utf8()
+        .expect("error text is valid UTF-8");
+    assert!(error.contains("Received arguments"));
+    assert!(error.ends_with(raw));
+}
+
+#[tokio::test]
 async fn errors_on_malformed_stream_events() {
     let (fetch, _) = fetch_with(scripted_response(vec!["data: {\"choices\": 3}\n\n".to_owned()]));
     let (_, message) = collect(stream(
@@ -833,20 +878,39 @@ async fn errors_on_malformed_stream_events() {
 }
 
 #[tokio::test]
-async fn accepts_a_valid_open_stream_without_a_terminal_finish_reason() {
-    let (fetch, _) = fetch_with(scripted_response(vec![
-        "data: {\"id\":\"open\",\"model\":\"mistral-large-latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n".to_owned(),
-    ]));
-    let (_, message) = collect(stream(
+async fn errors_when_stream_ends_without_finish_reason_and_keeps_partial_text() {
+    let chunk = json!({
+        "id": "open",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "delta": {"content": "partial"}, "finish_reason": null}]
+    })
+    .to_string();
+    let (fetch, _) = fetch_with(scripted_response(vec![format!("data: {chunk}\n\n")]));
+    let (events, message) = collect(stream(
         model("mistral-large-latest", false),
         context(),
         options(fetch, "test"),
     ))
     .await;
-    assert!(message.error_message.is_none());
-    assert_eq!(message.stop_reason, StopReason::Stop);
+
+    assert_eq!(message.stop_reason, StopReason::Error);
+    let error = message
+        .error_message
+        .as_ref()
+        .expect("missing finish reason must be reported")
+        .to_utf8()
+        .expect("error text is valid UTF-8");
+    assert!(error.contains("finish_reason"));
     assert_eq!(
         message.content,
         vec![AssistantContent::Text(TextContent::new("partial"))]
     );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AssistantMessageEvent::TextEnd { .. }))
+    );
+    assert!(matches!(events.last(), Some(AssistantMessageEvent::Error { .. })));
 }

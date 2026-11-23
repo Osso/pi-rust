@@ -1,6 +1,6 @@
 # Mistral conversations traceability
 
-Frozen: `packages/ai/src/api/mistral-conversations.ts` at [source lock](../source-lock.json), 664 lines. Native: `crates/pi-ai/src/api/mistral_conversations.rs`.
+Frozen: `packages/ai/src/api/mistral-conversations.ts` at [source lock](../source-lock.json), 677 lines. Native: `crates/pi-ai/src/api/mistral_conversations.rs`. Contract: [Mistral conversation streaming](../../specs/mistral-conversation-stream.md).
 
 ## Whole-module audit (2026-10-25)
 
@@ -13,11 +13,15 @@ Frozen: `packages/ai/src/api/mistral-conversations.ts` at [source lock](../sourc
 | `buildToolResultText`, explicit surrogate sanitation | source JS trim removes BOM around ordinary tool output; native helper retains JsString through trimming. Existing explicit source sanitizeSurrogates call sites remain the only repair points |
 | `buildRequestOptions`, `shouldUsePromptCaching` | no retries; model→caller case-sensitive header merge then native Headers normalization; nullable affinity handling, cache retention/session ID, source SDK UA/Cookie/Accept; source does not call onResponse |
 | `streamSimple`, `usesReasoningEffort`, `usesPromptModeReasoning`, `mapReasoningEffort`, `mapToolChoice` | original reasoning request matrix, direct synchronous key rejection, shared base-options proof; exact three effort model IDs, clamp/off mapping, nullish custom mapping (including empty native string) |
-| `consumeChatStream`: first ID, usage replacement, cached aliases/cost, finish/choice guard, text/thinking switches, tool identity/partial JSON, final close | five original valid SDK streams plus six new combined valid thinking/text/interleaved-two-tool/usage/unknown-field cases. Each compares full push-time snapshots and final message against the actual frozen SDK |
+| `consumeChatStream`: first ID, usage replacement, cached aliases/cost, finish/choice guard, text/thinking switches, tool identity/partial JSON, final close | Existing SDK snapshots plus new current-source cases for raw EOF without terminal completion, omitted-ID continuation, and malformed final arguments. New proof is pending after the implementation commit. |
 | `getMistralCachedPromptTokens`, `mapChatStopReason` | all six cache aliases in valid source streams; zero/default/clamp and stop/length/model_length/tool_calls/error/unknown branches have native and original source request/error coverage |
 | SSE UTF-8 decoder, boundaries, DONE/EOF/error | original bytewise/boundary/malformed cases; new valid leading-BOM stream in whole chunks and single-byte chunks. Only the initial transport BOM is consumed; the BOM inside content is retained. Before the fix native silently lost the first valid event |
 | `formatMistralError`, `truncateErrorText`, `safeJsonStringify`, catch cleanup | HTTP status/body/empty-body/truncation and raw callback/native Error/DOMException matrices; valid tool-then-malformed proof removes partialArgs on catch. Source unknown/error final result remains generic |
 | lazy factory | shared [lazy proof](api-lazy.md) and native wrapper dispatch |
+
+## Re-pin audit (2026-11-23) — completion, tool fragments, and final arguments
+
+UNVERIFIED — the source adds terminal-completion tracking and errors when the body ends without it; it joins a later tool fragment to the call already open at the same stream index when that fragment omits `id`; and it finalizes complete arguments with `parseToolCallArguments`, which reports malformed input as `argumentsError` instead of keeping a partial prefix. Rust now records terminal completion, tracks tool blocks by stream index, and uses the already-ported `parse_tool_call_arguments` helper. The shared scenario helper appends `[DONE]`; the new EOF fixture uses a raw response with no sentinel, matching the frozen regression. Source and native proof is pending.
 
 ## Explicit gaps
 
