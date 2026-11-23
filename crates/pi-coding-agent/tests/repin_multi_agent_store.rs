@@ -88,6 +88,136 @@ fn persisted_tool_activity_roundtrip_preserves_detail() {
     .unwrap();
     assert_eq!(serde_json::to_value(activity).unwrap()["detail"], "/fixture/a.rs");
 }
+fn explore_consultation_agent(id: &str, lifecycle: &str, revision: i64, now: &str) -> AgentSnapshot {
+    serde_json::from_value(json!({
+        "id": id,
+        "displayName": id,
+        "agentType": "explore",
+        "origin": "attached",
+        "exploreConsultation": true,
+        "lifecycle": lifecycle,
+        "revision": revision,
+        "createdAt": now,
+        "updatedAt": now,
+        "cwd": "/repo",
+        "permission": {"policy": "read-only", "narrowed": true}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
+    let temporary = tempfile::tempdir().unwrap();
+    let session = Session {
+        db: temporary.path().join("control.sqlite").display().to_string(),
+        path: "/fixture/explore-consultation".into(),
+    };
+    let mut source = oracle::TsOracle::spawn(
+        "multi-agent-store-oracle.ts",
+        "packages/coding-agent/src/core/multi-agent-store.ts",
+    );
+    let now = pi_coding_agent::utils::iso_time::now_iso_string().to_utf8().unwrap();
+    let source_agent = explore_consultation_agent("source-written", "running", 1, &now);
+    let terminal_agent = explore_consultation_agent("source-terminal", "completed", 2, &now);
+    let mut source_empty_parent = explore_consultation_agent("source-empty", "running", 1, &now);
+    source_empty_parent.parent_id = Some("".into());
+    source_empty_parent.origin = None;
+    let response = source.request(&json!({
+        "id": 21,
+        "now": now.clone(),
+        "steps": [
+            {"op":"probeRestoreListeners","args":[session.db.clone(),session.path.clone(),source_agent,terminal_agent]},
+            {"op":"contactParent","args":["source-written",{"body":"source attached request"}]},
+            {"op":"getAgent","args":["source-written"]},
+            {"op":"publishLifecycleCoordinatorSnapshot","args":[source_empty_parent]},
+            {"op":"contactParent","args":["source-empty",{"body":"source empty-parent request"}]}
+        ]
+    }));
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["output"][1]["value"]["message"]["toAgentId"], "main");
+    assert_eq!(response["output"][2]["value"]["exploreConsultation"], true);
+    assert_eq!(response["output"][4]["value"]["message"]["toAgentId"], "");
+
+    let native = MultiAgentStore::from_session_manager(&session, MultiAgentStoreOptions::default()).unwrap();
+    let restored = native.get_agent(&"source-written".into()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap()["exploreConsultation"], true);
+    let source_messages = native.list_mailbox_messages().unwrap();
+    let source_contact = source_messages
+        .iter()
+        .find(|message| message.from_agent_id == "source-written")
+        .unwrap();
+    assert_eq!(source_contact.to_agent_id, "main");
+    let source_empty_contact = source_messages
+        .iter()
+        .find(|message| message.from_agent_id == "source-empty")
+        .unwrap();
+    assert_eq!(source_empty_contact.to_agent_id, "");
+    native
+        .publish_lifecycle_coordinator_snapshot(&explore_consultation_agent("native-written", "running", 1, &now))
+        .unwrap();
+    let native_contact = native
+        .contact_parent(
+            &"native-written".into(),
+            &ContactParentInput {
+                body: "native attached request".into(),
+                thread_id: None,
+                file_refs: None,
+            },
+        )
+        .unwrap();
+    let ParentContactResult::Ok { message, .. } = native_contact else {
+        panic!("expected attached contact to route to the main thread");
+    };
+    assert_eq!(message.to_agent_id, "main");
+    let mut native_empty_parent = explore_consultation_agent("native-empty", "running", 1, &now);
+    native_empty_parent.parent_id = Some("".into());
+    native_empty_parent.origin = None;
+    native
+        .publish_lifecycle_coordinator_snapshot(&native_empty_parent)
+        .unwrap();
+    let native_empty_contact = native
+        .contact_parent(
+            &"native-empty".into(),
+            &ContactParentInput {
+                body: "native empty-parent request".into(),
+                thread_id: None,
+                file_refs: None,
+            },
+        )
+        .unwrap();
+    let ParentContactResult::Ok { message, .. } = native_empty_contact else {
+        panic!("expected an empty parent ID to remain an empty target");
+    };
+    assert_eq!(message.to_agent_id, "");
+    let mut control_db_source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let state = call(
+        &mut control_db_source,
+        "readMultiAgentState",
+        json!([session.db, session.path]),
+    );
+    let native_row = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["id"] == "native-written")
+        .unwrap();
+    assert_eq!(native_row["exploreConsultation"], true);
+    let native_message = state["mailboxMessages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["fromAgentId"] == "native-written")
+        .unwrap();
+    assert_eq!(native_message["toAgentId"], "main");
+    let native_empty_message = state["mailboxMessages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["fromAgentId"] == "native-empty")
+        .unwrap();
+    assert_eq!(native_empty_message["toAgentId"], "");
+}
+
 #[test]
 fn terminal_snapshot_suppression_prevents_owner_notifications() {
     let now = pi_coding_agent::utils::iso_time::now_iso_string();

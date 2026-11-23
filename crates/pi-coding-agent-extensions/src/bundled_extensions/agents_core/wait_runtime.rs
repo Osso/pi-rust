@@ -10,14 +10,17 @@ use pi_js_compat::{js_json as json, js_json::JsString};
 
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::LifecycleCoordinator;
-use crate::core::multi_agent_store::{AgentMailboxMessage, AgentSnapshot, MultiAgentStore, is_active_lifecycle};
+use crate::core::multi_agent_store::{
+    AgentMailboxMessage, AgentSnapshot, LifecycleNotificationLifecycle, MultiAgentStore, PendingLifecycleNotification,
+    is_active_lifecycle,
+};
 use crate::core::runtime_coordination_format::{format_runtime_mailbox_prompt, format_shared_channel_prompt};
 use crate::core::session_control_db::{
     RuntimeMailboxAddress, SharedChannelMessage, advance_shared_channel_cursor,
     has_pending_runtime_coordination_message, is_runtime_coordination_mailbox_message,
-    list_shared_channel_messages_after, read_multi_agent_agents, read_multi_agent_state, read_shared_channel_cursor,
-    read_shared_channel_tail, release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
-    take_runtime_mailbox_messages_for_delivery,
+    list_shared_channel_messages_after, read_active_multi_agent_agents, read_multi_agent_agents,
+    read_shared_channel_cursor, read_shared_channel_tail, release_runtime_mailbox_message_claim,
+    resolve_own_main_runtime_coordination_recipient, take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, deliver_terminal_outbox_projections};
 
@@ -291,16 +294,11 @@ pub async fn wait_notifications_runtime(
         });
     }
     let recipient = runtime_coordination_recipient(ctx)?;
-    let agents = read_multi_agent_state(&persistence.control_db_path, &persistence.session_path)
+    let agents = read_active_multi_agent_agents(&persistence.control_db_path, &persistence.session_path)
         .map_err(|error| HandlerError::new(error.message()))?
-        .map(|state| {
-            state
-                .agents
-                .into_iter()
-                .filter_map(|value| pi_js_compat::js_json::from_value::<AgentSnapshot>(&value).ok())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .filter(|agent| !is_explore_consultation(agent))
+        .collect();
     let deadline = runtime_handles
         .latest_model_request_started_at
         .lock()
@@ -308,10 +306,7 @@ pub async fn wait_notifications_runtime(
         .map(|started| started + 25 * 60_000);
     Ok(WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
         deadline,
-        active_agents: agents
-            .into_iter()
-            .filter(|agent| is_active_lifecycle(agent.lifecycle))
-            .collect(),
+        active_agents: agents,
         control_db_path: persistence.control_db_path,
         recipient,
         session_path: persistence.session_path,
@@ -500,6 +495,13 @@ fn read_shared_channel_messages_through(
     Ok(messages)
 }
 
+fn is_explore_consultation(agent: &AgentSnapshot) -> bool {
+    agent
+        .extra
+        .get("exploreConsultation")
+        .is_some_and(pi_js_compat::js_json::is_truthy)
+}
+
 fn terminal_notification_lifecycle(
     agent: &AgentSnapshot,
 ) -> Option<crate::core::multi_agent_store::LifecycleNotificationLifecycle> {
@@ -507,7 +509,8 @@ fn terminal_notification_lifecycle(
         crate::core::multi_agent_store::AgentLifecycle::Completed => {
             Some(crate::core::multi_agent_store::LifecycleNotificationLifecycle::Completed)
         }
-        crate::core::multi_agent_store::AgentLifecycle::Failed => {
+        crate::core::multi_agent_store::AgentLifecycle::Failed
+        | crate::core::multi_agent_store::AgentLifecycle::Aborted => {
             Some(crate::core::multi_agent_store::LifecycleNotificationLifecycle::Failed)
         }
         _ => None,
@@ -519,33 +522,32 @@ fn list_pending_terminal_notifications(
     control_db_path: &JsString,
     session_path: &JsString,
 ) -> Result<Vec<(AgentSnapshot, AgentMailboxMessage)>, HandlerError> {
-    let persisted_agents: Vec<AgentSnapshot> = read_multi_agent_state(control_db_path, session_path)
-        .map_err(|error| HandlerError::new(error.message()))?
-        .map(|state| {
-            state
-                .agents
-                .iter()
-                .map(|value| {
-                    pi_js_compat::js_json::from_value(value).map_err(|error| HandlerError::new(error.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let mut pending = Vec::new();
-    for agent in persisted_agents {
-        let Some(lifecycle) = terminal_notification_lifecycle(&agent) else {
-            continue;
-        };
-        if let Some(message) = store
-            .list_pending_lifecycle_notifications_for_agent(&agent.id, lifecycle)
-            .map_err(|error| HandlerError::new(error.message))?
-            .into_iter()
-            .next()
-        {
-            pending.push((agent, message));
+    let mut first_notification_by_agent: IndexMap<JsString, PendingLifecycleNotification> = IndexMap::new();
+    for notification in store
+        .list_pending_lifecycle_notifications()
+        .map_err(|error| HandlerError::new(error.message))?
+    {
+        if notification.lifecycle != LifecycleNotificationLifecycle::WaitingForInput {
+            first_notification_by_agent
+                .entry(notification.agent_id.clone())
+                .or_insert(notification);
         }
     }
+    if first_notification_by_agent.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agent_ids = first_notification_by_agent.keys().cloned().collect::<Vec<_>>();
+    let persisted_agents = read_multi_agent_agents(control_db_path, session_path, &agent_ids)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    let pending = persisted_agents
+        .into_iter()
+        .filter(|agent| !is_explore_consultation(agent))
+        .filter_map(|agent| {
+            let notification = first_notification_by_agent.get(&agent.id)?;
+            (terminal_notification_lifecycle(&agent) == Some(notification.lifecycle))
+                .then(|| (agent, notification.message.clone()))
+        })
+        .collect();
     Ok(pending)
 }
 
@@ -588,6 +590,7 @@ fn consume_pending_terminal_notifications(
 mod tracked_read_failure_tests {
     use super::*;
     use crate::core::multi_agent_store::MultiAgentStoreOptions;
+    use crate::core::session_control_db::read_multi_agent_state;
 
     #[test]
     fn tracked_terminal_wake_preserves_captured_agent_order() {
@@ -657,5 +660,213 @@ mod tracked_read_failure_tests {
             };
             assert_eq!(&message, expected.message());
         }
+    }
+}
+
+#[cfg(test)]
+mod notification_performance_tests {
+    use super::*;
+    use crate::core::multi_agent_store::{MultiAgentStoreOptions, SessionPersistence};
+    use crate::core::session_control_db::{read_active_multi_agent_agents, read_multi_agent_state};
+    use std::time::{Duration, Instant};
+
+    const HISTORY_AGENT_COUNT: usize = 7_000;
+    const PENDING_AGENT_COUNT: usize = 141;
+
+    struct SessionFixture {
+        control_db_path: JsString,
+        session_path: JsString,
+    }
+
+    impl SessionPersistence for SessionFixture {
+        fn metadata_control_db_path(&self) -> Option<JsString> {
+            Some(self.control_db_path.clone())
+        }
+
+        fn session_file(&self) -> Option<JsString> {
+            Some(self.session_path.clone())
+        }
+    }
+
+    fn serialize_agent(agent_id: &str, lifecycle: &str, explore_consultation: bool, now: &str) -> String {
+        serde_json::to_string(&serde_json::json!({
+            "id": agent_id,
+            "parentId": "main",
+            "displayName": agent_id,
+            "agentType": "implement",
+            "exploreConsultation": explore_consultation,
+            "lifecycle": lifecycle,
+            "revision": 2,
+            "createdAt": now,
+            "updatedAt": now,
+            "cwd": "/repo",
+            "permission": {"policy": "on-request", "narrowed": true},
+            "result": {"summary": "done"}
+        }))
+        .expect("serialize agent")
+    }
+
+    fn serialize_lifecycle_notice(agent_id: &str, message_id: &str, lifecycle: &str, now: &str) -> String {
+        serde_json::to_string(&serde_json::json!({
+            "id": message_id,
+            "threadId": format!("agent-{lifecycle}:{agent_id}"),
+            "fromAgentId": agent_id,
+            "toAgentId": "main",
+            "kind": "system",
+            "status": "pending",
+            "createdAt": now,
+            "updatedAt": now,
+            "body": format!("{agent_id} {lifecycle}: done")
+        }))
+        .expect("serialize lifecycle notification")
+    }
+
+    fn seed_terminal_history(session: &SessionFixture, now: &str) {
+        read_multi_agent_state(&session.control_db_path, &session.session_path).unwrap();
+        let control_db_path = session.control_db_path.to_utf8().unwrap();
+        let session_path = session.session_path.to_utf8().unwrap();
+        let mut connection = crate::core::sqlite::create_sqlite_database(&control_db_path).unwrap();
+        let transaction = connection.transaction().unwrap();
+        let mut insert_agent = transaction
+            .prepare("INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)")
+            .unwrap();
+        let mut insert_message = transaction
+            .prepare(
+                "INSERT INTO multi_agent_mailbox_messages(session_path, message_id, data, updated_at) VALUES (?, ?, ?, ?)",
+            )
+            .unwrap();
+
+        for index in 0..HISTORY_AGENT_COUNT {
+            let agent_id = format!("history_{index}");
+            let data = serialize_agent(&agent_id, "completed", false, now);
+            insert_agent
+                .execute([session_path.as_str(), agent_id.as_str(), data.as_str(), now])
+                .unwrap();
+        }
+        for index in 0..PENDING_AGENT_COUNT {
+            let agent_id = format!("pending-{index}");
+            let agent_data = serialize_agent(&agent_id, "completed", false, now);
+            insert_agent
+                .execute([session_path.as_str(), agent_id.as_str(), agent_data.as_str(), now])
+                .unwrap();
+            let message_id = format!("notice-{index}");
+            let message_data = serialize_lifecycle_notice(&agent_id, &message_id, "completed", now);
+            insert_message
+                .execute([session_path.as_str(), message_id.as_str(), message_data.as_str(), now])
+                .unwrap();
+        }
+        for (agent_id, lifecycle, explore_consultation) in [
+            ("explore-consultation", "completed", true),
+            ("aborted-agent", "aborted", false),
+        ] {
+            let agent_data = serialize_agent(agent_id, lifecycle, explore_consultation, now);
+            insert_agent
+                .execute([session_path.as_str(), agent_id, agent_data.as_str(), now])
+                .unwrap();
+            let notice_lifecycle = if lifecycle == "aborted" { "failed" } else { lifecycle };
+            let message_id = format!("notice-{agent_id}");
+            let message_data = serialize_lifecycle_notice(agent_id, &message_id, notice_lifecycle, now);
+            insert_message
+                .execute([session_path.as_str(), message_id.as_str(), message_data.as_str(), now])
+                .unwrap();
+        }
+        drop(insert_message);
+        drop(insert_agent);
+        transaction.commit().unwrap();
+    }
+
+    fn seed_active_explore_consultation(session: &SessionFixture, now: &str) {
+        read_multi_agent_state(&session.control_db_path, &session.session_path).unwrap();
+        let control_db_path = session.control_db_path.to_utf8().unwrap();
+        let session_path = session.session_path.to_utf8().unwrap();
+        let agent_data = serialize_agent("active-explore", "running", true, now);
+        let connection = crate::core::sqlite::create_sqlite_database(&control_db_path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)",
+                [session_path.as_str(), "active-explore", agent_data.as_str(), now],
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn pending_notifications_skip_large_terminal_history() {
+        let temporary = tempfile::tempdir().unwrap();
+        let session = SessionFixture {
+            control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
+            session_path: "/fixture/session".into(),
+        };
+        let fixture_now = pi_coding_agent::utils::iso_time::now_iso_string();
+        let fixture_now_text = fixture_now.to_utf8().unwrap();
+        seed_terminal_history(&session, &fixture_now_text);
+        let store_clock = fixture_now.clone();
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions {
+            now: Some(Arc::new(move || Ok(store_clock.clone()))),
+        }));
+        store.restore_from_session_manager(&session).unwrap();
+        let started_at = Instant::now();
+
+        let pending =
+            list_pending_terminal_notifications(&store, &session.control_db_path, &session.session_path).unwrap();
+
+        let elapsed = started_at.elapsed();
+        assert!(elapsed < Duration::from_secs(1), "lookup took {elapsed:?}");
+        assert_eq!(pending.len(), PENDING_AGENT_COUNT + 1);
+        assert_eq!(pending[0].0.display_name, JsString::from("pending-0"));
+        assert_eq!(pending.last().unwrap().0.id, JsString::from("aborted-agent"));
+        assert_eq!(
+            pending.last().unwrap().0.lifecycle,
+            crate::core::multi_agent_store::AgentLifecycle::Aborted
+        );
+
+        let consumed =
+            consume_pending_terminal_notifications(&store, &session.control_db_path, &session.session_path, &|agent| {
+                agent.display_name.clone()
+            })
+            .unwrap()
+            .unwrap();
+        let consumed_agents = serde_json::to_value(consumed).unwrap()["details"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|agent| agent["displayName"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let expected_agents = (0..PENDING_AGENT_COUNT)
+            .map(|index| format!("pending-{index}"))
+            .chain(std::iter::once("aborted-agent".to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(consumed_agents, expected_agents);
+        let remaining = store.list_mailbox_messages().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].from_agent_id, JsString::from("explore-consultation"));
+        assert!(
+            read_active_multi_agent_agents(&session.control_db_path, &session.session_path)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn active_explore_consultations_do_not_keep_wait_agent_open() {
+        let temporary = tempfile::tempdir().unwrap();
+        let session = SessionFixture {
+            control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
+            session_path: "/fixture/session".into(),
+        };
+        let now = pi_coding_agent::utils::iso_time::now_iso_string().to_utf8().unwrap();
+        seed_active_explore_consultation(&session, &now);
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+        store.restore_from_session_manager(&session).unwrap();
+        let runtime_handles = super::super::runtime::MultiAgentRuntimeHandles::default();
+        *runtime_handles
+            .latest_model_request_started_at
+            .lock()
+            .expect("model request start") = Some(0);
+
+        let wake = wait_notifications_runtime(&store, &runtime_handles, None, None)
+            .await
+            .unwrap();
+
+        assert!(matches!(wake, WaitNotificationsWake::None));
     }
 }
