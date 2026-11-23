@@ -14,6 +14,7 @@ pub mod end_turn;
 pub use pi_coding_agent_tool_support::core::tools::file_mutation_queue;
 pub mod find;
 pub mod grep;
+pub mod grep_glob;
 pub use pi_coding_agent_tool_support::core::tools::jsdiff;
 pub mod list_sessions;
 pub mod ls;
