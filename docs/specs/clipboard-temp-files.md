@@ -26,7 +26,7 @@ The interactive mode tracks image files created by clipboard paste and removes t
 
 ## Known gaps (current cycle)
 
-- [ ] Run final strict Clippy, cargo check, inventory, and diff checks.
+- None.
 
 ## Out of scope
 

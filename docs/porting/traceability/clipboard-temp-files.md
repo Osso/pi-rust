@@ -22,4 +22,5 @@ Differential test skipped: behavior is filesystem state; tests use real files an
 
 - Tracker behavior: 5 focused cases in `crates/pi-coding-agent/tests/clipboard_temp_files.rs`.
 - Interactive lifecycle: 3 focused cases in `ui_tests` in `interactive_mode.rs`.
-- Focused proof: 5 tracker tests and 3 interactive lifecycle tests pass. Logs: `/tmp/pi-rust-repin2/tools3/clipboard-tracker-tests.log`, `clipboard-interactive-active-idle.log`, and `clipboard-interactive-disposal.log`. Final gates remain.
+- Focused proof: tracker tests 5/5 and interactive lifecycle tests 3/3 pass. Logs: `/tmp/pi-rust-repin2/tools3/clipboard-tracker-tests.log`, `clipboard-interactive-active-idle.log`, and `clipboard-interactive-disposal.log`.
+- Strict Clippy (`--all-targets -- -D warnings`), cargo check, `cargo fmt --all -- --check`, source inventory, and `git diff --check` pass. Logs: `/tmp/pi-rust-repin2/tools3/clippy-final.log`, `cargo-check-final.log`, `fmt-check-final.log`, and `inventory-final.log`.
