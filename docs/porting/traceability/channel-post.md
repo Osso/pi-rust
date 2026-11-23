@@ -1,12 +1,12 @@
-# Channel post — common-pin map
+# Channel post — re-pin map
 
-Entire `packages/coding-agent/src/core/tools/channel-post.ts` at immutable `4f9e6f8a4`; native `core/tools/channel_post.rs`. [Contract](../../specs/channel-post.md). DB persistence/cursor helpers remain shared and unchanged.
+The `4f9e6f8a4..258073c32` diff removes the urgent-targeted-wakeup broadcast guideline. Native `core/tools/channel_post.rs` already matches the six-guideline descriptor at immutable `258073c32`; schema, execution, DB persistence/cursor helpers, and rendering are unchanged. [Contract](../../specs/channel-post.md).
 
 ## Symbol and branch matrix
 
 | Frozen symbol/branch | Native | Proof |
 |---|---|---|
-| channelPostSchema; input/details; factory name/label/description/snippet/seven guidelines/sequential mode | Exact native schema and ToolDefinition | Complete enumerable definition differential in `differential_change_cwd_renderers::channel_post_complete_definition_matches_frozen`; retained Q5 tools-index metadata proof |
+| channelPostSchema; input/details; factory name/label/description/snippet/six guidelines/sequential mode | Exact native schema and ToolDefinition | Current-pin complete enumerable definition differential in `differential_change_cwd_renderers::channel_post_complete_definition_matches_frozen` (run pending); it detects the removed urgent-targeted-wakeup guideline |
 | execute child guard: nonempty agent ID OR required flag; absent context accepted until control-path requirement | Source truthiness, not Option presence | 7 execution/DB-state histories include ordinary/required/empty-ID controls; real RED empty-ID main rejected before f829a1b3 |
 | requireControlDbPath: absent or empty rejected before message access | Native context getter with nonempty filter | 2 source/native path-before-message controls; real RED empty path reached message validation |
 | message trim/nonempty check | Native JsString JS whitespace trim | ASCII/Unicode blank and raw-D800 message histories; complete source/native persisted body comparison at actual SQLite encoding boundary |
