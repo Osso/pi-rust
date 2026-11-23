@@ -1,14 +1,14 @@
 # word-navigation.ts traceability
 
-Source: `packages/tui/src/word-navigation.ts` (117 lines). Rust: `crates/pi-tui/src/word_navigation.rs`.
+Source: `packages/tui/src/word-navigation.ts` (119 lines). Rust: `crates/pi-tui/src/word_navigation.rs`.
 
 ## Exported symbols
 
 | TypeScript export | Rust item | Tests |
 |---|---|---|
 | `interface WordNavigationOptions { segment?, isAtomicSegment? }` | `struct WordNavigationOptions<'a> { segment, is_atomic_segment }` | atomic-segment test, differential (default options) |
-| `findWordBackward(text, cursor, options?)` | `find_word_backward(&str, usize, Option<&WordNavigationOptions>) -> usize` | `tests/word_navigation.rs` (17 tests); `tests/differential_word_navigation.rs` |
-| `findWordForward(text, cursor, options?)` | `find_word_forward(&str, usize, Option<&WordNavigationOptions>) -> usize` | same |
+| `findWordBackward(text, cursor, options?)` | `find_word_backward(&JsString, usize, Option<&WordNavigationOptions>) -> usize` | `tests/word_navigation.rs`; `tests/differential_word_navigation.rs` |
+| `findWordForward(text, cursor, options?)` | `find_word_forward(&JsString, usize, Option<&WordNavigationOptions>) -> usize` | same |
 | `Intl.SegmentData` (structural input) | `struct WordSegment { segment, is_word_like }` | atomic-segment test |
 
 ## Branches
@@ -20,14 +20,13 @@ Source: `packages/tui/src/word-navigation.ts` (117 lines). Rust: `crates/pi-tui/
 | custom `options.segment` | `segment_text` callback | atomic-segment test |
 | skip trailing/leading whitespace unless atomic | whitespace loops in both functions | `backward_skips_whitespace...`, `forward_skips_whitespace...` |
 | atomic segment skipped as one unit | `is_atomic_segment` branches | `atomic_segments_are_skipped_as_one_unit` |
-| word-like segment stops at last/first `PUNCTUATION_REGEX` match | `word_backward_offset`, `word_forward_offset` | dotted/colon/path/punctuation tests |
+| word-like segment stops at last/first `PUNCTUATION_REGEX` match; backward matches keep following Unicode marks attached | `word_backward_offset`, `word_forward_offset` | dotted/colon/path/punctuation and combining-mark tests |
 | punctuation run consumed until word/whitespace/atomic | run loops | `foo...bar`, CJK |
 | multi-byte cursors and astral characters | byte-offset slicing | CJK/emoji differential |
 
 ## Behavioral notes
 
-- Cursor positions are UTF-8 byte offsets; the TypeScript API uses UTF-16 code units. The differential oracle converts byte cursors to UTF-16 indices before calling TypeScript and converts results back, so both sides compare the same boundary.
-- A cursor that is not on a character boundary snaps down to the preceding boundary. JavaScript callers can address half a surrogate pair; the typed Rust API excludes that input.
+- Text and cursor positions use `JsString` UTF-16 code units, matching TypeScript indices, including offsets inside surrogate pairs. The typed Rust API preserves those units.
 - Default segmentation uses ICU4X 2.3.0 (`new_auto`: dictionary + LSTM) because it is pure Rust and closely tracks `Intl.Segmenter`. Two compatibility adjustments make ICU4X match ICU4C/Node where their metadata differs:
   - ICU4X splits a combining mark that follows a Han ideograph; the port merges mark-only segments into the preceding segment (except after a line break), reproducing UAX #29 WB4 as ICU4C applies it.
   - ICU4X tags `ExtendNumLet`/`Extend` runs (for example a lone `_`) as `WordType::Letter`; the port treats a segment as word-like only when it is `WordType::Number` or contains an alphabetic character, matching ICU4C's `WORD_NONE` for those runs.
@@ -46,6 +45,10 @@ ICU4X's CJK/Thai dictionary and LSTM models differ from ICU4C 78.3 (the version 
 | `สวัสดีชาวโลก` | 3 | 18 | 12 | 0 | 0 |
 
 The differential corpus contains these strings plus generated Han/Kana/Hangul/Thai combinations. A mismatch is accepted only when the text contains a dictionary-sensitive script (Han, Hiragana, Katakana, Hangul, Thai, Lao, Khmer, Myanmar); mismatches outside those scripts fail the test. Common cases from the TypeScript test suite (for example `你好世界 test` → `你好|世界| |test`, `日本語テスト` → `日本語|テスト`) match exactly and are asserted equal.
+
+## Re-pin 258073c32 delta
+
+Backward ASCII-punctuation matching includes immediately following Unicode combining marks, so a reverse word move does not leave a mark behind. Input and editor integration tests cover combining marks and punctuation. `suite_core word_navigation::` passes 20 native/differential tests.
 
 ## Gaps / exclusions
 

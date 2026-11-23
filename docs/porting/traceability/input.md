@@ -2,7 +2,13 @@
 
 ## Q2 frozen revalidation
 
-Frozen input.ts (465 lines) audited whole. Input/options/callbacks/focus; get/setValue, input routing, paste state, submit/cancel/undo/delete/kill/yank/movement/Kitty/control rejection, masking/window/cursor rendering map to input.rs and existing native/differential input matrix. Width<=2 returns only `> `; added width2 native/frozen lifecycle regression, killed off-by-one mutant. Rust-only cursor restoration hook supports reconstructed extension widgets. UTF8 byte cursor and grapheme positions remain typed representation boundaries, not arbitrary JS UTF16 split-string parity. [Q2 proof](../q2-tui-components-proof.md).
+The 465-line frozen `input.ts` maps options, callbacks, focus, value changes, input routing, paste state, submit/cancel/undo/delete/kill/yank/movement, Kitty/control rejection, masking, windowing, and cursor rendering to `input.rs`. The pinned 258073c32 delta below supersedes the old width and cursor-representation notes. [Q2 proof](../q2-tui-components-proof.md).
+
+## Re-pin 258073c32 delta (2026-11-22)
+
+`Input` carries text and cursor positions in `JsString` UTF-16 units. `set_value`, edits, and paste insertion keep the cursor at a grapheme start when surrounding text joins graphemes. Typed input shares CSI-u/modifyOtherKeys decoding and rejects C0/DEL/C1 controls. Bracketed paste decodes CSI-u Ctrl-letter controls, expands tabs, then removes terminal controls. Word deletion uses the pinned punctuation/mark boundaries; cursor movement breaks kill accumulation even at an edge. Narrow rendering clips the prompt and keeps a wide cursor grapheme visible.
+
+Focused proof: `suite_core input::` (including the raw-input oracle) passes 43 tests; `differential_input` passes 1/1 against the frozen source. The raw fixture covers input edits, paste, kill/yank, undo, submit, and serialized output. Logs: `/tmp/pi-rust-repin2/tui/final-input.log`, `/tmp/pi-rust-repin2/tui/final-differential-input.log`.
 
 
 Source: `packages/tui/src/components/input.ts` (465 lines). Rust:
@@ -54,14 +60,11 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 | masked value/cursor rendering | `get_masked_value`, `get_masked_cursor` | mask test, differential |
 | horizontal scrolling (near start/end/middle, end-of-value reservation) | `render` window calculation | CJK render tests, differential |
 | fake cursor + hardware cursor marker | `CURSOR_MARKER` when focused | CJK render tests |
-| prompt-width guard (`availableWidth <= 0`) | `checked_sub` early return | not reachable with the listed widths |
+| prompt-width guard (`availableWidth <= 0`) | `prompt.slice(0, width)` | `clips_prompt_to_the_available_narrow_width` for widths 0, 1, and 2 |
 
 ## Behavioral notes
 
-- The TypeScript cursor is a UTF-16 code-unit index; Rust uses byte indices.
-  Ordinary movement tests cover astral/CJK graphemes, but `setValue` can preserve
-  an offset inside a replacement scalar or grapheme; this is not covered by
-  those movement tests. Independent F1 reproduces an invalid UTF8 cursor.
+- Text, cursor positions, and key payloads use `JsString` UTF-16 units. Edits and value replacement snap the cursor to a grapheme start; the pinned raw-input fixture checks the resulting text, cursor, undo, and rendering.
 - The masked display maps each grapheme to `•` (3 UTF-8 bytes) but cursor
   columns are recomputed through `slice_by_column`, matching the source's
   one-cell-per-bullet behavior.
@@ -69,16 +72,8 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 
 ## Gaps / exclusions
 
-- `render` widths smaller than the prompt are typed as `usize`; the
-  `availableWidth <= 0` guard exists but the listed tests never reach it.
+- Numeric widths are typed as `usize`; negative, fractional, and non-finite JavaScript widths are outside the typed Rust API.
 
 ## Discrepancies
 
-F1 remains open: `handle_input("é"); set_value("界"); render(10)` panics because
-replacement retains a byte offset instead of the frozen UTF16 offset. Source
-also permits `a` → `😀`, leaving cursor UTF16 index1 inside a surrogate pair;
-render separates the halves with ANSI bytes, and inserting `!` yields a value
-with lone surrogates. Current Rust String API cannot express those strings.
-User chose “Widen Input to UTF-16” on 2026-10-21; no representation gap or approximation is approved. Native migration/proof is in progress; this historical checkpoint is not current acceptance. Production is
-unchanged; mixed BMP/astral/combining regression patch and exact frozen outputs
-are saved under `/tmp/pi-rust-repin-tui-components-fix/` (see REPORT.md).
+The historical F1 byte-offset discrepancy is closed by the `JsString` cursor migration and the 258073c32 input delta. The old `/tmp/pi-rust-repin-tui-components-fix/` checkpoint is historical, not current proof.

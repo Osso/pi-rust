@@ -61,6 +61,33 @@ fn renders_an_optional_prompt_prefix_before_the_first_input_line() {
 }
 
 #[test]
+fn keeps_every_rendered_line_within_very_narrow_widths() {
+    for padding_x in [0, 1] {
+        for text in ["hello world", "界界界 hi"] {
+            for width in 1..=6 {
+                let (host, _) = editor_host::fake_host(24);
+                let mut editor = Editor::new(
+                    host,
+                    plain_theme(),
+                    EditorOptions {
+                        padding_x: Some(padding_x),
+                        ..EditorOptions::default()
+                    },
+                );
+                editor.set_focused(true);
+                editor.set_text(text);
+                for line in editor.render(width) {
+                    assert!(
+                        visible_width(&line) <= width,
+                        "padding={padding_x} text={text:?} width={width}: {line:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn wraps_lines_correctly_when_text_contains_wide_emojis() {
     let (mut editor, _) = editor();
     let width = 20;

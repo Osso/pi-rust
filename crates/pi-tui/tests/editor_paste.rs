@@ -376,6 +376,33 @@ fn does_not_get_stuck_moving_down_from_a_multi_visual_line_paste_marker() {
 }
 
 #[test]
+fn pasted_c1_controls_are_removed_before_rendering() {
+    let (mut editor, _) = editor();
+    send(&mut editor, "\x1b[200~a\x7fb\u{009b}2Jc\u{0085}d\x1b[201~");
+    assert_eq!(editor.get_text(), "ab2Jcd");
+    assert!(
+        !editor
+            .render(80)
+            .iter()
+            .any(|line| line.units().iter().any(|unit| (0x7f..=0x9f).contains(unit)))
+    );
+}
+
+#[test]
+fn moves_down_past_a_wrapped_paste_marker_at_the_end_of_text() {
+    let (mut editor, _) = editor_with_rows(24);
+    send(
+        &mut editor,
+        format!("\x1b[200~{}\x1b[201~", "line\n".repeat(100).trim_end()),
+    );
+    editor.render(20);
+    assert_eq!(editor.get_text(), "[paste #1 +100 lines]");
+    send(&mut editor, "\x01");
+    send(&mut editor, "\x1b[B");
+    assert_eq!(cursor(&editor), (0, 21));
+}
+
+#[test]
 fn skips_marker_continuation_visual_lines_when_preferred_col_falls_in_marker_tail() {
     let (mut editor, _) = editor_with_rows(24);
     for ch in "abcdefgh".chars() {
@@ -418,4 +445,85 @@ fn submits_large_pasted_content_literally() {
     send(&mut editor, format!("\x1b[200~{pasted}\x1b[201~"));
     send(&mut editor, "\r");
     assert_eq!(*submitted.borrow(), pasted);
+}
+
+#[test]
+fn marker_like_text_inside_pastes_is_not_expanded_as_another_paste() {
+    let (mut editor, submitted) = submitted_editor();
+    let first = format!("{}literal [paste #2 +11 lines] end", "x\n".repeat(11));
+    let second = "y\n".repeat(11).trim_end().to_string();
+    send(&mut editor, format!("\x1b[200~{first}\x1b[201~"));
+    send(&mut editor, format!("\x1b[200~{second}\x1b[201~"));
+    send(&mut editor, "\r");
+    assert_eq!(*submitted.borrow(), format!("{first}{second}"));
+}
+
+#[test]
+fn short_paste_keeps_lookalike_of_a_registered_marker_literal() {
+    let (mut editor, submitted) = submitted_editor();
+    let large = "A".repeat(1001);
+    let short = " literal [paste #1 +12 lines] end";
+    send(&mut editor, format!("\x1b[200~{large}\x1b[201~"));
+    send(&mut editor, format!("\x1b[200~{short}\x1b[201~"));
+    send(&mut editor, "\r");
+    assert_eq!(*submitted.borrow(), format!("{large}{short}"));
+}
+
+#[test]
+fn killed_paste_content_survives_submit_before_a_later_yank() {
+    let (mut editor, _) = editor();
+    let submitted = Rc::new(RefCell::new(Vec::<JsString>::new()));
+    let sink = Rc::clone(&submitted);
+    editor.on_submit = Some(Rc::new(move |text| sink.borrow_mut().push(text.clone())));
+    let first = "A".repeat(1001);
+    let second = "B".repeat(1001);
+    send(&mut editor, format!("\x1b[200~{first}\x1b[201~"));
+    send(&mut editor, "\x15");
+    send(&mut editor, "o");
+    send(&mut editor, "k");
+    send(&mut editor, "\r");
+    send(&mut editor, "\x19");
+    send(&mut editor, format!("\x1b[200~{second}\x1b[201~"));
+    send(&mut editor, "\r");
+    assert_eq!(
+        *submitted.borrow(),
+        vec![JsString::from("ok"), JsString::from(format!("{first}{second}"))]
+    );
+}
+
+#[test]
+fn character_jump_skips_hashes_inside_paste_markers() {
+    let (mut editor, submitted) = submitted_editor();
+    let pasted = "line\n".repeat(20).trim_end().to_string();
+    send(&mut editor, "A");
+    send(&mut editor, format!("\x1b[200~{pasted}\x1b[201~"));
+    send(&mut editor, " #");
+    send(&mut editor, "\x01");
+    send(&mut editor, "\x1d");
+    send(&mut editor, "#");
+    send(&mut editor, "x");
+    send(&mut editor, "\r");
+    assert_eq!(*submitted.borrow(), JsString::from("A".to_string() + &pasted + " x#"));
+}
+
+#[test]
+fn undo_clears_cursor_snap_state_from_a_paste_marker() {
+    let (mut editor, _) = editor();
+    editor.set_text("0123456789ABCDEF\nabcdefghijklmnop");
+    send(&mut editor, "\x01");
+    send(
+        &mut editor,
+        format!("\x1b[200~{}\x1b[201~", "line\n".repeat(20).trim_end()),
+    );
+    send(&mut editor, "\x01");
+    send(&mut editor, "\x1b[A");
+    for _ in 0..5 {
+        send(&mut editor, "\x1b[C");
+    }
+    send(&mut editor, "\x1b[B");
+    assert_eq!(cursor(&editor), (1, 0));
+    send(&mut editor, "\x1b[45;5u");
+    assert_eq!(cursor(&editor), (1, 0));
+    send(&mut editor, "\x1b[A");
+    assert_eq!(cursor(&editor), (0, 0));
 }

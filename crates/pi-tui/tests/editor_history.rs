@@ -322,3 +322,53 @@ fn accepts_the_selected_reverse_search_match_on_enter() {
     send(&mut editor, "\r");
     assert_eq!(editor.get_text(), "open config docs");
 }
+
+#[test]
+fn reverse_search_backspace_deletes_a_full_grapheme() {
+    for grapheme in ["😀", "👩‍💻", "e\u{0301}"] {
+        let (mut editor, _) = editor();
+        editor.add_to_history("find config");
+        send(&mut editor, "\x12");
+        send(&mut editor, format!("f{grapheme}"));
+        assert_eq!(editor.get_text(), format!("f{grapheme}"));
+
+        send(&mut editor, "\x7f");
+        assert_eq!(editor.get_text(), "f");
+        assert_eq!(cursor(&editor), (0, 1));
+        assert!(JsString::join(render_plain(&mut editor, 60), "\n").contains("> find config"));
+
+        send(&mut editor, "\x7f");
+        send(&mut editor, "\x7f");
+        assert_eq!(editor.get_text(), "");
+    }
+}
+
+#[test]
+fn highlights_history_matches_at_original_utf16_offsets() {
+    let (mut editor, _) = editor();
+    editor.add_to_history("İstanbul error log");
+    send(&mut editor, "\x12");
+    for character in ["e", "r", "r", "o", "r"] {
+        send(&mut editor, character);
+    }
+    let raw = JsString::join(editor.render(60), "\n");
+    assert!(raw.contains("İstanbul \x1b[7merror\x1b[27m log"), "{raw:?}");
+}
+
+#[test]
+fn undo_after_accepting_reverse_search_restores_the_draft() {
+    let (mut editor, _) = editor();
+    editor.add_to_history("abc def");
+    send(&mut editor, "a");
+    send(&mut editor, "b");
+    send(&mut editor, "c");
+    assert!(!editor.is_history_search_active());
+    send(&mut editor, "\x12");
+    assert!(editor.is_history_search_active());
+    send(&mut editor, "\r");
+    assert!(!editor.is_history_search_active());
+    assert_eq!(editor.get_text(), "abc def");
+
+    send(&mut editor, "\x1b[45;5u");
+    assert_eq!(editor.get_text(), "abc");
+}

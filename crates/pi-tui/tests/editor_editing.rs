@@ -1063,6 +1063,69 @@ fn focusable_trait_tracks_focus() {
 }
 
 #[test]
+fn cursor_stays_out_of_regional_indicators_joined_by_edits() {
+    for (text, keys) in [
+        ("🇺x🇸", vec!["\x01", "\x1b[C", "\x1b[3~"]),
+        ("🇺x🇸", vec!["\x05", "\x1b[D", "\x7f"]),
+        ("🇺\n🇸", vec!["\x1b[A", "\x05", "\x1b[3~"]),
+        ("🇺\n🇸", vec!["\x1b[A", "\x05", "\x0b"]),
+        ("🇺\n🇸", vec!["\x1b[A", "\x05", "\x1bd"]),
+    ] {
+        let (mut editor, _) = editor();
+        editor.set_text(text);
+        for key in keys {
+            send(&mut editor, key);
+        }
+        send(&mut editor, "a");
+        assert_eq!(editor.get_text(), "a🇺🇸", "{text:?}");
+    }
+}
+
+#[test]
+fn typed_regional_indicator_joins_the_following_grapheme_at_its_start() {
+    let (mut editor, _) = editor();
+    editor.set_text("🇸");
+    send(&mut editor, "\x01");
+    send(&mut editor, "🇺");
+    send(&mut editor, "a");
+    assert_eq!(editor.get_text(), "a🇺🇸");
+}
+
+#[test]
+fn backward_character_jump_skips_the_character_at_line_start() {
+    let (mut editor, _) = editor();
+    editor.set_text("ax\nax");
+    send(&mut editor, "\x01");
+    assert_eq!(cursor(&editor), (1, 0));
+    send(&mut editor, "\x1b\x1d");
+    send(&mut editor, "a");
+    assert_eq!(cursor(&editor), (0, 0));
+}
+
+#[test]
+fn backspace_cancels_jump_mode_and_deletes_before_the_cursor() {
+    let (mut editor, _) = editor();
+    editor.set_text("hello world");
+    send(&mut editor, "\x1d");
+    send(&mut editor, "\x7f");
+    assert_eq!(editor.get_text(), "hello worl");
+    send(&mut editor, "o");
+    assert_eq!(editor.get_text(), "hello worlo");
+}
+
+#[test]
+fn yank_pop_replaces_a_yank_that_joined_the_next_regional_indicator() {
+    let (mut editor, _) = editor();
+    for key in ["z", "\x15", "🇺", "\x15", "🇸", "\x01"] {
+        send(&mut editor, key);
+    }
+    send(&mut editor, "\x19");
+    assert_eq!(editor.get_text(), "🇺🇸");
+    send(&mut editor, "\x1by");
+    assert_eq!(editor.get_text(), "z🇸");
+}
+
+#[test]
 fn custom_theme_border_color_is_used() {
     let (host, _) = editor_host::fake_host(24);
     let mut theme = EditorTheme::plain();

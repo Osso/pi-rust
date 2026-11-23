@@ -6,13 +6,15 @@
 
 use std::rc::Rc;
 
+use crate::grapheme_boundary::grapheme_start_at;
+use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
 use crate::text_units::{clear, grapheme_indices, graphemes, insert, remove_first, truncate};
 use pi_js_compat::js_json::JsString;
 
 use crate::keybindings::get_keybindings;
-use crate::keys::decode_kitty_printable;
 use crate::kill_ring::KillRing;
 use crate::tui::{CURSOR_MARKER, Component, Focusable};
+use crate::typed_text::decode_typed_text;
 use crate::undo_stack::UndoStack;
 use crate::utils::{is_whitespace_char, slice_by_column, visible_width};
 use crate::word_navigation::{find_word_backward, find_word_forward};
@@ -77,8 +79,17 @@ impl Input {
     }
 
     pub fn set_value(&mut self, value: impl Into<JsString>) {
-        self.value = value.into();
-        self.cursor = self.cursor.min(self.value.len());
+        self.replace_value(value.into());
+        self.undo_stack.clear();
+    }
+
+    fn replace_value(&mut self, value: JsString) {
+        let cursor = self.cursor.min(value.len());
+        self.value = value;
+        self.cursor = grapheme_start_at(
+            grapheme_indices(&self.value).map(|(start, grapheme)| (start, start + grapheme.len())),
+            cursor,
+        );
     }
 
     pub fn cursor(&self) -> usize {
@@ -106,7 +117,11 @@ impl Input {
         }
         self.last_action = Some(LastAction::TypeWord);
         insert(&mut self.value, self.cursor, character);
-        self.cursor += character.len();
+        let cursor = self.cursor + character.len();
+        self.cursor = grapheme_start_at(
+            grapheme_indices(&self.value).map(|(start, grapheme)| (start, start + grapheme.len())),
+            cursor,
+        );
     }
 
     fn previous_grapheme_start(&self) -> Option<usize> {
@@ -132,8 +147,9 @@ impl Input {
         self.last_action = None;
         if let Some(start) = self.previous_grapheme_start() {
             self.push_undo();
-            self.value.replace_range(start..self.cursor, "");
+            let value = self.value.slice(0, start) + self.value.slice(self.cursor, self.value.len());
             self.cursor = start;
+            self.replace_value(value);
         }
     }
 
@@ -141,7 +157,8 @@ impl Input {
         self.last_action = None;
         if let Some(end) = self.next_grapheme_end() {
             self.push_undo();
-            self.value.replace_range(self.cursor..end, "");
+            let value = self.value.slice(0, self.cursor) + self.value.slice(end, self.value.len());
+            self.replace_value(value);
         }
     }
 
@@ -181,8 +198,9 @@ impl Input {
         let deleted_text = self.value.slice(delete_from, old_cursor);
         self.kill_ring.push(&deleted_text, true, was_kill);
         self.last_action = Some(LastAction::Kill);
-        self.value.replace_range(delete_from..old_cursor, "");
+        let value = self.value.slice(0, delete_from) + self.value.slice(old_cursor, self.value.len());
         self.cursor = delete_from;
+        self.replace_value(value);
     }
 
     fn delete_word_forward(&mut self) {
@@ -195,7 +213,8 @@ impl Input {
         let deleted_text = self.value.slice(self.cursor, delete_to);
         self.kill_ring.push(&deleted_text, false, was_kill);
         self.last_action = Some(LastAction::Kill);
-        self.value.replace_range(self.cursor..delete_to, "");
+        let value = self.value.slice(0, self.cursor) + self.value.slice(delete_to, self.value.len());
+        self.replace_value(value);
     }
 
     fn yank(&mut self) {
@@ -235,18 +254,18 @@ impl Input {
     }
 
     fn move_word_backwards(&mut self) {
+        self.last_action = None;
         if self.cursor == 0 {
             return;
         }
-        self.last_action = None;
         self.cursor = find_word_backward(&self.value, self.cursor, None);
     }
 
     fn move_word_forwards(&mut self) {
+        self.last_action = None;
         if self.cursor >= self.value.len() {
             return;
         }
-        self.last_action = None;
         self.cursor = find_word_forward(&self.value, self.cursor, None);
     }
 
@@ -255,7 +274,11 @@ impl Input {
         self.push_undo();
         let clean_text = clean_pasted_text(pasted_text);
         insert(&mut self.value, self.cursor, &clean_text);
-        self.cursor += clean_text.len();
+        let cursor = self.cursor + clean_text.len();
+        self.cursor = grapheme_start_at(
+            grapheme_indices(&self.value).map(|(start, grapheme)| (start, start + grapheme.len())),
+            cursor,
+        );
     }
 
     fn get_masked_value(&self) -> JsString {
@@ -388,34 +411,30 @@ impl Input {
             return;
         }
 
-        if let Some(printable) = decode_kitty_printable(data) {
-            self.insert_character(&printable);
-            return;
-        }
-
-        let has_control_characters = data
-            .units()
-            .iter()
-            .any(|unit| *unit < 32 || *unit == 0x7f || (0x80..=0x9f).contains(unit));
-        if !has_control_characters {
-            self.insert_character(data);
+        if let Some(text) = decode_typed_text(data) {
+            self.insert_character(&text);
         }
     }
 }
 
 fn clean_pasted_text(pasted_text: &JsString) -> JsString {
-    pasted_text
-        .replace("\r\n", "")
-        .replace("\r", "")
-        .replace("\n", "")
-        .replace("\t", "    ")
+    let decoded = decode_pasted_control_keys(pasted_text).replace("\t", "    ");
+    JsString::from_utf16(
+        decoded
+            .units()
+            .iter()
+            .copied()
+            .filter(|unit| !is_terminal_control_unit(*unit))
+            .collect(),
+    )
 }
 
 impl Component for Input {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         const PROMPT: &str = "> ";
+        let prompt = JsString::from(PROMPT);
         let Some(available_width) = width.checked_sub(PROMPT.len()).filter(|width| *width > 0) else {
-            return vec![JsString::from(PROMPT)];
+            return vec![prompt.slice(0, width)];
         };
 
         let display_value = if self.mask {
@@ -448,6 +467,14 @@ impl Component for Input {
                 } else {
                     cursor_col.saturating_sub(half_width)
                 };
+                let cursor_tail = display_value.slice(initial_cursor, display_value.len());
+                let cursor_grapheme_width = graphemes(&cursor_tail)
+                    .next()
+                    .map_or(0, |grapheme| visible_width(&grapheme));
+                let minimum_start_col = cursor_col
+                    .saturating_add(cursor_grapheme_width)
+                    .saturating_sub(scroll_width);
+                let start_col = start_col.max(minimum_start_col);
                 let before_cursor =
                     slice_by_column(&display_value, start_col, cursor_col.saturating_sub(start_col), true);
                 let visible_text = slice_by_column(&display_value, start_col, scroll_width, true);

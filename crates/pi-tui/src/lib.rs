@@ -1,7 +1,11 @@
 //! Rust port of Pi's terminal UI library.
 
+mod editor_columns;
+mod grapheme_boundary;
 mod mermaid;
+mod paste_control_keys;
 pub mod text_units;
+mod typed_text;
 mod unicode_tables;
 
 pub mod autocomplete;
