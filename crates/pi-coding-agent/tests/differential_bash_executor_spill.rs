@@ -1,6 +1,5 @@
 #![cfg(target_os = "linux")]
 use crate::shared_oracle as oracle;
-use pi_agent_core::agent::ToolError;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::bash_executor::{BashExecutorOptions, BashResult, execute_bash_with_operations};
 use pi_coding_agent::core::tools::bash::{
