@@ -174,31 +174,6 @@ async fn execute_session_command(
     ctx.shutdown()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{CurrentSession, QuitAction, run_quit_action};
-    use pi_js_compat::js_json::JsString;
-
-    #[tokio::test]
-    async fn delete_without_close_callback_keeps_the_transcript() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("session.jsonl");
-        std::fs::write(&path, b"session").unwrap();
-        let session = CurrentSession {
-            db: JsString::default(),
-            path: JsString::from(path.to_str().unwrap()),
-        };
-
-        let error = run_quit_action(QuitAction::Delete(session), None).await.unwrap_err();
-
-        assert_eq!(
-            error,
-            JsString::from("Cannot delete session: quit cannot close the transcript to writes.")
-        );
-        assert!(path.exists());
-    }
-}
-
 pub fn session_archive_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let pending = Arc::new(Mutex::new(None));
     register_quit_handler(pi, Arc::clone(&pending))?;
@@ -223,4 +198,29 @@ pub fn session_archive_extension(pi: &ExtensionApi) -> Result<(), HandlerError> 
         .map_err(HandlerError::new)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CurrentSession, QuitAction, run_quit_action};
+    use pi_js_compat::js_json::JsString;
+
+    #[tokio::test]
+    async fn delete_without_close_callback_keeps_the_transcript() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("session.jsonl");
+        std::fs::write(&path, b"session").unwrap();
+        let session = CurrentSession {
+            db: JsString::default(),
+            path: JsString::from(path.to_str().unwrap()),
+        };
+
+        let error = run_quit_action(QuitAction::Delete(session), None).await.unwrap_err();
+
+        assert_eq!(
+            error,
+            JsString::from("Cannot delete session: quit cannot close the transcript to writes.")
+        );
+        assert!(path.exists());
+    }
 }
