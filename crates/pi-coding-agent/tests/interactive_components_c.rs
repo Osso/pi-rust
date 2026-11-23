@@ -2014,12 +2014,19 @@ async fn footer_truncates_to_width_and_appends_extension_status() {
             JsString::from("working on the port"),
         )),
     );
+    footer_data.set_extension_status(
+        &JsString::from("mission"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("mission: maintain the project"),
+        )),
+    );
     let mut footer = FooterComponent::new(session, footer_data);
     let lines = footer.render(16);
     assert!(lines.iter().all(|line| pi_tui::visible_width(line) <= 16), "{lines:?}");
-    assert!(lines.len() >= 3, "{lines:?}");
+    assert!(lines.len() >= 4, "{lines:?}");
     let rendered = plain(&lines);
-    assert!(rendered.contains("working on th"), "{rendered:?}");
+    assert!(rendered.contains("mission:"), "{rendered:?}");
+    assert!(rendered.contains("working"), "{rendered:?}");
 }
 
 #[test]

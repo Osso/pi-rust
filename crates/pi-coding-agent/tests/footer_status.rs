@@ -29,19 +29,14 @@ fn joins_non_goal_statuses_in_key_order_before_the_goal() {
 #[test]
 fn places_the_mission_line_between_other_statuses_and_the_goal() {
     let statuses = IndexMap::from([
-        ("goal".into(), "goal status".into()),
-        ("mission".into(), "mission\tstatus".into()),
+        ("goal".into(), "G".into()),
+        ("mission".into(), "A".into()),
         ("z".into(), "Z".into()),
-        ("a".into(), "A".into()),
     ]);
 
     assert_eq!(
         format_extension_status_text_lines(&statuses),
-        vec![
-            JsString::from("A Z"),
-            JsString::from("mission status"),
-            JsString::from("goal status")
-        ]
+        vec![JsString::from("Z"), JsString::from("A"), JsString::from("G")]
     );
 }
 

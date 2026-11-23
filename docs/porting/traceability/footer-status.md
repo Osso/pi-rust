@@ -14,7 +14,7 @@ Differential proof: request `26004` executes the real pinned module across 6 san
 
 ## Re-pin delta: mission status line
 
-The 258073c32 source removes `mission` from the joined extension-status line and emits it on its own line between ordinary extension statuses and `goal`. Rust now follows that order. The focused and differential mission cases are added; targeted test gate is pending.
+The 258073c32 source removes `mission` from the joined extension-status line and emits it on its own line between ordinary extension statuses and `goal`. Rust now follows that order. Behavioral tests cover mission-only ordering, separate default-footer lines, narrow-width truncation, and child-session output. The differential corpus includes mission-only and combined status maps; targeted test gate is pending.
 
 ## Discrepancies
 
