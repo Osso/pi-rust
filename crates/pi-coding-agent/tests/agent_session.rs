@@ -4314,6 +4314,22 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         },
     )
     .await;
+    let compaction_events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let event_sink = Arc::clone(&compaction_events);
+    fixture.session.subscribe(Arc::new(move |event| match event {
+        AgentSessionEvent::CompactionStart(event) => {
+            event_sink.lock().unwrap().push(format!("start:{}", event.reason));
+        }
+        AgentSessionEvent::CompactionEnd(event) => {
+            let error = event
+                .error_message
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            event_sink.lock().unwrap().push(format!("end:{}:{error}", event.reason));
+        }
+        _ => {}
+    }));
     let now = pi_ai::request::now_millis() as f64;
     let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
     fixture.faux.set_responses(vec![
@@ -4349,13 +4365,34 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         .find_map(|message| message.as_assistant().cloned())
         .expect("completed after-tool assistant message");
     assert_eq!(last_assistant.api, "openai-codex-responses");
+    let current_model = fixture.session.model();
+    assert_eq!(last_assistant.provider, current_model.provider);
+    assert_eq!(last_assistant.model, current_model.id);
     assert_eq!(last_assistant.timestamp, now - due_delay_ms + 300_000.0);
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(&last_assistant)
+        .expect("after-tool response has enough context for idle compaction");
+    assert!((due_at - now - 300_000.0).abs() < 1.0, "due at {due_at}, now {now}");
+    let branch = fixture.session.session_manager().get_branch(None);
+    let mut settings = pi_coding_agent::core::compaction::DEFAULT_COMPACTION_SETTINGS;
+    settings.keep_recent_messages = 3.0;
     assert!(
-        pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(&last_assistant).is_some(),
-        "after-tool response has enough context for idle compaction"
+        pi_coding_agent::core::compaction::prepare_compaction(&branch, settings)
+            .unwrap()
+            .is_some(),
+        "after-tool branch is compactable"
     );
     tokio::time::advance(std::time::Duration::from_secs(301)).await;
-    wait_for_idle_compaction(&fixture).await;
+    let settled = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while idle_compaction_count(&fixture) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        settled.is_ok(),
+        "idle compaction settles; events: {:?}",
+        *compaction_events.lock().unwrap()
+    );
     assert_eq!(idle_compaction_count(&fixture), 1);
     fixture.session.dispose();
 }
