@@ -189,7 +189,7 @@ fn edit_preserves_crlf_and_bom() {
     let file = temp.path().join("edit-test.txt");
     std::fs::write(&file, "\u{feff}first\r\nsecond\r\n").expect("fixture");
     let tool = EditTool::new(temp.path().to_str().expect("utf-8 test path"));
-    execute(
+    let result = execute(
         &tool,
         json!({"path": file.to_str().expect("utf-8 test path"), "edits": [{"oldText": "first\nsecond", "newText": "one\ntwo"}]}),
     )
@@ -198,6 +198,37 @@ fn edit_preserves_crlf_and_bom() {
         std::fs::read_to_string(&file).expect("edited file"),
         "\u{feff}one\r\ntwo\r\n"
     );
+    let details = result.details.expect("edit details");
+    let patch = details["patch"].as_string().expect("patch");
+    assert!(patch.contains("\u{feff}first\r\n"), "{patch:?}");
+    assert!(patch.contains("\u{feff}one\r\n"), "{patch:?}");
+}
+
+#[test]
+fn edit_preserves_untouched_mixed_endings_between_distant_edits() {
+    let cases: [(&str, &[u8]); 2] = [("A", &b"A\nX\nX\r\nB\n"[..]), ("A\t", &b"A \nX\nX\r\nB\n"[..])];
+    for (old_text, original) in cases {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("mixed.txt");
+        std::fs::write(&file, original).expect("fixture");
+        let tool = EditTool::new(temp.path().to_str().expect("utf-8 test path"));
+        let result = execute(
+            &tool,
+            json!({"path": "mixed.txt", "edits": [
+                {"oldText": old_text, "newText": "X"},
+                {"oldText": "B", "newText": "Z"}
+            ]}),
+        )
+        .expect("mixed-ending edit");
+
+        assert_eq!(std::fs::read(&file).expect("edited bytes"), b"X\nX\nX\r\nZ\n");
+        let details = result.details.expect("edit details");
+        let patch = details["patch"].as_string().expect("patch");
+        assert!(
+            patch.contains(" X\r\n"),
+            "the untouched CRLF line is in the patch: {patch:?}"
+        );
+    }
 }
 
 #[test]

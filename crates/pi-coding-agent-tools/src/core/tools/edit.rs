@@ -22,8 +22,8 @@ use pi_tui::{Box as BoxComponent, Spacer, Text};
 use serde_json::Value as SchemaValue;
 
 use super::edit_diff::{
-    Edit, EditDiffOutcome, apply_edits_to_normalized_content, compute_edits_diff, detect_line_ending,
-    generate_diff_string, generate_unified_patch, normalize_to_lf, restore_line_endings, strip_bom,
+    Edit, EditDiffOutcome, apply_edits_to_normalized_content, compute_edits_diff, generate_diff_string,
+    generate_unified_patch, normalize_to_lf, restore_original_line_endings, strip_bom,
 };
 use super::file_mutation_queue::with_file_mutation_queue;
 use super::path_utils::resolve_to_cwd;
@@ -276,21 +276,23 @@ async fn execute_edit(
 
         let raw_content = String::from_utf8_lossy(&buffer);
         let bom = strip_bom(raw_content.as_ref());
-        let original_ending = detect_line_ending(&bom.text);
         let normalized_content = normalize_to_lf(&bom.text);
         let applied = apply_edits_to_normalized_content(&normalized_content, &edits, &path)
             .map_err(|error| ToolError::new(error.message))?;
         check_aborted(signal.as_ref())?;
 
-        let final_content = bom.bom + restore_line_endings(&applied.new_content, original_ending);
+        let diff_result = generate_diff_string(&applied.base_content, &applied.new_content, DIFF_CONTEXT_LINES);
+        let restored_content =
+            restore_original_line_endings(&bom.text, &applied.base_content, &applied.affected_line_groups)
+                .map_err(|error| ToolError::new(error.message))?;
+        let final_content = bom.bom + restored_content;
+        let patch = generate_unified_patch(&path, raw_content.as_ref(), &final_content, DIFF_CONTEXT_LINES);
+
         operations
             .write_file(&absolute_path, &final_content)
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
         check_aborted(signal.as_ref())?;
-
-        let diff_result = generate_diff_string(&applied.base_content, &applied.new_content, DIFF_CONTEXT_LINES);
-        let patch = generate_unified_patch(&path, &applied.base_content, &applied.new_content, DIFF_CONTEXT_LINES);
         let mut details = Map::new();
         details.insert("diff".into(), Value::String(diff_result.diff));
         details.insert("patch".into(), Value::String(patch));
@@ -433,10 +435,12 @@ fn preview_args_key(path: &JsString, raw_edits: &Value) -> JsString {
 }
 
 fn edit_header_bg(preview: Option<&EditPreview>, settled_error: bool) -> ThemeBg {
+    if settled_error {
+        return ThemeBg::ToolErrorBg;
+    }
     match preview {
         Some(EditPreview::Error(_)) => ThemeBg::ToolErrorBg,
         Some(EditPreview::Diff { .. }) => ThemeBg::ToolSuccessBg,
-        None if settled_error => ThemeBg::ToolErrorBg,
         None => ThemeBg::ToolPendingBg,
     }
 }
@@ -452,7 +456,7 @@ fn get_edit_call_component(context: &ToolRenderContext) -> ComponentRef {
     {
         return Rc::clone(last_component);
     }
-    Rc::new(RefCell::new(BoxComponent::new(1, 1, None)))
+    Rc::new(RefCell::new(BoxComponent::new(1, 0, None)))
 }
 
 fn fill_edit_call_component(

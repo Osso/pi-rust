@@ -95,16 +95,16 @@ fn rejects_empty_missing_duplicate_overlapping_and_no_change_edits() {
     );
 
     let duplicate = apply_edits_to_normalized_content("foo foo foo", &[edit("foo", "bar")], "f").unwrap_err();
-    assert_eq!(
-        duplicate.message,
+    assert!(duplicate.message.starts_with(
         "Found 3 occurrences of the text in f. The text must be unique. Please provide more context to make it unique."
-    );
+    ));
+    assert!(duplicate.message.contains("Duplicate match context:"));
     let duplicate_multi =
         apply_edits_to_normalized_content("foo foo", &[edit("foo", "bar"), edit("x", "y")], "f").unwrap_err();
-    assert_eq!(
-        duplicate_multi.message,
+    assert!(duplicate_multi.message.starts_with(
         "Found 2 occurrences of edits[0] in f. Each oldText must be unique. Please provide more context to make it unique."
-    );
+    ));
+    assert!(duplicate_multi.message.contains("Duplicate match context:"));
 
     let overlap = apply_edits_to_normalized_content(
         "one\ntwo\nthree\n",
