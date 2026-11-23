@@ -250,7 +250,14 @@ fn current_cwd() -> Result<JsString, SessionManagerError> {
 }
 
 fn resolve(input: impl Into<JsString>) -> Result<JsString, SessionManagerError> {
-    resolve_path(input, current_cwd()?, &path_options())
+    let input = input.into();
+    let base = if node_is_absolute(&input) {
+        // Absolute paths do not need cwd; avoid a failing syscall when the process cwd was deleted.
+        JsString::from("/")
+    } else {
+        current_cwd()?
+    };
+    resolve_path(input, base, &path_options())
         .map_err(crate::config::ConfigError::from)
         .map_err(SessionManagerError::from)
 }
@@ -3287,13 +3294,7 @@ impl SessionManager {
     }
 
     pub fn relocate(&mut self, target_cwd: &JsString, agent_dir: Option<&JsString>) -> Result<(), SessionManagerError> {
-        let resolved_target_cwd = if node_is_absolute(target_cwd) {
-            resolve_path(target_cwd, &self.cwd, &path_options())
-                .map_err(crate::config::ConfigError::from)
-                .map_err(SessionManagerError::from)?
-        } else {
-            resolve(target_cwd)?
-        };
+        let resolved_target_cwd = resolve(target_cwd)?;
         let agent_dir = match agent_dir {
             Some(directory) => directory.clone(),
             None => get_agent_dir()?,
