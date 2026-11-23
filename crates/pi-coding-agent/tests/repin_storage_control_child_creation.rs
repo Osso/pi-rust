@@ -467,7 +467,7 @@ fn running_child_creation_matches_source_and_persists_ownership() {
         "persisted process-identity bytes must match"
     );
     assert_eq!(
-        source_owner_rows(&mut source, &native_path, "running-child"),
+        source_owner_rows(&mut source, &native_path.to_utf8().unwrap(), "running-child"),
         native_owner_rows(&native_path, "running-child"),
         "frozen TypeScript must read Rust-written ownership bytes"
     );
