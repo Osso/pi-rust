@@ -9,6 +9,10 @@ const CWD_ENV: &str = "PI_IDLE_COMPACTION_CWD";
 const CONTROL_DB_ENV: &str = "PI_IDLE_COMPACTION_CONTROL_DB";
 const PROOF_FILE_ENV: &str = "PI_IDLE_COMPACTION_PROOF_FILE";
 const PRE_DEADLINE_BUFFER_MS: u64 = 60_000;
+const TIMER_TASK_YIELD_COUNT: usize = 30;
+const AFTER_DEADLINE_ADVANCE: Duration = Duration::from_secs(120);
+const COMPACTION_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+const COMPACTION_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 fn count_compactions(manager: &SessionManager) -> usize {
     manager
@@ -82,7 +86,7 @@ async fn restored_session_startup_child() {
 
     let before_deadline = Duration::from_millis(CODEX_IDLE_DUE_MS - PRE_DEADLINE_BUFFER_MS);
     tokio::time::advance(before_deadline).await;
-    for _ in 0..30 {
+    for _ in 0..TIMER_TASK_YIELD_COUNT {
         tokio::task::yield_now().await;
     }
     let compactions_before_deadline = count_compactions(&fixture.session.session_manager());
@@ -91,10 +95,10 @@ async fn restored_session_startup_child() {
         "restored idle timer must keep its remaining delay"
     );
 
-    tokio::time::advance(Duration::from_secs(120)).await;
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::advance(AFTER_DEADLINE_ADVANCE).await;
+    tokio::time::timeout(COMPACTION_WAIT_TIMEOUT, async {
         while count_compactions(&fixture.session.session_manager()) == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(COMPACTION_POLL_INTERVAL).await;
         }
     })
     .await
