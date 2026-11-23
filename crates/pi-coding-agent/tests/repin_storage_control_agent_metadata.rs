@@ -115,4 +115,9 @@ fn display_name_update_preserves_the_existing_timestamp_and_matches_frozen_sourc
     .unwrap();
     assert_eq!(json!(stored.0), response["output"][5]["value"][0]["data"]);
     assert_eq!(stored.1, now);
+    let cross_read = source.request(&json!({"id":2,"steps":[
+        {"op":"call","args":["readMultiAgentAgent",[native_db,"/main.jsonl","child"]]}
+    ]}));
+    assert_eq!(cross_read["ok"], true, "{cross_read}");
+    assert_eq!(cross_read["output"][0]["value"], response["output"][4]["value"]);
 }
