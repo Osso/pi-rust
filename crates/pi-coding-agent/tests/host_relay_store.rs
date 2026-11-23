@@ -54,7 +54,7 @@ fn relay_mailbox(id: &str, data: Value) -> RelayMailbox {
         seq: 1,
         session_path: "/fixture/source".into(),
         message_id: id.into(),
-        data: js_json::parse_lossless(&data.to_string()).unwrap(),
+        data: js_json::parse_lossless(data.to_string()).unwrap(),
     }
 }
 fn frozen_import(ts: &mut oracle::TsOracle, path: &str, peer: &str, host: &str, message: &RelayMailbox) {
@@ -201,7 +201,7 @@ fn custom_kind_survives_frozen_queue_native_import_and_frozen_read() {
         agent_id: None,
     };
     register_runtime_mailbox_listener(
-        &JsString::from(&b),
+        JsString::from(&b),
         &receiver,
         std::process::id(),
         None,
@@ -606,7 +606,7 @@ fn inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state() {
             .unwrap()
             .starts_with("supervisor_response:")
     );
-    let mut native_reply = js_json::parse_lossless(&RelayFrame::Mailbox(native_reply).to_wire()).unwrap();
+    let mut native_reply = js_json::parse_lossless(RelayFrame::Mailbox(native_reply).to_wire()).unwrap();
     normalize_created_at(&mut frozen_reply);
     normalize_created_at(&mut native_reply);
     assert_eq!(
@@ -665,7 +665,7 @@ fn ordinary_remote_mail_queues_the_frozen_not_running_notice() {
     let native_notice = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
         .unwrap()
         .unwrap();
-    let mut native_notice = js_json::parse_lossless(&RelayFrame::Mailbox(native_notice).to_wire()).unwrap();
+    let mut native_notice = js_json::parse_lossless(RelayFrame::Mailbox(native_notice).to_wire()).unwrap();
     normalize_created_at(&mut frozen_notice);
     normalize_created_at(&mut native_notice);
     assert_eq!(

@@ -44,10 +44,10 @@ fn write_metadata(control_db_path: &str, session_path: &str, session_id: &str) {
         "firstMessage": "Migrate the billing table"
     }))
     .unwrap();
-    write_session_metadata(&JsString::from(control_db_path), &metadata).unwrap();
+    write_session_metadata(JsString::from(control_db_path), &metadata).unwrap();
     write_session_goal(
-        &JsString::from(control_db_path),
-        &JsString::from(session_path),
+        JsString::from(control_db_path),
+        JsString::from(session_path),
         Some(&JsString::from(r#"{"objective":"Migrate billing"}"#)),
     )
     .unwrap();
@@ -392,7 +392,7 @@ async fn remote_inspection_timeout_and_abort_return_pinned_errors() {
         "Session inspection cancelled"
     );
     assert_eq!(
-        list_runtime_mailbox_messages(&JsString::from(&control_db_path))
+        list_runtime_mailbox_messages(JsString::from(&control_db_path))
             .unwrap()
             .len(),
         2
