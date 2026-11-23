@@ -1775,7 +1775,7 @@ async fn cycle_model_matches_frozen_for_unregistered_scope_and_changed_metadata(
 }
 
 #[tokio::test]
-async fn quota_fallback_visits_all_three_accounts_once_like_frozen() {
+async fn codex_quota_exhaustion_does_not_select_other_accounts_like_frozen() {
     let fixture = fixture_with_multi_agent(
         Default::default(),
         Vec::new(),
@@ -1836,10 +1836,7 @@ async fn quota_fallback_visits_all_three_accounts_once_like_frozen() {
         "operation": "quota-fallback", "dir": fixture._temp_dir.path().join("oracle").display().to_string()
     }));
     assert_eq!(expected["ok"], true, "oracle: {expected}");
-    assert_eq!(
-        expected["value"]["requestedProviders"],
-        json!(["openai-codex", "openai-codex-gc", "openai-codex-team"])
-    );
+    assert_eq!(expected["value"]["requestedProviders"], json!(["openai-codex"]));
     fixture
         .session
         .prompt("quota test", PromptOptions::default())
