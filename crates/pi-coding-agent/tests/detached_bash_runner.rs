@@ -2,14 +2,16 @@
 
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use pi_coding_agent::core::detached_bash_runner::{
-    DetachedBashLaunchManifestData, DetachedFinalizeError, finalize_detached_job_with_retry,
-    finalize_detached_job_with_retry_delay, read_detached_bash_activation, run_detached_bash_runner,
-    write_detached_bash_activation, write_detached_bash_launch_manifest,
+    DetachedBashLaunchManifestData, DetachedBashRunnerError, DetachedFinalizeError, finalize_detached_job_with_retry,
+    finalize_detached_job_with_retry_delay, read_detached_bash_activation,
+    request_detached_bash_foreground_cancellation, run_detached_bash_runner, terminate_foreground_runner,
+    with_detached_bash_activation_intent, write_detached_bash_activation, write_detached_bash_launch_manifest,
 };
 use pi_coding_agent::core::detached_job_control::{DetachedJobRuntimeCommand, enqueue_detached_job_status_request};
 use pi_coding_agent::core::detached_job_runner::{
@@ -26,6 +28,7 @@ use pi_coding_agent::core::session_control_db::{
     enqueue_runtime_mailbox_message, read_multi_agent_agent, register_runtime_mailbox_listener,
     upsert_multi_agent_mailbox_message,
 };
+use rustix::process::Signal;
 use tempfile::TempDir;
 
 const TEST_RUNNER_ENV: &str = "PI_TEST_DETACHED_RUNNER_MANIFEST";
@@ -826,6 +829,238 @@ async fn reads_activation_only_when_the_file_exists() {
         read_detached_bash_activation(&JsString::from(&path)).expect("read"),
         None
     );
+}
+
+#[test]
+fn activation_intent_is_removed_after_success_and_failure() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let activation_path: JsString = directory.path().join("activation.json").to_str().unwrap().into();
+    let intent_path = format!("{}.pending", activation_path.to_utf8().unwrap());
+
+    let result = with_detached_bash_activation_intent(&activation_path, || {
+        let value = js_json::parse_lossless(&fs::read_to_string(&intent_path).unwrap()).unwrap();
+        let identity: ProcessIdentity = js_json::from_value(&value).unwrap();
+        assert_eq!(identity.pid, std::process::id());
+        Ok("activated")
+    })
+    .unwrap();
+    assert_eq!(result, "activated");
+    assert!(!Path::new(&intent_path).exists());
+
+    let error = with_detached_bash_activation_intent(&activation_path, || {
+        Err(DetachedBashRunnerError::new("activation failed"))
+    })
+    .unwrap_err();
+    assert_eq!(error.message(), &JsString::from("activation failed"));
+    assert!(!Path::new(&intent_path).exists());
+}
+
+#[test]
+fn foreground_cancellation_request_creates_an_empty_private_marker() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let directory_path: JsString = directory.path().to_str().unwrap().into();
+    request_detached_bash_foreground_cancellation(&directory_path).expect("write marker");
+    let marker = directory.path().join("foreground-cancelled");
+    assert_eq!(fs::read(&marker).unwrap(), b"");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(marker).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn rejects_malformed_or_non_object_activation_files_with_context() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = directory.path().join("activation.json");
+    let path_text = path.to_str().expect("utf-8 test path");
+
+    fs::write(&path, "{").expect("malformed activation");
+    let error = read_detached_bash_activation(&JsString::from(path_text)).unwrap_err();
+    assert!(
+        error
+            .message()
+            .to_utf8()
+            .unwrap()
+            .starts_with(&format!("Invalid detached Bash activation JSON in {path_text}:"))
+    );
+
+    fs::write(&path, "null").expect("non-object activation");
+    let error = read_detached_bash_activation(&JsString::from(path_text)).unwrap_err();
+    assert_eq!(
+        error.message(),
+        &JsString::from(format!(
+            "Invalid detached Bash activation in {path_text}: expected JSON object"
+        ))
+    );
+
+    fs::write(&path, r#"{"jobId":123}"#).expect("wrong-shaped activation");
+    let error = read_detached_bash_activation(&JsString::from(path_text)).unwrap_err();
+    assert_eq!(
+        error.message(),
+        &JsString::from(format!("Invalid detached Bash activation: {path_text}"))
+    );
+}
+
+#[tokio::test]
+async fn rejects_non_object_and_invalid_launch_manifests_with_context() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = directory.path().join("launch.json");
+    let path_text = path.to_str().expect("utf-8 test path");
+
+    fs::write(&path, "null").expect("non-object manifest");
+    let error = run_detached_bash_runner(&JsString::from(path_text), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.message(),
+        &JsString::from(format!(
+            "Invalid detached Bash launch manifest in {path_text}: expected JSON object"
+        ))
+    );
+
+    fs::write(&path, r#"{"version":3,"checksum":"bad"}"#).expect("invalid manifest");
+    let error = run_detached_bash_runner(&JsString::from(path_text), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.message(),
+        &JsString::from(format!("Invalid detached Bash launch manifest: {path_text}"))
+    );
+}
+
+#[tokio::test]
+async fn waits_for_a_live_activation_intent_before_settling_a_foreground_exit() {
+    let fixture = fixture("2026-11-22T00:00:00.000Z");
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
+    let root = fixture.directory.path();
+    let activation_path: JsString = root.join("activation.json").to_str().unwrap().into();
+    let completion_path = root.join("foreground-completed");
+    let completion: JsString = completion_path.to_str().unwrap().into();
+    let data = manifest(
+        &fixture,
+        &job_id,
+        &activation_path,
+        &completion,
+        vec!["-c".into(), "printf done".into()],
+    );
+    let manifest_path: JsString = root.join("launch.json").to_str().unwrap().into();
+    write_detached_bash_launch_manifest(&manifest_path, &data).unwrap();
+
+    let intent_path = format!("{}.pending", activation_path.to_utf8().unwrap());
+    let publisher = read_process_identity(std::process::id()).expect("publisher identity");
+    fs::write(
+        &intent_path,
+        js_json::stringify_lossless(&js_json::to_value(&publisher).expect("publisher JSON")),
+    )
+    .expect("activation intent");
+    let runner = tokio::spawn({
+        let manifest_path = manifest_path.clone();
+        async move { run_detached_bash_runner(&manifest_path, None).await }
+    });
+    wait_for(|| completion_path.exists(), "foreground completion").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !runner.is_finished(),
+        "the live activation intent must keep the runner open"
+    );
+
+    let ownership = register(&fixture, &job_id, test_process_identity("late-registration"));
+    write_detached_bash_activation(&activation_path, &ownership.identity).expect("activation");
+    fs::remove_file(&intent_path).expect("remove activation intent");
+    let result = runner.await.expect("runner join").expect("runner result");
+
+    assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.terminal_revision, 2);
+    let agent = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, &job_id)
+        .expect("read agent")
+        .expect("agent");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
+}
+
+#[tokio::test]
+async fn foreground_cancellation_marker_kills_the_payload_group() {
+    let fixture = fixture("2026-11-22T00:00:00.000Z");
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
+    let root = fixture.directory.path();
+    let activation: JsString = root.join("activation.json").to_str().unwrap().into();
+    let completion_path = root.join("foreground-completed");
+    let completion: JsString = completion_path.to_str().unwrap().into();
+    let ready_path = root.join("payload-ready");
+    let command = pi_js_compat::js_format!(
+        "trap '' TERM; printf ready > '{}'; while true; do sleep 0.02; done",
+        ready_path.to_str().expect("utf-8 test path")
+    );
+    let mut data = manifest(&fixture, &job_id, &activation, &completion, vec!["-c".into(), command]);
+    data.timeout_ms = Some(10_000.0);
+    let manifest_path: JsString = root.join("launch.json").to_str().unwrap().into();
+    write_detached_bash_launch_manifest(&manifest_path, &data).unwrap();
+
+    let mut runner = tokio::spawn({
+        let manifest_path = manifest_path.clone();
+        async move { run_detached_bash_runner(&manifest_path, None).await }
+    });
+    let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
+    wait_for(|| ready_path.exists() && payload_path.exists(), "payload ready").await;
+    let identity = read_payload_identity(&payload_path);
+    let cancel_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("foreground-cancelled");
+    fs::write(&cancel_path, "").expect("foreground cancellation marker");
+    let result = tokio::time::timeout(Duration::from_secs(2), &mut runner).await;
+    if result.is_err() {
+        let _ = terminate_foreground_runner(identity.pid, Signal::KILL);
+        let _ = runner.await;
+    }
+    assert!(
+        result.is_ok(),
+        "foreground cancellation must stop the payload without waiting for timeout"
+    );
+    let result = result.unwrap().expect("runner join").expect("runner result");
+    assert_eq!(result.terminal_revision, 0);
+    let completion: serde_json::Value = serde_json::from_str(&fs::read_to_string(completion_path).unwrap()).unwrap();
+    assert_eq!(completion["cancelReason"], "foreground cancellation");
+    assert_eq!(completion["signal"], "SIGKILL");
+    assert_eq!(completion["timedOut"], false);
+}
+
+#[tokio::test]
+async fn kills_a_payload_that_ignores_sigterm_after_timeout_grace() {
+    let fixture = fixture("2026-11-22T00:00:00.000Z");
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
+    let root = fixture.directory.path();
+    let activation: JsString = root.join("activation.json").to_str().unwrap().into();
+    let completion_path = root.join("foreground-completed");
+    let completion: JsString = completion_path.to_str().unwrap().into();
+    let ready_path = root.join("payload-ready");
+    let command = pi_js_compat::js_format!(
+        "trap '' TERM; printf ready > '{}'; while true; do sleep 0.02; done",
+        ready_path.to_str().expect("utf-8 test path")
+    );
+    let mut data = manifest(&fixture, &job_id, &activation, &completion, vec!["-c".into(), command]);
+    data.timeout_ms = Some(300.0);
+    let manifest_path: JsString = root.join("launch.json").to_str().unwrap().into();
+    write_detached_bash_launch_manifest(&manifest_path, &data).unwrap();
+
+    let mut runner = tokio::spawn({
+        let manifest_path = manifest_path.clone();
+        async move { run_detached_bash_runner(&manifest_path, None).await }
+    });
+    let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
+    wait_for(|| ready_path.exists() && payload_path.exists(), "payload ready").await;
+    let identity = read_payload_identity(&payload_path);
+    let result = tokio::time::timeout(Duration::from_secs(3), &mut runner).await;
+    if result.is_err() {
+        let _ = terminate_foreground_runner(identity.pid, Signal::KILL);
+        let _ = runner.await;
+    }
+    assert!(result.is_ok(), "timeout must SIGKILL a payload after the grace period");
+    let result = result.unwrap().expect("runner join").expect("runner result");
+    assert_eq!(result.terminal_revision, 0);
+    let completion: serde_json::Value = serde_json::from_str(&fs::read_to_string(completion_path).unwrap()).unwrap();
+    assert_eq!(completion["signal"], "SIGKILL");
+    assert_eq!(completion["timedOut"], true);
+}
+
+fn read_payload_identity(path: &Path) -> ProcessIdentity {
+    let data = fs::read_to_string(path).expect("payload identity file");
+    let value = js_json::parse_lossless(&data).expect("payload identity JSON");
+    js_json::from_value(&value).expect("payload identity shape")
 }
 
 async fn wait_for(mut predicate: impl FnMut() -> bool, label: &str) {

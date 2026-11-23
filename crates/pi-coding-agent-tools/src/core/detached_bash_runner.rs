@@ -4,7 +4,7 @@
 //! runtime mailbox, and commits exactly one terminal job revision.
 
 use std::fmt;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -30,6 +30,7 @@ use crate::core::detached_job_runner::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, create_detached_job_terminal_input,
 };
 use crate::core::multi_agent_store::AgentError;
+use crate::core::runtime_process::{ProcessIdentity, read_process_identity};
 pub use crate::core::session_control_db::retain_control_db_connection;
 use crate::core::session_control_db::{
     FinalizeDetachedJobInput, FinalizeDetachedJobResult, RuntimeMailboxAddress, finalize_detached_job,
@@ -43,6 +44,8 @@ pub use crate::internal_runner::DETACHED_BASH_RUNNER_MODE;
 /// Launch manifest schema version.
 pub const DETACHED_BASH_LAUNCH_VERSION: i64 = 3;
 const LAUNCH_MANIFEST_POLL_MS: u64 = 10;
+const PAYLOAD_KILL_GRACE_MS: f64 = 1_000.0;
+const FOREGROUND_BASH_CANCELLATION_MARKER: &str = "foreground-cancelled";
 const LAUNCH_MANIFEST_TIMEOUT_MS: u64 = 30_000;
 const EXIT_POLL_MS: u64 = 25;
 
@@ -75,11 +78,11 @@ pub struct DetachedBashLaunchManifestData {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DetachedBashLaunchManifest {
+pub struct DetachedBashLaunchManifest {
     #[serde(flatten)]
-    data: DetachedBashLaunchManifestData,
-    version: i64,
-    checksum: String,
+    pub data: DetachedBashLaunchManifestData,
+    pub version: i64,
+    pub checksum: String,
 }
 
 /// `DetachedBashForegroundCompletion`.
@@ -194,6 +197,85 @@ pub fn write_detached_bash_activation(
     write_atomic_json(path, &js_json::to_value(identity)?)
 }
 
+fn bash_activation_intent_path(activation_path: &JsString) -> JsString {
+    activation_path.clone() + ".pending"
+}
+
+/// Mark an activation attempt until `activate` returns, including when it returns an error.
+pub fn with_detached_bash_activation_intent<T>(
+    activation_path: &JsString,
+    activate: impl FnOnce() -> Result<T, DetachedBashRunnerError>,
+) -> Result<T, DetachedBashRunnerError> {
+    let intent_path = bash_activation_intent_path(activation_path);
+    let result = (|| {
+        let identity =
+            read_process_identity(std::process::id()).map_err(|error| DetachedBashRunnerError::new(error.message))?;
+        write_atomic_json(&intent_path, &js_json::to_value(&identity)?)?;
+        activate()
+    })();
+    remove_activation_intent(&intent_path)?;
+    result
+}
+
+fn remove_activation_intent(path: &JsString) -> Result<(), DetachedBashRunnerError> {
+    match fs::remove_file(encode_node_utf8(path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(
+            &error, "unlink", path,
+        ))),
+    }
+}
+
+/// Create the marker that tells the detached runner to kill a foreground Bash payload.
+pub fn request_detached_bash_foreground_cancellation(directory: &JsString) -> Result<(), DetachedBashRunnerError> {
+    let path = node_join(directory, FOREGROUND_BASH_CANCELLATION_MARKER);
+    OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(encode_node_utf8(&path))
+        .map_err(|error| DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", &path)))?;
+    Ok(())
+}
+
+fn parse_json_object_file(path: &JsString, label: &str) -> Result<JsObject, DetachedBashRunnerError> {
+    let data = fs::read_to_string(encode_node_utf8(path)).map_err(|error| {
+        let cause = pi_js_compat::node_fs::node_fs_error(&error, "open", path);
+        DetachedBashRunnerError::new(js_format!("Invalid {} JSON in {}: {}", label, path, cause))
+    })?;
+    let parsed = js_json::parse_lossless(&data).map_err(|error| {
+        DetachedBashRunnerError::new(js_format!(
+            "Invalid {} JSON in {}: {}",
+            label,
+            path,
+            error.into_message()
+        ))
+    })?;
+    parsed
+        .as_object()
+        .cloned()
+        .ok_or_else(|| DetachedBashRunnerError::new(js_format!("Invalid {} in {}: expected JSON object", label, path)))
+}
+
+fn has_string_field(object: &JsObject, key: &str) -> bool {
+    object.get(key).and_then(JsValue::as_string).is_some()
+}
+
+fn is_valid_detached_bash_activation(value: &JsValue) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let Some(owner) = object.get("owner").and_then(JsValue::as_object) else {
+        return false;
+    };
+    let valid_agent_id = matches!(owner.get("agentId"), Some(JsValue::Null | JsValue::String(_)));
+    let valid_owner = owner.get("sessionId").and_then(JsValue::as_string).is_some() && valid_agent_id;
+    let valid_identity = object.get("processIdentity").and_then(JsValue::as_object).is_some();
+    has_string_field(object, "jobId") && valid_owner && valid_identity && has_string_field(object, "outputLabel")
+}
+
 /// `readDetachedBashActivation`; `None` when the file does not exist.
 pub fn read_detached_bash_activation(
     path: &JsString,
@@ -201,8 +283,13 @@ pub fn read_detached_bash_activation(
     if !Path::new(&encode_node_utf8(path)).exists() {
         return Ok(None);
     }
-    let data = std::fs::read_to_string(encode_node_utf8(path))?;
-    let value = js_json::parse_lossless(&data).map_err(|error| DetachedBashRunnerError::new(error.into_message()))?;
+    let value = JsValue::Object(parse_json_object_file(path, "detached Bash activation")?);
+    if !is_valid_detached_bash_activation(&value) {
+        return Err(DetachedBashRunnerError::new(js_format!(
+            "Invalid detached Bash activation: {}",
+            path
+        )));
+    }
     Ok(Some(
         js_json::from_value(&value).map_err(DetachedBashRunnerError::from)?,
     ))
@@ -265,6 +352,28 @@ pub async fn run_detached_bash_runner(
     now: Option<&(dyn Fn() -> JsString + Sync)>,
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     let manifest = wait_for_detached_bash_launch_manifest(manifest_path).await?;
+    let mut payload = spawn_detached_bash_payload(&manifest)?;
+    let cancellation_path = node_join(&manifest.data.artifacts.directory, FOREGROUND_BASH_CANCELLATION_MARKER);
+    if !Path::new(&encode_node_utf8(&cancellation_path)).exists() {
+        payload.release()?;
+    }
+    let controlled = wait_for_detached_bash_exit(payload, &manifest, &cancellation_path).await?;
+    let identity = match controlled.identity.clone() {
+        Some(identity) => Some(identity),
+        None => publish_foreground_exit_and_wait_for_activation(&manifest, &controlled).await?,
+    };
+    let Some(identity) = identity else {
+        return Ok(DetachedBashRunnerResult {
+            exit_code: controlled.exit.exit_code,
+            terminal_revision: 0,
+        });
+    };
+    finalize_detached_bash_job(&manifest, &controlled, &identity, now).await
+}
+
+fn spawn_detached_bash_payload(
+    manifest: &DetachedBashLaunchManifest,
+) -> Result<crate::core::detached_job_bootstrap::GatedDetachedPayload, DetachedBashRunnerError> {
     let env = manifest
         .data
         .env
@@ -286,24 +395,15 @@ pub async fn run_detached_bash_runner(
         stdout_path: &manifest.data.artifacts.output_path,
     })?;
     payload.persist_identity()?;
-    payload.release()?;
-    let controlled = wait_for_detached_bash_exit(payload, &manifest).await?;
-    let Some(ref identity) = controlled.identity else {
-        write_atomic_json(
-            &manifest.data.foreground_completion_path,
-            &js_json::to_value(&DetachedBashForegroundCompletion {
-                cancel_reason: controlled.cancel_reason.clone(),
-                exit_code: controlled.exit.exit_code,
-                signal: controlled.exit.signal.and_then(signal_name),
-                timed_out: controlled.timed_out,
-            })?,
-        )?;
-        return Ok(DetachedBashRunnerResult {
-            exit_code: controlled.exit.exit_code,
-            terminal_revision: 0,
-        });
-    };
-    let outcome = detached_bash_outcome(&controlled);
+    Ok(payload)
+}
+
+async fn finalize_detached_bash_job(
+    manifest: &DetachedBashLaunchManifest,
+    controlled: &ControlledExit,
+    identity: &DetachedJobOwnershipIdentity,
+    now: Option<&(dyn Fn() -> JsString + Sync)>,
+) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     let terminal_at = match now {
         Some(now) => now(),
         None => iso_time::now_iso_string().into(),
@@ -311,7 +411,7 @@ pub async fn run_detached_bash_runner(
     let terminal = create_detached_job_terminal_input(
         &manifest.data.artifacts,
         identity,
-        outcome,
+        detached_bash_outcome(controlled),
         &terminal_at,
         None,
         manifest.data.tool_call_id.as_ref(),
@@ -346,9 +446,72 @@ struct ControlledExit {
     timed_out: bool,
 }
 
+async fn publish_foreground_exit_and_wait_for_activation(
+    manifest: &DetachedBashLaunchManifest,
+    controlled: &ControlledExit,
+) -> Result<Option<DetachedJobOwnershipIdentity>, DetachedBashRunnerError> {
+    let completion = DetachedBashForegroundCompletion {
+        cancel_reason: controlled.cancel_reason.clone(),
+        exit_code: controlled.exit.exit_code,
+        signal: controlled.exit.signal.and_then(signal_name),
+        timed_out: controlled.timed_out,
+    };
+    write_atomic_json(
+        &manifest.data.foreground_completion_path,
+        &js_json::to_value(&completion)?,
+    )?;
+
+    let intent_path = bash_activation_intent_path(&manifest.data.activation_path);
+    let intent_publisher = read_bash_activation_intent(&intent_path)?;
+    while intent_publisher.as_ref().is_some_and(|publisher| {
+        Path::new(&encode_node_utf8(&intent_path)).exists() && is_process_identity_alive(publisher)
+    }) {
+        tokio::time::sleep(Duration::from_millis(LAUNCH_MANIFEST_POLL_MS)).await;
+    }
+    read_detached_bash_activation(&manifest.data.activation_path)
+}
+
+fn read_bash_activation_intent(path: &JsString) -> Result<Option<ProcessIdentity>, DetachedBashRunnerError> {
+    let data = match fs::read_to_string(encode_node_utf8(path)) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {
+            return Err(DetachedBashRunnerError::new(js_format!(
+                "Could not read Bash detach intent {}",
+                path
+            )));
+        }
+    };
+    let value = js_json::parse_lossless(&data)
+        .map_err(|_| DetachedBashRunnerError::new(js_format!("Could not read Bash detach intent {}", path)))?;
+    js_json::from_value(&value)
+        .map(Some)
+        .map_err(|_| DetachedBashRunnerError::new(js_format!("Could not read Bash detach intent {}", path)))
+}
+
+fn terminate_payload_group(pid: u32, kill_at: &mut Option<f64>) -> Result<(), DetachedBashRunnerError> {
+    signal_payload_group(pid, Signal::TERM)?;
+    if kill_at.is_none() {
+        *kill_at = Some(pi_js_compat::date::js_now_millis() + PAYLOAD_KILL_GRACE_MS);
+    }
+    Ok(())
+}
+
+fn cancel_foreground_bash_payload(
+    pid: u32,
+    cancellation_path: &JsString,
+) -> Result<Option<JsString>, DetachedBashRunnerError> {
+    if !Path::new(&encode_node_utf8(cancellation_path)).exists() {
+        return Ok(None);
+    }
+    signal_payload_group(pid, Signal::KILL)?;
+    Ok(Some("foreground cancellation".into()))
+}
+
 async fn wait_for_detached_bash_exit(
     payload: crate::core::detached_job_bootstrap::GatedDetachedPayload,
     manifest: &DetachedBashLaunchManifest,
+    foreground_cancellation_path: &JsString,
 ) -> Result<ControlledExit, DetachedBashRunnerError> {
     let payload_pid = payload.pid();
     let exit_future = payload.wait_for_exit();
@@ -357,26 +520,34 @@ async fn wait_for_detached_bash_exit(
     let mut cancel_reason: Option<JsString> = None;
     let mut identity = read_detached_bash_activation(&manifest.data.activation_path)?;
     let mut timed_out = false;
+    let mut kill_at = None;
     let timeout_at = manifest
         .data
         .timeout_ms
         .map(|timeout_ms| pi_js_compat::date::js_now_millis() + timeout_ms);
+
     loop {
-        tokio::select! {
-            result = &mut exit_future, if exit.is_none() => {
-                exit = Some(result?);
-            }
-            () = tokio::time::sleep(Duration::from_millis(EXIT_POLL_MS)) => {}
-        }
-        if exit.is_some() {
-            break;
-        }
         if identity.is_none() {
             identity = read_detached_bash_activation(&manifest.data.activation_path)?;
         }
-        if !timed_out && timeout_at.is_some_and(|timeout_at| pi_js_compat::date::js_now_millis() >= timeout_at) {
+        if let Some(exit) = exit.take() {
+            return Ok(ControlledExit {
+                cancel_reason,
+                exit,
+                identity,
+                timed_out,
+            });
+        }
+        if cancel_reason.is_none() {
+            cancel_reason = cancel_foreground_bash_payload(payload_pid, foreground_cancellation_path)?;
+        }
+        let now = pi_js_compat::date::js_now_millis();
+        if !timed_out && timeout_at.is_some_and(|deadline| now >= deadline) {
             timed_out = true;
-            signal_payload_group(payload_pid, Signal::TERM)?;
+            terminate_payload_group(payload_pid, &mut kill_at)?;
+        }
+        if kill_at.is_some_and(|deadline| now >= deadline) {
+            signal_payload_group(payload_pid, Signal::KILL)?;
         }
         if let Some(current_identity) = identity.clone() {
             for command in claim_detached_job_runtime_commands(
@@ -403,22 +574,19 @@ async fn wait_for_detached_bash_exit(
                     DetachedJobRuntimeCommand::Cancel(cancel) => {
                         identity = Some(cancel.identity.clone());
                         cancel_reason = Some(cancel.reason.unwrap_or_else(|| "cancelled".into()));
-                        signal_payload_group(payload_pid, Signal::TERM)?;
+                        terminate_payload_group(payload_pid, &mut kill_at)?;
                     }
                     DetachedJobRuntimeCommand::Response(_) => {}
                 }
             }
         }
+        tokio::select! {
+            result = &mut exit_future, if exit.is_none() => {
+                exit = Some(result?);
+            }
+            () = tokio::time::sleep(Duration::from_millis(EXIT_POLL_MS)) => {}
+        }
     }
-    if identity.is_none() {
-        identity = read_detached_bash_activation(&manifest.data.activation_path)?;
-    }
-    Ok(ControlledExit {
-        cancel_reason,
-        exit: exit.expect("the loop exits only after the payload exit is recorded"),
-        identity,
-        timed_out,
-    })
 }
 
 fn signal_payload_group(pid: u32, signal: Signal) -> Result<(), DetachedBashRunnerError> {
@@ -565,27 +733,63 @@ async fn wait_for_detached_bash_launch_manifest(
     read_detached_bash_launch_manifest(path)
 }
 
-fn read_detached_bash_launch_manifest(path: &JsString) -> Result<DetachedBashLaunchManifest, DetachedBashRunnerError> {
-    let data = std::fs::read_to_string(encode_node_utf8(path))?;
-    let value = js_json::parse_lossless(&data).map_err(|error| DetachedBashRunnerError::new(error.into_message()))?;
-    let parsed_data = js_json::from_value::<DetachedBashLaunchManifestData>(&value)?;
-    let checksum = hash_json(&JsValue::Object(manifest_unsigned_value(&parsed_data)?));
-    let version_matches = value.get("version").and_then(JsValue::as_f64) == Some(DETACHED_BASH_LAUNCH_VERSION as f64);
-    let checksum_matches = value
-        .get("checksum")
-        .and_then(JsValue::as_string)
-        .is_some_and(|stored| stored == &checksum);
-    if !version_matches || !checksum_matches {
+pub fn read_detached_bash_launch_manifest(
+    path: &JsString,
+) -> Result<DetachedBashLaunchManifest, DetachedBashRunnerError> {
+    let parsed = parse_json_object_file(path, "detached Bash launch manifest")?;
+    let Some(checksum) = valid_detached_bash_launch_manifest_checksum(&parsed) else {
         return Err(DetachedBashRunnerError::new(js_format!(
             "Invalid detached Bash launch manifest: {}",
             path
         )));
-    }
+    };
+    let data = js_json::from_value(&JsValue::Object(parsed))?;
     Ok(DetachedBashLaunchManifest {
-        data: parsed_data,
+        data,
         version: DETACHED_BASH_LAUNCH_VERSION,
         checksum,
     })
+}
+
+fn valid_detached_bash_launch_manifest_checksum(object: &JsObject) -> Option<String> {
+    if !has_valid_detached_bash_launch_manifest_shape(object) {
+        return None;
+    }
+    let stored_checksum = object.get("checksum").and_then(JsValue::as_string)?;
+    let mut unsigned = object.clone();
+    unsigned.shift_remove("checksum");
+    let checksum = hash_json(&JsValue::Object(unsigned));
+    (stored_checksum == &JsString::from(checksum.clone())).then_some(checksum)
+}
+
+fn has_valid_detached_bash_launch_manifest_shape(object: &JsObject) -> bool {
+    let version_matches = object.get("version").and_then(JsValue::as_f64) == Some(DETACHED_BASH_LAUNCH_VERSION as f64);
+    let string_fields = [
+        "activationPath",
+        "command",
+        "controlDbPath",
+        "cwd",
+        "foregroundCompletionPath",
+        "sessionPath",
+    ];
+    let strings_are_valid = string_fields.iter().all(|field| has_string_field(object, field));
+    let args_are_valid = object
+        .get("args")
+        .and_then(JsValue::as_array)
+        .is_some_and(|args| args.iter().all(|arg| arg.as_string().is_some()));
+    let artifacts_are_valid = object
+        .get("artifacts")
+        .and_then(JsValue::as_object)
+        .is_some_and(|artifacts| has_string_field(artifacts, "directory") && has_string_field(artifacts, "outputPath"));
+    let env_is_valid = object.get("env").and_then(JsValue::as_object).is_some();
+    let runner_address_is_valid = object.get("runnerAddress").and_then(JsValue::as_object).is_some();
+
+    version_matches
+        && strings_are_valid
+        && args_are_valid
+        && artifacts_are_valid
+        && env_is_valid
+        && runner_address_is_valid
 }
 
 /// `hashJson`.

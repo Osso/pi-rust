@@ -1,5 +1,12 @@
 # coding-agent detached-bash-runner traceability
 
+## Re-pin 258073c32 delta (implementation complete; proof pending)
+
+- Activation and launch JSON readers now require the source-checked object shapes and manifest checksum.
+- Activation intent files coordinate a foreground exit with in-flight registration; foreground cancellation markers kill the payload process group immediately.
+- Timeout and mailbox cancellation use SIGTERM, then SIGKILL after the frozen 1,000 ms grace period.
+- Added behavioral tests for malformed records, activation-intent races, foreground cancellation, timeout escalation, and intent cleanup. Post-change tests and touched-crate clippy are pending.
+
 ## Current-pin atomic writer prerequisite
 
 [Contract](../../specs/bash-atomic-writer.md). Parent cleared whole frozen writer270–295. `bash-atomic-writer-red-2.log` proves eleven native differences across twelve real source/native histories: ordinary OS messages instead of Node diagnostics; ignored close failures; incorrect write/fsync-vs-close precedence; rename/directory-sync errors. The initial red log faulted the oracle's own snapshot close and is INVALID evidence; snapshots now occur after disabling the source fault.
