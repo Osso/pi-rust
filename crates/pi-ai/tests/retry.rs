@@ -1,5 +1,10 @@
 use pi_ai::types::{AssistantMessage, StopReason};
-use pi_ai::utils::retry::is_retryable_assistant_error;
+use pi_ai::utils::retry::{
+    ProviderErrorClassification, ProviderErrorKind, classify_provider_error, classify_provider_error_text,
+    is_quota_exhaustion_error, is_quota_exhaustion_error_text, is_rate_limit_error, is_rate_limit_error_text,
+    is_retryable_assistant_error, is_retryable_http_error,
+};
+use pi_js_compat::js_json::JsString;
 
 fn message(stop_reason: StopReason, error_message: Option<&str>) -> AssistantMessage {
     AssistantMessage {
@@ -36,7 +41,7 @@ fn classifies_provider_retry_errors() {
     assert!(is_retryable_assistant_error(&error(
         "{\"message\":\"The system encountered an unexpected error during processing. Try your request again.\"}"
     )));
-    assert!(!is_retryable_assistant_error(&error(
+    assert!(is_retryable_assistant_error(&error(
         "ResourceExhausted: Worker local total request limit reached (288/48)"
     )));
     assert!(is_retryable_assistant_error(&error(
@@ -45,14 +50,14 @@ fn classifies_provider_retry_errors() {
     assert!(!is_retryable_assistant_error(&error(
         "Error: exceeded request buffer limit while retrying upstream"
     )));
-    assert!(!is_retryable_assistant_error(&error(
+    assert!(is_retryable_assistant_error(&error(
         "The pending stream has been canceled (caused by: getaddrinfo ENOTFOUND bedrock-runtime.us-east-1.amazonaws.com)"
     )));
-    assert!(!is_retryable_assistant_error(&error(
+    assert!(is_retryable_assistant_error(&error(
         "connect ENOTFOUND api.example.com"
     )));
-    assert!(!is_retryable_assistant_error(&error("EAI_AGAIN api.example.com")));
-    assert!(!is_retryable_assistant_error(&error(
+    assert!(is_retryable_assistant_error(&error("EAI_AGAIN api.example.com")));
+    assert!(is_retryable_assistant_error(&error(
         "getaddrinfo failed for api.example.com"
     )));
     assert!(is_retryable_assistant_error(&error(
@@ -98,4 +103,164 @@ fn frozen_regex_uses_javascript_characters() {
     for text in ["rate😀limit", "rate\u{2028}limit", "ſerver error", "socKet hang up"] {
         assert!(!is_retryable_assistant_error(&error(text)), "{text}");
     }
+}
+
+fn expected(
+    kind: ProviderErrorKind,
+    retryable: bool,
+    rate_limited: bool,
+    quota_exhausted: bool,
+) -> ProviderErrorClassification {
+    ProviderErrorClassification {
+        kind,
+        retryable,
+        rate_limited,
+        quota_exhausted,
+    }
+}
+
+#[test]
+fn classifies_provider_errors_by_quota_rate_throughput_and_transience() {
+    let cases = [
+        (
+            "GoUsageLimitError: exhausted",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "FreeUsageLimitError: exhausted",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "credit_balance_exhausted",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "insufficient_quota",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "Insufficient Balance",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "Insufficient credits",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "requires more credits",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "You have hit your ChatGPT usage limit",
+            ProviderErrorKind::QuotaExhausted,
+            false,
+            false,
+            true,
+        ),
+        (
+            "OpenAI API error (429): Rate limit reached on tokens per min. https://platform.openai.com/account/billing",
+            ProviderErrorKind::RateLimited,
+            true,
+            true,
+            false,
+        ),
+        (
+            "Request too large on tokens per min",
+            ProviderErrorKind::ThroughputLimited,
+            false,
+            true,
+            false,
+        ),
+        (
+            "Claude rate limit (five_hour): You're out of extra usage",
+            ProviderErrorKind::RateLimited,
+            true,
+            true,
+            false,
+        ),
+        (
+            "503 Service Unavailable",
+            ProviderErrorKind::Transient,
+            true,
+            false,
+            false,
+        ),
+        (
+            "401 Unauthorized: invalid_api_key",
+            ProviderErrorKind::Unknown,
+            false,
+            false,
+            false,
+        ),
+    ];
+    for (text, kind, retryable, rate_limited, quota_exhausted) in cases {
+        let value = JsString::from(text);
+        let observed = classify_provider_error_text(&value, None);
+        assert_eq!(
+            observed,
+            expected(kind, retryable, rate_limited, quota_exhausted),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn classifier_entrypoints_share_precedence_and_http_status_rules() {
+    let quota = error("You have hit your ChatGPT usage limit");
+    assert_eq!(
+        classify_provider_error(&quota),
+        expected(ProviderErrorKind::QuotaExhausted, false, false, true)
+    );
+    assert!(is_quota_exhaustion_error(&quota));
+    assert!(is_quota_exhaustion_error_text(&JsString::from("requires more credits")));
+
+    let rate_limit = error("Rate limit reached");
+    assert!(is_rate_limit_error(&rate_limit));
+    assert!(is_rate_limit_error_text(&JsString::from("too many requests")));
+    assert!(!classify_provider_error(&message(StopReason::Stop, Some("503"))).retryable);
+
+    assert!(is_retryable_http_error(
+        503.0,
+        &JsString::from("upstream temporarily unavailable")
+    ));
+    assert!(is_retryable_http_error(429.0, &JsString::from("Please slow down")));
+    assert!(is_retryable_http_error(
+        429.0,
+        &JsString::from("https://platform.openai.com/account/billing")
+    ));
+    assert!(!is_retryable_http_error(429.0, &JsString::from("insufficient_quota")));
+    assert!(!is_retryable_http_error(
+        429.0,
+        &JsString::from("You have hit your ChatGPT usage limit")
+    ));
+    assert!(!is_retryable_http_error(
+        402.0,
+        &JsString::from("requires more credits")
+    ));
+    assert!(!is_retryable_http_error(401.0, &JsString::from("Unauthorized")));
+    assert!(!is_retryable_http_error(
+        503.0,
+        &JsString::from("Incomplete response returned, reason: content_filter")
+    ));
 }

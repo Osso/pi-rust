@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 397, `gap` 22, `partial` 0, `todo` 427.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 398, `gap` 22, `partial` 0, `todo` 426.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -200,7 +200,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/utils/overflow.ts` | 170 | 2 | done | `crates/pi-ai/src/utils/overflow.rs` | 258073c32 adds cache-write usage to silent/length checks and recognizes LiteLLM `ContextWindowExceededError`; RED → GREEN 16 targeted tests. [Traceability](traceability/overflow.md). |
 | `ai/src/utils/provider-env.ts` | 52 | 1 | done | `crates/pi-ai/src/utils/provider_env.rs` | Scoped → process env precedence; Bun `/proc/self/environ` fallback is a documented typed exclusion ([traceability](traceability/provider-env.md)).; re-run vs 4f9e6f8a4 pending |
 | `ai/src/utils/retry-after.ts` | 56 | — | todo | — | new on master |
-| `ai/src/utils/retry.ts` | 255 | 2 | todo | `crates/pi-ai/src/utils/retry.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/utils/retry.rs`; Whole frozen two-export classifier audit;508requests/1016booleans direct-source GREEN. Source-absent policy/callback/loop and obsolete tests removed after consumer retirement. [Traceability](traceability/retry.md). |
+| `ai/src/utils/retry.ts` | 255 | 2 | done | `crates/pi-ai/src/utils/retry.rs` | Re-pin 258073c32 adds shared quota/rate/throughput/transient classification and HTTP retry checks; assistant and text/status frozen differentials plus native/API tests pass. [Traceability](traceability/retry.md). |
 | `ai/src/utils/sanitize-unicode.ts` | 25 | 0 | done | `crates/pi-ai/src/utils/sanitize_unicode.rs` | Surrogate repair over UTF-16 units plus typed identity API; differential.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/utils/typebox-helpers.ts` | 24 | 0 | todo | `crates/pi-ai/src/utils/typebox_helpers.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/utils/typebox_helpers.rs`; `StringEnum` builder plus explicit TypeBox-origin newtype ([traceability](traceability/typebox-helpers.md)).; re-run vs 4f9e6f8a4 pending |
 | `ai/src/utils/validation.ts` | 373 | 2 | todo | `crates/pi-ai/src/utils/validation.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/utils/validation.rs`; Whole frozen clone/convert/coercion/check/error audit;6source differential+28native tests and six actual built-in history-tool Integer cases GREEN. Synthetic Unsafe-kind gap classified; no new carrier. [Trace](traceability/validation.md). |

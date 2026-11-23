@@ -36,3 +36,9 @@ Before production edits: actual-source differential failed request 7 (`ResourceE
 ## Common-pin closure (2026-10-25)
 
 All coupled consumers have retired the source-absent loop. Removed RetryPolicy, RetryCallbacks and retry_assistant_call with their private scheduling helpers and obsolete loop tests; no caller remains. The two frozen classifiers are the complete runtime surface. Current direct-source differential passes508requests/1016booleans (`/tmp/ai3-retry-differential.log`); no classifier logic changed. Existing four native classifier tests remain. Runtime/numeric/adversarial inputs follow the project gap policy.
+
+## Re-pin delta (258073c32)
+
+`retry.ts` now exports `ProviderErrorKind`, `ProviderErrorClassification`, `classifyProviderErrorText`, `classifyProviderError`, quota/rate predicates, and `isRetryableHttpError`. Classification precedence is quota exhaustion, deterministic non-retryable, rate limit, throughput limit, transient, then unknown. `isRetryableAssistantError` now returns the shared classification's `retryable` flag. Rust exposes the same API at the crate root and through `compat`.
+
+The re-pin adds account-credit and subscription quota phrases, distinguishes per-minute throughput exhaustion from retryable rate limits, narrows HTTP status matching, and recognizes provider/network transient phrases including `ResourceExhausted`, DNS failures, HTTP/2 resets, and WebSocket connection-limit errors. The current-pin oracle compares assistant-message cases across all classifier results plus 19 direct text/status cases. Two native tests and a public-index surface test cover the new API. No new dependency or runtime-input deviation.

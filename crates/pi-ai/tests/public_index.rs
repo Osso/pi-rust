@@ -39,6 +39,8 @@ fn assert_type_paths() {
     type_of::<pi_ai::Context>(None);
     type_of::<pi_ai::AssistantMessageEvent>(None);
     type_of::<pi_ai::DiagnosticCode>(None);
+    type_of::<pi_ai::ProviderErrorClassification>(None);
+    type_of::<pi_ai::ProviderErrorKind>(None);
     type_of::<pi_ai::StreamFailure>(None);
     type_of::<pi_ai::JsonParseError>(None);
     type_of::<pi_ai::ValidationError>(None);
@@ -73,6 +75,10 @@ fn crate_root_reexports_are_usable() {
     assert!(!pi_ai::is_retryable_assistant_error(&pi_ai::AssistantMessage::empty(
         "api", "provider", "model", 0.0
     )));
+    assert_eq!(
+        pi_ai::classify_provider_error_text(&"Insufficient Balance".into(), None).kind,
+        pi_ai::ProviderErrorKind::QuotaExhausted
+    );
     assert_eq!(
         pi_ai::format_thrown_value(&pi_ai::ThrownValue::Text(("x".to_owned()).into())),
         "x"
