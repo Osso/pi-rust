@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 /// Keep the process-global watcher registry inside one Tokio test runtime at a time.
-static REPLY_WATCHER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static REPLY_WATCHER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::{

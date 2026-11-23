@@ -10,7 +10,8 @@ use crate::shared_oracle as oracle;
 use pi_coding_agent::core::host_relay::{HostRelayOptions, RelayFrame, run_host_relay};
 use pi_coding_agent::core::host_relay_store::{RelayMailbox, next_relay_mailbox};
 use pi_coding_agent::core::session_control_db::{
-    WritableSessionMetadata, list_runtime_mailbox_messages, write_session_goal, write_session_metadata,
+    RuntimeMailboxAddress, WritableSessionMetadata, list_runtime_mailbox_messages, register_runtime_mailbox_listener,
+    write_session_goal, write_session_metadata,
 };
 use pi_coding_agent::supervisor::inspect_session::{
     InspectRemoteSessionInput, describe_session, inspect_remote_session,
@@ -259,12 +260,24 @@ async fn wait_for_source_inspection(ts: &mut oracle::TsOracle, waiter_id: &str) 
 
 #[tokio::test]
 async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions() {
+    let _watcher_test_guard = crate::supervisor_mail::REPLY_WATCHER_TEST_LOCK.lock().await;
     let (directory, inspector_db) = temp();
     let target_db = directory.path().join("target.sqlite").to_str().unwrap().to_owned();
     write_target_session(&target_db, directory.path(), "worker-session");
     let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
 
     let native_inspector_path = JsString::from(&inspector_db);
+    register_runtime_mailbox_listener(
+        &native_inspector_path,
+        &RuntimeMailboxAddress {
+            session_id: "supervisor-session".into(),
+            agent_id: None,
+        },
+        std::process::id(),
+        None,
+        Default::default(),
+    )
+    .unwrap();
     let native_request = tokio::spawn(inspect_remote_session(InspectRemoteSessionInput {
         control_db_path: native_inspector_path.clone(),
         inspector_session_id: "supervisor-session".into(),
@@ -351,6 +364,7 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
 
 #[tokio::test(start_paused = true)]
 async fn remote_inspection_timeout_and_abort_return_pinned_errors() {
+    let _watcher_test_guard = crate::supervisor_mail::REPLY_WATCHER_TEST_LOCK.lock().await;
     let (_directory, control_db_path) = temp();
     let input = || InspectRemoteSessionInput {
         control_db_path: JsString::from(&control_db_path),
