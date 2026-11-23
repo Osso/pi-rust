@@ -84,6 +84,8 @@ pub mod repin_storage_control_bootstrap;
 pub mod repin_storage_control_callbacks;
 #[path = "repin_storage_control_cancellation.rs"]
 pub mod repin_storage_control_cancellation;
+#[path = "repin_storage_control_child_creation.rs"]
+pub mod repin_storage_control_child_creation;
 #[path = "repin_storage_control_eligibility.rs"]
 pub mod repin_storage_control_eligibility;
 #[path = "repin_storage_control_file_refs.rs"]
