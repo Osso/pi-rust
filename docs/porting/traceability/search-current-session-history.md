@@ -37,7 +37,7 @@ The old proof above describes the `4f9e6f8a4` contract. It does not establish th
 | `cursorScope` and bounded cursor parsing/rebasing | `cursor_scope`, `parse_cursor`, `encode_bounded_cursor` | Current-pin cursor differential for scope mismatch, equivalent time-zone bounds, page continuation, and an appended match; native page tests. |
 | Both history-search tool names are excluded from calls/results | `is_history_search_tool`, both content collectors | Current-pin self-traffic query cases for current and parent tools. |
 | `HistorySource`, parent file traversal, optional `compacted` | `HistorySearchSource`, `HistorySession::Parent`, `SessionHistorySearchEntry.compacted` | Native parent-source tests and pinned `search-session-history-date-bounds.test.ts`; output must omit `compacted` for parent entries. |
-| `createSearchParentSessionHistoryToolDefinition` and child default registration | parent factory in this module; minimal registration in `session_factories.rs` | Exact metadata test and `agents_core_session_factories` current-pin registration differential. `child-tools.ts` remains partial: only parent-search registration is included; other additions stay with the extensions lane. |
+| `createSearchParentSessionHistoryToolDefinition` and child default registration | parent factory in this module; registration in `session_factories.rs` | Exact metadata test; spawned/attached registrations for explore/browser; `factory_options_match_frozen_parent_registry_tools_and_settings` compares the merged parent-registry tools/settings. |
 
 ## Current-pin proof results
 
@@ -47,6 +47,6 @@ The old proof above describes the `4f9e6f8a4` contract. It does not establish th
 - VERIFIED: `pi-coding-agent-tools` history-search unit tests pass 4 cases; parent definition metadata and parent call display are included.
 - VERIFIED: spawned and attached child factories register `search_parent_session_history` for explore and browser agents; the browser `read` registration remains present. Direct execution of pinned `createChildTools` at `258073c32` returns `['end_turn', 'search_parent_session_history']` for explore and adds `read` for browser.
 - VERIFIED: the focused browser read boundary test passes after selecting the `read` definition by name.
-- BLOCKED outside this row: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` fails on broader pinned extension changes: `excludeTools`, profile `tools`, and `end_turn` custom-tool registration. This slice includes only the pre-cleared parent-search registration; the other child-tool and extension changes remain with the extensions lane.
+- VERIFIED: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` passes 1/1 after the merged child-tool registration; the full factory target passes 25/25. The separate `spawned_and_attached_children_register_parent_history_search` test covers both session factories and both explore/browser profiles.
 
 Do not treat earlier `4f9e6f8a4` history-search evidence as proof for this delta.

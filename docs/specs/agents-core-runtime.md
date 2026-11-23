@@ -7,7 +7,8 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ### Session construction
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
-- [x] Child tools include ask_questions/contact_parent/send_agent_message/end_turn when a profile restricts tools. Browser profiles also include read. Children cannot use change_working_directory or supervisor-only tools.
+- [x] Restricted child profiles retain `ask_questions`, `contact_parent`, `send_agent_message`, and `end_turn`. Child sessions exclude `rename_agent`, `set_session_name`, `change_working_directory`, and supervisor-only tools.
+- [x] Spawned and attached child sessions register `search_parent_session_history` for direct-parent history. It follows `end_turn`, precedes optional browser `read`, and precedes conditional `end_design`.
 - [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
 - [x] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
 - [x] The `spawn_agent` tool exposes the four current prompt guidelines in frozen order, with child-consultation limits and main-session-specific context/type defaults.
@@ -46,7 +47,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ## How it works
 
 - [Frozen symbol/branch trace and proof ledger](../porting/traceability/agents-core.md).
-- [`rename_agent` trace](../porting/traceability/agent-name-tool.md), [store persistence trace](../porting/traceability/multi-agent-store.md), and [`end_design` trace](../porting/traceability/end-design-tool.md).
+- [`rename_agent` trace](../porting/traceability/agent-name-tool.md), [store persistence trace](../porting/traceability/multi-agent-store.md), [`end_design` trace](../porting/traceability/end-design-tool.md), and [parent-history search trace](../porting/traceability/search-current-session-history.md).
 - [Wait slice](agent-wait-slice.md), [mailbox tools](agent-mailbox-tools.md), [runtime acceptance](../porting/traceability/runtime-mailbox-acceptance.md).
 
 ## Implementation inventory
@@ -59,7 +60,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory differential, archive/metadata, profile/model and browser-read boundaries, plus conditional `end_design` registration, next-request model/effort switch, repeat rejection, and exact profile/model/API-key errors.
+- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, and exact profile/model/API-key errors.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages and shutdown.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
@@ -69,7 +70,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Known gaps (current cycle)
 
-The 258073c32 child-tool set is partial: guarded `end_turn`, conditional `end_design`, and browser read are implemented, but `search_parent_session_history` awaits the tools3 merge. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
+No current-cycle gap remains for the 258073c32 child-tool set: guarded `end_turn`, `search_parent_session_history`, browser `read`, and conditional `end_design` are registered in source order. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
 
 ## Out of scope
 

@@ -17,4 +17,4 @@ Proof:
 
 Tests use an in-memory faux provider or a local model registry; no live provider or user state is used. The source tool has no persistence or IPC behavior, so no bidirectional state proof is required. Logs are under `/tmp/pi-rust-repin2/ext-a/end-design-*.log`.
 
-The complete `child-tools.ts` row remains partial until tools3 merges `search_parent_session_history`. This trace covers only the end-design tool and its child registration.
+VERIFIED: The `child-tools.ts` row is complete. This trace covers only the end-design tool and its conditional child registration.
