@@ -46,7 +46,10 @@ use crate::core::resource_loader::{LoadedPrompts, ResourceLoader};
 use crate::core::runtime_message_markers::{
     RuntimeMessageMarker, is_duplicate_turn_guard_message as is_duplicate_turn_guard_message_marker,
 };
-use crate::core::session_control_db::RuntimeMailboxMessage;
+use crate::core::session_control_db::{
+    RuntimeMailboxAcceptanceCheck, RuntimeMailboxMessage, RuntimeMailboxRegistrationOptions, RuntimeMailboxStoreRef,
+    SessionNameWriteResult,
+};
 use crate::core::session_manager::{SessionEntry, SessionManager, SessionManagerError, get_latest_compaction_entry};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerGuard, lock_settings_manager};
 use crate::core::slash_commands::builtin_slash_commands;
@@ -925,13 +928,20 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
     let mut last_message_index = messages.len() as isize - 1;
     while last_message_index >= 0 {
         let message = &messages[last_message_index as usize];
-        let is_self_restart = matches!(
-            message,
-            AgentMessage::Custom(object)
-                if object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("self_restart"))
-        );
-        if !is_self_restart {
+        let AgentMessage::Custom(object) = message else {
             break;
+        };
+        if object.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("self_restart")) {
+            break;
+        }
+        let interrupted_run = object
+            .get("details")
+            .and_then(JsValue::as_object)
+            .and_then(|details| details.get("interruptedRun"))
+            .and_then(JsValue::as_bool)
+            == Some(true);
+        if interrupted_run {
+            return true;
         }
         last_message_index -= 1;
     }
@@ -1083,7 +1093,7 @@ struct Inner {
     thinking_phase_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     idle_compaction_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     thinking_phase_timeout_error: Mutex<Option<AgentSessionError>>,
-    disable_runtime_coordination_inbound: bool,
+    disable_runtime_coordination_inbound: AtomicBool,
     on_shared_channel_message_delivered: Option<Arc<dyn Fn(JsString) + Send + Sync>>,
     terminal_outbox_claim_id: String,
     terminal_outbox_last_cleanup_at: Mutex<Option<i64>>,
@@ -1515,7 +1525,7 @@ impl AgentSession {
             thinking_phase_timer: Mutex::new(None),
             idle_compaction_timer: Mutex::new(None),
             thinking_phase_timeout_error: Mutex::new(None),
-            disable_runtime_coordination_inbound,
+            disable_runtime_coordination_inbound: AtomicBool::new(disable_runtime_coordination_inbound),
             on_shared_channel_message_delivered,
             terminal_outbox_claim_id: pi_ai::utils::random_uuid::random_uuid()?,
             terminal_outbox_last_cleanup_at: Mutex::new(None),
@@ -1608,9 +1618,9 @@ impl AgentSession {
         )));
     }
 
-    fn percentage_compaction_threshold_reached(&self) -> Result<bool, AgentSessionError> {
+    fn configured_compaction_threshold_reached(&self) -> Result<bool, AgentSessionError> {
         let settings = compaction_settings(&self.inner.settings_manager)?;
-        if settings.threshold_percent.is_none() {
+        if settings.threshold_tokens.is_none() {
             return Ok(false);
         }
         let Some(usage) = self.get_context_usage() else {
@@ -1632,7 +1642,7 @@ impl AgentSession {
         &self,
         mut turn: PrepareNextTurnContext,
     ) -> Result<PrepareNextTurnContext, AgentSessionError> {
-        if self.percentage_compaction_threshold_reached()? {
+        if self.configured_compaction_threshold_reached()? {
             let identity = self
                 .find_last_assistant_message_with_identity()
                 .map(|(_, identity)| identity);
@@ -2568,7 +2578,17 @@ impl AgentSession {
 
     /// Whether inbound runtime coordination is disabled.
     pub fn runtime_coordination_inbound_disabled(&self) -> bool {
-        self.inner.disable_runtime_coordination_inbound
+        self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst)
+    }
+
+    /// Disables inbound coordination, waits for current mailbox and turn-start gates, then stops transcript writes.
+    pub async fn close_transcript(&self) {
+        self.inner
+            .disable_runtime_coordination_inbound
+            .store(true, Ordering::SeqCst);
+        let _mailbox_guard = self.inner.runtime_mailbox_drain_lock.lock().await;
+        let _turn_start_guard = self.inner.turn_start_lock.lock().await;
+        lock(&self.inner.session_manager).stop_persisting();
     }
 
     /// Callback fired after a shared-channel message is delivered.
@@ -2679,7 +2699,9 @@ impl AgentSession {
         &self,
         options: DrainCoordinationOptions,
     ) -> Result<bool, AgentSessionError> {
-        if self.inner.disable_runtime_coordination_inbound || self.inner.disposed.load(Ordering::SeqCst) {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst)
+            || self.inner.disposed.load(Ordering::SeqCst)
+        {
             return Ok(false);
         }
         if let Some(store) = &self.inner.multi_agent_store {
@@ -2728,6 +2750,9 @@ impl AgentSession {
             None => return Ok(false),
         };
         let drain_guard = self.inner.runtime_mailbox_drain_lock.lock().await;
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         if can_steer_active_turn {
             return self
                 .deliver_ready_runtime_mailbox_messages(
@@ -3172,7 +3197,7 @@ impl AgentSession {
     }
 
     fn start_runtime_mailbox_polling(&self) {
-        if self.inner.disable_runtime_coordination_inbound {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
             return;
         }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
@@ -3229,7 +3254,7 @@ impl AgentSession {
     }
 
     fn start_runtime_mailbox_signal_wake(&self) {
-        if self.inner.disable_runtime_coordination_inbound {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
             return;
         }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
@@ -3250,12 +3275,20 @@ impl AgentSession {
     fn register_runtime_mailbox_listeners(&self, control_db_path: &JsString, agent_id: Option<&JsString>) {
         let recipient = self.runtime_mailbox_recipient();
         let session_file = if agent_id.is_none() { self.session_file() } else { None };
+        let entries = lock(&self.inner.session_manager).get_entries();
+        let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> = Arc::new(move |store_ref: &RuntimeMailboxStoreRef| {
+            crate::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted(&entries, store_ref)
+        });
+        let options = RuntimeMailboxRegistrationOptions {
+            is_mailbox_store_ref_accepted: Some(is_accepted),
+            ..Default::default()
+        };
         if let Err(error) = crate::core::session_control_db::register_runtime_mailbox_listener(
             control_db_path,
             &recipient,
             std::process::id(),
             session_file.as_ref(),
-            Default::default(),
+            options,
         ) {
             eprintln!("Failed to refresh runtime mailbox listeners: {error}");
         }
@@ -3367,7 +3400,9 @@ impl AgentSession {
         &self,
         options: DrainCoordinationOptions,
     ) -> Result<bool, AgentSessionError> {
-        if self.inner.disable_runtime_coordination_inbound || self.inner.multi_agent_agent_id.is_some() {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst)
+            || self.inner.multi_agent_agent_id.is_some()
+        {
             return Ok(false);
         }
         if self.inner.shared_channel_drain_in_progress.swap(true, Ordering::SeqCst) {
@@ -3851,7 +3886,19 @@ impl AgentSession {
     }
 
     fn start_background_compaction(&self, context_tokens: f64, context_window: f64) -> Result<(), AgentSessionError> {
-        if context_window <= 0.0 || context_tokens < context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO {
+        if context_window <= 0.0 {
+            return Ok(());
+        }
+        let merged_settings = lock(&self.inner.settings_manager).get_merged_settings();
+        let configured_start_tokens = merged_settings
+            .get("compaction")
+            .and_then(JsValue::as_object)
+            .and_then(|settings| settings.get("backgroundStartTokens"));
+        let start_tokens =
+            crate::core::compaction_threshold::parse_background_compaction_start_tokens(configured_start_tokens)
+                .map_err(|failure| error(failure.message().clone()))?
+                .unwrap_or(context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO);
+        if context_tokens < start_tokens {
             return Ok(());
         }
         if lock(&self.inner.background_compaction_cache).is_some()
@@ -3869,7 +3916,9 @@ impl AgentSession {
         let Some(snapshot_leaf_id) = lock(&self.inner.session_manager).get_leaf_id().cloned() else {
             return Ok(());
         };
-        let Some(preparation) = crate::core::compaction::prepare_compaction(&branch_entries, settings) else {
+        let preparation = crate::core::compaction::prepare_compaction(&branch_entries, settings)
+            .map_err(|failure| error(failure.message().clone()))?;
+        let Some(preparation) = preparation else {
             return Ok(());
         };
         static NEXT_BACKGROUND_COMPACTION_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -4018,6 +4067,7 @@ impl AgentSession {
             thinking_level: Some(self.thinking_level()),
             stream_fn: Some(&stream_fn),
             env: auth.env.clone(),
+            session_id: Some(self.session_id()),
         };
         crate::core::compaction::compact(preparation, &auth.model, &summary_options)
             .await
@@ -4081,7 +4131,7 @@ impl AgentSession {
             && cache.runner.same_instance(&self.runner())
             && cache.settings.enabled == settings.enabled
             && cache.settings.reserve_tokens == settings.reserve_tokens
-            && cache.settings.keep_recent_tokens == settings.keep_recent_tokens)
+            && cache.settings.keep_recent_messages == settings.keep_recent_messages)
     }
 
     fn has_ready_background_compaction(&self) -> Result<bool, AgentSessionError> {
@@ -5651,10 +5701,10 @@ fn compaction_settings(
         .get_compaction_settings()
         .map_err(|failure| error(failure.message().clone()))?;
     Ok(crate::core::compaction::CompactionSettings {
-        threshold_percent: view.threshold_percent,
+        threshold_tokens: view.threshold_tokens,
         enabled: view.enabled,
         reserve_tokens: view.reserve_tokens,
-        keep_recent_tokens: view.keep_recent_tokens,
+        keep_recent_messages: view.keep_recent_messages,
     })
 }
 
@@ -6278,7 +6328,9 @@ impl AgentSession {
             None
         };
         let path_entries = lock(&self.inner.session_manager).get_branch(None);
-        let Some(preparation) = crate::core::compaction::prepare_compaction(&path_entries, settings) else {
+        let preparation = crate::core::compaction::prepare_compaction(&path_entries, settings)
+            .map_err(|failure| error(failure.message().clone()))?;
+        let Some(preparation) = preparation else {
             if path_entries
                 .last()
                 .is_some_and(|entry| entry.entry_type() == "compaction")
@@ -6445,7 +6497,6 @@ impl AgentSession {
             r#type: crate::core::compaction::CompactionSourceType::Local,
             provider: model.provider,
             model: model.id,
-            endpoint: None,
         })
     }
 
@@ -6691,7 +6742,7 @@ impl AgentSession {
             }
             estimate.tokens
         } else {
-            self.estimate_threshold_context_tokens(identity, direct_context_tokens, settings.threshold_percent)
+            self.estimate_threshold_context_tokens(identity, direct_context_tokens, settings.threshold_tokens)
         };
         if crate::core::compaction::should_compact(
             context_tokens,
@@ -6723,9 +6774,9 @@ impl AgentSession {
         &self,
         identity: Option<&pi_agent_core::agent::AgentMessageIdentity>,
         direct_context_tokens: f64,
-        threshold_percent: Option<f64>,
+        threshold_tokens: Option<f64>,
     ) -> f64 {
-        if threshold_percent.is_none() {
+        if threshold_tokens.is_none() {
             return direct_context_tokens;
         }
         let Some(identity) = identity else {
@@ -6757,10 +6808,11 @@ impl AgentSession {
             .as_ref()
             .map(|cache| cache.branch_entries.clone())
             .unwrap_or_else(|| lock(&self.inner.session_manager).get_branch(None));
-        let preparation = cached
-            .as_ref()
-            .map(|cache| cache.preparation.clone())
-            .or_else(|| crate::core::compaction::prepare_compaction(&path_entries, settings));
+        let preparation = match cached.as_ref() {
+            Some(cache) => Some(cache.preparation.clone()),
+            None => crate::core::compaction::prepare_compaction(&path_entries, settings)
+                .map_err(|failure| error(failure.message().clone()))?,
+        };
         let Some(preparation) = preparation else {
             return Ok(false);
         };
@@ -7081,30 +7133,30 @@ impl AgentSession {
     // Session management
     // =========================================================================
 
-    /// Sets a display name for the current session.
-    pub fn set_session_name(&self, name: &JsString) -> Result<(), AgentSessionError> {
-        lock(&self.inner.session_manager)
-            .set_session_name(Some(name))
+    /// Sets or clears the display name for the current session.
+    pub fn set_session_name(
+        &self,
+        name: Option<&JsString>,
+        expected_revision: Option<Option<f64>>,
+    ) -> Result<SessionNameWriteResult, AgentSessionError> {
+        let result = lock(&self.inner.session_manager)
+            .set_session_name(name, expected_revision)
             .map_err(|failure| error(failure.message().clone()))?;
-        let name = lock(&self.inner.session_manager).get_session_name();
-        self.emit(AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
-            event_type: "session_info_changed",
-            name: name.clone(),
-        }));
-        let session = self.clone();
-        Self::start_extension_event(async move { session.emit_session_info_changed(name).await })
+        if result.written {
+            let event = AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
+                event_type: "session_info_changed",
+                name: result.name.clone(),
+            });
+            self.emit(event);
+            let session = self.clone();
+            let name = result.name.clone();
+            Self::start_extension_event(async move { session.emit_session_info_changed(name).await })?;
+        }
+        Ok(result)
     }
 
     pub fn clear_session_name(&self) -> Result<(), AgentSessionError> {
-        lock(&self.inner.session_manager)
-            .set_session_name(None)
-            .map_err(|failure| error(failure.message().clone()))?;
-        self.emit(AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
-            event_type: "session_info_changed",
-            name: None,
-        }));
-        let session = self.clone();
-        Self::start_extension_event(async move { session.emit_session_info_changed(None).await })
+        self.set_session_name(None, None).map(|_| ())
     }
 
     pub fn update_compaction_summary(&self, entry_id: &JsString, summary: &JsString) -> Result<(), AgentSessionError> {
@@ -7147,6 +7199,7 @@ impl AgentSession {
                     env: auth.env,
                     signal: Some(abort),
                     stream_fn: Some(&stream_fn),
+                    session_id: Some(self.session_id()),
                 },
             )
             .await
@@ -7340,6 +7393,7 @@ impl AgentSession {
                     api_key: auth.api_key.clone(),
                     headers: auth.headers.clone(),
                     env: auth.env.clone(),
+                    session_id: Some(self.session_id()),
                     signal: Some(abort.clone()),
                     custom_instructions: custom_instructions.as_ref(),
                     replace_instructions: replace_instructions.unwrap_or(false),
@@ -7855,6 +7909,7 @@ impl AgentSession {
             SessionShutdownEvent {
                 reason: crate::core::extensions::types::SessionShutdownReason::Reload,
                 target_session_file: None,
+                close_transcript: None,
             },
         )
         .await;
@@ -8431,14 +8486,17 @@ fn extension_actions(weak: Weak<Inner>) -> ExtensionActions {
         Ok(())
     });
     let name_weak = weak.clone();
-    let set_session_name: crate::core::extensions::types::SetSessionNameHandler = Arc::new(move |name: &JsString| {
-        let Some(inner) = name_weak.upgrade() else {
-            return Ok(());
-        };
-        AgentSession { inner }
-            .set_session_name(name)
-            .map_err(|failure| crate::core::extensions::types::HandlerError::new(failure.message()))
-    });
+    let set_session_name: crate::core::extensions::types::SetSessionNameHandler =
+        Arc::new(move |name: &JsString, expected_revision| {
+            let Some(inner) = name_weak.upgrade() else {
+                return Err(crate::core::extensions::types::HandlerError::new(
+                    "Session is no longer available",
+                ));
+            };
+            AgentSession { inner }
+                .set_session_name(Some(name), expected_revision)
+                .map_err(|failure| crate::core::extensions::types::HandlerError::new(failure.message()))
+        });
     let get_name_weak = weak.clone();
     let get_session_name: crate::core::extensions::types::GetSessionNameHandler =
         Arc::new(move || match get_name_weak.upgrade() {

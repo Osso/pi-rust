@@ -206,6 +206,7 @@ async fn claude_bridge_shutdown_finishes_active_stream_and_reaps_its_process() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
     let result = tokio::time::timeout(std::time::Duration::from_millis(100), stream.result()).await;
@@ -271,7 +272,7 @@ async fn claude_bridge_compaction_takeover_reinjects_prior_file_ops_and_cancels_
     }
     let (dir, config, loaded) = integration_tests::setup().await;
     let runner = runner(dir.path(), loaded, Some(integration_tests::model(&config)));
-    let mut event: CompactionEvent = js_json::from_value(&js_json::parse_lossless(r#"{"preparation":{"firstKeptEntryId":"keep","messagesToSummarize":[{"role":"user","content":"compact history","timestamp":1}],"turnPrefixMessages":[],"isSplitTurn":false,"tokensBefore":1234,"fileOps":{"read":["b.rs"],"written":[],"edited":[]},"settings":{"enabled":true,"reserveTokens":16384,"keepRecentTokens":20000}},"branchEntries":[{"type":"compaction","id":"old","parentId":null,"timestamp":"2026-10-25T00:00:00.000Z","summary":"older","firstKeptEntryId":"x","tokensBefore":9,"details":{"readFiles":["a.rs"],"modifiedFiles":["c.rs"]}},{"type":"message","id":"u","parentId":"old","timestamp":"2026-10-25T00:00:01.000Z","message":{"role":"user","content":"compact history","timestamp":1}}],"reason":"threshold","willRetry":false}"#).unwrap()).unwrap();
+    let mut event: CompactionEvent = js_json::from_value(&js_json::parse_lossless(r#"{"preparation":{"firstKeptEntryId":"keep","messagesToSummarize":[{"role":"user","content":"compact history","timestamp":1}],"turnPrefixMessages":[],"isSplitTurn":false,"tokensBefore":1234,"fileOps":{"read":["b.rs"],"modified":[]},"settings":{"enabled":true,"reserveTokens":16384,"keepRecentMessages":20}},"branchEntries":[{"type":"compaction","id":"old","parentId":null,"timestamp":"2026-10-25T00:00:00.000Z","summary":"older","firstKeptEntryId":"x","tokensBefore":9,"details":{"readFiles":["a.rs"],"modifiedFiles":["c.rs"]}},{"type":"message","id":"u","parentId":"old","timestamp":"2026-10-25T00:00:01.000Z","message":{"role":"user","content":"compact history","timestamp":1}}],"reason":"threshold","willRetry":false}"#).unwrap()).unwrap();
     let result = runner.emit(&mut ExtensionEvent::Compaction(event.clone())).await;
     let crate::core::extensions::runner::EmitResult::Compaction(result) = result else {
         panic!("bridge compaction takeover");

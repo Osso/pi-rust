@@ -26,6 +26,8 @@ pub const ENV_SELF_RESTART_SESSION: &str = "PI_SELF_RESTART_SESSION";
 pub const ENV_SELF_RESTART_PROMPT: &str = "PI_SELF_RESTART_PROMPT";
 /// `ENV_SELF_RESTART_OLD_PID`.
 pub const ENV_SELF_RESTART_OLD_PID: &str = "PI_SELF_RESTART_OLD_PID";
+/// `ENV_SELF_RESTART_INTERRUPTED_RUN`.
+pub const ENV_SELF_RESTART_INTERRUPTED_RUN: &str = "PI_SELF_RESTART_INTERRUPTED_RUN";
 const SELF_RESTART_PARENT_EXIT_TIMEOUT_MS: i64 = 5_000;
 const SELF_RESTART_PARENT_EXIT_POLL_MS: u64 = 25;
 
@@ -37,6 +39,7 @@ pub struct SelfRestartRequest {
     pub session_file: JsString,
     pub prompt: Option<pi_js_compat::js_json::JsString>,
     pub old_pid: Option<u32>,
+    pub interrupted_run: Option<bool>,
 }
 
 /// `SelfRestartHandoff`.
@@ -45,6 +48,7 @@ pub struct SelfRestartHandoff {
     pub session_file: JsString,
     pub prompt: Option<pi_js_compat::js_json::JsString>,
     pub old_pid: Option<u32>,
+    pub interrupted_run: Option<bool>,
 }
 
 impl SelfRestartHandoff {
@@ -53,6 +57,7 @@ impl SelfRestartHandoff {
             session_file: request.session_file.clone(),
             prompt: request.prompt.clone(),
             old_pid: request.old_pid,
+            interrupted_run: request.interrupted_run,
         }
     }
 }
@@ -127,6 +132,7 @@ pub fn consume_self_restart_request(
     let session_file = env.remove(ENV_SELF_RESTART_SESSION);
     let prompt = env.remove(ENV_SELF_RESTART_PROMPT);
     let old_pid_raw = env.remove(ENV_SELF_RESTART_OLD_PID);
+    let interrupted_run = env.remove(ENV_SELF_RESTART_INTERRUPTED_RUN).as_deref() == Some("1");
     env.remove(ENV_SELF_RESTART_REQUEST);
 
     if !requested {
@@ -149,6 +155,7 @@ pub fn consume_self_restart_request(
         session_file: session_file.into(),
         prompt: prompt.filter(|prompt| !prompt.is_empty()).map(JsString::from),
         old_pid,
+        interrupted_run: Some(interrupted_run),
     })
 }
 
@@ -368,11 +375,16 @@ pub fn append_self_restart_notice(
         return Ok(());
     };
     let notice = format_restart_notice(prompt, handoff.old_pid, current_pid);
+    let mut details = JsObject::new();
+    details.insert(
+        "interruptedRun".into(),
+        JsValue::Bool(handoff.interrupted_run == Some(true)),
+    );
     session_manager.append_custom_message_entry(
         &"self_restart".into(),
         CustomMessageContent::Text(notice),
         true,
-        None,
+        Some(JsValue::Object(details)),
     )?;
     Ok(())
 }
@@ -420,6 +432,14 @@ pub fn build_self_restart_env(
     env.insert(
         ENV_SELF_RESTART_OLD_PID.into(),
         request.old_pid.unwrap_or(current_pid).to_string().into(),
+    );
+    env.insert(
+        ENV_SELF_RESTART_INTERRUPTED_RUN.into(),
+        if request.interrupted_run == Some(true) {
+            "1".into()
+        } else {
+            "".into()
+        },
     );
     // Object spread/entries puts array-index keys first and retains all other
     // insertion positions, including overwritten restart variables.

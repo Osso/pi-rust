@@ -79,6 +79,7 @@ fn supervisor_request_and_response_preserve_raw_content() {
         project_id: "p".into(),
         kind: SupervisorRequestKind::SupervisorAdvisory,
         payload: payload.as_object().unwrap().clone(),
+        reply_to: None,
         deadline_at: "2099-01-01T00:00:00.000Z".into(),
     };
     let id = post_supervisor_request(&database, &input).unwrap();
@@ -180,7 +181,7 @@ fn session_name_normalization_retains_units_until_sql_text_binding() {
     }))
     .unwrap();
     write_session_metadata(&database, &metadata).unwrap();
-    write_session_name(&database, "/fixture/s", Some(&input)).unwrap();
+    write_session_name(&database, "/fixture/s", Some(&input), None).unwrap();
     assert_eq!(
         read_session_name_state(&database, "/fixture/s").unwrap().name,
         Some("\u{fffd} \tb\u{fffd}".into())

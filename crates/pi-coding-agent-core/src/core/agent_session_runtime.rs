@@ -1,5 +1,8 @@
 //! Port of `packages/coding-agent/src/core/agent-session-runtime.ts`.
 
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{BoxFuture, CallbackError};
@@ -15,16 +18,18 @@ use crate::core::extensions::emit_session_shutdown_event;
 use crate::core::extensions::runner::EmitResult;
 use crate::core::extensions::types::HandlerError;
 use crate::core::extensions::types::{
-    ExtensionEvent, ForkPosition as ExtensionForkPosition, ProjectTrustContext, SessionBeforeForkEvent,
-    SessionBeforeSwitchEvent, SessionShutdownEvent, SessionShutdownReason, SessionStartEvent, SessionStartReason,
-    SessionSwitchReason,
+    CloseTranscriptHandler, ExtensionEvent, ForkPosition as ExtensionForkPosition, ProjectTrustContext,
+    SessionBeforeForkEvent, SessionBeforeSwitchEvent, SessionShutdownEvent, SessionShutdownReason, SessionStartEvent,
+    SessionStartReason, SessionSwitchReason,
 };
 use crate::core::sdk::CreateAgentSessionResult;
 use crate::core::session_control_db::assert_main_session_runtime_available;
 use crate::core::session_cwd::{assert_session_cwd_exists, find_nearest_existing_cwd};
 pub use crate::core::session_errors::SessionImportFileNotFoundError;
 use crate::core::session_manager::{SessionManager, SharedSessionManager};
-use crate::utils::paths::{PathInputOptions, process_cwd, resolve_path};
+use crate::utils::paths::{
+    PathInputOptions, node_basename, node_extname, node_join, node_resolve, process_cwd, resolve_path,
+};
 
 /// Result returned by runtime creation.
 pub struct CreateAgentSessionRuntimeResult {
@@ -32,6 +37,13 @@ pub struct CreateAgentSessionRuntimeResult {
     pub services: AgentSessionServices,
     pub diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
     pub model_fallback_message: Option<JsString>,
+}
+
+fn build_close_transcript_handler(session: AgentSession) -> CloseTranscriptHandler {
+    Arc::new(move || {
+        let session = session.clone();
+        Box::pin(async move { session.close_transcript().await })
+    })
 }
 
 /// Options passed to a runtime factory.
@@ -72,6 +84,7 @@ pub type ProcessRestarter =
 pub struct ProcessRestartOptions {
     pub session_file: JsString,
     pub prompt: Option<pi_js_compat::js_json::JsString>,
+    pub interrupted_run: bool,
 }
 
 /// `fork` position.
@@ -132,6 +145,7 @@ struct RuntimeInner {
     state: Mutex<RuntimeState>,
     create_runtime: CreateAgentSessionRuntimeFactory,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
+    startup_archive: Mutex<Option<tokio::task::JoinHandle<()>>>,
     prepared_tool_result_relocation: Mutex<Option<PreparedToolResultRelocation>>,
 }
 
@@ -149,8 +163,7 @@ struct RuntimeState {
 
 struct PreparedCwdRelocation {
     project_trust_context: Option<ProjectTrustContext>,
-    previous_session_file: Option<JsString>,
-    session_manager: SessionManager,
+    target_cwd: JsString,
 }
 
 struct PreparedToolResultRelocation {
@@ -184,6 +197,7 @@ fn default_process_restarter() -> ProcessRestarter {
                 session_file: options.session_file,
                 prompt: options.prompt,
                 old_pid: None,
+                interrupted_run: Some(options.interrupted_run),
             };
             crate::core::self_restart::restart_current_process(
                 request,
@@ -217,6 +231,7 @@ impl AgentSessionRuntime {
                 }),
                 create_runtime,
                 lifecycle: Arc::new(tokio::sync::Mutex::new(())),
+                startup_archive: Mutex::new(None),
                 prepared_tool_result_relocation: Mutex::new(None),
             }),
         };
@@ -503,6 +518,8 @@ impl AgentSessionRuntime {
             SessionShutdownEvent {
                 reason,
                 target_session_file: target_session_file.clone(),
+                close_transcript: (reason == SessionShutdownReason::Quit)
+                    .then(|| build_close_transcript_handler(session.clone())),
             },
         )
         .await;
@@ -515,6 +532,8 @@ impl AgentSessionRuntime {
             target_session_file.as_ref(),
         )?;
         session.dispose();
+        let auth_storage = self.services().auth_storage;
+        auth_storage.settled().await;
         Ok(())
     }
 
@@ -648,46 +667,52 @@ impl AgentSessionRuntime {
         target_cwd: &JsString,
         project_trust_context: Option<ProjectTrustContext>,
     ) -> Result<PreparedCwdRelocation, CallbackError> {
-        let resolved_target = self.resolve_existing_directory(target_cwd)?;
-        let previous_cwd = self.cwd().to_owned();
-        let previous_session_file = self.session().session_file();
-        let session = self.session();
-        let mut session_manager = session.session_manager();
-        session_manager
-            .relocate(&resolved_target, Some(&self.services().agent_dir))
-            .map_err(CallbackError::from)?;
-        let mut details = JsObject::new();
-        details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
-        details.insert("cwd".into(), JsValue::String(resolved_target.clone()));
-        session_manager
-            .append_custom_message_entry(
-                &"cwd_changed".into(),
-                pi_agent_core::harness::messages::CustomMessageContent::Text(
-                    JsString::from("Working directory changed from ") + &previous_cwd + " to " + &resolved_target + ".",
-                ),
-                true,
-                Some(JsValue::Object(details)),
-            )
-            .map_err(CallbackError::from)?;
         Ok(PreparedCwdRelocation {
-            previous_session_file,
             project_trust_context,
-            session_manager: session_manager.clone(),
+            target_cwd: self.resolve_existing_directory(target_cwd)?,
         })
     }
 
     async fn activate_relocation(&self, prepared: PreparedCwdRelocation) -> Result<(), CallbackError> {
-        let cwd = prepared.session_manager.get_cwd().to_owned();
+        let previous_cwd = self.cwd().to_owned();
+        let previous_session_file = self.session().session_file();
+        let (session_manager, cwd, session_file) = {
+            let session = self.session();
+            let mut session_manager = session.session_manager();
+            session_manager
+                .relocate(&prepared.target_cwd, Some(&self.services().agent_dir))
+                .map_err(CallbackError::from)?;
+            let mut details = JsObject::new();
+            details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
+            details.insert("cwd".into(), JsValue::String(prepared.target_cwd.clone()));
+            session_manager
+                .append_custom_message_entry(
+                    &"cwd_changed".into(),
+                    pi_agent_core::harness::messages::CustomMessageContent::Text(
+                        JsString::from("Working directory changed from ")
+                            + &previous_cwd
+                            + " to "
+                            + &prepared.target_cwd
+                            + ".",
+                    ),
+                    true,
+                    Some(JsValue::Object(details)),
+                )
+                .map_err(CallbackError::from)?;
+            let session_manager = session_manager.clone();
+            let cwd = session_manager.get_cwd().to_owned();
+            let session_file = session_manager.get_session_file().cloned();
+            (session_manager, cwd, session_file)
+        };
         self.repair_process_working_directory(&cwd).await?;
-        let session_file = prepared.session_manager.get_session_file().cloned();
         self.teardown_current(SessionShutdownReason::Resume, session_file)
             .await?;
         let result = self
             .create_runtime(
                 &cwd,
-                prepared.session_manager,
+                session_manager,
                 SessionStartReason::Resume,
-                prepared.previous_session_file,
+                previous_session_file,
                 prepared.project_trust_context,
             )
             .await?;
@@ -735,10 +760,14 @@ impl AgentSessionRuntime {
         &self,
         before_session_start: Option<Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
     ) -> Result<(), CallbackError> {
-        self.session()
-            .reload(before_session_start)
-            .await
-            .map_err(CallbackError::from)
+        let session = self.session();
+        if session.is_streaming() {
+            return Err("Wait for the current response to finish before reloading.".into());
+        }
+        if session.is_compacting() {
+            return Err("Wait for compaction to finish before reloading.".into());
+        }
+        session.reload(before_session_start).await.map_err(CallbackError::from)
     }
 
     fn persist_session_for_process_restart(&self) -> Result<(), CallbackError> {
@@ -761,6 +790,7 @@ impl AgentSessionRuntime {
         notice: Option<&pi_js_compat::js_json::JsString>,
         process: bool,
     ) -> Result<(), CallbackError> {
+        let interrupted_run = self.session().is_streaming();
         let previous_session_file = self.session().session_file();
         let current_session_file = self.session().session_file();
         let is_persisted = self.session().session_manager().is_persisted();
@@ -779,6 +809,7 @@ impl AgentSessionRuntime {
             return restarter(ProcessRestartOptions {
                 session_file,
                 prompt: notice.cloned(),
+                interrupted_run,
             })
             .await;
         }
@@ -796,12 +827,14 @@ impl AgentSessionRuntime {
         let mut session_manager = session_manager;
         crate::core::self_restart::resolve_restart_interrupted_tool_calls(&mut session_manager)?;
         if let Some(notice) = notice.filter(|notice| !notice.is_empty()) {
+            let mut details = JsObject::new();
+            details.insert("interruptedRun".into(), JsValue::Bool(interrupted_run));
             session_manager
                 .append_custom_message_entry(
                     &"self_restart".into(),
                     pi_agent_core::harness::messages::CustomMessageContent::Text(notice.clone()),
                     true,
-                    None,
+                    Some(JsValue::Object(details)),
                 )
                 .map_err(CallbackError::from)?;
         }
@@ -917,9 +950,19 @@ impl AgentSessionRuntime {
             ForkPosition::At => ExtensionForkPosition::At,
         };
         if self.emit_before_fork(entry_id, extension_position).await {
+            let selected_text = if position == ForkPosition::Before {
+                self.session().session_manager().get_entry(entry_id).and_then(|entry| {
+                    entry.as_message().and_then(|entry| match entry.message.as_ref() {
+                        pi_agent_core::agent::types::AgentMessage::User(user) => Some(user_content_text(&user.content)),
+                        _ => None,
+                    })
+                })
+            } else {
+                None
+            };
             return Ok(ForkResult {
                 cancelled: true,
-                selected_text: None,
+                selected_text,
             });
         }
         let selected_entry = self
@@ -957,6 +1000,7 @@ impl AgentSessionRuntime {
                 .session_file()
                 .ok_or_else(|| JsString::from("Persisted session is missing a session file"))?;
             let session_dir = self.session().session_manager().get_session_dir().to_owned();
+            let cwd = self.cwd().to_owned();
             let Some(target_leaf_id) = target_leaf_id else {
                 let mut session_manager =
                     SessionManager::create(&self.cwd(), Some(&session_dir), None).map_err(CallbackError::from)?;
@@ -976,8 +1020,8 @@ impl AgentSessionRuntime {
                     selected_text,
                 });
             };
-            let mut session_manager =
-                SessionManager::open(&current_session_file, Some(&session_dir), None).map_err(CallbackError::from)?;
+            let mut session_manager = SessionManager::open(&current_session_file, Some(&session_dir), Some(&cwd))
+                .map_err(CallbackError::from)?;
             let forked_session_path = session_manager
                 .create_branched_session(&target_leaf_id)
                 .map_err(CallbackError::from)?;
@@ -1043,8 +1087,7 @@ impl AgentSessionRuntime {
         if !std::path::Path::new(&encode_node_utf8(&session_dir)).exists() {
             create_import_session_directory(&session_dir)?;
         }
-        let file_name = crate::utils::paths::node_basename(&resolved);
-        let destination_path = crate::utils::paths::node_join(&session_dir, file_name);
+        let destination_path = import_destination_path(&resolved, &session_dir)?;
         if self
             .emit_before_switch(SessionSwitchReason::Resume, Some(destination_path.clone()))
             .await
@@ -1105,12 +1148,27 @@ impl AgentSessionRuntime {
         Ok(())
     }
 
+    fn take_startup_archive(&self) -> Option<tokio::task::JoinHandle<()>> {
+        lock(&self.inner.startup_archive).take()
+    }
+
+    async fn await_startup_archive(&self) -> Result<(), CallbackError> {
+        if let Some(archive) = self.take_startup_archive() {
+            archive.await.map_err(|error| CallbackError::new(error.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Disposes the runtime and its session on the host owner, under the same lifecycle permit.
     pub async fn dispose(&self) -> Result<(), CallbackError> {
         let runtime = self.clone();
         self.dispatch_transition(Box::pin(async move {
             runtime
-                .run_lifecycle_transition(runtime.teardown_current(SessionShutdownReason::Quit, None))
+                .run_lifecycle_transition(async {
+                    let teardown = runtime.teardown_current(SessionShutdownReason::Quit, None).await;
+                    runtime.await_startup_archive().await?;
+                    teardown
+                })
                 .await
         }))
         .await
@@ -1120,13 +1178,48 @@ impl AgentSessionRuntime {
 /// Copies an imported session file. `copyFileSync` treats source and destination
 /// that name the same file as a no-op, which is reachable once the caller
 /// compares lexical `path.resolve` paths instead of canonical paths.
+fn import_destination_path(source: &JsString, session_dir: &JsString) -> Result<JsString, CallbackError> {
+    let file_name = node_basename(source);
+    let extension = node_extname(&file_name);
+    let name = file_name.slice(0, file_name.len() - extension.len());
+    let mut destination = node_join(session_dir.clone(), file_name);
+    let mut suffix = 1_u64;
+
+    loop {
+        let resolved_destination = node_resolve("", destination.clone()).map_err(CallbackError::from)?;
+        let encoded_destination = encode_node_utf8(&destination);
+        if resolved_destination == *source || !Path::new(&encoded_destination).exists() {
+            return Ok(destination);
+        }
+        destination = node_join(
+            session_dir.clone(),
+            name.clone() + JsString::from(format!("-{suffix}")) + extension.clone(),
+        );
+        suffix += 1;
+    }
+}
+
 fn copy_imported_session(source: &JsString, destination: &JsString) -> Result<(), CallbackError> {
     if is_same_file(source, destination) {
         return Ok(());
     }
-    std::fs::copy(encode_node_utf8(source), encode_node_utf8(destination))
-        .map(|_| ())
-        .map_err(|error| CallbackError::new(error.to_string()))
+    let copy_error = |cause: std::io::Error| {
+        let record = pi_js_compat::node_fs::node_fs_error_record(&cause, "copyfile", source);
+        let mut native = pi_js_compat::node_error::NativeNodeError::from(record);
+        native.message = pi_js_compat::node_fs::node_fs_dest_error(&cause, "copyfile", source, destination);
+        CallbackError::from(native.with_property("dest", JsValue::String(encode_node_utf8(destination).into())))
+    };
+    let permissions = fs::metadata(encode_node_utf8(source))
+        .map_err(copy_error)?
+        .permissions();
+    let content = fs::read(encode_node_utf8(source)).map_err(copy_error)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(encode_node_utf8(destination))
+        .map_err(copy_error)?;
+    file.write_all(&content).map_err(copy_error)?;
+    file.set_permissions(permissions).map_err(copy_error)
 }
 
 #[cfg(unix)]
@@ -1273,16 +1366,18 @@ pub async fn create_agent_session_runtime(
         return Err("Standalone worker requires an in-memory session".into());
     }
     assert_session_cwd_exists(&session_manager, cwd)?;
-    if no_supervisor != Some(true)
+    let startup_archive = if no_supervisor != Some(true)
         && let Some(control_db_path) = session_manager.get_metadata_control_db_path()
     {
         crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup(control_db_path, Some(agent_dir), None)?;
-        crate::core::session_archive_storage::run_idle_session_archive(
+        Some(crate::core::session_archive_storage::run_idle_session_archive(
             control_db_path,
             agent_dir,
             session_manager.get_session_file(),
-        );
-    }
+        ))
+    } else {
+        None
+    };
     let result = create_runtime(CreateAgentSessionRuntimeOptions {
         project_trust_context: None,
         no_supervisor,
@@ -1292,13 +1387,15 @@ pub async fn create_agent_session_runtime(
         session_start_event,
     })
     .await?;
-    Ok(AgentSessionRuntime::new(
+    let runtime = AgentSessionRuntime::new(
         result.session,
         result.services,
         create_runtime,
         result.diagnostics,
         result.model_fallback_message,
-    ))
+    );
+    *lock(&runtime.inner.startup_archive) = startup_archive;
+    Ok(runtime)
 }
 
 /// Convenience factory that creates services and a session for one cwd.

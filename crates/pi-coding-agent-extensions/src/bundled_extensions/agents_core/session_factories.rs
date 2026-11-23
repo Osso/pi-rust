@@ -257,6 +257,7 @@ impl UnboundChildAgentSession for AgentSessionChildSession {
                     crate::core::extensions::types::SessionShutdownEvent {
                         reason: crate::core::extensions::types::SessionShutdownReason::Quit,
                         target_session_file: None,
+                        close_transcript: None,
                     },
                 ))
                 .await;

@@ -191,7 +191,7 @@ async fn rejects_resuming_the_current_session_by_path_id_or_name() {
     let mut fixture = Fixture::new();
     fixture
         .current
-        .set_session_name(Some(&JsString::from("current session")))
+        .set_session_name(Some(&JsString::from("current session")), None)
         .expect("set name");
     let session_path = fixture
         .current
@@ -255,7 +255,7 @@ async fn resolves_target_sessions_by_id_and_name() {
         )
         .expect("append");
     target
-        .set_session_name(Some(&JsString::from("named target")))
+        .set_session_name(Some(&JsString::from("named target")), None)
         .expect("name");
     let target_path = target.get_session_file().expect("target file").to_owned();
 
@@ -331,11 +331,11 @@ async fn rejects_ambiguous_named_targets() {
         .to_owned();
     let mut first = fixture.target(&first_cwd, "first-session");
     first
-        .set_session_name(Some(&JsString::from("duplicate target")))
+        .set_session_name(Some(&JsString::from("duplicate target")), None)
         .expect("name");
     let mut second = fixture.target(&second_cwd, "second-session");
     second
-        .set_session_name(Some(&JsString::from("duplicate target")))
+        .set_session_name(Some(&JsString::from("duplicate target")), None)
         .expect("name");
 
     let error = execute(

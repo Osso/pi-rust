@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use pi_agent_core::harness::messages::CustomMessageContent;
 use pi_coding_agent::cli::args::Args;
 use pi_coding_agent::core::self_restart::{
-    ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST, ENV_SELF_RESTART_SESSION,
-    RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest, SelfRestartWaitDependencies,
-    append_self_restart_notice, apply_self_restart_request, build_self_restart_env, consume_self_restart_request,
-    get_self_restart_args, restart_current_process, spawn_self_restart, wait_for_self_restart_parent_exit,
+    ENV_SELF_RESTART_INTERRUPTED_RUN, ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST,
+    ENV_SELF_RESTART_SESSION, RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest,
+    SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request, build_self_restart_env,
+    consume_self_restart_request, get_self_restart_args, restart_current_process, spawn_self_restart,
+    wait_for_self_restart_parent_exit,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, load_entries_from_file};
 
@@ -62,6 +63,7 @@ fn consumes_an_exec_in_place_restart_request_and_removes_it_from_the_environment
         (ENV_SELF_RESTART_SESSION, "/tmp/session.jsonl"),
         (ENV_SELF_RESTART_PROMPT, "Restarted."),
         (ENV_SELF_RESTART_OLD_PID, "100"),
+        (ENV_SELF_RESTART_INTERRUPTED_RUN, "1"),
     ]);
     let handoff = consume_self_restart_request(&mut environment, 100, 1).expect("handoff");
     assert_eq!(
@@ -70,6 +72,7 @@ fn consumes_an_exec_in_place_restart_request_and_removes_it_from_the_environment
             session_file: JsString::from("/tmp/session.jsonl"),
             prompt: Some(JsString::from("Restarted.")),
             old_pid: Some(100),
+            interrupted_run: Some(true),
         }
     );
     assert!(environment.is_empty());
@@ -85,6 +88,7 @@ fn consumes_a_spawn_handoff_whose_old_pid_is_the_parent_process() {
     let handoff = consume_self_restart_request(&mut environment, 100, 42).expect("handoff");
     assert_eq!(handoff.prompt, None);
     assert_eq!(handoff.old_pid, Some(42));
+    assert_eq!(handoff.interrupted_run, Some(false));
 }
 
 #[test]
@@ -115,6 +119,7 @@ fn resumes_the_requested_session_without_submitting_the_restart_notice_as_a_prom
             session_file: JsString::from("/tmp/session.jsonl"),
             prompt: Some(JsString::from("Restarted.")),
             old_pid: None,
+            interrupted_run: None,
         }),
     );
     assert_eq!(args.session, Some("/tmp/session.jsonl".into()));
@@ -147,6 +152,7 @@ fn appends_a_restarted_notice_with_the_current_pid_after_an_exec_in_place_restar
             session_file,
             prompt: Some(JsString::from("Restarted.")),
             old_pid: Some(current_pid),
+            interrupted_run: None,
         }),
         current_pid,
     )
@@ -173,6 +179,7 @@ fn appends_a_restarted_notice_with_the_old_and_new_pid_after_a_spawn_handoff() {
             session_file,
             prompt: Some(JsString::from("Restarted.")),
             old_pid: Some(1234),
+            interrupted_run: None,
         }),
         current_pid,
     )
@@ -191,16 +198,34 @@ fn appends_a_restarted_notice_with_the_old_and_new_pid_after_a_spawn_handoff() {
 #[test]
 fn restart_notice_reopen_matches_the_actual_frozen_module() {
     let mut source = oracle::TsOracle::spawn("self-restart-oracle.mts", "packages/coding-agent/src");
-    for (prompt, old_pid) in [
-        (Some("Restarted."), None),
-        (Some("再開 🦀"), Some(1234)),
-        (Some("Restarted."), Some(0)),
-        (Some(""), None),
-        (None, None),
+    for (prompt, old_pid, interrupted_run) in [
+        (Some("Restarted."), None, false),
+        (Some("再開 🦀"), Some(1234), true),
+        (Some("Restarted."), Some(0), false),
+        (Some(""), None, true),
+        (None, None, true),
     ] {
         let directory = tempfile::tempdir().unwrap();
-        let expected = source.request(&serde_json::json!({"root":directory.path(),"prompt":prompt,"oldPid":old_pid.map_or_else(||serde_json::json!("same"),|pid|serde_json::json!(pid))}));
+        let expected = source.request(&serde_json::json!({"root":directory.path(),"prompt":prompt,"oldPid":old_pid.map_or_else(||serde_json::json!("same"),|pid|serde_json::json!(pid)),"interruptedRun":interrupted_run}));
         let current_pid = expected["pid"].as_u64().expect("source process pid") as u32;
+        let source_session_file = JsString::from(expected["sessionFile"].as_str().expect("source session path"));
+        let source_reopened = SessionManager::open(&source_session_file, None, None).unwrap();
+        let source_entries = source_reopened.get_entries();
+        let source_notice = source_entries.iter().find_map(|entry| entry.as_custom_message());
+        let source_interrupted_run = source_notice
+            .as_ref()
+            .and_then(|entry| entry.details.as_ref()?.get("interruptedRun"))
+            .cloned();
+        if prompt.is_some_and(|prompt| !prompt.is_empty()) {
+            assert_eq!(
+                source_interrupted_run,
+                Some(JsValue::Bool(interrupted_run)),
+                "source-written notice marker"
+            );
+        } else {
+            assert!(source_notice.is_none(), "source skips an empty notice");
+        }
+
         let (mut manager, session_file) = create_session(&directory);
         append_self_restart_notice(
             &mut manager,
@@ -208,18 +233,29 @@ fn restart_notice_reopen_matches_the_actual_frozen_module() {
                 session_file,
                 prompt: prompt.map(JsString::from),
                 old_pid: Some(old_pid.unwrap_or(current_pid)),
+                interrupted_run: Some(interrupted_run),
             }),
             current_pid,
         )
         .unwrap();
         flush_session(&mut manager);
-        let reopened = SessionManager::open(manager.get_session_file().unwrap(), None, None).unwrap();
-        let notice = reopened.get_entries().iter().find_map(|entry| entry.as_custom_message()).map(|entry| serde_json::json!({"customType":entry.custom_type,"content":entry.content,"display":entry.display}));
+        let rust_session_file = manager.get_session_file().unwrap().clone();
+        let reopened = SessionManager::open(&rust_session_file, None, None).unwrap();
+        let notice = reopened
+            .get_entries()
+            .iter()
+            .find_map(|entry| entry.as_custom_message())
+            .map(|entry| serde_json::json!({"customType":entry.custom_type,"content":entry.content,"display":entry.display,"details":entry.details}));
         assert_eq!(
             serde_json::json!({"pid":current_pid,"notice":notice}),
-            expected,
-            "prompt {prompt:?}"
+            serde_json::json!({"pid":expected["pid"],"notice":expected["notice"]}),
+            "prompt {prompt:?}, interrupted_run {interrupted_run}"
         );
+        let source_read = source.request(&serde_json::json!({
+            "mode":"read",
+            "sessionFile":pi_js_compat::js_json::encode_node_utf8(&rust_session_file),
+        }));
+        assert_eq!(source_read["notice"], serde_json::json!(notice));
     }
 }
 
@@ -233,6 +269,7 @@ fn skips_the_notice_without_a_prompt() {
             session_file,
             prompt: None,
             old_pid: None,
+            interrupted_run: None,
         }),
         std::process::id(),
     )
@@ -275,6 +312,7 @@ async fn waits_for_the_old_parent_process_before_continuing_restarted_startup() 
             session_file: JsString::from("/tmp/session.jsonl"),
             prompt: None,
             old_pid: Some(1234),
+            interrupted_run: None,
         }),
         &dependencies,
     )
@@ -300,6 +338,7 @@ async fn skips_the_parent_exit_wait_after_an_exec_in_place_restart() {
             session_file: JsString::from("/tmp/session.jsonl"),
             prompt: None,
             old_pid: Some(100),
+            interrupted_run: None,
         }),
         &dependencies,
     )
@@ -356,6 +395,7 @@ fn builds_restart_environment_with_the_requested_values() {
             session_file: JsString::from("/tmp/session.jsonl"),
             prompt: Some(JsString::from("Restarted.")),
             old_pid: None,
+            interrupted_run: Some(true),
         },
         &RestartEnvironment::from([("KEEP".into(), "value".into())]),
         777,
@@ -365,6 +405,7 @@ fn builds_restart_environment_with_the_requested_values() {
     assert_eq!(environment[ENV_SELF_RESTART_SESSION], "/tmp/session.jsonl");
     assert_eq!(environment[ENV_SELF_RESTART_PROMPT], "Restarted.");
     assert_eq!(environment[ENV_SELF_RESTART_OLD_PID], "777");
+    assert_eq!(environment[ENV_SELF_RESTART_INTERRUPTED_RUN], "1");
 }
 
 fn flush_session(session: &mut SessionManager) {
@@ -418,6 +459,7 @@ fn self_restart_exec_entry() {
                 session_file: JsString::from("/tmp/session.jsonl"),
                 prompt: Some(JsString::from("Restarted.")),
                 old_pid: None,
+                interrupted_run: None,
             },
             &dependencies,
         ))
@@ -514,6 +556,7 @@ async fn spawns_a_replacement_process_and_waits_for_its_exit() {
             session_file: env_file.to_str().unwrap().into(),
             prompt: Some(JsString::from("Restarted.")),
             old_pid: None,
+            interrupted_run: None,
         },
         &dependencies,
     )
@@ -545,6 +588,7 @@ async fn can_return_immediately_after_spawning_the_restarted_child() {
             session_file: marker.to_str().unwrap().into(),
             prompt: None,
             old_pid: None,
+            interrupted_run: None,
         },
         &dependencies,
     )

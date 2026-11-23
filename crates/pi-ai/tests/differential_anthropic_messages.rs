@@ -822,11 +822,26 @@ async fn anthropic_source_ignores_the_old_retry_delay_cap() {
 
 #[tokio::test]
 async fn anthropic_source_tool_id_replacement_counts_utf16_units() {
-    let messages = json!([
-        assistant(json!([{"type":"toolCall","id":"call😀tail","name":"read","arguments":{}}])),
-        tool_result("call😀tail", "read", json!([{"type":"text","text":"done"}]), None)
-    ]);
-    compare_anthropic_contract(context(messages, None, None), json!({"apiKey":"key"}), text_script()).await;
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = ids
+        .iter()
+        .map(|id| json!({"type":"toolCall","id":id,"name":"read","arguments":{}}))
+        .collect::<Vec<_>>();
+    let mut messages = vec![assistant(json!(calls))];
+    messages.extend(
+        ids.iter()
+            .map(|id| tool_result(id, "read", json!([{"type":"text","text":"done"}]), None)),
+    );
+    compare_anthropic_contract(
+        context(json!(messages), None, None),
+        json!({"apiKey":"key"}),
+        text_script(),
+    )
+    .await;
 }
 
 #[tokio::test]

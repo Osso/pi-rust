@@ -4,6 +4,7 @@ use super::mailbox::{read_session_health_row, session_health_from_row, write_ses
 use super::{ControlDbError, with_control_db};
 use crate::core::session_health::SessionHealthRecord;
 use pi_js_compat::js_json::JsString;
+use rusqlite::OptionalExtension;
 
 /// `readSessionHealth`.
 pub fn read_session_health(
@@ -12,6 +13,23 @@ pub fn read_session_health(
 ) -> Result<Option<SessionHealthRecord>, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| read_session_health_row(db, session_id))
+}
+
+/// `readRunningSessionIdByPid`.
+pub fn read_running_session_id_by_pid(
+    control_db_path: impl Into<JsString>,
+    pid: u32,
+) -> Result<Option<JsString>, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    with_control_db(&control_db_path, |db| {
+        Ok(db
+            .query_row(
+                "SELECT session_id FROM session_health WHERE pid = ? AND check_status = 'ok' ORDER BY updated_at DESC LIMIT 1",
+                [pid],
+                |row| row.get(0),
+            )
+            .optional()?)
+    })
 }
 
 /// `listSessionHealth`.

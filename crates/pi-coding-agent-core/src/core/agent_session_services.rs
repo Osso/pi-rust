@@ -121,7 +121,14 @@ fn apply_extension_flag_values(
         };
         match flag_type {
             FlagType::Boolean => {
-                extensions_result.runtime.set_flag_value(name, FlagValue::Boolean(true));
+                // Bare CLI flags are true; SDK callers may pass an explicit false.
+                let value = match value {
+                    UnknownFlagValue::Boolean(value) => *value,
+                    UnknownFlagValue::String(_) => true,
+                };
+                extensions_result
+                    .runtime
+                    .set_flag_value(name, FlagValue::Boolean(value));
             }
             FlagType::String => match value {
                 UnknownFlagValue::String(value) => {

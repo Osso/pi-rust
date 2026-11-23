@@ -63,8 +63,12 @@ pub async fn archive_idle_session_transcripts(
         .map_err(|error| CallbackError::new(error.to_string()))?
 }
 
-/// Frozen fire-and-forget wrapper; runtime creation does not await archive completion.
-pub fn run_idle_session_archive(db: &JsString, agent_dir: &JsString, current: Option<&JsString>) {
+/// Starts the archive without blocking runtime creation and returns its task for disposal to await.
+pub fn run_idle_session_archive(
+    db: &JsString,
+    agent_dir: &JsString,
+    current: Option<&JsString>,
+) -> tokio::task::JoinHandle<()> {
     let db = db.clone();
     let options = IdleSessionArchiveOptions {
         agent_dir: Some(agent_dir.clone()),
@@ -83,7 +87,7 @@ pub fn run_idle_session_archive(db: &JsString, agent_dir: &JsString, current: Op
                 encode_node_utf8(&crate::utils::uncaught::format_uncaught(&error))
             ),
         }
-    });
+    })
 }
 
 fn archive_pass(db: &JsString, options: &IdleSessionArchiveOptions) -> Result<IdleSessionArchiveResult, CallbackError> {

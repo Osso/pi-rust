@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use pi_js_compat::{
@@ -15,17 +16,22 @@ use crate::core::detached_job_retention::{
     DetachedArtifactRetentionCandidate, DetachedArtifactRetentionPolicy, select_detached_artifact_directories_to_delete,
 };
 use crate::core::multi_agent_store::AgentSnapshot;
-use crate::core::session_control_db::list_detached_artifact_agents_updated_at_or_before;
+use crate::core::session_control_db::{
+    MultiAgentAgentKey, delete_released_terminal_multi_agent_agents, list_detached_artifact_agents_updated_at_or_before,
+};
 use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join, node_resolve};
 
-const DETACHED_ARTIFACT_MAX_AGE_MS: f64 = (3 * 24 * 60 * 60 * 1_000) as f64;
+const DETACHED_ARTIFACT_MAX_AGE_MS: f64 = (24 * 60 * 60 * 1_000) as f64;
 const DETACHED_ARTIFACT_MAX_BYTES: f64 = (2_u64 * 1024 * 1024 * 1024) as f64;
 const ALL_TERMINAL_AGENTS_CUTOFF: &str = "9999-12-31T23:59:59.999Z";
 const DETACHED_OUTPUT_LABELS: [&str; 2] = ["Bash output", "Pyrun output"];
 const DELETED_PATH_SUFFIX: &str = " (deleted)";
+const FOREGROUND_COMPLETION_MARKER: &str = "foreground-completed";
+const QUARANTINE_PREFIX: &str = ".cleanup-";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DetachedJobCleanupResult {
+    pub deleted_agent_rows: usize,
     pub deleted_bytes: i64,
     pub deleted_directories: Vec<JsString>,
     pub errors: Vec<JsString>,
@@ -49,27 +55,68 @@ pub fn cleanup_detached_job_artifacts(
         ));
     };
     let mut errors = Vec::new();
-    let candidates = collect_terminal_artifact_candidates(
+    let now = options.now.unwrap_or_else(now_millis);
+    let inventory = collect_artifact_inventory(
         control_db_path,
         &options.artifact_root,
         &process_references,
+        now,
         &mut errors,
-        ALL_TERMINAL_AGENTS_CUTOFF,
     )?;
     let paths_to_delete = select_detached_artifact_directories_to_delete(
-        &candidates,
+        &inventory.candidates,
         &DetachedArtifactRetentionPolicy {
             max_age: DETACHED_ARTIFACT_MAX_AGE_MS,
             max_bytes: DETACHED_ARTIFACT_MAX_BYTES,
-            now: options.now.unwrap_or_else(now_millis),
+            now,
         },
     )?;
-    delete_selected_artifact_directories(
-        &candidates,
+    let mut result = delete_selected_artifact_directories(
+        &inventory.candidates,
         &paths_to_delete,
         &mut errors,
         options.on_directory_quarantined,
-    )
+    )?;
+    result.deleted_agent_rows =
+        delete_released_terminal_rows(control_db_path, &inventory, &result.deleted_directories)?;
+    Ok(result)
+}
+
+fn collect_artifact_inventory(
+    control_db_path: &JsString,
+    artifact_root: &JsString,
+    references: &HashSet<JsString>,
+    now: f64,
+    errors: &mut Vec<JsString>,
+) -> Result<TerminalArtifactInventory, JsString> {
+    let mut inventory = collect_terminal_artifact_candidates(
+        control_db_path,
+        artifact_root,
+        references,
+        errors,
+        now - DETACHED_ARTIFACT_MAX_AGE_MS,
+    )?;
+    inventory.candidates.extend(collect_foreground_artifact_candidates(
+        artifact_root,
+        references,
+        errors,
+    )?);
+    Ok(inventory)
+}
+
+fn delete_released_terminal_rows(
+    control_db_path: &JsString,
+    inventory: &TerminalArtifactInventory,
+    deleted_directories: &[JsString],
+) -> Result<usize, pi_ai::request::CallbackError> {
+    let mut released_rows = inventory.stale_rows_without_directory.clone();
+    for directory in deleted_directories {
+        if let Some(owners) = inventory.owners_by_path.get(directory) {
+            released_rows.extend(owners.iter().cloned());
+        }
+    }
+    delete_released_terminal_multi_agent_agents(control_db_path, &released_rows)
+        .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone()))
 }
 
 pub fn run_detached_job_artifact_cleanup(
@@ -112,29 +159,34 @@ fn empty_cleanup_result(reason: &str) -> DetachedJobCleanupResult {
     }
 }
 
+type ArtifactCandidatesByPath<'a> = IndexMap<&'a JsString, &'a DetachedArtifactRetentionCandidate>;
+
 fn delete_selected_artifact_directories(
     candidates: &[DetachedArtifactRetentionCandidate],
     paths_to_delete: &[JsString],
     errors: &mut Vec<JsString>,
     on_directory_quarantined: Option<&dyn Fn(&JsString)>,
 ) -> Result<DetachedJobCleanupResult, pi_ai::request::CallbackError> {
-    let candidates_by_path: IndexMap<&JsString, &DetachedArtifactRetentionCandidate> = candidates
+    let candidates_by_path: ArtifactCandidatesByPath<'_> = candidates
         .iter()
         .map(|candidate| (&candidate.directory_path, candidate))
         .collect();
-    let mut deleted_directories = Vec::new();
-    let mut deleted_bytes = 0.0;
-    for directory_path in paths_to_delete {
-        let Some(candidate) = candidates_by_path.get(directory_path) else {
-            continue;
-        };
-        if delete_unreferenced_artifact_directory(directory_path, errors, on_directory_quarantined)? {
-            deleted_directories.push(directory_path.clone());
-            deleted_bytes += candidate.byte_size;
-        }
-    }
+    let quarantined = quarantine_selected_artifact_directories(
+        &candidates_by_path,
+        paths_to_delete,
+        errors,
+        on_directory_quarantined,
+    )?;
+    let process_references = if quarantined.is_empty() {
+        None
+    } else {
+        read_linux_process_references()?
+    };
+    let (deleted_directories, deleted_bytes) =
+        delete_quarantined_artifact_directories(quarantined, &candidates_by_path, process_references.as_ref(), errors);
     let total_bytes: f64 = candidates.iter().map(|candidate| candidate.byte_size).sum();
     Ok(DetachedJobCleanupResult {
+        deleted_agent_rows: 0,
         deleted_bytes: deleted_bytes as i64,
         deleted_directories,
         errors: std::mem::take(errors),
@@ -143,80 +195,146 @@ fn delete_selected_artifact_directories(
     })
 }
 
-fn delete_unreferenced_artifact_directory(
+fn quarantine_selected_artifact_directories(
+    candidates_by_path: &ArtifactCandidatesByPath<'_>,
+    paths_to_delete: &[JsString],
+    errors: &mut Vec<JsString>,
+    on_directory_quarantined: Option<&dyn Fn(&JsString)>,
+) -> Result<Vec<QuarantinedDirectory>, pi_js_compat::node_error::NativeNodeError> {
+    let mut quarantined = Vec::new();
+    for directory_path in paths_to_delete {
+        if !candidates_by_path.contains_key(directory_path) {
+            continue;
+        }
+        if let Some(directory) = quarantine_artifact_directory(directory_path, errors, on_directory_quarantined)? {
+            quarantined.push(directory);
+        }
+    }
+    Ok(quarantined)
+}
+
+fn delete_quarantined_artifact_directories(
+    quarantined: Vec<QuarantinedDirectory>,
+    candidates_by_path: &ArtifactCandidatesByPath<'_>,
+    process_references: Option<&HashSet<JsString>>,
+    errors: &mut Vec<JsString>,
+) -> (Vec<JsString>, f64) {
+    let mut deleted_directories = Vec::new();
+    let mut deleted_bytes = 0.0;
+    for directory in quarantined {
+        if delete_quarantined_directory(&directory, process_references, errors)
+            && let Some(candidate) = candidates_by_path.get(&directory.directory_path)
+        {
+            deleted_bytes += candidate.byte_size;
+            deleted_directories.push(directory.directory_path);
+        }
+    }
+    (deleted_directories, deleted_bytes)
+}
+
+struct QuarantinedDirectory {
+    directory_path: JsString,
+    quarantine_path: JsString,
+}
+
+fn quarantine_artifact_directory(
     directory_path: &JsString,
     errors: &mut Vec<JsString>,
     on_directory_quarantined: Option<&dyn Fn(&JsString)>,
-) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
-    let quarantine = node_join(
+) -> Result<Option<QuarantinedDirectory>, pi_js_compat::node_error::NativeNodeError> {
+    let quarantine_path = node_join(
         node_dirname(directory_path),
         js_format!(
-            ".cleanup-{}-{}",
+            "{}{}-{}",
+            QUARANTINE_PREFIX,
             node_basename(directory_path),
             pi_ai::utils::random_uuid::random_uuid()?
         ),
     );
-    match fs::symlink_metadata(encode_node_utf8(directory_path)) {
-        Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
-            errors.push(js_format!(
-                "Refused to delete non-directory detached artifact path: {}",
-                directory_path
-            ));
-            return Ok(false);
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
+    if !validate_artifact_directory_for_quarantine(directory_path, errors) {
+        return Ok(None);
+    }
+    if let Err(error) = fs::rename(encode_node_utf8(directory_path), encode_node_utf8(&quarantine_path)) {
+        if error.kind() != io::ErrorKind::NotFound {
             errors.push(js_format!(
                 "Could not delete detached artifact directory {}: {}",
                 directory_path,
                 error.to_string()
             ));
-            return Ok(false);
         }
-    }
-    if let Err(error) = fs::rename(encode_node_utf8(directory_path), encode_node_utf8(&quarantine)) {
-        if error.kind() == io::ErrorKind::NotFound {
-            return Ok(false);
-        }
-        errors.push(js_format!(
-            "Could not delete detached artifact directory {}: {}",
-            directory_path,
-            error.to_string()
-        ));
-        return Ok(false);
+        return Ok(None);
     }
     if let Some(on_directory_quarantined) = on_directory_quarantined {
-        on_directory_quarantined(&quarantine);
+        on_directory_quarantined(&quarantine_path);
     }
-    if quarantined_directory_has_live_reference(&quarantine) {
-        let _ = fs::rename(encode_node_utf8(&quarantine), encode_node_utf8(directory_path));
-        return Ok(false);
-    }
-    match fs::remove_dir_all(encode_node_utf8(&quarantine)) {
-        Ok(()) => Ok(true),
+    Ok(Some(QuarantinedDirectory {
+        directory_path: directory_path.clone(),
+        quarantine_path,
+    }))
+}
+
+fn validate_artifact_directory_for_quarantine(directory: &JsString, errors: &mut Vec<JsString>) -> bool {
+    match fs::symlink_metadata(encode_node_utf8(directory)) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => true,
+        Ok(_) => {
+            errors.push(js_format!(
+                "Refused to delete non-directory detached artifact path: {}",
+                directory
+            ));
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => {
-            restore_quarantined_directory(&quarantine, directory_path, errors);
-            if error.kind() == io::ErrorKind::NotFound {
-                return Ok(false);
-            }
             errors.push(js_format!(
                 "Could not delete detached artifact directory {}: {}",
-                directory_path,
+                directory,
                 error.to_string()
             ));
-            Ok(false)
+            false
         }
     }
 }
 
-fn quarantined_directory_has_live_reference(quarantine: &JsString) -> bool {
-    let Ok(Some(references)) = read_linux_process_references() else {
-        return true;
+fn delete_quarantined_directory(
+    directory: &QuarantinedDirectory,
+    process_references: Option<&HashSet<JsString>>,
+    errors: &mut Vec<JsString>,
+) -> bool {
+    let Some(process_references) = process_references else {
+        restore_quarantined_directory(&directory.quarantine_path, &directory.directory_path, errors);
+        return false;
     };
-    match fs::canonicalize(encode_node_utf8(quarantine)) {
-        Ok(canonical) => directory_has_live_reference(&filesystem_path_text(&canonical), &references),
-        Err(_) => true,
+    match remove_quarantined_directory_if_unreferenced(directory, process_references) {
+        Ok(true) => true,
+        Ok(false) => {
+            restore_quarantined_directory(&directory.quarantine_path, &directory.directory_path, errors);
+            false
+        }
+        Err(error) => {
+            restore_quarantined_directory(&directory.quarantine_path, &directory.directory_path, errors);
+            errors.push(js_format!(
+                "Could not delete detached artifact directory {}: {}",
+                directory.directory_path,
+                error.to_string()
+            ));
+            false
+        }
+    }
+}
+
+fn remove_quarantined_directory_if_unreferenced(
+    directory: &QuarantinedDirectory,
+    process_references: &HashSet<JsString>,
+) -> io::Result<bool> {
+    let canonical = fs::canonicalize(encode_node_utf8(&directory.quarantine_path))?;
+    let canonical = filesystem_path_text(&canonical);
+    if directory_has_live_reference(&canonical, process_references) {
+        return Ok(false);
+    }
+    match fs::remove_dir_all(encode_node_utf8(&directory.quarantine_path)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -233,30 +351,192 @@ fn restore_quarantined_directory(quarantine: &JsString, directory: &JsString, er
     }
 }
 
+#[derive(Default)]
+struct TerminalArtifactInventory {
+    candidates: Vec<DetachedArtifactRetentionCandidate>,
+    candidate_indexes: IndexMap<JsString, usize>,
+    owners_by_path: IndexMap<JsString, Vec<MultiAgentAgentKey>>,
+    stale_rows_without_directory: Vec<MultiAgentAgentKey>,
+}
+
 fn collect_terminal_artifact_candidates(
     control_db_path: &JsString,
     artifact_root: &JsString,
     references: &HashSet<JsString>,
     errors: &mut Vec<JsString>,
-    cutoff: &str,
-) -> Result<Vec<DetachedArtifactRetentionCandidate>, JsString> {
-    let mut candidates_by_path: IndexMap<JsString, DetachedArtifactRetentionCandidate> = IndexMap::new();
-    let records = list_detached_artifact_agents_updated_at_or_before(control_db_path, cutoff)
+    expired_at: f64,
+) -> Result<TerminalArtifactInventory, JsString> {
+    let records = list_detached_artifact_agents_updated_at_or_before(control_db_path, ALL_TERMINAL_AGENTS_CUTOFF)
         .map_err(|error| error.message().clone())?;
+    let mut inventory = TerminalArtifactInventory::default();
     for record in records {
-        let Some(candidate) =
-            terminal_artifact_candidate(&record.agent, &record.session_path, artifact_root, references, errors)?
-        else {
-            continue;
-        };
-        match candidates_by_path.get_mut(&candidate.directory_path) {
-            Some(existing) => existing.protected_by_live_reference = true,
-            None => {
-                candidates_by_path.insert(candidate.directory_path.clone(), candidate);
+        record_terminal_artifact_owner(
+            &record.agent,
+            &record.session_path,
+            artifact_root,
+            references,
+            expired_at,
+            errors,
+            &mut inventory,
+        )?;
+    }
+    Ok(inventory)
+}
+
+fn record_terminal_artifact_owner(
+    agent: &AgentSnapshot,
+    session_path: &JsString,
+    artifact_root: &JsString,
+    references: &HashSet<JsString>,
+    expired_at: f64,
+    errors: &mut Vec<JsString>,
+    inventory: &mut TerminalArtifactInventory,
+) -> Result<(), JsString> {
+    let owner = MultiAgentAgentKey {
+        session_path: session_path.clone(),
+        agent_id: agent.id.clone(),
+    };
+    let candidate = terminal_artifact_candidate(agent, session_path, artifact_root, references, errors)?;
+    let Some(candidate) = candidate else {
+        if is_expired_row_without_output_directory(agent, expired_at) {
+            inventory.stale_rows_without_directory.push(owner);
+        }
+        return Ok(());
+    };
+    inventory
+        .owners_by_path
+        .entry(candidate.directory_path.clone())
+        .or_default()
+        .push(owner);
+    if let Some(index) = inventory.candidate_indexes.get(&candidate.directory_path).copied() {
+        inventory.candidates[index].protected_by_live_reference = true;
+    } else {
+        let index = inventory.candidates.len();
+        inventory
+            .candidate_indexes
+            .insert(candidate.directory_path.clone(), index);
+        inventory.candidates.push(candidate);
+    }
+    Ok(())
+}
+
+fn is_expired_row_without_output_directory(agent: &AgentSnapshot, expired_at: f64) -> bool {
+    let Some(output_path) = detached_output_path(agent) else {
+        return false;
+    };
+    let updated_at = pi_js_compat::date::date_parse_utf16(agent.updated_at.units());
+    if !output_path.starts_with("/") || !updated_at.is_finite() || updated_at > expired_at {
+        return false;
+    }
+    !Path::new(&encode_node_utf8(&node_dirname(&output_path))).exists()
+}
+
+fn collect_foreground_artifact_candidates(
+    artifact_root: &JsString,
+    references: &HashSet<JsString>,
+    errors: &mut Vec<JsString>,
+) -> Result<Vec<DetachedArtifactRetentionCandidate>, JsString> {
+    let sessions_root = node_join(artifact_root, "sessions");
+    let mut roots = vec![artifact_root.clone()];
+    roots.extend(
+        list_child_directories(&sessions_root)?
+            .into_iter()
+            .map(|session_name| node_join(&sessions_root, session_name)),
+    );
+    let mut candidates = Vec::new();
+    for root in roots {
+        let jobs_root = node_join(&root, "detached-jobs");
+        for session_name in list_child_directories(&jobs_root)? {
+            let session_jobs = node_join(&jobs_root, &session_name);
+            for job_id in list_child_directories(&session_jobs)? {
+                let directory = node_join(&session_jobs, job_id);
+                if let Some(candidate) = foreground_artifact_candidate(&directory, references, errors) {
+                    candidates.push(candidate);
+                }
             }
         }
     }
-    Ok(candidates_by_path.into_values().collect())
+    Ok(candidates)
+}
+
+fn list_child_directories(directory: &JsString) -> Result<Vec<JsString>, JsString> {
+    let entries = match fs::read_dir(encode_node_utf8(directory)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string().into()),
+    };
+    let mut directories = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| JsString::from(error.to_string()))?;
+        let file_type = entry.file_type().map_err(|error| JsString::from(error.to_string()))?;
+        let file_name = entry.file_name();
+        let name = filesystem_path_text(Path::new(&file_name));
+        if file_type.is_dir() && !name.starts_with(QUARANTINE_PREFIX) {
+            directories.push(name);
+        }
+    }
+    Ok(directories)
+}
+
+fn foreground_artifact_candidate(
+    directory: &JsString,
+    references: &HashSet<JsString>,
+    errors: &mut Vec<JsString>,
+) -> Option<DetachedArtifactRetentionCandidate> {
+    let terminal_at = read_foreground_completion_time(directory, errors)?;
+    let byte_size = read_directory_byte_size(directory, errors)?;
+    let canonical = match fs::canonicalize(encode_node_utf8(directory)) {
+        Ok(canonical) => filesystem_path_text(&canonical),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            errors.push(js_format!(
+                "Could not inspect foreground job directory {}: {}",
+                directory,
+                error.to_string()
+            ));
+            return None;
+        }
+    };
+    Some(DetachedArtifactRetentionCandidate {
+        protected_by_live_reference: directory_has_live_reference(&canonical, references),
+        byte_size: byte_size as f64,
+        directory_path: directory.clone(),
+        terminal_at,
+    })
+}
+
+fn read_foreground_completion_time(directory: &JsString, errors: &mut Vec<JsString>) -> Option<f64> {
+    let marker = node_join(directory, FOREGROUND_COMPLETION_MARKER);
+    let metadata = match fs::symlink_metadata(encode_node_utf8(&marker)) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            errors.push(js_format!(
+                "Could not inspect foreground job directory {}: {}",
+                directory,
+                error.to_string()
+            ));
+            return None;
+        }
+    };
+    match metadata.modified() {
+        Ok(timestamp) => Some(system_time_millis(timestamp)),
+        Err(error) => {
+            errors.push(js_format!(
+                "Could not inspect foreground job directory {}: {}",
+                directory,
+                error.to_string()
+            ));
+            None
+        }
+    }
+}
+
+fn system_time_millis(timestamp: SystemTime) -> f64 {
+    match timestamp.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_secs_f64() * 1_000.0,
+        Err(error) => -error.duration().as_secs_f64() * 1_000.0,
+    }
 }
 
 fn terminal_artifact_candidate(
@@ -441,7 +721,7 @@ pub fn read_linux_process_references() -> Result<Option<HashSet<JsString>>, JsSt
         };
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !entry.path().is_dir() || !name.chars().all(|ch| ch.is_ascii_digit()) {
+        if !name.chars().all(|ch| ch.is_ascii_digit()) {
             continue;
         }
         let directory = Path::new("/proc").join(name.as_ref());

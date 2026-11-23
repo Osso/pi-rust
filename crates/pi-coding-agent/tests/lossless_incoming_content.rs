@@ -22,14 +22,16 @@ fn incoming_content_remains_native_until_the_sqlite_boundary() {
 
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let response = source.request(&json!({"id":1,"steps":[
-        {"op":"call","args":["enqueueIncomingMessage",[source_db,content]]},
-        {"op":"call","args":["claimLatestIncomingMessage",[source_db]]}
+        {"op":"call","args":["enqueueIncomingMessage",[source_db,content,null]]},
+        {"op":"call","args":["claimLatestIncomingMessage",[source_db,"session-a"]]}
     ]}));
     assert_eq!(response["output"][0]["ok"], json!(true), "{response:?}");
     assert_eq!(response["output"][1]["ok"], json!(true), "{response:?}");
     let expected = &response["output"][1]["value"];
-    let id = enqueue_incoming_message(&rust_db, &message.content).unwrap();
-    let claimed = claim_latest_incoming_message(&rust_db).unwrap().unwrap();
+    let id = enqueue_incoming_message(&rust_db, &message.content, None).unwrap();
+    let claimed = claim_latest_incoming_message(&rust_db, &"session-a".into())
+        .unwrap()
+        .unwrap();
     assert_eq!(claimed.id, id);
     assert_eq!(js_json::to_value(&claimed).unwrap(), *expected);
     let stored: String = rusqlite::Connection::open(&rust_path)
@@ -46,7 +48,7 @@ fn incoming_content_remains_native_until_the_sqlite_boundary() {
         Some("completed")
     );
 
-    let second = enqueue_incoming_message(&rust_db, &message.content).unwrap();
+    let second = enqueue_incoming_message(&rust_db, &message.content, None).unwrap();
     let error = JsString::from_utf16(vec![0x65, 0xd801]);
     fail_incoming_message(&rust_db, second, &error).unwrap();
     assert_eq!(

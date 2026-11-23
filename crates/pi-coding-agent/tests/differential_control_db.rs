@@ -86,9 +86,24 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
             to_value(list_archived_session_metadata(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
         "writeSessionName" => {
-            write_session_name(arg_str(args, 0)?, arg_str(args, 1)?, arg(args, 2)?.as_string())
-                .map_err(|error| error.message().to_owned())?;
-            Ok(Value::Null)
+            let expected_revision = match args.get(3) {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(value) => Some(Some(
+                    value
+                        .as_f64()
+                        .ok_or_else(|| "expectedRevision must be a number or null".to_owned())?,
+                )),
+            };
+            to_value(
+                write_session_name(
+                    arg_str(args, 0)?,
+                    arg_str(args, 1)?,
+                    arg(args, 2)?.as_string(),
+                    expected_revision,
+                )
+                .map_err(|error| error.message().to_owned())?,
+            )
         }
         "readSessionNameState" => to_value(
             read_session_name_state(arg_str(args, 0)?, arg_str(args, 1)?)
@@ -160,12 +175,17 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
             to_value(read_last_message(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
         "enqueueIncomingMessage" => to_value(
-            enqueue_incoming_message(arg_str(args, 0)?, arg_str(args, 1)?)
+            enqueue_incoming_message(
+                arg_str(args, 0)?,
+                arg_str(args, 1)?,
+                args.get(2).and_then(Value::as_string),
+            )
+            .map_err(|error| error.message().to_owned())?,
+        ),
+        "claimLatestIncomingMessage" => to_value(
+            claim_latest_incoming_message(arg_str(args, 0)?, arg_str(args, 1)?)
                 .map_err(|error| error.message().to_owned())?,
         ),
-        "claimLatestIncomingMessage" => {
-            to_value(claim_latest_incoming_message(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
-        }
         "readIncomingMessageStatus" => to_value(
             read_incoming_message_status(arg_str(args, 0)?, arg_i64(args, 1)?)
                 .map_err(|error| error.message().to_owned())?,
@@ -311,6 +331,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
         "readSessionHealth" => to_value(
             read_session_health(arg_str(args, 0)?, arg_str(args, 1)?).map_err(|error| error.message().to_owned())?,
         ),
+        "readRunningSessionIdByPid" => {
+            let pid = u32::try_from(arg_i64(args, 1)?).map_err(|error| JsString::from(error.to_string()))?;
+            to_value(
+                read_running_session_id_by_pid(arg_str(args, 0)?, pid).map_err(|error| error.message().to_owned())?,
+            )
+        }
         "listSessionHealth" => {
             to_value(list_session_health(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
@@ -492,6 +518,34 @@ fn agent(id: &str, lifecycle: &str) -> Value {
     })
 }
 
+fn artifact_agent(id: &str, lifecycle: &str, updated_at: &str, label: &str) -> Value {
+    let mut agent = agent(id, lifecycle);
+    let Value::Object(fields) = &mut agent else {
+        unreachable!("agent fixture is an object");
+    };
+    fields.insert("updatedAt".into(), Value::String(updated_at.into()));
+    fields.insert(
+        "result".into(),
+        json!({"fileRefs":[{"label":label,"path":format!("/tmp/{id}.log")}] }),
+    );
+    fields.insert("futureData".into(), json!({"ordered": ["first", "second"]}));
+    agent
+}
+
+fn health_record(session_id: &str, pid: u32, status: &str, updated_at: &str) -> Value {
+    json!({
+        "sessionId": session_id,
+        "agentGeneration": 3,
+        "pid": pid,
+        "lastActiveAt": "2026-06-21T00:00:00.000Z",
+        "lastCheckedAt": "2026-06-21T00:00:01.000Z",
+        "checkStatus": status,
+        "checkedGeneration": 3,
+        "checkLatencyMs": 12,
+        "updatedAt": updated_at,
+    })
+}
+
 fn script(db: &str) -> Vec<Value> {
     let recipient = json!({"sessionId": "reader", "agentId": null});
     let sender = json!({"sessionId": "sender", "agentId": null});
@@ -537,7 +591,7 @@ fn script(db: &str) -> Vec<Value> {
         json!({"op":"call","args":["readLastMessage",[db]]}),
         json!({"op":"call","args":["enqueueIncomingMessage",[db, "first"]]}),
         json!({"op":"call","args":["enqueueIncomingMessage",[db, "second"]]}),
-        json!({"op":"call","args":["claimLatestIncomingMessage",[db]]}),
+        json!({"op":"call","args":["claimLatestIncomingMessage",[db, "session-a"]]}),
         json!({"op":"call","args":["readIncomingMessageStatus",[db, 1]]}),
         json!({"op":"call","args":["completeIncomingMessage",[db, 2]]}),
         json!({"op":"call","args":["readIncomingMessageStatus",[db, 2]]}),
@@ -567,6 +621,11 @@ fn script(db: &str) -> Vec<Value> {
         json!({"op":"call","args":["writeSessionHealth",[db, {"sessionId":"health","agentGeneration":3,"pid":42,"lastActiveAt":"2026-06-21T00:00:00.000Z","lastCheckedAt":"2026-06-21T00:00:01.000Z","checkStatus":"timeout","checkedGeneration":2,"checkLatencyMs":12,"updatedAt":"2026-06-21T00:00:02.000Z"}]]}),
         json!({"op":"call","args":["readSessionHealth",[db, "health"]]}),
         json!({"op":"call","args":["listSessionHealth",[db]]}),
+        json!({"op":"call","args":["writeSessionHealth",[db, health_record("running-old", 42, "ok", "2026-06-21T00:00:03.000Z")]]}),
+        json!({"op":"call","args":["writeSessionHealth",[db, health_record("running-new", 42, "ok", "2026-06-21T00:00:04.000Z")]]}),
+        json!({"op":"call","args":["writeSessionHealth",[db, health_record("not-running", 42, "timeout", "2026-06-21T00:00:05.000Z")]]}),
+        json!({"op":"call","args":["readRunningSessionIdByPid",[db, 42]]}),
+        json!({"op":"call","args":["readRunningSessionIdByPid",[db, 43]]}),
         json!({"op":"call","args":["registerRuntimeMailboxListener",[db, recipient, 4242, "/sessions/reader.jsonl", {"runtimeInstanceId":"{\"pid\":4242,\"startTimeTicks\":7}"}]]}),
         json!({"op":"call","args":["readRuntimeMailboxListener",[db, recipient]]}),
         json!({"op":"call","args":["listRuntimeMailboxListeners",[db]]}),
@@ -634,6 +693,116 @@ fn operation_scripts_match_the_pinned_typescript_module() {
             }
         }
     }
+}
+
+#[test]
+fn prompt_history_migration_matches_trimmed_persisted_rows_bidirectionally() {
+    let (_rust_directory, rust_db) = temp_db();
+    let (_source_directory, source_db) = temp_db();
+    let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+    let legacy = json!([" one ", "two", "two", "three "]);
+    let source = oracle.request(&json!({
+        "id": 9201,
+        "steps": [
+            {"op":"call","args":["readOrMigratePromptHistory",[source_db, legacy, 10]]},
+            {"op":"call","args":["readPromptHistory",[source_db, 10]]},
+        ],
+    }));
+    assert_eq!(source["ok"], Value::Bool(true), "source failed: {source:?}");
+    let source_outputs = source["output"].as_array().expect("source outputs");
+    let rust_migrated = to_value(
+        read_or_migrate_prompt_history(
+            &rust_db,
+            &[" one ".into(), "two".into(), "two".into(), "three ".into()],
+            10,
+        )
+        .expect("native migration"),
+    )
+    .expect("serialize native result");
+    assert_eq!(
+        rust_migrated, source_outputs[0]["value"],
+        "migration return value differs"
+    );
+
+    let rust_reads_source =
+        to_value(read_prompt_history(&source_db, 10).expect("read source rows")).expect("serialize source rows");
+    assert_eq!(rust_reads_source, source_outputs[1]["value"]);
+    let rust_stored =
+        to_value(read_prompt_history(&rust_db, 10).expect("read native rows")).expect("serialize native rows");
+    let source_reads_rust = oracle.request(&json!({
+        "id": 9202,
+        "steps": [{"op":"call","args":["readPromptHistory",[rust_db, 10]]}],
+    }));
+    assert_eq!(
+        source_reads_rust["ok"],
+        Value::Bool(true),
+        "source read failed: {source_reads_rust:?}"
+    );
+    assert_eq!(source_reads_rust["output"][0]["value"], rust_stored);
+}
+
+#[test]
+fn detached_artifact_listing_reads_source_and_rust_databases() {
+    let (_source_directory, source_db) = temp_db();
+    let (_rust_directory, rust_db) = temp_db();
+    let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+    let agents = [
+        artifact_agent("eligible-bash", "completed", "2026-06-21T00:00:01.000Z", "Bash output"),
+        artifact_agent("eligible-pyrun", "failed", "2026-06-21T00:00:02.000Z", "Pyrun output"),
+        artifact_agent("excluded-label", "completed", "2026-06-21T00:00:01.000Z", "Other"),
+        artifact_agent("excluded-running", "running", "2026-06-21T00:00:01.000Z", "Bash output"),
+        artifact_agent("excluded-new", "completed", "2026-06-21T00:00:10.000Z", "Bash output"),
+    ];
+    let session_path = "/sessions/artifacts.jsonl";
+    let cutoff = "2026-06-21T00:00:05.000Z";
+    let mut source_steps = agents
+        .iter()
+        .map(|agent| {
+            json!({"op":"call","args":["bootstrapMultiAgentAgent",[source_db, session_path, agent["id"], agent]]})
+        })
+        .collect::<Vec<_>>();
+    source_steps.push(json!({"op":"call","args":["listDetachedArtifactAgentsUpdatedAtOrBefore",[source_db, cutoff]]}));
+    let source_response = oracle.request(&json!({"id": 9203, "steps": source_steps}));
+    assert_eq!(
+        source_response["ok"],
+        Value::Bool(true),
+        "source failed: {source_response:?}"
+    );
+    let source_outputs = source_response["output"].as_array().expect("source outputs");
+    let source_records = source_outputs.last().expect("listing output")["value"].clone();
+
+    for agent in &agents {
+        bootstrap_multi_agent_agent(
+            &rust_db,
+            session_path,
+            agent["id"].as_string().expect("agent id"),
+            agent,
+        )
+        .expect("native bootstrap");
+    }
+    let rust_reads_source = to_value(
+        list_detached_artifact_agents_updated_at_or_before(&source_db, cutoff).expect("native read of source rows"),
+    )
+    .expect("serialize native listing");
+    assert_eq!(rust_reads_source, source_records, "native read of source rows differs");
+
+    let rust_records =
+        to_value(list_detached_artifact_agents_updated_at_or_before(&rust_db, cutoff).expect("native listing"))
+            .expect("serialize native records");
+    let source_reads_rust = oracle.request(&json!({
+        "id": 9204,
+        "steps": [{"op":"call","args":["listDetachedArtifactAgentsUpdatedAtOrBefore",[rust_db, cutoff]]}],
+    }));
+    assert_eq!(
+        source_reads_rust["ok"],
+        Value::Bool(true),
+        "source read failed: {source_reads_rust:?}"
+    );
+    assert_eq!(
+        source_reads_rust["output"][0]["value"], rust_records,
+        "source read of native rows differs"
+    );
+    assert_eq!(rust_records, source_records, "source and native databases differ");
 }
 
 #[test]

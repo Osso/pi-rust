@@ -20,7 +20,7 @@ fn metadata_name_lookup_encodes_only_at_sql_binding() {
             .set_metadata_control_db_path(Some(&JsString::from(db)), SetMetadataControlDbPathOptions::default())
             .unwrap();
         manager
-            .set_session_name(Some(&JsString::from_utf16(vec![unit])))
+            .set_session_name(Some(&JsString::from_utf16(vec![unit])), None)
             .unwrap();
     }
     let name = JsString::from_utf16(vec![0xd800]);
@@ -264,6 +264,7 @@ fn restart_notice_stays_raw_before_process_environment_encoding() {
         session_file: "/tmp/restart.jsonl".into(),
         prompt: Some(JsString::from_utf16(vec![0xd800, 0x78])),
         old_pid: Some(7),
+        interrupted_run: None,
     };
     let handoff = SelfRestartHandoff::from_request(&request);
     assert_eq!(handoff.prompt.as_ref().unwrap().units(), &[0xd800, 0x78]);
@@ -280,9 +281,9 @@ fn in_memory_session_name_keeps_units_after_source_normalization() {
 
     let mut manager = SessionManager::in_memory(None, None).unwrap();
     let name = JsString::from_utf16(vec![0x20, 0xd800, 0x0d, 0x0a, 0xdfff, 0x20]);
-    manager.set_session_name(Some(&name)).unwrap();
+    manager.set_session_name(Some(&name), None).unwrap();
     assert_eq!(manager.get_session_name().unwrap().units(), &[0xd800, 0x20, 0xdfff]);
-    manager.set_session_name(None).unwrap();
+    manager.set_session_name(None, None).unwrap();
     assert_eq!(manager.get_session_name(), None);
     assert!(manager.has_session_name_state());
 }

@@ -24,6 +24,16 @@ pub struct SessionNameState {
     pub has_stored_value: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionNameWriteResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<JsString>,
+    pub has_stored_value: bool,
+    pub written: bool,
+    pub revision: Option<i64>,
+}
+
 /// `normalizeSessionName`: collapse CR/LF runs, JS-trim, and treat empty as unset.
 pub fn normalize_session_name(name: Option<&JsString>) -> Option<JsString> {
     let mut normalized = JsString::default();
@@ -122,29 +132,92 @@ pub struct EmptyMainSessionCandidate {
     pub session_path: JsString,
 }
 
+struct SessionNameWriteRow {
+    name: Option<String>,
+    name_revision: i64,
+}
+
+fn session_name_write_result(row: SessionNameWriteRow, written: bool) -> SessionNameWriteResult {
+    let stored_name = row.name.map(JsString::from);
+    SessionNameWriteResult {
+        name: stored_name.as_ref().and_then(|name| normalize_session_name(Some(name))),
+        has_stored_value: stored_name.is_some(),
+        written,
+        revision: Some(row.name_revision),
+    }
+}
+
+fn update_session_name_if_revision_matches(
+    db: &Connection,
+    session_path: &JsString,
+    name: &JsString,
+    expected_revision: Option<Option<f64>>,
+) -> Result<Option<SessionNameWriteRow>, ControlDbError> {
+    let unconditional = expected_revision.is_none();
+    let expected_revision = expected_revision.flatten();
+    db.query_row(
+        "UPDATE session_metadata
+         SET name = ?, name_revision = name_revision + 1, updated_at = ?
+         WHERE session_path = ? AND (? OR (? IS NULL AND name IS NULL) OR name_revision = ?)
+         RETURNING name, name_revision",
+        params![
+            encode_node_utf8(name),
+            crate::utils::iso_time::now_iso_string(),
+            encode_node_utf8(session_path),
+            i64::from(unconditional),
+            expected_revision,
+            expected_revision,
+        ],
+        |row| {
+            Ok(SessionNameWriteRow {
+                name: row.get(0)?,
+                name_revision: row.get(1)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(ControlDbError::from)
+}
+
+fn read_current_session_name_write_result(
+    db: &Connection,
+    session_path: &JsString,
+) -> Result<SessionNameWriteResult, ControlDbError> {
+    let current = db
+        .query_row(
+            "SELECT name, name_revision FROM session_metadata WHERE session_path = ?",
+            params![encode_node_utf8(session_path)],
+            |row| {
+                Ok(SessionNameWriteRow {
+                    name: row.get(0)?,
+                    name_revision: row.get(1)?,
+                })
+            },
+        )
+        .optional()?;
+    match current {
+        Some(current) => Ok(session_name_write_result(current, false)),
+        None => Err(ControlDbError::new(
+            JsString::from("Cannot update session name without metadata for ") + session_path,
+        )),
+    }
+}
+
 /// `writeSessionName`.
 pub fn write_session_name(
     control_db_path: impl Into<JsString>,
     session_path: impl Into<JsString>,
     name: Option<&JsString>,
-) -> Result<(), ControlDbError> {
+    expected_revision: Option<Option<f64>>,
+) -> Result<SessionNameWriteResult, ControlDbError> {
     let session_path = session_path.into();
     let stored_name = normalize_session_name(name).unwrap_or_default();
     with_control_db(&control_db_path.into(), |db| {
-        let changed = db.execute(
-            "UPDATE session_metadata SET name = ?, updated_at = ? WHERE session_path = ?",
-            params![
-                encode_node_utf8(&stored_name),
-                crate::utils::iso_time::now_iso_string(),
-                encode_node_utf8(&session_path)
-            ],
-        )?;
-        if changed != 1 {
-            return Err(ControlDbError::new(
-                JsString::from("Cannot update session name without metadata for ") + &session_path,
-            ));
+        let updated = update_session_name_if_revision_matches(db, &session_path, &stored_name, expected_revision)?;
+        match updated {
+            Some(updated) => Ok(session_name_write_result(updated, true)),
+            None => read_current_session_name_write_result(db, &session_path),
         }
-        Ok(())
     })
 }
 
@@ -455,6 +528,7 @@ fn relocate_multi_agent_session_rows(
 
 struct SessionMetadataWriteValues {
     name: Option<JsString>,
+    name_revision: i64,
     archived_at: Option<String>,
     is_subagent: bool,
     subagent_name: Option<JsString>,
@@ -469,6 +543,7 @@ const UPSERT_SESSION_METADATA_SQL: &str = "
 		id,
 		cwd,
 		name,
+		name_revision,
 		parent_session_path,
 		archived_at,
 		goal_json,
@@ -483,11 +558,12 @@ const UPSERT_SESSION_METADATA_SQL: &str = "
 		first_message,
 		updated_at
 	)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(session_path) DO UPDATE SET
 		id = excluded.id,
 		cwd = excluded.cwd,
-		name = excluded.name,
+		name = CASE WHEN excluded.name_revision > 0 THEN excluded.name ELSE session_metadata.name END,
+		name_revision = session_metadata.name_revision + excluded.name_revision,
 		parent_session_path = excluded.parent_session_path,
 		archived_at = excluded.archived_at,
 		is_subagent = excluded.is_subagent,
@@ -548,13 +624,11 @@ fn read_session_metadata_write_values(
         .optional()?;
     let preserved_is_subagent = preserved.as_ref().is_some_and(|values| values.3 == 1);
     Ok(SessionMetadataWriteValues {
-        name: match metadata.name.as_ref() {
-            Some(name) => Some(normalize_session_name(Some(name)).unwrap_or_default()),
-            None => preserved
-                .as_ref()
-                .and_then(|values| values.0.clone())
-                .map(JsString::from),
-        },
+        name: metadata
+            .name
+            .as_ref()
+            .map(|name| normalize_session_name(Some(name)).unwrap_or_default()),
+        name_revision: i64::from(metadata.name.is_some()),
         archived_at: metadata
             .archived_at
             .clone()
@@ -593,6 +667,7 @@ fn write_session_metadata_row(
             encode_node_utf8(&metadata.id),
             encode_node_utf8(&metadata.cwd),
             values.name.as_ref().map(encode_node_utf8),
+            values.name_revision,
             metadata.parent_session_path.as_ref().map(encode_node_utf8),
             values.archived_at,
             Option::<String>::None,
@@ -1200,7 +1275,7 @@ pub fn read_or_migrate_prompt_history(
         }
         let inserted = insert_prompt_history_migration_rows(db, &prepared_rows)?;
         if inserted == prepared_rows.len() as i64 {
-            return Ok(legacy_entries[..legacy_end].to_vec());
+            return read_prompt_history_rows(db, limit);
         }
         if inserted == 0 {
             return read_prompt_history_rows(db, limit);

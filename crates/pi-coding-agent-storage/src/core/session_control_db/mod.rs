@@ -11,13 +11,6 @@ mod health;
 mod incoming;
 mod lifecycle;
 mod mailbox;
-#[cfg(test)]
-mod reminder_fixture_tests;
-#[cfg(test)]
-mod reminder_more_tests;
-#[cfg(test)]
-mod reminder_tests;
-mod reminders;
 mod requests;
 mod retention;
 use pi_js_compat::js_format;
@@ -53,28 +46,30 @@ pub use agents::{
     CommitMultiAgentTerminalMutationResult, CreateAttachmentError, CreateChildError, CreateFailedMultiAgentChildInput,
     CreateFailedMultiAgentChildResult, CreateMultiAgentAttachmentInput, CreateMultiAgentAttachmentResult,
     CreateMultiAgentChildWithRuntimeOwnershipInput, CreateMultiAgentChildWithRuntimeOwnershipResult,
-    DetachedArtifactAgentRecord, DetachedCancellation, LifecycleCommandError, MultiAgentCounterName,
-    MultiAgentCounters, MultiAgentPersistedState, MultiAgentTerminalOutboxRecord, RecoverDeadMultiAgentRuntimeInput,
-    RecoverDeadMultiAgentRuntimeResult, RecoverDeadRuntimeError, SteeringCommandError, SupervisorRuntimeOwnership,
-    TerminalOutboxStatus, acquire_attached_runtime_ownership, allocate_multi_agent_counter,
-    bootstrap_multi_agent_agent, claim_multi_agent_terminal_outbox, cleanup_multi_agent_terminal_outbox,
-    commit_multi_agent_detach_mark, commit_multi_agent_lifecycle_mutation, commit_multi_agent_steering_delivery,
-    commit_multi_agent_steering_mutation, commit_multi_agent_terminal_mutation, create_failed_multi_agent_child,
-    create_multi_agent_attachment, create_multi_agent_child_with_runtime_ownership,
-    deliver_multi_agent_terminal_outbox, fail_multi_agent_terminal_outbox, get_multi_agent_mailbox_message_status,
-    list_detached_artifact_agents_updated_at_or_before, mark_multi_agent_mailbox_message_delivered,
-    mark_multi_agent_mailbox_message_failed, read_multi_agent_agent, read_multi_agent_agents,
-    read_multi_agent_runtime_ownership, read_multi_agent_state, reconcile_dead_detached_agent_runtimes,
-    recover_dead_multi_agent_runtime, update_multi_agent_agent_activity, update_multi_agent_agent_current_activity,
-    update_multi_agent_agent_model, update_multi_agent_agent_slot, update_multi_agent_agent_transcript,
-    upsert_multi_agent_mailbox_message, write_multi_agent_counters,
+    DetachedArtifactAgentRecord, DetachedCancellation, LifecycleCommandError, MultiAgentAgentKey,
+    MultiAgentCounterName, MultiAgentCounters, MultiAgentPersistedState, MultiAgentTerminalOutboxRecord,
+    RecoverDeadMultiAgentRuntimeInput, RecoverDeadMultiAgentRuntimeResult, RecoverDeadRuntimeError,
+    SteeringCommandError, SupervisorRuntimeOwnership, TerminalOutboxStatus, acquire_attached_runtime_ownership,
+    allocate_multi_agent_counter, bootstrap_multi_agent_agent, claim_multi_agent_terminal_outbox,
+    cleanup_multi_agent_terminal_outbox, commit_multi_agent_detach_mark, commit_multi_agent_lifecycle_mutation,
+    commit_multi_agent_steering_delivery, commit_multi_agent_steering_mutation, commit_multi_agent_terminal_mutation,
+    create_failed_multi_agent_child, create_multi_agent_attachment, create_multi_agent_child_with_runtime_ownership,
+    delete_released_terminal_multi_agent_agents, deliver_multi_agent_terminal_outbox, fail_multi_agent_terminal_outbox,
+    get_multi_agent_mailbox_message_status, list_detached_artifact_agents_updated_at_or_before,
+    list_live_multi_agent_mailbox_message_ids, mark_multi_agent_mailbox_message_delivered,
+    mark_multi_agent_mailbox_message_failed, read_active_multi_agent_agents, read_multi_agent_agent,
+    read_multi_agent_agents, read_multi_agent_runtime_ownership, read_multi_agent_state,
+    reconcile_dead_detached_agent_runtimes, recover_dead_multi_agent_runtime, update_multi_agent_agent_activity,
+    update_multi_agent_agent_current_activity, update_multi_agent_agent_display_name, update_multi_agent_agent_model,
+    update_multi_agent_agent_slot, update_multi_agent_agent_transcript, upsert_multi_agent_mailbox_message,
+    write_multi_agent_counters,
 };
 pub use channel::{
     advance_shared_channel_cursor, has_pending_runtime_coordination_message, initialize_shared_channel_cursor_at_tail,
     is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, post_shared_channel_message,
     read_shared_channel_cursor, read_shared_channel_tail,
 };
-pub use health::{list_session_health, read_session_health, write_session_health};
+pub use health::{list_session_health, read_running_session_id_by_pid, read_session_health, write_session_health};
 
 pub use incoming::{
     claim_codex_restriction_recovery, claim_latest_incoming_message, complete_incoming_message,
@@ -86,38 +81,36 @@ pub use lifecycle::{
 };
 pub(crate) use mailbox::enqueue_lossless_stored_runtime_mailbox_message_in_transaction;
 pub use mailbox::{
-    RuntimeMailboxListenerRecord, assert_main_session_runtime_available, claim_runtime_mailbox_messages,
-    consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message, enqueue_runtime_mailbox_message,
-    enqueue_stored_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message_in_transaction,
-    fail_runtime_mailbox_message, is_known_local_session, list_runtime_mailbox_listeners,
-    list_runtime_mailbox_messages, list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered,
-    mark_runtime_mailbox_signal_keepalive_installed, notify_runtime_mailbox_recipient,
-    read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener, read_runtime_mailbox_message,
-    read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims, register_runtime_mailbox_listener,
-    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
-    retire_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
-};
-pub use reminders::{
-    CreateReminderInput, Reminder, ReminderListStatus, ReminderPatch, ReminderStatus, complete_reminder,
-    create_reminder, delete_reminder, list_reminders, list_undelivered_due_reminders, mark_reminder_delivered,
-    reopen_reminder, update_reminder,
+    RuntimeMailboxDeliveryRead, RuntimeMailboxListenerRecord, assert_main_session_runtime_available,
+    claim_runtime_mailbox_messages, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
+    enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
+    enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message, is_known_local_session,
+    list_runtime_mailbox_listeners, list_runtime_mailbox_messages, list_runtime_mailbox_messages_for_session,
+    mark_runtime_mailbox_message_delivered, mark_runtime_mailbox_signal_keepalive_installed,
+    notify_runtime_mailbox_recipient, read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener,
+    read_runtime_mailbox_message, read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims,
+    register_runtime_mailbox_listener, release_runtime_mailbox_message_claim,
+    resolve_own_main_runtime_coordination_recipient, retire_runtime_mailbox_listener,
+    take_runtime_mailbox_messages_for_delivery,
 };
 pub use requests::{
-    ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput, SupervisorRequest,
-    SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse, cancel_supervisor_request,
-    claim_next_supervisor_request, claim_pending_architect_requests, complete_architect_request,
-    complete_supervisor_request, has_pending_supervisor_approval_request, list_pending_architect_requests,
-    post_architect_request, post_supervisor_request, read_supervisor_request, recover_supervisor_requests,
-    renew_architect_request_claims, requeue_supervisor_request,
+    ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput,
+    SupervisorQuestionAnswer, SupervisorReplyRoute, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus,
+    SupervisorResponse, cancel_supervisor_request, cancel_supervisor_request_by_route, claim_next_supervisor_request,
+    claim_pending_architect_requests, complete_architect_request, complete_supervisor_request,
+    has_pending_supervisor_approval_request, list_pending_architect_requests, post_architect_request,
+    post_supervisor_request, read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims,
+    requeue_supervisor_request,
 };
 pub use sessions::{
     EmptyMainSessionCandidate, LastControlMessage, ResumeSessionMetadataOptions, SessionMetadata, SessionNameState,
-    WritableSessionMetadata, archive_session, archive_sessions_older_than, clear_session_sandbox_profile,
-    find_active_session_metadata_by_id, find_active_session_metadata_by_name, list_active_session_metadata,
-    list_archived_session_metadata, list_descendant_session_paths, list_empty_main_session_candidates,
-    list_resume_session_metadata, list_session_metadata, list_subagent_session_paths, normalize_session_name,
-    read_last_message, read_or_migrate_prompt_history, read_prompt_history, read_session_goal, read_session_metadata,
-    read_session_name_state, read_session_sandbox_profile, record_prompt_history_entry, relocate_and_archive_session,
+    SessionNameWriteResult, WritableSessionMetadata, archive_session, archive_sessions_older_than,
+    clear_session_sandbox_profile, find_active_session_metadata_by_id, find_active_session_metadata_by_name,
+    list_active_session_metadata, list_archived_session_metadata, list_descendant_session_paths,
+    list_empty_main_session_candidates, list_resume_session_metadata, list_session_metadata,
+    list_subagent_session_paths, normalize_session_name, read_last_message, read_or_migrate_prompt_history,
+    read_prompt_history, read_session_goal, read_session_metadata, read_session_name_state,
+    read_session_sandbox_profile, record_prompt_history_entry, relocate_and_archive_session,
     relocate_and_unarchive_session, relocate_session_control_data, remove_session_metadata, remove_sessions_metadata,
     unarchive_session, write_last_message, write_session_goal, write_session_metadata, write_session_model,
     write_session_name, write_session_sandbox_profile, write_session_thinking_level,
@@ -254,8 +247,12 @@ pub struct RuntimeMailboxListener {
 
 type RuntimeProcessAliveProbe = dyn Fn(u32) -> Result<bool, pi_js_compat::callback_error::CallbackError> + Send + Sync;
 
+/// Checks a store reference against the runtime's loaded session entries.
+pub type RuntimeMailboxAcceptanceCheck = dyn Fn(&RuntimeMailboxStoreRef) -> Result<bool, ControlDbError> + Send + Sync;
+
 #[derive(Clone, Default)]
 pub struct RuntimeMailboxRegistrationOptions {
+    pub is_mailbox_store_ref_accepted: Option<Arc<RuntimeMailboxAcceptanceCheck>>,
     pub is_runtime_process_alive: Option<Arc<RuntimeProcessAliveProbe>>,
     pub reconcile_runtime_replacement: Option<bool>,
     pub runtime_instance_id: Option<String>,

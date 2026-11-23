@@ -10,8 +10,8 @@ use super::schema::add_runtime_mailbox_routing;
 use super::{
     ControlDbError, EnqueueRuntimeMailboxMessageInput, EnqueueStoredRuntimeMailboxMessageInput,
     MultiAgentRuntimeOwnershipRow, RUNTIME_MAILBOX_REGISTRATION_MAX_ATTEMPTS, RUNTIME_MAILBOX_ROUTING_MAX_ATTEMPTS,
-    RuntimeMailboxAddress, RuntimeMailboxListener, RuntimeMailboxListenerRow, RuntimeMailboxMessage,
-    RuntimeMailboxMessageStatus, RuntimeMailboxRegistrationOptions, RuntimeMailboxRow,
+    RuntimeMailboxAcceptanceCheck, RuntimeMailboxAddress, RuntimeMailboxListener, RuntimeMailboxListenerRow,
+    RuntimeMailboxMessage, RuntimeMailboxMessageStatus, RuntimeMailboxRegistrationOptions, RuntimeMailboxRow,
     compare_and_write_serialized_canonical_mailbox_payload, get_runtime_process_instance_id,
     multi_agent_runtime_ownership_rows_equal, parse_canonical_mailbox_payload, parse_process_identity,
     parse_stored_json_object_lossless, process_identity_is_alive, read_canonical_mailbox_row_by_id,
@@ -515,6 +515,7 @@ pub(super) fn candidate_authority_is_current(
 pub fn recover_dead_runtime_mailbox_claims(
     control_db_path: impl Into<JsString>,
     recipient: &RuntimeMailboxAddress,
+    is_accepted: &RuntimeMailboxAcceptanceCheck,
 ) -> Result<i64, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
@@ -522,7 +523,7 @@ pub fn recover_dead_runtime_mailbox_claims(
         let now_iso = crate::utils::iso_time::now_iso_string();
         let mut recovered = 0;
         for candidate in candidates {
-            if recover_runtime_mailbox_claim(db, recipient, &candidate, &now_iso)? {
+            if recover_runtime_mailbox_claim(db, recipient, &candidate, &now_iso, is_accepted)? {
                 recovered += 1;
             }
         }
@@ -561,25 +562,13 @@ fn recover_runtime_mailbox_claim(
     recipient: &RuntimeMailboxAddress,
     candidate: &RuntimeMailboxCandidate,
     now_iso: &str,
+    is_accepted: &RuntimeMailboxAcceptanceCheck,
 ) -> Result<bool, ControlDbError> {
-    let refs = crate::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs(
-        candidate
-            .authority
-            .listener
-            .as_ref()
-            .and_then(|listener| listener.session_path.as_ref())
-            .map(JsString::from)
-            .as_ref(),
-    )?;
-    let expected =
-        pi_js_compat::js_json!({"sessionPath":candidate.row.session_path,"messageId":candidate.row.message_id});
-    let mut accepted = false;
-    for reference in refs {
-        if crate::core::runtime_mailbox_transcript::mailbox_store_refs_equal(&reference, &expected)? {
-            accepted = true;
-            break;
-        }
-    }
+    let store_ref = super::RuntimeMailboxStoreRef {
+        session_path: candidate.row.session_path.clone().into(),
+        message_id: candidate.row.message_id.clone(),
+    };
+    let accepted = is_accepted(&store_ref)?;
     let serialized = super::serialize_canonical_mailbox_mutation(&candidate.row, |pending| {
         pending.insert(JsString::from("status"), JsValue::String(JsString::from("pending")));
         pending.insert(JsString::from("updatedAt"), JsValue::String(JsString::from(now_iso)));
@@ -987,9 +976,13 @@ pub fn register_runtime_mailbox_listener(
             registration.recipient.session_id
         )))
     })?;
-    if pid == std::process::id() && registration.runtime_instance_id == get_runtime_process_instance_id()? {
-        recover_dead_runtime_mailbox_claims(control_db_path, recipient)?;
+    if pid != std::process::id() || registration.runtime_instance_id != get_runtime_process_instance_id()? {
+        return Ok(());
     }
+    let Some(is_accepted) = registration.options.is_mailbox_store_ref_accepted.as_ref() else {
+        return Ok(());
+    };
+    recover_dead_runtime_mailbox_claims(control_db_path, recipient, is_accepted.as_ref())?;
     Ok(())
 }
 

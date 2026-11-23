@@ -247,6 +247,7 @@ async fn pyrun_custom_prompt_and_handler_disposal_match_frozen() {
                 pi_coding_agent::core::extensions::types::SessionShutdownEvent {
                     reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
                     target_session_file: None,
+                    close_transcript: None,
                 },
             ),
         )
@@ -389,7 +390,7 @@ async fn pyrun_resume_resolves_metadata_name_in_the_context_control_db_like_froz
     manager
         .set_metadata_control_db_path(Some(&control.to_str().unwrap().into()), Default::default())
         .unwrap();
-    manager.set_session_name(Some(&"metadata-only".into())).unwrap();
+    manager.set_session_name(Some(&"metadata-only".into()), None).unwrap();
     let runtime = support::runtime();
     let api = Arc::new(Mutex::new(None));
     let capture = api.clone();

@@ -1023,6 +1023,7 @@ async fn claude_bridge_shutdown_reports_exact_live_context_handler_and_prompt_co
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
     let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
@@ -1033,6 +1034,7 @@ async fn claude_bridge_shutdown_reports_exact_live_context_handler_and_prompt_co
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
     let after = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
@@ -1273,6 +1275,7 @@ async fn assert_blocked_control_cancellation(shutdown: bool) {
             runner.emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
                 reason: SessionShutdownReason::Quit,
                 target_session_file: None,
+                close_transcript: None,
             })),
         )
         .await

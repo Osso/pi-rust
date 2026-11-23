@@ -3,13 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use indexmap::IndexMap;
+
 use pi_ai::request::BoxFuture;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::core::session_control_db::{
-    ControlDbError, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse,
-    complete_supervisor_request, has_pending_supervisor_approval_request, read_supervisor_request,
+    ControlDbError, SupervisorQuestionAnswer, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus,
+    SupervisorResponse, complete_supervisor_request, has_pending_supervisor_approval_request, read_supervisor_request,
     requeue_supervisor_request,
 };
 use pi_js_compat::{js_format, js_json};
@@ -172,6 +174,7 @@ fn response_contract_for_request(kind: SupervisorRequestKind) -> String {
             "When no grounded parent is known, derive the objective from the user request and supported parts of the proposal; do not copy unsupported constraints unchanged.",
         ]
         .join("\n"),
+        SupervisorRequestKind::Question => "Use kind answer (answers keyed by exact question text, each with answer and reason) or kind escalate with a non-empty reason.".to_owned(),
         SupervisorRequestKind::SupervisorAdvisory => {
             "Use kind advisory with a non-empty answer. This response is advisory only and cannot direct or control the caller.".to_owned()
         }
@@ -214,12 +217,24 @@ fn response_text(response: &JsObject, key: &str) -> Option<JsString> {
 
 /// `parseSupervisorResponse`. Content and arbitrary object keys stay UTF-16.
 pub fn parse_supervisor_response(kind: SupervisorRequestKind, raw_response: &JsValue) -> Option<SupervisorResponse> {
+    parse_supervisor_response_with_payload(kind, raw_response, &JsObject::default())
+}
+
+/// Parses the question response against the exact question text in the request payload.
+pub fn parse_supervisor_response_with_payload(
+    kind: SupervisorRequestKind,
+    raw_response: &JsValue,
+    payload: &JsObject,
+) -> Option<SupervisorResponse> {
     let response = parse_response_object(raw_response)?;
     let response_kind = response_text(&response, "kind")?.to_utf8().ok()?;
     if kind == SupervisorRequestKind::SupervisorAdvisory {
         let answer = response_text(&response, "answer")?;
         return (response_kind == "advisory" && !answer.trim().is_empty())
             .then_some(SupervisorResponse::Advisory { answer });
+    }
+    if kind == SupervisorRequestKind::Question {
+        return parse_question_response(&response, payload);
     }
     if kind == SupervisorRequestKind::GoalSetReview {
         let objective = response_text(&response, "objective")?.trim();
@@ -244,6 +259,50 @@ pub fn parse_supervisor_response(kind: SupervisorRequestKind, raw_response: &JsV
         }
         _ => None,
     }
+}
+
+fn parse_question_response(response: &JsObject, payload: &JsObject) -> Option<SupervisorResponse> {
+    let response_kind = response_text(response, "kind")?.to_utf8().ok()?;
+    match response_kind.as_str() {
+        "answer" => parse_question_answers(response, payload),
+        "escalate" => nonempty_question_reason(response).map(|reason| SupervisorResponse::Escalate { reason }),
+        "error" => nonempty_question_reason(response).map(|reason| SupervisorResponse::Error { reason }),
+        _ => None,
+    }
+}
+
+fn nonempty_question_reason(response: &JsObject) -> Option<JsString> {
+    let reason = response_text(response, "reason")?;
+    (!reason.trim().is_empty()).then_some(reason)
+}
+
+fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<SupervisorResponse> {
+    let received_answers = response.get("answers")?.as_object()?;
+    let questions = read_question_texts(payload);
+    if questions.is_empty() || received_answers.len() != questions.len() {
+        return None;
+    }
+    let mut answers = IndexMap::new();
+    for question in questions {
+        let entry = received_answers.get(&question)?.as_object()?;
+        let answer = entry.get("answer")?.as_string()?.clone();
+        let reason = entry.get("reason")?.as_string()?.clone();
+        if answer.trim().is_empty() || reason.trim().is_empty() {
+            return None;
+        }
+        answers.insert(question, SupervisorQuestionAnswer { answer, reason });
+    }
+    Some(SupervisorResponse::Answer { answers })
+}
+
+fn read_question_texts(payload: &JsObject) -> Vec<JsString> {
+    let Some(questions) = payload.get("questions").and_then(JsValue::as_array) else {
+        return Vec::new();
+    };
+    questions
+        .iter()
+        .filter_map(|question| question.as_object()?.get("question")?.as_string().cloned())
+        .collect()
 }
 
 fn parse_response_object(raw_response: &JsValue) -> Option<JsObject> {
@@ -333,9 +392,10 @@ fn complete_evaluated_request(
     input: &RunSupervisorRequestInput,
     raw_response: &JsValue,
 ) -> Result<RunSupervisorRequestOutcome, ControlDbError> {
-    let response = parse_supervisor_response(input.request.kind, raw_response).unwrap_or(SupervisorResponse::Error {
-        reason: "Supervisor returned an invalid response".into(),
-    });
+    let response = parse_supervisor_response_with_payload(input.request.kind, raw_response, &input.request.payload)
+        .unwrap_or(SupervisorResponse::Error {
+            reason: "Supervisor returned an invalid response".into(),
+        });
     complete_supervisor_request(
         &input.control_db_path,
         input.request.id,

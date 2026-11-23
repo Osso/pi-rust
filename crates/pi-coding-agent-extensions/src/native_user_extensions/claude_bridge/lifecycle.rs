@@ -160,7 +160,7 @@ fn reinject_prior_compaction_file_ops(
     for file in modified {
         preparation
             .file_ops
-            .edited
+            .modified
             .insert(js_json::to_js_string(file).map_err(HandlerError::new)?);
     }
     logs.debug(format!(
@@ -207,6 +207,7 @@ async fn take_over_compaction(
                     thinking_level: None,
                     stream_fn: Some(&stream),
                     env: None,
+                    session_id: Some(ctx.session_manager()?.get_session_id().clone()),
                 },
             )
             .await
@@ -275,6 +276,7 @@ async fn take_over_branch_summary(
             api_key: None,
             headers: None,
             env: None,
+            session_id: Some(ctx.session_manager()?.get_session_id().clone()),
             signal: event.signal,
             custom_instructions: prep.custom_instructions.as_ref(),
             replace_instructions: prep.replace_instructions.unwrap_or(false),

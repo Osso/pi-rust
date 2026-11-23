@@ -1,18 +1,19 @@
 //! Port of `packages/coding-agent/src/core/compaction/utils.ts`.
 //!
-//! File-operation tracking and conversation serialization are the same as the
-//! agent package's copy; this module reuses those helpers and adds the
-//! coding-agent divergence: tool-call arguments are truncated to 1000
-//! characters before they reach the summarization prompt.
+//! Coding-agent summaries keep the latest file paths in use order. Conversation
+//! serialization reuses the agent-core encoder, with coding-agent's shorter
+//! tool-call argument limit.
+
+use indexmap::IndexSet;
+use pi_agent_core::agent::AgentMessage;
+use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason};
+use pi_js_compat::js_json::{JsString, JsValue as Value, to_js_string};
+use serde::{Deserialize, Serialize};
+
+use super::CompactionError;
 
 pub use pi_agent_core::harness::compaction::SUMMARIZATION_SYSTEM_PROMPT;
-pub use pi_agent_core::harness::compaction::utils::{
-    FileLists, FileOperations, compute_file_lists, create_file_ops, extract_file_ops_from_message,
-    format_file_operations,
-};
-
-use pi_ai::types::Message;
-use pi_js_compat::js_json::{JsString, JsValue as Value};
+pub use pi_agent_core::harness::compaction::utils::format_file_operations;
 
 /// Maximum characters for a tool call argument value in serialized summaries.
 pub const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
@@ -20,7 +21,142 @@ pub const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
 /// Maximum characters for a tool result in serialized summaries.
 pub const TOOL_RESULT_MAX_CHARS: usize = 2000;
 
-/// Serialize LLM messages to text for summarization.
+/// Most recently used file paths retained in compaction and branch summaries.
+pub const MAX_SUMMARY_FILE_LIST_ENTRIES: usize = 100;
+
+/// Explain why a summary response cannot be persisted.
+pub fn summarization_failure_reason(response: &AssistantMessage) -> JsString {
+    if response.stop_reason == StopReason::Length {
+        return "generation hit the token cap and the summary is incomplete".into();
+    }
+    response
+        .error_message
+        .clone()
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| "Unknown error".into())
+}
+
+/// File paths touched by a session branch or compaction range.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileOperations {
+    pub read: IndexSet<JsString>,
+    pub modified: IndexSet<JsString>,
+}
+
+/// Read-only and modified paths carried into a summary.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileLists {
+    pub read_files: Vec<JsString>,
+    pub modified_files: Vec<JsString>,
+}
+
+/// Create an empty file-operation accumulator.
+pub fn create_file_ops() -> FileOperations {
+    FileOperations::default()
+}
+
+/// Add file operations from assistant tool calls in least-to-most-recent order.
+pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut FileOperations) {
+    let Some(assistant) = message.as_assistant() else {
+        return;
+    };
+    for block in &assistant.content {
+        let AssistantContent::ToolCall(call) = block else {
+            continue;
+        };
+        let Some(path) = call.arguments.get("path").and_then(Value::as_string) else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        match call.name.as_str() {
+            "read" => touch_path(&mut file_ops.read, path),
+            "write" | "edit" => touch_path(&mut file_ops.modified, path),
+            _ => {}
+        }
+    }
+}
+
+fn touch_path(paths: &mut IndexSet<JsString>, path: &JsString) {
+    paths.shift_remove(path);
+    paths.insert(path.clone());
+}
+
+/// Add stored file lists from a built-in compaction or branch-summary entry.
+pub fn add_summary_file_ops(
+    from_hook: Option<bool>,
+    details: Option<&Value>,
+    file_ops: &mut FileOperations,
+) -> Result<(), CompactionError> {
+    if from_hook == Some(true) {
+        return Ok(());
+    }
+    let Some(details) = details.and_then(Value::as_object) else {
+        return Ok(());
+    };
+    add_summary_paths(details.get("readFiles"), &mut file_ops.read)?;
+    add_summary_paths(details.get("modifiedFiles"), &mut file_ops.modified)
+}
+
+fn add_summary_paths(values: Option<&Value>, paths: &mut IndexSet<JsString>) -> Result<(), CompactionError> {
+    let Some(values) = values.and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for value in values {
+        let path = to_js_string(value).map_err(CompactionError::new)?;
+        touch_path(paths, &path);
+    }
+    Ok(())
+}
+
+/// Compute the most recently used paths; modified paths are not also read-only paths.
+pub fn compute_file_lists(file_ops: &FileOperations) -> FileLists {
+    let read_files = file_ops
+        .read
+        .iter()
+        .filter(|path| !file_ops.modified.contains(*path))
+        .cloned()
+        .collect();
+    let modified_files = file_ops.modified.iter().cloned().collect();
+    FileLists {
+        read_files: retain_recent_paths(read_files),
+        modified_files: retain_recent_paths(modified_files),
+    }
+}
+
+fn retain_recent_paths(paths: Vec<JsString>) -> Vec<JsString> {
+    let first_kept = paths.len().saturating_sub(MAX_SUMMARY_FILE_LIST_ENTRIES);
+    paths.into_iter().skip(first_kept).collect()
+}
+
+/// Remove an appended read-files and modified-files block before carrying a summary forward.
+pub fn strip_file_operations(summary: &JsString) -> JsString {
+    let without_modified = strip_section_suffix(summary, "\n\n<modified-files>\n", "\n</modified-files>")
+        .unwrap_or_else(|| summary.clone());
+    strip_section_suffix(&without_modified, "\n\n<read-files>\n", "\n</read-files>").unwrap_or(without_modified)
+}
+
+fn strip_section_suffix(text: &JsString, opening: &str, closing: &str) -> Option<JsString> {
+    let opening = JsString::from(opening);
+    let closing = JsString::from(closing);
+    let mut start_search = 0;
+    while let Some(start) = text.find_from(opening.clone(), start_search) {
+        let content_start = start + opening.len();
+        let mut closing_search = content_start;
+        while let Some(end) = text.find_from(closing.clone(), closing_search) {
+            if end + closing.len() == text.len() {
+                return Some(text.slice(0, start));
+            }
+            closing_search = end + 1;
+        }
+        start_search = start + 1;
+    }
+    None
+}
+
+/// Serialize LLM messages to text for coding-agent summarization prompts.
 pub fn serialize_conversation(messages: &[Message]) -> JsString {
     pi_agent_core::harness::compaction::utils::serialize_conversation_with_arguments(
         messages,
@@ -30,5 +166,5 @@ pub fn serialize_conversation(messages: &[Message]) -> JsString {
 
 fn serialize_tool_call_argument(value: &Value) -> JsString {
     let serialized = pi_js_compat::js_json::stringify_lossless(value);
-    pi_agent_core::harness::compaction::utils::truncate_for_summary(&serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
+    pi_agent_core::harness::compaction::utils::truncate_for_summary(serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
 }

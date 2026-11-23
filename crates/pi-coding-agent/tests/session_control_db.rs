@@ -226,11 +226,13 @@ fn schema_and_pragmas_match_the_shared_contract() {
 #[test]
 fn incoming_messages_claim_supersedes_pending_rows() {
     let (_dir, db) = temp_db();
-    let first = enqueue_incoming_message(&db, "first").expect("enqueue first");
-    let second = enqueue_incoming_message(&db, "second").expect("enqueue second");
+    let first = enqueue_incoming_message(&db, "first", None).expect("enqueue first");
+    let second = enqueue_incoming_message(&db, "second", None).expect("enqueue second");
     assert_eq!(first + 1, second);
 
-    let claimed = claim_latest_incoming_message(&db).expect("claim").expect("message");
+    let claimed = claim_latest_incoming_message(&db, &JsString::from("session-a"))
+        .expect("claim")
+        .expect("message");
     assert_eq!(claimed.id, second);
     assert_eq!(claimed.content, "second");
     assert_eq!(
@@ -247,7 +249,7 @@ fn incoming_messages_claim_supersedes_pending_rows() {
         Some("completed".into())
     );
 
-    let third = enqueue_incoming_message(&db, "third").expect("enqueue third");
+    let third = enqueue_incoming_message(&db, "third", None).expect("enqueue third");
     fail_incoming_message(&db, third, &JsString::from("boom")).expect("fail");
     assert_eq!(
         read_incoming_message_status(&db, third).expect("status"),
@@ -308,9 +310,15 @@ fn session_names_live_only_in_session_metadata() {
     let (_dir, db) = temp_db();
     for (id, name) in [("session-a", "Alpha"), ("session-b", "Beta")] {
         write_session_metadata(&db, &metadata(&format!("/tmp/{id}.jsonl"), id, None)).expect("metadata");
-        write_session_name(&db, format!("/tmp/{id}.jsonl"), Some(&JsString::from(name))).expect("name");
+        write_session_name(&db, format!("/tmp/{id}.jsonl"), Some(&JsString::from(name)), None).expect("name");
     }
-    write_session_name(&db, "/tmp/session-a.jsonl", Some(&JsString::from("Alpha renamed"))).expect("rename");
+    write_session_name(
+        &db,
+        "/tmp/session-a.jsonl",
+        Some(&JsString::from("Alpha renamed")),
+        None,
+    )
+    .expect("rename");
 
     let mut names: Vec<(JsString, Option<JsString>)> = list_session_metadata(&db)
         .expect("list")
@@ -326,7 +334,7 @@ fn session_names_live_only_in_session_metadata() {
         ]
     );
 
-    write_session_name(&db, "/tmp/session-a.jsonl", None).expect("clear");
+    write_session_name(&db, "/tmp/session-a.jsonl", None, None).expect("clear");
     assert_eq!(
         read_session_metadata(&db, "/tmp/session-a.jsonl")
             .expect("read")
@@ -365,7 +373,7 @@ fn session_name_normalization_matches_the_typescript_helper() {
 #[test]
 fn write_session_name_requires_a_metadata_row() {
     let (_dir, db) = temp_db();
-    let error = write_session_name(&db, "/sessions/missing.jsonl", Some(&JsString::from("Name")))
+    let error = write_session_name(&db, "/sessions/missing.jsonl", Some(&JsString::from("Name")), None)
         .expect_err("missing metadata");
     assert_eq!(
         error.message(),
@@ -380,7 +388,7 @@ fn write_session_name_requires_a_metadata_row() {
 fn generic_metadata_snapshots_preserve_dedicated_session_names() {
     let (_dir, db) = temp_db();
     write_session_metadata(&db, &metadata("/tmp/session-a.jsonl", "session-a", None)).expect("metadata");
-    write_session_name(&db, "/tmp/session-a.jsonl", Some(&JsString::from("Alpha"))).expect("name");
+    write_session_name(&db, "/tmp/session-a.jsonl", Some(&JsString::from("Alpha")), None).expect("name");
     let mut updated = metadata("/tmp/session-a.jsonl", "session-a", None);
     updated.message_count = 2;
     write_session_metadata(&db, &updated).expect("snapshot");
@@ -393,7 +401,7 @@ fn generic_metadata_snapshots_preserve_dedicated_session_names() {
         Some("Alpha".into())
     );
 
-    write_session_name(&db, "/tmp/session-a.jsonl", None).expect("clear");
+    write_session_name(&db, "/tmp/session-a.jsonl", None, None).expect("clear");
     updated.message_count = 3;
     write_session_metadata(&db, &updated).expect("snapshot after clear");
     assert_eq!(
@@ -433,7 +441,7 @@ fn updates_existing_session_metadata_without_changing_its_session_path_or_name()
 fn named_sessions_and_relocation_move_all_control_rows() {
     let (_dir, db) = temp_db();
     write_session_metadata(&db, &metadata("/sessions/old.jsonl", "id", None)).expect("metadata");
-    write_session_name(&db, "/sessions/old.jsonl", Some(&JsString::from("Named"))).expect("name");
+    write_session_name(&db, "/sessions/old.jsonl", Some(&JsString::from("Named")), None).expect("name");
     assert_eq!(
         read_session_metadata(&db, "/sessions/old.jsonl")
             .expect("read")
@@ -486,7 +494,7 @@ fn prompt_history_deduplicates_and_migrates_legacy_entries() {
     let migrated =
         read_or_migrate_prompt_history(&db2, &["one".into(), "two".into(), "two".into(), "three".into()], 10)
             .expect("migrate");
-    assert_eq!(migrated, vec!["one", "two", "two", "three"]);
+    assert_eq!(migrated, vec!["one", "two", "three"]);
     assert_eq!(
         read_prompt_history(&db2, 10).expect("history"),
         vec!["one", "two", "three"]
@@ -778,6 +786,7 @@ fn supervisor_requests_prioritize_approvals_and_validate_responses() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::SupervisorAdvisory,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )
@@ -789,6 +798,7 @@ fn supervisor_requests_prioritize_approvals_and_validate_responses() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::ApprovalReview,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )
@@ -853,6 +863,7 @@ fn supervisor_recovery_completes_expired_requests() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::GoalCompletionReview,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2000-01-01T00:00:00.000Z".into(),
         },
     )
@@ -1624,9 +1635,11 @@ fn unsupported_future_schema_is_rejected() {
 fn retained_connection_survives_and_releases() {
     let (_directory, path) = temp_db();
     let guard = pi_coding_agent::core::session_control_db::retain_control_db_connection(&path).expect("retain");
-    enqueue_incoming_message(&path, "while retained").expect("enqueue");
+    enqueue_incoming_message(&path, "while retained", None).expect("enqueue");
     guard.release();
-    let claimed = claim_latest_incoming_message(&path).expect("claim").expect("message");
+    let claimed = claim_latest_incoming_message(&path, &JsString::from("session-a"))
+        .expect("claim")
+        .expect("message");
     assert_eq!(claimed.content, "while retained");
 }
 
@@ -1847,7 +1860,11 @@ fn control_db_path_joins_control_sqlite() {
 #[test]
 fn incoming_claim_returns_none_when_queue_is_empty() {
     let (_dir, db) = temp_db();
-    assert!(claim_latest_incoming_message(&db).expect("claim").is_none());
+    assert!(
+        claim_latest_incoming_message(&db, &JsString::from("session-a"))
+            .expect("claim")
+            .is_none()
+    );
 }
 
 #[test]
@@ -1860,6 +1877,7 @@ fn supervisor_advisory_claim_requires_matching_response_kind() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::SupervisorAdvisory,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )
@@ -2123,7 +2141,8 @@ fn existing_v15_names_update_without_reentering_lifecycle_migrations() {
         [payload],
     )
     .expect("agent");
-    write_session_name(&db, "/existing", Some(&JsString::from("Existing v15 Name"))).expect("no migration required");
+    write_session_name(&db, "/existing", Some(&JsString::from("Existing v15 Name")), None)
+        .expect("no migration required");
     assert_eq!(
         read_session_name_state(&db, "/existing")
             .expect("name state")

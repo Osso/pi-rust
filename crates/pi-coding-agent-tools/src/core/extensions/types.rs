@@ -35,7 +35,7 @@ use crate::core::model_registry::ProviderConfigInput;
 use crate::core::model_resolver::ScopedModel;
 use crate::core::multi_agent_store::MultiAgentStore;
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
-use crate::core::session_control_db::RuntimeMailboxMessage;
+use crate::core::session_control_db::{RuntimeMailboxMessage, SessionNameWriteResult};
 use crate::core::session_manager::{
     BranchSummaryEntry, CompactionEntry, CustomEntry, SessionEntry, SharedSessionManager,
 };
@@ -50,6 +50,9 @@ use super::extension_runtime::ExtensionRuntime;
 
 /// Boxed, sendable future used by every asynchronous extension callback.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Quit-time callback that stops transcript writers before deletion.
+pub type CloseTranscriptHandler = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
 pub use pi_coding_agent_tool_support::core::extensions::types::HandlerError;
 
@@ -1929,13 +1932,34 @@ pub enum SessionShutdownReason {
     Restart,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionShutdownEvent {
     pub reason: SessionShutdownReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_session_file: Option<JsString>,
+    /// Stop transcript writes before quit-time deletion.
+    #[serde(skip)]
+    pub close_transcript: Option<CloseTranscriptHandler>,
 }
+
+impl std::fmt::Debug for SessionShutdownEvent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SessionShutdownEvent")
+            .field("reason", &self.reason)
+            .field("target_session_file", &self.target_session_file)
+            .finish()
+    }
+}
+
+impl PartialEq for SessionShutdownEvent {
+    fn eq(&self, other: &Self) -> bool {
+        self.reason == other.reason && self.target_session_file == other.target_session_file
+    }
+}
+
+impl Eq for SessionShutdownEvent {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -3010,7 +3034,8 @@ pub type SendMessageHandler =
 pub type SendUserMessageHandler =
     Arc<dyn Fn(UserMessageContent, Option<SendUserMessageOptions>) -> Result<(), HandlerError> + Send + Sync>;
 pub type AppendEntryHandler = Arc<dyn Fn(&JsString, Option<JsValue>) -> Result<(), HandlerError> + Send + Sync>;
-pub type SetSessionNameHandler = Arc<dyn Fn(&JsString) -> Result<(), HandlerError> + Send + Sync>;
+pub type SetSessionNameHandler =
+    Arc<dyn Fn(&JsString, Option<Option<f64>>) -> Result<SessionNameWriteResult, HandlerError> + Send + Sync>;
 pub type GetSessionNameHandler = Arc<dyn Fn() -> Result<Option<JsString>, HandlerError> + Send + Sync>;
 pub type SetLabelHandler = Arc<dyn Fn(&JsString, Option<&JsString>) -> Result<(), HandlerError> + Send + Sync>;
 pub type GetActiveToolsHandler = Arc<dyn Fn() -> Result<Vec<String>, HandlerError> + Send + Sync>;
@@ -3603,9 +3628,14 @@ impl ExtensionApi {
         (self.runtime.actions().request_resume_continuation)()
     }
 
-    pub fn set_session_name(&self, name: &JsString) -> Result<(), HandlerError> {
+    /// Set a display name, optionally only when the stored revision matches.
+    pub fn set_session_name(
+        &self,
+        name: &JsString,
+        expected_revision: Option<Option<f64>>,
+    ) -> Result<SessionNameWriteResult, HandlerError> {
         self.runtime.assert_active()?;
-        (self.runtime.actions().set_session_name)(name)
+        (self.runtime.actions().set_session_name)(name, expected_revision)
     }
 
     pub fn get_session_name(&self) -> Result<Option<JsString>, HandlerError> {

@@ -314,7 +314,14 @@ async function executeStep(
             }) as typeof process.stderr.write;
             try {
                 for (const handler of h.handlers.get("session_shutdown") ?? []) {
-                    await handler({ type: "session_shutdown", reason: "quit" }, ctx);
+                    await handler(
+                        {
+                            type: "session_shutdown",
+                            reason: "quit",
+                            closeTranscript: async () => {},
+                        },
+                        ctx,
+                    );
                 }
                 return output;
             } finally {

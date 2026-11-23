@@ -25,24 +25,22 @@ use crate::config::{get_agent_dir, get_sessions_dir};
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::resident_session::is_resident_session;
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SessionMetadata, WritableSessionMetadata, clear_session_sandbox_profile,
-    list_resume_session_metadata, list_session_metadata, normalize_session_name, read_session_goal,
-    read_session_metadata, read_session_name_state, read_session_sandbox_profile, write_session_goal,
-    write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
+    ResumeSessionMetadataOptions, SessionMetadata, SessionNameWriteResult, WritableSessionMetadata,
+    clear_session_sandbox_profile, list_resume_session_metadata, list_session_metadata, normalize_session_name,
+    read_session_goal, read_session_metadata, read_session_name_state, read_session_sandbox_profile,
+    write_session_goal, write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
     write_session_thinking_level,
 };
 use crate::core::session_tool_output::serialize_session_entry_for_persistence;
 use crate::core::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use crate::utils::iso_time;
 use crate::utils::paths::{
-    PathInputOptions, node_basename, node_dirname, node_join, normalize_path, process_cwd, resolve_path,
+    PathInputOptions, node_basename, node_dirname, node_is_absolute, node_join, normalize_path, process_cwd,
+    resolve_path,
 };
 
 /// Current persisted session schema version.
 pub const CURRENT_SESSION_VERSION: f64 = 3.0;
-/// Maximum UTF-8 byte length kept from pre-compaction messages.
-pub const MAX_KEPT_PRE_COMPACTION_BYTES: usize = 20_000;
-
 const SESSION_READ_BUFFER_SIZE: usize = 1024 * 1024;
 const HEADER_READ_BUFFER_SIZE: usize = 4096;
 
@@ -252,7 +250,14 @@ fn current_cwd() -> Result<JsString, SessionManagerError> {
 }
 
 fn resolve(input: impl Into<JsString>) -> Result<JsString, SessionManagerError> {
-    resolve_path(input, current_cwd()?, &path_options())
+    let input = input.into();
+    let base = if node_is_absolute(&input) {
+        // Absolute paths do not need cwd; avoid a failing syscall when the process cwd was deleted.
+        JsString::from("/")
+    } else {
+        current_cwd()?
+    };
+    resolve_path(input, base, &path_options())
         .map_err(crate::config::ConfigError::from)
         .map_err(SessionManagerError::from)
 }
@@ -357,6 +362,10 @@ pub struct NewSessionOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersistedJsonValue(pi_js_compat::js_json::JsValue);
 impl PersistedJsonValue {
+    pub(crate) fn as_value(&self) -> &JsValue {
+        &self.0
+    }
+
     pub(crate) fn is_null(&self) -> bool {
         matches!(self.0, JsValue::Null)
     }
@@ -1453,136 +1462,6 @@ pub fn session_entry_to_context_messages(entry: &SessionEntry) -> Vec<AgentMessa
     message_from_context_entry(entry).into_iter().collect()
 }
 
-fn json_bytes(messages: &[AgentMessage]) -> usize {
-    serde_json::to_vec(messages).map(|bytes| bytes.len()).unwrap_or(0)
-}
-
-fn first_text_block(content: &[TextOrImageContent]) -> Option<&JsString> {
-    content.iter().find_map(|block| match block {
-        TextOrImageContent::Text(text) => Some(&text.text),
-        TextOrImageContent::Image(_) => None,
-    })
-}
-
-fn get_message_text(message: &AgentMessage) -> Option<JsString> {
-    match message {
-        AgentMessage::User(user) => match &user.content {
-            UserContent::Text(text) => Some(text.clone()),
-            UserContent::Blocks(blocks) => first_text_block(blocks).cloned(),
-        },
-        AgentMessage::Assistant(assistant) => assistant.content.iter().find_map(|block| match block {
-            pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
-            _ => None,
-        }),
-        AgentMessage::ToolResult(result) => first_text_block(&result.content).cloned(),
-        AgentMessage::Custom(object) => custom_message_text(object),
-    }
-}
-
-fn custom_message_text(object: &pi_js_compat::js_json::JsObject) -> Option<JsString> {
-    match object.get("content")? {
-        JsValue::String(text) => Some(text.clone()),
-        JsValue::Array(items) => items.iter().find_map(|item| {
-            let object = item.as_object()?;
-            if object.get("type").and_then(JsValue::as_string) != Some(&JsString::from("text")) {
-                return None;
-            }
-            object.get("text").and_then(JsValue::as_string).cloned()
-        }),
-        _ => None,
-    }
-}
-
-fn utf16_len(text: &JsString) -> usize {
-    text.len()
-}
-
-/// JavaScript `text.slice(0, length)` retains exact UTF-16 units.
-fn utf16_prefix(text: &JsString, length: usize) -> JsString {
-    JsString::from_utf16(text.units()[..length.min(text.len())].to_vec())
-}
-
-fn clone_message_with_text(message: &AgentMessage, text: &JsString) -> Option<AgentMessage> {
-    match message {
-        AgentMessage::User(user) => {
-            let mut clone = user.clone();
-            match &mut clone.content {
-                UserContent::Text(content) => *content = text.to_owned(),
-                UserContent::Blocks(blocks) => {
-                    let block = blocks.iter_mut().find_map(|block| match block {
-                        TextOrImageContent::Text(text) => Some(text),
-                        TextOrImageContent::Image(_) => None,
-                    })?;
-                    block.text = text.to_owned();
-                }
-            }
-            Some(AgentMessage::User(clone))
-        }
-        AgentMessage::Assistant(assistant) => {
-            let mut clone = assistant.clone();
-            let block = clone.content.iter_mut().find_map(|block| match block {
-                pi_ai::types::AssistantContent::Text(text) => Some(text),
-                _ => None,
-            })?;
-            block.text = text.to_owned();
-            Some(AgentMessage::Assistant(clone))
-        }
-        AgentMessage::ToolResult(result) => {
-            let mut clone = result.clone();
-            let block = clone.content.iter_mut().find_map(|block| match block {
-                TextOrImageContent::Text(text) => Some(text),
-                TextOrImageContent::Image(_) => None,
-            })?;
-            block.text = text.to_owned();
-            Some(AgentMessage::ToolResult(clone))
-        }
-        AgentMessage::Custom(object) => {
-            let mut clone = object.clone();
-            let content = clone.get_mut("content")?;
-            match content {
-                JsValue::String(value) => *value = text.to_owned(),
-                JsValue::Array(items) => {
-                    let item = items.iter_mut().find_map(|item| {
-                        let object = item.as_object_mut()?;
-                        (object.get("type").and_then(JsValue::as_string) == Some(&JsString::from("text")))
-                            .then_some(object)
-                    })?;
-                    item.insert("text".into(), JsValue::String(text.to_owned()));
-                }
-                _ => return None,
-            }
-            Some(AgentMessage::Custom(clone))
-        }
-    }
-}
-
-fn truncate_message_to_fit(message: &AgentMessage, newer: &[AgentMessage]) -> Option<AgentMessage> {
-    let original_text = get_message_text(message)?;
-    let mut best = None;
-    let mut low = 0;
-    let mut high = utf16_len(&original_text);
-    while low <= high {
-        let middle = (low + high) / 2;
-        let candidate = clone_message_with_text(message, &utf16_prefix(&original_text, middle));
-        let fits = candidate.as_ref().is_some_and(|candidate| {
-            let mut messages = Vec::with_capacity(newer.len() + 1);
-            messages.push(candidate.clone());
-            messages.extend_from_slice(newer);
-            json_bytes(&messages) <= MAX_KEPT_PRE_COMPACTION_BYTES
-        });
-        if fits {
-            best = candidate;
-            low = middle + 1;
-        } else {
-            if middle == 0 {
-                break;
-            }
-            high = middle - 1;
-        }
-    }
-    best
-}
-
 #[derive(Clone)]
 struct ContextMessage {
     message: AgentMessage,
@@ -1594,45 +1473,6 @@ fn project_context_message(entry: &SessionEntry) -> Option<ContextMessage> {
         message: message_from_context_entry(entry)?,
         entry_id: (entry.entry_type() == "message").then(|| entry.id().cloned()).flatten(),
     })
-}
-
-fn remove_leading_tool_results(messages: Vec<ContextMessage>) -> Vec<ContextMessage> {
-    let Some(index) = messages
-        .iter()
-        .position(|message| message.message.role() != "toolResult")
-    else {
-        return Vec::new();
-    };
-    messages.into_iter().skip(index).collect()
-}
-
-fn build_capped_kept_messages(entries: &[&SessionEntry]) -> Vec<ContextMessage> {
-    let mut kept: Vec<ContextMessage> = Vec::new();
-    for entry in entries.iter().rev() {
-        let Some(message) = project_context_message(entry) else {
-            continue;
-        };
-        let newer: Vec<_> = kept.iter().map(|message| message.message.clone()).collect();
-        let mut candidate = Vec::with_capacity(kept.len() + 1);
-        candidate.push(message.message.clone());
-        candidate.extend(newer.iter().cloned());
-        if json_bytes(&candidate) <= MAX_KEPT_PRE_COMPACTION_BYTES {
-            kept.insert(0, message);
-            continue;
-        }
-        if let Some(truncated) = truncate_message_to_fit(&message.message, &newer) {
-            // Frozen truncation clones the message, so it is not the stored entry object.
-            kept.insert(
-                0,
-                ContextMessage {
-                    message: truncated,
-                    entry_id: None,
-                },
-            );
-        }
-        break;
-    }
-    remove_leading_tool_results(kept)
 }
 
 fn collect_kept_entries<'a>(
@@ -1658,7 +1498,7 @@ fn build_compacted_context_messages(path: &[&SessionEntry], compaction: &Session
     let compaction_index = path.iter().position(|entry| entry.id() == compaction.id()).unwrap_or(0);
     if let Some(first_kept) = compaction.object().get("firstKeptEntryId").and_then(JsValue::as_string) {
         let kept = collect_kept_entries(path, first_kept, compaction_index);
-        messages.extend(build_capped_kept_messages(&kept));
+        messages.extend(kept.iter().filter_map(|entry| project_context_message(entry)));
     }
     for entry in path.iter().skip(compaction_index + 1) {
         messages.extend(project_context_message(entry));
@@ -3168,6 +3008,11 @@ impl SessionManager {
         self.persist
     }
 
+    /// Stop transcript writes without clearing its path or in-memory history.
+    pub fn stop_persisting(&mut self) {
+        self.persist = false;
+    }
+
     pub fn get_cwd(&self) -> &JsString {
         &self.cwd
     }
@@ -3356,16 +3201,38 @@ impl SessionManager {
     }
 
     /// `setSessionName`: set or clear the display name.
-    pub fn set_session_name(&mut self, name: Option<&JsString>) -> Result<(), SessionManagerError> {
-        self.session_name = normalize_session_name(name);
-        self.has_stored_session_name = true;
-        let Some((control_db_path, session_file)) = self.metadata_target() else {
-            return Ok(());
+    pub fn set_session_name(
+        &mut self,
+        name: Option<&JsString>,
+        expected_revision: Option<Option<f64>>,
+    ) -> Result<SessionNameWriteResult, SessionManagerError> {
+        let target = if self.persist { self.metadata_target() } else { None };
+        let Some((control_db_path, session_file)) = target else {
+            if expected_revision.is_some() {
+                return Ok(SessionNameWriteResult {
+                    name: self.session_name.clone(),
+                    has_stored_value: self.has_stored_session_name,
+                    written: false,
+                    revision: None,
+                });
+            }
+            self.session_name = normalize_session_name(name);
+            self.has_stored_session_name = true;
+            return Ok(SessionNameWriteResult {
+                name: self.session_name.clone(),
+                has_stored_value: true,
+                written: true,
+                revision: None,
+            });
         };
         let control_db_path = control_db_path.to_owned();
         let session_file = session_file.to_owned();
         self.write_metadata_snapshot()?;
-        write_session_name(&control_db_path, &session_file, self.session_name.as_ref()).map_err(control_db_error)
+        let result =
+            write_session_name(&control_db_path, &session_file, name, expected_revision).map_err(control_db_error)?;
+        self.session_name = result.name.clone();
+        self.has_stored_session_name = result.has_stored_value;
+        Ok(result)
     }
 
     /// `getSessionName`.

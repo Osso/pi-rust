@@ -361,6 +361,7 @@ async fn run(name: &str, factory: ExtensionFactory, mut request: Value, compare_
                             .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
                                 reason: SessionShutdownReason::Quit,
                                 target_session_file: None,
+                                close_transcript: None,
                             }))
                             .await;
                     }

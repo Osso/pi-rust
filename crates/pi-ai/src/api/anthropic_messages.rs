@@ -32,6 +32,7 @@ use crate::types::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
+use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json};
 use crate::utils::provider_env::get_provider_env_value;
@@ -369,13 +370,7 @@ fn normalize_tool_call_id(id: &str, _model: &Model, _source: &AssistantMessage) 
 }
 
 fn normalize_tool_call_id_value(id: &str) -> String {
-    id.encode_utf16()
-        .take(64)
-        .map(|unit| match u8::try_from(unit) {
-            Ok(byte) if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') => char::from(byte),
-            _ => '_',
-        })
-        .collect()
+    sanitize_and_truncate_tool_call_id(id, 64)
 }
 
 fn convert_content_blocks(content: &[TextOrImageContent]) -> JsValue {
@@ -1104,7 +1099,8 @@ fn apply_content_block_start(
     let content_block = &event["content_block"];
     match metadata_text(&content_block["type"], "content_block.type")?.as_deref() {
         Some("text") => {
-            let mut block = TextContent::new("");
+            let text = content_block["text"].as_string().cloned().unwrap_or_default();
+            let mut block = TextContent::new(text);
             block.index = Some(index);
             output.content.push(AssistantContent::Text(block));
             let content_index = output.content.len() - 1;
@@ -1114,8 +1110,17 @@ fn apply_content_block_start(
             });
         }
         Some("thinking") => {
-            let mut thinking = ThinkingContent::new("");
-            thinking.thinking_signature = Some(String::new());
+            let text = content_block["thinking"].as_string().cloned().unwrap_or_default();
+            let signature = content_block["signature"]
+                .as_string()
+                .cloned()
+                .unwrap_or_default()
+                .to_utf8()
+                .map_err(|_| {
+                    pi_js_compat::js_json::JsString::from("Unsupported UTF-16 in Anthropic block signature")
+                })?;
+            let mut thinking = ThinkingContent::new(text);
+            thinking.thinking_signature = Some(signature);
             thinking.index = Some(index);
             output.content.push(AssistantContent::Thinking(thinking));
             let content_index = output.content.len() - 1;

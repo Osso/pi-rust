@@ -21,8 +21,8 @@ use crate::types::{
     ThinkingContent, Tool, ToolCall, Usage, UsageCost,
 };
 use crate::utils::event_stream::AssistantMessageEventSender;
-use crate::utils::hash::short_hash;
-use crate::utils::json_parse::parse_streaming_json;
+use crate::utils::hash::{sanitize_and_truncate_tool_call_id, short_hash};
+use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
 const RAW_ANNOTATION_START: char = '\u{e200}';
@@ -147,6 +147,15 @@ struct ParsedTextSignature {
     phase: Option<String>,
 }
 
+fn parse_reasoning_signature(signature: Option<&str>) -> Option<JsValue> {
+    let parsed = pi_js_compat::js_json::parse_lossless(signature?).ok()?;
+    parsed
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "reasoning")
+        .then_some(parsed)
+}
+
 fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> {
     let signature = signature?;
     if signature.starts_with('{')
@@ -185,11 +194,13 @@ fn convert_tool_result_output(model: &Model, content: &[crate::types::TextOrImag
             crate::types::TextOrImageContent::Text(_) => None,
         })
         .collect::<Vec<_>>();
-    let has_text = !text_result.is_empty();
+    let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
 
     if images.is_empty() || !model.input.contains(&crate::types::Modality::Image) {
         let text = if has_text {
             text_result
+        } else if images.is_empty() {
+            "(no output)".into()
         } else {
             "(see attached image)".into()
         };
@@ -430,16 +441,9 @@ fn normalize_citation_text(text: &pi_js_compat::js_json::JsString) -> pi_js_comp
 // =============================================================================
 
 fn normalize_id_part(part: &str) -> String {
-    let sanitized: String = part
-        .encode_utf16()
-        .map(|unit| {
-            char::from_u32(u32::from(unit))
-                .filter(|character| character.is_ascii_alphanumeric() || *character == '_' || *character == '-')
-                .unwrap_or('_')
-        })
-        .collect();
-    let normalized: String = sanitized.chars().take(64).collect();
-    normalized.trim_end_matches('_').to_owned()
+    sanitize_and_truncate_tool_call_id(part, 64)
+        .trim_end_matches('_')
+        .to_owned()
 }
 
 fn build_foreign_responses_item_id(item_id: &str) -> String {
@@ -577,13 +581,7 @@ pub fn convert_responses_messages(
                 for block in &assistant.content {
                     match block {
                         AssistantContent::Thinking(thinking) => {
-                            if let Some(signature) = thinking
-                                .thinking_signature
-                                .as_deref()
-                                .filter(|signature| !signature.is_empty())
-                            {
-                                let item = pi_js_compat::js_json::parse_lossless(signature)
-                                    .map_err(|error| error.into_message())?;
+                            if let Some(item) = parse_reasoning_signature(thinking.thinking_signature.as_deref()) {
                                 output.push(item);
                             }
                         }
@@ -756,11 +754,46 @@ fn push_tool_call_delta(
     });
 }
 
-fn parse_arguments(partial_json: Option<&pi_js_compat::js_json::JsString>) -> pi_js_compat::js_json::JsObject {
+fn parse_arguments(partial_json: Option<&JsString>) -> pi_js_compat::js_json::JsObject {
     match parse_streaming_json(partial_json) {
-        pi_js_compat::js_json::JsValue::Object(map) => map,
+        JsValue::Object(map) => map,
         _ => Default::default(),
     }
+}
+
+fn finalize_tool_call_arguments(block: &mut ToolCall, arguments: Option<&JsString>) -> Result<(), JsString> {
+    let parsed = parse_tool_call_arguments(arguments);
+    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
+        return Err("parseToolCallArguments did not return object arguments".into());
+    };
+    block.arguments = arguments.clone();
+    block.arguments_error = parsed
+        .get("argumentsError")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .map(Box::new);
+    block.partial_json = None;
+    Ok(())
+}
+
+fn settle_unfinished_tool_calls(output: &mut AssistantMessage) -> Result<(), JsString> {
+    if output.stop_reason == StopReason::Length {
+        output.content.retain(
+            |content| !matches!(content, AssistantContent::ToolCall(tool_call) if tool_call.partial_json.is_some()),
+        );
+    }
+    let unfinished = output.content.iter().find_map(|content| match content {
+        AssistantContent::ToolCall(tool_call) if tool_call.partial_json.is_some() => Some(tool_call),
+        _ => None,
+    });
+    if let Some(tool_call) = unfinished {
+        return Err(format!(
+            "OpenAI Responses stream completed with an unfinished tool call: {} ({})",
+            tool_call.name, tool_call.id
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn create_slot(
@@ -1230,6 +1263,11 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
                             "image/png",
                         ));
                     }
+                    Some("image_generation_call")
+                        if item.get("status").and_then(ingress_metadata_text).as_deref() == Some("failed") =>
+                    {
+                        output.image_generation_result = None;
+                    }
                     Some("reasoning") if slot_kind == "thinking" => {
                         let content_index = content_index.expect("thinking slot has an index");
                         let summary_text = join_content_text(item.get("summary"));
@@ -1283,7 +1321,10 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
                         });
                         output_slots.remove(&output_index);
                     }
-                    Some("function_call") if slot_kind == "toolCall" => {
+                    Some("function_call")
+                        if slot_kind == "toolCall"
+                            && item.get("status").and_then(ingress_metadata_text).as_deref() != Some("incomplete") =>
+                    {
                         let content_index = content_index.expect("tool slot has an index");
                         let AssistantContent::ToolCall(block) = &mut output.content[content_index] else {
                             continue;
@@ -1292,12 +1333,10 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
                             .get("arguments")
                             .and_then(JsValue::as_string)
                             .filter(|arguments| !arguments.is_empty())
-                            .map(pi_js_compat::js_json::JsString::from)
-                            .or_else(|| block.partial_json.clone())
-                            .filter(|arguments| !arguments.is_empty())
-                            .unwrap_or_else(|| "{}".into());
-                        block.arguments = parse_arguments(Some(&arguments));
-                        block.partial_json = None;
+                            .cloned()
+                            .or_else(|| block.partial_json.clone());
+                        finalize_tool_call_arguments(block, arguments.as_ref())
+                            .map_err(ResponsesStreamFailure::Message)?;
                         let tool_call = block.clone();
                         sender.push(AssistantMessageEvent::ToolCallEnd {
                             content_index,
@@ -1317,6 +1356,10 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
             }
             "response.incomplete" => {
                 let response = event.get("response").cloned().unwrap_or(JsValue::Null);
+                saw_terminal_response_event = true;
+                finalize_response(&response, output, model, options)
+                    .map_err(|error| ResponsesStreamFailure::Message(error.into()))?;
+                output.stop_reason = StopReason::Length;
                 let reason = response
                     .get("incomplete_details")
                     .and_then(|details| details.get("reason"))
@@ -1327,9 +1370,6 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
                         format!("Incomplete response returned, reason: {reason}").into(),
                     ));
                 }
-                saw_terminal_response_event = true;
-                finalize_response(&response, output, model, options)
-                    .map_err(|error| ResponsesStreamFailure::Message(error.into()))?;
             }
             "error" => {
                 return Err(ResponsesStreamFailure::Message(JsString::join(
@@ -1381,6 +1421,7 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
                 .into(),
         ));
     }
+    settle_unfinished_tool_calls(output).map_err(ResponsesStreamFailure::Message)?;
     Ok(())
 }
 

@@ -1,6 +1,8 @@
 //! Ports `packages/coding-agent/test/auth-storage.test.ts`.
 
 use crate::shared_oracle as oracle;
+#[path = "support/auth_refresh_provider.rs"]
+mod auth_refresh_provider;
 
 use pi_js_compat::js_json::JsString;
 use std::fs;
@@ -444,4 +446,46 @@ fn backend_callback_rejection_retains_the_frozen_value() {
             pi_js_compat::js_json!({"thrown":error.thrown_value().value(),"after":JsValue::Object(storage.get_all())});
         assert_eq!(actual, expected["output"]);
     }
+}
+
+#[tokio::test]
+async fn settled_waits_for_a_cancelled_refresh_to_persist() {
+    use auth_refresh_provider::PROVIDER_ID;
+    use pi_ai::oauth::unregister_oauth_provider;
+
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    auth_refresh_provider::register_delayed_refresh_provider(started.clone(), release.clone());
+    let storage = AuthStorage::in_memory([(
+        PROVIDER_ID,
+        json!({"type":"oauth","access":"old-access","refresh":"spent-refresh","expires":0}),
+    )]);
+    let refresh_storage = storage.clone();
+    let refresh = tokio::spawn(async move {
+        refresh_storage
+            .get_api_key(PROVIDER_ID, GetApiKeyOptions::default())
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("OAuth refresh must start");
+    refresh.abort();
+    assert!(refresh.await.unwrap_err().is_cancelled());
+
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), storage.settled())
+            .await
+            .is_err(),
+        "settled must wait after the refresh caller is cancelled"
+    );
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), storage.settled())
+        .await
+        .expect("refresh settlement must finish");
+
+    let access = storage
+        .get(PROVIDER_ID)
+        .and_then(|credential| credential.get("access").and_then(JsValue::as_string).cloned());
+    assert_eq!(access, Some(JsString::from("rotated-access")));
+    unregister_oauth_provider(PROVIDER_ID);
 }

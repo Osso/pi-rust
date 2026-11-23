@@ -1468,6 +1468,117 @@ async fn bedrock_converse_stream_matches_the_pinned_typescript_module() {
     compare_bedrock_scenarios(scenarios()).await;
 }
 
+fn scripted_stream_scenario(name: &'static str, events: Vec<FrameSpec>) -> Scenario {
+    Scenario {
+        name,
+        model: model(),
+        context: context(),
+        options: options(),
+        process_env: BTreeMap::new(),
+        script: vec![ResponseSpec::eventstream(events)],
+        capture_payload: false,
+        simple: None,
+    }
+}
+
+#[tokio::test]
+async fn bedrock_terminal_tool_arguments_and_missing_indexes_match_frozen() {
+    let message_start = FrameSpec::event("messageStart", json!({"role":"assistant"}));
+    let tool_start = FrameSpec::event(
+        "contentBlockStart",
+        json!({"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"call-eof","name":"lookup"}}}),
+    );
+    let partial_tool_arguments = FrameSpec::event(
+        "contentBlockDelta",
+        json!({"contentBlockIndex":0,"delta":{"toolUse":{"input":r#"{"n":1"#}}}),
+    );
+    let strict_eof = scripted_stream_scenario(
+        "tool-arguments-without-block-stop",
+        vec![
+            message_start.clone(),
+            tool_start.clone(),
+            partial_tool_arguments.clone(),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    let missing_message_stop = scripted_stream_scenario(
+        "stream-without-message-stop",
+        vec![message_start.clone(), tool_start, partial_tool_arguments],
+    );
+    let missing_block_index = scripted_stream_scenario(
+        "content-block-index-omitted",
+        vec![
+            message_start,
+            FrameSpec::event(
+                "contentBlockStart",
+                json!({"start":{"toolUse":{"toolUseId":"call-no-index","name":"lookup"}}}),
+            ),
+            FrameSpec::event("contentBlockDelta", json!({"delta":{"text":"ignored"}})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    compare_bedrock_scenarios(vec![strict_eof, missing_message_stop, missing_block_index]).await;
+}
+
+#[tokio::test]
+async fn bedrock_redacted_reasoning_flushes_at_terminal_boundaries() {
+    let message_start = FrameSpec::event("messageStart", json!({"role":"assistant"}));
+    let first_chunk = FrameSpec::event(
+        "contentBlockDelta",
+        json!({"contentBlockIndex":0,"delta":{"reasoningContent":{"redactedContent":"AQID"}}}),
+    );
+    let second_chunk = FrameSpec::event(
+        "contentBlockDelta",
+        json!({"contentBlockIndex":0,"delta":{"reasoningContent":{"redactedContent":"BAU="}}}),
+    );
+    let successful_stop = scripted_stream_scenario(
+        "redacted-reasoning-block-stop",
+        vec![
+            message_start.clone(),
+            first_chunk.clone(),
+            second_chunk.clone(),
+            FrameSpec::event("contentBlockStop", json!({"contentBlockIndex":0})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    let failed_terminal = scripted_stream_scenario(
+        "redacted-reasoning-stream-without-message-stop",
+        vec![message_start, first_chunk, second_chunk],
+    );
+    compare_bedrock_scenarios(vec![successful_stop, failed_terminal]).await;
+}
+
+#[tokio::test]
+async fn bedrock_redacted_and_signed_empty_reasoning_replay_match_frozen() {
+    let request_model = model();
+    let mut context = context();
+    let mut assistant = AssistantMessage::empty("bedrock-converse-stream", "amazon-bedrock", &request_model.id, 0.0);
+    let mut redacted = pi_ai::types::ThinkingContent::new("session placeholder");
+    redacted.redacted = Some(true);
+    redacted.thinking_signature = Some("AQIDBAU=".to_owned());
+    let mut invalid_redacted = pi_ai::types::ThinkingContent::new("");
+    invalid_redacted.redacted = Some(true);
+    invalid_redacted.thinking_signature = Some("not base64".to_owned());
+    let mut signed_empty = pi_ai::types::ThinkingContent::new("");
+    signed_empty.thinking_signature = Some("sig".to_owned());
+    assistant.content = vec![
+        AssistantContent::Thinking(redacted),
+        AssistantContent::Thinking(invalid_redacted),
+        AssistantContent::Thinking(signed_empty),
+    ];
+    context.messages.push(Message::Assistant(Box::new(assistant)));
+    let mut scenario = scripted_stream_scenario(
+        "redacted-and-signed-empty-replay",
+        vec![
+            FrameSpec::event("messageStart", json!({"role":"assistant"})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    scenario.model = request_model;
+    scenario.context = context;
+    compare_bedrock_scenarios(vec![scenario]).await;
+}
+
 async fn compare_bedrock_configuration(name: &'static str, field: &str, value: &str) {
     let mut request_options = options();
     request_options.extra.insert(field.to_owned(), json!(value));
@@ -1541,6 +1652,38 @@ async fn bedrock_source_blank_bom_text_uses_the_empty_placeholder() {
         process_env: BTreeMap::new(),
         script: text_script(),
         capture_payload: true,
+        simple: None,
+    }])
+    .await;
+}
+
+#[tokio::test]
+async fn bedrock_long_tool_call_ids_remain_distinct_and_pair_with_results() {
+    let tool_name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [
+        format!("{tool_name}_1794672000000_1"),
+        format!("{tool_name}_1794672000000_2"),
+    ];
+    let calls = ids
+        .iter()
+        .map(|id| json!({"type":"toolCall","id":id,"name":"lookup","arguments":{}}))
+        .collect::<Vec<_>>();
+    let context: Context = serde_json::from_value(json!({"messages":[
+        {"role":"user","content":"look up both","timestamp":1},
+        {"role":"assistant","content":calls,"api":"bedrock-converse-stream","provider":"amazon-bedrock",
+         "model":"us.anthropic.claude-opus-4-8","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,
+             "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+        {"role":"toolResult","toolCallId":ids[0],"toolName":"lookup","content":[{"type":"text","text":"result 1"}],"isError":false,"timestamp":3},
+        {"role":"toolResult","toolCallId":ids[1],"toolName":"lookup","content":[{"type":"text","text":"result 2"}],"isError":false,"timestamp":4}
+    ]})).expect("context");
+    compare_bedrock_scenarios(vec![Scenario {
+        name: "long-tool-call-ids",
+        model: model(),
+        context,
+        options: options(),
+        process_env: BTreeMap::new(),
+        script: text_script(),
+        capture_payload: false,
         simple: None,
     }])
     .await;

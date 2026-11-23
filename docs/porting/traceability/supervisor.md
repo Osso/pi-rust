@@ -53,7 +53,7 @@ Current common-pin whole-module proof: [supervisor-service](supervisor-service.m
 | `runSupervisorRequestLoop` | recover → claim → console prompt → wake | `run_supervisor_request_loop` |
 | `processSupervisorRequest` | evaluation with abort, compaction at 75%, boundary-scoped response | `process_supervisor_request`, `evaluate_supervisor_prompt`; `process_request_does_not_reuse_a_prior_assistant_response` |
 | `readCurrentSupervisorResponse` | boundary, structured tool call, end_turn fallback, stop reason, text join | `read_current_supervisor_response`; `structured_tool_calls_are_read_without_assistant_text`, `end_turn_tool_use_falls_back_to_the_last_stopped_assistant_message`, `assistant_text_with_a_structured_response_is_rejected` |
-| `createSupervisorResourceLoader` | gate + remote-compaction inline extensions, no discovery, load validation | `create_supervisor_resource_loader`; `resource_loader_registers_the_kb_gate_and_remote_compaction` |
+| `createSupervisorResourceLoader` | KB gate, no discovery, load validation | `create_supervisor_resource_loader`; `resource_loader_registers_the_kb_gate` |
 | `createSupervisorSession` | sol model, tool allowlist, custom response tool, exclusions, low thinking | `create_supervisor_session`; `supervisor_session_uses_the_sol_model_and_supervisor_tool_set` |
 | `runSupervisorService` | session open, model runtime, wake + console lifecycle, request loop, abort on SIGINT/SIGTERM | `run_supervisor_service` |
 | `runSupervisorRequestLoop` | recover → claim → process → console prompt → wake | `run_supervisor_request_loop`; differential `differential_supervisor_request_loop` (control rows + session file) |

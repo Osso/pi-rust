@@ -1,4 +1,6 @@
 use super::*;
+#[path = "auth_refresh_provider.rs"]
+mod auth_refresh_provider;
 use std::time::Duration;
 mod oracle {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));
@@ -154,11 +156,8 @@ async fn in_process_restart_notice_uses_frozen_truthiness_and_utf16() {
         }
         let expected = source.request(&JsValue::Object(request));
         harness.runtime.restart(notice.as_ref(), false).await.unwrap();
-        let notices: Vec<_> = harness
-            .runtime
-            .session()
-            .session_manager()
-            .get_entries()
+        let entries = harness.runtime.session().session_manager().get_entries();
+        let notices: Vec<_> = entries
             .iter()
             .filter_map(|entry| {
                 entry
@@ -167,12 +166,30 @@ async fn in_process_restart_notice_uses_frozen_truthiness_and_utf16() {
                     .map(|entry| entry.content.clone())
             })
             .collect();
+        let details: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .as_custom_message()
+                    .filter(|entry| entry.custom_type == "self_restart")
+                    .map(|entry| entry.details.clone())
+            })
+            .collect();
         let actual = JsValue::Object(JsObject::from([
             ("results".into(), JsValue::Array(vec![])),
             ("timestampsValid".into(), JsValue::Bool(true)),
             ("notices".into(), pi_js_compat::js_json::to_value(&notices).unwrap()),
         ]));
         assert_eq!(actual, expected, "notice {notice:?}");
+        let expected_details = if notice.as_ref().is_some_and(|notice| !notice.is_empty()) {
+            vec![Some(JsValue::Object(JsObject::from([(
+                "interruptedRun".into(),
+                JsValue::Bool(false),
+            )])))]
+        } else {
+            vec![]
+        };
+        assert_eq!(details, expected_details, "notice details {notice:?}");
     }
 }
 
@@ -189,7 +206,8 @@ fn actual_default_runtime_restart_child() {
         let before: serde_json::Value =
             serde_json::from_slice(&std::fs::read(proof["before"].as_str().unwrap()).unwrap()).unwrap();
         let session = std::env::var("PI_SELF_RESTART_SESSION").unwrap();
-        let value = json!({"pid":std::process::id(),"samePid":before["pid"]==json!(std::process::id()),"oldPidMatches":std::env::var("PI_SELF_RESTART_OLD_PID").unwrap()==before["pid"].as_u64().unwrap().to_string(),"cwdRetained":json!(std::env::current_dir().unwrap())==before["cwd"],"sessionExists":std::path::Path::new(&session).exists(),"marker":std::env::var("PI_SELF_RESTART_REQUEST").unwrap()});
+        let interrupted_run = std::env::var("PI_SELF_RESTART_INTERRUPTED_RUN").as_deref() == Ok("1");
+        let value = json!({"pid":std::process::id(),"samePid":before["pid"]==json!(std::process::id()),"oldPidMatches":std::env::var("PI_SELF_RESTART_OLD_PID").unwrap()==before["pid"].as_u64().unwrap().to_string(),"cwdRetained":json!(std::env::current_dir().unwrap())==before["cwd"],"sessionExists":std::path::Path::new(&session).exists(),"marker":std::env::var("PI_SELF_RESTART_REQUEST").unwrap(),"interruptedRun":interrupted_run});
         std::fs::write(proof["after"].as_str().unwrap(), value.to_string()).unwrap();
         return;
     }
@@ -199,6 +217,34 @@ fn actual_default_runtime_restart_child() {
         .unwrap();
     executor.block_on(async {
         let harness = build_harness(false, false).await;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let signal_started = entered.clone();
+        let wait_for_release = release.clone();
+        harness
+            .faux
+            .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                move |_, _, _, _| {
+                    let signal_started = signal_started.clone();
+                    let wait_for_release = wait_for_release.clone();
+                    Box::pin(async move {
+                        signal_started.notify_one();
+                        wait_for_release.notified().await;
+                        Ok(pi_ai::providers::faux::faux_assistant_message(
+                            "completed",
+                            Default::default(),
+                        ))
+                    })
+                },
+            ))]);
+        let session = harness.runtime.session();
+        let agent = session.agent().clone();
+        let _running = tokio::spawn(async move { agent.prompt("in flight").await });
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("provider response must start");
+        assert!(session.is_streaming());
+
         let proof =
             json!({"proof":"runtime-default","before":root.join("before.json"),"after":root.join("after.json")});
         std::fs::write(
@@ -213,6 +259,37 @@ fn actual_default_runtime_restart_child() {
             .unwrap();
         panic!("default process restarter returned");
     });
+}
+
+#[test]
+fn default_process_restart_preserves_interrupted_run_state() {
+    use std::process::Command;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("before.json"),
+        json!({"pid":std::process::id(),"cwd":root.path()}).to_string(),
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .current_dir(root.path())
+        .args([
+            "--exact",
+            "runtime_restart::actual_default_runtime_restart_child",
+            "--nocapture",
+        ])
+        .env(DEFAULT_RESTART_PROOF, root.path())
+        .env_remove("PI_SELF_RESTART_REQUEST")
+        .env_remove("PI_SELF_RESTART_SESSION")
+        .env_remove("PI_SELF_RESTART_PROMPT")
+        .env_remove("PI_SELF_RESTART_OLD_PID")
+        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "native child: {output:?}");
+    let actual: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("after.json")).unwrap()).unwrap();
+    assert_eq!(actual["interruptedRun"], true);
 }
 
 // Actual source constructor default + actual native default: no injected
@@ -259,6 +336,7 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
         .env_remove("PI_SELF_RESTART_SESSION")
         .env_remove("PI_SELF_RESTART_PROMPT")
         .env_remove("PI_SELF_RESTART_OLD_PID")
+        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -277,6 +355,8 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
         actual["pid"], child_pid,
         "default restart must preserve the actual kernel PID"
     );
+    assert_eq!(actual["interruptedRun"], true, "active stream state must cross exec");
+    actual.as_object_mut().unwrap().remove("interruptedRun");
     actual.as_object_mut().unwrap().remove("pid");
     assert_eq!(actual, expected);
 }
@@ -527,6 +607,133 @@ async fn process_restart_persists_model_and_thinking_before_the_hook_like_frozen
         "fixture restarter stop"
     );
     assert_eq!(json!({"persisted":*captured.lock().unwrap()}), expected);
+}
+
+#[tokio::test]
+async fn process_restart_receives_active_run_state() {
+    let harness = build_harness(false, false).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let signal_started = entered.clone();
+    let wait_for_release = release.clone();
+    harness
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+            move |_, _, _, _| {
+                let signal_started = signal_started.clone();
+                let wait_for_release = wait_for_release.clone();
+                Box::pin(async move {
+                    signal_started.notify_one();
+                    wait_for_release.notified().await;
+                    Ok(pi_ai::providers::faux::faux_assistant_message(
+                        "completed",
+                        Default::default(),
+                    ))
+                })
+            },
+        ))]);
+    let session = harness.runtime.session();
+    let agent = session.agent().clone();
+    let running = tokio::spawn(async move { agent.prompt("in flight").await });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("provider response must start");
+
+    let observed = Arc::new(Mutex::new(None));
+    let capture = observed.clone();
+    harness.runtime.set_process_restarter(Arc::new(move |options| {
+        *capture.lock().unwrap() = Some(options.interrupted_run);
+        Box::pin(async { Err(pi_ai::request::CallbackError::new("fixture restarter stop")) })
+    }));
+    let teardown_started = Arc::new(tokio::sync::Notify::new());
+    let notify = teardown_started.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        notify.notify_one();
+        Ok(())
+    })));
+    let runtime = harness.runtime.clone();
+    let restarting = tokio::spawn(async move { runtime.restart(None, true).await });
+    tokio::time::timeout(Duration::from_secs(5), teardown_started.notified())
+        .await
+        .expect("restart must reach teardown");
+    release.notify_one();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), restarting)
+            .await
+            .expect("restart must finish")
+            .unwrap()
+            .unwrap_err()
+            .message,
+        "fixture restarter stop"
+    );
+    let _prompt_result = tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("in-flight prompt must finish");
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+}
+
+#[tokio::test]
+async fn runtime_dispose_waits_for_oauth_refresh_to_settle() {
+    use auth_refresh_provider::PROVIDER_ID;
+    use pi_ai::oauth::unregister_oauth_provider;
+
+    let harness = build_harness(false, false).await;
+    let auth_storage = harness.runtime.services().auth_storage;
+    auth_storage
+        .set(
+            PROVIDER_ID,
+            json!({"type":"oauth","access":"old-access","refresh":"spent-refresh","expires":0}),
+        )
+        .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    auth_refresh_provider::register_delayed_refresh_provider(started.clone(), release.clone());
+    let refresh_storage = auth_storage.clone();
+    let refreshing = tokio::spawn(async move {
+        refresh_storage
+            .get_api_key(
+                PROVIDER_ID,
+                pi_coding_agent::core::auth_storage::GetApiKeyOptions::default(),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("OAuth refresh must start");
+
+    let teardown_started = Arc::new(tokio::sync::Notify::new());
+    let notify = teardown_started.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        notify.notify_one();
+        Ok(())
+    })));
+    let runtime = harness.runtime.clone();
+    let mut disposing = tokio::spawn(async move { runtime.dispose().await });
+    tokio::time::timeout(Duration::from_secs(5), teardown_started.notified())
+        .await
+        .expect("runtime teardown must begin");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut disposing)
+            .await
+            .is_err(),
+        "teardown must wait for the active OAuth refresh"
+    );
+
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), &mut disposing)
+        .await
+        .expect("runtime disposal must finish after refresh settlement")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        refreshing.await.unwrap().unwrap(),
+        Some(JsString::from("rotated-access"))
+    );
+    let access = auth_storage
+        .get(PROVIDER_ID)
+        .and_then(|credential| credential.get("access").and_then(JsValue::as_string).cloned());
+    assert_eq!(access, Some(JsString::from("rotated-access")));
+    unregister_oauth_provider(PROVIDER_ID);
 }
 
 struct DetachOrderHandle {

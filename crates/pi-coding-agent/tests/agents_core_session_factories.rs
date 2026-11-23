@@ -1358,7 +1358,7 @@ async fn attach_path_uses_control_metadata_restores_archive_and_keeps_on_request
             .set_metadata_control_db_path(Some(&env.control_db.clone().into()), Default::default())
             .unwrap();
         target.persist_for_recovery().unwrap();
-        target.set_session_name(Some(&"Metadata 🦀".into())).unwrap();
+        target.set_session_name(Some(&"Metadata 🦀".into()), None).unwrap();
         let path = target.get_session_file().cloned().unwrap();
         assert_eq!(
             pi_coding_agent::core::session_control_db::read_session_metadata(&env.control_db, &path)

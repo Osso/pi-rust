@@ -298,7 +298,7 @@ fn follows_explicit_branch_and_includes_branch_summary() {
 }
 
 #[test]
-fn drops_orphaned_tool_results_from_capped_pre_compaction_suffix() {
+fn retains_full_kept_messages_over_the_removed_byte_cap() {
     let tool_call_id = "call_with_openai_id|fc_123";
     let big_thinking = "x".repeat(25_000);
     let tool_call_message = AgentMessage::Assistant(Box::new(AssistantMessage {
@@ -336,15 +336,20 @@ fn drops_orphaned_tool_results_from_capped_pre_compaction_suffix() {
     }));
     let entries = vec![
         user_entry("1", None, "start"),
-        message_entry("2", Some("1"), tool_call_message),
+        message_entry("2", Some("1"), tool_call_message.clone()),
         message_entry("3", Some("2"), tool_result_message(tool_call_id, "ok")),
         assistant_entry("4", Some("3"), "done"),
         compaction_entry("5", Some("4"), "Summary", "1"),
     ];
     let context = build_session_context(&entries, LeafSelection::Last);
     let roles: Vec<JsString> = context.messages.iter().map(AgentMessage::role).collect();
-    assert_eq!(roles, ["compactionSummary", "assistant"]);
-    assert_eq!(context.messages[1], assistant_message("done", 1));
+    assert_eq!(
+        roles,
+        ["compactionSummary", "user", "assistant", "toolResult", "assistant"]
+    );
+    assert_eq!(context.messages[2], tool_call_message);
+    assert_eq!(context.messages[3], tool_result_message(tool_call_id, "ok"));
+    assert_eq!(context.messages[4], assistant_message("done", 1));
 }
 
 #[test]
@@ -708,7 +713,7 @@ fn restores_an_explicit_name_clear_without_making_the_session_autoname_eligible(
         &metadata_row(&session_path, "cleared", &dir.display().to_string(), None),
     )
     .expect("metadata");
-    write_session_name(&control_db_path, &session_path, None).expect("explicit clear");
+    write_session_name(&control_db_path, &session_path, None, None).expect("explicit clear");
 
     let mut session = SessionManager::open(
         &JsString::from(&session_path),
@@ -774,7 +779,7 @@ fn does_not_carry_a_session_name_into_a_branched_session() {
     let mut session = SessionManager::in_memory(Some(&JsString::from("/tmp")), None).unwrap();
     let leaf_id = session.append_message(user_message("branch me", 1)).unwrap();
     session
-        .set_session_name(Some(&JsString::from("Parent Name")))
+        .set_session_name(Some(&JsString::from("Parent Name")), None)
         .expect("name");
 
     session.create_branched_session(&leaf_id).expect("branch");
@@ -1675,7 +1680,7 @@ fn appending_messages_writes_the_metadata_snapshot() {
     assert_eq!(metadata.first_message, "hello");
 
     session
-        .set_session_name(Some(&JsString::from("Named session")))
+        .set_session_name(Some(&JsString::from("Named session")), None)
         .expect("set session name");
     let metadata = read_session_metadata(&control_db, &session_file)
         .expect("read metadata")
@@ -2017,7 +2022,7 @@ fn opening_an_empty_file_resets_names_without_restoring_stale_metadata() {
         .set_metadata_control_db_path(Some(&JsString::from(&db)), Default::default())
         .expect("attach metadata");
     manager
-        .set_session_name(Some(&JsString::from("Original Name")))
+        .set_session_name(Some(&JsString::from("Original Name")), None)
         .expect("original name");
     manager
         .set_session_file(&JsString::from(&empty))

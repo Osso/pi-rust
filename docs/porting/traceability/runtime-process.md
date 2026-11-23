@@ -1,6 +1,6 @@
 # coding-agent runtime-process traceability
 
-Pinned source: `packages/coding-agent/src/core/runtime-process.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`. Whole-module Linux audit completed 2026-10-25. Current-pin targeted execution passed at ccb73a6d2; the ledger below names the proofs.
+Pinned source: `packages/coding-agent/src/core/runtime-process.ts` at `258073c32`. VERIFIED: the re-pin delta from `4f9e6f8a4` is only `isRuntimeExecutableReplaced`, added by `d7dc42007`. The whole-module Linux audit completed 2026-10-25; current-pin proofs below retain that coverage.
 
 Differential proof: request `27012` compares `commandLineIsPiRuntime` across 13 command lines (basenames, entrypoint suffixes, backslash paths, near-miss extensions, empty argv). Behavioral proof: `crates/pi-coding-agent/tests/runtime_process.rs` runs against real `/proc` entries, a real zombie, and real child processes.
 
@@ -12,6 +12,7 @@ Differential proof: request `27012` compares `commandLineIsPiRuntime` across 13 
 | `readProcessIdentity` | Identity only | `read_process_identity`; live/zombie tests |
 | `isProcessIdentityAlive` | Same start time and state not `Z`/`X` | `is_process_identity_alive`; `matches_a_live_process_only_at_its_exact_start_time`, zombie test |
 | `readProcessGroupId` | `/proc` process-group field | `read_process_group_id`; same-process frozen snapshot differential GREEN. |
+| `isRuntimeExecutableReplaced` | Linux `/proc/<pid>/exe` ends in ` (deleted)`; ENOENT → false; non-Linux → false; other errors propagate | `is_runtime_executable_replaced`; source/native PID comparisons in `relay_running_status_matches_frozen_live_missing_and_invalid_identity`, `frozen_resident_replaces_a_same_version_deleted_node_executable`, and `replaces_a_same_version_resident_when_its_executable_is_deleted` |
 | `isSupersededRuntimeIdentity` | Same pid/start and both incarnations present but different (including empty string) | `is_superseded_runtime_identity`; twelve-pair frozen differential. |
 | `isPiRuntimeProcessAlive` | Own pid → true; missing → false; unreadable cmdline → true; else runtime check | `is_pi_runtime_process_alive`; `identifies_pi_runtime_processes_by_command_line` |
 | `isVerifiedPiRuntimeProcess` | Unreadable cmdline → false | `is_verified_pi_runtime_process`; same test |
@@ -34,6 +35,7 @@ Differential proof: request `27012` compares `commandLineIsPiRuntime` across 13 
 
 - `suite_core_2` filter `runtime_identity`: missing-process error RED at `/tmp/runtime-services-red-identity.log` (Rust OS text vs frozen `ENOENT: no such file or directory, open '/proc/4194303/stat'`); new superseded export RED at `/tmp/runtime-services-red-exports.log`. GREEN at ccb73a6d2; `/tmp/runtime-services-green-leaves.log`.
 - Existing `runtime_process` real-process tests cover live, absent, zombie, own and foreign processes. Existing `runtime_process_matches_typescript` covers command lines; all five current-pin behavior tests GREEN at ccb73a6d2 (`/tmp/runtime-services-green-process.log`).
+- Current-pin re-pin: the host-resident filter passes 12/12, including real deleted-executable detection against frozen TS and native replacement. Touched-crate Clippy and `cargo check --all-targets` pass; logs are in `/tmp/pi-rust-repin2/storage2/`.
 
 ## Discrepancies
 

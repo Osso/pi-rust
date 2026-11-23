@@ -366,7 +366,7 @@ async fn pwd_line_uses_override_and_restores_main_session() {
         .append_message(assistant_message(23.0, 19.0, 2.0))
         .expect("child assistant");
     child
-        .set_session_name(Some(&JsString::from("child")))
+        .set_session_name(Some(&JsString::from("child")), None)
         .expect("session name");
     let override_session: Arc<Mutex<SessionManager>> = Arc::new(Mutex::new(child));
 
@@ -678,6 +678,7 @@ async fn background_compaction_status_lifecycle_matches_frozen() {
         ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }),
         ExtensionEvent::SessionStart(SessionStartEvent {
             reason: SessionStartReason::Startup,

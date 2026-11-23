@@ -310,13 +310,18 @@ pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Valu
     }
     let log = trace.clone();
     let name_failure = failure.clone();
-    actions.set_session_name = Arc::new(move |value| {
+    actions.set_session_name = Arc::new(move |value, _| {
         if let Some(error) = &name_failure {
             return Err(HandlerError::new(error));
         }
-        *name.lock().unwrap() = Some(value.into());
+        *name.lock().unwrap() = Some(value.clone());
         log.lock().unwrap().push(json!(["setSessionName", value]));
-        Ok(())
+        Ok(pi_coding_agent::core::session_control_db::SessionNameWriteResult {
+            name: Some(value.clone()),
+            has_stored_value: true,
+            written: true,
+            revision: None,
+        })
     });
     actions.get_session_name = Arc::new(move || Ok(session_name.lock().unwrap().clone()));
     let entries = manager.clone();

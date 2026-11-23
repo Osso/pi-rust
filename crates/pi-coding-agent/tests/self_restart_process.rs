@@ -1,13 +1,16 @@
 use pi_ai::request::CallbackError;
 use pi_coding_agent::core::self_restart::{
-    RestartEnvironment, SelfRestartDependencies, SelfRestartRequest, restart_current_process,
+    ENV_SELF_RESTART_INTERRUPTED_RUN, ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST,
+    ENV_SELF_RESTART_SESSION, RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest,
+    build_self_restart_env, consume_self_restart_request, restart_current_process,
 };
 use pi_js_compat::{
     abort::AbortReason,
-    js_json::{JsString, JsValue},
+    js_json::{JsObject, JsString, JsValue, encode_node_utf8},
     node_error::{NativeErrorClass, NativeNodeError},
 };
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 #[path = "support/self_restart_numeric.rs"]
 mod numeric;
@@ -22,6 +25,36 @@ fn text(value: &str) -> JsValue {
 }
 fn string_field(value: &JsValue, key: &str) -> JsString {
     value.get(key).unwrap().as_string().unwrap().clone()
+}
+fn string_environment_from_wire(value: &JsValue) -> BTreeMap<String, String> {
+    value
+        .as_object()
+        .expect("wire environment object")
+        .iter()
+        .map(|(key, value)| {
+            (
+                encode_node_utf8(key),
+                encode_node_utf8(value.as_string().expect("wire environment string")),
+            )
+        })
+        .collect()
+}
+fn handoff_to_wire(handoff: Option<SelfRestartHandoff>) -> JsValue {
+    let Some(handoff) = handoff else {
+        return JsValue::Null;
+    };
+    let mut fields = JsObject::new();
+    fields.insert("sessionFile".into(), JsValue::String(handoff.session_file));
+    if let Some(prompt) = handoff.prompt {
+        fields.insert("prompt".into(), JsValue::String(prompt));
+    }
+    if let Some(old_pid) = handoff.old_pid {
+        fields.insert("oldPid".into(), JsValue::Number(f64::from(old_pid)));
+    }
+    if let Some(interrupted_run) = handoff.interrupted_run {
+        fields.insert("interruptedRun".into(), JsValue::Bool(interrupted_run));
+    }
+    JsValue::Object(fields)
 }
 fn error_wire(error: &CallbackError) -> JsValue {
     match error.thrown_value() {
@@ -41,12 +74,20 @@ fn env_wire(env: &RestartEnvironment) -> JsValue {
         ("session", JsValue::String(env["PI_SELF_RESTART_SESSION"].clone())),
         ("prompt", JsValue::String(env["PI_SELF_RESTART_PROMPT"].clone())),
         (
+            "interruptedRun",
+            JsValue::String(env[ENV_SELF_RESTART_INTERRUPTED_RUN].clone()),
+        ),
+        (
             "oldPid",
             JsValue::String(if pid == &JsString::from(std::process::id().to_string()) {
                 "SELF".into()
             } else {
                 pid.clone()
             }),
+        ),
+        (
+            "interruptedRun",
+            JsValue::String(env[ENV_SELF_RESTART_INTERRUPTED_RUN].clone()),
         ),
     ])
 }
@@ -216,6 +257,7 @@ fn restart_request(request: &JsValue) -> SelfRestartRequest {
         old_pid: request
             .get("oldPid")
             .map(|value| u32::try_from(value.as_u64().unwrap()).unwrap()),
+        interrupted_run: request.get("interruptedRun").map(|value| value == &JsValue::Bool(true)),
     }
 }
 
@@ -229,6 +271,9 @@ fn handoff_wire(input: SelfRestartRequest) -> JsValue {
         "oldPidIsSelf".into(),
         JsValue::Bool(input.old_pid == Some(std::process::id())),
     );
+    if let Some(interrupted_run) = input.interrupted_run {
+        fields.insert("interruptedRun".into(), JsValue::Bool(interrupted_run));
+    }
     JsValue::Object(fields)
 }
 
@@ -621,16 +666,20 @@ fn native_validation_and_os_error_boundary_matches_frozen() {
 }
 
 #[test]
-fn environment_order_boundary_matches_actual_frozen_builder() {
-    use pi_coding_agent::core::self_restart::{
-        ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST, build_self_restart_env,
-    };
+fn environment_order_boundary_matches_actual_frozen_builder_in_both_directions() {
     let mut source = oracle::TsOracle::spawn("self-restart-process-oracle.mts", "packages/coding-agent/src");
-    let request = fixture_request("environment-order", "native", 1);
+    let mut request = fixture_request("environment-order", "native", 0);
+    request
+        .as_object_mut()
+        .unwrap()
+        .insert("interruptedRun".into(), JsValue::Bool(true));
     let expected = source.request(&request);
+    let source_pid = u32::try_from(expected["pid"].as_u64().expect("source pid")).unwrap();
+    let source_parent_pid = u32::try_from(expected["parentPid"].as_u64().expect("source parent pid")).unwrap();
     let base = RestartEnvironment::from([
         ("PI_RESTART_ENV_Z".into(), "z".into()),
         (ENV_SELF_RESTART_PROMPT.into(), "stale".into()),
+        (ENV_SELF_RESTART_INTERRUPTED_RUN.into(), "stale".into()),
         ("PI_RESTART_ENV_A".into(), "a".into()),
         (ENV_SELF_RESTART_REQUEST.into(), "stale".into()),
         ("10".into(), "ten".into()),
@@ -638,24 +687,93 @@ fn environment_order_boundary_matches_actual_frozen_builder() {
     ]);
     let input = SelfRestartRequest {
         old_pid: Some(777),
+        interrupted_run: Some(true),
         ..restart_request(&request)
     };
-    let env = build_self_restart_env(&input, &base, 777);
-    let actual = JsValue::Array(
-        env.into_iter()
+    let rust_environment = build_self_restart_env(&input, &base, 777);
+    let actual_entries = JsValue::Array(
+        rust_environment
+            .iter()
             .map(|(key, value)| {
                 JsValue::Array(vec![
                     JsValue::String(key.clone()),
                     if key == ENV_SELF_RESTART_OLD_PID {
                         text("SELF")
                     } else {
-                        JsValue::String(value)
+                        JsValue::String(value.clone())
                     },
                 ])
             })
             .collect(),
     );
-    assert_same_wire(&actual, &expected, "environment enumeration/overwrite/raw values");
+    assert_same_wire(
+        &actual_entries,
+        &expected["entries"],
+        "environment enumeration/overwrite/raw values",
+    );
+
+    let mut source_environment = string_environment_from_wire(&expected["rawEnvironment"]);
+    let source_handoff = consume_self_restart_request(&mut source_environment, source_pid, source_parent_pid);
+    assert_same_wire(
+        &handoff_to_wire(source_handoff),
+        &expected["handoff"],
+        "TypeScript-built handoff environment consumed by Rust",
+    );
+    for key in [
+        ENV_SELF_RESTART_REQUEST,
+        ENV_SELF_RESTART_SESSION,
+        ENV_SELF_RESTART_PROMPT,
+        ENV_SELF_RESTART_OLD_PID,
+        ENV_SELF_RESTART_INTERRUPTED_RUN,
+    ] {
+        assert!(!source_environment.contains_key(key));
+        assert!(expected["remainingEnvironment"].get(key).is_none());
+    }
+    assert_eq!(
+        source_environment.get("PI_RESTART_ENV_Z").map(String::as_str),
+        Some("z")
+    );
+
+    let mut state_source = oracle::TsOracle::spawn("self-restart-state-oracle.mts", "packages/coding-agent/src");
+    let mut rust_environment_map: BTreeMap<String, String> = rust_environment
+        .iter()
+        .map(|(key, value)| (encode_node_utf8(key), encode_node_utf8(value)))
+        .collect();
+    let expected_handoff = state_source.request(&json!({
+        "op":"consume",
+        "env":rust_environment_map,
+        "currentPid":777,
+        "parentPid":42
+    }));
+    let rust_handoff = consume_self_restart_request(&mut rust_environment_map, 777, 42);
+    assert_eq!(
+        rust_handoff.as_ref().and_then(|handoff| handoff.interrupted_run),
+        Some(true)
+    );
+    assert_eq!(
+        rust_handoff
+            .as_ref()
+            .map(|handoff| encode_node_utf8(&handoff.session_file)),
+        Some("session".to_owned())
+    );
+    assert_eq!(rust_handoff.as_ref().and_then(|handoff| handoff.old_pid), Some(777));
+    assert_eq!(expected_handoff["handoff"]["interruptedRun"], json!(true));
+    assert_eq!(expected_handoff["handoff"]["sessionFile"], json!("session"));
+    for key in [
+        ENV_SELF_RESTART_REQUEST,
+        ENV_SELF_RESTART_SESSION,
+        ENV_SELF_RESTART_PROMPT,
+        ENV_SELF_RESTART_OLD_PID,
+        ENV_SELF_RESTART_INTERRUPTED_RUN,
+    ] {
+        assert!(expected_handoff["env"].get(key).is_none());
+        assert!(!rust_environment_map.contains_key(key));
+    }
+    assert_eq!(expected_handoff["env"]["PI_RESTART_ENV_Z"], json!("z"));
+    assert_eq!(
+        rust_environment_map.get("PI_RESTART_ENV_Z").map(String::as_str),
+        Some("z")
+    );
 }
 
 const PRIVATE_STDIO: &str = "PI_PRIVATE_RESTART_STDIO";
@@ -723,6 +841,7 @@ fn actual_default_stdio_child() {
         session_file: root.join("session.jsonl").to_str().unwrap().into(),
         prompt: Some(json!({"proof":"fd-exec","root":root}).to_string().into()),
         old_pid: None,
+        interrupted_run: None,
     };
     let dependencies = if mode == "failure" {
         SelfRestartDependencies {
@@ -894,6 +1013,7 @@ fn actual_default_spawn_success_child() {
         session_file: session.to_str().unwrap().into(),
         prompt: Some(proof.to_string().into()),
         old_pid: None,
+        interrupted_run: None,
     };
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1009,6 +1129,7 @@ fn actual_default_spawn_failure_child() {
             session_file: root.join("session.jsonl").to_str().unwrap().into(),
             prompt: None,
             old_pid: None,
+            interrupted_run: None,
         };
         let dependencies = SelfRestartDependencies {
             wait_for_exit: Some(false),

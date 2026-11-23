@@ -1,6 +1,5 @@
 // Differential/cross-implementation oracle for the shared control database.
 // argv[2] is the pinned `packages/coding-agent/src` directory.
-import { selectApprovedModule } from "./approved-delta.mjs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -11,6 +10,7 @@ type FixtureManager = {
 	appendMessage(message: unknown, refs?: unknown): string;
 	appendCustomEntry(customType: string, data?: unknown): string;
 	persistForRecovery(): void;
+	getEntries(): unknown[];
 	getSessionFile(): string | undefined;
 };
 
@@ -44,8 +44,8 @@ function exerciseRetainedReentry(api: Api, path: string): unknown {
 		}
 		return {
 			id,
-			remaining: api.claimLatestIncomingMessage(path),
-			second: normalize(api.claimLatestIncomingMessage(path)),
+			remaining: api.claimLatestIncomingMessage(path, "session-a"),
+			second: normalize(api.claimLatestIncomingMessage(path, "session-a")),
 		};
 	} finally {
 		release();
@@ -55,12 +55,14 @@ function exerciseRetainedReentry(api: Api, path: string): unknown {
 async function main(): Promise<void> {
 	const sourceRoot = process.argv[2];
 	if (!sourceRoot) throw new Error("control-db oracle requires the coding-agent src directory");
-	const module = selectApprovedModule(`${sourceRoot}/core/session-control-db.ts`, "packages/coding-agent/src/core/session-control-db.ts");
-	const api = (await import(pathToFileURL(module).href)) as Api;
+	const api = (await import(pathToFileURL(`${sourceRoot}/core/session-control-db.ts`).href)) as Api;
 	const sqlite = (await import(pathToFileURL(`${sourceRoot}/core/sqlite.ts`).href)) as Api;
 	const transcript = (await import(pathToFileURL(`${sourceRoot}/core/runtime-mailbox-transcript.ts`).href)) as Api;
 	const { SessionManager } = (await import(pathToFileURL(`${sourceRoot}/core/session-manager.ts`).href)) as {
-		SessionManager: { create(cwd: string, sessionDir: string): FixtureManager };
+		SessionManager: {
+			create(cwd: string, sessionDir: string): FixtureManager;
+			open(path: string): FixtureManager;
+		};
 	};
 
 	const execute = (step: Step): unknown => {
@@ -104,16 +106,29 @@ async function main(): Promise<void> {
 			return api.takeRuntimeMailboxMessagesForDelivery(path, recipient, () => true, limit);
 		}
 		if (step.op === "registerSelf") {
-			const [path, recipient, sessionPath] = step.args as [string, unknown, string];
-			api.registerRuntimeMailboxListener(path, recipient, process.pid, sessionPath);
+			const [path, recipient, sessionPath] = step.args as [string, unknown, string | null];
+			api.registerRuntimeMailboxListener(path, recipient, process.pid, sessionPath ?? undefined);
 			return api.getRuntimeProcessInstanceId();
 		}
+		if (step.op === "readEntries") {
+			const [path] = step.args as [string];
+			return SessionManager.open(path).getEntries();
+		}
+		if (step.op === "acceptedRef") {
+			const [path, ref] = step.args as [string, unknown];
+			return transcript.isMailboxStoreRefAccepted(SessionManager.open(path).getEntries(), ref);
+		}
 		if (step.op === "createReceipt") {
-			const [directory, wire, customOnly] = step.args as [string, string, boolean?];
+			const [directory, wire, customOnly, inactiveReceipt] = step.args as [string, string, boolean?, boolean?];
 			const data = JSON.parse(wire) as { mailboxStoreRefs?: unknown };
 			const manager = SessionManager.create("/fixture", directory);
-			if (!customOnly) manager.appendMessage({ role: "user", content: "fixture", timestamp: Date.now() }, data.mailboxStoreRefs);
-			manager.appendCustomEntry("runtime_mailbox_acceptance", data);
+			if (inactiveReceipt) {
+				const root = manager.appendMessage({ role: "user", content: "root", timestamp: 1 });
+				manager.appendMessage({ role: "user", content: "inactive receipt", timestamp: 2 }, data.mailboxStoreRefs);
+				manager.branch(root);
+				manager.appendMessage({ role: "user", content: "active branch", timestamp: 3 });
+			} else if (customOnly) manager.appendCustomEntry("runtime_mailbox_acceptance", data);
+			else manager.appendMessage({ role: "user", content: "fixture", timestamp: Date.now() }, data.mailboxStoreRefs);
 			manager.persistForRecovery();
 			return manager.getSessionFile();
 		}
@@ -121,8 +136,6 @@ async function main(): Promise<void> {
 			const [left, right] = step.args as [string, string];
 			return transcript.mailboxStoreRefsEqual(JSON.parse(left), JSON.parse(right));
 		}
-		if (step.op === "acceptedRefsWire") return JSON.stringify(transcript.readAcceptedRuntimeMailboxStoreRefs(step.path));
-		if (step.op === "acceptedRefs") return transcript.readAcceptedRuntimeMailboxStoreRefs(step.path);
 		if (step.op === "clearAgentActivity") {
 			const [path, sessionPath, agentId, updatedAt] = step.args as [string, string, string, string];
 			return api.updateMultiAgentAgentActivity(path, sessionPath, agentId, undefined, updatedAt);
@@ -142,6 +155,14 @@ async function main(): Promise<void> {
 			const implementation = api[fn];
 			if (typeof implementation !== "function") throw new Error(`unknown control-db function ${fn}`);
 			return implementation(...(args ?? []));
+		}
+		if (step.op === "callSet") {
+			const [fn, args] = step.args as [string, unknown[]];
+			const implementation = api[fn];
+			if (typeof implementation !== "function") throw new Error(`unknown control-db function ${fn}`);
+			const result = implementation(...(args ?? []));
+			if (!(result instanceof Set)) throw new Error(`control-db function ${fn} did not return a Set`);
+			return Array.from(result);
 		}
 		// Fixture mutations run inside a schema initialized by the actual public API.
 		if (step.op === "fixtureExec") {

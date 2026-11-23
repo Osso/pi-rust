@@ -1,6 +1,6 @@
 # Coding-agent compaction traceability
 
-Frozen: `4f9e6f8a4`, `core/compaction/compaction.ts` (1120 lines) and `index.ts` (7 lines), whole-module audit 2026-10-25.
+Frozen target: `258073c32`, `core/compaction/compaction.ts` (1039 lines) and `index.ts` (7 lines). The whole-module audit below is for `4f9e6f8a4` (2026-10-25); the re-pin delta audit is in progress.
 Rust: `crates/pi-coding-agent-tools/src/core/compaction.rs`.
 
 ## Export and branch map
@@ -14,7 +14,7 @@ Rust: `crates/pi-coding-agent-tools/src/core/compaction.rs`.
 | `shouldCompact`: validate percentage before disabled; percentage then model threshold then reserve | Fallible `should_compact` | Ten valid precedence/boundary cases; ten validation/enabled combinations |
 | `findTurnStartIndex`, `CutPointResult`, `findCutPoint` | Literal protected-suffix selection; unused budget argument retained | Frozen cut/turn matrix including custom turn starts; native metadata/active-turn/token-cap tests |
 | `CompactionPreparation`, `prepareCompaction` | Latest boundary, first-kept lookup, history/prefix partition, goal-reminder filtering, cumulative file tracking | Seven frozen preparation fixtures including percentage37.5; native repeated/active-turn/goal-reminder fixtures |
-| `generateSummary` | `GenerateSummaryOptions` carries the positional Rust inputs; text-only result | Frozen complete model/context/options/result comparison: history/update/empty previous/trimmed or blank focus/empty output |
+| `generateSummary` | `GenerateSummaryOptions` carries the positional Rust inputs, including `sessionId`; text-only result | Frozen complete model/context/options/result comparison: history/update/empty previous/trimmed or blank focus/empty output; stream request checks `sessionId` |
 | `MaterializeCompactionSummaryOptions`, `MaterializeCompactionSummaryResult`, `materializeCompactionSummary` | Matching options; native aborted/summary enum | Frozen complete checkpoint request and result, aborted, whitespace rejection, missing checkpoint; four native materialization cases |
 | `compact` | Text-only history/prefix composition, file suffix, UUID check, duration/source/details result | Frozen split/history-only/no-history/empty-prefix request and result matrices; native generation tests |
 | `index.ts` | Existing module re-exports | All differential helpers import the actual frozen index |
@@ -25,6 +25,8 @@ Internal extraction, valid cut points, protected three-message/10000-token suffi
 
 - Removed the old budget-cut pass: frozen ignores `_keepRecentTokens`. Parent's cut-point baseline is reproduced in `/tmp/repin-compaction-cut-red.log`; frozen retains index2, old native retained index4. `red2.log` proves custom turn-start classification differed too. Both are now GREEN.
 - Added percentage settings, validation ordering, inclusive boundaries and model-threshold forwarding. `/tmp/repin-compaction-threshold-red.log` records the old predicate mismatches. Session wiring and trailing-message ordering are mapped in [agent-session](agent-session.md).
+- Propagated `sessionId` through compaction and branch-summary stream requests; native summary option fixtures pass `None` when no session is supplied.
+- Re-pin 258073c32 removes OpenAI remote-compaction endpoint calls and remote source metadata. Normal plaintext compaction and generic hooks remain; provider-native saved-history loading, request serialization, materialization, and editing remain.
 - Copied frozen current-state update wording and continuation guidance; trim custom focus and suppress empty previous-summary tags. Prefix summaries receive the same focus. Empty history/prefix output now raises the source error.
 - Removed `SummaryWithUsage`, `generate_summary_with_usage`, usage aggregation, old options naming and result usage. No compatibility alias remains. Mechanical fixture/export fallout is listed in the [proof ledger](../agent-session-repin-proof.md).
 

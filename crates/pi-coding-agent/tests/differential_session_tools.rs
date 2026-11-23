@@ -1441,7 +1441,7 @@ fn seed_resume_fixture_metadata(root: &Path, sessions_dir: &str, control_db_path
             .set_metadata_control_db_path(Some(&JsString::from(control_db_path)), Default::default())
             .unwrap();
         if let Some(name) = name {
-            manager.set_session_name(Some(&JsString::from(name))).unwrap();
+            manager.set_session_name(Some(&JsString::from(name)), None).unwrap();
         }
     }
 }

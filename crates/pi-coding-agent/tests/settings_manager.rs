@@ -133,32 +133,6 @@ fn historical_mermaid_settings_are_bidirectionally_compatible() {
 }
 
 #[test]
-fn reminder_delivery_session_uses_merged_settings_and_preserves_utf16() {
-    let workspace = Workspace::new();
-    workspace.write_global(r#"{"reminders":{"deliverySessionId":"global","extra":1},"unknown":true}"#);
-    workspace.write_project(r#"{"reminders":{"deliverySessionId":"\ud800","projectExtra":2}}"#);
-    let mut manager = workspace.manager();
-
-    let expected = pi_js_compat::js_json::parse_lossless(r#""\ud800""#).unwrap();
-    assert_eq!(manager.get_reminders_delivery_session_id(), expected.as_string());
-    let merged = manager.get_merged_settings();
-    assert_eq!(merged["reminders"]["extra"], JsValue::from(json!(1)));
-    assert_eq!(merged["reminders"]["projectExtra"], JsValue::from(json!(2)));
-    assert_eq!(
-        workspace.untrusted().get_reminders_delivery_session_id(),
-        Some(&JsString::from("global"))
-    );
-
-    manager.set_theme(&JsString::from("light"));
-    manager.flush();
-    assert_eq!(
-        workspace.global()["reminders"],
-        json!({"deliverySessionId":"global","extra":1})
-    );
-    assert_eq!(workspace.global()["unknown"], true);
-}
-
-#[test]
 fn preserves_external_settings_added_after_startup() {
     let workspace = Workspace::new();
     workspace.write_global(r#"{"theme":"dark","defaultModel":"claude-sonnet"}"#);
@@ -186,6 +160,92 @@ fn in_memory_changes_override_file_changes_for_the_same_key() {
     manager.flush();
 
     assert_eq!(workspace.global()["defaultThinkingLevel"], "high");
+}
+
+#[test]
+fn repinned_settings_merge_recursively_and_keep_runtime_overrides() {
+    let workspace = Workspace::new();
+    workspace.write_global(
+        r#"{"nested":{"child":{"global":1,"shared":"global"}},"compaction":{"keepRecentMessages":7,"thresholdTokens":90000},"supervisorModel":"openai/global","sandboxProfile":"read-only"}"#,
+    );
+    workspace.write_project(
+        r#"{"nested":{"child":{"project":2,"shared":"project"}},"compaction":{"backgroundStartTokens":50000}}"#,
+    );
+    let mut manager = workspace.manager();
+    let overrides = settings(json!({
+        "nested": {"child": {"override": 3}},
+        "compaction": {"thresholdTokens": 120000},
+        "supervisorModel": "openai/override",
+        "sandboxProfile": "full-access"
+    }));
+    manager.apply_overrides(&overrides);
+
+    let merged = manager.get_merged_settings();
+    assert_eq!(merged["nested"]["child"]["global"], JsValue::from(json!(1)));
+    assert_eq!(merged["nested"]["child"]["project"], JsValue::from(json!(2)));
+    assert_eq!(merged["nested"]["child"]["override"], JsValue::from(json!(3)));
+    assert_eq!(merged["nested"]["child"]["shared"], JsValue::from(json!("project")));
+    assert_eq!(manager.get_supervisor_model(), Some(&JsString::from("openai/override")));
+    assert_eq!(manager.get_configured_sandbox_profile(), SandboxProfileName::FullAccess);
+    let compaction = manager.get_compaction_settings().unwrap();
+    assert_eq!(compaction.threshold_tokens, Some(120000.0));
+    assert_eq!(
+        merged["compaction"]["backgroundStartTokens"],
+        JsValue::from(json!(50000))
+    );
+    assert_eq!(compaction.keep_recent_messages, 7.0);
+
+    manager.reload();
+    assert_eq!(
+        manager.get_merged_settings()["nested"]["child"]["override"],
+        JsValue::from(json!(3))
+    );
+    manager.set_theme(&JsString::from("light"));
+    manager.flush();
+    assert_eq!(workspace.global()["compaction"]["thresholdTokens"], 90000);
+    assert_eq!(workspace.global()["compaction"]["keepRecentMessages"], 7);
+    assert_eq!(workspace.project()["compaction"]["backgroundStartTokens"], 50000);
+}
+
+#[test]
+fn removed_compaction_percentage_is_reported_on_load() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"compaction":{"thresholdPercent":50,"enabled":true}}"#);
+    let mut manager = workspace.manager();
+    let errors = manager.drain_errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].scope, SettingsScope::Global);
+    assert_eq!(
+        errors[0].message,
+        "compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens"
+    );
+}
+
+#[test]
+fn higher_scope_approval_policy_replaces_a_conflicting_preset() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"approvalPolicy":"auto-approve","approvalPreset":"auto-approve"}"#);
+    workspace.write_project(r#"{"approvalPolicy":"never"}"#);
+    let manager = workspace.manager();
+    assert_eq!(manager.get_approval_preset(), ApprovalPresetName::NeverAskDeny);
+}
+
+#[test]
+fn empty_and_non_object_settings_files_are_reported() {
+    let workspace = Workspace::new();
+    workspace.write_global("");
+    let mut manager = workspace.manager();
+    let errors = manager.drain_errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].scope, SettingsScope::Global);
+    assert!(manager.get_global_settings().is_empty());
+
+    workspace.write_global("[]");
+    manager.reload();
+    let errors = manager.drain_errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].scope, SettingsScope::Global);
+    assert_eq!(errors[0].message, "Settings must be a JSON object");
 }
 
 #[test]
@@ -607,15 +667,24 @@ fn analytics_generates_a_tracking_id_on_first_opt_in() {
 }
 
 #[test]
-fn nested_scope_overlay_replaces_grandchildren() {
+fn nested_scope_overlay_merges_grandchildren() {
     let workspace = Workspace::new();
     workspace.write_global(r#"{"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":10,"maxRetries":2}},"permissionRules":{"allow":{"read":["global"]}}}"#);
     workspace.write_project(r#"{"agents":{"implement":{"thinkingLevel":"low"}},"retry":{"provider":{"maxRetries":3}},"permissionRules":{"allow":{"write":["project"]}}}"#);
     let manager = workspace.manager();
     let merged = manager.get_merged_settings();
-    assert_eq!(merged["agents"]["implement"], json!({"thinkingLevel":"low"}).into());
-    assert_eq!(merged["retry"]["provider"], json!({"maxRetries":3}).into());
-    assert_eq!(merged["permissionRules"]["allow"], json!({"write":["project"]}).into());
+    assert_eq!(
+        merged["agents"]["implement"],
+        json!({"model":"global","tools":["read"],"thinkingLevel":"low"}).into()
+    );
+    assert_eq!(
+        merged["retry"]["provider"],
+        json!({"timeoutMs":10,"maxRetries":3}).into()
+    );
+    assert_eq!(
+        merged["permissionRules"]["allow"],
+        json!({"read":["global"],"write":["project"]}).into()
+    );
 }
 
 #[test]
@@ -697,34 +766,51 @@ fn shell_path_is_literal() {
 }
 
 #[test]
-fn compaction_threshold_helper_matches_json_value_contract() {
-    use pi_coding_agent::core::compaction_threshold::parse_compaction_threshold_percent;
-    assert_eq!(parse_compaction_threshold_percent(None).unwrap(), None);
-    for percent in [0.001, 50.0, 100.0] {
+fn compaction_token_settings_match_json_value_contract() {
+    use pi_coding_agent::core::compaction_threshold::{
+        parse_background_compaction_start_tokens, parse_compaction_threshold_tokens,
+    };
+    assert_eq!(parse_compaction_threshold_tokens(None).unwrap(), None);
+    assert_eq!(parse_background_compaction_start_tokens(None).unwrap(), None);
+    for tokens in [1.0, 50.0, 100_000.0] {
+        let value = JsValue::from(&json!(tokens));
+        assert_eq!(parse_compaction_threshold_tokens(Some(&value)).unwrap(), Some(tokens));
         assert_eq!(
-            parse_compaction_threshold_percent(Some(&JsValue::from(&json!(percent)))).unwrap(),
-            Some(percent)
+            parse_background_compaction_start_tokens(Some(&value)).unwrap(),
+            Some(tokens)
         );
     }
     for (value, text) in [
         (json!(null), "null"),
         (json!(0), "0"),
         (json!(-1), "-1"),
-        (json!(100.001), "100.001"),
+        (json!(1.5), "1.5"),
         (json!("50"), "50"),
         (json!(true), "true"),
         (json!([]), ""),
         (json!({}), "[object Object]"),
     ] {
-        assert_eq!(
-            parse_compaction_threshold_percent(Some(&JsValue::from(&value)))
-                .unwrap_err()
-                .message(),
-            &pi_js_compat::js_format!(
-                "Invalid compaction.thresholdPercent setting: {}. Use a finite number greater than 0 and at most 100, or remove the setting.",
-                text
-            )
-        );
+        let value = JsValue::from(&value);
+        let errors = [
+            (
+                "thresholdTokens",
+                parse_compaction_threshold_tokens(Some(&value)).unwrap_err(),
+            ),
+            (
+                "backgroundStartTokens",
+                parse_background_compaction_start_tokens(Some(&value)).unwrap_err(),
+            ),
+        ];
+        for (name, error) in errors {
+            assert_eq!(
+                error.message(),
+                &pi_js_compat::js_format!(
+                    "Invalid compaction.{} setting: {}. Use a positive integer, or remove the setting.",
+                    name,
+                    text
+                )
+            );
+        }
     }
 }
 
@@ -763,5 +849,24 @@ fn retry_delay_validation_reports_exact_setting_and_range() {
     assert_eq!(
         manager.get_retry_settings().unwrap_err().message(),
         "retry.maxBackoffMs must be at least retry.baseDelayMs"
+    );
+}
+
+#[test]
+fn preserves_external_warning_siblings_when_toggling_one_warning() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"warnings":{"anthropicExtraUsage":true}}"#);
+    let mut manager = workspace.manager();
+
+    let mut external = workspace.global();
+    external["warnings"]["extensionNotice"] = json!(false);
+    fs::write(workspace.agent_dir.join("settings.json"), external.to_string()).unwrap();
+
+    manager.set_warnings(&settings(json!({"anthropicExtraUsage": false})));
+    manager.flush();
+
+    assert_eq!(
+        workspace.global()["warnings"],
+        json!({"anthropicExtraUsage": false, "extensionNotice": false})
     );
 }
