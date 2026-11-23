@@ -150,7 +150,7 @@ async fn persisted_session_rearms_idle_compaction_after_process_restart() {
     let output = Command::new(std::env::current_exe().expect("test executable"))
         .args([
             "--exact",
-            "agent_session::idle_compaction_restart::restored_session_startup_child",
+            "idle_compaction_restart::restored_session_startup_child",
             "--nocapture",
         ])
         .env(CHILD_MARKER, "1")
