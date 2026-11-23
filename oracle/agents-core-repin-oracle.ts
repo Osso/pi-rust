@@ -303,6 +303,7 @@ async function runHandlerSendCallback(request: Request): Promise<unknown> {
 		}),
 		listAgents: () => [],
 		getAgent: () => undefined,
+		listPendingLifecycleNotifications: () => [],
 		subscribeLifecycleNotifications: () => () => {},
 		recordOutboundSessionMessage: () => request.message,
 	};
