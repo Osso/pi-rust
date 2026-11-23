@@ -41,7 +41,7 @@ Native stderr byte-reader body now lives unchanged in `utils::child_process::rea
 
 ## Current re-pin status
 
-The 258073c32 changes are implemented. RED fixtures are committed in `4690b6fef`; post-implementation verification is pending. The expected current-pin checks are `differential_find_numbers`, `differential_find_paths`, `differential_find_process` (46 cases), `differential_find_child_abort`, and `find_tool` schema/limit/`.git` tests.
+The 258073c32 re-pin is complete. RED fixtures are in `4690b6fef`; implementation is in `aa1629538`; readability splits are in `6639757a6` and `a6e0ef14c`. Current-pin proofs pass: 17 numeric cases, 8 path cases, 46 actual-process cases, 11 failure/cap cases, 5 custom-abort histories, 2 real-child abort histories, and 6 `find_tool` tests. Touched-crate Clippy, `cargo fmt --all -- --check`, source inventory (846 rows; done418, gap23, partial1, todo404), and `git diff --check a2c31316b HEAD` pass. `rust-code-analysis-cli` is unavailable; manual changed-line readability audit found no violations.
 
 ## RED → GREEN proof ledger
 
