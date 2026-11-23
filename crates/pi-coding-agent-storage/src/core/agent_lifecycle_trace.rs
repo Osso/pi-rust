@@ -150,7 +150,10 @@ fn descendant_trace_events(agent: &AgentSnapshot) -> [JsValue; 2] {
     ]
 }
 fn parse_process_identity(serialized: &JsString) -> Result<Option<TraceProcessIdentity>, ControlDbError> {
-    let JsValue::Object(process) = js_json::parse_lossless(serialized).map_err(err)? else {
+    let Ok(value) = js_json::parse_lossless(serialized) else {
+        return Ok(None);
+    };
+    let JsValue::Object(process) = value else {
         return Ok(None);
     };
     let (Some(JsValue::Number(pid)), Some(JsValue::Number(ticks))) =
@@ -313,9 +316,12 @@ fn read_child_end_turn_events(agent: &AgentSnapshot) -> Result<Vec<JsValue>, Con
         return Ok(Vec::new());
     }
     let header_timestamp = string_field(header, "timestamp");
+    let since = header_timestamp
+        .filter(|timestamp| *timestamp > &agent.created_at)
+        .unwrap_or(&agent.created_at);
     Ok(entries
         .iter()
-        .filter(|entry| string_field(entry, "timestamp") >= header_timestamp)
+        .filter(|entry| string_field(entry, "timestamp").is_some_and(|timestamp| timestamp >= since))
         .filter_map(child_end_turn_event)
         .collect())
 }

@@ -17,8 +17,8 @@ use pi_coding_agent::bundled_extensions::agents_core::tool_results::{
 };
 use pi_coding_agent::bundled_extensions::agents_core::viewer::{AgentViewerParams, agent_viewer, list_agents};
 use pi_coding_agent::core::multi_agent_store::{
-    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, MailboxMessageKindValue, MultiAgentStore,
-    MultiAgentStoreOptions,
+    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, AgentTranscriptMetadata, MailboxMessageKindValue,
+    MultiAgentStore, MultiAgentStoreOptions,
 };
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsObject as Map;
@@ -66,6 +66,15 @@ fn text(result: &AgentToolResult) -> JsString {
         pi_ai::types::TextOrImageContent::Text(text) => text.text.clone(),
         pi_ai::types::TextOrImageContent::Image(_) => panic!("expected text content"),
     }
+}
+
+fn write_trace_entries(path: &std::path::Path, entries: &[Value]) {
+    let json_lines = entries
+        .iter()
+        .map(pi_js_compat::js_json::stringify_lossless)
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(path, format!("{json_lines}\n")).unwrap();
 }
 
 #[test]
@@ -377,6 +386,166 @@ fn persisted_agent_viewer_requires_a_control_db_and_known_session() {
             "storeSessionId": "store-session"
         })
     );
+}
+
+#[test]
+fn lifecycle_trace_filters_child_end_turns_before_agent_creation() {
+    let dir = tempfile::tempdir().unwrap();
+    let control_db_file = dir.path().join("control.sqlite");
+    let parent_session_file = dir.path().join("parent.jsonl");
+    let child_session_file = dir.path().join("child.jsonl");
+    let control_db_path = pi_js_compat::node_fs::decode_node_path(control_db_file.as_os_str());
+    let parent_session_path = pi_js_compat::node_fs::decode_node_path(parent_session_file.as_os_str());
+    let child_session_path = pi_js_compat::node_fs::decode_node_path(child_session_file.as_os_str());
+
+    write_trace_entries(
+        &parent_session_file,
+        &[json!({
+            "cwd": "/repo",
+            "id": "parent-session",
+            "timestamp": "2026-08-15T22:00:00.000Z",
+            "type": "session",
+            "version": 3,
+        })],
+    );
+    write_trace_entries(
+        &child_session_file,
+        &[
+            json!({
+                "cwd": "/repo",
+                "id": "child-session",
+                "timestamp": "2026-08-15T22:00:00.000Z",
+                "type": "session",
+                "version": 3,
+            }),
+            json!({
+                "id": "earlier-end-turn",
+                "message": {
+                    "details": {"reason": "Earlier work was finished"},
+                    "isError": false,
+                    "role": "toolResult",
+                    "toolCallId": "earlier-call",
+                    "toolName": "end_turn",
+                },
+                "parentId": null,
+                "timestamp": "2026-08-15T23:00:00.000Z",
+                "type": "message",
+            }),
+            json!({
+                "id": "at-creation-end-turn",
+                "message": {
+                    "details": {"reason": "At creation"},
+                    "isError": false,
+                    "role": "toolResult",
+                    "toolCallId": "at-creation-call",
+                    "toolName": "end_turn",
+                },
+                "parentId": null,
+                "timestamp": "2026-08-15T23:59:58.000Z",
+                "type": "message",
+            }),
+            json!({
+                "id": "current-end-turn",
+                "message": {
+                    "details": {"reason": "Current task"},
+                    "isError": false,
+                    "role": "toolResult",
+                    "toolCallId": "current-call",
+                    "toolName": "end_turn",
+                },
+                "parentId": null,
+                "timestamp": "2026-08-16T00:00:01.000Z",
+                "type": "message",
+            }),
+        ],
+    );
+    pi_coding_agent::core::session_control_db::with_control_db(&control_db_path, |_| Ok(())).unwrap();
+
+    let mut agent = empty_agent("agent-1");
+    agent.lifecycle = AgentLifecycle::Running;
+    agent.revision = 1;
+    agent.created_at = "2026-08-15T23:59:58.000Z".into();
+    agent.updated_at = "2026-08-16T00:00:01.000Z".into();
+    agent.cwd = "/repo".into();
+    agent.transcript = Some(AgentTranscriptMetadata {
+        session_id: "child-session".into(),
+        path: Some(child_session_path),
+    });
+    let agents = [agent.clone()];
+
+    let trace = pi_coding_agent::core::agent_lifecycle_trace::read_agent_lifecycle_trace(
+        &agent,
+        &agents,
+        &control_db_path,
+        &parent_session_path,
+    )
+    .unwrap();
+    let events = pi_js_compat::js_json::to_value(&trace.events).unwrap();
+    let child_end_turns: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == json!("child_end_turn"))
+        .collect();
+
+    assert_eq!(child_end_turns.len(), 2);
+    assert_eq!(child_end_turns[0]["reason"], json!("At creation"));
+    assert_eq!(child_end_turns[1]["reason"], json!("Current task"));
+}
+
+#[test]
+fn lifecycle_trace_maps_malformed_and_array_process_identity_to_unbound() {
+    let dir = tempfile::tempdir().unwrap();
+    let control_db_file = dir.path().join("control.sqlite");
+    let parent_session_file = dir.path().join("parent.jsonl");
+    let control_db_path = pi_js_compat::node_fs::decode_node_path(control_db_file.as_os_str());
+    let parent_session_path = pi_js_compat::node_fs::decode_node_path(parent_session_file.as_os_str());
+    write_trace_entries(
+        &parent_session_file,
+        &[json!({
+            "cwd": "/repo",
+            "id": "parent-session",
+            "timestamp": "2026-11-12T00:00:00.000Z",
+            "type": "session",
+            "version": 3,
+        })],
+    );
+    let identities = [("malformed", "{corrupt-json"), ("array", "[]")];
+    pi_coding_agent::core::session_control_db::with_control_db(&control_db_path, |db| {
+        for &(agent_id, process_identity) in &identities {
+            db.execute(
+                "INSERT INTO multi_agent_runtime_owners (
+                    session_path, agent_id, process_identity, owner_session_id, owner_agent_id
+                ) VALUES (?, ?, ?, ?, ?)",
+                rusqlite::params![
+                    &parent_session_path,
+                    agent_id,
+                    process_identity,
+                    "owner-session",
+                    Option::<String>::None,
+                ],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    for &(agent_id, _) in &identities {
+        let mut agent = empty_agent(agent_id);
+        agent.lifecycle = AgentLifecycle::Running;
+        let trace = pi_coding_agent::core::agent_lifecycle_trace::read_agent_lifecycle_trace(
+            &agent,
+            &[agent.clone()],
+            &control_db_path,
+            &parent_session_path,
+        )
+        .unwrap();
+        assert!(trace.ownership.is_some());
+        assert!(
+            pi_coding_agent::core::agent_lifecycle_trace::format_agent_lifecycle_trace(&trace)
+                .contains("process=unbound")
+        );
+    }
 }
 
 #[test]

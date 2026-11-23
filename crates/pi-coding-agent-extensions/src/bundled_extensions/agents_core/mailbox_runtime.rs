@@ -17,6 +17,7 @@ use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerErro
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentMailboxMessage, AgentSnapshot, ContactParentInput, MailboxMessageKindValue,
     MailboxMessageStatusValue, MultiAgentStore, RecordOutboundSessionMessageInput, SendMailboxMessageInput,
+    is_active_lifecycle,
 };
 use crate::core::session_control_db::{
     EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
@@ -191,7 +192,39 @@ pub fn send_agent_message(
     if let Some(target_error) = validate_explicit_runtime_target(store, params, ctx)? {
         return Ok(target_error);
     }
+    if let Some(sender_id) = sender.as_ref()
+        && let Some(closed_child_error) = closed_direct_child_message_result(store, sender_id, params)
+    {
+        return Ok(closed_child_error);
+    }
     send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent)
+}
+
+fn closed_direct_child_message_result(
+    store: &MultiAgentStore,
+    sender_id: &JsString,
+    params: &SendAgentMessageParams,
+) -> Option<AgentToolResult> {
+    let recipient = store.get_agent(&params.to_agent_id)?;
+    let is_direct_child = match recipient.parent_id.as_ref() {
+        Some(parent_id) => parent_id == sender_id,
+        None => sender_id == MAIN_THREAD_AGENT_ID,
+    };
+    if !is_direct_child || is_active_lifecycle(recipient.lifecycle) {
+        return None;
+    }
+
+    let mut result = tool_result(
+        JsString::from("Could not send agent message to ")
+            + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
+            + ": agent is closed; use attach_session_agent.",
+        json!({
+            "agent": store.get_agent(sender_id).unwrap_or_else(|| empty_agent(sender_id)),
+            "message": empty_direct_message(sender_id, &params.to_agent_id, &params.message),
+        }),
+    );
+    result.is_error = Some(true);
+    Some(result)
 }
 
 fn send_agent_message_from_current_sender(

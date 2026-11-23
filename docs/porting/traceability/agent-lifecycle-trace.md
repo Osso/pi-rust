@@ -6,10 +6,10 @@ Whole frozen `core/agent-lifecycle-trace.ts` at `4f9e6f8a4` maps to `core/agent_
 |---|---|---|
 | readAgentLifecycleTrace | read_agent_lifecycle_trace | differential_agent_lifecycle_trace reads same isolated SQLite and JSONL as frozen |
 | agentSnapshotEvent / descendantTraceEvents / listTraceDescendants | snapshot + BFS adjacency/visited set | root, child, grandchild and unrelated agent fixtures |
-| readRuntimeOwnership / parseProcessIdentity | readonly ownership query + parsed process value | owner main, session, pid/ticks/incarnation differential; 100.0 / -0 / 1e21 formatting RED reproduced JSON-number drift; shared JS parser/number formatter fixes it; float/-0/exponent/absent ownership cases; overflow pid/ticks fixtures reproduce nonfinite loss and now retain binary64 until formatting, serializing nonfinite fields as null (GREEN; finite-only mutant killed) |
+| readRuntimeOwnership / parseProcessIdentity | readonly ownership query + parsed process value | owner main, session, pid/ticks/incarnation differential; 100.0 / -0 / 1e21 formatting RED reproduced JSON-number drift; shared JS parser/number formatter fixes it; float/-0/exponent/absent ownership cases; overflow pid/ticks fixtures reproduce nonfinite loss and now retain binary64 until formatting, serializing nonfinite fields as null (GREEN; finite-only mutant killed); malformed JSON and arrays return unbound ownership (258073c32 Rust test) |
 | readTerminalOutboxEvents | per-root/descendant ordered rows | pending child event, attempts/error fields differential |
 | readParentAgentEvents / parentAgentEvent | real session-manager file entries | matching start/complete, child transcript reference |
-| readChildEndTurnEvents / childEndTurnEvent / readEndTurnReason | transcript ID/header/timestamp filter; successful end_turn only | successful and errored child end_turn fixtures |
+| readChildEndTurnEvents / childEndTurnEvent / readEndTurnReason | transcript ID/header and max(header timestamp, agent.createdAt) filter; successful end_turn only | successful and errored child end_turn fixtures; pre-agent entry excluded while equal/later entries remain (258073c32 Rust test) |
 | compareTraceEvents / TRACE_EVENT_ORDER | stable locale timestamp sort + kind priority | all events share a timestamp, exact ordered trace differential |
 | formatAgentLifecycleTrace / formatOwnership / formatTraceEvent | same formatting helpers | exact viewer text plus JSON differential |
 
@@ -17,9 +17,15 @@ Reader never mutates DB/transcripts. Ownership JSON uses the shared JavaScript p
 
 ## Successor audit
 
-All 402 frozen lines audited: readonly DB lifecycle, parent adjacency/BFS and stable ordering, agent snapshots, optional runtime ownership/process fields, ordered outbox mapping, parent custom records and lifecycle filtering, child transcript presence/header/session/timestamp filters, successful end_turn extraction, timestamp locale ordering plus kind priority, and every formatter branch. Missing transcripts use the shared session reader; mismatched headers produce no child events. Claimed/poisoned outbox statuses use the same direct fields and formatter as pending. No new discrepancy found on realistic inputs; no code change or new proof matrix was needed.
+The 2026-10-25 common-pin audit covered 402 frozen lines: readonly DB lifecycle, parent adjacency/BFS and stable ordering, agent snapshots, optional runtime ownership/process fields, ordered outbox mapping, parent custom records and lifecycle filtering, child transcript/header/session/timestamp filtering, successful end_turn extraction, timestamp locale ordering and formatters. The 258073c32 deltas are recorded below.
 
 Existing common-pin proof re-run: `cargo test -j3 -p pi-coding-agent --test suite_core_1 differential_agent_lifecycle_trace::` PASS, `/tmp/runtime-successor-lifecycle-trace.log`. The single test exercises seven same-DB/JSONL frozen viewer cases with exact JSON and displayed text; prior ownership number fixes remain covered. This module reads persistence through the shared already-proved codecs and writes none.
 
-- GAP: malformed ownership/transcript shapes, cycles/duplicate adversarial descendants, numeric extremes and exotic OS/runtime faults use the approved input/runtime gap; exact UTF-16 carriers are retained.
+## Re-pin delta 258073c32
+
+`readChildEndTurnEvents` filters at the later of the transcript header timestamp and `agent.createdAt`, so inherited/attached transcript entries from before agent creation are not lifecycle evidence. `parseProcessIdentity` returns unbound ownership for malformed JSON; arrays and other non-object values already do so in Rust.
+
+Proof: `agents_core_shared_viewer::lifecycle_trace_filters_child_end_turns_before_agent_creation` and `lifecycle_trace_maps_malformed_and_array_process_identity_to_unbound` pass 2/2; the existing same-DB frozen trace differential passes 1/1. Storage and agent test Clippy pass; `cargo check -p pi-coding-agent-storage` passes.
+
+- GAP: malformed transcript shapes, cycles/duplicate adversarial descendants, numeric extremes and exotic OS/runtime faults use the approved input/runtime gap; exact UTF-16 carriers are retained.
 No additional source bug was found. The output is a historical event list, not a reconciled lifecycle timeline.

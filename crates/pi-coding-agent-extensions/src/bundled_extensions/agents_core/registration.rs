@@ -2,7 +2,7 @@
 //! (`extensions/agents-core/src/registration.ts`).
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -16,7 +16,10 @@ use crate::core::extensions::types::{
 };
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
 
-use super::control_runtime::{CancelAgentParams, SteerAgentParams, cancel_agent, steer_agent};
+use super::control_runtime::{
+    CLOSE_ALL_AGENTS_EVENT, CancelAgentParams, CloseAllAgentsRequest, SteerAgentParams, cancel_agent, close_all_agents,
+    steer_agent,
+};
 use super::dispatch_runtime::{
     ActiveAgentDispatches, BackgroundSessionHandles, WaitingDesktopNotificationHandles,
     close_waiting_desktop_notification,
@@ -302,8 +305,9 @@ fn register_spawn_agent_tool(
         "Create a child agent record and optionally dispatch it through the multi-agent runtime.",
         Some(vec![
             "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\".".into(),
-            "Context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context.".into(),
-            "For scoped code changes, use agentType \"implement\"; for proof commands before completion, use agentType \"verifier\"; for final code review or second opinions, use agentType \"reviewer\".".into(),
+            "Child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox.".into(),
+            "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context.".into(),
+            "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions.".into(),
         ]),
         spawn_agent_schema(),
         Arc::new(move |tool_call_id, params, _signal, _on_update, ctx| {
@@ -439,6 +443,63 @@ fn register_wait_agents_tool(
     Ok(())
 }
 
+fn read_close_all_agents_request(
+    data: &JsValue,
+) -> Result<CloseAllAgentsRequest, pi_js_compat::callback_error::CallbackError> {
+    let owner_session_id = data
+        .get("ownerSessionId")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .ok_or_else(|| pi_js_compat::callback_error::CallbackError::new("Missing ownerSessionId"))?;
+    let reason = data
+        .get("reason")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .ok_or_else(|| pi_js_compat::callback_error::CallbackError::new("Missing reason"))?;
+    Ok(CloseAllAgentsRequest {
+        owner_session_id,
+        reason,
+    })
+}
+
+fn register_close_all_agents_event(
+    pi: &ExtensionApi,
+    registration: &AgentsCoreRegistrationContext,
+) -> Result<(), HandlerError> {
+    let store = Arc::clone(&registration.store);
+    let runtime_handles = registration.runtime_handles.clone();
+    let unsubscribe = pi
+        .events
+        .on_request(
+            &CLOSE_ALL_AGENTS_EVENT.into(),
+            Arc::new(move |request| {
+                if request.response.is_some() {
+                    return Ok(());
+                }
+                let close_request = read_close_all_agents_request(&request.data)?;
+                let store = Arc::clone(&store);
+                let runtime_handles = runtime_handles.clone();
+                request.response = Some(Box::pin(async move {
+                    let still_running = close_all_agents(&store, &runtime_handles, &close_request)
+                        .await
+                        .map_err(|error| error.message)?;
+                    pi_js_compat::js_json::to_value(&still_running).map_err(|error| JsString::from(error.to_string()))
+                }));
+                Ok(())
+            }),
+        )
+        .map_err(HandlerError::new)?;
+    pi.on_session_shutdown(move |_event, _ctx| {
+        let unsubscribe = Arc::clone(&unsubscribe);
+        Box::pin(async move {
+            unsubscribe();
+            Ok(None)
+        }) as crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })
+    .map_err(HandlerError::from)?;
+    Ok(())
+}
+
 fn register_cancel_agent_tool(
     pi: &ExtensionApi,
     registration: &AgentsCoreRegistrationContext,
@@ -451,13 +512,15 @@ fn register_cancel_agent_tool(
         "Close an agent through the multi-agent store using the current store revision.",
         None,
         cancel_agent_schema(),
-        Arc::new(move |_tool_call_id, params, _signal, _on_update, _ctx| {
+        Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
             let store = Arc::clone(&store);
             let runtime_handles = runtime_handles.clone();
             Box::pin(async move {
+                let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+                let owner_session_id = ctx.session_manager()?.get_session_id().to_owned();
                 let params: CancelAgentParams =
                     pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
-                cancel_agent(&store, &runtime_handles, &params).await
+                cancel_agent(&store, &runtime_handles, &params, &owner_session_id).await
             })
         }),
     ))?;
@@ -527,6 +590,7 @@ pub fn register_agents_core_tools(pi: &ExtensionApi, options: &MultiAgentExtensi
     let registration = create_registration_context(options);
     register_wait_slice_hooks(pi, &registration)?;
     register_session_start_hook(pi, &registration)?;
+    register_close_all_agents_event(pi, &registration)?;
     register_session_shutdown_hook(pi, &registration)?;
     register_background_command(pi, &registration)?;
     register_jobs_command(pi, &registration)?;

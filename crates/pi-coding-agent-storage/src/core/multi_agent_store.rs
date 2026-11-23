@@ -1806,6 +1806,60 @@ impl MultiAgentStore {
         Ok(AgentTranscriptCommandResult::Ok(Box::new(copy_agent(&updated))))
     }
 
+    pub fn rename_agent(
+        &self,
+        agent_id: &JsString,
+        display_name: &JsString,
+    ) -> Result<AgentTranscriptCommandResult, MultiAgentStoreError> {
+        let trimmed_display_name = display_name.trim();
+        let has_control_character = display_name.units().iter().any(|unit| {
+            matches!(
+                *unit,
+                0x0000..=0x001f | 0x007f..=0x009f | 0x2028 | 0x2029
+            )
+        });
+        if trimmed_display_name.is_empty() || has_control_character {
+            return Err(MultiAgentStoreError::new(
+                "Agent display name must be non-blank and contain no control or line separator characters",
+            ));
+        }
+
+        let current = self.lock().agents.get(agent_id).cloned();
+        let Some(current) = current else {
+            return Ok(AgentTranscriptCommandResult::NotFound {
+                agent_id: agent_id.clone(),
+            });
+        };
+        let target = self
+            .get_persistence_target()
+            .ok_or_else(|| MultiAgentStoreError::new("Renaming an agent requires a persisted store"))?;
+        // Frozen updateAgentMetadata samples the clock before persistence.
+        let _ = self.now()?;
+        let persisted = crate::core::session_control_db::update_multi_agent_agent_display_name(
+            &target.control_db_path,
+            &target.session_path,
+            agent_id,
+            &trimmed_display_name,
+        )?;
+        let persisted = persisted.ok_or_else(|| {
+            MultiAgentStoreError::new(js_format!(
+                "Persisted agent {} metadata update was rejected",
+                current.id
+            ))
+        })?;
+        let updated: AgentNode =
+            js_json::from_value(&persisted).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
+        {
+            let mut state = self.lock();
+            if !state.agents.contains_key(&updated.id) {
+                state.agent_order.push(updated.id.clone());
+            }
+            state.agents.insert(updated.id.clone(), updated.clone());
+        }
+        self.notify_agent_update_listeners(&current, &updated);
+        Ok(AgentTranscriptCommandResult::Ok(Box::new(copy_agent(&updated))))
+    }
+
     pub fn clear_agent_slot(
         &self,
         agent_id: &JsString,

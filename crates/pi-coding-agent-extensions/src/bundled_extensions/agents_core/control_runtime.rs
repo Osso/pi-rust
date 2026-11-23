@@ -30,6 +30,13 @@ use super::tool_results::{error_tool_result, tool_result};
 
 const CANCELLATION_SETTLEMENT_TIMEOUT_MS: u64 = 5_000;
 const MAIN_THREAD_AGENT_ID: &str = "main";
+pub const CLOSE_ALL_AGENTS_EVENT: &str = "agents:close-all";
+
+#[derive(Debug, Clone)]
+pub struct CloseAllAgentsRequest {
+    pub owner_session_id: JsString,
+    pub reason: JsString,
+}
 
 #[derive(Clone)]
 pub struct OwnedAgentRuntime {
@@ -127,6 +134,7 @@ pub async fn cancel_owned_agent_runtime(
     store: &Arc<MultiAgentStore>,
     runtime_handles: &MultiAgentRuntimeHandles,
     agent_id: &JsString,
+    owner_session_id: &JsString,
     reason: Option<&JsString>,
 ) -> Result<CancelReservedAgentResult, HandlerError> {
     let mut descendants: Vec<JsString> = store
@@ -143,6 +151,7 @@ pub async fn cancel_owned_agent_runtime(
             store,
             runtime_handles,
             &descendant,
+            owner_session_id,
             reason,
             suppress_terminal_notification,
         )
@@ -151,23 +160,64 @@ pub async fn cancel_owned_agent_runtime(
             return Ok(cancelled);
         }
     }
-    cancel_one_owned_agent_runtime(store, runtime_handles, agent_id, reason, None).await
+    cancel_one_owned_agent_runtime(store, runtime_handles, agent_id, owner_session_id, reason, None).await
+}
+
+pub fn running_child_agents(store: &MultiAgentStore) -> Vec<AgentSnapshot> {
+    store
+        .list_active_agents()
+        .into_iter()
+        .filter(|agent| {
+            agent
+                .transcript
+                .as_ref()
+                .and_then(|transcript| transcript.path.as_ref())
+                .is_some_and(|path| !path.is_empty())
+        })
+        .collect()
+}
+
+pub async fn close_all_agents(
+    store: &Arc<MultiAgentStore>,
+    runtime_handles: &MultiAgentRuntimeHandles,
+    request: &CloseAllAgentsRequest,
+) -> Result<Vec<AgentSnapshot>, HandlerError> {
+    for agent in running_child_agents(store) {
+        let Some(current) = store.get_agent(&agent.id) else {
+            continue;
+        };
+        if !is_active_lifecycle(current.lifecycle) {
+            continue;
+        }
+        let _ = cancel_owned_agent_runtime(
+            store,
+            runtime_handles,
+            &agent.id,
+            &request.owner_session_id,
+            Some(&request.reason),
+        )
+        .await?;
+    }
+    Ok(running_child_agents(store))
 }
 
 pub async fn cancel_agent(
     store: &Arc<MultiAgentStore>,
     runtime_handles: &MultiAgentRuntimeHandles,
     params: &CancelAgentParams,
+    owner_session_id: &JsString,
 ) -> Result<AgentToolResult, HandlerError> {
-    let cancelled =
-        cancel_owned_agent_runtime(store, runtime_handles, &params.agent_id, params.reason.as_ref()).await?;
+    let cancelled = cancel_owned_agent_runtime(
+        store,
+        runtime_handles,
+        &params.agent_id,
+        owner_session_id,
+        params.reason.as_ref(),
+    )
+    .await?;
     match cancelled {
         CancelReservedAgentResult::Ok { agent } => Ok(tool_result(
-            if agent.lifecycle == AgentLifecycle::Aborted {
-                JsString::from("Cancelled ") + &agent.display_name + "."
-            } else {
-                JsString::from("Cancellation requested for ") + &agent.display_name + "."
-            },
+            describe_cancellation(&agent),
             pi_js_compat::js_json!({"agent": agent, "reason": params.reason}),
         )),
         CancelReservedAgentResult::Err { error, agent } => {
@@ -327,6 +377,59 @@ pub fn steer_agent(
     }
 }
 
+pub fn close_idle_agent_without_runtime(
+    store: &Arc<MultiAgentStore>,
+    snapshot: &AgentSnapshot,
+    owner_session_id: &JsString,
+) -> Result<CancelReservedAgentResult, HandlerError> {
+    let Some(coordinator) = create_lifecycle_coordinator(store) else {
+        return Ok(CancelReservedAgentResult::Err {
+            error: CancelReservedError::RuntimeOwnershipUnavailable,
+            agent: Some(snapshot.clone()),
+        });
+    };
+    let acquired = coordinator
+        .acquire_attached_runtime(snapshot, owner_session_id)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    let crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Ok { agent, ownership } = acquired
+    else {
+        return Ok(CancelReservedAgentResult::Err {
+            error: CancelReservedError::RuntimeOwnershipUnavailable,
+            agent: Some(snapshot.clone()),
+        });
+    };
+    let aborted = coordinator
+        .acknowledge_cancellation(&OwnedLifecycleCommandInput {
+            agent: *agent,
+            ownership: *ownership,
+        })
+        .map_err(|error| HandlerError::new(error.message()))?;
+    let crate::core::lifecycle_coordinator::LifecycleCommandResult::Ok { agent: aborted } = aborted else {
+        return Ok(CancelReservedAgentResult::Err {
+            error: CancelReservedError::MutationRejected,
+            agent: Some(snapshot.clone()),
+        });
+    };
+    store
+        .publish_lifecycle_coordinator_snapshot(&aborted)
+        .map_err(|error| HandlerError::new(error.message))?;
+    Ok(CancelReservedAgentResult::Ok { agent: *aborted })
+}
+
+fn describe_cancellation(agent: &AgentSnapshot) -> JsString {
+    if agent.lifecycle == AgentLifecycle::Aborted {
+        return JsString::from("Cancelled ") + &agent.display_name + ".";
+    }
+    if is_active_lifecycle(agent.lifecycle) {
+        return JsString::from("Cancellation requested for ") + &agent.display_name + ".";
+    }
+    js_format!(
+        "{} already {}; nothing to cancel.",
+        agent.display_name,
+        lifecycle_name(agent.lifecycle)
+    )
+}
+
 fn steering_identity_unavailable(params: &SteerAgentParams) -> AgentToolResult {
     error_tool_result(
         "Could not steer agent: subagent runtime identity is unavailable.",
@@ -341,6 +444,7 @@ async fn cancel_one_owned_agent_runtime(
     store: &Arc<MultiAgentStore>,
     runtime_handles: &MultiAgentRuntimeHandles,
     agent_id: &JsString,
+    owner_session_id: &JsString,
     reason: Option<&JsString>,
     suppress_terminal_notification: Option<bool>,
 ) -> Result<CancelReservedAgentResult, HandlerError> {
@@ -350,6 +454,9 @@ async fn cancel_one_owned_agent_runtime(
             agent: None,
         });
     };
+    if !is_active_lifecycle(current.lifecycle) {
+        return Ok(CancelReservedAgentResult::Ok { agent: current });
+    }
     let reserved_runtime = runtime_handles
         .ownerships
         .lock()
@@ -357,6 +464,9 @@ async fn cancel_one_owned_agent_runtime(
         .get(agent_id)
         .cloned();
     let Some(reserved_runtime) = reserved_runtime else {
+        if current.lifecycle == AgentLifecycle::WaitingForInput {
+            return close_idle_agent_without_runtime(store, &current, owner_session_id);
+        }
         return request_persisted_detached_runtime_cancellation(
             store,
             &current,

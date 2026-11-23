@@ -18,6 +18,7 @@ type Step = {
 	idle?: boolean;
 	confirmed?: boolean;
 	activeAgents?: Array<Record<string, unknown>>;
+	closeAllResponse?: Array<Record<string, unknown>>;
 	inputs?: Array<string | null>;
 	runCommandResults?: Array<{ stdout: string; stderr: string; exitCode: number | null }>;
 	env?: Record<string, string>;
@@ -95,11 +96,33 @@ function createHarness(module: Record<string, unknown>, extension: string, calls
 	const flags = new Map<string, Record<string, unknown>>();
 	const shortcuts = new Map<string, Record<string, unknown>>();
 	const handlerOrder: string[] = [];
-	const state: { inputs: Array<string | null>; runCommandResults: Step["runCommandResults"]; renameError?: string } = {
+	const state: {
+		inputs: Array<string | null>;
+		runCommandResults: Step["runCommandResults"];
+		closeAllResponse?: Step["closeAllResponse"];
+		renameError?: string;
+	} = {
 		inputs: [],
 		runCommandResults: [],
 	};
-
+	const eventListeners = new Map<string, Array<(payload: unknown) => void>>();
+	const closeRequests: Array<Record<string, unknown>> = [];
+	const events = {
+		on(channel: string, handler: (payload: unknown) => void) {
+			const listeners = eventListeners.get(channel) ?? [];
+			listeners.push(handler);
+			eventListeners.set(channel, listeners);
+			return () => eventListeners.set(channel, (eventListeners.get(channel) ?? []).filter((entry) => entry !== handler));
+		},
+		emit(channel: string, payload: unknown) {
+			if (channel === "agents:close-all") {
+				const request = payload as { ownerSessionId?: unknown; reason?: unknown; closed?: Promise<unknown[]> };
+				closeRequests.push({ ownerSessionId: request.ownerSessionId, reason: request.reason });
+				if (state.closeAllResponse !== undefined) request.closed = Promise.resolve(state.closeAllResponse);
+			}
+			for (const handler of eventListeners.get(channel) ?? []) handler(payload);
+		},
+	};
 	const provision = async (
 		request: Record<string, unknown>,
 		values: string[],
@@ -120,6 +143,7 @@ function createHarness(module: Record<string, unknown>, extension: string, calls
 	};
 
 	const pi = {
+		events,
 		on(event: string, handler: (event: unknown, ctx: unknown) => unknown) {
 			handlerOrder.push(event);
 			const list = handlers.get(event) ?? [];
@@ -183,6 +207,8 @@ function createHarness(module: Record<string, unknown>, extension: string, calls
 	}
 
 	const makeCtx = (step: Step) => {
+		closeRequests.length = 0;
+		state.closeAllResponse = step.closeAllResponse;
 		state.inputs = [...(step.inputs ?? [])];
 		state.renameError = step.renameError;
 		state.runCommandResults = [...(step.runCommandResults ?? [])];
@@ -240,7 +266,7 @@ function createHarness(module: Record<string, unknown>, extension: string, calls
 		};
 	};
 
-	return { handlers, tools, commands, gates, flags, shortcuts, handlerOrder, makeCtx };
+	return { handlers, tools, commands, gates, flags, shortcuts, handlerOrder, makeCtx, closeRequests };
 }
 
 function registrations(h: ReturnType<typeof createHarness>) {
@@ -400,7 +426,9 @@ async function execute(request: Request, module: Record<string, unknown>) {
 		} catch (caught) {
 			error = normalizeError(caught);
 		}
-		results.push({ op: step.op, result, error, calls: callsRef.calls });
+		const output = { op: step.op, result, error, calls: callsRef.calls } as Record<string, unknown>;
+		if (h.closeRequests.length > 0) output.closeRequests = [...h.closeRequests];
+		results.push(output);
 	}
 	return results;
 }

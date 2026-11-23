@@ -1,13 +1,18 @@
 # Agents-core runtime
 
-The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at frozen `4f9e6f8a4`. Its [module trace](../porting/traceability/agents-core.md) maps source declarations, branches and proof.
+The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at frozen `4f9e6f8a4`; re-pin additions at `258073c32` are recorded in its [module trace](../porting/traceability/agents-core.md). The trace maps source declarations, branches and proof.
 
 ## What it must do
 
 ### Session construction
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
-- [x] Child tools include ask_questions/contact_parent/send_agent_message/end_turn when a profile restricts tools. Browser profiles also include read. Children cannot use change_working_directory or supervisor-only tools.
+- [x] Restricted child profiles retain `ask_questions`, `contact_parent`, `send_agent_message`, and `end_turn`. Child sessions exclude `rename_agent`, `set_session_name`, `change_working_directory`, and supervisor-only tools.
+- [x] Spawned and attached child sessions register `search_parent_session_history` for direct-parent history. It follows `end_turn`, precedes optional browser `read`, and precedes conditional `end_design`.
+- [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
+- [x] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
+- [x] The `spawn_agent` tool exposes the four current prompt guidelines in frozen order, with child-consultation limits and main-session-specific context/type defaults.
+- [x] The `attach_session_agent` schema includes the frozen descriptions for its `name`, `path`, and `sessionId` parameters.
 - [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
 - [x] Attached factories restore archived transcripts, validate their session identity and cwd, bind extensions, and leave settings creation to SDK. They do not apply a separate permission override.
 
@@ -18,38 +23,54 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
 - [x] Child construction and transcript errors fail explicitly. Resume reservation errors propagate after attachment admission; they do not become successful undispatched results. Shutdown and disposal run in source order; a child shutdown does not invalidate shared parent dispatches.
 
+### Agent naming
+
+- [x] The main extension registers `rename_agent` with the pinned schema and no-approval metadata. Child-session options exclude it, and child or agent-ID-required contexts reject direct calls.
+- [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, lifecycle, transcript, model and stored timestamp.
+- [x] Success returns the pinned confirmation text and `{ agentId, displayName }` details. Agent listing and a later completion notification use the new name.
+
 ### Coordination and lifecycle
 
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Captured agent order selects terminal wakes.
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
+- [x] A session with child-agent listeners but no main listener rejects `main`/`supervisor` sends; offline main-session mail stays queued, and child-ID routing still reaches the child.
+- [x] Historical traces exclude child `end_turn` entries before `max(session header timestamp, agent.createdAt)`; malformed persisted process-identity JSON renders as unbound ownership.
+- [x] Messages to a completed direct child return the closed-agent error for direct and session-addressed sends, without adding a store or runtime mailbox message.
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
+- [x] Closing an already-terminal agent reports its lifecycle; closing an idle `waiting_for_input` agent without a local runtime acquires attached ownership and records it aborted.
+- [x] The agents runtime claims `agents:close-all` synchronously, cancels active transcript-backed agents and descendants, returns the remaining active agents, and removes the request listener at session shutdown.
+- [x] A child `end_turn` requires a current-task public narration or successful parent delivery. It does not accept inherited or earlier-task reports; terminal summary extraction preserves the earlier report across a tool-free continuation.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
 - [x] Lifecycle mirror observer errors use the store's frozen diagnostic boundary. Background construction-failure notifications preserve exact UTF-16; terminal notification UI is resolved at completion and rejects through the existing uncaught boundary when stale.
 
 ## How it works
 
 - [Frozen symbol/branch trace and proof ledger](../porting/traceability/agents-core.md).
+- [`rename_agent` trace](../porting/traceability/agent-name-tool.md), [store persistence trace](../porting/traceability/multi-agent-store.md), [`end_design` trace](../porting/traceability/end-design-tool.md), and [parent-history search trace](../porting/traceability/search-current-session-history.md).
 - [Wait slice](agent-wait-slice.md), [mailbox tools](agent-mailbox-tools.md), [runtime acceptance](../porting/traceability/runtime-mailbox-acceptance.md).
 
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — public request routing, runtime handles, formatting and artifact roots.
-- `session_factories.rs`, `spawn_attach_runtime.rs` — child construction, profile admission, attachments and recovery.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs` and `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — main-thread rename registration, validation and persisted display-name update.
+- `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` — child construction, conditional design handoff, profile admission, attachments and recovery.
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
 - `wait_runtime.rs`, `mailbox_runtime.rs`, `registration.rs`, `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory differential, archive/metadata, profile/model and browser-read boundaries.
+- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, and exact profile/model/API-key errors.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages and shutdown.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
+- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle.
+- `agents_core_session_factories.rs` and `differential_agents_core_deterministic.rs` — child exclusion and full tool registration metadata.
 
 ## Known gaps (current cycle)
 
-None within the approved user-observable parity scope. See the module trace for standing native-extension/runtime exclusions.
+No current-cycle gap remains for the 258073c32 child-tool set: guarded `end_turn`, `search_parent_session_history`, browser `read`, and conditional `end_design` are registered in source order. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
 
 ## Out of scope
 
