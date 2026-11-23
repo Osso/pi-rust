@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 441, `gap` 23, `partial` 3, `todo` 379.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 442, `gap` 23, `partial` 3, `todo` 378.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -805,7 +805,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/utils/syntax-highlight.ts` | 152 | 1 | done | `crates/pi-coding-agent-base/src/utils/syntax_highlight/` | Re-pin delta: format multiline token content one nonempty line at a time; suite_interactive 13 tests + common-pin syntax renderer differential pass; targeted clippy clean. [Traceability](traceability/syntax-highlight.md). |
 | `coding-agent/src/utils/terminal-current-directory.ts` | 13 | 0 | done | `crates/pi-coding-agent-base/src/utils/terminal_current_directory.rs` | Differential 26006; focused tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/tools-manager.ts` | 67 | 3 | done | `crates/pi-coding-agent-base/src/utils/tools_manager.rs` | Whole common-pin PATH-only lookup/ensure; old managed-bin/config/HOME/HTTP/download/install code and tests removed. Eight frozen lookup/console/probe cases +explicit default-maxBuffer runtime-gap case, Android native unit, caller7/0 and workspace all-target0/0. Typed invalid tool values excluded. [Map](traceability/tools-manager.md). |
-| `coding-agent/src/utils/utf8-boundary.ts` | 31 | — | todo | — | new on master |
+| `coding-agent/src/utils/utf8-boundary.ts` | 31 | — | done | `crates/pi-coding-agent-tools/src/core/tools/bash.rs` | VERIFIED: New 258073c32 helper maps to Bash's existing per-pipe `Utf8BoundarySplitter`; the focused POSIX interleaving test and current-pin `differential_bash_tool` pass1/1 each. Existing [Bash spec](../specs/bash-tool.md) defines the behavior. [Traceability](traceability/bash.md). |
 | `coding-agent/src/utils/version-check.ts` | 80 | 1 | done | `crates/pi-coding-agent-base/src/utils/version_check.rs` | Whole common-pin audit; source release30 +676 compare/676 newer, native lossless2 and shared boundary11 GREEN. Direct Result errors, one fetch, flags, timeout signal, Fetch BOM/JSON and branded failures. Runtime-only truthful User-Agent gap. [Map](traceability/version-check.md). |
 | `coding-agent/src/utils/windows-self-update.ts` | 84 | 2 | done | `crates/pi-coding-agent-base/src/utils/windows_self_update.rs` | Injected shared-object list; 6 behavioral cases (layout, dedupe, move/copy-back, cleanup); re-run vs 4f9e6f8a4 pending |
 | `coding-agent/vitest.config.ts` | 37 | — | todo | — | re-pin 258073c32 delta; old status: gap; old Rust: —; Revalidated JS test-configuration waiver: setup/aliases/Node environment/timeout are not runtime behavior. [Trace](traceability/coding-agent-vitest-config.md). |
