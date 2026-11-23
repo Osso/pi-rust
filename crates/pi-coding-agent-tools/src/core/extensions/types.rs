@@ -2135,7 +2135,6 @@ pub enum ModelSelectSource {
     Set,
     Cycle,
     Restore,
-    Fallback,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

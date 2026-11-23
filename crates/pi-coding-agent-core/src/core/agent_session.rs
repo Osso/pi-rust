@@ -1067,7 +1067,6 @@ struct Inner {
     supervisor_review_cancellation_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     retry_attempt: AtomicU64,
     retry_abort_controller: Mutex<Option<AbortController>>,
-    quota_fallback_visited_providers: Mutex<HashSet<String>>,
     compaction_abort_controller: Mutex<Option<AbortController>>,
     auto_compaction_abort_controller: Mutex<Option<AbortController>>,
     compaction_retry: Mutex<CompactionRetryState>,
@@ -1502,7 +1501,6 @@ impl AgentSession {
             supervisor_review_cancellation_handler: Mutex::new(None),
             retry_attempt: AtomicU64::new(0),
             retry_abort_controller: Mutex::new(None),
-            quota_fallback_visited_providers: Mutex::new(HashSet::new()),
             compaction_abort_controller: Mutex::new(None),
             auto_compaction_abort_controller: Mutex::new(None),
             compaction_retry: Mutex::new(CompactionRetryState::default()),
@@ -4270,7 +4268,6 @@ impl AgentSession {
                 }
                 self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
                 self.inner.length_recovery_attempted.store(false, Ordering::SeqCst);
-                lock(&self.inner.quota_fallback_visited_providers).clear();
                 let text = user_message_text(&user.content);
                 if text.is_empty() {
                     return;
@@ -4417,9 +4414,6 @@ impl AgentSession {
             let AgentMessage::Assistant(assistant) = message else {
                 continue;
             };
-            if self.find_quota_fallback_model(assistant)?.is_some() {
-                return Ok(true);
-            }
             let settings = lock(&self.inner.settings_manager)
                 .get_retry_settings()
                 .map_err(|failure| error(failure.message().clone()))?;
@@ -5565,60 +5559,6 @@ impl AgentSession {
             return false;
         }
         pi_ai::utils::retry::is_retryable_assistant_error(message)
-    }
-
-    fn find_quota_fallback_model(
-        &self,
-        message: &AssistantMessage,
-    ) -> Result<Option<Model>, pi_js_compat::node_error::NativeNodeError> {
-        use crate::core::codex_quota_fallback::{CODEX_FALLBACK_PROVIDERS, is_quota_exhaustion_error};
-
-        if !is_quota_exhaustion_error(message) {
-            return Ok(None);
-        }
-        let current_model = self.inner.agent.model();
-        if message.provider != current_model.provider || message.model != current_model.id {
-            return Ok(None);
-        }
-        let Some((_, providers)) = CODEX_FALLBACK_PROVIDERS
-            .iter()
-            .find(|(provider, _)| *provider == message.provider)
-        else {
-            return Ok(None);
-        };
-        for provider in providers {
-            if lock(&self.inner.quota_fallback_visited_providers).contains(*provider) {
-                continue;
-            }
-            if let Some(fallback) = self.inner.model_registry.find(*provider, &message.model)
-                && self.inner.model_registry.has_configured_auth(&fallback)?
-            {
-                return Ok(Some(fallback));
-            }
-        }
-        Ok(None)
-    }
-
-    async fn prepare_quota_fallback(&self, message: &AssistantMessage) -> Result<bool, AgentSessionError> {
-        let Some(fallback_model) = self.find_quota_fallback_model(message)? else {
-            return Ok(false);
-        };
-        lock(&self.inner.quota_fallback_visited_providers).insert(message.provider.clone());
-        let messages = self.inner.agent.messages();
-        if matches!(messages.last(), Some(AgentMessage::Assistant(_))) {
-            self.inner.agent.truncate_messages(messages.len() - 1);
-        }
-        let previous_model = self.inner.agent.model();
-        self.inner.agent.set_model(fallback_model.clone());
-        lock(&self.inner.session_manager)
-            .set_session_model(
-                &JsString::from(&fallback_model.provider),
-                &JsString::from(&fallback_model.id),
-            )
-            .map_err(AgentSessionError::from)?;
-        self.emit_model_select(&fallback_model, Some(&previous_model), ModelSelectSource::Fallback)
-            .await;
-        Ok(true)
     }
 
     async fn prepare_retry(&self, message: &AssistantMessage) -> Result<bool, AgentSessionError> {

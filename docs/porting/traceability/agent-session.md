@@ -119,10 +119,10 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
   clamping, `cycleThinkingLevel`, queue modes, extension `model_select` /
   `thinking_level_select`, control-db model/thinking persistence. Control-db
   write failures propagate (`set_model`, `cycle_model`, `set_thinking_level`,
-  `cycle_thinking_level`, quota fallback) as the source throws; the approval
+  `cycle_thinking_level`) as the source throws; the approval
   reviewer cannot reject through its `Option`-returning hook, so a goal-read
   error blocks the tool call (fail closed, recorded in `session-manager.md`).
-- Retry: `_isRetryableError`, quota fallback, `_prepareRetry`, `auto_retry_*` events,
+- Retry: `_isRetryableError`, `_prepareRetry`, `auto_retry_*` events,
   `notifyProviderRetry`.
 - Compaction: `compact`, `_checkCompaction`, `_runAutoCompaction`, `appendCompaction`,
   context estimate, materialization, abort hooks, compaction extension overrides.
@@ -302,9 +302,9 @@ Frozen :4120–4326 audited against native model selection, scope cycling, think
 
 Whole-module re-pin remains partial: prompting/queues/hooks, compaction/retry, branching/tree, bash/export and event audit still open; runtime helper wiring awaits the activity-detail lane. Runtime scheduling and adversarial input gaps follow the repository parity bar.
 
-## Re-pin quota fallback (2026-10-25)
+## Session-level Codex quota fallback removed (2026-11-23)
 
-Frozen :1514,5650–5691 now uses the existing shared `codex_quota_fallback` map/predicate, a provider-visited set cleared on each user message, ordered authenticated fallback lookup across all three accounts, source-preserving assistant removal, model persistence and the `model_select` fallback event. Deleted the old two-provider pair helper, duplicate quota matcher and single-attempt boolean. Actual-frozen `quota_fallback_visits_all_three_accounts_once_like_frozen` stamps each error through a distinct account-owned Faux core, records requested providers and compares final model; both sides must visit codex → gc → team exactly once. RED `/tmp/repin-agent-session-quota-red6.log` proves native stopped at gc while frozen reached team. Earlier fixture probes are not proof: a shared Faux core overwrote error provider metadata with the initial account.
+The 2026-10-25 entry described pre-removal source and was wrong for the locked pin. VERIFIED: source commit `7370862a76504ecfd172574ecf433d22f1fed4a3` (`fix(coding-agent): remove session-level OpenAI quota fallback`) deletes `_findQuotaFallbackModel`, `_prepareQuotaFallback`, visited-provider state and fallback `model_select` emission from `packages/coding-agent/src/core/agent-session.ts`; `git merge-base --is-ancestor 7370862a76504ecfd172574ecf433d22f1fed4a3 258073c32` succeeds. The pinned `AgentSession` does not switch accounts after quota exhaustion. Keep `codex-quota-fallback.ts` for supervisor request evaluation. Native `codex_quota_exhaustion_does_not_select_other_accounts_like_frozen` compares the provider sequence with the pinned session oracle; `packages/coding-agent/test/agent-session-retry.test.ts` also asserts no account selection for Codex quota errors.
 
 ## Re-pin tool activity detail wiring (2026-10-25)
 
