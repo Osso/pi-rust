@@ -35,6 +35,9 @@ try:
     for cycle in range(case['cycles']):
         ready = line()
         if ready != 'READY': raise RuntimeError('unexpected fixture output: ' + ready)
+        if case.get('same_size_sigwinch'):
+            os.kill(child.pid, signal.SIGWINCH)
+            time.sleep(.05)
         if case['kind'] == 'kitty':
             send(b'\x1b[?7'); time.sleep(.025); send(b'u')
         else: send(b'\x1b[?62;4;52c')
@@ -44,7 +47,7 @@ try:
         else: send(b'a')
         send('\x1b[200~paste🙂\x1b[201~'.encode())
         time.sleep(.025)
-        if pty:
+        if pty and not case.get('same_size_sigwinch'):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 7+cycle, 30+cycle, 0, 0))
             time.sleep(.04)
         send(b'q')
@@ -161,4 +164,14 @@ fn main() {
         assert_eq!(actual, expected, "case {case}");
         println!("passed real stream case {case}");
     }
+    let signal_case = json!({"kind":"kitty","cycles":1,"utf8":false,"same_size_sigwinch":true});
+    let actual = drive(rust, &signal_case);
+    assert!(actual.get("error").is_none(), "Rust same-size SIGWINCH: {actual}");
+    let sizes: Vec<[usize; 2]> = serde_json::from_value(actual["results"][0]["sizes"].clone()).unwrap();
+    assert_eq!(
+        sizes,
+        vec![[20, 5], [20, 5]],
+        "startup and same-size SIGWINCH must both request resize"
+    );
+    println!("passed same-size SIGWINCH case");
 }

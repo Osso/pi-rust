@@ -18,13 +18,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+#[cfg(unix)]
+use tokio::signal::unix::{SignalKind, signal};
 
 use crate::native_modifiers::{ModifierKey, is_native_modifier_pressed};
 use crate::stdin_buffer::{StdinBuffer, StdinBufferEvent, StdinBufferOptions};
 
 const TERMINAL_PROGRESS_KEEPALIVE: Duration = Duration::from_millis(1000);
 const TERMINAL_PROGRESS_ACTIVE_SEQUENCE: &str = "\x1b]9;4;3\x07";
-const TERMINAL_PROGRESS_CLEAR_SEQUENCE: &str = "\x1b]9;4;0;\x07";
+const TERMINAL_PROGRESS_CLEAR_SEQUENCE: &str = "\x1b]9;4;0\x07";
 const APPLE_TERMINAL_SHIFT_ENTER_SEQUENCE: &str = "\x1b[13;2u";
 const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS: u32 = 7;
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT: Duration = Duration::from_millis(150);
@@ -394,6 +396,105 @@ fn restore_process_terminal(state: &TerminalRestoreState) -> std::io::Result<()>
     stdout.flush()
 }
 
+#[cfg(unix)]
+struct ResizeSignalListener {
+    events: Receiver<()>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+impl ResizeSignalListener {
+    fn start() -> std::io::Result<Self> {
+        let (event_sender, events) = channel();
+        let (stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
+        let (ready_sender, ready_receiver) = std::sync::mpsc::sync_channel(1);
+        let thread = spawn_resize_signal_listener(event_sender, stop_receiver, ready_sender)?;
+        let registration = ready_receiver.recv().unwrap_or_else(|error| Err(error.to_string()));
+        if let Err(error) = registration {
+            let _ = stop_sender.send(());
+            let _ = thread.join();
+            return Err(std::io::Error::other(error));
+        }
+        Ok(Self {
+            events,
+            stop: Some(stop_sender),
+            thread: Some(thread),
+        })
+    }
+
+    fn take_pending(&self) -> usize {
+        self.events.try_iter().count()
+    }
+}
+
+#[cfg(unix)]
+fn spawn_resize_signal_listener(
+    event_sender: std::sync::mpsc::Sender<()>,
+    stop_receiver: tokio::sync::oneshot::Receiver<()>,
+    ready_sender: std::sync::mpsc::SyncSender<Result<(), String>>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("pi-tui-resize-signal".to_owned())
+        .spawn(move || run_resize_signal_listener(event_sender, stop_receiver, ready_sender))
+}
+
+#[cfg(unix)]
+fn run_resize_signal_listener(
+    event_sender: std::sync::mpsc::Sender<()>,
+    stop_receiver: tokio::sync::oneshot::Receiver<()>,
+    ready_sender: std::sync::mpsc::SyncSender<Result<(), String>>,
+) {
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = ready_sender.send(Err(error.to_string()));
+            return;
+        }
+    };
+    runtime.block_on(listen_for_resize_signal(event_sender, stop_receiver, ready_sender));
+}
+
+#[cfg(unix)]
+async fn listen_for_resize_signal(
+    event_sender: std::sync::mpsc::Sender<()>,
+    mut stop_receiver: tokio::sync::oneshot::Receiver<()>,
+    ready_sender: std::sync::mpsc::SyncSender<Result<(), String>>,
+) {
+    let mut signals = match signal(SignalKind::window_change()) {
+        Ok(signals) => signals,
+        Err(error) => {
+            let _ = ready_sender.send(Err(error.to_string()));
+            return;
+        }
+    };
+    if ready_sender.send(Ok(())).is_err() {
+        return;
+    }
+    loop {
+        tokio::select! {
+            _ = &mut stop_receiver => break,
+            received = signals.recv() => {
+                if received.is_none() || event_sender.send(()).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ResizeSignalListener {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("resize signal listener must stop");
+        }
+    }
+}
+
 /// Real terminal over stdin/stdout.
 pub struct ProcessTerminal {
     output: Box<dyn Write>,
@@ -413,6 +514,8 @@ pub struct ProcessTerminal {
     stdin_utf8_buffer: Vec<u8>,
     pending_events: Vec<TerminalEvent>,
     last_size: Option<(u16, u16)>,
+    #[cfg(unix)]
+    resize_signal: Option<ResizeSignalListener>,
     progress_active: bool,
     progress_last_keepalive: Instant,
     clock_now: Instant,
@@ -444,6 +547,8 @@ impl ProcessTerminal {
             stdin_utf8_buffer: Vec::new(),
             pending_events: Vec::new(),
             last_size: None,
+            #[cfg(unix)]
+            resize_signal: None,
             progress_active: false,
             progress_last_keepalive: Instant::now(),
             clock_now: Instant::now(),
@@ -745,9 +850,16 @@ impl ProcessTerminal {
 
     fn check_resize(&mut self) {
         let size = terminal_size();
-        if size != self.last_size {
+        let changed = size != self.last_size;
+        if changed {
             self.last_size = size;
-            if size.is_some() {
+        }
+        if changed && size.is_some() {
+            self.pending_events.push(TerminalEvent::Resize);
+        }
+        #[cfg(unix)]
+        if let Some(listener) = &self.resize_signal {
+            for _ in 0..listener.take_pending() {
                 self.pending_events.push(TerminalEvent::Resize);
             }
         }
@@ -768,6 +880,10 @@ enum KeyboardProtocolRead {
 
 impl Terminal for ProcessTerminal {
     fn start(&mut self) -> Result<(), CallbackError> {
+        #[cfg(unix)]
+        let resize_signal = Some(ResizeSignalListener::start().map_err(|error| {
+            CallbackError::from_error("Failed to listen for terminal resize signals".into(), error)
+        })?);
         self.was_raw = if rustix::termios::isatty(std::io::stdin()) {
             Some(open_stdin_raw()?)
         } else {
@@ -776,6 +892,11 @@ impl Terminal for ProcessTerminal {
         self.publish_terminal_restore();
         self.write(BRACKETED_PASTE_ENABLE);
         self.last_size = terminal_size();
+        #[cfg(unix)]
+        {
+            self.resize_signal = resize_signal;
+            self.pending_events.push(TerminalEvent::Resize);
+        }
         self.start_stdin_reader();
         self.query_and_enable_kitty_protocol();
         Ok(())
@@ -787,6 +908,10 @@ impl Terminal for ProcessTerminal {
 
     fn stop(&mut self) -> Result<(), CallbackError> {
         self.write(self.stop_sequences());
+        #[cfg(unix)]
+        {
+            self.resize_signal = None;
+        }
         self.progress_active = false;
         self.clear_keyboard_protocol_negotiation_buffer();
         self.keyboard_protocol_pushed = false;
