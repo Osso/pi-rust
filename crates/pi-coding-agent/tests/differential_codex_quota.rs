@@ -24,6 +24,12 @@ fn quota_detection_and_provider_order_match_frozen() {
         "billing exhausted",
         "billing exhausted soon",
         "billing  quota",
+        "Insufficient Balance",
+        "Insufficient credits",
+        "requires more credits",
+        "credit_balance_exhausted",
+        "billing",
+        "https://platform.openai.com/account/billing",
         "unrelated refusal",
         "usage\nlimit",
     ];
