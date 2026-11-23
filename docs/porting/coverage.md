@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 345, `gap` 20, `partial` 0, `todo` 481.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 346, `gap` 20, `partial` 0, `todo` 480.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -598,7 +598,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/session-control-db/detached-job-recovery.ts` | 421 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/helpers.ts` | 62 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/{mod,sessions,retention,schema}.rs` | Audited extracted transaction, canonical-mailbox, name-normalization, process-identity and terminal-table helpers. Existing transaction, Unicode-name, mailbox/migration and retention tests cover runtime behavior; malformed persisted identities and rollback failures are recorded gaps. Type-only row shapes add no runtime behavior. [Trace](traceability/session-control-db.md#shared-helper-extraction-helpers-ts). |
 | `coding-agent/src/core/session-control-db/incoming-control.ts` | 112 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/incoming.rs` | Optional target on enqueue; claim only messages for the current session or no target, and supersede only other eligible messages. Bidirectional Rust/TS proof: `repin_control_reciprocal::incoming_messages_route_by_session_across_implementations`; existing status and lossless-content tests pass. [Trace](traceability/session-control-db.md). |
-| `coding-agent/src/core/session-control-db/incoming-history.ts` | 134 | — | todo | — | new on master |
+| `coding-agent/src/core/session-control-db/incoming-history.ts` | 134 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/sessions.rs` | Last assistant message and prompt-history operations map to the native session module. Empty-database migration now returns persisted, trimmed, deduplicated rows, as in the current source. Bidirectional actual-source/Rust proof covers the migration result and stored rows. [Trace](traceability/session-control-db.md#incoming-history-extraction). |
 | `coding-agent/src/core/session-control-db/migrations.ts` | 571 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/schema.rs` | Add/drop column batches recheck under `BEGIN IMMEDIATE`; covers `name_revision`, `reply_to_json`, `target_session_id`; 4 migration tests plus concurrent-open and exact schema/PRAGMA proofs pass. [Trace](traceability/session-control-db.md). |
 | `coding-agent/src/core/session-control-db/multi-agent-agent-updates.ts` | 227 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/multi-agent-attachment.ts` | 344 | — | todo | — | new on master |

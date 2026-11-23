@@ -43,6 +43,14 @@ The current-pin module's storage exports map to `get_control_db_path` (`mod.rs`)
 
 Scope note: `cli/control-command.ts` uses this helper to target `pi control send --pid`. The parent assigned that caller to the CLI lane. This storage row closes the API only; it does not close the CLI caller or claim its user-visible behavior is ported.
 
+## Incoming history extraction (`incoming-history.ts`)
+
+`writeLastMessage`/`readLastMessage` and prompt-history operations map to `sessions.rs`. The stored last-message row is returned only when its role is `assistant`. Prompt recording trims content and skips empty/consecutive duplicates; history reads order by descending row ID and use the supplied limit.
+
+The current source changed the successful empty-database migration result from the former monolith: after all prepared rows are inserted, it returns `readPromptHistoryRows(db, limit)`, not the raw legacy slice. Rust now rereads the persisted rows on that branch. It keeps the frozen raw-slice result when preparation yields no rows and reads the current DB if another writer inserted rows first.
+
+`differential_control_db::prompt_history_migration_matches_trimmed_persisted_rows_bidirectionally` uses separate actual-source and Rust databases, compares the migration result, then cross-reads each database with the other runtime. Its RED exposed raw Rust output `[' one ', 'two', 'two', 'three ']` against source output `['one', 'two', 'three']`; GREEN: `/tmp/pi-rust-repin2/storage/test-incoming-history-reciprocal.log`. `session_control_db::prompt_history_deduplicates_and_migrates_legacy_entries` passes with the updated expected return at `/tmp/pi-rust-repin2/storage/test-incoming-history-native.log`.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.
