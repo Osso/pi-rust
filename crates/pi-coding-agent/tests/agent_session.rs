@@ -4321,10 +4321,8 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
             event_sink.lock().unwrap().push(format!("start:{}", event.reason));
         }
         AgentSessionEvent::CompactionEnd(event) => {
-            event_sink
-                .lock()
-                .unwrap()
-                .push(format!("end:{}:error={}", event.reason, event.error_message.is_some()));
+            let error = event.error_message.as_ref().map(encode_node_utf8).unwrap_or_default();
+            event_sink.lock().unwrap().push(format!("end:{}:{error}", event.reason));
         }
         _ => {}
     }));
@@ -4335,6 +4333,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         end_turn_at("second", now - due_delay_ms + 60_000.0),
         tool_call_response("slow", json!({}), "slow-call"),
         end_turn_at("after-tool", now - due_delay_ms + 300_000.0),
+        faux_assistant_message("idle summary", Default::default()).into(),
         faux_assistant_message("idle summary", Default::default()).into(),
     ]);
     fixture
@@ -4373,12 +4372,10 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     let branch = fixture.session.session_manager().get_branch(None);
     let mut settings = pi_coding_agent::core::compaction::DEFAULT_COMPACTION_SETTINGS;
     settings.keep_recent_messages = 3.0;
-    assert!(
-        pi_coding_agent::core::compaction::prepare_compaction(&branch, settings)
-            .unwrap()
-            .is_some(),
-        "after-tool branch is compactable"
-    );
+    let preparation = pi_coding_agent::core::compaction::prepare_compaction(&branch, settings)
+        .unwrap()
+        .expect("after-tool branch is compactable");
+    assert!(preparation.is_split_turn, "fixture needs both split-turn summaries");
     tokio::time::advance(std::time::Duration::from_secs(301)).await;
     let settled = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while idle_compaction_count(&fixture) == 0 {
@@ -4392,6 +4389,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         *compaction_events.lock().unwrap()
     );
     assert_eq!(idle_compaction_count(&fixture), 1);
+    assert_eq!(*compaction_events.lock().unwrap(), vec!["start:idle", "end:idle:"]);
     fixture.session.dispose();
 }
 
