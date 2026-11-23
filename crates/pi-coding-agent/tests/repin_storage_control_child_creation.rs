@@ -268,7 +268,7 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
     );
     assert!(native_ownership(&native_path, "failed-child").is_null());
 
-    let expected_outbox = json!([{
+    let expected_outbox = vec![json!({
         "session_path": SESSION_PATH,
         "agent_id": "failed-child",
         "terminal_revision": 1,
@@ -279,7 +279,7 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
         "attempt_count": 0,
         "last_error": null,
         "updated_at": SAFE_TIME
-    }]);
+    })];
     let source_outbox = source_outbox_rows(&mut source, source_path, "failed-child");
     let native_outbox = native_outbox_rows(&native_path, "failed-child");
     assert_eq!(source_outbox, expected_outbox);
