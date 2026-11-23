@@ -28,6 +28,9 @@ const CP_TAB: i64 = 9;
 const CP_ENTER: i64 = 13;
 const CP_SPACE: i64 = 32;
 const CP_BACKSPACE: i64 = 127;
+const CP_C1_CONTROL_END: i64 = 159;
+const CP_KITTY_FUNCTIONAL_START: i64 = 57344;
+const CP_KITTY_FUNCTIONAL_END: i64 = 63743;
 const CP_KP_ENTER: i64 = 57414;
 
 const CP_UP: i64 = -1;
@@ -352,8 +355,9 @@ fn matches_kitty_sequence(data: &str, expected_codepoint: i64, expected_modifier
         .is_some_and(|key| i64::from(key) == expected_codepoint)
     {
         let is_latin_letter = (97..=122).contains(&normalized_codepoint);
+        let is_digit = (48..=57).contains(&normalized_codepoint);
         let is_known_symbol = is_symbol_codepoint(normalized_codepoint);
-        if !is_latin_letter && !is_known_symbol {
+        if !is_latin_letter && !is_digit && !is_known_symbol {
             return true;
         }
     }
@@ -665,12 +669,9 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
 
     match parsed.key.as_str() {
         "escape" | "esc" => {
-            if modifier != 0 {
-                return false;
-            }
-            data == "\x1b"
-                || matches_kitty_sequence(data, CP_ESCAPE, 0)
-                || matches_modify_other_keys(data, CP_ESCAPE, 0)
+            (modifier == 0 && data == "\x1b")
+                || matches_kitty_sequence(data, CP_ESCAPE, modifier)
+                || matches_modify_other_keys(data, CP_ESCAPE, modifier)
         }
         "space" => {
             if !is_kitty_protocol_active() {
@@ -920,7 +921,10 @@ fn match_single_key(data: &str, parsed: &ParsedKeyId, modifier: i64) -> bool {
         return true;
     }
 
-    if modifier == MOD_ALT && (is_digit || (!is_kitty_protocol_active() && is_letter)) && data == format!("\x1b{key}") {
+    if modifier == MOD_ALT
+        && (is_digit || (!is_kitty_protocol_active() && (is_letter || SYMBOL_KEYS.contains(key))))
+        && data == format!("\x1b{key}")
+    {
         return true;
     }
 
@@ -1045,6 +1049,13 @@ fn parse_ascii_key(data: &str) -> Option<String> {
         return Some("shift+enter".to_string());
     }
 
+    if matches_legacy_sequence(data, LEGACY_HOME) {
+        return Some("home".to_string());
+    }
+    if matches_legacy_sequence(data, LEGACY_END) {
+        return Some("end".to_string());
+    }
+
     if let Some(key_id) = legacy_sequence_key_id(data) {
         return Some(key_id.to_string());
     }
@@ -1103,9 +1114,9 @@ fn parse_ascii_key(data: &str) -> Option<String> {
             let digit = char::from_u32(u32::from(code))?;
             return Some(format!("alt+{digit}"));
         }
-        if !is_kitty_protocol_active() && (97..=122).contains(&code) {
-            let letter = char::from_u32(u32::from(code))?;
-            return Some(format!("alt+{letter}"));
+        if !is_kitty_protocol_active() && ((97..=122).contains(&code) || is_symbol_codepoint(i64::from(code))) {
+            let key = char_from_utf16_code(i64::from(code))?;
+            return Some(format!("alt+{key}"));
         }
     }
 
@@ -1149,7 +1160,10 @@ fn decode_ascii_kitty_printable(data: &str) -> Option<JsString> {
         effective_codepoint = i64::from(shifted_key);
     }
     effective_codepoint = normalize_kitty_functional_codepoint(effective_codepoint);
-    if effective_codepoint < 32 {
+    if effective_codepoint < CP_SPACE
+        || (CP_BACKSPACE..=CP_C1_CONTROL_END).contains(&effective_codepoint)
+        || (CP_KITTY_FUNCTIONAL_START..=CP_KITTY_FUNCTIONAL_END).contains(&effective_codepoint)
+    {
         return None;
     }
 
@@ -1162,7 +1176,7 @@ fn decode_modify_other_keys_printable(data: &str) -> Option<JsString> {
     if modifier & !MOD_SHIFT != 0 {
         return None;
     }
-    if parsed.codepoint < 32 {
+    if parsed.codepoint < CP_SPACE || (CP_BACKSPACE..=CP_C1_CONTROL_END).contains(&parsed.codepoint) {
         return None;
     }
     native_codepoint(parsed.codepoint)
