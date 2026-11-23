@@ -77,6 +77,7 @@ pub type ProcessRestarter =
 pub struct ProcessRestartOptions {
     pub session_file: JsString,
     pub prompt: Option<pi_js_compat::js_json::JsString>,
+    pub interrupted_run: bool,
 }
 
 /// `fork` position.
@@ -775,6 +776,7 @@ impl AgentSessionRuntime {
         notice: Option<&pi_js_compat::js_json::JsString>,
         process: bool,
     ) -> Result<(), CallbackError> {
+        let interrupted_run = self.session().is_streaming();
         let previous_session_file = self.session().session_file();
         let current_session_file = self.session().session_file();
         let is_persisted = self.session().session_manager().is_persisted();
@@ -793,6 +795,7 @@ impl AgentSessionRuntime {
             return restarter(ProcessRestartOptions {
                 session_file,
                 prompt: notice.cloned(),
+                interrupted_run,
             })
             .await;
         }
@@ -810,12 +813,14 @@ impl AgentSessionRuntime {
         let mut session_manager = session_manager;
         crate::core::self_restart::resolve_restart_interrupted_tool_calls(&mut session_manager)?;
         if let Some(notice) = notice.filter(|notice| !notice.is_empty()) {
+            let mut details = JsObject::new();
+            details.insert("interruptedRun".into(), JsValue::Bool(interrupted_run));
             session_manager
                 .append_custom_message_entry(
                     &"self_restart".into(),
                     pi_agent_core::harness::messages::CustomMessageContent::Text(notice.clone()),
                     true,
-                    None,
+                    Some(JsValue::Object(details)),
                 )
                 .map_err(CallbackError::from)?;
         }

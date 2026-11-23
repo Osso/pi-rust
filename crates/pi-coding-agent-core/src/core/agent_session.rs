@@ -928,13 +928,20 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
     let mut last_message_index = messages.len() as isize - 1;
     while last_message_index >= 0 {
         let message = &messages[last_message_index as usize];
-        let is_self_restart = matches!(
-            message,
-            AgentMessage::Custom(object)
-                if object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("self_restart"))
-        );
-        if !is_self_restart {
+        let AgentMessage::Custom(object) = message else {
             break;
+        };
+        if object.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("self_restart")) {
+            break;
+        }
+        let interrupted_run = object
+            .get("details")
+            .and_then(JsValue::as_object)
+            .and_then(|details| details.get("interruptedRun"))
+            .and_then(JsValue::as_bool)
+            == Some(true);
+        if interrupted_run {
+            return true;
         }
         last_message_index -= 1;
     }
