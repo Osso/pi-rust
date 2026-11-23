@@ -57,6 +57,29 @@ The current source changed the successful empty-database migration result from t
 
 `differential_control_db::detached_artifact_listing_reads_source_and_rust_databases` verifies TypeScript writes/Rust reads, then Rust writes/TypeScript reads. It covers eligible and excluded lifecycle, label and cutoff rows, ordering, and `futureData` retention. GREEN: `/tmp/pi-rust-repin2/storage/test-detached-artifacts-diff-green.log`. The native filter test passes at `/tmp/pi-rust-repin2/storage/test-detached-artifacts-native.log`. Malformed-object validation remains in the open `codecs.ts` audit; the separate detached-job cleanup row remains open.
 
+## Codec extraction (`codecs.ts`)
+
+The 19 function bodies were compared with the former `4f9e6f8a4` monolith. The current `258073c32` source changes only `assertRuntimeMailboxRouting` in this set: an empty input host now falls back with `input.recipientHost || hostname()` rather than nullish coalescing. Rust uses the same nonempty-host fallback.
+
+| Source export | Rust mapping |
+|---|---|
+| `addRuntimeMailboxRouting`, `assertRuntimeMailboxRouting` | `schema.rs`; enqueue/compare callers in `mailbox.rs` |
+| `stripRuntimeMailboxDeliveryState` | `mailbox.rs::strip_runtime_mailbox_delivery_state` |
+| `nullableStringField`, `optionalStringField`, `requireStringField` | `mod.rs::require_native_string_field` and `runtime_mailbox_message_from_canonical_row` |
+| `toRuntimeMailboxMessageKind`, `toRuntimeMailboxMessageStatus` | `mod.rs::to_runtime_mailbox_message_kind`, `to_runtime_mailbox_message_status` |
+| `parseSteeringCheckpoint`, `parseFileRefs` | `mod.rs::parse_steering_checkpoint`, `parse_file_refs` |
+| `validateMailboxPayload`, `validatePersistedAgentPayload`, `validatePersistedAgentRevisionAndNotificationPolicy`, `rejectLegacyArtifactFields` | `mod.rs` validators; recursive SQLite mutation is `schema.rs::strip_legacy_artifact_fields` |
+| `parseStoredJsonObject`, `parseJsonObject` | `mod.rs::parse_stored_json_object_lossless`, `parse_json_object_lossless` |
+| `isNonterminalLifecycle` | `agents.rs::is_nonterminal_lifecycle` |
+| `arraysEqual` | Ordered `Vec` equality in `schema.rs` lifecycle migration state comparisons |
+| `stripLegacyArtifactFields` | `schema.rs::strip_legacy_artifact_fields` |
+
+Current-pin proof passes: the control-DB operation-script differential; schema-constraint test; 8 lifecycle tests; empty-host retry source/native test; and zero-limit source/native test. Logs: `/tmp/pi-rust-repin2/storage/test-codecs-operation-script.log`, `/tmp/pi-rust-repin2/storage/test-codecs-artifact-constraints.log`, `/tmp/pi-rust-repin2/storage/test-codecs-lifecycle.log`, `/tmp/pi-rust-repin2/storage/test-empty-host-current-source.log`, `/tmp/pi-rust-repin2/storage/test-zero-limit-current-source.log`.
+
+Recorded invalid-persisted-data gaps: the current TypeScript nullable/optional field helpers throw on missing or wrong-typed address/optional text fields; Rust's `runtime_mailbox_message_from_canonical_row` maps wrong-typed optional text to `None`. `parseStoredJsonObject` also attaches a JavaScript `cause` for malformed JSON that the Rust error carrier does not preserve. These values are outside valid writer-produced records. `parseFileRefs` matches POSIX `isAbsolute`; Windows path rules remain the existing platform gap.
+
+Test-fixture note: the old empty-host and `limit=0` discrepancy assertions described the prior source pin. They now match the current source and pass. One related test still uses the removed `readAcceptedRuntimeMailboxStoreRefs` oracle operation; it is handled in the `runtime-mailbox-transcript.ts` row, not treated as codec evidence.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.
@@ -239,9 +262,9 @@ Mutation negative control at `12acddd6`: disabling only expected-payload equalit
 
 Reciprocal proof: `repin_control_reciprocal.rs` GREEN6 starts fresh Rust public producers, then the same frozen TS initializes/reads, Rust mutates and the same TS reads again. Covers mailbox retry/claim/fail/delete, owned agent model/terminal/peer-ack replay, channel/cursor reserved-key coexistence, cancelled supervisor fencing, unchanged incoming/history/health/counters and archive failure after relocation rolling back metadata/counter moves.
 
-`mailbox-order-cas-proof.log` GREEN13 adds actual TS upsert after a Rust claim/read snapshot (stale delivery CAS rejects), foreign claimant release/fail/delete fences, malformed complete receipt after an earlier matching ref aborts before deletion, and raw null-ref short-circuit ordering. Two tests reproduce TS discrepancies only, not accepted Rust contracts: limit0 and empty optional recipientHost retry.
+`mailbox-order-cas-proof.log` is historical at source `4f9e6f8a4`: it covers TS upsert after a Rust claim/read snapshot, foreign claimant fences, malformed-receipt ordering, and raw null-ref short-circuiting. Its `limit=0` and empty-host observations are superseded by the `258073c32` behavior recorded in [Mailbox behavior promoted into the re-pin](#mailbox-behavior-promoted-into-the-re-pin).
 
-Empty-host discrepancy pending classification: source first enqueue with `recipientHost:""` omits host/routes locally, but identical retry conflicts because insertion uses truthiness and identity uses nullish defaulting. Rust empty-host behavior is not claimed compatible; no silent waiver or fix. Ordinary nonempty/local host paths are independently proved.
+Historical empty-host discrepancy at `4f9e6f8a4`: the first empty-host enqueue omitted the host, but a retry conflicted. Source `258073c32` changed the identity fallback to truthiness; Rust uses the same empty-to-local-host fallback. The current-source retry test passes at `/tmp/pi-rust-repin2/storage/test-empty-host-current-source.log`.
 
 Migration/liveness follow-up: RED delivered legacy outbox row survives→fixed v12 copy excludes delivered; RED legacy live process identity without an incarnation is wrongly superseded→fixed nonce supersession requires both incarnations, matching the exact TS helper. `migration-live-green.log` GREEN23 across exports/lifecycle/mailbox/migrations. Explicit fixture mutations start from public-TS-created primary schema: legacy secondary routing/outbox marker, metadata missing parent/obsolete search column, monotonic legacy counters, nested artifact stripping and owned-live-owner migration refusal followed by dead-owner success. Owned Node-child exit is awaited explicitly after tsx group termination; prior wrapper wait alone was not sufficient proof of child death.
 
@@ -253,7 +276,7 @@ Migration/liveness follow-up: RED delivered legacy outbox row survives→fixed v
 
 Retained cleanup / null birth: `repin_control_channel::retained_connection_sweeps_channel_on_source_minute_timer` RED→GREEN proves a retained Rust connection sweeps TS-mutated old channel rows on the real source 60s interval without reopen (60.65s targeted batch). Null-birth validation/defaulted retry RED→GREEN; same TS/Rust unknown delivered-status projection is `failed`, and senderHost survives projection. `retained-null-green.log`: 10 targeted tests pass.
 
-Discrepancy pending user classification: frozen TS `takeRuntimeMailboxMessagesForDelivery(...,limit=0)` claims both rows in a fresh two-row fixture. `frozen_source_limit_zero_discrepancy_fixture` reproduces actual TS only; it is not approval to preserve or fix the Rust branch. Positive-limit contract proof continues independently.
+Historical limit-zero discrepancy at `4f9e6f8a4`: a zero limit claimed all rows. Source `258073c32` now returns no rows; Rust does the same. The current-source fixture passes at `/tmp/pi-rust-repin2/storage/test-zero-limit-current-source.log`.
 
 `repin_control_agents.rs` RED3→GREEN3: TS-created mailbox birth remains immutable through Rust upsert; successful message consumption deletes peer row; TS-created owned child → Rust terminal commit → TS outbox delete → identical Rust replay succeeds; Rust outbox acknowledgement deletes and repeat acknowledgement returns false. Outbox delivery signature now matches `(db,record)` (removed obsolete timestamp), status excludes delivered, cleanup targets poisoned only. Mailbox failure mutations use payload CAS and creation cutoff; state/status reads filter birth retention. Expanded stale-failure/migration/suppression/finalization proof still pending.
 
