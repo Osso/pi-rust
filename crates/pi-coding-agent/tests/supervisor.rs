@@ -45,6 +45,7 @@ fn request(kind: SupervisorRequestKind, payload: Value) -> SupervisorRequest {
         project_id: "pi".to_owned().into(),
         kind,
         payload: payload.as_object().cloned().unwrap_or_else(Map::new),
+        reply_to: None,
         deadline_at: "2026-07-14T12:00:30.000Z".to_owned(),
         status: SupervisorRequestStatus::Claimed,
         created_at: "2026-07-14T12:00:00.000Z".to_owned(),
@@ -130,6 +131,12 @@ fn builds_bounded_prompts_for_each_request_kind() {
     ));
     assert!(prompt.contains("Use kind advisory with a non-empty answer"));
     assert!(prompt.contains("advisory only"));
+
+    let prompt = build_supervisor_prompt(&request(
+        SupervisorRequestKind::Question,
+        json!({"questions":[{"question":"Which runner?"}]}),
+    ));
+    assert!(prompt.contains("Use kind answer (answers keyed by exact question text, each with answer and reason) or kind escalate with a non-empty reason."));
 }
 
 #[test]
@@ -235,6 +242,7 @@ fn post_request(control_db_path: &str, kind: SupervisorRequestKind) -> i64 {
             project_id: "pi".to_owned().into(),
             kind,
             payload: json!({"toolName": "read"}).as_object().cloned().unwrap_or_default(),
+            reply_to: None,
             deadline_at: pi_coding_agent::utils::iso_time::format_iso_millis(now_millis() + 30_000),
         },
     )

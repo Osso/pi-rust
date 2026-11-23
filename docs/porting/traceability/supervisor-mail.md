@@ -1,0 +1,36 @@
+# Supervisor mail re-pin
+
+Source: `packages/coding-agent/src/supervisor/mail.ts` at `258073c32`; storage dependency: `core/session-control-db/supervisor.ts`.
+
+## API mapping
+
+| Frozen export | Rust mapping |
+| --- | --- |
+| `sendSupervisorReply`, `sendRemoteSupervisorRequest`, `sendRemoteSupervisorCancel`, `sendSessionInspectionRequest` | `pi-coding-agent-storage::core::supervisor_mail` persists canonical `supervisor-mail` rows; `pi-coding-agent-tools::supervisor::mail` exposes the caller API. |
+| `submitSupervisorRequest`, `cancelSubmittedSupervisorRequest` | Local route-aware DB operation or remote mailbox queue in `tools/src/supervisor/mail.rs`. |
+| `isSessionInspectionRequest`, `answerSessionInspectionRequest` | Storage mail-ID predicate and inspection-answer queue helper; host-relay-store integration is pending. |
+| `ingestSupervisorRequestMail` | Parses relayed request/cancel rows, persists the route, and wakes the local Supervisor in `tools/src/supervisor/mail.rs`. |
+| `markSupervisorQuestionAnsweredLocally`, `deliverSupervisorMail`, `watchSupervisorReplies` | Process-local route registry, stale-question handling, mailbox-signal wake and one-second poll in `tools/src/supervisor/mail.rs`. |
+
+## Persisted request dependency
+
+VERIFIED: the pinned `supervisor.ts` stores `replyTo` in `supervisor_requests.reply_to_json` and cancels by `senderSessionId` plus `replyTo.requestId`. Rust uses `SupervisorReplyRoute` for routing and retains the persisted route as raw `JsValue`, including unknown fields, while permitting route cancellation for pending/claimed requests and completed `question` requests. The existing schema migration already supplies `reply_to_json`.
+
+VERIFIED: the pinned question response union includes `answer` with exact question keys and `{answer, reason}` values, `escalate`, and `error`. Rust request storage accepts those response kinds. The service parser validates that answers cover the exact payload questions with nonblank answers and reasons.
+
+## Frozen-source proof
+
+Tests are present; targeted verification is pending.
+
+- `repin_control_requests::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways` — TypeScript and Rust create/read routed rows; source and native cancellation cover pending and completed-question states; exact route JSON with an unknown nested property is compared.
+- `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` — source and native remote request/cancel/reply producers write byte-identical JSON bodies.
+- `supervisor_mail::request_ingestion_persists_routes_created_by_source_and_native_mail` — each runtime ingests the other's request envelope and cancellation; request ingestion restores the relay host in `replyTo`.
+- `supervisor_mail::inspection_mail_and_answer_bodies_match_frozen_source` — inspection request/answer envelopes and the prefix predicate match source.
+- `supervisor_mail::unclaimed_question_reply_retention_matches_frozen_mail` — unclaimed answers reach the inbox; only an escalation after a local answer is dropped.
+- `supervisor_mail::source_and_native_reply_watchers_receive_persisted_mail` — source and native watchers receive messages queued by the other runtime.
+- `supervisor_mail::not_running_notice_becomes_the_same_error_reply_in_both_runtimes` — a relay not-running message becomes the same routed error reply.
+- `differential_supervisor_service::prompts_and_parsed_responses_match_the_typescript_module` — wrapper-without-payload and payload-aware question parsing compare with the pinned parser; accepted Rust responses are also parsed by the source module, including malformed-list filtering, missing/extra questions, blank answers/reasons, escalation, and error.
+
+## Boundaries
+
+The `inspect-session.ts` description and `host-relay-store.ts` inspection/not-running/expiry branches are a later part of this storage slice. VERIFIED: Rust `response_tool.rs` still lacks the pinned `answer`, `answers`, and `escalate` schema fields; that separate source row is not included here. The caller rows `ask-supervisor` and `ask-questions` remain in the tools lane.

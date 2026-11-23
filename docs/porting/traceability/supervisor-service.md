@@ -9,7 +9,7 @@ Whole frozen module read: `packages/coding-agent/src/supervisor/service.ts` at `
 | `parseSupervisorInstructionReviewDecision` | Exact six-token table; all tokens plus padded/case/empty/non-string inputs. |
 | `supervisorInstructionRejectionFeedback` | Five exact feedback strings. |
 | `buildSupervisorInstructionReviewContext` | Stateless system prompt, one native user message, supplied fractional timestamp; raw UTF-16 differential. |
-| `goalRequirementAuthorityContract`, `goalProgressResponseContract`, `responseContractForRequest` | Exact common-pin text; existing five-kind prompt differential. |
+| `goalRequirementAuthorityContract`, `goalProgressResponseContract`, `responseContractForRequest` | Exact common-pin text; existing five-kind prompt differential. The parent-authorized `question` response shape is added as a mail dependency. |
 | `buildSupervisorPrompt` | Native text plus exact pretty request JSON; existing prompt differential. |
 | `parseSupervisorResponse` and object/content/JSON helpers | Existing scalar/native parse differentials; Whole scalar/native parser branch audit; empty first text falls through exactly, nonempty invalid text does not. |
 | `runSupervisorRequest`, `waitForEvaluation` and claim/deadline helpers | Six actual-source real-DB lifecycle differentials; cancelled/deadline/preemption priority, abort cleanup, and propagated rejection. |
@@ -19,6 +19,12 @@ Baseline RED reproduced at 26b5de0e5: `/tmp/runtime-services-red-supervisor-prom
 ## Lossless DB response boundary (2026-10-26)
 
 The DB completion API now accepts raw `JsValue` ([F01 reciprocal proof](session-control-db.md#supervisor-response-json-preservation-f01-2026-10-26)). The service still creates its frozen typed decision and explicitly serializes it at completion; expiry/main error paths create the same kind/reason object directly. This adapter does not alter parser decisions, lifecycle ordering or service-created response order.
+
+## Question response dependency (258073c32)
+
+The parent pre-cleared only the current question response-shape and payload-validation branches required by Supervisor mail. Rust prompts for `answer` or `escalate`, accepts `error` responses, and follows the frozen `readQuestionTexts` filter for string `question` fields. It requires exactly one nonblank answer and reason per retained exact question text and preserves question order. The actual-source differential covers the no-payload wrapper, valid and malformed-list payloads, missing/extra answers, blank answers/reasons, escalation, and error; accepted Rust responses are also parsed by the frozen module. Targeted verification is pending.
+
+The `response-tool.ts` schema is outside this change. VERIFIED: Rust `response_tool.rs` still omits `answer`, `answers`, and `escalate`, and that separate coverage row remains open.
 
 ## Durable evaluator lifecycle re-pin
 

@@ -1,5 +1,6 @@
 //! Architect and supervisor request queues.
 
+use indexmap::IndexMap;
 use pi_js_compat::js_json::JsValue as Value;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,7 @@ pub enum SupervisorRequestKind {
     GoalCompletionReview,
     GoalIdleReview,
     GoalSetReview,
+    Question,
     SupervisorAdvisory,
 }
 
@@ -58,6 +60,7 @@ impl SupervisorRequestKind {
             Self::GoalCompletionReview => "goal_completion_review",
             Self::GoalIdleReview => "goal_idle_review",
             Self::GoalSetReview => "goal_set_review",
+            Self::Question => "question",
             Self::SupervisorAdvisory => "supervisor_advisory",
         }
     }
@@ -68,6 +71,7 @@ impl SupervisorRequestKind {
             "goal_completion_review" => Self::GoalCompletionReview,
             "goal_idle_review" => Self::GoalIdleReview,
             "goal_set_review" => Self::GoalSetReview,
+            "question" => Self::Question,
             _ => Self::SupervisorAdvisory,
         }
     }
@@ -82,17 +86,50 @@ pub enum SupervisorRequestStatus {
     Cancelled,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupervisorQuestionAnswer {
+    pub answer: JsString,
+    pub reason: JsString,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisorResponse {
-    Approve { reason: JsString },
-    Reject { reason: JsString },
-    Complete { reason: JsString },
-    Continue { instructions: JsString, reason: JsString },
-    Pause { reason: JsString },
-    Wait { reason: JsString },
-    Set { objective: JsString, reason: JsString },
-    Advisory { answer: JsString },
-    Error { reason: JsString },
+    Approve {
+        reason: JsString,
+    },
+    Reject {
+        reason: JsString,
+    },
+    Complete {
+        reason: JsString,
+    },
+    Continue {
+        instructions: JsString,
+        reason: JsString,
+    },
+    Pause {
+        reason: JsString,
+    },
+    Wait {
+        reason: JsString,
+    },
+    Set {
+        objective: JsString,
+        reason: JsString,
+    },
+    Advisory {
+        answer: JsString,
+    },
+    Answer {
+        answers: IndexMap<JsString, SupervisorQuestionAnswer>,
+    },
+    Escalate {
+        reason: JsString,
+    },
+    Error {
+        reason: JsString,
+    },
 }
 
 impl<'de> Deserialize<'de> for SupervisorResponse {
@@ -132,6 +169,17 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
             },
             "advisory" => Self::Advisory {
                 answer: text("answer")?,
+            },
+            "answer" => Self::Answer {
+                answers: js_json::from_value(
+                    value
+                        .get("answers")
+                        .ok_or_else(|| serde::de::Error::custom("expected supervisor response object answers"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            },
+            "escalate" => Self::Escalate {
+                reason: text("reason")?,
             },
             "error" => Self::Error {
                 reason: text("reason")?,
@@ -185,6 +233,14 @@ impl Serialize for SupervisorResponse {
                 map.serialize_entry("answer", answer)?;
                 map.serialize_entry("kind", "advisory")?;
             }
+            Self::Answer { answers } => {
+                map.serialize_entry("kind", "answer")?;
+                map.serialize_entry("answers", answers)?;
+            }
+            Self::Escalate { reason } => {
+                map.serialize_entry("kind", "escalate")?;
+                map.serialize_entry("reason", reason)?;
+            }
             Self::Error { reason } => {
                 map.serialize_entry("kind", "error")?;
                 map.serialize_entry("reason", reason)?;
@@ -205,9 +261,21 @@ impl SupervisorResponse {
             Self::Wait { .. } => "wait",
             Self::Set { .. } => "set",
             Self::Advisory { .. } => "advisory",
+            Self::Answer { .. } => "answer",
+            Self::Escalate { .. } => "escalate",
             Self::Error { .. } => "error",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupervisorReplyRoute {
+    pub session_id: JsString,
+    pub agent_id: Option<JsString>,
+    pub request_id: JsString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<JsString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +301,8 @@ pub struct SupervisorRequest {
     pub completed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response: Option<JsValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<JsValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -246,6 +316,8 @@ pub struct PostSupervisorRequestInput {
         deserialize_with = "js_json::deserialize_object"
     )]
     pub payload: JsObject,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<JsValue>,
     pub deadline_at: String,
 }
 
@@ -518,7 +590,20 @@ type SupervisorRequestRow = (
     Option<JsString>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
+
+fn parse_supervisor_reply_to(
+    request_id: i64,
+    reply_to_json: Option<String>,
+) -> Result<Option<JsValue>, ControlDbError> {
+    let Some(reply_to_json) = reply_to_json else {
+        return Ok(None);
+    };
+    let context = js_format!("supervisor_requests:{}.reply_to_json", request_id);
+    let route = super::parse_stored_json_object_lossless(&reply_to_json, &context)?;
+    Ok(Some(JsValue::Object(route)))
+}
 
 fn supervisor_request_from_row(row: SupervisorRequestRow) -> Result<SupervisorRequest, ControlDbError> {
     let payload = js_json::parse_lossless(&row.4).map_err(|error| ControlDbError::new(error.to_string()))?;
@@ -534,6 +619,7 @@ fn supervisor_request_from_row(row: SupervisorRequestRow) -> Result<SupervisorRe
             Some(js_json::parse_lossless(&response_json).map_err(|error| ControlDbError::new(error.to_string()))?)
         }
     };
+    let reply_to = parse_supervisor_reply_to(row.0, row.12)?;
     Ok(SupervisorRequest {
         id: row.0,
         sender_session_id: row.1,
@@ -547,6 +633,7 @@ fn supervisor_request_from_row(row: SupervisorRequestRow) -> Result<SupervisorRe
         claim_token: row.9,
         completed_at: row.10,
         response,
+        reply_to,
     })
 }
 
@@ -567,6 +654,35 @@ pub fn cancel_supervisor_request(
     })
 }
 
+/// `cancelSupervisorRequest`: cancel by the persisted reply route, including completed questions.
+pub fn cancel_supervisor_request_by_route(
+    control_db_path: impl Into<JsString>,
+    route: &SupervisorReplyRoute,
+    reason: &JsString,
+) -> Result<bool, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    let response = js_json::stringify_lossless(&pi_js_compat::js_json!({
+        "kind": "error",
+        "reason": reason.clone()
+    }));
+    with_control_db(&control_db_path, |db| {
+        with_immediate_transaction(db, |db| {
+            Ok(db.execute(
+                "UPDATE supervisor_requests
+                 SET status = 'cancelled', completed_at = ?, claim_token = NULL, response_json = ?
+                 WHERE sender_session_id = ? AND json_extract(reply_to_json, '$.requestId') = ?
+                   AND (status IN ('pending', 'claimed') OR (kind = 'question' AND status = 'completed'))",
+                params![
+                    crate::utils::iso_time::now_iso_string(),
+                    response,
+                    route.session_id,
+                    route.request_id
+                ],
+            )? == 1)
+        })
+    })
+}
+
 fn parse_supervisor_status(value: &str) -> SupervisorRequestStatus {
     match value {
         "pending" => SupervisorRequestStatus::Pending,
@@ -577,7 +693,7 @@ fn parse_supervisor_status(value: &str) -> SupervisorRequestStatus {
 }
 
 const SUPERVISOR_REQUEST_COLUMNS: &str = "id, sender_session_id, project_id, kind, payload_json, deadline_at,
-	status, created_at, claimed_at, claim_token, completed_at, response_json";
+	status, created_at, claimed_at, claim_token, completed_at, response_json, reply_to_json";
 
 fn query_supervisor_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorRequestRow> {
     Ok((
@@ -593,6 +709,7 @@ fn query_supervisor_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sup
         row.get(9)?,
         row.get(10)?,
         row.get(11)?,
+        row.get(12)?,
     ))
 }
 
@@ -602,18 +719,20 @@ pub fn post_supervisor_request(
     input: &PostSupervisorRequestInput,
 ) -> Result<i64, ControlDbError> {
     let control_db_path = control_db_path.into();
+    let reply_to_json = input.reply_to.as_ref().map(js_json::stringify_lossless);
     with_control_db(&control_db_path, |db| {
         db.execute(
             "INSERT INTO supervisor_requests
-				 (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at)
-				 VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+				 (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at, reply_to_json)
+				 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
             params![
                 input.sender_session_id,
                 input.project_id,
                 input.kind.as_str(),
                 js_json::stringify_lossless(&JsValue::Object(input.payload.clone())),
                 input.deadline_at,
-                crate::utils::iso_time::now_iso_string()
+                crate::utils::iso_time::now_iso_string(),
+                reply_to_json
             ],
         )?;
         Ok(db.last_insert_rowid())
@@ -802,6 +921,9 @@ fn is_supervisor_response_valid_for_request(request_kind: SupervisorRequestKind,
     }
     if request_kind == SupervisorRequestKind::SupervisorAdvisory {
         return response_kind == "advisory";
+    }
+    if request_kind == SupervisorRequestKind::Question {
+        return response_kind == "answer" || response_kind == "escalate";
     }
     matches!(response_kind, "complete" | "continue" | "pause" | "wait")
 }

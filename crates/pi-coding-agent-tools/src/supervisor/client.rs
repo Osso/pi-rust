@@ -87,6 +87,7 @@ async fn request_supervisor_decision_attempt(
     let request_id = post_supervisor_request(
         &input.control_db_path,
         &PostSupervisorRequestInput {
+            reply_to: None,
             deadline_at,
             kind: input.kind,
             payload: input.payload.clone(),
