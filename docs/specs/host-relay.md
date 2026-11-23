@@ -21,4 +21,4 @@ The CLI flag/diagnostics and early standalone rejection are included. Broader st
 
 ## Proof
 
-Four focused test targets: `host_relay`, `host_relay_store`, `host_relay_protocol`, `host_relay_resident`. Store and protocol use the immutable modules through `oracle/host-relay-oracle.ts`; production subprocess/resident tests run only under the mandatory Cargo sandbox. Traceability is per [store](../porting/traceability/host-relay-store.md), [protocol](../porting/traceability/host-relay.md), [client](../porting/traceability/host-relay-client.md), and [resident](../porting/traceability/host-relay-resident.md).
+Five focused test targets: `host_relay`, `host_relay_store`, `host_relay_protocol`, `host_relay_resident`, and `supervisor_inspect_session`. Store and protocol use the immutable modules through `oracle/host-relay-oracle.ts`; production subprocess/resident tests run only under the mandatory Cargo sandbox. Traceability is per [store](../porting/traceability/host-relay-store.md), [protocol](../porting/traceability/host-relay.md), [client](../porting/traceability/host-relay-client.md), and [resident](../porting/traceability/host-relay-resident.md).

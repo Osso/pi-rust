@@ -9,7 +9,7 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 - [x] Ingest relayed requests and cancellations into the local Supervisor queue, attach the relay peer as the reply host, and wake the Supervisor only for queue changes.
 - [x] Deliver a reply to its active waiter; turn a relay not-running notice into an error reply without cancelling the queued request.
 - [x] Keep an unclaimed question answer available to the inbox; drop a late escalation only when the same question was answered locally.
-- [ ] Answer inspection mail on the host that owns the session without waking that session.
+- [x] Answer inspection mail on the host that owns the session without waking that session.
 
 ## How it works
 
@@ -38,7 +38,6 @@ Supervisor mail routes local and remote Supervisor requests, replies, question a
 
 ## Known gaps (current cycle)
 
-- [ ] Connect inspection mail to the relay store and port the local session description from `inspect-session.ts`.
 - [ ] Add `answer`, `answers`, and `escalate` to the Rust structured response tool; its separate source row remains open.
 
 ## Out of scope
