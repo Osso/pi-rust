@@ -32,6 +32,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		let disposed = false;
 		const runtime = Object.create(AgentSessionRuntime.prototype);
 		runtime.lifecycleTransitionTail = Promise.resolve();
+		runtime.services = { authStorage: { settled: async () => {} } };
 		runtime._session = {
 			sessionManager: manager,
 			extensionRunner: { hasHandlers: () => false },
