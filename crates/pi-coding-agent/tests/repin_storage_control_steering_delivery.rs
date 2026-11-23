@@ -445,6 +445,7 @@ fn direct_steering_delivery_matches_source_and_deletes_the_message() {
 #[test]
 fn steering_refusal_branches_match_source_and_preserve_rows() {
     let mut fixture = fixture();
+    let owner = fixture.owner.clone();
 
     assert_steering_refusal(
         &mut fixture,
@@ -453,7 +454,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             message_id: "missing-agent-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "agent_not_found",
     );
@@ -483,7 +484,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             message_id: "transition-message-absent".to_owned(),
             requested_lifecycle: "not-a-lifecycle".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "invalid_transition",
     );
@@ -496,7 +497,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             message_id: "absent-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "message_not_found",
     );
@@ -511,7 +512,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             message_id: "wrong-kind-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "message_not_found",
     );
@@ -526,7 +527,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             message_id: "wrong-recipient-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "message_not_found",
     );
@@ -535,6 +536,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
 #[test]
 fn detach_mark_matches_source_and_is_idempotent() {
     let mut fixture = fixture();
+    let owner = fixture.owner.clone();
     seed_agent_pair(&mut fixture, "detach-success");
     let request = DetachRequest {
         agent_id: "detach-success".to_owned(),
@@ -572,7 +574,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
         &DetachRequest {
             agent_id: "missing-detach".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "agent_not_found",
     );
@@ -598,7 +600,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
         &DetachRequest {
             agent_id: "detach-transition-refusal".to_owned(),
             updated_at: UPDATE_TIME.to_owned(),
-            owner: fixture.owner.clone(),
+            owner: owner.clone(),
         },
         "invalid_transition",
     );
