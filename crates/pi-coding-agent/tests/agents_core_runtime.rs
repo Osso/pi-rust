@@ -1206,6 +1206,7 @@ async fn descendant_settlement_reconciles_persisted_newer_revision_without_local
     use pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent;
     let test = test_dir();
     let store = store_with_persistence(&test);
+    let recent_update = pi_coding_agent::utils::iso_time::now_iso_string();
     let mut child = empty_agent("child");
     child.parent_id = Some("parent".into());
     child.lifecycle = AgentLifecycle::Running;
@@ -1214,6 +1215,7 @@ async fn descendant_settlement_reconciles_persisted_newer_revision_without_local
     let mut stale = child.clone();
     stale.revision = 2;
     stale.lifecycle = AgentLifecycle::Completed;
+    stale.updated_at = recent_update.clone().into();
     bootstrap_multi_agent_agent(&test.control_db_path, &test.session_path, &child.id, &json!(stale)).unwrap();
     let mut grandchild = child.clone();
     grandchild.id = "grandchild".into();
@@ -1256,8 +1258,10 @@ async fn descendant_settlement_reconciles_persisted_newer_revision_without_local
     assert!(store.get_agent(&unrelated.id).is_none());
     child.lifecycle = AgentLifecycle::Completed;
     child.revision = 4;
+    child.updated_at = recent_update.clone().into();
     grandchild.lifecycle = AgentLifecycle::Completed;
     grandchild.revision = 2;
+    grandchild.updated_at = recent_update.into();
     bootstrap_multi_agent_agent(&test.control_db_path, &test.session_path, &child.id, &json!(child)).unwrap();
     bootstrap_multi_agent_agent(
         &test.control_db_path,
