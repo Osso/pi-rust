@@ -1762,7 +1762,7 @@ async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delive
         identity.pid,
         Some(&session_path),
         pi_coding_agent::core::session_control_db::RuntimeMailboxRegistrationOptions {
-            runtime_instance_id: Some(pi_coding_agent::core::runtime_process::serialize_process_identity(
+            runtime_instance_id: Some(pi_coding_agent::core::session_control_db::serialize_process_identity(
                 &identity,
             )),
             ..Default::default()
