@@ -4393,6 +4393,14 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
+    let session_events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_session_events = Arc::clone(&session_events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_session_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
     *session_cell.lock().unwrap() = Some(fixture.session.clone());
     fixture
         .faux
@@ -4420,6 +4428,23 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
     );
     assert!(fixture.session.get_follow_up_messages().is_empty());
     assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    let session_events = session_events.lock().unwrap().clone();
+    let settled_events = session_events
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": false})]);
+    let event_types = session_events
+        .iter()
+        .filter_map(|event| event.get("type").and_then(serde_json::Value::as_str))
+        .collect::<Vec<_>>();
+    let last_agent_end = event_types
+        .iter()
+        .rposition(|event_type| *event_type == "agent_end")
+        .expect("agent_end event");
+    assert_eq!(event_types.last(), Some(&"agent_settled"));
+    assert!(last_agent_end < event_types.len() - 1);
     *session_cell.lock().unwrap() = None;
     fixture.session.dispose();
 }
