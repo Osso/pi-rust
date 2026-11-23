@@ -25,12 +25,12 @@ Hosted parsing ports the pinned `hosted-git-info@9.0.3` subset: GitHub, Bitbucke
 
 ## Proof inventory
 
-- Focused cases: 8.
+- Focused cases: 9.
 - Differential request: `26008`, 55 cases.
 
 ## Re-pin delta: protocol URL normalization
 
-The 258073c32 source distinguishes the `git:` shorthand from `git://`, then normalizes URL scheme case before parsing. Rust now preserves lowercase git-protocol URLs and normalizes uppercase schemes such as `HTTPS://`. Behavioral tests cover GitHub and generic-host `git://` URLs plus an uppercase HTTPS URL. Targeted test gate is pending.
+The 258073c32 source distinguishes the `git:` shorthand from `git://`, then normalizes URL scheme case before parsing. Rust now preserves lowercase git-protocol URLs and normalizes uppercase schemes such as `HTTPS://`. Behavioral tests cover GitHub and generic-host `git://` URLs plus an uppercase HTTPS URL. `suite_core_3 git::` passes 9 tests and common-pin differential `26008` passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Q18 native git sources (2026-10-22)
 

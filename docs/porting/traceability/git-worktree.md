@@ -16,7 +16,7 @@ Differential proof: request `26011` executes the real pinned module with an inje
 
 ## Re-pin delta: ref names and whitespace
 
-The 258073c32 source queries full remote-tracking ref names, strips only one final line ending, keeps whitespace in worktree paths, and skips prunable records. Added behavioral cases cover a local `origin/main` shadowing the remote ref, a repository root ending in a space, and a prunable registered path. Targeted test gate is pending.
+The 258073c32 source queries full remote-tracking ref names, strips only one final line ending, keeps whitespace in worktree paths, and skips prunable records. Added behavioral cases cover a local `origin/main` shadowing the remote ref, a repository root ending in a space, and a prunable registered path. `suite_core_3 git_worktree::` passes 12 tests and common-pin differential `26011` passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Discrepancies
 
