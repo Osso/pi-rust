@@ -4091,7 +4091,20 @@ const CODEX_IDLE_DUE_MS: u64 = 38_880_000;
 const CLAUDE_IDLE_DUE_MS: u64 = 3_240_000;
 const DEFAULT_IDLE_DUE_MS: u64 = 270_000;
 
+fn ensure_idle_compaction_fixture_settings(mut settings: serde_json::Value) -> serde_json::Value {
+    let compaction = settings
+        .as_object_mut()
+        .expect("idle fixture settings object")
+        .entry("compaction")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .expect("idle fixture compaction settings object");
+    compaction.entry("keepRecentMessages").or_insert(json!(3));
+    settings
+}
+
 async fn idle_fixture(api: &str, settings: serde_json::Value) -> Fixture {
+    let settings = ensure_idle_compaction_fixture_settings(settings);
     fixture_with_multi_agent(
         serde_json::from_value(settings).unwrap(),
         Vec::new(),
@@ -4287,7 +4300,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let fixture = fixture_with_multi_agent(
-        Default::default(),
+        serde_json::from_value(ensure_idle_compaction_fixture_settings(json!({}))).unwrap(),
         vec![Arc::new(GatedTool {
             started: started.clone(),
             release: release.clone(),
