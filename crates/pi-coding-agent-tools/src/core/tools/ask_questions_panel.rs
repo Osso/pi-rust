@@ -7,7 +7,7 @@ use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::tui::{Component, Focusable};
-use pi_tui::utils::{truncate_to_width, wrap_text_with_ansi};
+use pi_tui::utils::{truncate_to_width, visible_width, wrap_text_with_ansi};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -234,7 +234,7 @@ impl QuestionPanel {
             self.activate_row(state);
         }
     }
-    fn render_tab_bar(&self, state: &State) -> JsString {
+    fn render_tab_bar(&self, state: &State, width: usize) -> JsString {
         let theme = &self.context.theme;
         let mut labels = self
             .questions
@@ -268,7 +268,19 @@ impl QuestionPanel {
                 text,
             )
         });
-        js_format!(" {}", JsString::join(&labels, " "))
+        let mut first = 0;
+        while first < state.tab {
+            let candidate = js_format!(" … {}", JsString::join(&labels[first..], " "));
+            if visible_width(&candidate) <= width {
+                break;
+            }
+            first += 1;
+        }
+        let prefix = if first > 0 { "… " } else { "" };
+        truncate_to_width(
+            &js_format!(" {}{}", prefix, JsString::join(&labels[first..], " ")),
+            width,
+        )
     }
     fn render_options(&self, state: &State, width: usize) -> Vec<JsString> {
         let question = &self.questions[state.tab];
@@ -354,7 +366,10 @@ impl QuestionPanel {
             } else {
                 theme.fg(ThemeColor::Warning, "Answer every question to submit")
             };
-            lines.extend([JsString::default(), js_format!("   {}", status)]);
+            lines.extend([
+                JsString::default(),
+                truncate_to_width(&js_format!("   {}", status), width),
+            ]);
             return lines;
         }
         let mut lines = wrap_text_with_ansi(
@@ -426,14 +441,14 @@ impl ExtensionUiComponent for QuestionPanel {
         let rule = self.context.theme.fg(ThemeColor::Accent, "─".repeat(width.max(1)));
         let mut lines = vec![rule.clone()];
         if self.tab_count() > 1 {
-            lines.extend([self.render_tab_bar(&state), JsString::default()]);
+            lines.extend([self.render_tab_bar(&state, width), JsString::default()]);
         }
         lines.extend(self.render_body(&mut state, width));
-        lines.extend([
-            JsString::default(),
-            js_format!(" {}", self.context.theme.fg(ThemeColor::Dim, self.help(&state))),
-            rule,
-        ]);
+        let help = truncate_to_width(
+            &js_format!(" {}", self.context.theme.fg(ThemeColor::Dim, self.help(&state))),
+            width,
+        );
+        lines.extend([JsString::default(), help, rule]);
         lines
     }
 }
