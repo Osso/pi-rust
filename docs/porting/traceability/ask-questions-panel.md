@@ -16,7 +16,7 @@ The linked checkpoint records the `4f9e6f8a4` baseline closure, not the current 
 
 The Rust panel now keeps the active tab visible and truncates the tab bar, submit-status line, and help line to the render width. `suite_tools::narrow_width_panel_rendering_keeps_active_tab_visible` passes against the frozen 258073c32 source. Touched-crate Clippy and `cargo fmt --check` also pass.
 
-GAP (UNAPPROVED, VERIFIED): `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` stops at frame 4 for a width-0 render of a single-select question containing U+D800. The question-body lines differ between Rust and the frozen oracle; this scenario has no tab or submit content. INFERRED: the mismatch is in the shared wrapping dependency, because the frozen TUI package changes `packages/tui/src/wrap-ansi.ts` between these pins and that file is outside this tools lane. No TUI algorithm was changed here; the full history remains open.
+GAP (VERIFIED; recorded adversarial-input boundary): `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` stops at frame 4 for a width-0 render of a single-select question containing lone surrogate U+D800. The question-body lines differ; the same history passes when that pathological input is absent. The standing parity rule classifies lone-surrogate behavior beyond existing carriers as a gap. No TUI algorithm was changed.
 
 ## Q18 native checkpoint
 

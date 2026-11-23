@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use pi_coding_agent::core::tools::edit_diff::{
-    Edit, EditDiffOutcome, apply_edits_to_normalized_content, compute_edit_diff, compute_edits_diff, fuzzy_find_text,
+    Edit, EditDiffOutcome, apply_edits_to_normalized_content, compute_edits_diff, fuzzy_find_text,
     generate_diff_string, generate_unified_patch, normalize_for_fuzzy_match, strip_bom,
 };
 
@@ -43,6 +43,68 @@ fn fuzzy_find_prefers_exact_matches_and_reports_utf16_offsets() {
     assert!(!missing.found);
     assert_eq!(missing.index, -1.0);
     assert_eq!(missing.match_length, 0.0);
+}
+
+#[test]
+fn fuzzy_whitespace_only_text_is_not_an_empty_insertion() {
+    let missing = apply_edits_to_normalized_content("alpha\n", &edits(&[("\t", "  ")]), "sample.txt")
+        .expect_err("missing tab must not insert at the start of the file");
+    assert_eq!(
+        missing.to_string(),
+        "Could not find the exact text in sample.txt. The old text must match exactly including all whitespace and newlines."
+    );
+    assert_eq!(
+        apply_edits_to_normalized_content("\talpha\n", &edits(&[("\t", "  ")]), "sample.txt")
+            .expect("exact tab replacement")
+            .new_content,
+        "  alpha\n"
+    );
+}
+
+#[test]
+fn exact_edits_keep_original_match_space_when_another_edit_is_fuzzy() {
+    let content = r#"say "hi";
+say “hi”;
+foo ‘x’
+"#;
+    let result = apply_edits_to_normalized_content(
+        content,
+        &edits(&[(r#"say "hi";"#, r#"say "bye";"#), ("foo 'x'", "FOO")]),
+        "sample.ts",
+    )
+    .expect("exact and fuzzy edits on separate lines");
+
+    assert_eq!(
+        result.new_content,
+        r#"say "bye";
+say “hi”;
+FOO
+"#
+    );
+}
+
+#[test]
+fn duplicate_context_excludes_the_empty_line_after_a_final_newline() {
+    let error = apply_edits_to_normalized_content("x = 1\nx = 1\n", &edits(&[("x = 1", "x = 2")]), "dup.txt")
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("1) line 1\n> 1: x = 1\n  2: x = 1\n\n2) line 2\n  1: x = 1\n> 2: x = 1"));
+    assert!(!error.contains("3: "), "phantom line in {error:?}");
+}
+
+#[test]
+fn overlapping_duplicate_occurrences_are_counted() {
+    let error = apply_edits_to_normalized_content("if (a) {\n}\n}\n}\n", &edits(&[("}\n}", "}")]), "braces.ts")
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.starts_with("Found 2 occurrences of the text in braces.ts."),
+        "{error:?}"
+    );
+    assert!(error.contains("1) line 2"), "{error:?}");
+    assert!(error.contains("2) line 3"), "{error:?}");
 }
 
 #[test]
@@ -262,29 +324,5 @@ async fn reports_missing_unreadable_and_directory_targets() {
             "EISDIR: illegal operation on a directory, read '{}'",
             dir.path().to_str().expect("utf-8 test path")
         ))
-    );
-}
-
-#[tokio::test]
-async fn single_edit_diff_wraps_the_multi_edit_form() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("file.txt");
-    fs::write(&path, "hello\n").unwrap();
-
-    let outcome = compute_edit_diff(
-        path.to_str().expect("utf-8 test path"),
-        "hello",
-        "world",
-        dir.path().to_str().expect("utf-8 test path"),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        outcome,
-        EditDiffOutcome::Diff(pi_coding_agent::core::tools::edit_diff::EditDiffResult {
-            diff: "-1 hello\n+1 world".into(),
-            first_changed_line: Some(1),
-        })
     );
 }

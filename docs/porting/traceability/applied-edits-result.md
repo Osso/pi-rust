@@ -21,6 +21,10 @@ Pinned source: `packages/agent/src/harness/tools/edit-diff.ts:192-195` at `532f7
 - Dedicated direct-module typeproof: `/tmp/pi-rust-edit-record-typeproof.out`; it proves both `Edit` and `AppliedEditsResult`, with two valid assignments and four exact invalid diagnostics for each record.
 - Production commit: `39bb794`; proof commit: `27ac88c`.
 
+## Coding-agent companion record at `258073c32`
+
+The coding-agent copy in `packages/coding-agent/src/core/tools/edit-diff.ts` now returns `affectedLineGroups: AffectedLineGroup[]` in addition to `baseContent` and `newContent`. `AffectedLineGroup` carries zero-based `startLine`, exclusive `endLine`, and `editedContent` in the matching space. Rust maps it to `pi_coding_agent::core::tools::edit_primitives::{AppliedEditsResult, AffectedLineGroup}`. The current-pin `differential_edit_diff` compares all three fields, and the edit write tests prove group-based mixed-ending preservation. This is a separate coding-agent type; the historical `pi_agent_core` direct-module record remains two fields.
+
 ## Final integration proof
 
 - `/tmp/pi-rust-applied-edits-result-final-workspace-tests.out` records `cargo test --workspace --all-targets` exiting 0 at `b27569b`; all 65 result lines sum to `296 passed, 0 failed, 2 ignored`.

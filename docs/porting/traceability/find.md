@@ -1,31 +1,31 @@
 # coding-agent find tool traceability
 
-Frozen `packages/coding-agent/src/core/tools/find.ts` at immutable `4f9e6f8a4`; [source lock](../source-lock.json). Rust: `core/tools/find.rs`. [Contract](../../specs/find-tool.md).
+Frozen baseline `packages/coding-agent/src/core/tools/find.ts` at immutable `4f9e6f8a4`; current re-pin target `258073c32` is mapped below. [Source lock](../source-lock.json). Rust: `core/tools/find.rs`. [Contract](../../specs/find-tool.md).
 
 ## Symbol and branch map
 
 | Frozen symbols / branches | Native representation | Behavioral proof |
 |---|---|---|
-| `findSchema`, `FindToolInput`, `DEFAULT_LIMIT`, `FindToolDetails` | Schema/raw `JsValue` inputs/details, binary64 limit/default1000 | `differential_find_numbers`:17 custom cases; actual FD numeric argv cases; preserved finite/nonfinite spelling and wire null projection |
+| `findSchema`, `FindToolInput`, `DEFAULT_LIMIT`, `FindToolDetails` | Schema includes `limit.minimum: 1`; normalize with `max(1, floor(limit ?? 1000))` | `limit_schema_requires_a_positive_number`; `differential_find_numbers`:17 custom cases; actual FD numeric argv and output cases; nonfinite wire projection retained |
 | `FindOperations`, `defaultFindOperations` placeholder, `FindToolOptions` | Owned `FindOperations`/optional provider; explicit custom glob capability | Exact exists/glob/ignore/pattern/root/limit traces, missing/throw/empty cases; default branch uses real executable fixtures |
-| `toPosixPath`, custom prefix slice / `path.relative` | POSIX literal strings, shared Node path authority, fallible helper | `differential_find_paths`:8 frozen paths, actual process cwd aligned; raw surrogate slice and literal backslashes. Deleted cwd becomes uv_cwd error, never panic, in failure matrix |
+| `toPosixPath`, custom absolute/relative mapping | POSIX literal strings; absolute custom results use Node `path.relative`, relative results remain unchanged | `differential_find_paths`:8 frozen paths cover absolute, relative, trailing separator, prefix-collision, backslash and raw UTF-16 cases. Deleted cwd remains an explicit failure-matrix case |
 | `createFindToolDefinition` metadata/name/label/approval/description/snippet/parameters | Native definition and contribution/schema authority | Retained common-pin execution/index/wrapper/renderer tests; raw callback behavior below |
 | Execute preabort, settle first-winner, listener lifetime, retained producer | Existing shared [observer](../../specs/tool-promise-observer.md), existing source-position inner checks | `differential_find_abort`:5 gated success/rejection/preabort histories; no later glob after aborted exists, but active operations finish |
 | Custom exists false/reject, glob reject/empty | IO error carrier retains message/UTF-16 until tool boundary |11-case `differential_find_failures`: missing, ASCII/raw-unit errors, empty-at-zero, deleted ambient cwd; exact operation traces |
-| Custom result mapping, count >= original limit, no extra result slice; byte/entry notices/details/order | Shared prefix/path/truncation plus JS number spelling |17 numeric cases; single oversized result and650-result combined byte/entry caps in failure matrix |
+| Custom result mapping, normalized `limit + 1` probe, result slice and `count > limit` notice | Shared prefix/path/truncation plus JS number/slice semantics |17 numeric cases compare callback limit, retained output, notice and details; single oversized result and650-result combined byte/entry caps remain in failure matrix |
 | `ensureTool("fd", true)`, missing fd | Whole [PATH-only tools manager](tools-manager.md); no config/HOME/install/download path | Frozen missing-PATH case returns exact error; version-success/exec-disappearance fixture proves no alternate retry/fallback |
-| Git ancestor walk, optional --no-require-git, --max-results, --full-path/pattern rewrite, -- separator | Real fd argv with raw `JsString` until native validation/encoding |42 actual process cases; retained gitignore/nested-root/flag-pattern real-fd differentials. Old-only Windows pattern rewrite removed |
+| Git ancestor walk, `.git` exclusion, optional `--no-require-git`, `--max-results limit+1`, rooted `--full-path` patterns, lowercase `--ignore-case`, leading `./` removal, `--` separator | Real fd argv with raw `JsString` until native validation/encoding; abort is checked after the async git walk |46 actual process cases compare argv and output, including escaped roots with glob metacharacters; real-fd `.git`, nested-root and flag-pattern controls. Old-only Windows pattern rewrite remains excluded |
 | Spawn error event / synchronous argument throw | Shared Node validator before encoding; native spawn formatter after syscall | Raw NUL+surrogate args[7] diagnostic; actual version-success/exec-ENOENT race in failure matrix |
-| stdout readline, stderr per-data conversion, child close, nonzero/no-output vs nonzero/output, JS trimming | Existing two readers share [LineBuffer](../../specs/node-readline.md); EOF-driven capture, concurrent process wait, per-read stderr repair |42-case `differential_find_process`: numeric/pattern argv, CR/LF/CRLF, BOM/U+0085, malformed stdout/stderr, quiet errors, nonzero output, null exit code, inherited late descendant pipe output; full argv/results/errors |
-| FD relativity/trailing slash or backslash; empty normalized output; first-line/byte/entry combined truncation | Shared prefix/path logic plus FD-only suffix, shared head truncation | Actual process relative/prefix/backslash/blank-line cases; oversized line and650-line FD byte/entry notices |
-| `stopChild`, abort after stdio EOF, close-time aborted check | One SIGTERM through the child's process-lifetime wait; drain/reap existing readers. Existing helper moved unchanged to `utils::child_process::send_child_sigterm` for grep reuse; same3 histories GREEN in `grep-child-abort-green.log` | `differential_find_child_abort`:2 real handler-marker cases with stdio open/closed. Third held-git-IO history proves later child starts and exits naturally after observer abort |
+| stdout readline, stderr per-data conversion, child close, nonzero/no-output vs nonzero/output, terminal-CR removal | Existing two readers share [LineBuffer](../../specs/node-readline.md); EOF-driven capture, concurrent process wait, per-read stderr repair; preserve filename spaces |46-case `differential_find_process`: numeric/pattern argv, CR/LF/CRLF, whitespace, BOM/U+0085, malformed stdout/stderr, quiet errors, nonzero output, null exit code, inherited late descendant pipe output; full argv/results/errors |
+| FD `path.relative` output, platform separator restoration, empty normalized output; result slicing before byte/entry truncation | Shared Node path logic plus FD-only trailing-separator restoration and shared head truncation | Actual process relative/prefix/backslash/blank-line/space cases; exact-limit and overflow cases; oversized line and650-line FD byte/entry notices |
+| `stopChild`, abort after stdio EOF, close-time aborted check; abort after git discovery | One SIGTERM through the child's process-lifetime wait; drain/reap existing readers. After the async git walk, abort prevents starting fd. Existing SIGTERM helper remains shared with grep | `differential_find_child_abort`:2 real handler-marker cases with stdio open/closed; held-git-IO history proves abort rejects without starting a child |
 | `formatFindCall`, `formatFindResult`, render callbacks | Exact text/numeric truthiness/hints; existing strict Text setter shared with ls; fallible native HandlerError |19 frozen frames: reuse, invalid/empty/raw paths, zero/NaN/infinities/fractions, collapsed/expanded, images, combined warnings, wrong Container TypeErrors and subsequent state reuse |
 | `createFindTool` | Shared result-cap wrapper | Retained common-pin wrapped execution/index proof; no new cap or alternate path |
 
 ## Source discrepancies intentionally preserved
 
-- Prefix matching is not component-aware: `/repo/listx/alpha` under `/repo/list` becomes `/alpha`. Slicing `searchPath.length + 1` UTF-16 units can split a following surrogate pair. Relative custom results resolve against process cwd, not the search root. Eight actual frozen cases prove these application quirks; native does not silently correct them.
-- Abort before `stopChild` exists removes the listener but does not prevent a later spawn after git IO. Frozen fs.access gate and native current-thread/held-blocking-pool IO boundary prove observer-abort → child-start → natural-exit without SIGTERM. No production hook or timer-order guess.
+- The 258073c32 source removes the old custom string-prefix projection: absolute custom paths use `path.relative(searchPath, path)`, while relative custom paths stay unchanged. fd output also uses `path.relative`; the 8-case frozen path differential proves prefix-collision, relative-path and trailing-separator behavior.
+- The 258073c32 source checks `signal.aborted` after the async `.git` lookup. A held-filesystem-access differential proves the observer rejects and fd does not start after the lookup settles; no production hook or timer-order guess.
 
 ## Explicit exclusions and gaps
 
@@ -38,6 +38,10 @@ Frozen `packages/coding-agent/src/core/tools/find.ts` at immutable `4f9e6f8a4`; 
 | approved ownership | Mutation through JS returned references | Owned values per2026-10-22 approval; built-in Text component identity reuse explicitly preserved. |
 
 Native stderr byte-reader body now lives unchanged in `utils::child_process::read_utf8_chunks`, shared with grep; existing FD42 actual-process regression remains GREEN (`grep-protocol-green.log`). No capture lifetime/parser/callback policy changed by that move.
+
+## Current re-pin status
+
+The 258073c32 re-pin is complete. RED fixtures are in `4690b6fef`; implementation is in `aa1629538`; readability splits are in `6639757a6` and `a6e0ef14c`. Current-pin proofs pass: 17 numeric cases, 8 path cases, 46 actual-process cases, 11 failure/cap cases, 5 custom-abort histories, 2 real-child abort histories, and 6 `find_tool` tests. Touched-crate Clippy, `cargo fmt --all -- --check`, source inventory (846 rows; done418, gap23, partial1, todo404), and `git diff --check a2c31316b HEAD` pass. `rust-code-analysis-cli` is unavailable; manual changed-line readability audit found no violations.
 
 ## RED → GREEN proof ledger
 

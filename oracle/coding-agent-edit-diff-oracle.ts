@@ -23,7 +23,11 @@ type Api = {
 		content: string,
 		edits: Edit[],
 		path: string,
-	): { baseContent: string; newContent: string };
+	): {
+		baseContent: string;
+		newContent: string;
+		affectedLineGroups: Array<{ startLine: number; endLine: number; editedContent: string }>;
+	};
 	generateDiffString(
 		oldContent: string,
 		newContent: string,
@@ -56,7 +60,12 @@ void runOracle(async (module, request) => {
 		} else if (input.kind === "applyEdits") {
 			try {
 				const applied = api.applyEditsToNormalizedContent(input.content, input.edits, input.path);
-				results.push({ ok: true, baseContent: applied.baseContent, newContent: applied.newContent });
+				results.push({
+					ok: true,
+					baseContent: applied.baseContent,
+					newContent: applied.newContent,
+					affectedLineGroups: applied.affectedLineGroups,
+				});
 			} catch (error) {
 				results.push({ ok: false, error: error instanceof Error ? error.message : String(error) });
 			}

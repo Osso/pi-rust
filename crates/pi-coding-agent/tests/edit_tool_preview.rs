@@ -89,6 +89,7 @@ fn edit_call_renders_the_pending_header_then_the_on_disk_preview() {
 
     let pending = edit_render_call(&args, &theme, &context).expect("call renderer");
     let pending_lines = pending.borrow_mut().render(80);
+    assert_eq!(pending_lines.len(), 1);
     assert_eq!(plain(&pending_lines).trim(), "edit note.txt");
     assert!(
         pending_lines
@@ -129,6 +130,54 @@ fn edit_call_renders_the_pending_header_then_the_on_disk_preview() {
     )
     .expect("result renderer");
     assert!(result_component.borrow_mut().render(80).is_empty());
+}
+
+#[test]
+fn settled_error_overrides_a_successful_edit_preview_background() {
+    let theme = theme();
+    let temp = tempfile::tempdir().expect("temp dir");
+    std::fs::write(temp.path().join("note.txt"), "hello world\n").expect("fixture");
+    let state = ToolRenderState::new();
+    let owner = render_owner::RenderOwner::new();
+    owner.bind(&state);
+    let args = json!({"path": "note.txt", "edits": [{"oldText": "hello", "newText": "goodbye"}]});
+    let context = context(
+        args.clone(),
+        temp.path().to_str().expect("utf-8 test path"),
+        state.clone(),
+    );
+
+    let _ = edit_render_call(&args, &theme, &context).expect("call renderer");
+    wait_for_preview(&state, &owner);
+    let rendered = edit_render_call(&args, &theme, &context).expect("call renderer");
+
+    let mut error_context = context.clone();
+    error_context.call_component = Some(Rc::clone(&rendered));
+    error_context.is_error = true;
+    let result = result("write failed", None, true);
+    edit_render_result(
+        &result,
+        &ToolRenderResultOptions {
+            expanded: false,
+            is_partial: false,
+        },
+        &theme,
+        &error_context,
+    )
+    .expect("result renderer");
+
+    let settled = edit_render_call(&args, &theme, &context).expect("settled call renderer");
+    let lines = settled.borrow_mut().render(80);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains(theme.get_bg_ansi(ThemeBg::ToolErrorBg)))
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains(theme.get_bg_ansi(ThemeBg::ToolSuccessBg)))
+    );
 }
 
 #[test]

@@ -211,8 +211,8 @@ fn read_schema() -> SchemaValue {
         "required": ["path"],
         "properties": {
             "path": {"type": "string", "description": "Path to the file to read (relative or absolute)"},
-            "offset": {"type": "number", "description": "Line number to start reading from (1-indexed)"},
-            "limit": {"type": "number", "description": "Maximum number of lines to read"}
+            "offset": {"type": "integer", "description": "Line number to start reading from (1-indexed)"},
+            "limit": {"type": "integer", "description": "Maximum number of lines to read", "minimum": 1}
         }
     })
 }
@@ -309,7 +309,9 @@ async fn read_content(
         Some(context) => context.model().map_err(|error| ToolError::new(error.message))?,
         None => None,
     };
-    let non_vision_image_note = model.is_some_and(|model| !model.input.contains(&pi_ai::types::Modality::Image));
+    let unsupported_image_model = model
+        .filter(|model| !model.input.contains(&pi_ai::types::Modality::Image))
+        .map(|model| JsString::from(model.id));
     match mime_type.filter(|mime| !mime.is_empty()) {
         Some(mime_type) => {
             read_image(
@@ -317,7 +319,7 @@ async fn read_content(
                 absolute_path,
                 &mime_type,
                 tool.auto_resize_images,
-                non_vision_image_note,
+                unsupported_image_model,
             )
             .await
         }
@@ -387,7 +389,7 @@ async fn read_image(
     absolute_path: &JsString,
     mime_type: &str,
     auto_resize_images: bool,
-    non_vision_image_note: bool,
+    unsupported_image_model: Option<JsString>,
 ) -> Result<(Vec<TextOrImageContent>, Option<Value>), ToolError> {
     let buffer = operations
         .read_file(absolute_path)
@@ -402,14 +404,19 @@ async fn read_image(
         }),
     )
     .await;
-    Ok(match processed {
+    Ok(render_image_result(processed, mime_type, unsupported_image_model))
+}
+
+fn render_image_result(
+    processed: ProcessImageResult,
+    detected_mime_type: &str,
+    unsupported_image_model: Option<JsString>,
+) -> (Vec<TextOrImageContent>, Option<Value>) {
+    match processed {
         ProcessImageResult::Omitted { message } => (
-            vec![TextOrImageContent::Text(TextContent::new(
-                append_non_vision_image_note(
-                    format!("Read image file [{mime_type}]\n{message}"),
-                    non_vision_image_note,
-                ),
-            ))],
+            vec![TextOrImageContent::Text(TextContent::new(format!(
+                "Read image file [{detected_mime_type}]\n{message}"
+            )))],
             None,
         ),
         ProcessImageResult::Processed { data, mime_type, hints } => {
@@ -418,42 +425,39 @@ async fn read_image(
                 text_note.push('\n');
                 text_note.push_str(&hints.join("\n"));
             }
+            let details = unsupported_image_model.map(|model_id| json!({"imageUnsupportedByModel": model_id}));
             (
                 vec![
-                    TextOrImageContent::Text(TextContent::new(append_non_vision_image_note(
-                        text_note,
-                        non_vision_image_note,
-                    ))),
+                    TextOrImageContent::Text(TextContent::new(text_note)),
                     TextOrImageContent::Image(ImageContent::new(data, mime_type)),
                 ],
-                None,
+                details,
             )
         }
-    })
-}
-
-fn append_non_vision_image_note(mut text: String, non_vision_image_note: bool) -> String {
-    if non_vision_image_note {
-        text.push_str("\n[Current model does not support images. The image will be omitted from this request.]");
     }
-    text
 }
 
-async fn read_text(
+struct ReadBuffer {
+    bytes: Vec<u8>,
+    file_stat: Option<f64>,
+    range_limited: bool,
+}
+
+async fn read_text_buffer(
     operations: &dyn ReadOperations,
     absolute_path: &JsString,
     input: &ReadInput,
-) -> Result<(Vec<TextOrImageContent>, Option<Value>), ToolError> {
+) -> Result<ReadBuffer, ToolError> {
     let file_stat = operations
         .stat(absolute_path)
         .await
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
-    let read_range = operations
+    let range_read = operations
         .read_range()
         .filter(|_| can_use_head_range_read(file_stat, input.offset, input.limit));
-    let range_limited = read_range.is_some();
-    let buffer = if let Some(read_range) = read_range {
-        read_range(absolute_path, 0.0, DEFAULT_MAX_BYTES as f64)
+    let range_limited = range_read.is_some();
+    let bytes = if let Some(range_read) = range_read {
+        range_read(absolute_path, 0.0, (DEFAULT_MAX_BYTES + 1) as f64)
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
     } else {
@@ -462,40 +466,90 @@ async fn read_text(
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
     };
-    let text_content = String::from_utf8_lossy(&buffer);
-    let all_lines = text_content.split('\n').collect::<Vec<_>>();
-    let total_file_lines = if range_limited {
-        all_lines.len() + 1
+    Ok(ReadBuffer {
+        bytes,
+        file_stat,
+        range_limited,
+    })
+}
+
+struct ReadLineState<'a> {
+    all_lines: Vec<&'a str>,
+    line_count: usize,
+    range_has_more_lines: bool,
+    first_line_cut: bool,
+}
+
+fn split_read_lines(text: &str, range_limited: bool, buffer_size: usize, file_stat: Option<f64>) -> ReadLineState<'_> {
+    let mut all_lines = text.split('\n').collect::<Vec<_>>();
+    let range_has_more_lines = range_limited
+        && (file_stat != Some(buffer_size as f64) || all_lines.last().is_some_and(|line| !line.is_empty()));
+    let first_line_cut = range_limited && all_lines.len() == 1;
+    if range_limited && all_lines.len() > 1 {
+        let _ = all_lines.pop();
+    }
+    let ends_with_newline =
+        !range_limited && all_lines.len() > 1 && all_lines.last().is_some_and(|line| line.is_empty());
+    let line_count = if ends_with_newline {
+        all_lines.len() - 1
     } else {
         all_lines.len()
     };
+    ReadLineState {
+        all_lines,
+        line_count,
+        range_has_more_lines,
+        first_line_cut,
+    }
+}
 
+fn read_start_line(input: &ReadInput, line_count: usize) -> Result<(f64, f64), ToolError> {
     let offset = input.offset.unwrap_or(0.0);
     let start_line = if offset == 0.0 || offset.is_nan() {
         0.0
     } else {
         pi_js_compat::number::js_math_max(0.0, offset - 1.0)
     };
-    let start_line_display = start_line + 1.0;
-    if start_line >= all_lines.len() as f64 {
+    if start_line >= line_count as f64 {
         return Err(ToolError::new(format!(
             "Offset {} is beyond end of file ({} lines total)",
             pi_js_compat::number::js_number_to_string(offset),
-            all_lines.len()
+            line_count
         )));
     }
+    Ok((start_line, start_line + 1.0))
+}
 
-    let (selected_content, user_limited_lines) = select_lines(&all_lines, start_line, input.limit);
-    let truncation = truncate_head(&selected_content, TruncationOptions::default());
+async fn read_text(
+    operations: &dyn ReadOperations,
+    absolute_path: &JsString,
+    input: &ReadInput,
+) -> Result<(Vec<TextOrImageContent>, Option<Value>), ToolError> {
+    let buffer = read_text_buffer(operations, absolute_path, input).await?;
+    let text_content = String::from_utf8_lossy(&buffer.bytes);
+    let lines = split_read_lines(
+        &text_content,
+        buffer.range_limited,
+        buffer.bytes.len(),
+        buffer.file_stat,
+    );
+    let (start_line, start_line_display) = read_start_line(input, lines.line_count)?;
+    let selection = select_lines(&lines.all_lines, start_line, input.limit, lines.line_count);
+    let truncation_input = selection.build_truncation_input();
+    let truncation = truncate_head(&truncation_input, TruncationOptions::default());
     let render_input = ReadRenderInput {
-        path: &input.path,
+        input_path: &input.path,
+        absolute_path,
         start_line_display,
-        total_file_lines,
-        all_lines: &all_lines,
-        user_limited_lines,
+        limit: input.limit,
+        line_count: lines.line_count,
+        all_lines: &lines.all_lines,
+        selection: &selection,
         truncation: &truncation,
-        range_limited,
-        file_stat,
+        range_limited: buffer.range_limited,
+        range_has_more_lines: lines.range_has_more_lines,
+        first_line_cut: lines.first_line_cut,
+        file_stat: buffer.file_stat,
     };
     let (output_text, details) = render_read_output(&render_input)?;
     Ok((vec![TextOrImageContent::Text(TextContent::new(output_text))], details))
@@ -514,107 +568,222 @@ fn can_use_head_range_read(file_stat: Option<f64>, offset: Option<f64>, limit: O
     limit.is_none_or(|limit| limit > DEFAULT_MAX_LINES as f64)
 }
 
-fn select_lines(all_lines: &[&str], start_line: f64, limit: Option<f64>) -> (String, Option<f64>) {
-    let start_index = slice_index(start_line, all_lines.len());
-    let (end_index, limited_lines) = match limit {
-        Some(limit) => {
-            let end_line = pi_js_compat::number::js_math_min(start_line + limit, all_lines.len() as f64);
-            (slice_index(end_line, all_lines.len()), Some(end_line - start_line))
+struct ReadSelection {
+    content: String,
+    end_line: f64,
+    ends_on_blank_line: bool,
+}
+
+impl ReadSelection {
+    fn build_truncation_input(&self) -> String {
+        let mut content = self.content.clone();
+        if self.ends_on_blank_line {
+            content.push('\n');
         }
-        None => (all_lines.len(), None),
-    };
-    let end_index = end_index.max(start_index);
-    (all_lines[start_index..end_index].join("\n"), limited_lines)
+        content
+    }
+}
+
+const SHELL_SINGLE_QUOTE: u16 = 0x27;
+
+fn shell_path(path: &JsString) -> JsString {
+    if !path.is_empty() && path.units().iter().copied().all(is_shell_word_unit) {
+        return path.clone();
+    }
+
+    let mut quoted = JsString::from("'");
+    for &unit in path.units() {
+        if unit == SHELL_SINGLE_QUOTE {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push_unit(unit);
+        }
+    }
+    quoted.push_unit(SHELL_SINGLE_QUOTE);
+    quoted
+}
+
+const SHELL_WORD_PUNCTUATION: [u16; 4] = [b'_' as u16, b'.' as u16, b'/' as u16, b'-' as u16];
+
+fn is_shell_word_unit(unit: u16) -> bool {
+    (u16::from(b'a')..=u16::from(b'z')).contains(&unit)
+        || (u16::from(b'A')..=u16::from(b'Z')).contains(&unit)
+        || (u16::from(b'0')..=u16::from(b'9')).contains(&unit)
+        || SHELL_WORD_PUNCTUATION.contains(&unit)
+}
+
+fn select_lines(all_lines: &[&str], start_line: f64, limit: Option<f64>, line_count: usize) -> ReadSelection {
+    let start_index = slice_index(start_line, all_lines.len());
+    let end_line = limit.map_or(all_lines.len() as f64, |limit| {
+        pi_js_compat::number::js_math_min(start_line + limit, all_lines.len() as f64)
+    });
+    let end_index = slice_index(end_line, all_lines.len()).max(start_index);
+    let selected_lines = &all_lines[start_index..end_index];
+    ReadSelection {
+        content: selected_lines.join("\n"),
+        end_line,
+        ends_on_blank_line: end_line <= line_count as f64 && selected_lines.last().is_some_and(|line| line.is_empty()),
+    }
 }
 
 struct ReadRenderInput<'a> {
-    path: &'a JsString,
+    input_path: &'a JsString,
+    absolute_path: &'a JsString,
     start_line_display: f64,
-    total_file_lines: usize,
+    limit: Option<f64>,
+    line_count: usize,
     all_lines: &'a [&'a str],
-    user_limited_lines: Option<f64>,
+    selection: &'a ReadSelection,
     truncation: &'a TruncationResult,
     range_limited: bool,
+    range_has_more_lines: bool,
+    first_line_cut: bool,
     file_stat: Option<f64>,
 }
 
-fn render_read_output(input: &ReadRenderInput<'_>) -> Result<(JsString, Option<Value>), ToolError> {
-    let ReadRenderInput {
-        path,
-        start_line_display,
-        total_file_lines,
-        all_lines,
-        user_limited_lines,
-        truncation,
-        range_limited,
-        file_stat,
-    } = *input;
-    let start_label = pi_js_compat::number::js_number_to_string(start_line_display);
-    let end_line_display = start_line_display + truncation.output_lines as f64 - 1.0;
-    let end_label = pi_js_compat::number::js_number_to_string(end_line_display);
-    let next_label = pi_js_compat::number::js_number_to_string(end_line_display + 1.0);
-    if range_limited && !truncation.truncated {
-        let output_text = truncation.content.clone()
-            + format!(
-                "\n\n[Showing lines {start_label}-{end_label} of file ({} limit). Use offset={next_label} to continue.]",
-                format_size(DEFAULT_MAX_BYTES as f64),
-            );
-        return Ok((output_text, Some(truncation_details(truncation, true, file_stat))));
-    }
-    if truncation.first_line_exceeds_limit {
-        let index = start_line_display - 1.0;
-        if index.fract() != 0.0 {
-            // Frozen reads allLines[startLine], not slice(startLine), at this boundary.
-            return Err(ToolError::new(
-                "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received undefined",
-            ));
-        }
-        let first_line_size = format_size(all_lines[index as usize].len() as f64);
-        let output_text = JsString::from(format!(
-            "[Line {start_label} is {first_line_size}, exceeds {} limit. Use bash: sed -n '{start_label}p' ",
-            format_size(DEFAULT_MAX_BYTES as f64),
-        )) + path
-            + format!(" | head -c {}]", DEFAULT_MAX_BYTES);
-        return Ok((output_text, Some(truncation_details(truncation, false, None))));
-    }
-    if truncation.truncated {
-        let mut output_text = truncation.content.clone();
-        if truncation.truncated_by == Some(TruncatedBy::Lines) {
-            output_text.push_str(format!(
-                "\n\n[Showing lines {start_label}-{end_label} of {total_file_lines}. Use offset={next_label} to continue.]",
-            ));
-        } else {
-            output_text.push_str(format!(
-                "\n\n[Showing lines {start_label}-{end_label} of {total_file_lines} ({} limit). Use offset={next_label} to continue.]",
-                format_size(DEFAULT_MAX_BYTES as f64),
-            ));
-        }
-        return Ok((output_text, Some(truncation_details(truncation, false, None))));
-    }
-    if let Some(user_limited_lines) = user_limited_lines {
-        let consumed = start_line_display - 1.0 + user_limited_lines;
-        if consumed < all_lines.len() as f64 {
-            let remaining = pi_js_compat::number::js_number_to_string(all_lines.len() as f64 - consumed);
-            let next = pi_js_compat::number::js_number_to_string(consumed + 1.0);
-            return Ok((
-                truncation.content.clone()
-                    + format!("\n\n[{remaining} more lines in file. Use offset={next} to continue.]",),
-                None,
-            ));
-        }
-    }
-    Ok((truncation.content.clone(), None))
+struct ReadRenderLabels {
+    start: String,
+    end: String,
+    next: String,
+    total_lines: String,
 }
 
-fn truncation_details(truncation: &TruncationResult, force_bytes: bool, total_bytes: Option<f64>) -> Value {
+fn read_render_labels(input: &ReadRenderInput<'_>) -> ReadRenderLabels {
+    let end_line = input.start_line_display + input.truncation.output_lines as f64 - 1.0;
+    ReadRenderLabels {
+        start: pi_js_compat::number::js_number_to_string(input.start_line_display),
+        end: pi_js_compat::number::js_number_to_string(end_line),
+        next: pi_js_compat::number::js_number_to_string(end_line + 1.0),
+        total_lines: if input.range_limited {
+            "file".to_owned()
+        } else {
+            input.line_count.to_string()
+        },
+    }
+}
+
+fn render_read_output(input: &ReadRenderInput<'_>) -> Result<(JsString, Option<Value>), ToolError> {
+    let labels = read_render_labels(input);
+    if input.truncation.first_line_exceeds_limit || input.first_line_cut {
+        return render_oversized_first_line(input, &labels);
+    }
+    if input.range_limited && input.range_has_more_lines && !input.truncation.truncated {
+        return Ok(render_range_continuation(input, &labels));
+    }
+    if input.truncation.truncated {
+        return Ok(render_truncated_read(input, &labels));
+    }
+    if input.limit.is_some() && input.selection.end_line < input.line_count as f64 {
+        return Ok(render_limited_read(input));
+    }
+    Ok((JsString::from(input.selection.content.as_str()), None))
+}
+
+fn render_oversized_first_line(
+    input: &ReadRenderInput<'_>,
+    labels: &ReadRenderLabels,
+) -> Result<(JsString, Option<Value>), ToolError> {
+    let index = input.start_line_display - 1.0;
+    let first_line = if index.fract() == 0.0 {
+        input.all_lines.get(index as usize).copied()
+    } else {
+        None
+    };
+    if first_line.is_none() && !input.first_line_cut {
+        return Err(ToolError::new(js_format!(
+            "Line {} is missing from {}",
+            pi_js_compat::number::js_number_to_string(index),
+            input.input_path
+        )));
+    }
+    let first_line_size = if input.first_line_cut {
+        format!("more than {}", format_size(DEFAULT_MAX_BYTES as f64))
+    } else {
+        format_size(first_line.map_or(0, str::len) as f64)
+    };
+    let output = js_format!(
+        "[Line {} is {}, exceeds {} limit. Use bash: sed -n '{}p' {} | head -c {}]",
+        labels.start,
+        first_line_size,
+        format_size(DEFAULT_MAX_BYTES as f64),
+        labels.start,
+        shell_path(input.absolute_path),
+        DEFAULT_MAX_BYTES,
+    );
+    let total_bytes = if input.range_limited { input.file_stat } else { None };
+    let details = truncation_details(input.truncation, false, total_bytes, None);
+    Ok((output, Some(details)))
+}
+
+fn render_range_continuation(input: &ReadRenderInput<'_>, labels: &ReadRenderLabels) -> (JsString, Option<Value>) {
+    let content = JsString::from(input.selection.content.as_str());
+    let output = content.clone()
+        + js_format!(
+            "\n\n[Showing lines {}-{} of file ({} limit). Use offset={} to continue.]",
+            labels.start,
+            labels.end,
+            format_size(DEFAULT_MAX_BYTES as f64),
+            labels.next,
+        );
+    let details = truncation_details(input.truncation, true, input.file_stat, Some(&input.selection.content));
+    (output, Some(details))
+}
+
+fn render_truncated_read(input: &ReadRenderInput<'_>, labels: &ReadRenderLabels) -> (JsString, Option<Value>) {
+    let mut output = input.truncation.content.clone();
+    output.push_str(truncation_notice(input.truncation, labels));
+    let total_bytes = if input.range_limited { input.file_stat } else { None };
+    let details = truncation_details(input.truncation, input.range_limited, total_bytes, None);
+    (output, Some(details))
+}
+
+fn truncation_notice(truncation: &TruncationResult, labels: &ReadRenderLabels) -> JsString {
+    if truncation.truncated_by == Some(TruncatedBy::Lines) {
+        js_format!(
+            "\n\n[Showing lines {}-{} of {}. Use offset={} to continue.]",
+            labels.start,
+            labels.end,
+            labels.total_lines,
+            labels.next,
+        )
+    } else {
+        js_format!(
+            "\n\n[Showing lines {}-{} of {} ({} limit). Use offset={} to continue.]",
+            labels.start,
+            labels.end,
+            labels.total_lines,
+            format_size(DEFAULT_MAX_BYTES as f64),
+            labels.next,
+        )
+    }
+}
+
+fn render_limited_read(input: &ReadRenderInput<'_>) -> (JsString, Option<Value>) {
+    let remaining = pi_js_compat::number::js_number_to_string(input.line_count as f64 - input.selection.end_line);
+    let next = pi_js_compat::number::js_number_to_string(input.selection.end_line + 1.0);
+    let output = JsString::from(input.selection.content.as_str())
+        + format!("\n\n[{remaining} more lines in file. Use offset={next} to continue.]");
+    (output, None)
+}
+
+fn truncation_details(
+    truncation: &TruncationResult,
+    force_bytes: bool,
+    total_bytes: Option<f64>,
+    content: Option<&str>,
+) -> Value {
     let mut value = pi_js_compat::js_json::to_value(truncation).expect("truncation metadata must serialize");
-    if let Value::Object(details) = &mut value
-        && force_bytes
-    {
-        details.insert("truncated".into(), Value::Bool(true));
-        details.insert("truncatedBy".into(), json!("bytes"));
+    if let Value::Object(details) = &mut value {
+        if force_bytes {
+            details.insert("truncated".into(), Value::Bool(true));
+            details.insert("truncatedBy".into(), json!("bytes"));
+        }
         if let Some(total_bytes) = total_bytes {
             details.insert("totalBytes".into(), Value::Number(total_bytes));
+        }
+        if let Some(content) = content {
+            details.insert("content".into(), json!(content));
+            details.insert("outputBytes".into(), json!(content.len()));
         }
     }
     Value::Object([("truncation".into(), value)].into_iter().collect())
@@ -631,21 +800,11 @@ fn render_args_path(args: &JsValue) -> Option<JsString> {
 }
 
 fn format_read_line_range(args: &JsValue, theme: &Theme) -> JsString {
-    let offset = args.get("offset").and_then(Value::as_f64);
-    let limit = args.get("limit").and_then(Value::as_f64);
-    if offset.is_none() && limit.is_none() {
-        return JsString::default();
+    let range = super::render_utils::format_read_line_range(args.get("offset"), args.get("limit"));
+    if range.is_empty() {
+        return range;
     }
-    let start_line = offset.unwrap_or(1.0);
-    let end_line = limit.map(|limit| start_line + limit - 1.0);
-    let start = pi_js_compat::number::js_number_to_string(start_line);
-    match end_line {
-        Some(end_line) if end_line != 0.0 && !end_line.is_nan() => theme.fg(
-            ThemeColor::Warning,
-            format!(":{start}-{}", pi_js_compat::number::js_number_to_string(end_line)),
-        ),
-        _ => theme.fg(ThemeColor::Warning, format!(":{start}")),
-    }
+    theme.fg(ThemeColor::Warning, range)
 }
 
 fn format_read_call(args: &JsValue, theme: &Theme, cwd: &JsString) -> Result<JsString, PathError> {
@@ -782,12 +941,45 @@ fn format_read_result(
     show_images: bool,
     is_error: bool,
 ) -> Result<JsString, HandlerError> {
+    let image_warning = read_image_model_warning(result, theme);
     if !options.expanded && !is_error {
-        return Ok(JsString::default());
+        return Ok(image_warning);
     }
+    let (mut text, remaining) = format_read_result_lines(args, result, options, theme, show_images, is_error)?;
+    append_read_remaining_notice(&mut text, remaining, theme);
+    append_read_truncation_notice(&mut text, result, theme);
+    Ok(text + image_warning)
+}
+
+fn read_image_model_warning(result: &AgentToolResult, theme: &Theme) -> JsString {
+    result
+        .details
+        .as_ref()
+        .and_then(|details| details.get("imageUnsupportedByModel"))
+        .and_then(Value::as_string)
+        .map(|model| {
+            JsString::from("\n")
+                + theme.fg(
+                    ThemeColor::Warning,
+                    js_format!("[{} does not support images; it saw a placeholder instead]", model),
+                )
+        })
+        .unwrap_or_default()
+}
+
+fn format_read_result_lines(
+    args: &JsValue,
+    result: &AgentToolResult,
+    options: &ToolRenderResultOptions,
+    theme: &Theme,
+    show_images: bool,
+    is_error: bool,
+) -> Result<(JsString, usize), HandlerError> {
     let raw_path = render_args_path(args);
     let output = get_text_output(Some(result), show_images);
-    let lang = raw_path.as_ref().and_then(get_language_from_path);
+    let lang = (!is_error)
+        .then(|| raw_path.as_ref().and_then(get_language_from_path))
+        .flatten();
     let rendered_lines = match lang.as_ref() {
         Some(lang) => highlight_code(&replace_tabs(&output), Some(lang))?,
         None => output.split('\n').collect(),
@@ -796,7 +988,7 @@ fn format_read_result(
     let max_lines = if options.expanded { lines.len() } else { 10 };
     let display_lines = lines.iter().take(max_lines).collect::<Vec<_>>();
     let remaining = lines.len().saturating_sub(max_lines);
-    let mut text = js_format!(
+    let text = js_format!(
         "\n{}",
         JsString::join(
             display_lines.iter().map(|line| match lang {
@@ -806,23 +998,32 @@ fn format_read_result(
             "\n"
         )
     );
-    if remaining > 0 {
-        text.push_str(js_format!(
-            "{}{}{}",
-            theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")) + " ",
-            key_hint("app.tools.expand", "to expand"),
-            theme.fg(ThemeColor::Muted, ")")
-        ));
+    Ok((text, remaining))
+}
+
+fn append_read_remaining_notice(text: &mut JsString, remaining: usize, theme: &Theme) {
+    if remaining == 0 {
+        return;
     }
-    if let Some(truncation) = result.details.as_ref().and_then(|details| details.get("truncation"))
-        && truncation.get("truncated").is_some_and(json::is_truthy)
-    {
-        text.push_str(js_format!(
-            "\n{}",
-            theme.fg(ThemeColor::Warning, format_read_truncation(truncation))
-        ));
+    text.push_str(js_format!(
+        "{}{}{}",
+        theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")) + " ",
+        key_hint("app.tools.expand", "to expand"),
+        theme.fg(ThemeColor::Muted, ")")
+    ));
+}
+
+fn append_read_truncation_notice(text: &mut JsString, result: &AgentToolResult, theme: &Theme) {
+    let Some(truncation) = result.details.as_ref().and_then(|details| details.get("truncation")) else {
+        return;
+    };
+    if !truncation.get("truncated").is_some_and(json::is_truthy) {
+        return;
     }
-    Ok(text)
+    text.push_str(js_format!(
+        "\n{}",
+        theme.fg(ThemeColor::Warning, format_read_truncation(truncation))
+    ));
 }
 
 fn format_read_truncation(truncation: &JsValue) -> JsString {
