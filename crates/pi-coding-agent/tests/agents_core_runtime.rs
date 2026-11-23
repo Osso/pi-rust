@@ -1709,7 +1709,7 @@ async fn send_agent_message_rejects_completed_direct_child_without_queueing() {
         let details = result.details.expect("result details");
         assert_eq!(details["message"]["status"], json!("failed"));
         assert_eq!(details["message"]["body"], json!("do not queue"));
-        assert!(store.list_mailbox_messages().is_empty());
+        assert!(store.list_mailbox_messages().unwrap().is_empty());
         assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
     }
 }
