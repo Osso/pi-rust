@@ -1,8 +1,8 @@
 # `coding-agent/src/core/session-control-db.ts`
 
-## Current frozen audit — 2026-10-25
+## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
-Closed under the current user-observable parity bar: all7547 frozen lines/127 exported functions and their normal private branches map to the native module. No realistic module branch or blocker remains open. Final whole-runtime integration is parent-owned; historical pending statements below are superseded by this section, not new open module work.
+Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.
 
 | Features / branches | Native area | Proof |
 |---|---|---|
@@ -326,12 +326,17 @@ Quiescence errors preserve TS Set encounter order (runtime PIDs, then owner iden
 
 Existing v15 databases with live lifecycle owners accept name updates without rerunning lifecycle migration or mutating running-agent payloads: `existing_v15_names_update_without_reentering_lifecycle_migrations`. Schema comparison initializes separate TS/Rust databases and compares every schema/PRAGMA field.
 
-## Approved delivery delta 8fbfcef2 (2026-10-21)
+## Mailbox behavior promoted into the re-pin
 
-`approved_mailbox_deltas` compares the guarded, hash-locked delta against native temporary databases: limit zero leaves two rows pending; limit one claims exactly one. Frozen limit zero is asserted exactly as two claimed deliveries, an approved discrepancy, not parity. RED: native delivered 2 instead of 0 (`/tmp/pi-rust-repin-delta-proofs/limit-red.log`). GREEN/mutant results recorded in the lane report. OAuth excluded.
+The zero-limit and empty-host behaviors formerly tracked as approved deltas (`8fbfcef2`, `93b7d9af`) are in source `258073c32`. `control-db-oracle.mts` now imports only the common locked source. `approved_mailbox_deltas` checks that source directly: zero leaves both messages pending, a positive limit claims only the requested count, an empty-host retry reuses the canonical row, and a different host conflicts. Frozen-source and native results match; these are no longer discrepancies.
 
-## Approved empty-host delta 93b7d9af
+## Re-pin `258073c32`: schema, migrations, and reminders removal
 
-`approved_mailbox_deltas` proves source-first empty-host enqueue then native retry, native-first same-ID/no-extra-row retry, and genuine other-host conflict. Frozen retry asserts the exact canonical-routing Error. Native self-retry initially passed for the wrong reason (stored empty host); source-first RED exposed the routing mismatch. Match TS falsy omission on write and falsy-to-local comparison on retry.
+`session-control-db/` is an extraction of the prior module into focused TypeScript files; Rust keeps the existing grouped storage implementation. The current migration delta is ported in `schema.rs`:
 
-Bounded mutation proof: restoring the post-delivery limit check, removing empty-host comparison normalization, or persisting empty recipientHost each independently fails the focused approved-delta behavior test (3 killed mutants; exact diffs/logs `/tmp/pi-rust-repin-delta-proofs/mutants.json`). Existing `repin_control_mailbox` frozen discrepancy fixtures now assert exact claims/error and successful native counterparts. No whole-control acceptance claim.
+- Fresh DDL includes `session_metadata_indexed_roots` and `session_metadata.name_revision`; initialization adds missing `name_revision`, `incoming_messages.target_session_id`, and `supervisor_requests.reply_to_json` to existing databases.
+- All column additions and removals use one immediate transaction per table and recheck columns after taking the writer lock. `repin_control_schema::concurrent_processes_initialize_shared_control_databases_without_column_races` exercises six opener processes across 20 temporary databases.
+- The pinned schema runs `DROP TABLE IF EXISTS reminders` on open. `repin_control_schema::native_and_frozen_control_db_open_drop_legacy_reminders_table` verifies that both openers remove an existing legacy table and its rows; the schema version remains unchanged.
+- `cross_implementation_control_db::schema_text_and_pragmas_match_the_typescript_module` compares persisted schema objects and PRAGMAs from separate TS- and Rust-created databases. `repin_control_migrations` covers legacy counters, payloads, names, and lifecycle quiescence against the common source.
+
+The reminders extension, settings accessor, time helper, control-DB API, and feature-specific tests/oracles are removed. Generic settings unknown-field behavior remains. No schema fallback or legacy reminder reader remains.

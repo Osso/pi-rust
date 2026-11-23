@@ -36,7 +36,6 @@ mod hosted_deadline;
 pub mod r#loop;
 pub mod openai_remote_compact;
 pub mod pyrun;
-pub mod reminders;
 pub mod run_plan;
 pub mod safe;
 pub mod self_restart;
@@ -186,13 +185,6 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
         "<first-party:openai-remote-compact>",
         Arc::new(|pi| {
             let result = openai_remote_compact::openai_remote_compact_extension(pi);
-            Box::pin(async move { result })
-        }),
-    );
-    registry.register(
-        "<first-party:reminders>",
-        Arc::new(|pi| {
-            let result = reminders::registration::reminders_extension(pi);
             Box::pin(async move { result })
         }),
     );

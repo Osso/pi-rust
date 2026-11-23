@@ -14,18 +14,14 @@ fn input(id: &str) -> EnqueueStoredRuntimeMailboxMessageInput {
     .unwrap()
 }
 
-fn source(delta: bool) -> oracle::TsOracle {
-    oracle::TsOracle::spawn_with_environment(
-        "control-db-oracle.mts",
-        "packages/coding-agent/src",
-        &[("PI_APPROVED_DELTA", if delta { "1" } else { "0" }.into())],
-    )
+fn source() -> oracle::TsOracle {
+    oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src")
 }
 
-fn delivery_snapshot(delta: bool, limit: usize) -> Value {
+fn delivery_snapshot(limit: usize) -> Value {
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join("source.sqlite");
-    let mut ts = source(delta);
+    let mut ts = source();
     let recipient = input("one").recipient;
     let response = ts.request(&json!({"id":1,"steps":[
         {"op":"registerSelf","args":[db,recipient]},
@@ -60,31 +56,20 @@ fn native_delivery_snapshot(limit: usize) -> Value {
 }
 
 #[test]
-fn zero_limit_matches_approved_delta_without_claims() {
-    let expected = json!({"delivered":0,"statuses":["pending","pending"]});
-    assert_eq!(delivery_snapshot(true, 0), expected);
-    assert_eq!(native_delivery_snapshot(0), expected);
+fn zero_limit_and_positive_limit_match_the_re_pinned_source() {
+    let zero = json!({"delivered":0,"statuses":["pending","pending"]});
+    assert_eq!(delivery_snapshot(0), zero);
+    assert_eq!(native_delivery_snapshot(0), zero);
+
     let positive = json!({"delivered":1,"statuses":["claimed","pending"]});
-    assert_eq!(delivery_snapshot(true, 1), positive);
+    assert_eq!(delivery_snapshot(1), positive);
     assert_eq!(native_delivery_snapshot(1), positive);
 }
 
-#[test]
-fn frozen_zero_limit_has_exact_approved_discrepancy() {
-    assert_eq!(
-        delivery_snapshot(false, 0),
-        json!({"delivered":2,"statuses":["claimed","claimed"]})
-    );
-    assert_eq!(
-        native_delivery_snapshot(0),
-        json!({"delivered":0,"statuses":["pending","pending"]})
-    );
-}
-
-fn source_retry(delta: bool, host: &str) -> Value {
+fn source_retry(host: &str) -> Value {
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join("source.sqlite");
-    let mut ts = source(delta);
+    let mut ts = source();
     let mut first = input("retry");
     first.recipient_host = Some(String::new().into());
     let retry = EnqueueRuntimeMailboxMessageInput {
@@ -103,7 +88,7 @@ fn source_retry(delta: bool, host: &str) -> Value {
     ]}));
     assert_eq!(response["output"][0]["ok"], json!(true), "{response:?}");
     assert_eq!(response["output"][1]["ok"], json!(true), "{response:?}");
-    if delta && host.is_empty() {
+    if host.is_empty() {
         assert_eq!(
             enqueue_runtime_mailbox_message(db.to_str().expect("utf-8 test path"), &retry).unwrap(),
             1,
@@ -147,20 +132,9 @@ fn native_retry(host: &str) -> Result<i64, ControlDbError> {
 }
 
 #[test]
-fn empty_host_retry_matches_approved_delta_and_rejects_other_host() {
-    assert_eq!(source_retry(true, ""), json!({"ok":true,"value":1}));
+fn empty_host_retry_matches_the_re_pinned_source_and_rejects_other_hosts() {
+    assert_eq!(source_retry(""), json!({"ok":true,"value":1}));
     assert_eq!(native_retry("").unwrap(), 1);
-    assert_eq!(source_retry(true, "other-host")["ok"], json!(false));
+    assert_eq!(source_retry("other-host")["ok"], json!(false));
     assert!(native_retry("other-host").is_err());
-}
-
-#[test]
-fn frozen_empty_host_retry_has_exact_approved_discrepancy() {
-    assert_eq!(
-        source_retry(false, ""),
-        json!({"ok":false,"error":{
-            "name":"Error", "message":"Runtime mailbox store reference conflicts with canonical mailbox row: /fixture/sender.jsonl#retry"
-        }})
-    );
-    assert_eq!(native_retry("").unwrap(), 1);
 }

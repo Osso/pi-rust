@@ -14,6 +14,7 @@ use pi_coding_agent::core::session_control_db::{
     read_prompt_history, read_session_health, read_session_metadata, read_session_name_state, write_session_metadata,
     write_session_name,
 };
+use pi_coding_agent::core::sqlite::DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS;
 use pi_js_compat::js_json;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -262,7 +263,8 @@ fn schema_text_and_pragmas_match_the_typescript_module() {
     let oracle_schema = &outputs[1];
 
     let connection = pi_coding_agent::core::sqlite::create_sqlite_database(&db).expect("open");
-    pi_coding_agent::core::sqlite::configure_shared_sqlite_database(&connection, 5000).expect("configure");
+    pi_coding_agent::core::sqlite::configure_shared_sqlite_database(&connection, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS)
+        .expect("configure");
     let read_text = |sql: &str| -> String {
         connection
             .query_row(sql, [], |row| {
