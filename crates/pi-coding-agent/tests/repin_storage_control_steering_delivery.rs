@@ -848,7 +848,8 @@ fn normalized_claimed_message_bytes(row: &Value) -> String {
     for field in ["claimedAt", "updatedAt"] {
         normalized = normalized.replace(data[field].as_str().unwrap(), "<runtime-time>");
     }
-    normalized.replace(data["claimantProcessIdentity"].as_str().unwrap(), "<runtime-instance>")
+    let claimant = serde_json::to_string(data["claimantProcessIdentity"].as_str().unwrap()).unwrap();
+    normalized.replace(&claimant, "\"<runtime-instance>\"")
 }
 
 fn assert_claimed_message_row(row: &Value) {
