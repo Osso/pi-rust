@@ -67,6 +67,35 @@ VERIFIED: `session-control-db.ts:64-68` re-exports `createFailedMultiAgentChild`
 
 VERIFIED: the focused actual-source/Rust tests pass 2/2 at `/tmp/pi-rust-repin2/storage/test-multi-agent-child-creation-final6.log`; targeted `suite_session_1` Clippy passes with `-D warnings` at `/tmp/pi-rust-repin2/storage/clippy-multi-agent-child-creation-session1-final4.log`. Manual review of the new Rust tests found no readability issue; `rust-code-analysis-cli` and `readability-audit` are unavailable. Malformed persisted-parent data remains under the standing invalid-persisted-data/runtime-fault exclusions.
 
+## Multi-agent lifecycle (`multi-agent-lifecycle.ts`)
+
+VERIFIED: `session-control-db.ts` re-exports only `commitMultiAgentLifecycleMutation` and `commitMultiAgentTerminalMutation`; `lifecycle-coordinator.ts` calls both. `canPersistLifecycleTransition` is imported by `multi-agent-steering.ts` and `multi-agent-steering-delivery.ts`. VERIFIED: the exported values and types map as follows.
+
+| Source exports / types | Rust mapping |
+|---|---|
+| `CommitMultiAgentLifecycleMutationInput`, `CommitMultiAgentLifecycleMutationResult`; `commitMultiAgentLifecycleMutation` | Same-named input/result records; `commit_multi_agent_lifecycle_mutation` |
+| `MULTI_AGENT_LIFECYCLE_MUTATION_MAX_ATTEMPTS` | Private `MULTI_AGENT_LIFECYCLE_MUTATION_MAX_ATTEMPTS` constant; both limits are `3` |
+| `MultiAgentLifecycleMutationPlan`, `MultiAgentLifecycleMutationPreflight`, `MultiAgentLifecycleAgentUpdate`; `prepareMultiAgentLifecycleMutation`, `prepareMultiAgentLifecycleAgentUpdate` | Private `LifecycleMutationPlan`, `LifecycleMutationRead`, and `read_lifecycle_mutation_plan` |
+| `persistMultiAgentLifecycleMutation`, `persistDetachedCancellationCommand` | `persist_lifecycle_mutation`; cancellation-row insertion is inline |
+| `DetachedCancellationCommand`, `buildDetachedCancellationMessage` | Private `(messageId, message)` pair; `build_detached_cancellation_message` |
+| `canPersistLifecycleTransition` | `can_persist_lifecycle_transition_str` |
+| `CommitMultiAgentTerminalMutationInput`, `CommitMultiAgentTerminalMutationResult`; `commitMultiAgentTerminalMutation` | Same-named input/result records; `commit_multi_agent_terminal_mutation` |
+| `MULTI_AGENT_TERMINAL_MUTATION_MAX_ATTEMPTS` | Private `MULTI_AGENT_TERMINAL_MUTATION_MAX_ATTEMPTS` constant; both limits are `3` |
+| `MultiAgentTerminalMutationPlan`, `MultiAgentTerminalMutationPreflight`; `prepareMultiAgentTerminalMutation` | Private `TerminalMutationPlan`, `TerminalMutationRead`, and `read_terminal_mutation_plan` |
+| `persistMultiAgentTerminalMutation`; `terminalMutationReplayResult`; `canPersistTerminalTransition` | `persist_terminal_mutation`; `terminal_mutation_replay_result`; `can_persist_terminal_transition` |
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Lifecycle transition rules, same-state return, revision/time update, and missing-agent/owner/invalid-transition results | `commit_multi_agent_lifecycle_mutation`, `read_lifecycle_mutation_plan`, `can_persist_lifecycle_transition_str`, `persist_lifecycle_mutation` | `repin_storage_control_lifecycle::lifecycle_transition_matrix_matches_source_for_all_states` compares all 8 × 8 current/requested pairs, including unknown lifecycle values, exact results and stored JSON bytes. It cross-reads every typed lifecycle in both directions; the unknown lifecycle case is checked through raw rows. The rejection test covers missing agents and wrong owners with unchanged rows. |
+| Detached cancellation envelope, deterministic `detached-cancel:<agent>:<revision>` ID, optional reason, and atomic mailbox write | `build_detached_cancellation_message`, `persist_lifecycle_mutation`, `persistMultiAgentLifecycleMutation` | `detached_cancellation_wire_and_repeated_suppression_match_source` compares the exact mailbox row bytes for reason-present and reason-omitted cases; TypeScript reads Rust-written rows and Rust reads TypeScript-written rows. The same test proves same-state retries add no second command, persist new suppression once, then leave the row unchanged. |
+| Expired cancellation command rolls back the lifecycle update and mailbox write together | `with_immediate_transaction`, `persist_lifecycle_mutation` | `repin_storage_control_cancellation::expired_detached_cancellation_rolls_back_lifecycle_and_command_together` compares TypeScript/Rust errors, agent rows, and mailbox rows for stale and current timestamps. |
+| Terminal eligibility and replay across `completed`, `failed`, and `aborted`; missing agent, owner mismatch, and active descendant refusal | `read_terminal_mutation_plan`, `can_persist_terminal_transition`, `has_active_persisted_descendant` | `terminal_transition_matrix_matches_source_and_persists_every_outbox_column` checks all 8 × 3 current/target pairs; it cross-reads typed agent values and every successful outbox row in both directions. `terminal_missing_owner_and_descendant_refusals_preserve_state` checks exact errors, unchanged rows, and a multi-level active descendant. |
+| Terminal details merge, `currentActivity` removal, exact outbox row, and replay comparison | `persist_terminal_mutation`, `terminal_mutation_replay_result`, `update_terminal_agent_if_current` | `terminal_details_and_replay_match_source` compares exact agent JSON and every outbox column in both read directions; it checks known nested result details, successful replay, changed-detail `mutation_mismatch`, omitted-detail replay, and unchanged rows. |
+
+UNVERIFIED: compare-and-update retries after a concurrent row change and the three-attempt exhaustion result are mapped by code audit but are not forced by a test. Malformed persisted-agent JSON and SQLite fault shapes remain under the standing invalid-persisted-data/runtime-fault exclusions.
+
+VERIFIED: the focused lifecycle tests pass 6/6 at `/tmp/pi-rust-repin2/storage/test-multi-agent-lifecycle-final2.log`; the existing cancellation rollback test passes 1/1 at `/tmp/pi-rust-repin2/storage/test-multi-agent-lifecycle-cancellation-existing.log`. Targeted `suite_session_1` Clippy passes with `-D warnings` at `/tmp/pi-rust-repin2/storage/clippy-multi-agent-lifecycle-session1-final2.log`. Manual readability review found no issue; `rust-code-analysis-cli` and `readability-audit` are unavailable.
+
 ## Multi-agent state (`multi-agent-state.ts`)
 
 `MultiAgentCounters`, `MultiAgentPersistedState`, and `MultiAgentAgentKey` map to the Rust records in `agents.rs`. `MultiAgentCounterName` and `MULTI_AGENT_COUNTER_ALLOCATION_SQL` map to the Rust enum and per-counter SQL selection. `allocateMultiAgentCounterWithDb` is used by `multi-agent-steering.ts`; the Rust `allocate_multi_agent_counter_with_db` path supports that caller. The child-only SQL constants and `readPersistedMultiAgentRows` have no external TS consumers and map to private Rust SQL/row-reading logic.
