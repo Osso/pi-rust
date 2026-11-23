@@ -1768,20 +1768,24 @@ fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> Bedrock
             .map(str::to_owned)
     });
     let message = parsed_message.unwrap_or_else(|| code.clone().unwrap_or_else(|| "UnknownError".to_owned()));
-    // Frozen normalizeProviderError stringifies the consumed Node IncomingMessage.
-    // Its cycle makes safeJsonStringify return String(responseBody), not raw bytes.
-    let body = Some(if parsed.is_some() {
-        "[object Object]".to_owned()
+    let is_service_exception = code.is_some();
+    let body = if is_service_exception {
+        None
     } else {
-        text
-    });
+        // A generic HTTP failure retains the consumed Node IncomingMessage representation.
+        Some(if parsed.is_some() {
+            "[object Object]".to_owned()
+        } else {
+            text
+        })
+    };
     BedrockError {
         name: code.clone(),
         message: message.into(),
         status: Some(f64::from(status)),
         body,
         request_id,
-        service_exception: code.is_some(),
+        service_exception: is_service_exception,
     }
 }
 
