@@ -5,6 +5,8 @@
 //! this crate and proven against the pinned TypeScript module through the
 //! differential oracle.
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
@@ -44,6 +46,7 @@ use pi_js_compat::date::date_parse;
 use pi_js_compat::number::{js_number_to_string, js_number_value, parse_number};
 
 const EMPTY_TEXT_PLACEHOLDER: &str = "<empty>";
+const REDACTED_THINKING_PLACEHOLDER: &str = "[Reasoning redacted]";
 const BEDROCK_DATA_RETENTION_DOCS_URL: &str =
     "https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html";
 const MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS: usize = 200;
@@ -266,12 +269,22 @@ async fn run_stream(
     let timestamp = now_millis() as f64;
     let mut output = AssistantMessage::empty("bedrock-converse-stream", &model.provider, &model.id, timestamp);
     let signal = stream_options.request.signal.clone();
-    let result = drive(&sender, &model, &context, stream_options, &mut output).await;
+    let mut redacted_chunks = HashMap::new();
+    let result = drive(
+        &sender,
+        &model,
+        &context,
+        stream_options,
+        &mut output,
+        &mut redacted_chunks,
+    )
+    .await;
     let Err(error) = result else {
         return;
     };
 
-    for block in &mut output.content {
+    for (index, block) in output.content.iter_mut().enumerate() {
+        flush_redacted_content(block, index, &mut redacted_chunks);
         strip_bedrock_stream_scratch(block);
     }
     output.stop_reason = if signal.as_ref().is_some_and(|signal| signal.aborted()) {
@@ -298,6 +311,7 @@ async fn drive(
     context: &Context,
     stream_options: StreamOptions,
     output: &mut AssistantMessage,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) -> Result<(), BedrockError> {
     let options = BedrockOptions::from_stream_options(stream_options)
         .map_err(|message| BedrockError::other(format!("Invalid Bedrock options: {message}")))?;
@@ -367,7 +381,7 @@ async fn drive(
                 .headers
                 .get(":event-type")
                 .is_some_and(|event_type| event_type == "messageStop");
-            handle_message(sender, model, output, &message, request_id.as_deref())?;
+            handle_message(sender, model, output, &message, request_id.as_deref(), redacted_chunks)?;
             message_stopped |= is_message_stop;
         }
     }
@@ -387,12 +401,13 @@ async fn drive(
             if !message_stopped {
                 return Err(BedrockError::stream("Bedrock stream ended before messageStop"));
             }
-            for block in &mut output.content {
+            for (index, block) in output.content.iter_mut().enumerate() {
                 if let AssistantContent::ToolCall(tool_call) = block
                     && tool_call.partial_json.is_some()
                 {
                     finalize_bedrock_tool_call_arguments(tool_call).map_err(BedrockError::stream)?;
                 }
+                flush_redacted_content(block, index, redacted_chunks);
                 strip_bedrock_stream_scratch(block);
             }
             let done_reason = match reason {
@@ -570,16 +585,26 @@ fn convert_assistant_message(message: &AssistantMessage, model: &Model) -> Optio
                 )]));
             }
             AssistantContent::Thinking(thinking) => {
-                let text = sanitize_surrogates(&thinking.thinking);
-                if JsString::from(text.as_str()).trim().is_empty() {
+                if thinking.redacted == Some(true) {
+                    if let Some(bytes) = decode_redacted_content(thinking.thinking_signature.as_deref()) {
+                        content.push(object(vec![(
+                            "reasoningContent",
+                            object(vec![("redactedContent", JsValue::String(base64::btoa(&bytes).into()))]),
+                        )]));
+                    }
                     continue;
                 }
-                if supports_thinking_signature(model) {
-                    match thinking
-                        .thinking_signature
-                        .as_deref()
-                        .filter(|signature| !JsString::from(*signature).trim().is_empty())
-                    {
+                let text = sanitize_surrogates(&thinking.thinking);
+                let signature = thinking
+                    .thinking_signature
+                    .as_deref()
+                    .filter(|signature| !JsString::from(*signature).trim().is_empty());
+                let supports_signature = supports_thinking_signature(model);
+                if JsString::from(text.as_str()).trim().is_empty() && !(supports_signature && signature.is_some()) {
+                    continue;
+                }
+                if supports_signature {
+                    match signature {
                         Some(signature) => content.push(object(vec![(
                             "reasoningContent",
                             object(vec![(
@@ -984,12 +1009,26 @@ fn strip_bedrock_stream_scratch(block: &mut AssistantContent) {
     }
 }
 
+fn flush_redacted_content(
+    block: &mut AssistantContent,
+    content_index: usize,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) {
+    let Some(bytes) = redacted_chunks.remove(&content_index) else {
+        return;
+    };
+    if let AssistantContent::Thinking(block) = block {
+        block.thinking_signature = Some(base64::btoa(&bytes));
+    }
+}
+
 fn handle_message(
     sender: &AssistantMessageEventSender,
     model: &Model,
     output: &mut AssistantMessage,
     message: &crate::api::bedrock_eventstream::EventStreamMessage,
     request_id: Option<&str>,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) -> Result<(), BedrockError> {
     let message_type = message.headers.get(":message-type").map(String::as_str);
     if message_type == Some("exception") || message_type == Some("error") {
@@ -1030,8 +1069,8 @@ fn handle_message(
             });
         }
         "contentBlockStart" => start_tool_block(sender, output, &payload),
-        "contentBlockDelta" => handle_content_block_delta(sender, output, &payload),
-        "contentBlockStop" => handle_content_block_stop(sender, output, &payload)?,
+        "contentBlockDelta" => handle_content_block_delta(sender, output, &payload, redacted_chunks),
+        "contentBlockStop" => handle_content_block_stop(sender, output, &payload, redacted_chunks)?,
         "messageStop" => {
             let reason = payload
                 .get("stopReason")
@@ -1102,7 +1141,12 @@ fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut Assistant
     });
 }
 
-fn handle_content_block_delta(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
+fn handle_content_block_delta(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    payload: &JsValue,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) {
     let Some(provider_index) = payload.get("contentBlockIndex").and_then(JsValue::as_f64) else {
         return;
     };
@@ -1126,7 +1170,7 @@ fn handle_content_block_delta(sender: &AssistantMessageEventSender, output: &mut
             );
         }
     } else if let Some(reasoning) = delta.get("reasoningContent") {
-        append_thinking_delta(sender, output, index, provider_index, reasoning);
+        append_thinking_delta(sender, output, index, provider_index, reasoning, redacted_chunks);
     }
 }
 
@@ -1187,6 +1231,7 @@ fn append_thinking_delta(
     index: Option<usize>,
     provider_index: f64,
     reasoning: &JsValue,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) {
     let index = index.unwrap_or_else(|| {
         let mut block = ThinkingContent::new("");
@@ -1218,9 +1263,56 @@ fn append_thinking_delta(
         .and_then(crate::api::openai_sdk::ingress_metadata_text)
         .filter(|signature| !signature.is_empty())
         && let AssistantContent::Thinking(block) = &mut output.content[index]
+        && block.redacted != Some(true)
     {
         block.thinking_signature.get_or_insert_default().push_str(&signature);
     }
+    if let Some(chunk) = decode_redacted_content_chunk(reasoning) {
+        append_redacted_thinking_chunk(sender, output, index, chunk, redacted_chunks);
+    }
+}
+
+fn decode_redacted_content(signature: Option<&str>) -> Option<Vec<u8>> {
+    let signature = signature.filter(|signature| !signature.is_empty())?;
+    decode_redacted_bytes(&JsString::from(signature))
+}
+
+fn decode_redacted_content_chunk(reasoning: &JsValue) -> Option<Vec<u8>> {
+    let encoded = reasoning.get("redactedContent").and_then(JsValue::as_string)?;
+    decode_redacted_bytes(encoded)
+}
+
+fn decode_redacted_bytes(encoded: &JsString) -> Option<Vec<u8>> {
+    let bytes = base64::atob(encoded).ok()?;
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+fn append_redacted_thinking_chunk(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    content_index: usize,
+    chunk: Vec<u8>,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) {
+    let placeholder = match output.content.get_mut(content_index) {
+        Some(AssistantContent::Thinking(block)) if block.redacted != Some(true) => {
+            block.redacted = Some(true);
+            block.thinking_signature = Some(String::new());
+            let placeholder = JsString::from(REDACTED_THINKING_PLACEHOLDER);
+            block.thinking.push_str(&placeholder);
+            Some(placeholder)
+        }
+        Some(AssistantContent::Thinking(_)) => None,
+        _ => return,
+    };
+    if let Some(placeholder) = placeholder {
+        sender.push(AssistantMessageEvent::ThinkingDelta {
+            content_index,
+            delta: placeholder,
+            partial: output.clone(),
+        });
+    }
+    redacted_chunks.entry(content_index).or_default().extend(chunk);
 }
 
 fn finalize_bedrock_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
@@ -1241,6 +1333,7 @@ fn handle_content_block_stop(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     payload: &JsValue,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) -> Result<(), BedrockError> {
     let provider_index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
     let Some(index) = output
@@ -1253,6 +1346,7 @@ fn handle_content_block_stop(
     if let AssistantContent::ToolCall(block) = &mut output.content[index] {
         finalize_bedrock_tool_call_arguments(block).map_err(BedrockError::stream)?;
     }
+    flush_redacted_content(&mut output.content[index], index, redacted_chunks);
     strip_bedrock_stream_scratch(&mut output.content[index]);
     let event = match &output.content[index] {
         AssistantContent::Text(block) => AssistantMessageEvent::TextEnd {

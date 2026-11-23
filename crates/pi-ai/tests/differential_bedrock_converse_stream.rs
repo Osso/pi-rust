@@ -1520,6 +1520,65 @@ async fn bedrock_terminal_tool_arguments_and_missing_indexes_match_frozen() {
     compare_bedrock_scenarios(vec![strict_eof, missing_message_stop, missing_block_index]).await;
 }
 
+#[tokio::test]
+async fn bedrock_redacted_reasoning_flushes_at_terminal_boundaries() {
+    let message_start = FrameSpec::event("messageStart", json!({"role":"assistant"}));
+    let first_chunk = FrameSpec::event(
+        "contentBlockDelta",
+        json!({"contentBlockIndex":0,"delta":{"reasoningContent":{"redactedContent":"AQID"}}}),
+    );
+    let second_chunk = FrameSpec::event(
+        "contentBlockDelta",
+        json!({"contentBlockIndex":0,"delta":{"reasoningContent":{"redactedContent":"BAU="}}}),
+    );
+    let successful_stop = scripted_stream_scenario(
+        "redacted-reasoning-block-stop",
+        vec![
+            message_start.clone(),
+            first_chunk.clone(),
+            second_chunk.clone(),
+            FrameSpec::event("contentBlockStop", json!({"contentBlockIndex":0})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    let failed_terminal = scripted_stream_scenario(
+        "redacted-reasoning-stream-without-message-stop",
+        vec![message_start, first_chunk, second_chunk],
+    );
+    compare_bedrock_scenarios(vec![successful_stop, failed_terminal]).await;
+}
+
+#[tokio::test]
+async fn bedrock_redacted_and_signed_empty_reasoning_replay_match_frozen() {
+    let request_model = model();
+    let mut context = context();
+    let mut assistant = AssistantMessage::empty("bedrock-converse-stream", "amazon-bedrock", &request_model.id, 0.0);
+    let mut redacted = pi_ai::types::ThinkingContent::new("session placeholder");
+    redacted.redacted = Some(true);
+    redacted.thinking_signature = Some("AQIDBAU=".to_owned());
+    let mut invalid_redacted = pi_ai::types::ThinkingContent::new("");
+    invalid_redacted.redacted = Some(true);
+    invalid_redacted.thinking_signature = Some("not base64".to_owned());
+    let mut signed_empty = pi_ai::types::ThinkingContent::new("");
+    signed_empty.thinking_signature = Some("sig".to_owned());
+    assistant.content = vec![
+        AssistantContent::Thinking(redacted),
+        AssistantContent::Thinking(invalid_redacted),
+        AssistantContent::Thinking(signed_empty),
+    ];
+    context.messages.push(Message::Assistant(Box::new(assistant)));
+    let mut scenario = scripted_stream_scenario(
+        "redacted-and-signed-empty-replay",
+        vec![
+            FrameSpec::event("messageStart", json!({"role":"assistant"})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    scenario.model = request_model;
+    scenario.context = context;
+    compare_bedrock_scenarios(vec![scenario]).await;
+}
+
 async fn compare_bedrock_configuration(name: &'static str, field: &str, value: &str) {
     let mut request_options = options();
     request_options.extra.insert(field.to_owned(), json!(value));
