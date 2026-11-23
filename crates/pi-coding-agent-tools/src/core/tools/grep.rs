@@ -273,7 +273,7 @@ async fn format_match_entries(
     let mut lines_truncated = false;
     let mut file_cache = HashMap::new();
     for entry in entries {
-        let relative = format_path(search.search_path, search.is_directory, &entry.file_path);
+        let relative = format_path(&search.search_path, search.is_directory, &entry.file_path);
         let (line, truncated) = format_grep_line(operations, &mut file_cache, &relative, entry).await;
         lines_truncated |= truncated;
         lines.push(line);
@@ -423,7 +423,7 @@ fn match_entry_from_rg_event(event: &JsValue, search: &GrepSearch) -> Option<Mat
     let line_number = data.and_then(|data| data.get("line_number")).and_then(Value::as_f64)?;
     if search.is_directory
         && let Some(glob) = search.input.glob.as_ref().filter(|glob| !glob.is_empty())
-        && !matches_grep_glob(&format_path(search.search_path, search.is_directory, &file_path), glob)
+        && !matches_grep_glob(&format_path(&search.search_path, search.is_directory, &file_path), glob)
     {
         return None;
     }
@@ -451,7 +451,7 @@ fn record_match_line(matches: &mut MatchCollection, line: &str, search: &GrepSea
 }
 
 fn rg_arguments(search: &GrepSearch) -> Vec<JsString> {
-    let input = search.input;
+    let input = &search.input;
     let mut args = vec![
         "--no-config".into(),
         "--json".into(),
