@@ -8,7 +8,7 @@ The 465-line frozen `input.ts` maps options, callbacks, focus, value changes, in
 
 `Input` carries text and cursor positions in `JsString` UTF-16 units. `set_value`, edits, and paste insertion keep the cursor at a grapheme start when surrounding text joins graphemes. Typed input shares CSI-u/modifyOtherKeys decoding and rejects C0/DEL/C1 controls. Bracketed paste decodes CSI-u Ctrl-letter controls, expands tabs, then removes terminal controls. Word deletion uses the pinned punctuation/mark boundaries; cursor movement breaks kill accumulation even at an edge. Narrow rendering clips the prompt and keeps a wide cursor grapheme visible.
 
-Focused proof: `suite_core input::` (including the raw-input oracle) passes 43 tests; `differential_input` passes 1/1 against the frozen source. The raw fixture covers input edits, paste, kill/yank, undo, submit, and serialized output. Logs: `/tmp/pi-rust-repin2/tui/final-input.log`, `/tmp/pi-rust-repin2/tui/final-differential-input.log`.
+Focused proof: `suite_core input::` (including the raw-input oracle) passes 43 tests; `differential_input` passes 1/1 against the frozen source. The raw fixture covers input edits, paste, kill/yank, undo, submit, and serialized output. Logs: `/tmp/pi-rust-repin2/tui/postcommit-input.log`, `/tmp/pi-rust-repin2/tui/postcommit-input-differential.log`.
 
 
 Source: `packages/tui/src/components/input.ts` (465 lines). Rust:
