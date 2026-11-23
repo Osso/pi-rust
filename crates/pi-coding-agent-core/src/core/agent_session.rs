@@ -3889,11 +3889,13 @@ impl AgentSession {
     }
 
     fn compaction_retry_cooldown_active(&self) -> bool {
-        lock(&self.inner.compaction_retry).should_block_auto_compaction(pi_js_compat::date::js_now_millis())
+        let now_ms = pi_js_compat::date::js_now_millis();
+        lock(&self.inner.compaction_retry).should_block_auto_compaction(now_ms)
     }
 
     fn record_compaction_failure(&self, error_message: &JsString) {
-        lock(&self.inner.compaction_retry).record_failure(error_message, pi_js_compat::date::js_now_millis());
+        let now_ms = pi_js_compat::date::js_now_millis();
+        lock(&self.inner.compaction_retry).record_failure(error_message, now_ms);
     }
 
     fn clear_compaction_failure(&self) {
