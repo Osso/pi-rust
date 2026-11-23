@@ -16,6 +16,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - [Google Generative AI traceability](../porting/traceability/google-generative-ai.md)
 - [Google Vertex traceability](../porting/traceability/google-vertex.md)
 - [Shared Google client](../porting/traceability/google-client.md)
+- [Google function-result conversion](google-function-results.md)
 
 ## Implementation inventory
 

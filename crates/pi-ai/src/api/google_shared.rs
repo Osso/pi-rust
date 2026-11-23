@@ -3,7 +3,7 @@
 //! Shared request conversion and stop-reason helpers for the Google
 //! Generative AI and Google Vertex adapters.
 
-use pi_js_compat::js_json::{JsObject, JsValue};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -275,7 +275,7 @@ fn function_response_part(
     text_result: &str,
     image_content: &[&crate::types::ImageContent],
 ) -> JsValue {
-    let has_text = !text_result.is_empty();
+    let has_text = !JsString::from(text_result).trim().is_empty();
     let response_value = if has_text {
         sanitize_surrogates(text_result)
     } else if image_content.is_empty() {

@@ -101,6 +101,34 @@ fn google_multimodal_function_results_and_merging_match_frozen() {
 }
 
 #[test]
+fn google_tool_result_text_presence_uses_frozen_trim_semantics() {
+    compare_messages(
+        model("google-generative-ai", "gemini-2.5-flash"),
+        js_json!({"messages":[{
+            "role":"toolResult","toolCallId":"call_bom","toolName":"read",
+            "content":[{"type":"text","text":"\u{FEFF}"}],"isError":false,"timestamp":1234
+        }]}),
+    );
+    compare_messages(
+        model("google-vertex", "gemini-3.1-pro"),
+        js_json!({"messages":[{
+            "role":"toolResult","toolCallId":"call_image","toolName":"read",
+            "content":[
+                {"type":"text","text":" \t "},
+                {"type":"image","data":"AAAA","mimeType":"image/png"}
+            ],"isError":false,"timestamp":1234
+        }]}),
+    );
+    compare_messages(
+        model("google-generative-ai", "gemini-2.5-flash"),
+        js_json!({"messages":[{
+            "role":"toolResult","toolCallId":"call_text","toolName":"read",
+            "content":[{"type":"text","text":"  keep  "}],"isError":false,"timestamp":1234
+        }]}),
+    );
+}
+
+#[test]
 fn all_google_shared_helper_exports_match_frozen() {
     use pi_ai::api::google_shared::*;
     let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");

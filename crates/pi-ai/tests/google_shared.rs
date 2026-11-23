@@ -540,6 +540,58 @@ fn consecutive_tool_results_share_one_user_turn() {
 }
 
 #[test]
+fn whitespace_only_tool_result_text_uses_the_empty_or_image_response() {
+    let no_image_model = model("google-generative-ai", "google", "gemini-2.5-flash", false);
+    let no_image = contents(
+        &no_image_model,
+        &context(vec![tool_result(
+            "call_bom",
+            "read",
+            pi_ai::types::TextOrImageContent::Text(TextContent::new("\u{FEFF}")),
+        )]),
+    );
+    let no_image_response = function_responses(&no_image);
+    assert_eq!(no_image_response[0]["functionResponse"]["response"]["output"], "");
+
+    let image_model = model("google-vertex", "google-vertex", "gemini-3.1-pro", true);
+    let image_result = ToolResultMessage {
+        role: Default::default(),
+        tool_call_id: "call_image".to_owned(),
+        tool_name: "read".to_owned(),
+        content: vec![
+            pi_ai::types::TextOrImageContent::Text(TextContent::new(" \t ")),
+            pi_ai::types::TextOrImageContent::Image(pi_ai::types::ImageContent::new("AAAA", "image/png")),
+        ],
+        details: None,
+        is_error: false,
+        timestamp: 1.0,
+    };
+    let image_contents = contents(&image_model, &context(vec![Message::ToolResult(image_result)]));
+    let image_response = function_responses(&image_contents);
+    assert_eq!(
+        image_response[0]["functionResponse"]["response"]["output"],
+        "(see attached image)"
+    );
+    assert_eq!(
+        image_response[0]["functionResponse"]["parts"].as_array().unwrap().len(),
+        1
+    );
+
+    let kept_text = contents(
+        &no_image_model,
+        &context(vec![tool_result(
+            "call_text",
+            "read",
+            pi_ai::types::TextOrImageContent::Text(TextContent::new("  keep  ")),
+        )]),
+    );
+    assert_eq!(
+        function_responses(&kept_text)[0]["functionResponse"]["response"]["output"],
+        "  keep  "
+    );
+}
+
+#[test]
 fn tool_result_errors_use_the_error_response_key() {
     let model = model("google-generative-ai", "google", "gemini-2.5-flash", false);
     let result = ToolResultMessage {
