@@ -610,7 +610,7 @@ fn repin_prunes_expired_foreground_jobs_in_agent_and_session_roots() {
         Some(now - Duration::from_secs(2 * 60 * 60)),
         None,
     );
-    let running_bash = create_foreground_artifact(&std::path::Path::new(&fixture.root), "bash_running", None, None);
+    let running_bash = create_foreground_artifact(std::path::Path::new(&fixture.root), "bash_running", None, None);
 
     let result = cleanup(&fixture);
 
