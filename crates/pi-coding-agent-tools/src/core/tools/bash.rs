@@ -36,8 +36,8 @@ use super::tool_definition_wrapper::create_tool_definition_from_agent_tool;
 use super::tool_definition_wrapper::wrap_agent_tool;
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationResult, format_size};
 use crate::core::detached_bash_runner::{
-    is_process_identity_alive, request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,
-    write_detached_bash_activation,
+    DetachedBashRunnerError, is_process_identity_alive, request_detached_bash_foreground_cancellation,
+    with_detached_bash_activation_intent, write_detached_bash_activation,
 };
 use crate::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobOwnership, LaunchDetachedBashInput,
@@ -1591,11 +1591,23 @@ fn read_foreground_bash_completion(path: &JsString) -> Option<JsValue> {
 }
 
 fn is_valid_foreground_bash_completion(value: &JsValue) -> bool {
-    value.as_object().is_some()
-        && matches!(value.get("timedOut"), Some(JsValue::Bool(_)))
-        && matches!(value.get("exitCode"), Some(JsValue::Null | JsValue::Number(_)))
-        && matches!(value.get("signal"), Some(JsValue::Null | JsValue::String(_)))
-        && matches!(value.get("cancelReason"), None | Some(JsValue::String(_)))
+    if value.as_object().is_none() {
+        return false;
+    }
+    matches!(
+        (
+            value.get("timedOut"),
+            value.get("exitCode"),
+            value.get("signal"),
+            value.get("cancelReason"),
+        ),
+        (
+            Some(JsValue::Bool(_)),
+            Some(JsValue::Null | JsValue::Number(_)),
+            Some(JsValue::Null | JsValue::String(_)),
+            None | Some(JsValue::String(_)),
+        )
+    )
 }
 
 fn activate_detached_bash_runner(
@@ -1605,43 +1617,60 @@ fn activate_detached_bash_runner(
     options: &RunnerOwnedOptions,
 ) -> Result<Option<(DetachedJobOwnership, BashRunnerResult)>, ToolError> {
     with_detached_bash_activation_intent(&runner.activation_path, || {
-        if read_foreground_bash_completion(&runner.foreground_completion_path).is_some() {
-            return Ok(None);
-        }
-        observation
-            .forward_output(runner, &options.on_data)
-            .map_err(|error| crate::core::detached_bash_runner::DetachedBashRunnerError::new(error.message))?;
-        if observation.aborted.load(Ordering::SeqCst) || !is_process_identity_alive(&runner.process_identity) {
-            return Ok(None);
-        }
-        let ownership = options
-            .lifecycle
-            .register(&RegisterDetachedJobInput {
-                agent_type: DetachedJobAgentType::Bash,
-                cwd: cwd.to_owned(),
-                display_name: "Bash command".into(),
-                job_id: runner.job_id.clone(),
-                process_identity: runner.process_identity.clone(),
-                worker_handle_id: runner.runner_pid.to_string().into(),
-                tool_call_id: Some(options.tool_call_id.clone().into()),
-                detached: Some(true),
-                file_refs: None,
-            })
-            .map_err(|error| crate::core::detached_bash_runner::DetachedBashRunnerError::new(error.to_string()))?;
-        write_detached_bash_activation(&runner.activation_path, &ownership.identity)?;
-        Ok(Some((
-            ownership,
-            BashRunnerResult {
-                exit_code: Value::Null,
-                detached: Some(BashDetachedResult {
-                    job_id: runner.job_id.clone(),
-                    message: js_format!("Detached bash command as background job {}.", runner.job_id),
-                    log_path: Some(runner.artifacts.output_path.clone()),
-                }),
-            },
-        )))
+        activate_detached_bash_runner_with_intent(observation, runner, cwd, options)
     })
     .map_err(|error| ToolError::new(error.message().clone()))
+}
+
+fn activate_detached_bash_runner_with_intent(
+    observation: &ForegroundBashObservation,
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    cwd: &JsString,
+    options: &RunnerOwnedOptions,
+) -> Result<Option<(DetachedJobOwnership, BashRunnerResult)>, DetachedBashRunnerError> {
+    if read_foreground_bash_completion(&runner.foreground_completion_path).is_some() {
+        return Ok(None);
+    }
+    observation
+        .forward_output(runner, &options.on_data)
+        .map_err(|error| DetachedBashRunnerError::new(error.message))?;
+    if observation.aborted.load(Ordering::SeqCst) || !is_process_identity_alive(&runner.process_identity) {
+        return Ok(None);
+    }
+    let ownership = register_detached_bash_runner_job(runner, cwd, options)?;
+    write_detached_bash_activation(&runner.activation_path, &ownership.identity)?;
+    Ok(Some((
+        ownership,
+        BashRunnerResult {
+            exit_code: Value::Null,
+            detached: Some(BashDetachedResult {
+                job_id: runner.job_id.clone(),
+                message: js_format!("Detached bash command as background job {}.", runner.job_id),
+                log_path: Some(runner.artifacts.output_path.clone()),
+            }),
+        },
+    )))
+}
+
+fn register_detached_bash_runner_job(
+    runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+    cwd: &JsString,
+    options: &RunnerOwnedOptions,
+) -> Result<DetachedJobOwnership, DetachedBashRunnerError> {
+    options
+        .lifecycle
+        .register(&RegisterDetachedJobInput {
+            agent_type: DetachedJobAgentType::Bash,
+            cwd: cwd.to_owned(),
+            display_name: "Bash command".into(),
+            job_id: runner.job_id.clone(),
+            process_identity: runner.process_identity.clone(),
+            worker_handle_id: runner.runner_pid.to_string().into(),
+            tool_call_id: Some(options.tool_call_id.clone().into()),
+            detached: Some(true),
+            file_refs: None,
+        })
+        .map_err(|error| DetachedBashRunnerError::new(error.to_string()))
 }
 
 fn finish_output(
