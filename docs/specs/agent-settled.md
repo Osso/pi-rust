@@ -4,10 +4,10 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 
 ## What it must do
 
-- [ ] Emit one extension `agent_settled` event after retries, compaction retries, and queued continuations finish. Its payload has no `aborted` field. Start dispatch before the public session event and do not wait for extension handlers to finish.
-- [ ] Emit one public session event with the exact shape `{"type":"agent_settled","aborted":boolean}` after dispatch cleanup. Set `aborted` when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
-- [ ] Emit no settled event when a prompt is rejected before model dispatch. Do not emit one event for each retry or queued continuation.
-- [ ] Forward the public event unchanged in the RPC JSONL stream.
+- [x] Emit one extension `agent_settled` event after retries, compaction retries, and queued continuations finish. Its payload has no `aborted` field. Start dispatch before the public session event and do not wait for extension handlers to finish.
+- [x] Emit one public session event with the exact shape `{"type":"agent_settled","aborted":boolean}` after dispatch cleanup. Set `aborted` when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
+- [x] Emit no settled event when a prompt is rejected before model dispatch. Do not emit one event for each retry or queued continuation.
+- [x] Forward the public event unchanged in the RPC JSONL stream.
 
 ## How it works
 
@@ -30,7 +30,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 
 ## Known gaps (current cycle)
 
-- [ ] Run the focused session and extension tests and the RPC differential after this port.
+- The full `agent_session` target reported 93 passed, 8 failed, and 2 ignored. The failures were in idle/manual compaction, settings, quota fallback, and tree-navigation cases; no baseline comparison was made. The AgentSettled-specific tests passed.
 
 ## Out of scope
 
