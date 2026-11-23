@@ -175,10 +175,10 @@ fn convert_assistant_block(model: &Model, same_provider_and_model: bool, block: 
 }
 
 fn convert_text_block(same_provider_and_model: bool, text: &crate::types::TextContent) -> Option<JsValue> {
-    if text.text.trim().is_empty() {
+    let signature = resolve_thought_signature(same_provider_and_model, text.text_signature.as_deref());
+    if text.text.trim().is_empty() && signature.is_none() {
         return None;
     }
-    let signature = resolve_thought_signature(same_provider_and_model, text.text_signature.as_deref());
     let mut part = JsObject::new();
     part.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
     insert_signature(&mut part, signature);
@@ -186,13 +186,16 @@ fn convert_text_block(same_provider_and_model: bool, text: &crate::types::TextCo
 }
 
 fn convert_thinking_block(same_provider_and_model: bool, thinking: &crate::types::ThinkingContent) -> Option<JsValue> {
-    if thinking.thinking.trim().is_empty() {
-        return None;
-    }
     if !same_provider_and_model {
+        if thinking.thinking.trim().is_empty() {
+            return None;
+        }
         return Some(pi_js_compat::js_json!({"text": sanitize_surrogates(&thinking.thinking)}));
     }
     let signature = resolve_thought_signature(same_provider_and_model, thinking.thinking_signature.as_deref());
+    if thinking.thinking.trim().is_empty() && signature.is_none() {
+        return None;
+    }
     let mut part = JsObject::new();
     part.insert("thought".into(), JsValue::Bool(true));
     part.insert(
@@ -423,15 +426,6 @@ pub fn map_stop_reason(reason: &str) -> Result<StopReason, String> {
         | "UNEXPECTED_TOOL_CALL"
         | "NO_IMAGE" => Ok(StopReason::Error),
         unknown => Err(format!("Unhandled stop reason: {unknown}")),
-    }
-}
-
-/// Map a raw finish-reason string to a Pi stop reason.
-pub fn map_stop_reason_string(reason: &str) -> StopReason {
-    match reason {
-        "STOP" => StopReason::Stop,
-        "MAX_TOKENS" => StopReason::Length,
-        _ => StopReason::Error,
     }
 }
 

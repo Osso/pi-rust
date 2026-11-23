@@ -28,7 +28,6 @@ async function main(): Promise<void> {
 					signature: api.retainThoughtSignature(request.existing, request.incoming) ?? null,
 					choice: api.mapToolChoice(request.choice),
 					stop,
-					rawStop: api.mapStopReasonString(request.reason),
 				};
 			}
 			process.stdout.write(`${JSON.stringify({ ok: true, output })}\n`);

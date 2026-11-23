@@ -2,7 +2,7 @@
 
 use pi_ai::api::google_shared::{
     FunctionCallingConfigMode, GoogleThinkingLevel, convert_messages, convert_tools, is_thinking_part, map_stop_reason,
-    map_stop_reason_string, map_tool_choice, requires_tool_call_id, retain_thought_signature,
+    map_tool_choice, requires_tool_call_id, retain_thought_signature,
 };
 use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantRole, Context, Message, Model, StopReason, TextContent,
@@ -664,9 +664,6 @@ fn finish_reasons_map_to_stop_reasons() {
         assert_eq!(map_stop_reason(reason).unwrap(), StopReason::Error, "{reason}");
     }
     assert_eq!(map_stop_reason("NOVEL").unwrap_err(), "Unhandled stop reason: NOVEL");
-    assert_eq!(map_stop_reason_string("STOP"), StopReason::Stop);
-    assert_eq!(map_stop_reason_string("MAX_TOKENS"), StopReason::Length);
-    assert_eq!(map_stop_reason_string("SAFETY"), StopReason::Error);
 }
 
 #[test]

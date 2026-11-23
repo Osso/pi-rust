@@ -714,30 +714,26 @@ fn replay_unicode_ids_and_pipe_segments_match_frozen() {
 }
 
 #[test]
-fn corrupt_reasoning_signature_returns_the_frozen_parse_error() {
+fn reasoning_signatures_follow_frozen_parse_and_type_filter() {
     let mut source = TsOracle::spawn(
         "openai-responses-shared-oracle.ts",
         "packages/ai/src/api/openai-responses-shared.ts",
     );
     let model = model("openai", "openai-responses", "test", true);
-    let message = assistant(
-        json!([{"type":"thinking","thinking":"replay","thinkingSignature":"{not json}"}]),
-        "openai-responses",
-        "openai",
-        "test",
-    );
-    let context = json!({"messages":[message]});
-    let expected = source
-        .request(&json!({"id":203,"operation":"convertMessages","model":model,"context":context,"allowed":["openai"]}));
-    assert_eq!(expected["ok"], json!(false));
-    let result = convert_responses_messages(
-        &serde_json::from_value(model).unwrap(),
-        &serde_json::from_value(context).unwrap(),
-        &BTreeSet::from(["openai".into()]),
-        None,
-    );
-    let error = result.expect_err("corrupt replay signatures must not silently disappear");
-    assert_eq!(json!(error), expected["error"]);
+    for (scenario_id, signature) in [
+        (203, "{not json}"),
+        (204, r#"{"type":"reasoning.encrypted","id":"r1"}"#),
+        (205, r#"{"type":"reasoning","id":"rs_1","summary":[]}"#),
+    ] {
+        let message = assistant(
+            json!([{"type":"thinking","thinking":"replay","thinkingSignature":signature}]),
+            "openai-responses",
+            "openai",
+            "test",
+        );
+        let context = json!({"messages":[message]});
+        compare_conversion(&mut source, scenario_id, &model, &context, &["openai"], None);
+    }
 }
 
 fn stream_boundary_output() -> Value {

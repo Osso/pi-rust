@@ -49,7 +49,7 @@ fn shared_google_content_and_tool_payload_order_match_frozen() {
 }
 
 #[test]
-fn signed_empty_google_replay_blocks_are_dropped_like_frozen() {
+fn signed_empty_google_replay_blocks_match_frozen() {
     let api = "google-generative-ai";
     let id = "gemini-3.1-pro";
     let message = assistant(
@@ -160,7 +160,7 @@ fn all_google_shared_helper_exports_match_frozen() {
         };
         let actual = js_json!({"max":clamp_google_max_output_tokens(max_tokens),"managed":uses_server_managed_thinking(model_id),
             "requiresId":requires_tool_call_id(model_id),"thinking":is_thinking_part(thought),
-            "signature":retain_thought_signature(existing,incoming),"choice":map_tool_choice(choice),"stop":stop,"rawStop":map_stop_reason_string(reason)});
+            "signature":retain_thought_signature(existing,incoming),"choice":map_tool_choice(choice),"stop":stop});
         let expected = source.request(&request);
         assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected["output"]));
     }

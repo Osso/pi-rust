@@ -39,7 +39,7 @@ fn allowed() -> BTreeSet<String> {
 }
 
 #[test]
-fn empty_tool_result_preserves_frozen_attached_image_placeholder() {
+fn whitespace_only_tool_result_uses_frozen_no_output_placeholder() {
     let model = model("openai", "openai-responses", "gpt-4o-mini");
     let context = context(json!({
         "messages": [
@@ -49,7 +49,7 @@ fn empty_tool_result_preserves_frozen_attached_image_placeholder() {
              "api": "openai-responses", "provider": "openai", "model": "gpt-4o-mini",
              "usage": usage(), "stopReason": "toolUse", "timestamp": 2},
             {"role": "toolResult", "toolCallId": "tool-1", "toolName": "bash",
-             "content": [{"type": "text", "text": ""}], "isError": false, "timestamp": 3}
+             "content": [{"type": "text", "text": " \t"}], "isError": false, "timestamp": 3}
         ]
     }));
     let messages = convert_responses_messages(&model, &context, &allowed(), None).expect("convert");
@@ -59,7 +59,7 @@ fn empty_tool_result_preserves_frozen_attached_image_placeholder() {
         .expect("function_call_output");
     assert_eq!(
         output["output"],
-        pi_js_compat::js_json::JsValue::String(("(see attached image)").into())
+        pi_js_compat::js_json::JsValue::String(("(no output)").into())
     );
 }
 

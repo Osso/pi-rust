@@ -6,7 +6,7 @@ Frozen: `packages/ai/src/api/openai-responses-shared.ts` at [source lock](../sou
 
 | Source symbols / branches | Native / proof |
 |---|---|
-| `ConvertResponsesMessagesOptions`, `convertResponsesMessages`: nonempty optional system prompt; developer role unless explicitly false; provider-native input bypass; string/block/image users; assistant thinking JSON, text/signature/fallback IDs, function calls; emitted-call filtering; tool text/image results | existing12 conversion scenarios plus empty system prompt, Unicode legacy signature length, astral ID replacement, extra-pipe split and corrupt reasoning JSON regressions. Native Result carries JsString diagnostics through Responses/Azure and mechanically through Codex callers. |
+| `ConvertResponsesMessagesOptions`, `convertResponsesMessages`: nonempty optional system prompt; developer role unless explicitly false; provider-native input bypass; string/block/image users; assistant thinking JSON, text/signature/fallback IDs, function calls; emitted-call filtering; tool text/image results | Existing12 conversion scenarios plus empty system prompt, Unicode legacy signature length, astral ID replacement, extra-pipe split, and current-pin signature fixtures: malformed/non-Responses signatures drop; reasoning items retain. Native Result carries JsString diagnostics through Responses/Azure and mechanically through Codex callers. |
 | `normalizeIdPart`, foreign item IDs, split call/item IDs | Per-UTF-16-unit ASCII replacement, hash-suffix truncation to64 units, trailing-underscore cleanup; foreign `shortHash`; first two pipe segments; same-provider/different-model pairing omission; exact source conversion fixtures include distinct long call IDs and paired results. |
 | `encodeTextSignatureV1`, `parseTextSignature` | v1/legacy signature handling, optional commentary/final_answer phase; source text/thinking replay fixtures |
 | `ConvertResponsesToolsOptions`, `convertResponsesTools` | function-only tool mapping, unmodified parameters/native description, strict absent→false/explicit bool/null; seven exact source scenarios |
@@ -17,9 +17,9 @@ Frozen: `packages/ai/src/api/openai-responses-shared.ts` at [source lock](../sou
 | terminal finalize: response ID/image result, optional usage replacement, unconditional cost calculation and service-tier callback resolution, stop map/toolUse | original usage/status scenarios; terminal-without-usage reprices existing usage regression; Responses actual-source service-tier request/response matrix |
 | incomplete max-output vs explicit reason error; error event template; response.failed error/details/defaults; no-terminal error | original failure cases plus empty failure error defaults regression |
 
-**DISCREPANCY preserved:** an empty tool result without images emits `(see attached image)` (frozen407). It is not corrected to a more helpful placeholder.
+VERIFIED: current-pin conversion scenario3 emits `(no output)` when a tool result has neither text nor images; image-only results still use `(see attached image)`. Malformed or non-Responses reasoning signatures are ignored by `parseReasoningSignature`.
 
-Old-only final-answer phase stop reset, hosted-search gating, custom/deferred/namespace/tool-search behavior and final-response encrypted-reasoning backfill are removed. Malformed nonempty thinking replay JSON now fails explicitly with the frozen parse message rather than silently dropping content. Every newly repaired behavior has a genuine frozen-oracle RED in the [proof ledger](../ai-api-repin-proof.md).
+Old-only final-answer phase stop reset, hosted-search gating, custom/deferred/namespace/tool-search behavior and final-response encrypted-reasoning backfill are removed. Malformed or non-Responses reasoning signatures are ignored, as in the current pin. Frozen-source behavior comparisons are tracked in the [proof ledger](../ai-api-repin-proof.md).
 
 ## Re-pin 258073c32 — tool ID truncation
 

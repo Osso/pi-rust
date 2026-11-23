@@ -147,6 +147,15 @@ struct ParsedTextSignature {
     phase: Option<String>,
 }
 
+fn parse_reasoning_signature(signature: Option<&str>) -> Option<JsValue> {
+    let parsed = pi_js_compat::js_json::parse_lossless(signature?).ok()?;
+    parsed
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "reasoning")
+        .then_some(parsed)
+}
+
 fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> {
     let signature = signature?;
     if signature.starts_with('{')
@@ -185,11 +194,13 @@ fn convert_tool_result_output(model: &Model, content: &[crate::types::TextOrImag
             crate::types::TextOrImageContent::Text(_) => None,
         })
         .collect::<Vec<_>>();
-    let has_text = !text_result.is_empty();
+    let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
 
     if images.is_empty() || !model.input.contains(&crate::types::Modality::Image) {
         let text = if has_text {
             text_result
+        } else if images.is_empty() {
+            "(no output)".into()
         } else {
             "(see attached image)".into()
         };
@@ -570,13 +581,7 @@ pub fn convert_responses_messages(
                 for block in &assistant.content {
                     match block {
                         AssistantContent::Thinking(thinking) => {
-                            if let Some(signature) = thinking
-                                .thinking_signature
-                                .as_deref()
-                                .filter(|signature| !signature.is_empty())
-                            {
-                                let item = pi_js_compat::js_json::parse_lossless(signature)
-                                    .map_err(|error| error.into_message())?;
+                            if let Some(item) = parse_reasoning_signature(thinking.thinking_signature.as_deref()) {
                                 output.push(item);
                             }
                         }

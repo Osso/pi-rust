@@ -1099,7 +1099,8 @@ fn apply_content_block_start(
     let content_block = &event["content_block"];
     match metadata_text(&content_block["type"], "content_block.type")?.as_deref() {
         Some("text") => {
-            let mut block = TextContent::new("");
+            let text = content_block["text"].as_string().cloned().unwrap_or_default();
+            let mut block = TextContent::new(text);
             block.index = Some(index);
             output.content.push(AssistantContent::Text(block));
             let content_index = output.content.len() - 1;
@@ -1109,8 +1110,17 @@ fn apply_content_block_start(
             });
         }
         Some("thinking") => {
-            let mut thinking = ThinkingContent::new("");
-            thinking.thinking_signature = Some(String::new());
+            let text = content_block["thinking"].as_string().cloned().unwrap_or_default();
+            let signature = content_block["signature"]
+                .as_string()
+                .cloned()
+                .unwrap_or_default()
+                .to_utf8()
+                .map_err(|_| {
+                    pi_js_compat::js_json::JsString::from("Unsupported UTF-16 in Anthropic block signature")
+                })?;
+            let mut thinking = ThinkingContent::new(text);
+            thinking.thinking_signature = Some(signature);
             thinking.index = Some(index);
             output.content.push(AssistantContent::Thinking(thinking));
             let content_index = output.content.len() - 1;
