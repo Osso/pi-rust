@@ -119,7 +119,7 @@ fn source_agent_exists(source: &mut oracle::TsOracle, database_path: &str) -> bo
 }
 
 fn native_agent_exists(database_path: &JsString) -> bool {
-    read_multi_agent_agent(database_path, SESSION_PATH, &JsString::from("child"))
+    read_multi_agent_agent(database_path, SESSION_PATH, JsString::from("child"))
         .unwrap()
         .is_some()
 }
@@ -337,7 +337,7 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
     }));
     assert_eq!(registration["output"][0]["ok"], true, "{registration}");
     let source_supervisor: Value = serde_json::from_str(registration["output"][0]["value"].as_str().unwrap()).unwrap();
-    let native_supervisor: ProcessIdentity = serde_json::from_str(&get_runtime_process_instance_id().unwrap()).unwrap();
+    let native_supervisor: ProcessIdentity = serde_json::from_str(get_runtime_process_instance_id().unwrap()).unwrap();
     let target = read_process_identity(std::process::id()).unwrap();
     let address = RuntimeMailboxAddress {
         session_id: "supervisor".into(),
@@ -406,7 +406,7 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
     )
     .unwrap();
     let native_agent = JsValue::from(json!(
-        read_multi_agent_agent(&native_path, SESSION_PATH, &JsString::from("child"))
+        read_multi_agent_agent(&native_path, SESSION_PATH, JsString::from("child"))
             .unwrap()
             .unwrap()
     ));
