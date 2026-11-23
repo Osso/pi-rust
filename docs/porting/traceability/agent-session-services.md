@@ -18,7 +18,7 @@ Empty `agentDir` now selects `getAgentDir()` rather than resolving the empty pat
 
 ## Pinned explicit-false extension flag (2026-11-23)
 
-Frozen commit `2be9c78a3` keeps an SDK-supplied `false` for a boolean extension flag; non-boolean input follows the frozen `true` value. Rust previously forced every boolean flag to `true`. The actual-source differential `services_paths_and_flag_diagnostics_match_frozen` reproduces `true` versus `false` in `/tmp/pi-rust-repin2/session-runtime2/session-services-explicit-false-red.log`. Rust now preserves `UnknownFlagValue::Boolean(value)` and keeps the `true` branch for string values. The frozen `Model<any>` to `Model<Api>` change is type-only; Rust already uses concrete model types. GREEN verification is pending.
+Frozen commit `2be9c78a3` keeps an SDK-supplied `false` for a boolean extension flag; non-boolean input follows the frozen `true` value. Rust previously forced every boolean flag to `true`. The actual-source differential `services_paths_and_flag_diagnostics_match_frozen` reproduces `true` versus `false` in `/tmp/pi-rust-repin2/session-runtime2/session-services-explicit-false-red.log` and passes 1/1 in `session-services-services_paths_and_flag_diagnostics_match_frozen-green.log`; the companion CLI/native case `extension_flags_are_applied_and_unknown_flags_reported` passes 1/1. Rust preserves `UnknownFlagValue::Boolean(value)` and keeps the `true` branch for string values. The frozen `Model<any>` to `Model<Api>` change is type-only; Rust already uses concrete model types.
 
 ## Rust-only seams and gaps
 
