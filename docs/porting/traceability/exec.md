@@ -1,26 +1,26 @@
 # coding-agent exec traceability
 
-Pinned source: `packages/coding-agent/src/core/exec.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/exec.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 
-Proof: behavioral tests at the real process boundary in `crates/pi-coding-agent/tests/exec.rs` (real `sh` children, real timeouts, real aborts). Differential testing is not applicable: output ordering depends on pipe scheduling.
+Proof: real process tests in `crates/pi-coding-agent/tests/exec.rs` through `suite_core_2::exec` (11 pass), plus `suite_core_1::child_process` (10 pass). Output chunk timing is scheduling-dependent, so the proof uses concrete process outcomes and captured bytes rather than a stream differential.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
-| `ExecOptions` | Optional `signal`, `timeout` (ms), `cwd` | `ExecOptions { signal, timeout }`; `cwd` is a required argument, as in the source signature |
-| `ExecResult` | `stdout`, `stderr`, `code`, `killed` | `ExecResult`; `captures_stdout_stderr_and_exit_code` |
-| `spawn` with `shell:false`, ignored stdin, piped stdio | Real child in `cwd` | `tokio::process::Command`; `runs_in_the_requested_directory` |
-| Spawn error path | `waitForChildProcess` rejects → `{code: 1}` | `failed_exec_result`; `reports_spawn_failures_as_code_one` |
-| Abort signal | Already-aborted → immediate SIGTERM; otherwise listener | `start_terminator`; `terminates_immediately_when_the_signal_is_already_aborted`, `terminates_when_the_signal_aborts_during_the_run` |
-| Timeout | `timeout > 0` only | `start_terminator` filter; `times_out_and_terminates_the_process`, `ignores_non_positive_timeouts` |
-| `killProcess` | SIGTERM, mark `killed`; SIGKILL after 5 s only if SIGTERM failed | `terminate` (escalation guarded by the SIGTERM result, mirroring `!proc.killed`) |
-| `code ?? 0` | Signal exit reports code 0 | `status.code().unwrap_or(0)`; timeout test asserts code 0 |
-| Output accumulation | Concatenated stdout/stderr | `wait_for_child_process` drains both pipes; UTF-8 decoding is lossy |
+| `ExecOptions` | Optional abort signal and positive timeout; zero disables the timeout | `ExecOptions`; `ignores_non_positive_timeouts`, abort/timeout tests |
+| `ExecResult` | `stdout`, `stderr`, exit `code`, and whether this call sent a signal | `ExecResult`; capture, signal-code, timeout, and abort tests |
+| `spawn` with `shell:false`, ignored stdin, piped stdio | Run the requested command in `cwd` | `spawn_exec_child`; `runs_in_the_requested_directory` |
+| Spawn error path | Return code 1 and the Node spawn error in `stderr` | `node_spawn_error_message`; `reports_spawn_failures_as_code_one` |
+| Abort signal and timeout | Send SIGTERM; set `killed`; ignore non-positive timeouts | `start_terminator`; existing immediate/during-abort and timeout tests |
+| SIGKILL escalation | After 5 seconds, send SIGKILL only while `exitCode` and `signalCode` are unset | `kill_after_grace_if_running`; `escalates_timeout_to_sigkill_when_the_child_ignores_sigterm` |
+| Exit code | Preserve a numeric exit code; use `128 + signal` for signal exits; use 1 if neither is available | `signal_terminated_exit_code`; tests assert 143 for SIGTERM and 137 for SIGKILL, with external SIGKILL leaving `killed` false |
+| `StringDecoder` | Preserve UTF-8 characters split across data chunks; replace invalid or incomplete bytes at stream end | Rust retains captured bytes and decodes after the streams drain; split-write and invalid-byte tests |
+| Exit observation during pipe drain | Do not SIGKILL a process that exited while descendants still hold output pipes | Rust-only `wait_for_child_process_with_exit_flag` sets an atomic flag when the child status arrives; existing child-process drain tests remain green |
 
 ## Exclusions
 
-- `killed` is an `AtomicBool` shared with the terminator task instead of a closure variable.
+- `killed` uses `Arc<AtomicBool>` shared with the terminator task.
+- Rust adds a shared exit-notification helper in `pi-coding-agent-base` so the grace timer can observe child exit before inherited pipes finish draining. The existing `wait_for_child_process` behavior is unchanged.
 
 ## Discrepancies
 
-- The source decodes each chunk with `data.toString()`; a multi-byte character split across chunk boundaries becomes U+FFFD. The Rust port decodes the full stream, so it never splits a character. This is deterministic and strictly more faithful to the bytes; `decodes_invalid_utf8_lossily` pins the invalid-byte behavior.
-- The source's SIGKILL escalation is unreachable in practice (`proc.killed` is already true after a successful SIGTERM); the Rust port keeps the same guard.
+- GAP (VERIFIED against frozen source and Rust error handling): if a pipe read fails after partial output, TypeScript retains captured stdout/stderr and uses `error.message` when stderr is empty; Rust's shared wait returns only the read error, so `exec_command` returns an error-only result. This is an approved OS/runtime stream-fault gap.

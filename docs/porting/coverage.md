@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 351, `gap` 20, `partial` 0, `todo` 475.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 352, `gap` 20, `partial` 0, `todo` 474.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -514,7 +514,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/diagnostics.ts` | 15 | 0 | done | `crates/pi-coding-agent-data/src/core/diagnostics.rs` | `ResourceCollision`/`ResourceDiagnostic` wire records.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/core/empty-session-cleanup.ts` | 45 | — | done | `core/empty_session_cleanup.rs` | [trace](traceability/empty-session-cleanup.md); remove/sweep20-case matrix, real teardown/unlink failure and CLI startup RED→GREEN; workspace0/0, owned clippy clean; no whole runtime claim |
 | `coding-agent/src/core/event-bus.ts` | 63 | 0 | todo | `crates/pi-coding-agent-data/src/core/event_bus.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-data/src/core/event_bus.rs`; Channel bus with subscriptions, clear, and failure isolation; handlers are typed `Fn(&Value) -> Result`.; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/core/exec.ts` | 121 | 1 | todo | `crates/pi-coding-agent-data/src/core/exec.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-data/src/core/exec.rs`; Shell-free exec with timeout/abort termination and killed-by-signal code 0; behavioral process tests.; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/core/exec.ts` | 121 | 1 | done | `crates/pi-coding-agent-data/src/core/exec.rs` | Signal exits use 128+signal; timeout/abort SIGTERM escalates to SIGKILL after five seconds only while the child is alive; spawn errors include Node text; split UTF-8 characters stay intact. `suite_core_2 exec::` 11 pass; `suite_core_1 child_process::` 10 pass; touched-crate clippy pass. [Traceability](traceability/exec.md). |
 | `coding-agent/src/core/experimental.ts` | 3 | 0 | done | `crates/pi-coding-agent-data/src/core/experimental.rs` | Whole frozen module audited; exact environment gate and deleted old-only sampling helpers/three tool overrides. Seven process/frozen-definition cases RED→GREEN; targeted warning-mode clippy passes, zero changed-line warnings. [Traceability](traceability/experimental.md). |
 | `coding-agent/src/core/export-html/ansi-to-html.ts` | 286 | 0 | todo | `crates/pi-coding-agent-tools/src/core/export_html/ansi_to_html.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-tools/src/core/export_html/ansi_to_html.rs`; differential 47 cases incl. JS number formatting; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/core/export-html/index.ts` | 321 | 22 | todo | `crates/pi-coding-agent-tools/src/core/export_html/index.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-tools/src/core/export_html/index.rs`; Whole common-pin module closed: exact 3-theme HTML, five asset reads/overrides, custom-tool truthiness, lossless payload, live/file default/empty/string output paths and write errors. [Trace](traceability/coding-agent-export-html.md); [current proof](ext-api-repin-proof.md). |
