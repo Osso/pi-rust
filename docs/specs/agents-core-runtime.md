@@ -8,8 +8,8 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
 - [x] Child tools include ask_questions/contact_parent/send_agent_message/end_turn when a profile restricts tools. Browser profiles also include read. Children cannot use change_working_directory or supervisor-only tools.
-- [ ] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
-- [ ] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
+- [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
+- [x] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
 - [x] The `spawn_agent` tool exposes the four current prompt guidelines in frozen order, with child-consultation limits and main-session-specific context/type defaults.
 - [x] The `attach_session_agent` schema includes the frozen descriptions for its `name`, `path`, and `sessionId` parameters.
 - [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
@@ -69,7 +69,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Known gaps (current cycle)
 
-The 258073c32 child-tool set is partial: guarded `end_turn`, conditional `end_design`, and browser read are implemented, but `search_parent_session_history` awaits the tools3 merge. Focused `end_design` proof is pending. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
+The 258073c32 child-tool set is partial: guarded `end_turn`, conditional `end_design`, and browser read are implemented, but `search_parent_session_history` awaits the tools3 merge. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
 
 ## Out of scope
 
