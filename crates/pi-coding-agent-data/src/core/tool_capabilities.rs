@@ -1,13 +1,12 @@
 //! Tool capability name lists (`core/tool-capabilities.ts`).
 
-pub const CHILD_DISABLED_AGENT_TOOL_NAMES: [&str; 9] = [
+pub const CHILD_DISABLED_AGENT_TOOL_NAMES: [&str; 8] = [
     "agent_viewer",
     "answer_question",
     "attach_session_agent",
     "close_agent",
-    "list_agents",
     "set_agent_model",
-    "spawn_agent",
+    "rename_agent",
     "steer_agent",
     "wait_agent",
 ];
@@ -20,6 +19,8 @@ pub static STANDALONE_DISABLED_TOOL_NAMES: std::sync::LazyLock<indexmap::IndexSe
             .into_iter()
             .chain(SUPERVISOR_ONLY_TOOL_NAMES)
             .chain([
+                "spawn_agent",
+                "list_agents",
                 "send_agent_message",
                 "contact_parent",
                 "list_sessions",
