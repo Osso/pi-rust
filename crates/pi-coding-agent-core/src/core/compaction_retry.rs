@@ -238,7 +238,8 @@ mod tests {
         assert!(state.should_block_auto_compaction(59_999.0));
         assert!(!state.should_block_auto_compaction(60_000.0));
         state.record_failure(&JsString::from("500 upstream error"), 60_000.0);
-        assert!(state.should_block_auto_compaction(60_001.0));
+        assert!(state.should_block_auto_compaction(59_999.0));
+        assert!(!state.should_block_auto_compaction(60_000.0));
 
         state.record_failure(&JsString::from("429 rate limit"), 60_000.0);
         assert!(!state.should_block_auto_compaction(120_000.0));

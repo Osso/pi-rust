@@ -1096,6 +1096,20 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
         1,
         "the first automatic compaction reaches the provider"
     );
+    let first_failure_message = env
+        .events
+        .lock()
+        .expect("events")
+        .iter()
+        .find_map(|event| match event {
+            AgentSessionEvent::CompactionEnd(end) if end.reason == "threshold" => end.error_message.clone(),
+            _ => None,
+        })
+        .expect("rate-limited compaction failure");
+    assert!(
+        first_failure_message.contains("rate limit"),
+        "failure message: {first_failure_message:?}"
+    );
 
     env.faux.set_responses(vec![answer(), rate_limit()]);
     env.session
