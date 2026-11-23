@@ -1061,22 +1061,33 @@ async fn auto_compaction_reports_the_disabled_message_when_no_extension_result_e
 #[tokio::test]
 async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
     let env = env_with(json!({"keepRecentMessages": 1, "reserveTokens": 99_000}), None, None).await;
-    let rate_limit = || {
-        pi_ai::providers::faux::FauxResponseStep::from(faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::StopReason::Error),
-                error_message: Some("429 Too Many Requests: rate limit reached; try again in 60s".into()),
-                ..Default::default()
-            },
-        ))
-    };
-    let answer = || {
-        pi_ai::providers::faux::FauxResponseStep::from(faux_assistant_message(
-            "answer",
-            FauxAssistantMessageOptions::default(),
-        ))
-    };
+    let summary_system_prompt = JsString::from(pi_coding_agent::core::compaction::SUMMARIZATION_SYSTEM_PROMPT);
+    let summary_requests = Arc::new(Mutex::new(0));
+    let request_count = Arc::clone(&summary_requests);
+    let response_factory: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |context, _, _, _| {
+        let is_summary_request = context
+            .system_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt == &summary_system_prompt);
+        if is_summary_request {
+            *request_count.lock().expect("summary requests") += 1;
+        }
+        let response = if is_summary_request {
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::StopReason::Error),
+                    error_message: Some("429 Too Many Requests: rate limit reached; try again in 60s".into()),
+                    ..Default::default()
+                },
+            )
+        } else {
+            faux_assistant_message("answer", FauxAssistantMessageOptions::default())
+        };
+        Box::pin(async move { Ok(response) })
+    });
+    let response_step = pi_ai::providers::faux::FauxResponseStep::Factory(Arc::clone(&response_factory));
+    let summary_request_count = || *summary_requests.lock().expect("summary requests");
     let threshold_starts = || {
         env.events
             .lock()
@@ -1086,7 +1097,7 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
             .count()
     };
 
-    env.faux.set_responses(vec![answer(), rate_limit()]);
+    env.faux.set_responses(vec![response_step.clone(); 8]);
     env.session
         .prompt("first", pi_coding_agent::core::agent_session::PromptOptions::default())
         .await
@@ -1110,8 +1121,10 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
         first_failure_message.contains("rate limit"),
         "failure message: {first_failure_message:?}"
     );
+    let summaries_after_first = summary_request_count();
+    assert!(summaries_after_first > 0, "the provider received a compaction request");
 
-    env.faux.set_responses(vec![answer(), rate_limit()]);
+    env.faux.set_responses(vec![response_step.clone(); 8]);
     env.session
         .prompt("second", pi_coding_agent::core::agent_session::PromptOptions::default())
         .await
@@ -1121,17 +1134,26 @@ async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
         1,
         "the cooldown blocks another automatic compaction"
     );
+    assert_eq!(
+        summary_request_count(),
+        summaries_after_first,
+        "the cooldown prevents another summary provider request"
+    );
 
     env.session
         .set_model(env.faux.get_model(None).expect("faux model"))
         .await
         .expect("select model to clear cooldown");
-    env.faux.set_responses(vec![answer(), rate_limit()]);
+    env.faux.set_responses(vec![response_step.clone(); 8]);
     env.session
         .prompt("third", pi_coding_agent::core::agent_session::PromptOptions::default())
         .await
         .expect("third prompt");
     assert_eq!(threshold_starts(), 2, "model selection clears the rate-limit cooldown");
+    assert!(
+        summary_request_count() > summaries_after_first,
+        "model selection allows another summary provider request"
+    );
 }
 
 #[tokio::test]
