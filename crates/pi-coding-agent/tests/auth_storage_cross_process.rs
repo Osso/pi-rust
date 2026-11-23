@@ -276,15 +276,21 @@ fn auth_file_symlink_aliases_share_typescript_and_rust_locks() {
     let operation = backend.with_lock_async(Box::new(|_| Box::pin(async { Ok(None) })));
     tokio::pin!(operation);
     let acquired_while_source_held = runtime().block_on(async {
-        let acquired_early = tokio::time::timeout(Duration::from_millis(300), &mut operation)
-            .await
-            .is_ok();
+        let acquired_early = tokio::time::timeout(Duration::from_millis(300), &mut operation).await;
         fs::write(&source_release, b"").unwrap();
-        tokio::time::timeout(Duration::from_secs(5), &mut operation)
-            .await
-            .expect("Rust must acquire the alias lock after TypeScript releases it")
-            .unwrap();
-        acquired_early
+        match acquired_early {
+            Ok(result) => {
+                result.expect("Rust alias lock operation must succeed");
+                true
+            }
+            Err(_) => {
+                tokio::time::timeout(Duration::from_secs(5), &mut operation)
+                    .await
+                    .expect("Rust must acquire the alias lock after TypeScript releases it")
+                    .expect("Rust alias lock operation must succeed");
+                false
+            }
+        }
     });
     assert_eq!(read_line(&mut source_holder), "RELEASED");
     assert!(source_holder.wait().unwrap().success());
