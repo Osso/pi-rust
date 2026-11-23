@@ -59,65 +59,58 @@ fn write_target_session(control_db_path: &str, directory: &Path, session_id: &st
         .to_str()
         .expect("UTF-8 fixture path")
         .to_owned();
-    let mut lines = vec![json!({"type":"session","id":session_id,"cwd":"/srv/worker"}).to_string()];
-    for index in 0..30 {
-        lines.push(
-            json!({
-                "type":"message",
-                "id":format!("m{index}"),
-                "message":{"role":"user","content":format!("entry-{index}")}
-            })
-            .to_string(),
-        );
-    }
-    lines.push(
-        json!({
-            "type":"message",
-            "id":"long",
-            "message":{"role":"user","content":format!("{}😀b", "a".repeat(599))}
-        })
-        .to_string(),
-    );
-    lines.push(
-        json!({
-            "type":"message",
-            "id":"assistant",
-            "message":{"role":"assistant","content":[
+    std::fs::write(&session_path, build_target_transcript(session_id)).unwrap();
+    write_metadata(control_db_path, &session_path, session_id);
+}
+
+fn build_target_transcript(session_id: &str) -> String {
+    let header = json!({"type":"session","id":session_id,"cwd":"/srv/worker"}).to_string();
+    let earlier_messages = (0..30).map(|index| {
+        let id = format!("m{index}");
+        let message = json!({"role":"user","content":format!("entry-{index}")});
+        transcript_line(&id, message)
+    });
+    std::iter::once(header)
+        .chain(earlier_messages)
+        .chain(build_transcript_tail_messages())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn build_transcript_tail_messages() -> impl Iterator<Item = String> {
+    let messages = [
+        (
+            "long",
+            json!({"role":"user","content":format!("{}😀b", "a".repeat(599))}),
+        ),
+        (
+            "assistant",
+            json!({"role":"assistant","content":[
                 {"type":"text","text":"  Reading schema\n first.\u{00a0}"},
                 {"type":"image","data":"ignored"},
                 {"type":"toolCall","name":"read","arguments":{"path":"schema.sql"}}
-            ]}
-        })
-        .to_string(),
-    );
-    lines.push(
-        json!({
-            "type":"message",
-            "id":"tool-result",
-            "message":{"role":"toolResult","toolName":"read","content":[
+            ]}),
+        ),
+        (
+            "tool-result",
+            json!({"role":"toolResult","toolName":"read","content":[
                 {"type":"text","text":"CREATE TABLE bills"}
-            ]}
-        })
-        .to_string(),
-    );
-    lines.push(
-        json!({
-            "type":"message",
-            "id":"custom",
-            "message":{"role":"custom","customType":"note","content":"private note"}
-        })
-        .to_string(),
-    );
-    lines.push(
-        json!({
-            "type":"message",
-            "id":"missing-role",
-            "message":{"content":"role defaults through String(undefined)"}
-        })
-        .to_string(),
-    );
-    std::fs::write(&session_path, lines.join("\n")).unwrap();
-    write_metadata(control_db_path, &session_path, session_id);
+            ]}),
+        ),
+        (
+            "custom",
+            json!({"role":"custom","customType":"note","content":"private note"}),
+        ),
+        (
+            "missing-role",
+            json!({"content":"role defaults through String(undefined)"}),
+        ),
+    ];
+    messages.into_iter().map(|(id, message)| transcript_line(id, message))
+}
+
+fn transcript_line(id: &str, message: Value) -> String {
+    json!({"type":"message","id":id,"message":message}).to_string()
 }
 
 fn source_describe(ts: &mut oracle::TsOracle, control_db_path: &str, session_id: &str) -> JsString {

@@ -29,7 +29,7 @@ pub fn describe_session(control_db_path: &JsString, session_id: &JsString) -> Re
 
 /// Inspect a session on another host and stop watching after a reply, abort, or timeout.
 pub async fn inspect_remote_session(input: InspectRemoteSessionInput) -> Result<JsString, ControlDbError> {
-    let route = inspection_route(input.inspector_session_id)?;
+    let route = generate_inspection_route(input.inspector_session_id)?;
     let timeout = tokio::time::sleep(REMOTE_INSPECTION_TIMEOUT);
     tokio::pin!(timeout);
     let mut watcher = mail::watch_supervisor_replies(&input.control_db_path, &route)?;
@@ -50,7 +50,7 @@ pub async fn inspect_remote_session(input: InspectRemoteSessionInput) -> Result<
     .await
 }
 
-fn inspection_route(session_id: JsString) -> Result<SupervisorReplyRoute, ControlDbError> {
+fn generate_inspection_route(session_id: JsString) -> Result<SupervisorReplyRoute, ControlDbError> {
     let request_id =
         pi_ai::utils::random_uuid::random_uuid().map_err(|error| ControlDbError::new(error.to_string()))?;
     Ok(SupervisorReplyRoute {

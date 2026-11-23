@@ -200,7 +200,7 @@ pub fn import_relay_mailbox(
     message: &RelayMailbox,
     host: &JsString,
 ) -> Result<(), ControlDbError> {
-    let inbound = prepare_inbound_relay_mailbox(peer, message)?;
+    let inbound = parse_inbound_relay_mailbox(peer, message)?;
     if !commit_inbound_relay_mailbox(path, peer, message, &inbound)? {
         return Ok(());
     }
@@ -212,10 +212,7 @@ pub fn import_relay_mailbox(
     queue_not_running_notice_if_needed(path, peer, host, message, &inbound)
 }
 
-fn prepare_inbound_relay_mailbox(
-    peer: &JsString,
-    message: &RelayMailbox,
-) -> Result<InboundRelayMailbox, ControlDbError> {
+fn parse_inbound_relay_mailbox(peer: &JsString, message: &RelayMailbox) -> Result<InboundRelayMailbox, ControlDbError> {
     let mut data = message
         .data
         .as_object()
@@ -250,37 +247,55 @@ fn commit_inbound_relay_mailbox(
 ) -> Result<bool, ControlDbError> {
     control::with_control_db(path, |db| {
         control::with_immediate_transaction(db, |db| {
-            let key = js_format!("relay-in:{}", peer);
-            if message.seq <= read_counter(db, &key)? {
-                return Ok(false);
-            }
-            let expired = !inbound.inspection
-                && control::is_mailbox_message_expired(
-                    inbound.data.get("createdAt").and_then(JsValue::as_string),
-                    pi_js_compat::date::js_now_millis(),
-                );
-            if inbound.inspection || expired {
-                write_counter(db, &key, message.seq)?;
-                return Ok(inbound.inspection);
-            }
-            let kind = require_text(inbound.data.get("kind"), "kind")?;
-            let input = control::EnqueueStoredRuntimeMailboxMessageInput {
-                recipient_host: None,
-                recipient: inbound.recipient.clone(),
-                sender: inbound.sender.clone(),
-                kind: control::to_runtime_mailbox_message_kind(&kind),
-                store_ref: control::RuntimeMailboxStoreRef {
-                    session_path: message.session_path.clone(),
-                    message_id: message.message_id.clone(),
-                },
-                message: inbound.data.clone(),
-                updated_at: None,
-            };
-            control::enqueue_lossless_stored_runtime_mailbox_message_in_transaction(db, &input, &inbound.data)?;
-            write_counter(db, &key, message.seq)?;
-            Ok(true)
+            commit_inbound_relay_mailbox_in_transaction(db, peer, message, inbound)
         })
     })
+}
+
+fn commit_inbound_relay_mailbox_in_transaction(
+    db: &Connection,
+    peer: &JsString,
+    message: &RelayMailbox,
+    inbound: &InboundRelayMailbox,
+) -> Result<bool, ControlDbError> {
+    let key = js_format!("relay-in:{}", peer);
+    if message.seq <= read_counter(db, &key)? {
+        return Ok(false);
+    }
+    let expired = !inbound.inspection
+        && control::is_mailbox_message_expired(
+            inbound.data.get("createdAt").and_then(JsValue::as_string),
+            pi_js_compat::date::js_now_millis(),
+        );
+    if inbound.inspection || expired {
+        write_counter(db, &key, message.seq)?;
+        return Ok(inbound.inspection);
+    }
+    enqueue_inbound_relay_mailbox(db, message, inbound)?;
+    write_counter(db, &key, message.seq)?;
+    Ok(true)
+}
+
+fn enqueue_inbound_relay_mailbox(
+    db: &Connection,
+    message: &RelayMailbox,
+    inbound: &InboundRelayMailbox,
+) -> Result<(), ControlDbError> {
+    let kind = require_text(inbound.data.get("kind"), "kind")?;
+    let input = control::EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: None,
+        recipient: inbound.recipient.clone(),
+        sender: inbound.sender.clone(),
+        kind: control::to_runtime_mailbox_message_kind(&kind),
+        store_ref: control::RuntimeMailboxStoreRef {
+            session_path: message.session_path.clone(),
+            message_id: message.message_id.clone(),
+        },
+        message: inbound.data.clone(),
+        updated_at: None,
+    };
+    control::enqueue_lossless_stored_runtime_mailbox_message_in_transaction(db, &input, &inbound.data)?;
+    Ok(())
 }
 
 fn answer_inspection_mail(
@@ -309,13 +324,13 @@ fn queue_not_running_notice_if_needed(
 ) -> Result<(), ControlDbError> {
     let kind = inbound.data.get("kind").and_then(JsValue::as_string);
     let requires_notice = kind.is_some_and(|kind| kind != "system" && kind != "reply");
-    if !requires_notice || recipient_agent_is_live(path, &inbound.recipient)? {
+    if !requires_notice || read_recipient_agent_is_live(path, &inbound.recipient)? {
         return Ok(());
     }
     queue_not_running_notice(path, peer, host, message, inbound)
 }
 
-fn recipient_agent_is_live(path: &JsString, recipient: &RuntimeMailboxAddress) -> Result<bool, ControlDbError> {
+fn read_recipient_agent_is_live(path: &JsString, recipient: &RuntimeMailboxAddress) -> Result<bool, ControlDbError> {
     let agent_ids = control::read_live_runtime_mailbox_session_agent_ids(path, &recipient.session_id)?;
     Ok(match recipient.agent_id.as_ref() {
         None => agent_ids.contains(&None),
