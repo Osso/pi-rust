@@ -89,7 +89,7 @@ fn record_faux_request(
 ) {
     let reasoning = options
         .and_then(|options| options.reasoning)
-        .map(|level| level.as_str().to_owned());
+        .map(|level| format!("{level:?}").to_lowercase());
     observed
         .lock()
         .expect("observed faux requests")
@@ -1287,7 +1287,7 @@ async fn end_design_switches_to_the_implementation_model_for_next_requests_and_r
         Box::pin(async move {
             let result = create_agent_session(options)
                 .await
-                .map_err(|error| error.message().to_owned())?;
+                .map_err(|error| error.message.clone())?;
             Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
         })
     });
@@ -1323,12 +1323,7 @@ async fn end_design_switches_to_the_implementation_model_for_next_requests_and_r
         .filter_map(|message| match message.as_ref() {
             AgentMessage::ToolResult(result) if result.tool_name == "end_design" => {
                 let serialized = json::to_value(result).expect("tool result JSON");
-                Some((
-                    result.is_error,
-                    json::stringify_lossless(&serialized)
-                        .to_utf8()
-                        .expect("tool result text"),
-                ))
+                Some((result.is_error, json::stringify_lossless(&serialized)))
             }
             _ => None,
         })
