@@ -435,9 +435,6 @@ impl AgentSession {
                 self.finish_exhausted_retry(&message);
                 return self.select_post_agent_run_continuation().await;
             }
-            if self.prepare_quota_fallback(&message).await? {
-                return Ok(Some("normal"));
-            }
             if self.is_retryable_error(&message) && self.prepare_retry(&message).await? {
                 return Ok(Some("normal"));
             }

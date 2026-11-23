@@ -1167,6 +1167,50 @@ impl ExtensionRunner {
         EmitResult::None
     }
 
+    /// Start settled handlers before the public session event, without waiting for their completion.
+    pub async fn emit_agent_settled_before(&self, emit_public_event: impl FnOnce() + Send) {
+        let runner = self.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut event = ExtensionEvent::AgentSettled(AgentSettledEvent {});
+            let mut emission = Box::pin(runner.emit(&mut event));
+            let first_poll = std::future::poll_fn(|context| {
+                std::task::Poll::Ready(std::future::Future::poll(emission.as_mut(), context))
+            })
+            .await;
+            let _ = started_tx.send(());
+            if first_poll.is_pending() {
+                let _ = continue_rx.await;
+                emission.await;
+            }
+        });
+        let _ = started_rx.await;
+        emit_public_event();
+        let _ = continue_tx.send(());
+    }
+
+    async fn emit_agent_settled_handlers(&self, event: &AgentSettledEvent, ctx: &ExtensionContext) {
+        let mut first_handler = true;
+        for extension in &self.extensions {
+            let mut callback_index = 0;
+            while let Some(handler) = {
+                let registration = extension.read();
+                registration.handlers.agent_settled.get(callback_index).cloned()
+            } {
+                callback_index += 1;
+                let result = handler.call(event.clone(), ctx.clone()).await;
+                if first_handler {
+                    first_handler = false;
+                    tokio::task::yield_now().await;
+                }
+                if let Err(error) = result {
+                    self.emit_handler_error(extension, "agent_settled", error);
+                }
+            }
+        }
+    }
+
     async fn emit_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) {
         macro_rules! dispatch {
             ($payload:expr, $field:ident, $name:literal) => {{
@@ -1205,6 +1249,7 @@ impl ExtensionRunner {
             ExtensionEvent::ModelRequestStart(event) => dispatch!(event, model_request_start, "model_request_start"),
             ExtensionEvent::ModelRequestEnd(event) => dispatch!(event, model_request_end, "model_request_end"),
             ExtensionEvent::AgentEnd(event) => dispatch!(event, agent_end, "agent_end"),
+            ExtensionEvent::AgentSettled(event) => self.emit_agent_settled_handlers(event, ctx).await,
             ExtensionEvent::TurnStart(event) => dispatch!(event, turn_start, "turn_start"),
             ExtensionEvent::TurnEnd(event) => dispatch!(event, turn_end, "turn_end"),
             ExtensionEvent::MessageStart(event) => dispatch!(event, message_start, "message_start"),

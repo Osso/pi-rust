@@ -4,8 +4,8 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 
 ## What it must do
 
-- [x] Compute due time at 90% of the API cache lifetime: claude-bridge60 minutes, openai-codex-responses30 minutes; require at least100000 context tokens calculated from usage components, not totalTokens.
-- [x] Preserve numeric timestamps; unsupported API keys return no deadline. Inherited-key NaN behavior is an approved runtime-oddity gap (2026-10-23).
+- [ ] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
+- [ ] Preserve numeric timestamps. The current TTL selection uses explicit string conditions and a default; it does not use a plain-object TTL map.
 - [x] Schedule after dispatch finalization; compact once at the due time with reason `idle`, without retrying the turn.
 - [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference.
 - [x] Schedule restored contexts at session-start/reload and skip observers/errors; aborted messages remain eligible, matching the source's error-only exclusion.
@@ -24,7 +24,7 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_idle_compaction.rs`: actual frozen24 explicit API/token/timestamp cases; prototype emulation cases retired.
+- `crates/pi-coding-agent/tests/differential_idle_compaction.rs`: actual-frozen API/model/token/timestamp/total-token cases.
 - `crates/pi-coding-agent/tests/agent_session.rs`: ordinary idle lifecycle tests, real compaction/state changes with paused timers and owned cleanup.
 
 ## Known gaps (current cycle)
@@ -35,4 +35,3 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 ## Out of scope
 
 - Real provider caches; tests use faux responses without network calls.
-- Reproducing the frozen TTL-table prototype lookup discrepancy; native uses own-key lookup.
