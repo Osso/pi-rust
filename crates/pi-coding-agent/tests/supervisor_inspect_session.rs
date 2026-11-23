@@ -234,13 +234,13 @@ async fn wait_for_mailbox(path: &JsString, peer: &JsString) -> RelayMailbox {
     panic!("timed out waiting for relay mailbox to {}", peer.to_utf8_lossy());
 }
 
-fn mailbox_frame(frames: &[Value], id_prefix: &str) -> String {
-    let frame = frames
-        .iter()
-        .find(|frame| {
-            frame["type"] == "mailbox" && frame["messageId"].as_str().is_some_and(|id| id.starts_with(id_prefix))
-        })
-        .expect("expected mailbox frame");
+fn mailbox_frame(frames: &[Value], id_prefix: &str, boundary: &str) -> String {
+    let frame = frames.iter().find(|frame| {
+        frame["type"] == "mailbox" && frame["messageId"].as_str().is_some_and(|id| id.starts_with(id_prefix))
+    });
+    let Some(frame) = frame else {
+        panic!("expected {id_prefix} mailbox from {boundary}; frames: {frames:?}");
+    };
     serde_json::to_string(frame).unwrap()
 }
 
@@ -291,7 +291,7 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
             RelayFrame::Mailbox(request).to_wire(),
         ],
     );
-    let response = mailbox_frame(&source_target_frames, "supervisor_response:");
+    let response = mailbox_frame(&source_target_frames, "supervisor_response:", "frozen target relay");
     native_protocol(
         &native_inspector_path,
         &JsString::from("inspector-host"),
@@ -332,7 +332,7 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
         ],
     )
     .await;
-    let response = mailbox_frame(&native_target_frames, "supervisor_response:");
+    let response = mailbox_frame(&native_target_frames, "supervisor_response:", "native target relay");
     source_protocol(
         &mut ts,
         &source_inspector_db,
