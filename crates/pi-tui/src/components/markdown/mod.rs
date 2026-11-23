@@ -19,7 +19,7 @@ use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
 
 use self::table_cell::pad_table_cell;
-use self::tokens::{Align, ListItem, ListStart, TableCell, Token};
+use self::tokens::{ListItem, ListStart, Token};
 
 const WRAPPED_CELL_STYLE_RESET: &str = "\x1b[22;23;24;25;27;28;29;39m";
 const MAX_LIST_MARKER_INDENT: usize = 3;
@@ -498,14 +498,8 @@ impl Markdown {
                     lines.push(JsString::default());
                 }
             }
-            Token::Table {
-                header,
-                align,
-                rows,
-                raw,
-                ..
-            } => {
-                lines.extend(self.render_table(header, align, rows, raw, width, next_token_type, style_context));
+            Token::Table { .. } => {
+                lines.extend(self.render_table(token, width, next_token_type, style_context));
             }
             Token::Blockquote { tokens, .. } => {
                 let quote_style = |text: &JsString| self.theme.quote(&self.theme.italic(text));
@@ -773,9 +767,7 @@ impl Markdown {
         if digits == 0 || digits > MAX_ORDERED_LIST_MARKER_DIGITS {
             return None;
         }
-        let Some(marker) = bytes.get(index) else {
-            return None;
-        };
+        let marker = bytes.get(index)?;
         if *marker != b'.' as u16 && *marker != b')' as u16 {
             return None;
         }
@@ -844,14 +836,21 @@ impl Markdown {
 
     fn render_table(
         &self,
-        header: &[TableCell],
-        align: &[Option<Align>],
-        rows: &[Vec<TableCell>],
-        raw: &JsString,
+        token: &Token,
         available_width: usize,
         next_token_type: Option<&str>,
         style_context: Option<&InlineStyleContext>,
     ) -> Vec<JsString> {
+        let Token::Table {
+            header,
+            align,
+            rows,
+            raw,
+            ..
+        } = token
+        else {
+            unreachable!("render_table requires a table token");
+        };
         let mut lines: Vec<JsString> = Vec::new();
         let num_cols = header.len();
         if num_cols == 0 {
