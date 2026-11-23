@@ -2,7 +2,7 @@
 
 Pinned source: `packages/coding-agent/src/utils/shell.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 Rust: `crates/pi-coding-agent-base/src/utils/shell.rs`.
-Tests: `crates/pi-coding-agent/tests/shell.rs` (6 cases) plus unit tests for the WSL path predicate and shutdown signal helpers.
+Tests: `crates/pi-coding-agent/tests/shell.rs` (6 cases) plus unit tests for Bash-path lookup, the WSL path predicate, and shutdown signal helpers.
 
 Differential test skipped: behavior depends on the host filesystem (`/bin/bash`), `PATH` probes, and
 process signals; proven behaviorally at the real boundary.
@@ -38,4 +38,4 @@ process signals; proven behaviorally at the real boundary.
 
 ## Proof inventory
 
-- Focused cases: 6 integration + 3 unit.
+- Focused cases: 6 integration + 4 unit.
