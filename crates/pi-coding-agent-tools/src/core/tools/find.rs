@@ -3,7 +3,7 @@
 //! Runs the real `fd` binary with the source argv, relativizes results, and
 //! applies the source limits. Renderers are pending `theme.ts`.
 
-use crate::utils::paths::{PathError, node_dirname, node_join, relative_path};
+use crate::utils::paths::{PathError, node_dirname, node_is_absolute, node_join, relative_path};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::node_error::NativeNodeError;
@@ -112,7 +112,7 @@ fn find_schema() -> SchemaValue {
         "properties": {
             "pattern": {"type": "string", "description": "Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'"},
             "path": {"type": "string", "description": "Directory to search in (default: current directory)"},
-            "limit": {"type": "number", "description": "Maximum number of results (default: 1000)"}
+            "limit": {"type": "number", "description": "Maximum number of results (default: 1000)", "minimum": 1}
         }
     })
 }
@@ -188,7 +188,7 @@ async fn execute_find(
     check_aborted(signal.as_ref())?;
     let search_path = resolve_to_cwd(input.search_dir.clone().unwrap_or_else(|| ".".into()), cwd)
         .map_err(|error| ToolError::new(error.message().clone()))?;
-    let effective_limit = input.limit.unwrap_or(DEFAULT_LIMIT as f64);
+    let effective_limit = normalize_find_limit(input.limit);
 
     if let Some(custom) = operations.as_deref().filter(|operations| operations.supports_glob()) {
         if !custom
@@ -204,7 +204,7 @@ async fn execute_find(
                 &input.pattern,
                 &search_path,
                 &["**/node_modules/**".into(), "**/.git/**".into()],
-                effective_limit,
+                effective_limit + 1.0,
             )
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
@@ -212,12 +212,14 @@ async fn execute_find(
         if results.is_empty() {
             return Ok(text_result("No files found matching pattern".to_owned(), None));
         }
+        let result_limit_reached = results.len() as f64 > effective_limit;
+        let visible_count = find_result_prefix_len(effective_limit, results.len());
         let relativized = results
             .iter()
-            .map(|path| relativize_find_result_path(path, &search_path))
+            .take(visible_count)
+            .map(|path| relativize_custom_result_path(path, &search_path))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| ToolError::new(error.message().clone()))?;
-        let result_limit_reached = relativized.len() as f64 >= effective_limit;
         let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, false);
         return Ok(text_result(result_output, details));
     }
@@ -228,19 +230,36 @@ async fn execute_find(
         return Err(ToolError::new("fd is not available on PATH"));
     };
 
-    let mut args: Vec<JsString> = vec!["--glob".into(), "--color=never".into(), "--hidden".into()];
+    let mut args: Vec<JsString> = vec![
+        "--glob".into(),
+        "--color=never".into(),
+        "--hidden".into(),
+        "--exclude".into(),
+        ".git".into(),
+    ];
     let inside_git_repo = inside_git_repo(&search_path).await;
     if !inside_git_repo {
         args.push("--no-require-git".into());
     }
+    check_aborted(signal.as_ref())?;
     args.push("--max-results".into());
-    args.push(pi_js_compat::number::js_number_to_string(effective_limit).into());
+    args.push(pi_js_compat::number::js_number_to_string(effective_limit + 1.0).into());
 
-    let mut effective_pattern = input.pattern.clone();
+    let root_pattern = strip_leading_dot_segments(&input.pattern);
+    let mut effective_pattern = root_pattern.clone();
     if input.pattern.contains('/') {
         args.push("--full-path".into());
-        if !input.pattern.starts_with('/') && !input.pattern.starts_with("**/") && input.pattern != "**" {
-            effective_pattern = JsString::from("**/") + &input.pattern;
+        if !root_pattern.starts_with('/') {
+            let escaped_root = escape_fd_glob_root(&normalize_posix_path(&search_path));
+            let root = if escaped_root.ends_with('/') {
+                escaped_root.slice(0, escaped_root.len() - 1)
+            } else {
+                escaped_root
+            };
+            effective_pattern = root + "/" + &root_pattern;
+            if root_pattern.to_lowercase() == root_pattern {
+                args.push("--ignore-case".into());
+            }
         }
     }
     args.push("--".into());
@@ -260,30 +279,80 @@ async fn execute_find(
     let relativized = output
         .lines
         .iter()
-        .map(|line| {
-            line.trim_end_matches('\r')
-                .trim_matches(pi_js_compat::string::is_js_whitespace_char)
+        .filter_map(|raw_line| {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            (!line.is_empty()).then_some(line)
         })
-        .filter(|line| !line.is_empty())
         .map(|line| relativize_fd_result_path(&JsString::from(line), &search_path))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ToolError::new(error.message().clone()))?;
-    let result_limit_reached = relativized.len() as f64 >= effective_limit;
-    let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, true);
+    let result_limit_reached = relativized.len() as f64 > effective_limit;
+    let visible_count = find_result_prefix_len(effective_limit, relativized.len());
+    let visible_results = relativized.into_iter().take(visible_count).collect();
+    let (result_output, details) = relativize_output(visible_results, effective_limit, result_limit_reached, true);
     Ok(text_result(result_output, details))
 }
 
-/// Frozen POSIX projection, including its non-component-aware prefix slice.
-fn relativize_find_result_path(result_path: &JsString, search_path: &JsString) -> Result<JsString, PathError> {
-    if result_path.starts_with(search_path) {
-        return Ok(result_path.slice(search_path.len() + 1, result_path.len()));
+fn normalize_find_limit(limit: Option<f64>) -> f64 {
+    let limit = limit.unwrap_or(DEFAULT_LIMIT as f64).floor();
+    pi_js_compat::number::js_math_max(1.0, limit)
+}
+
+fn find_result_prefix_len(effective_limit: f64, result_count: usize) -> usize {
+    if effective_limit.is_nan() {
+        return 0;
     }
-    relative_path(search_path, result_path)
+    if effective_limit >= result_count as f64 {
+        return result_count;
+    }
+    effective_limit as usize
+}
+
+fn strip_leading_dot_segments(pattern: &JsString) -> JsString {
+    let mut root_pattern = pattern.clone();
+    while let Some(without_prefix) = root_pattern.strip_prefix("./") {
+        root_pattern = without_prefix;
+    }
+    root_pattern
+}
+
+fn normalize_posix_path(path: &JsString) -> JsString {
+    path.replace(std::path::MAIN_SEPARATOR, "/")
+}
+
+fn escape_fd_glob_root(root: &JsString) -> JsString {
+    let mut escaped = JsString::default();
+    for unit in root.units() {
+        let replacement = match char::from_u32(u32::from(*unit)) {
+            Some('*') => Some("[*]"),
+            Some('?') => Some("[?]"),
+            Some('[') => Some("[[]"),
+            Some(']') => Some("[]]"),
+            Some('{') => Some("[{]"),
+            Some('}') => Some("[}]"),
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            escaped.push_str(replacement);
+        } else {
+            escaped.push_unit(*unit);
+        }
+    }
+    escaped
+}
+
+fn relativize_custom_result_path(result_path: &JsString, search_path: &JsString) -> Result<JsString, PathError> {
+    let relative = if node_is_absolute(result_path.clone()) {
+        relative_path(search_path, result_path)?
+    } else {
+        result_path.clone()
+    };
+    Ok(normalize_posix_path(&relative))
 }
 
 fn relativize_fd_result_path(result_path: &JsString, search_path: &JsString) -> Result<JsString, PathError> {
-    let had_trailing_separator = result_path.ends_with('/') || result_path.ends_with('\\');
-    let mut relative = relativize_find_result_path(result_path, search_path)?;
+    let had_trailing_separator = result_path.ends_with(std::path::MAIN_SEPARATOR) || result_path.ends_with('/');
+    let mut relative = normalize_posix_path(&relative_path(search_path, result_path)?);
     if had_trailing_separator && !relative.ends_with('/') {
         relative.push_str("/");
     }
