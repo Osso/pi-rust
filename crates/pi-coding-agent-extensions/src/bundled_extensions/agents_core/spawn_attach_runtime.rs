@@ -86,11 +86,11 @@ pub fn attach_session_agent_schema() -> serde_json::Value {
         "properties": {
             "agentType": {"type": "string"},
             "displayName": {"type": "string"},
-            "name": {"type": "string"},
+            "name": {"type": "string", "description": "Session name; provide exactly one of name, path, or sessionId."},
             "parentId": {"type": "string"},
-            "path": {"type": "string"},
+            "path": {"type": "string", "description": "Session transcript path; provide exactly one of name, path, or sessionId."},
             "prompt": {"type": "string"},
-            "sessionId": {"type": "string"}
+            "sessionId": {"type": "string", "description": "Session ID or unique prefix; provide exactly one of name, path, or sessionId."}
         }
     })
 }
