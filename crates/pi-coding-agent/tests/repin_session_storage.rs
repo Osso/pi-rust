@@ -904,7 +904,7 @@ fn frozen_storage_suffix_noops_missing_and_metadata_surviving_plain_branches() {
 }
 
 #[test]
-fn metadata_filtered_empty_does_not_fall_back_or_cache_unindexed_files() {
+fn listing_backfills_an_unindexed_custom_root_before_scoped_query() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("control.sqlite").display().to_string();
     let known = tmp.path().join("known").display().to_string();
@@ -912,10 +912,9 @@ fn metadata_filtered_empty_does_not_fall_back_or_cache_unindexed_files() {
     let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
     call(&mut ts, json!({"op":"create","dir":known,"cwd":known,"db":db}));
     let unindexed = call(&mut ts, json!({"op":"create","dir":other,"cwd":other}));
-    assert_eq!(
-        call(&mut ts, json!({"op":"list","dir":other,"cwd":other,"db":db})),
-        json!([])
-    );
+    let source_list = call(&mut ts, json!({"op":"list","dir":other,"cwd":other,"db":db}));
+    assert_eq!(source_list.as_array().unwrap().len(), 1);
+    assert_eq!(source_list[0]["path"], unindexed["path"]);
     let listed = SessionManager::list(
         &JsString::from(&other),
         Some(&JsString::from(&other)),
@@ -923,13 +922,22 @@ fn metadata_filtered_empty_does_not_fall_back_or_cache_unindexed_files() {
         Some(&JsString::from(&db)),
     )
     .unwrap();
-    assert!(
-        listed.is_empty(),
-        "nonempty metadata table with empty scoped result must suppress filesystem discovery"
-    );
+    let native_list = listed
+        .into_iter()
+        .map(|session| {
+            json!({
+                "path":session.path,
+                "id":session.id,
+                "cwd":session.cwd,
+                "messageCount":session.message_count,
+                "firstMessage":session.first_message,
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(json!(native_list), source_list);
     assert_eq!(
-        call(&mut ts, json!({"op":"metadata","db":db,"path":unindexed["path"]})),
-        Value::Null
+        call(&mut ts, json!({"op":"metadata","db":db,"path":unindexed["path"]}))["sessionPath"],
+        unindexed["path"]
     );
 }
 #[test]
