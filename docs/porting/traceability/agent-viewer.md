@@ -14,6 +14,6 @@ Sources `extensions/agent-viewer/src/{index,runtime}.ts`; native `agent_viewer/m
 
 Proof: `cargo test -j3 -p pi-coding-agent --test suite_core_1 differential_agents_core_deterministic::` RED `/tmp/agents-core-viewer-empty-red.log` → GREEN `/tmp/agents-core-viewer-empty-green.log` (both tests pass). Existing core lifecycle trace parser/formatter coverage belongs to its own module; viewer dispatch does not duplicate that algorithm.
 
-The 258073c32 viewer regression adds an attached transcript `end_turn` from before agent creation. The implementation owner is `agent_lifecycle_trace.rs`; native proof is pending in `agents_core_shared_viewer.rs`.
+The 258073c32 viewer regression adds an attached transcript `end_turn` from before agent creation. The implementation owner is `agent_lifecycle_trace.rs`; `agents_core_shared_viewer::lifecycle_trace_filters_child_end_turns_before_agent_creation` proves the pre-creation event is omitted while equal/later events remain. `differential_agent_lifecycle_trace` still passes 1/1.
 
 Gap: pathological input shapes, numeric extremes and OS/runtime fault shapes follow the project parity boundary.
