@@ -49,6 +49,35 @@ fn frozen_file_operation_extraction_ignores_empty_paths_and_keeps_native_set_ord
     assert_eq!(actual, expected);
 }
 #[test]
+fn frozen_summary_file_details_skip_hooks_and_stringify_paths() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "agent-core-compaction-utils-oracle.ts",
+        "packages/agent-core/src/harness/compaction/utils.ts",
+    );
+    let entries = json!([
+        {
+            "fromHook": false,
+            "details": {"readFiles": ["read.ts", 7, null], "modifiedFiles": ["edit.ts"]}
+        },
+        {
+            "fromHook": true,
+            "details": {"readFiles": ["hook-read.ts"], "modifiedFiles": ["hook-edit.ts"]}
+        }
+    ]);
+    let expected: JsValue = oracle.request(&json!({"op":"summaryFileOps","entries":entries.clone()}));
+    let mut ops = create_file_ops();
+    for entry in entries.as_array().unwrap() {
+        add_summary_file_ops(
+            entry.get("fromHook").and_then(JsValue::as_bool),
+            entry.get("details"),
+            &mut ops,
+        )
+        .expect("valid JSON paths must stringify");
+    }
+    assert_eq!(json!({"read":ops.read,"edited":ops.edited}), expected);
+}
+
+#[test]
 fn frozen_conversation_serialization_preserves_utf16_arguments_and_full_output_branches() {
     let mut oracle = oracle::TsOracle::spawn(
         "agent-core-compaction-utils-oracle.ts",
@@ -61,8 +90,12 @@ fn frozen_conversation_serialization_preserves_utf16_arguments_and_full_output_b
         )
         .unwrap(),
     ];
-    let args =
+    let mut args =
         pi_js_compat::js_json::parse_lossless(r#"{"z":"\ud800","2":[1,null],"01":{"\udc00":"x"},"1":true}"#).unwrap();
+    args.as_object_mut().unwrap().insert(
+        "long".into(),
+        JsValue::String(JsString::from(format!("{}😀", "a".repeat(998)))),
+    );
     messages.push(Message::Assistant(Box::new(assistant(vec![
         AssistantContent::Thinking(ThinkingContent::new("ignored")),
         AssistantContent::Text(TextContent::new("")),
@@ -76,6 +109,7 @@ fn frozen_conversation_serialization_preserves_utf16_arguments_and_full_output_b
         JsString::from_utf16(vec![0xd800; 2001]),
         JsString::from("x".repeat(2000)),
         JsString::from("x".repeat(2001)),
+        JsString::from(format!("{}😀", "x".repeat(1999))),
     ];
     let details = [
         json!({"fullOutputPath":"full/path"}),
@@ -83,6 +117,7 @@ fn frozen_conversation_serialization_preserves_utf16_arguments_and_full_output_b
         json!({"fullOutputPath":"full/path","truncation":{"truncated":true}}),
         json!({"fullOutputPath":JsString::from_utf16(vec![0xdc00])}),
         json!({"fullOutputPath":""}),
+        JsValue::Null,
         JsValue::Null,
     ];
     for (content, details) in texts.into_iter().zip(details) {

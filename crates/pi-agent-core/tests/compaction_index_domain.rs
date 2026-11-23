@@ -92,7 +92,7 @@ fn public_compaction_indices_match_all_js_number_branches() {
                 "Infinity",
                 "NaN",
             ] {
-                let input = json!({"operation":"cut","entries":raw,"start":start,"end":end,"keep":"NaN"});
+                let input = json!({"operation":"cut","entries":raw,"start":start,"end":end,"keepRecentMessages":"NaN"});
                 let expected = oracle.request(&input);
                 let actual = find_cut_point(&entries,number(start),number(end),f64::NAN)
                     .map(|value|json!({"ok":true,"value":{"firstKeptEntryIndex":value.first_kept_entry_index,"turnStartIndex":value.turn_start_index,"isSplitTurn":value.is_split_turn},"firstNumber":number_text(value.first_kept_entry_index)})).unwrap_or_else(failure);

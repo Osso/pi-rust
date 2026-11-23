@@ -1,17 +1,18 @@
 # Public compaction index number domain
 
-Authority: frozen `agent-core/src/harness/compaction/compaction.ts:422–474`, common pin `4f9e6f8a4`.
+Authority: `agent-core/src/harness/compaction/compaction.ts` in the 258073c32 pin. The previous bounded token-suffix behavior belongs to the older 4f9e6f8a4 baseline.
 
 ## Requirements
 
-- [x] Public find_turn_start_index/find_cut_point accept binary64 indices, not usize-only subsets.
-- [x] Match JS loop conditions for NaN, infinities, fractional/negative/empty ranges; do not truncate or clamp before source dereferences.
-- [x] Preserve returned first-kept index and turn index, including supplied negative zero; no-cut ranges can return nonfinite/fractional start indices.
-- [x] Invalid dense-array dereferences return the frozen TypeError name/message rather than panic or protocol-normalized values.
-- [x] Preserve the ignored keepRecentTokens parameter and existing bounded suffix selection; internal valid-range suffix calculations remain usize.
+- [x] Public `find_turn_start_index` and `find_cut_point` accept binary64 indices; do not clamp or cast before the frozen loop accesses an entry.
+- [x] Preserve JavaScript loop behavior for NaN, infinities, fractions, negative values, empty ranges, and signed zero.
+- [x] Report missing indexed entries as `Error` with `Missing session entry at index <index>`; do not panic or return a protocol-normalized value.
+- [x] Use `keepRecentMessages` to count the newest context messages after the last compaction. Hidden `bashExecution` messages with truthy `excludeFromContext` do not count.
+- [x] Select the nearest valid cut point at or before the recent-message start, then step backward over metadata to the previous message boundary.
+- [x] Preserve the returned first-kept index, turn-start index, and split-turn flag.
 
 ## Implementation and proof
 
-[Compaction traceability](../porting/traceability/compaction.md). `compaction_index_domain` compares765 frozen/native cases over full, metadata-only and empty arrays. Number tags are observed before JSON output so NaN/null and -0/0 cannot conceal a mismatch. Existing31 focused tests and whole frozen compaction/branch matrix remain GREEN.
+See [compaction traceability](../porting/traceability/compaction.md). `compaction_index_domain::public_compaction_indices_match_all_js_number_branches` compares 765 frozen/native cases over full, metadata-only, and empty arrays. It observes number tags before JSON output so NaN/null and -0/0 cannot conceal a mismatch. The current focused suite also checks configured message retention, large retained messages, hidden shell executions, and split-turn boundaries.
 
-The internal prepareCompaction caller derives bounds from the actual entry slice; only the public boundary and its required callers change. Typed malformed entry objects and exotic JS array properties remain outside native typed input.
+The typed Rust API does not model sparse JavaScript arrays, exotic array properties, or wrong-typed entry objects. `prepare_compaction` derives its bounds from the entry slice and calls the same public helper with those bounds.

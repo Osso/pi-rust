@@ -1,15 +1,15 @@
 # Compaction settings
 
-This specification covers the public compaction threshold value and predicate from `packages/agent/src/harness/compaction/compaction.ts:152-159,251-254`. It defines the Rust API and behavioral contract; implementation details belong in the linked [compaction settings notes](../wiki/systems/compaction-settings.md).
+This specification covers the public compaction settings value and threshold predicate from `packages/agent-core/src/harness/compaction/compaction.ts`. It defines the Rust API and behavioral contract; implementation details belong in the linked [compaction settings notes](../wiki/systems/compaction-settings.md).
 
 ## What it must do
 
-- [x] Expose mutable `CompactionSettings` fields `enabled: bool`, `reserve_tokens: f64`, and `keep_recent_tokens: f64` through `pi_agent_core::harness::compaction`.
+- [x] Expose mutable `CompactionSettings` fields `enabled: bool`, `reserve_tokens: f64`, and `keep_recent_messages: f64` through `pi_agent_core::harness::compaction`.
 - [x] Re-export `CompactionSettings` and `should_compact` from `pi_agent_core::harness`.
 - [x] Return `false` immediately when `enabled` is `false`.
 - [x] Otherwise return the strict comparison `context_tokens > context_window - reserve_tokens`.
 - [x] Preserve public field mutation and unrestricted Rust-representable binary64 values without validation or normalization.
-- [x] Compare the Rust predicate directly with the pinned TypeScript implementation through exactly eight differential request groups `13113..=13120` and strict public-index type proof.
+- [x] Compare the Rust predicate directly with the pinned TypeScript implementation through exactly eight differential request groups `13113..=13120` and strict public-index type proof using the current `keepRecentMessages` field.
 
 ## How it works
 

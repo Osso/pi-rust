@@ -9,3 +9,10 @@ Reference: immutable `4f9e6f8a4`, `packages/agent-core/src/harness/{agent-harnes
 - Preserve frozen explicit compaction/tree hooks, cancellation, append/move ordering, editor text, settings validation and error classification. Returned SessionErrors keep session classification; rejected native errors use the active operation fallback (compaction or branch_summary during navigation persistence). Payload/response callbacks preserve branded built-in errors and exact name/code/cause through the shared rejection carrier, while retaining the original typed Rust source. Rust-native extension error types without JS fields project only as plain Error(Display), with no invented code/cause. Delete old-only scaffold/lane APIs.
 
 Whole-module map, proof levels and approved exclusions: [traceability](../porting/traceability/agent-core-agent-harness.md).
+
+## Re-pin 258073c32 requirements
+
+- [x] Flush deferred session writes when queue draining or `before_agent_start` fails. Test: `differential_agent_harness::working_harness_matches_frozen_turn_and_queue_matrix`.
+- [x] Flush writes queued by listeners during tree navigation before the harness becomes idle. Test: `differential_agent_harness::working_harness_flushes_listener_writes_after_structural_operations`.
+- [x] Persist a truthy `navigateTree` option label on the created summary or target entry; ignore a label returned only by the tree hook. The same test proves empty labels do not create entries.
+- [x] Flush writes queued by listeners during `compact()` before the harness becomes idle. Test: `differential_agent_harness::working_harness_flushes_listener_writes_after_compaction`.

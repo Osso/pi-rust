@@ -133,7 +133,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         state
             .active_tool_names
             .iter()
-            .map(|name| state.tools[name].clone())
+            .filter_map(|name| state.tools.get(name).cloned())
             .collect()
     }
     pub fn get_resources(&self) -> AgentHarnessResources {

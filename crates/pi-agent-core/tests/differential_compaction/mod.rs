@@ -164,11 +164,11 @@ impl EntryFactory {
     }
 }
 
-fn settings(reserve_tokens: f64, keep_recent_tokens: f64) -> CompactionSettings {
+fn settings(reserve_tokens: f64, keep_recent_messages: f64) -> CompactionSettings {
     CompactionSettings {
         enabled: true,
         reserve_tokens,
-        keep_recent_tokens,
+        keep_recent_messages,
     }
 }
 
@@ -201,7 +201,7 @@ fn settings_json(settings: &CompactionSettings) -> Value {
     json!({
         "enabled": settings.enabled,
         "reserveTokens": settings.reserve_tokens,
-        "keepRecentTokens": settings.keep_recent_tokens,
+        "keepRecentMessages": settings.keep_recent_messages,
     })
 }
 
@@ -642,7 +642,7 @@ fn compare_find_cut_point(oracle: &mut TsOracle) {
             "entries": entries_json(entries),
             "startIndex": start,
             "endIndex": end,
-            "keepRecentTokens": keep,
+            "keepRecentMessages": keep,
         })).collect::<Vec<_>>(),
     });
     let response = oracle.request(&request);
@@ -1159,7 +1159,7 @@ async fn compare_compact(oracle: &mut TsOracle) {
     );
     let u2 = factory.message(user_message("continue"), Some(a1.id()));
     let a2 = factory.message(assistant_message("done", usage(4000.0, 500.0, 0.0, 0.0)), Some(u2.id()));
-    let file_preparation = prepare_compaction(&[u1, a1, u2, a2], &settings(16384.0, 20000.0))
+    let file_preparation = prepare_compaction(&[u1, a1, u2, a2], &settings(16384.0, 1.0))
         .expect("preparation must not fail")
         .expect("preparation must be defined");
 
@@ -1448,7 +1448,7 @@ async fn compare_collect_entries(oracle: &mut TsOracle) {
     }
 }
 
-pub(crate) async fn run() {
+pub(crate) async fn run_compaction_core() {
     let mut oracle = TsOracle::spawn(&[COMPACTION_MODULE, BRANCH_MODULE, MESSAGES_MODULE, SESSION_MODULE]);
 
     compare_estimate_tokens(&mut oracle);
@@ -1459,10 +1459,15 @@ pub(crate) async fn run() {
     compare_find_turn_start_index(&mut oracle);
     compare_prepare_compaction(&mut oracle);
     compare_serialize_conversation(&mut oracle);
-    compare_prepare_branch_entries(&mut oracle);
     compare_file_lists(&mut oracle);
     compare_generate_summary(&mut oracle).await;
     compare_compact(&mut oracle).await;
+}
+
+pub(crate) async fn run_branch_summarization() {
+    let mut oracle = TsOracle::spawn(&[COMPACTION_MODULE, BRANCH_MODULE, MESSAGES_MODULE, SESSION_MODULE]);
+
+    compare_prepare_branch_entries(&mut oracle);
     compare_generate_branch_summary(&mut oracle).await;
     compare_collect_entries(&mut oracle).await;
 }

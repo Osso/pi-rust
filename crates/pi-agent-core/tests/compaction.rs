@@ -163,11 +163,11 @@ impl EntryFactory {
     }
 }
 
-fn settings(reserve_tokens: f64, keep_recent_tokens: f64) -> CompactionSettings {
+fn settings(reserve_tokens: f64, keep_recent_messages: f64) -> CompactionSettings {
     CompactionSettings {
         enabled: true,
         reserve_tokens,
-        keep_recent_tokens,
+        keep_recent_messages,
     }
 }
 
@@ -280,12 +280,14 @@ fn finds_a_cut_point_based_on_token_differences() {
         entries.push(assistant);
     }
 
-    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 2500.0).unwrap();
-    assert_eq!(entries[result.first_kept_entry_index as usize].kind(), "message");
+    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 3.0).unwrap();
+    assert_eq!(result.first_kept_entry_index, 17.0);
+    assert_eq!(result.turn_start_index, 16.0);
+    assert!(result.is_split_turn);
 }
 
 #[test]
-fn limits_the_retained_suffix_to_the_last_three_context_messages() {
+fn retains_the_configured_number_of_recent_context_messages() {
     let mut factory = EntryFactory::new();
     let entries = vec![
         factory.message(user_message("old user"), None),
@@ -302,12 +304,12 @@ fn limits_the_retained_suffix_to_the_last_three_context_messages() {
         ),
     ];
 
-    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 20_000.0).unwrap();
+    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 3.0).unwrap();
     assert_eq!(result.first_kept_entry_index, 3.0);
 }
 
 #[test]
-fn uses_the_ten_thousand_token_suffix_when_the_last_three_context_messages_are_larger() {
+fn keeps_the_configured_recent_messages_even_when_their_text_is_large() {
     let huge_text = "x".repeat(40_000);
     let mut factory = EntryFactory::new();
     let entries = vec![
@@ -318,12 +320,14 @@ fn uses_the_ten_thousand_token_suffix_when_the_last_three_context_messages_are_l
         factory.message(user_message("latest user"), None),
     ];
 
-    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 20_000.0).unwrap();
-    assert_eq!(result.first_kept_entry_index, 4.0);
+    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 2.0).unwrap();
+    assert_eq!(result.first_kept_entry_index, 3.0);
+    assert_eq!(result.turn_start_index, 2.0);
+    assert!(result.is_split_turn);
 }
 
 #[test]
-fn retains_latest_user_verbatim_when_active_assistant_suffix_exceeds_ten_thousand_tokens() {
+fn splits_a_recent_assistant_suffix_from_its_user_turn_start() {
     let huge_text = "x".repeat(40_000);
     let mut factory = EntryFactory::new();
     let old_user = factory.message(user_message("old user"), None);
@@ -338,18 +342,15 @@ fn retains_latest_user_verbatim_when_active_assistant_suffix_exceeds_ten_thousan
     );
     let entries = vec![old_user, old_assistant, latest_user, assistant];
 
-    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 20_000.0).unwrap();
-    assert_eq!(result.first_kept_entry_index, 2.0);
-    assert_eq!(entries[2].id(), entries[2].id());
-    assert_eq!(
-        role(entries[result.first_kept_entry_index as usize].message().unwrap()),
-        "user"
-    );
-    assert!(!result.is_split_turn);
+    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 1.0).unwrap();
+    assert_eq!(result.first_kept_entry_index, 3.0);
+    assert_eq!(result.turn_start_index, 2.0);
+    assert_eq!(role(entries[3].message().unwrap()), "assistant");
+    assert!(result.is_split_turn);
 }
 
 #[test]
-fn retains_latest_user_verbatim_when_active_tool_suffix_exceeds_ten_thousand_tokens() {
+fn keeps_tool_call_and_result_after_recent_message_selection() {
     let mut factory = EntryFactory::new();
     let old_user = factory.message(user_message("old user"), None);
     let old_assistant = factory.message(
@@ -372,9 +373,32 @@ fn retains_latest_user_verbatim_when_active_tool_suffix_exceeds_ten_thousand_tok
     );
     let entries = vec![old_user, old_assistant, latest_user, assistant, tool_result];
 
-    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 20_000.0).unwrap();
-    assert_eq!(result.first_kept_entry_index, 2.0);
-    assert_eq!(role(entries[2].message().unwrap()), "user");
+    let result = find_cut_point(&entries, 0.0, entries.len() as f64, 1.0).unwrap();
+    assert_eq!(result.first_kept_entry_index, 3.0);
+    assert_eq!(result.turn_start_index, 2.0);
+    assert_eq!(role(entries[3].message().unwrap()), "assistant");
+    assert!(result.is_split_turn);
+}
+
+#[test]
+fn hidden_shell_executions_do_not_count_as_retained_context() {
+    let mut factory = EntryFactory::new();
+    let old_user = factory.message(user_message("old context"), None);
+    let recent_user = factory.message(user_message("visible context"), Some(old_user.id()));
+    let hidden_bash: AgentMessage = serde_json::from_value(json!({
+        "role": "bashExecution",
+        "command": "secret command",
+        "output": "hidden output",
+        "excludeFromContext": true,
+        "timestamp": 1
+    }))
+    .expect("bash execution message must deserialize");
+    let hidden_bash = factory.message(hidden_bash, Some(recent_user.id()));
+    let entries = vec![old_user, recent_user, hidden_bash];
+
+    assert_eq!(estimate_tokens(entries[2].message().unwrap()), 0.0);
+    let result = find_cut_point(&entries, 0.0, 3.0, 1.0).unwrap();
+    assert_eq!(result.first_kept_entry_index, 1.0);
 }
 
 #[test]
@@ -391,8 +415,8 @@ fn prepares_compaction_without_summarizing_the_latest_active_user_turn_start() {
         Some(latest_user.id()),
     );
     let preparation = prepare_compaction(
-        &[old_user, old_assistant, latest_user.clone(), assistant],
-        &DEFAULT_COMPACTION_SETTINGS,
+        &[old_user, old_assistant, latest_user.clone(), assistant.clone()],
+        &settings(16384.0, 1.0),
     )
     .expect("preparation must not fail")
     .expect("preparation must be defined");
@@ -402,8 +426,13 @@ fn prepares_compaction_without_summarizing_the_latest_active_user_turn_start() {
             .messages_to_summarize
             .contains(latest_user.message().unwrap())
     );
-    assert!(preparation.turn_prefix_messages.is_empty());
-    assert_eq!(preparation.first_kept_entry_id, *latest_user.id());
+    assert!(
+        preparation
+            .turn_prefix_messages
+            .contains(latest_user.message().unwrap())
+    );
+    assert_eq!(preparation.first_kept_entry_id, *assistant.id());
+    assert!(preparation.is_split_turn);
 }
 
 #[test]
@@ -740,7 +769,7 @@ fn prepares_compaction_using_the_latest_compaction_summary_as_previous_summary()
     );
     let path_entries = vec![u1, a1, u2, a2, compaction1, u3, a3, u4, a4];
 
-    let preparation = prepare_compaction(&path_entries, &DEFAULT_COMPACTION_SETTINGS)
+    let preparation = prepare_compaction(&path_entries, &settings(16384.0, 1.0))
         .expect("preparation must not fail")
         .expect("preparation must be defined");
     assert_eq!(
@@ -811,6 +840,30 @@ fn carries_previous_compactions_kept_entries_into_the_next_preparation() {
 }
 
 #[test]
+fn estimates_tokens_when_previous_compaction_usage_is_stale() {
+    let mut factory = EntryFactory::new();
+    let retained_user = factory.message(user_message("retained user"), None);
+    let retained_assistant = factory.message(
+        assistant_message("retained assistant", usage(9000.0, 1000.0, 0.0, 0.0)),
+        Some(retained_user.id()),
+    );
+    let compaction = factory.compaction("previous summary", Some(retained_assistant.id()), retained_user.id());
+    let new_user = factory.message(user_message("new turn"), Some(compaction.id()));
+    let path = [retained_user, retained_assistant, compaction, new_user];
+    let preparation = prepare_compaction(&path, &settings(100.0, 1.0))
+        .expect("preparation must not fail")
+        .expect("preparation must be defined");
+    let context = build_session_context(&path).expect("context must build");
+    let estimated_tokens: f64 = context.messages.iter().map(estimate_tokens).sum();
+
+    assert_eq!(preparation.tokens_before, estimated_tokens);
+    assert_ne!(
+        preparation.tokens_before,
+        estimate_context_tokens(&context.messages).tokens
+    );
+}
+
+#[test]
 fn prepares_split_turn_compaction_with_prior_file_operation_details() {
     let mut factory = EntryFactory::new();
     let u1 = factory.message(user_message("user msg 1"), None);
@@ -832,7 +885,16 @@ fn prepares_split_turn_compaction_with_prior_file_operation_details() {
         })),
     );
     compaction1 = Entry::from_value(raw).unwrap();
-    let u2 = factory.message(user_message("large turn"), Some(compaction1.id()));
+    let mut branch_summary = factory.branch_summary("branch", "branch summary", Some(compaction1.id()));
+    let mut raw = branch_summary.value();
+    raw.as_object_mut().unwrap().insert(
+        "details".into(),
+        JsValue::from(json!({
+            "readFiles": ["branch-read.ts"], "modifiedFiles": ["branch-edit.ts"]
+        })),
+    );
+    branch_summary = Entry::from_value(raw).unwrap();
+    let u2 = factory.message(user_message("large turn"), Some(branch_summary.id()));
     let prefix_assistant = factory.message(
         assistant_message("early assistant work", usage(100.0, 50.0, 0.0, 0.0)),
         Some(u2.id()),
@@ -847,7 +909,16 @@ fn prepares_split_turn_compaction_with_prior_file_operation_details() {
     );
 
     let preparation = prepare_compaction(
-        &[u1, a1, compaction1, u2, prefix_assistant, tool_result, suffix_assistant],
+        &[
+            u1,
+            a1,
+            compaction1,
+            branch_summary,
+            u2,
+            prefix_assistant,
+            tool_result,
+            suffix_assistant,
+        ],
         &settings(100.0, 1.0),
     )
     .expect("preparation must not fail")
@@ -860,11 +931,13 @@ fn prepares_split_turn_compaction_with_prior_file_operation_details() {
     assert!(preparation.is_split_turn);
     assert_eq!(
         preparation.turn_prefix_messages.iter().map(role).collect::<Vec<_>>(),
-        ["user"]
+        ["user", "assistant", "toolResult"]
     );
     assert!(preparation.file_ops.read.contains("old-read.ts"));
     assert!(preparation.file_ops.edited.contains("old-edit.ts"));
     assert!(preparation.file_ops.edited.contains("written.ts"));
+    assert!(preparation.file_ops.read.contains("branch-read.ts"));
+    assert!(preparation.file_ops.edited.contains("branch-edit.ts"));
 }
 
 #[test]
@@ -890,7 +963,7 @@ fn default_compaction_settings_match_the_source_values() {
         CompactionSettings {
             enabled: true,
             reserve_tokens: 16384.0,
-            keep_recent_tokens: 20000.0,
+            keep_recent_messages: 20.0,
         }
     );
 }
@@ -1137,6 +1210,17 @@ async fn returns_error_results_for_failed_or_aborted_summary_generations() {
     );
     assert_eq!(error.message, "Summarization failed: boom");
 
+    let (length_faux, length_model) = create_faux_model(false, 8192.0);
+    let models = registered_models(&length_faux);
+    length_faux.set_responses(vec![scripted_failure(StopReason::Length, "partial summary")]);
+    let error = generate_summary(&summary_options(&messages, &models, &length_model, 2000.0))
+        .await
+        .expect_err("length-stopped summary must fail");
+    assert_eq!(
+        error.message,
+        "Summarization failed: generation hit the token cap and the summary is incomplete"
+    );
+
     let (aborted_faux, aborted_model) = create_faux_model(false, 8192.0);
     let models = registered_models(&aborted_faux);
     aborted_faux.set_responses(vec![scripted_failure(StopReason::Aborted, "stopped")]);
@@ -1283,6 +1367,50 @@ async fn returns_turn_prefix_compaction_errors_without_throwing() {
         .expect_err("compaction must fail");
     assert_eq!(error.code, pi_agent_core::harness::CompactionErrorCode::Aborted);
     assert_eq!(error.message, "prefix stopped");
+
+    let (length_faux, length_model) = create_faux_model(false, 8192.0);
+    let models = registered_models(&length_faux);
+    length_faux.set_responses(vec![scripted_failure(StopReason::Length, "partial prefix")]);
+    let error = compact(&preparation, &models, &length_model, &CompactOptions::default())
+        .await
+        .expect_err("length-stopped prefix must fail");
+    assert_eq!(
+        error.message,
+        "Turn prefix summarization failed: generation hit the token cap and the summary is incomplete"
+    );
+}
+
+#[tokio::test]
+async fn carries_a_previous_summary_into_split_turn_compaction() {
+    let (faux, model) = create_faux_model(false, 8192.0);
+    let log: CallLog = Arc::default();
+    let models = registered_models(&faux);
+    faux.set_responses(scripted_responses(Arc::clone(&log), vec!["turn summary"]));
+
+    let mut preparation = preparation(vec![user_message("initial")], settings(2000.0, 1.0));
+    preparation.messages_to_summarize.clear();
+    preparation.turn_prefix_messages = vec![user_message("prefix")];
+    preparation.previous_summary = Some("previous history".into());
+    preparation.is_split_turn = true;
+    let custom_instructions = JsString::from("focus on unresolved work");
+    let options = CompactOptions {
+        custom_instructions: Some(&custom_instructions),
+        ..Default::default()
+    };
+    let result = compact(&preparation, &models, &model, &options)
+        .await
+        .expect("compaction must succeed");
+
+    assert!(
+        result
+            .summary
+            .starts_with("previous history\n\n---\n\n**Turn Context (split turn):**")
+    );
+    assert!(
+        log.lock().unwrap()[0]
+            .prompt
+            .contains("Additional focus: focus on unresolved work")
+    );
 }
 
 #[tokio::test]
@@ -1300,7 +1428,7 @@ async fn returns_a_compaction_result_with_file_details() {
     );
     let u2 = factory.message(user_message("continue"), Some(a1.id()));
     let a2 = factory.message(assistant_message("done", usage(4000.0, 500.0, 0.0, 0.0)), Some(u2.id()));
-    let preparation = prepare_compaction(&[u1, a1, u2, a2], &DEFAULT_COMPACTION_SETTINGS)
+    let preparation = prepare_compaction(&[u1, a1, u2, a2], &settings(16384.0, 3.0))
         .expect("preparation must not fail")
         .expect("preparation must be defined");
 

@@ -458,7 +458,7 @@ type ShouldCompactCaseRequest = {
 	contextWindowBits: string;
 	enabled: boolean;
 	reserveTokensBits: string;
-	keepRecentTokensBits: string;
+	keepRecentMessagesBits: string;
 };
 
 type ShouldCompactRequest = {
@@ -587,7 +587,7 @@ type HarnessTypesApi = {
 	shouldCompact: (
 		contextTokens: number,
 		contextWindow: number,
-		settings: { enabled: boolean; reserveTokens: number; keepRecentTokens: number },
+		settings: { enabled: boolean; reserveTokens: number; keepRecentMessages: number },
 	) => boolean;
 };
 
@@ -1321,7 +1321,7 @@ function executeShouldCompactRequest(request: ShouldCompactRequest, api: Harness
 			{
 				enabled: input.enabled,
 				reserveTokens: binary64FromBits(input.reserveTokensBits),
-				keepRecentTokens: binary64FromBits(input.keepRecentTokensBits),
+				keepRecentMessages: binary64FromBits(input.keepRecentMessagesBits),
 			},
 		),
 	}));

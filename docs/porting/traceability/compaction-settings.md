@@ -1,10 +1,10 @@
 # Compaction settings traceability
 
-Pinned source: `packages/agent/src/harness/compaction/compaction.ts` at commit `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Baseline proof source: `packages/agent/src/harness/compaction/compaction.ts` at commit `532f7d12cd19235081bd4d6e425bde185652d86f`. Re-pin source: `packages/agent-core/src/harness/compaction/compaction.ts` at `258073c32`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
-| `compaction.ts:152-159` | Public mutable interface with required `enabled: boolean`, `reserveTokens: number`, and `keepRecentTokens: number` fields | `harness::compaction::CompactionSettings` with public `bool`, `f64`, and `f64` fields; focused mutation and binary64-bit tests; eight direct differential request groups (`13113..=13120`) and strict public-index proof |
+| Compaction settings interface | Public mutable interface with required `enabled: boolean`, `reserveTokens: number`, and current `keepRecentMessages: number` fields | `harness::compaction::CompactionSettings` with public `bool`, `f64`, and `f64` fields; focused mutation and binary64-bit tests; eight direct differential request groups (`13113..=13120`) and strict public-index proof |
 | `compaction.ts:251-254` | Disabled settings return `false`; enabled settings use strict `contextTokens > contextWindow - settings.reserveTokens` | `harness::compaction::should_compact`; focused boundary and IEEE-754 tests; eight direct differential request groups (`13113..=13120`) |
 | `index.ts:58-75` | Package index exports `CompactionSettings` and `shouldCompact` | Rust exports module and harness-root paths; strict public-index exact-shape, mutability, numeric-boundary, and call proof |
 
@@ -12,7 +12,7 @@ Pinned source: `packages/agent/src/harness/compaction/compaction.ts` at commit `
 
 - `CompactionSettings` derives `Debug` only and remains publicly mutable.
 - TypeScript `number` fields map to unrestricted Rust `f64` values; no validation or normalization is added.
-- `keep_recent_tokens` is required by the value contract but is intentionally unobserved by `should_compact`, matching the source predicate.
+- `keep_recent_messages` is required by the value contract but is intentionally unobserved by `should_compact`, matching the source predicate.
 - Invalid JavaScript runtime shapes and lone-surrogate strings remain outside the typed Rust boundary.
 
 ## Proof status
@@ -27,8 +27,9 @@ Pinned source: `packages/agent/src/harness/compaction/compaction.ts` at commit `
 - Post-fix gates: 230 workspace tests passed with 0 failures and 2 ignored; all-target check exit 0; all-feature Clippy with `-D warnings` exit 0; oracle/typecheck, fmt, and diff exit 0; readability clean.
 - Final oracle/typecheck: `/tmp/pi-rust-compaction-settings-final-oracle.out` records exit 0; exact Rust/source heads and clean worktrees are verified.
 - Differential/proof commit: `a26bd35` (`test(agent): compare compaction settings predicate`); readability correction commit: `54b68e2`.
-- Inherited final verification at `54b68e2`: `OVERALL: PASS`.
+- Inherited final verification at `54b68e2`: `OVERALL: PASS` for the common-pin settings slice.
+- Re-pin: the renamed field and predicate pass `differential_compaction::compaction_core_matches_the_pinned_typescript_source`; `node oracle/public-index-typecheck.mjs` passes against `packages/agent-core/src/index.ts` and proves the exact mutable `CompactionSettings` shape with `keepRecentMessages`. The same fixture now matches the current frozen `BeforeToolCallResult` shape; it does not claim a Rust mapping for that separate type.
 
 ## Exclusions
 
-`DEFAULT_COMPACTION_SETTINGS`, mutable default-object identity, all adjacent compaction functions and types, constructors, serialization, validation, normalization, model calls, token budgets, retries, abort execution, provider integration, session mutation, and unrelated messages remain deferred.
+`should_compact` does not observe the keep-recent setting. Shared mutable identity for the exported default object remains an open boundary in [default settings](default-compaction-settings.md). Other compaction behaviors have their own traceability rows.

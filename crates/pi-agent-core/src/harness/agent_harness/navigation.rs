@@ -6,6 +6,12 @@ use pi_ai::types::{TextOrImageContent, UserContent};
 use pi_js_compat::js_format;
 
 impl<M: SessionMetadataValue> AgentHarness<M> {
+    async fn settle_structural_operation(&self) -> Result<(), AgentHarnessError> {
+        let result = self.flush_pending().await;
+        self.state().phase = AgentHarnessPhase::Idle;
+        result
+    }
+
     fn begin_idle_operation(&self, phase: AgentHarnessPhase, message: &str) -> Result<(), AgentHarnessError> {
         let mut state = self.state();
         if state.phase != AgentHarnessPhase::Idle {
@@ -17,7 +23,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
     pub async fn compact(&self, instructions: Option<JsString>) -> Result<HarnessCompactResult, AgentHarnessError> {
         self.begin_idle_operation(AgentHarnessPhase::Compaction, "compact() requires idle harness")?;
         let result = self.perform_compaction(instructions).await;
-        self.state().phase = AgentHarnessPhase::Idle;
+        self.settle_structural_operation().await?;
         result
     }
     async fn perform_compaction(
@@ -106,7 +112,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
     ) -> Result<NavigateTreeResult, AgentHarnessError> {
         self.begin_idle_operation(AgentHarnessPhase::BranchSummary, "navigateTree() requires idle harness")?;
         let result = self.perform_navigation(target_id, options.unwrap_or_default()).await;
-        self.state().phase = AgentHarnessPhase::Idle;
+        self.settle_structural_operation().await?;
         result
     }
     async fn perform_navigation(
@@ -201,6 +207,16 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             .move_to(new_leaf.as_ref(), summary)
             .await
             .map_err(|error| AgentHarnessError::from_session_failure(error, AgentHarnessErrorCode::BranchSummary))?;
+        if let Some(label) = options.label.filter(|label| !label.is_empty()) {
+            let label_target = id.as_ref().cloned().unwrap_or_else(|| target_id.clone());
+            self.inner
+                .session
+                .append_label(label_target, Some(label))
+                .await
+                .map_err(|error| {
+                    AgentHarnessError::from_session_failure(error, AgentHarnessErrorCode::BranchSummary)
+                })?;
+        }
         let summary_entry = match id {
             Some(id) => self
                 .inner

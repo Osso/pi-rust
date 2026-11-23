@@ -1,12 +1,15 @@
 //! Port of `packages/agent-core/src/harness/compaction/utils.ts`.
 
 use indexmap::IndexSet;
-use pi_ai::types::{AssistantContent, Message, TextOrImageContent, UserContent};
+use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason, TextOrImageContent, UserContent};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
+use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 
 use crate::agent::AgentMessage;
 
+const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
 const TOOL_RESULT_MAX_CHARS: usize = 2000;
+type SummaryTruncation = fn(&JsString, usize) -> JsString;
 
 /// File paths touched by a session branch or compaction range.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -64,6 +67,34 @@ pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut File
     }
 }
 
+/// Add stored file lists from a built-in compaction or branch-summary entry.
+pub fn add_summary_file_ops(
+    from_hook: Option<bool>,
+    details: Option<&Value>,
+    file_ops: &mut FileOperations,
+) -> Result<(), NativeNodeError> {
+    if from_hook == Some(true) {
+        return Ok(());
+    }
+    let Some(details) = details.and_then(Value::as_object) else {
+        return Ok(());
+    };
+    add_summary_paths(details.get("readFiles"), &mut file_ops.read)?;
+    add_summary_paths(details.get("modifiedFiles"), &mut file_ops.edited)
+}
+
+fn add_summary_paths(values: Option<&Value>, paths: &mut IndexSet<JsString>) -> Result<(), NativeNodeError> {
+    let Some(values) = values.and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for value in values {
+        let path = pi_js_compat::js_json::to_js_string(value)
+            .map_err(|message| NativeNodeError::from_constructor(NativeErrorClass::TypeError, message))?;
+        paths.insert(path);
+    }
+    Ok(())
+}
+
 /// Compute sorted read-only and modified file lists from accumulated operations.
 pub fn compute_file_lists(file_ops: &FileOperations) -> FileLists {
     let modified: IndexSet<&JsString> = file_ops.edited.iter().chain(&file_ops.written).collect();
@@ -109,18 +140,25 @@ fn format_section(tag: &str, entries: &[JsString]) -> JsString {
     JsString::from(format!("<{tag}>\n")) + JsString::join(entries, "\n") + JsString::from(format!("\n</{tag}>"))
 }
 
-/// Serialize LLM messages to plain text for summarization prompts.
+/// Serialize LLM messages to plain text for agent-core summarization prompts.
 pub fn serialize_conversation(messages: &[Message]) -> JsString {
-    serialize_conversation_with_arguments(messages, &safe_json_stringify)
+    serialize_conversation_inner(messages, &serialize_agent_tool_call_argument, truncate_agent_summary)
 }
 
 /// [`serialize_conversation`] with a caller-supplied tool-argument serializer.
 ///
-/// The coding-agent copy of this module truncates tool arguments; the agent copy
-/// serializes them in full. Both share this body.
+/// Coding-agent callers retain their pinned UTF-16 code-unit truncation behavior.
 pub fn serialize_conversation_with_arguments(
     messages: &[Message],
     serialize_argument: &dyn Fn(&Value) -> JsString,
+) -> JsString {
+    serialize_conversation_inner(messages, serialize_argument, truncate_code_units)
+}
+
+fn serialize_conversation_inner(
+    messages: &[Message],
+    serialize_argument: &dyn Fn(&Value) -> JsString,
+    truncate_text: SummaryTruncation,
 ) -> JsString {
     let mut parts = Vec::new();
 
@@ -144,7 +182,7 @@ pub fn serialize_conversation_with_arguments(
                     parts.push(JsString::join(
                         [
                             JsString::from("[Tool result]: "),
-                            serialize_tool_result_for_summary(&content, result.details.as_ref()),
+                            serialize_tool_result_for_summary(&content, result.details.as_ref(), truncate_text),
                         ],
                         "",
                     ));
@@ -209,12 +247,36 @@ fn serialize_tool_arguments(arguments: &JsObject, serialize_argument: &dyn Fn(&V
     )
 }
 
-fn safe_json_stringify(value: &Value) -> JsString {
-    pi_js_compat::js_json::stringify_lossless(value).into()
+fn serialize_agent_tool_call_argument(value: &Value) -> JsString {
+    let serialized = JsString::from(pi_js_compat::js_json::stringify_lossless(value));
+    truncate_agent_summary(&serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
 }
 
-fn serialize_tool_result_for_summary(content: &JsString, details: Option<&Value>) -> JsString {
-    let serialized = truncate_for_summary(content, TOOL_RESULT_MAX_CHARS);
+fn truncate_code_units(text: &JsString, max_chars: usize) -> JsString {
+    truncate_for_summary(text.clone(), max_chars)
+}
+
+fn truncate_agent_summary(text: &JsString, max_chars: usize) -> JsString {
+    if text.len() <= max_chars {
+        return text.clone();
+    }
+    let truncated_chars = text.len() - max_chars;
+    let head = crate::harness::utils::slice_head(text.clone(), max_chars as f64);
+    JsString::join(
+        [
+            head,
+            JsString::from(format!("\n\n[... {truncated_chars} more characters truncated]")),
+        ],
+        "",
+    )
+}
+
+fn serialize_tool_result_for_summary(
+    content: &JsString,
+    details: Option<&Value>,
+    truncate_text: SummaryTruncation,
+) -> JsString {
+    let serialized = truncate_text(content, TOOL_RESULT_MAX_CHARS);
     let Some(full_output_path) = extract_full_output_path(details) else {
         return serialized;
     };
@@ -249,6 +311,18 @@ pub fn truncate_for_summary(text: impl Into<JsString>, max_chars: usize) -> JsSt
         ],
         "",
     )
+}
+
+/// Return the frozen error reason for an incomplete or failed summary response.
+pub fn summarization_failure_reason(response: &AssistantMessage) -> JsString {
+    if response.stop_reason == StopReason::Length {
+        return "generation hit the token cap and the summary is incomplete".into();
+    }
+    response
+        .error_message
+        .clone()
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| "Unknown error".into())
 }
 
 fn extract_full_output_path(details: Option<&Value>) -> Option<&JsString> {

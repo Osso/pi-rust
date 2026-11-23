@@ -163,7 +163,7 @@ function executeSyncCase(operation: string, item: any): unknown {
 				item.entries,
 				item.startIndex,
 				item.endIndex,
-				item.keepRecentTokens,
+				item.keepRecentMessages,
 			);
 		case "find_turn_start_index":
 			return compactionApi.findTurnStartIndex(

@@ -134,6 +134,19 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         text: JsString,
         options: Option<AgentHarnessPromptOptions>,
     ) -> Result<AssistantMessage, AgentHarnessError> {
+        let result = self.execute_turn_inner(turn, text, options).await;
+        let flushed = self.flush_pending().await;
+        self.state().abort = None;
+        flushed?;
+        result
+    }
+
+    async fn execute_turn_inner(
+        &self,
+        turn: TurnState,
+        text: JsString,
+        options: Option<AgentHarnessPromptOptions>,
+    ) -> Result<AssistantMessage, AgentHarnessError> {
         let images = options.and_then(|options| options.images);
         let mut messages = self.drain_next_turn().await?;
         messages.push(create_user_message(text.clone(), images.clone()));
@@ -189,7 +202,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 self.emit_failure(model, error, abort.signal()).await
             }
         };
-        let result = result.and_then(|messages| {
+        result.and_then(|messages| {
             messages
                 .into_iter()
                 .rev()
@@ -203,11 +216,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                         "AgentHarness prompt completed without an assistant message",
                     )
                 })
-        });
-        let flushed = self.flush_pending().await;
-        self.state().abort = None;
-        flushed?;
-        result
+        })
     }
     async fn emit_failure(
         &self,

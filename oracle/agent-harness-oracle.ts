@@ -38,6 +38,15 @@ async function main(): Promise<void> {
 		const { id, parentId, timestamp, ...value } = entry;
 		return clean(value);
 	}
+	function entriesValue(entries: ObjectValue[]): ObjectValue[] {
+		const stableIds = new Map(entries.map((entry, index) => [entry.id, `entry-${index}`]));
+		return entries.map((entry) => {
+			const value = entryValue(entry);
+			if (entry.type === "label")
+				value.targetId = stableIds.get(entry.targetId) ?? entry.targetId;
+			return value;
+		});
+	}
 	function eventValue(event: ObjectValue): ObjectValue {
 		if (event.type === "message_update") return { type: event.type };
 		if (event.type === "queue_update")
@@ -170,6 +179,21 @@ async function main(): Promise<void> {
 				await harness.setActiveTools([]);
 			}
 			if (
+				request.scenario === "structural-writes" &&
+				(event.type === "session_tree" || event.type === "session_compact") &&
+				!activated
+			) {
+				activated = true;
+				await harness.appendMessage({
+					role: "user",
+					content: "structural-write",
+					timestamp: epoch,
+				});
+				await harness.setModel({ ...faux.getModel(), name: "structural" });
+				await harness.setThinkingLevel("high");
+				await harness.setActiveTools([]);
+			}
+			if (
 				request.scenario === "queues" &&
 				event.type === "message_start" &&
 				event.message.role === "assistant" &&
@@ -187,6 +211,11 @@ async function main(): Promise<void> {
 				rejectDrain
 			) {
 				rejectDrain = false;
+				await harness.appendMessage({
+					role: "user",
+					content: "drain-failure-write",
+					timestamp: epoch,
+				});
 				throw new Error("queue\ud800");
 			}
 			if (
@@ -211,6 +240,15 @@ async function main(): Promise<void> {
 			});
 		if (request.scenario === "start-error")
 			harness.on("before_agent_start", () => {
+				throw new Error("start\ud800");
+			});
+		if (request.scenario === "start-error-pending-write")
+			harness.on("before_agent_start", async () => {
+				await harness.appendMessage({
+					role: "user",
+					content: "start-failure-write",
+					timestamp: epoch,
+				});
 				throw new Error("start\ud800");
 			});
 		if (request.scenario === "context") {
@@ -384,7 +422,7 @@ async function main(): Promise<void> {
 			results,
 			events,
 			requests,
-			entries: (await session.getEntries()).map(entryValue),
+			entries: entriesValue(await session.getEntries()),
 			thinking: harness.getThinkingLevel(),
 		};
 	}

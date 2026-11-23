@@ -58,6 +58,26 @@ fn entry_value(entry: &SessionTreeEntry) -> JsValue {
     }
     clean(JsValue::Object(object))
 }
+
+fn entries_value(entries: Vec<SessionTreeEntry>) -> Vec<JsValue> {
+    let stable_ids = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.id().clone(), JsString::from(format!("entry-{index}"))))
+        .collect::<HashMap<_, _>>();
+    entries
+        .iter()
+        .map(|entry| {
+            let mut value = entry_value(entry);
+            if let Some(KnownSessionEntry::Label { target_id, .. }) = entry.known()
+                && let Some(stable_target_id) = stable_ids.get(target_id)
+            {
+                value["targetId"] = JsValue::String(stable_target_id.clone());
+            }
+            value
+        })
+        .collect()
+}
 fn compact_value(value: &HarnessCompactResult) -> JsValue {
     let mut result = json!({"summary":value.summary,"firstKeptEntryId":value.first_kept_entry_id,"tokensBefore":value.tokens_before});
     if let Some(details) = &value.details {
@@ -72,6 +92,7 @@ use pi_js_compat::{
     js_json as json,
     js_json::{JsString, JsValue, from_value, to_value},
 };
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 fn clean(value: JsValue) -> JsValue {
@@ -319,11 +340,13 @@ async fn run(request: &JsValue) -> JsValue {
         Box::pin(async move {
             let is_turn_end = matches!(&event,HarnessEvent::Agent(pi_agent_core::AgentEvent::TurnEnd {..}));
             let is_assistant_start = matches!(&event,HarnessEvent::Agent(pi_agent_core::AgentEvent::MessageStart {message}) if message.as_assistant().is_some());
-            let once = ((kind == "writes" || kind == "turn-listener-error") && is_turn_end) || (kind == "queues" && is_assistant_start);
+            let is_structural_event = matches!(&event,HarnessEvent::SessionCompact {..} | HarnessEvent::SessionTree {..});
+            let once = ((kind == "writes" || kind == "turn-listener-error") && is_turn_end) || (kind == "queues" && is_assistant_start) || (kind == "structural-writes" && is_structural_event);
             let first = if once { let mut flag = flag.lock().unwrap(); let first = !*flag; *flag = true; first } else { false };
             if first && kind == "writes" { harness.append_message(user(JsString::from_utf16("deferred".encode_utf16().chain([0xd800]).collect()))).await?; let mut model = model; model.name = "renamed".into(); harness.set_model(model).await?; harness.set_thinking_level(ThinkingLevel::High).await?; harness.set_active_tools(vec![]).await?; }
             if first && kind == "queues" { harness.steer("steer-1".into(),None).await?; harness.steer("steer-2".into(),None).await?; harness.follow_up("follow-1".into(),None).await?; harness.follow_up("follow-2".into(),None).await?; }
-            if kind == "rollback" && matches!(&event,HarnessEvent::QueueUpdate {..}) && std::mem::take(&mut *reject.lock().unwrap()) { return Err(AgentError::new(JsString::from_utf16("queue".encode_utf16().chain([0xd800]).collect())).into()); }
+            if first && kind == "structural-writes" { harness.append_message(user("structural-write")).await?; let mut model = harness.get_model(); model.name = "structural".into(); harness.set_model(model).await?; harness.set_thinking_level(ThinkingLevel::High).await?; harness.set_active_tools(vec![]).await?; }
+            if kind == "rollback" && matches!(&event,HarnessEvent::QueueUpdate {..}) && std::mem::take(&mut *reject.lock().unwrap()) { harness.append_message(user("drain-failure-write")).await?; return Err(AgentError::new(JsString::from_utf16("queue".encode_utf16().chain([0xd800]).collect())).into()); }
             if kind == "failure-report" && matches!(&event,HarnessEvent::Agent(pi_agent_core::AgentEvent::MessageEnd {message}) if message.as_assistant().is_some()) { return Err(AgentError::new(JsString::from_utf16("report".encode_utf16().chain([0xd800]).collect())).into()); }
             if first && kind == "turn-listener-error" { harness.set_thinking_level(ThinkingLevel::High).await?; return Err(AgentError::new(JsString::from_utf16("turn".encode_utf16().chain([0xd800]).collect())).into()); }
             Ok(())
@@ -348,6 +371,19 @@ async fn run(request: &JsValue) -> JsValue {
             HarnessHookKind::BeforeAgentStart,
             Arc::new(|_| {
                 Box::pin(async {
+                    Err(AgentError::new(JsString::from_utf16("start".encode_utf16().chain([0xd800]).collect())).into())
+                })
+            }),
+        ));
+    }
+    if scenario == "start-error-pending-write" {
+        let hook_harness = harness.clone();
+        removals.push(harness.on(
+            HarnessHookKind::BeforeAgentStart,
+            Arc::new(move |_| {
+                let hook_harness = hook_harness.clone();
+                Box::pin(async move {
+                    hook_harness.append_message(user("start-failure-write")).await?;
                     Err(AgentError::new(JsString::from_utf16("start".encode_utf16().chain([0xd800]).collect())).into())
                 })
             }),
@@ -639,19 +675,7 @@ async fn run(request: &JsValue) -> JsValue {
     for remove in removals {
         remove();
     }
-    let entries: Vec<_> = session
-        .get_entries()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|entry| {
-            let mut object = entry.object().clone();
-            for key in ["id", "parentId", "timestamp"] {
-                object.shift_remove(key);
-            }
-            clean(JsValue::Object(object))
-        })
-        .collect();
+    let entries = entries_value(session.get_entries().await.unwrap());
     json!({"results":results.lock().unwrap().clone(),"events":events.lock().unwrap().clone(),"requests":requests.lock().unwrap().clone(),"entries":entries,"thinking":harness.get_thinking_level().as_str()})
 }
 
@@ -666,6 +690,7 @@ async fn working_harness_matches_frozen_turn_and_queue_matrix() {
         "request-error",
         "failure-report",
         "start-error",
+        "start-error-pending-write",
         "context",
         "writes",
         "turn-listener-error",
@@ -701,22 +726,28 @@ async fn working_harness_matches_frozen_turn_and_queue_matrix() {
     }
 }
 
+fn navigation_entries() -> Vec<JsValue> {
+    let assistant = json!({"role":"assistant","content":[{"type":"text","text":"answer"}],"api":"fixture-api","provider":"fixture","model":"faux-1","stopReason":"stop","timestamp":0,"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}});
+    [
+        ("u", None, to_value(&user("first")).unwrap()),
+        ("a", Some("u"), assistant.clone()),
+        ("v", Some("a"), to_value(&user("second")).unwrap()),
+        ("b", Some("v"), assistant),
+    ]
+    .into_iter()
+    .map(
+        |(id, parent, message)| json!({"type":"message","id":id,"parentId":parent,"timestamp":"now","message":message}),
+    )
+    .collect()
+}
+
 #[tokio::test]
 async fn working_harness_matches_frozen_navigation_and_settings() {
     let mut oracle = oracle::TsOracle::spawn(
         "agent-harness-oracle.ts",
         "packages/agent-core/src/harness/agent-harness.ts",
     );
-    let assistant = json!({"role":"assistant","content":[{"type":"text","text":"answer"}],"api":"fixture-api","provider":"fixture","model":"faux-1","stopReason":"stop","timestamp":0,"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}});
-    let mut entries = vec![];
-    for (id, parent, message) in [
-        ("u", None, to_value(&user("first")).unwrap()),
-        ("a", Some("u"), assistant.clone()),
-        ("v", Some("a"), to_value(&user("second")).unwrap()),
-        ("b", Some("v"), assistant),
-    ] {
-        entries.push(json!({"type":"message","id":id,"parentId":parent,"timestamp":"now","message":message}));
-    }
+    let entries = navigation_entries();
     let mut cases = vec![];
     for target in ["b", "a", "v", "u", "missing"] {
         cases.push(json!({"scenario":"basic","entries":entries,"operations":[{"op":"navigate","id":target}]}));
@@ -729,6 +760,7 @@ async fn working_harness_matches_frozen_navigation_and_settings() {
         cases.push(json!({"scenario":"basic","entries":entries,"treeHook":tree_hook,"operations":[{"op":"navigate","id":"a","options":{"label":"also ignored"}}]}));
     }
     cases.push(json!({"scenario":"basic","entries":entries,"treeHook":{"customInstructions":"custom","replaceInstructions":true},"operations":[{"op":"navigate","id":"a","options":{"summarize":true,"customInstructions":"old"}}]}));
+    cases.push(json!({"scenario":"basic","entries":entries,"treeHook":{"summary":{"summary":"provided"}},"operations":[{"op":"navigate","id":"a","options":{"label":""}}]}));
     let mut custom = entries.clone();
     custom.push(json!({"type":"custom_message","id":"custom","parentId":"u","timestamp":"now","customType":"fixture","content":[{"type":"text","text":JsString::from_utf16(vec![0xd800])},{"type":"text","text":"tail"}],"display":true}));
     cases.push(json!({"scenario":"basic","entries":custom,"operations":[{"op":"navigate","id":"a"},{"op":"navigate","id":"custom"}]}));
@@ -755,6 +787,71 @@ async fn working_harness_matches_frozen_navigation_and_settings() {
             json::stringify_lossless(&expected)
         );
     }
+}
+
+#[tokio::test]
+async fn working_harness_flushes_listener_writes_after_structural_operations() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "agent-harness-oracle.ts",
+        "packages/agent-core/src/harness/agent-harness.ts",
+    );
+    let entries = navigation_entries();
+    let cases = [
+        json!({
+            "scenario":"structural-writes",
+            "entries":entries.clone(),
+            "treeHook":{"summary":{"summary":"provided"},"label":"hook-label"},
+            "operations":[{"op":"navigate","id":"a","options":{"label":"tree-label"}}]
+        }),
+        json!({
+            "scenario":"structural-writes",
+            "entries":entries,
+            "treeHook":{"summary":{"summary":"provided"}},
+            "operations":[{"op":"navigate","id":"a","options":{"label":""}}]
+        }),
+    ];
+    for case in cases {
+        let expected: JsValue = oracle.request(&case);
+        assert!(
+            expected.get("fixtureError").is_none(),
+            "oracle fixture failed: {expected:?}"
+        );
+        let actual = run(&case).await;
+        assert!(
+            actual == expected,
+            "case {}\nactual {}\nexpected {}",
+            json::stringify_lossless(&case),
+            json::stringify_lossless(&actual),
+            json::stringify_lossless(&expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn working_harness_flushes_listener_writes_after_compaction() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "agent-harness-oracle.ts",
+        "packages/agent-core/src/harness/agent-harness.ts",
+    );
+    let case = json!({
+        "scenario":"structural-writes",
+        "entries":navigation_entries(),
+        "compactHook":{"compaction":{"summary":"provided","firstKeptEntryId":"v","tokensBefore":12.5}},
+        "operations":[{"op":"compact"}]
+    });
+    let expected: JsValue = oracle.request(&case);
+    assert!(
+        expected.get("fixtureError").is_none(),
+        "oracle fixture failed: {expected:?}"
+    );
+    let actual = run(&case).await;
+    assert!(
+        actual == expected,
+        "case {}\nactual {}\nexpected {}",
+        json::stringify_lossless(&case),
+        json::stringify_lossless(&actual),
+        json::stringify_lossless(&expected)
+    );
 }
 
 #[tokio::test]
