@@ -4337,6 +4337,21 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     assert_eq!(idle_compaction_count(&fixture), 0);
     release.notify_one();
     task.await.unwrap().unwrap();
+    assert!(!fixture.session.is_streaming());
+    assert_eq!(fixture.session.pending_message_count(), 0);
+    let last_assistant = fixture
+        .session
+        .messages()
+        .into_iter()
+        .rev()
+        .find_map(|message| message.as_assistant().cloned())
+        .expect("completed after-tool assistant message");
+    assert_eq!(last_assistant.api, "openai-codex-responses");
+    assert_eq!(last_assistant.timestamp, now - due_delay_ms + 300_000.0);
+    assert!(
+        pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(&last_assistant).is_some(),
+        "after-tool response has enough context for idle compaction"
+    );
     tokio::time::advance(std::time::Duration::from_secs(301)).await;
     wait_for_idle_compaction(&fixture).await;
     assert_eq!(idle_compaction_count(&fixture), 1);
