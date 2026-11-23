@@ -1,5 +1,6 @@
 //! Terminal color-scheme and background-color report parsing over native strings.
 
+use crate::text_units::ascii_protocol;
 use pi_js_compat::js_json::JsString;
 
 /// JavaScript RGB channel numbers, including nonfinite OSC parser results.
@@ -57,8 +58,9 @@ pub fn is_osc11_background_color_response(data: impl Into<JsString>) -> bool {
 
 /// Parse an OSC 11 background-color response, retaining Node's nonfinite channels.
 pub fn parse_osc11_background_color(data: impl Into<JsString>) -> Option<RgbColor> {
-    let value = osc11_value(&data.into())?.trim();
-    if let Some(hex) = value.strip_prefix("#") {
+    let value = osc11_value(&data.into())?;
+    let trimmed_value = value.trim();
+    if let Some(hex) = trimmed_value.strip_prefix("#") {
         if !is_hex(&hex) {
             return None;
         }
@@ -93,14 +95,22 @@ fn strip_rgb_prefix(value: &JsString) -> JsString {
     }
 }
 
-/// Parse one strictly framed OSC 997 color-scheme report.
+/// Parse concatenated OSC 997 reports, returning the last reported color scheme.
 pub fn parse_terminal_color_scheme_report(data: impl Into<JsString>) -> Option<TerminalColorScheme> {
     let data = data.into();
-    if data == "\x1b[?997;1n" {
-        Some(TerminalColorScheme::Dark)
-    } else if data == "\x1b[?997;2n" {
-        Some(TerminalColorScheme::Light)
-    } else {
-        None
+    let reports = ascii_protocol(&data)?;
+    let mut remaining = reports.as_str();
+    let mut scheme = None;
+    while !remaining.is_empty() {
+        if let Some(tail) = remaining.strip_prefix("\x1b[?997;1n") {
+            scheme = Some(TerminalColorScheme::Dark);
+            remaining = tail;
+        } else if let Some(tail) = remaining.strip_prefix("\x1b[?997;2n") {
+            scheme = Some(TerminalColorScheme::Light);
+            remaining = tail;
+        } else {
+            return None;
+        }
     }
+    scheme
 }

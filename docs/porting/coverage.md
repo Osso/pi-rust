@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 368, `gap` 20, `partial` 1, `todo` 457.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 369, `gap` 20, `partial` 1, `todo` 456.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -866,7 +866,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/root-compositor.ts` | 91 | 3 | done | `crates/pi-tui/src/root_compositor.rs` | flow/bottom layout callbacks covered by render-region tests; re-run vs 4f9e6f8a4 pending |
 | `tui/src/scrollback.ts` | 19 | — | done | `crates/pi-tui/src/scrollback.rs` | Preserve viewport identity when rows above it change; repaint without replaying or clearing terminal scrollback; image fallback retained; [trace](traceability/scrollback.md). |
 | `tui/src/stdin-buffer.ts` | 474 | 0 | todo | `crates/pi-tui/src/stdin_buffer.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/stdin_buffer.rs`; Q1 frozen one-timeout/default-10ms behavior, chunk/paste/dedup/flush matrix and real timer differential; typed String/event representation explicit; [proof](q1-tui-core-proof.md). |
-| `tui/src/terminal-colors.ts` | 75 | 0 | todo | `crates/pi-tui/src/terminal_colors.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/terminal_colors.rs`; Strict framing/report and full f64 channels incl NaN/Infinity; old NaN restriction superseded by approved widening.17 parser tests, real TUI query and8 actual parser→theme detector vectors GREEN; [trace](traceability/terminal-colors.md). |
+| `tui/src/terminal-colors.ts` | 75 | 0 | done | `crates/pi-tui/src/terminal_colors.rs` | Pin accepts concatenated OSC 997 reports (last wins) and trims only OSC11 hash values; RGB values remain raw. Full f64 channels retained; 18 targeted tests including differential; [trace](traceability/terminal-colors.md). |
 | `tui/src/terminal-controls.ts` | 25 | — | done | `crates/pi-tui/src/terminal_controls.rs` | Preserve SGR, remove other terminal controls, and expand tabs after filtering; terminal-control tests in the 92-test Markdown target; [trace](traceability/terminal-controls.md) |
 | `tui/src/terminal-image.ts` | 507 | 0 | done | `crates/pi-tui/src/terminal_image.rs` + `pi-js-compat` Base64 | Pin 258073c32 detects Alacritty by TERM/ALACRITTY_WINDOW_ID and sends reserved rows as iTerm2 height; terminal-image and component differential tests; [trace](traceability/terminal-image.md), [proof](q2-tui-components-proof.md). |
 | `tui/src/terminal.ts` | 599 | 1 | todo | `crates/pi-tui/src/terminal.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/terminal.rs`; Q1 helper/log-date and real PTY/pipe lifecycle proof pass; non-finite flags and negative/fractional/non-finite env dimension restrictions user-approved 2026-10-21; [proof](q1-tui-core-proof.md). |
