@@ -222,20 +222,7 @@ async fn execute_custom_find(
         .await
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
     check_aborted(signal)?;
-    if results.is_empty() {
-        return Ok(text_result("No files found matching pattern".to_owned(), None));
-    }
-
-    let result_limit_reached = results.len() as f64 > effective_limit;
-    let visible_count = find_result_prefix_len(effective_limit, results.len());
-    let relativized = results
-        .iter()
-        .take(visible_count)
-        .map(|path| relativize_custom_result_path(path, search_path))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| ToolError::new(error.message().clone()))?;
-    let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, false);
-    Ok(text_result(result_output, details))
+    format_custom_find_output(results, search_path, effective_limit)
 }
 
 async fn execute_fd_find(
@@ -277,10 +264,20 @@ fn build_fd_arguments(
     args.push("--max-results".into());
     args.push(pi_js_compat::number::js_number_to_string(effective_limit + 1.0).into());
 
+    let (pattern_arguments, effective_pattern) = build_fd_pattern_arguments(search_path, pattern);
+    args.extend(pattern_arguments);
+    args.push("--".into());
+    args.push(effective_pattern);
+    args.push(search_path.clone());
+    args
+}
+
+fn build_fd_pattern_arguments(search_path: &JsString, pattern: &JsString) -> (Vec<JsString>, JsString) {
     let root_pattern = strip_leading_dot_segments(pattern);
     let mut effective_pattern = root_pattern.clone();
+    let mut arguments = Vec::new();
     if pattern.contains('/') {
-        args.push("--full-path".into());
+        arguments.push("--full-path".into());
         if !root_pattern.starts_with('/') {
             let escaped_root = escape_fd_glob_root(&normalize_posix_path(search_path));
             let root = if escaped_root.ends_with('/') {
@@ -290,14 +287,31 @@ fn build_fd_arguments(
             };
             effective_pattern = root + "/" + &root_pattern;
             if root_pattern.to_lowercase() == root_pattern {
-                args.push("--ignore-case".into());
+                arguments.push("--ignore-case".into());
             }
         }
     }
-    args.push("--".into());
-    args.push(effective_pattern);
-    args.push(search_path.clone());
-    args
+    (arguments, effective_pattern)
+}
+
+fn format_custom_find_output(
+    results: Vec<JsString>,
+    search_path: &JsString,
+    effective_limit: f64,
+) -> Result<AgentToolResult, ToolError> {
+    if results.is_empty() {
+        return Ok(text_result("No files found matching pattern".to_owned(), None));
+    }
+    let result_limit_reached = results.len() as f64 > effective_limit;
+    let visible_count = find_result_prefix_len(effective_limit, results.len());
+    let relativized = results
+        .iter()
+        .take(visible_count)
+        .map(|path| relativize_custom_result_path(path, search_path))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ToolError::new(error.message().clone()))?;
+    let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, false);
+    Ok(text_result(result_output, details))
 }
 
 fn format_fd_output(
