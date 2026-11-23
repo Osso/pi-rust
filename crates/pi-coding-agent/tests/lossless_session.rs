@@ -264,6 +264,7 @@ fn restart_notice_stays_raw_before_process_environment_encoding() {
         session_file: "/tmp/restart.jsonl".into(),
         prompt: Some(JsString::from_utf16(vec![0xd800, 0x78])),
         old_pid: Some(7),
+        interrupted_run: None,
     };
     let handoff = SelfRestartHandoff::from_request(&request);
     assert_eq!(handoff.prompt.as_ref().unwrap().units(), &[0xd800, 0x78]);

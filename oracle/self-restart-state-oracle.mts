@@ -57,7 +57,7 @@ interface Request {
 	messages?: Record<string, unknown>[];
 	jobs?: Record<string, unknown>[];
 	args?: Record<string, unknown>;
-	handoff?: { sessionFile: string; prompt?: string; oldPid?: number };
+	handoff?: { sessionFile: string; prompt?: string; oldPid?: number; interruptedRun?: boolean };
 	env?: Record<string, string>;
 	currentPid?: number;
 	parentPid?: number;

@@ -10,6 +10,7 @@ Port all 303 lines of frozen `packages/coding-agent/src/core/self-restart.ts`, i
 - [x] Skip absent/current/zero parent waits; poll the selected live parent until exit or the frozen deadline.
 - [x] Apply the handoff to Args, clearing provider/model/thinking and other session/input overrides exactly like frozen; no handoff leaves Args unchanged.
 - [x] Append pending restart results in call order with the first matching detached job, then truthy restart notices with the correct same/spawn PID text. Keep ordinary interruption outcomes distinct from restart_self success.
+- [ ] Carry `interruptedRun` through the restart request and environment handoff; consume only the exact marker `1` as true, remove it from the environment, and persist the boolean in `self_restart` notice details.
 
 ### Process replacement
 
