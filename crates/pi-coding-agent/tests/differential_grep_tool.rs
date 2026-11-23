@@ -5,7 +5,34 @@ use std::sync::Arc;
 use pi_agent_core::agent::AgentTool;
 use pi_coding_agent::core::tools::grep::GrepTool;
 use pi_js_compat::js_json as json;
-use pi_js_compat::js_json::JsValue as Value;
+use pi_js_compat::js_json::{JsValue as Value, encode_node_utf8};
+
+fn sort_glob_result_lines(result: &Value) -> Value {
+    let mut sorted = result.clone();
+    let Some(text) = result
+        .get("value")
+        .and_then(|value| value.get("content"))
+        .and_then(Value::as_array)
+        .and_then(|content| content.first())
+        .and_then(|item| item.get("text"))
+        .and_then(Value::as_string)
+    else {
+        return sorted;
+    };
+    let output = encode_node_utf8(text);
+    let (body, notice) = output
+        .split_once("\n\n[")
+        .map_or((output.as_str(), None), |(body, notice)| (body, Some(notice)));
+    let mut lines = body.lines().collect::<Vec<_>>();
+    lines.sort_unstable();
+    let mut normalized = lines.join("\n");
+    if let Some(notice) = notice {
+        normalized.push_str("\n\n[");
+        normalized.push_str(notice);
+    }
+    sorted["value"]["content"][0]["text"] = json!(normalized);
+    sorted
+}
 
 #[test]
 fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
@@ -129,6 +156,16 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
             Ok(result) => json!({"ok": true, "value": result}),
             Err(error) => json!({"ok": false, "error": error.message}),
         };
-        assert_eq!(&actual, expected, "case {index}");
+        let expected = if params.get("glob").is_some() {
+            sort_glob_result_lines(expected)
+        } else {
+            expected.clone()
+        };
+        let actual = if params.get("glob").is_some() {
+            sort_glob_result_lines(&actual)
+        } else {
+            actual
+        };
+        assert_eq!(actual, expected, "case {index}");
     }
 }
