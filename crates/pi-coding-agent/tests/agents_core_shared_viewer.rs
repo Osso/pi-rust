@@ -71,10 +71,7 @@ fn text(result: &AgentToolResult) -> JsString {
 fn write_trace_entries(path: &std::path::Path, entries: &[Value]) {
     let json_lines = entries
         .iter()
-        .map(|entry| {
-            let serialized = pi_js_compat::js_json::stringify_lossless(entry);
-            pi_js_compat::js_json::encode_node_utf8(&serialized)
-        })
+        .map(|entry| pi_js_compat::js_json::stringify_lossless(entry))
         .collect::<Vec<_>>()
         .join("\n");
     std::fs::write(path, format!("{json_lines}\n")).unwrap();
