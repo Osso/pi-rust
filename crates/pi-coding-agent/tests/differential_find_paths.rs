@@ -41,7 +41,7 @@ fn path_cases() -> Vec<JsValue> {
 }
 
 #[tokio::test]
-async fn custom_find_paths_match_frozen_prefix_slicing_and_process_relative_resolution() {
+async fn custom_find_paths_match_frozen_absolute_and_relative_mapping() {
     let cases = path_cases();
     let mut source = oracle::TsOracle::spawn("find-paths-oracle.ts", "packages/coding-agent/src/core/tools/find.ts");
     let expected: JsValue =
