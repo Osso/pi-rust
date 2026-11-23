@@ -1125,6 +1125,7 @@ fn actual_default_spawn_failure_child() {
             session_file: root.join("session.jsonl").to_str().unwrap().into(),
             prompt: None,
             old_pid: None,
+            interrupted_run: None,
         };
         let dependencies = SelfRestartDependencies {
             wait_for_exit: Some(false),
