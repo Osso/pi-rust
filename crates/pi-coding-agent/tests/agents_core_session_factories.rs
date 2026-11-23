@@ -13,7 +13,8 @@ use pi_ai::providers::faux::{
 use pi_ai::request::BoxFuture;
 use pi_ai::types::StopReason;
 use pi_coding_agent::bundled_extensions::agents_core::child_report::{
-    CHILD_REPORT_GUIDELINE, MISSING_CHILD_REPORT_ERROR, create_child_end_turn_tool_definition,
+    CHILD_REPORT_GUIDELINE, MISSING_CHILD_REPORT_ERROR, MISSING_CHILD_RESPONSE_ERROR,
+    create_child_end_turn_tool_definition,
 };
 use pi_coding_agent::bundled_extensions::agents_core::end_design_tool::create_end_design_tool_definition;
 use pi_coding_agent::bundled_extensions::agents_core::session_factories::{
@@ -938,14 +939,14 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
                 "answer_question",
                 "attach_session_agent",
                 "close_agent",
-                "list_agents",
                 "set_agent_model",
-                "spawn_agent",
+                "rename_agent",
                 "steer_agent",
                 "wait_agent",
                 "ask_supervisor",
                 "manage_goal",
                 "change_working_directory",
+                "set_session_name",
             ]
         );
         assert_eq!(
@@ -1000,8 +1001,8 @@ async fn inherited_child_forks_the_parent_prefix() {
             &child.messages(),
             &previous_messages
         )
-        .unwrap(),
-        None
+        .unwrap_err(),
+        JsString::from(MISSING_CHILD_RESPONSE_ERROR)
     );
     child
         .prompt("Continue integrated task".to_owned().into())

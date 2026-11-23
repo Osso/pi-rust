@@ -393,6 +393,7 @@ async function runChildSessionDisposal(request: Request): Promise<unknown> {
 		await load<ChildSessionModule>("child-session.ts");
 	const events: string[] = [];
 	const session = {
+		subscribe: () => () => {},
 		sessionManager: { getBranch: () => [] },
 		extensionRunner: {
 			emit: async () => {
