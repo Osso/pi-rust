@@ -6,7 +6,7 @@ Pinned source: `packages/tui/src/components/table-cell.ts` at `258073c32` (12 li
 
 | Behavior | Rust path | Proof |
 |---|---|---|
-| Left, center, and right padding | `pad_table_cell` | `renders_table_with_alignment`; re-pin alignment cases pending |
-| Wide characters and ANSI-styled content use visible width | `pad_table_cell`, `visible_width` | `keeps_wide_character_columns_visible_when_a_long_cell_wraps`; focused target pending |
+| Left, center, and right padding | `pad_table_cell` | `table_cells_follow_left_center_and_right_alignment`, `renders_table_with_alignment` |
+| Wide characters and ANSI-styled content use visible width | `pad_table_cell`, `visible_width` | `keeps_wide_character_columns_visible_when_a_long_cell_wraps`, wrapped code/link table tests |
 
-Status: partial until focused Markdown target and audit pass. No new public API or dependency.
+Status: done. The full Markdown target passes 92/92; no new public API or dependency.
