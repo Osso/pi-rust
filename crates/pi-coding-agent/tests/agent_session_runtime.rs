@@ -17,8 +17,9 @@ use pi_coding_agent::core::agent_session::{
     AgentSession, AgentSessionConfig, PromptOptions, ToolDefinition, WorkingDirectoryRecoveryHandlers,
 };
 use pi_coding_agent::core::agent_session_runtime::{
-    AgentSessionRuntime, AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionRuntimeOptions,
-    CreateAgentSessionRuntimeResult, ForkPosition, NewSessionOptions, create_agent_session_runtime,
+    AgentSessionRuntime, AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionRuntimeFactory,
+    CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult, ForkPosition, NewSessionOptions,
+    create_agent_session_runtime,
 };
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::types::{
@@ -1756,6 +1757,120 @@ async fn before_invalidate_error_skips_dispose_and_releases_gate_for_next_transi
     assert_eq!(
         json!({"error":error.message.units(),"afterError":after_error,"afterNext":{"changed":harness.runtime.session().session_manager().get_session_id()!=&id,"disposed":context.cwd().is_err()}}),
         expected["output"]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn dispose_waits_for_startup_archive_after_teardown_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    let session_dir = JsString::from(temp.path().join("sessions").to_str().unwrap());
+    let control_db = JsString::from(temp.path().join("control.db").to_str().unwrap());
+    let session_manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+    let auth_storage = AuthStorage::in_memory(std::iter::empty::<(String, JsValue)>());
+    let model_registry = ModelRegistry::in_memory(auth_storage.clone()).unwrap();
+    let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
+        Default::default(),
+        SettingsManagerCreateOptions::default(),
+    )));
+    let resource_loader: Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader> =
+        Arc::new(StaticResourceLoader::default());
+    let session = AgentSession::new(AgentSessionConfig {
+        agent: Agent::new(AgentOptions::default()).unwrap(),
+        session_manager: Arc::new(Mutex::new(session_manager.clone())),
+        settings_manager: Arc::clone(&settings_manager),
+        cwd: cwd.clone(),
+        scoped_models: Vec::new(),
+        resource_loader: Arc::clone(&resource_loader),
+        model_registry: model_registry.clone(),
+        initial_active_tool_names: Some(Vec::new()),
+        allowed_tool_names: None,
+        excluded_tool_names: None,
+        permission_prompt_tool: None,
+        agent_dir: Some(cwd.clone()),
+        control_db_path: Some(control_db.clone()),
+        base_tools: Vec::<Arc<dyn AgentTool>>::new(),
+        custom_tools: Vec::<ToolDefinition>::new(),
+        custom_tool_definitions: Vec::new(),
+        multi_agent_runtime_role: None,
+        multi_agent_execution_capability: None,
+        thinking_phase_timeout_ms: None,
+        no_supervisor: Some(false),
+        supervisor_decision_requester: None,
+        multi_agent_store: None,
+        multi_agent_agent_id: None,
+        multi_agent_parent_session_id: None,
+        multi_agent_requires_agent_id: false,
+        disable_runtime_coordination_inbound: true,
+        on_shared_channel_message_delivered: None,
+        extension_runner_ref: None,
+        session_start_event: None,
+    })
+    .unwrap();
+    let services = AgentSessionServices {
+        cwd: cwd.clone(),
+        agent_dir: cwd.clone(),
+        auth_storage,
+        model_registry,
+        settings_manager,
+        resource_loader,
+        diagnostics: Vec::new(),
+    };
+    let held_connection = Arc::new(Mutex::new(None));
+    let factory_lock = Arc::clone(&held_connection);
+    let factory_session = session.clone();
+    let factory_services = services.clone();
+    let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |request| {
+        let db_path = request
+            .session_manager
+            .get_metadata_control_db_path()
+            .expect("runtime has a control database")
+            .clone();
+        let connection = rusqlite::Connection::open(encode_node_utf8(&db_path)).unwrap();
+        connection.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
+        let journal_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
+        connection.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        *factory_lock.lock().unwrap() = Some(connection);
+        let session = factory_session.clone();
+        let services = factory_services.clone();
+        Box::pin(async move {
+            Ok(CreateAgentSessionRuntimeResult {
+                session,
+                services,
+                diagnostics: Vec::new(),
+                model_fallback_message: None,
+            })
+        })
+    });
+    let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
+        .await
+        .unwrap();
+    runtime.set_before_session_invalidate(Some(Arc::new(|| {
+        Err(pi_ai::request::CallbackError::new("fixture teardown failure"))
+    })));
+
+    let disposal = runtime.dispose();
+    tokio::pin!(disposal);
+    let early_result = tokio::time::timeout(std::time::Duration::from_millis(100), &mut disposal).await;
+    drop(held_connection.lock().unwrap().take().expect("archive lock is held"));
+    let completed_before_release = early_result.is_ok();
+    let result = match early_result {
+        Ok(result) => result,
+        Err(_) => tokio::time::timeout(std::time::Duration::from_secs(5), &mut disposal)
+            .await
+            .expect("disposal must finish after the archive can read the database"),
+    };
+    assert!(
+        !completed_before_release,
+        "dispose must wait for the startup archive even after teardown fails"
+    );
+    assert_eq!(
+        encode_node_utf8(&result.unwrap_err().message),
+        "fixture teardown failure"
     );
 }
 
