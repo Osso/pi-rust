@@ -6,7 +6,7 @@ Source: `packages/tui/src/autocomplete.ts` (793 lines). Rust: `crates/pi-tui/src
 
 | TypeScript export | Rust item | Tests |
 |---|---|---|
-| `interface AutocompleteItem` | `struct AutocompleteItem { value, label, description: Option<String> }` | `tests/autocomplete.rs` (21 tests); `tests/differential_autocomplete.rs` |
+| `interface AutocompleteItem` | `struct AutocompleteItem { value, label, description: Option<JsString> }` | `tests/autocomplete.rs` (29 tests); `tests/differential_autocomplete.rs` |
 | `interface SlashCommand` | `struct SlashCommand { name, description, argument_hint, get_argument_completions }` | slash-command tests |
 | `interface AutocompleteSuggestions` | `struct AutocompleteSuggestions { items, prefix }` | all suggestion tests |
 | `interface AutocompleteProvider` | inherent methods on `CombinedAutocompleteProvider` | all tests |
@@ -21,6 +21,9 @@ Source: `packages/tui/src/autocomplete.ts` (793 lines). Rust: `crates/pi-tui/src
 | fuzzy file suggestions, `null` when empty | `get_fuzzy_file_suggestions` | fd tests, differential |
 | slash command names (`spaceIndex === -1`) | `command_name_suggestions` | `/mod` tests |
 | command-name description/hint composition (`hint — desc`) | `CommandItem` mapping | differential `/model`, `/mod`, `help` item |
+| slash commands after leading whitespace; command name replaces the full token at an interior cursor | `trim_start()` and `apply_completion` token-rest logic | `slash_commands_allow_leading_whitespace_and_replace_the_full_name`, `slash_command_arguments_allow_leading_whitespace` |
+| forced file completion after an empty slash-command argument | `should_trigger_file_completion` uses `trim_start()` and preserves the trailing space | `forced_file_completion_is_allowed_for_an_empty_slash_command_argument` |
+| completion replaces token text after the cursor when it matches the candidate suffix | `apply_completion` computes and removes `token_rest` | `applies_at_completion_by_replacing_the_remainder_of_the_path_token` |
 | `fuzzyFilter` over command names | `fuzzy_filter` | differential command cases |
 | command argument completions; empty array returns `null` without fallback | `CommandEntry::Command` callback branch | `slash_command_argument_completions...`, `empty_argument_completions...`, differential `/cd` |
 | non-forced slash-argument text returns `null` | `if !options.force { return None }` | differential `/model arg` force on/off |
@@ -39,7 +42,9 @@ Source: `packages/tui/src/autocomplete.ts` (793 lines). Rust: `crates/pi-tui/src
 | `expandHomePath` (`~/`, `~`) | `expand_home_path` + `home_dir` | home expansion test |
 | scoped fuzzy query (`resolveScopedFuzzyQuery`) | `resolve_scoped_fuzzy_query` | `@../outside/a` tests |
 | `scopedPathForDisplay` root vs base | `scoped_path_for_display` | scoped differential |
-| fd argument order, `.gitignore`/`--ignore-file`, `--full-path`, path query | `walk_directory_with_fd`, `build_fd_path_query` | fd tests; differential runs the real fd |
+| fd query escaping, `--ignore-case`, option separator, scoped project-root `.gitignore`, and output path trimming | `build_fd_path_query`, `relative_project_scope`, `walk_directory_with_fd` | `fuzzy_queries_treat_options_regex_metacharacters_and_case_literally`, `scoped_fuzzy_queries_apply_project_ignore_rules_and_exclude_git`; existing real-fd differential |
+| directory-first order when a quoted completion value ends in a quote | `compare_suggestions` checks `label` | `quoted_directories_sort_before_files` |
+| command and path completion replaces the token remainder after the cursor | `apply_completion` token-rest handling | `slash_commands_allow_leading_whitespace_and_replace_the_full_name`, `applies_at_completion_by_replacing_the_remainder_of_the_path_token` |
 | fd abort kills the child / late abort while pipe remains open | shared AbortSignal + kill_on_drop/start_kill; public fuzzy consumer rechecks aborted after walker completion | `autocomplete_close_abort`: actual fake-fd parent exits0 while its child holds stdout; prove parent reaped, abort, then release pipe; frozen/native baseline yields one item and aborted case yields none |
 | fd output cleanup and `.git` exclusion | `walk_directory_with_fd` | hidden-path test |
 | `scoreEntry` weights and directory bonus | `score_entry` | fuzzy ranking tests, differential |
@@ -52,8 +57,8 @@ Source: `packages/tui/src/autocomplete.ts` (793 lines). Rust: `crates/pi-tui/src
 
 ## Behavioral notes
 
-- Cursor positions are UTF-8 byte offsets. The oracle converts them to UTF-16 indices before calling TypeScript and converts results back, so both sides exercise the same boundaries.
-- fd is spawned with the exact argument vector and order from the source: `--base-directory`, `--max-results 100`, `--type f`, `--type d`, `--follow`, `--hidden`, `--no-ignore-vcs`, three `--exclude` entries, optional `--ignore-file <base>/.gitignore`, optional `--full-path`, optional path query. Differential runs the real `fd` for both implementations against one fixture tree.
+- Cursor positions are UTF-16 code-unit offsets in `JsString`, matching JavaScript slicing at realistic input boundaries.
+- fd receives the source argument order: base directory, max results, file/directory types, follow, hidden, case-insensitive search, VCS-ignore mode, and `.git` excludes. Scoped queries inside the project search from the project root, use that root's `.gitignore`, pass `--` before the pattern, then pass the scope. `--full-path` is used when the query contains `/`. The returned scope is removed from display paths and `.git` path components are excluded.
 - Node path semantics are reproduced by local POSIX `normalize`/`join`/`dirname`/`basename` ports, including `./` preservation and `~` display paths.
 - Empty `description` is omitted (`None`), matching `...(item.description && {description})` and `fullDesc || undefined`.
 - fd stdout is decoded lossily from UTF-8 and trimmed with the ECMAScript whitespace set, matching `setEncoding("utf-8")` and `String.prototype.trim`.
@@ -62,14 +67,14 @@ Source: `packages/tui/src/autocomplete.ts` (793 lines). Rust: `crates/pi-tui/src
 
 - `SlashCommand.getArgumentCompletions` may return `Awaitable<...>` in TypeScript. The Rust callback is synchronous: `Fn(&str) -> Option<Vec<AutocompleteItem>>`. Async argument completion providers are excluded by the typed API (decision 2026-08-12). No caller in the ported tests uses an async callback.
 - `localeCompare` uses the runtime's default locale (Node here: `en-US`). `locale_compare` reproduces its primary case-insensitive ordering and lowercase-before-uppercase tie-break for ASCII names; diacritics and other locale-specific collation weights are not reproduced. The differential fixture asserts mixed-case ASCII ordering only.
-- `os.homedir()` falls back to the passwd database when `HOME` is unset. `home_dir` reads `HOME` and yields `""` when unset; no passwd fallback.
-- Directory entry names are read as lossy UTF-8; JavaScript strings from `readdirSync` can represent any byte sequence.
+- `os.homedir()` uses `pi_js_compat::node_os::homedir`, including the passwd fallback when `HOME` is unset. If NSS lookup fails, the SystemError errno/code may differ from Node; see `node-os` traceability.
+- POSIX directory-entry bytes use the shared Node-compatible filename decoder; its adversarial invalid-byte behavior is tested in `raw_autocomplete`.
 - `applyCompletion` with an out-of-range `cursorLine`: TypeScript assigns `newLines[cursorLine]`, extending the array with holes. Rust leaves the line vector unchanged; the typed API requires a valid line index.
-- Abort behavior (`signal.aborted` checks and SIGKILL) is implemented with `CancellationToken` but is not exercised by the differential test because it depends on process timing. Unit tests cover the non-aborted path.
+- Abort behavior uses the shared reason-bearing `AbortSignal`; the fd child is killed on abort and completion checks the signal before and after the walk. `autocomplete_close_abort` covers the child/pipe lifetime boundary; the frozen differential covers non-aborted results.
 
 ## Discrepancies
 
-None found. Sorting is the only intentional approximation, recorded above as a gap because the source itself delegates to locale-dependent `Intl.Collator`.
+The 258073c32 delta fixed leading-whitespace slash completion, replacement of token text after the cursor, empty slash-argument file completion, escaped/case-insensitive fd queries, project-root `.gitignore` handling for scoped paths, `.git` exclusion, and directory-first ordering for quoted values. Each behavior has a native regression test; the existing real-fd differential passes. Sorting still uses the recorded locale approximation because the source delegates to locale-dependent `Intl.Collator`.
 
 ## Homedir throw/catch parity (2026-10-23)
 

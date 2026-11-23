@@ -7,8 +7,8 @@ Source: `packages/tui/src/fuzzy.ts` (161 lines). Rust: `crates/pi-tui/src/fuzzy.
 | TypeScript export | Rust item | Tests |
 |---|---|---|
 | `interface FuzzyMatch` | `struct FuzzyMatch { matches, score }` | `tests/fuzzy.rs` (all) |
-| `fuzzyMatch(query, text)` | `fuzzy_match(query: &str, text: &str) -> FuzzyMatch` | `tests/fuzzy.rs` cases; `tests/differential_fuzzy.rs` |
-| `fuzzyFilter<T>(items, query, getText)` | `fuzzy_filter<T: Clone>(items: &[T], query: &str, get_text: impl Fn(&T) -> Vec<String>) -> Vec<T>` | `tests/fuzzy.rs` filter cases; `tests/differential_fuzzy.rs` |
+| `fuzzyMatch(query, text)` | `fuzzy_match(query: impl Into<JsString>, text: impl Into<JsString>) -> FuzzyMatch` | `tests/fuzzy.rs` cases; `tests/differential_fuzzy.rs` |
+| `fuzzyFilter<T>(items, query, getText)` | `fuzzy_filter<T: Clone, S: Into<JsString>>(items: &[T], query: impl Into<JsString>, get_text: impl Fn(&T) -> Vec<S>) -> Vec<T>` | `tests/fuzzy.rs` filter cases; `tests/differential_fuzzy.rs` |
 
 ## Branches
 
@@ -16,7 +16,8 @@ Source: `packages/tui/src/fuzzy.ts` (161 lines). Rust: `crates/pi-tui/src/fuzzy.
 |---|---|---|
 | empty normalized query → match, score 0 | `query.is_empty()` | `empty_query_matches_everything_with_score_zero` |
 | query longer than text → no match | `query.len() > text.len()` | `query_longer_than_text_does_not_match` |
-| character scan, order enforced | `for unit in text` loop | `characters_must_appear_in_order` |
+| greedy character alignment, order enforced | `match_query` records the earliest following UTF-16 code unit for each query unit | `characters_must_appear_in_order` |
+| score every contiguous occurrence and keep the best alignment | `match_query` compares `score_positions` for greedy and contiguous alignments | `ranks_a_later_consecutive_match_over_a_scattered_match`, differential fuzzy corpus |
 | consecutive-match reward (`lastMatchIndex === i - 1`) | `is_consecutive` with `last_match_index = -1` seed | `exact_match_scores_negative`, differential |
 | gap penalty | `last_match_index >= 0` branch | differential |
 | word-boundary reward (`/[\s\-_./:]/`) | `is_word_boundary_unit` (ECMAScript `\s` set) | `word_boundary_matches_score_better`, differential `x\u00a0y` |
@@ -32,8 +33,8 @@ Source: `packages/tui/src/fuzzy.ts` (161 lines). Rust: `crates/pi-tui/src/fuzzy.
 ## Behavioral notes
 
 - Scoring iterates UTF-16 code units (`encode_utf16`), matching JavaScript string indexing for astral characters. Differential case `😀` / `a😀b` asserts exact score bits.
-- The source seeds `lastMatchIndex = -1`, so the first matched character at index 0 satisfies `lastMatchIndex === i - 1` and receives the consecutive bonus. This is preserved (not a bug fix).
-- `String.prototype.toLowerCase()` is reproduced with Rust `str::to_lowercase`; differential cases cover `Ä`/`ä`, `İ`, `ß`/`SS`.
+- The source seeds `lastMatchIndex = -1`, so the first matched character at index 0 satisfies `lastMatchIndex === i - 1` and receives the consecutive bonus. This is preserved (not a bug fix). The pinned delta also scores every contiguous occurrence because the greedy alignment can miss a better later run.
+- `String.prototype.toLowerCase()` is followed by final-sigma folding (`ς` to `σ`) before matching, so uppercase Greek queries match inside words. `matches_uppercase_greek_queries_ending_in_sigma_inside_a_word` covers this; differential cases cover `Ä`/`ä`, `İ`, `ß`/`SS`.
 - `String.prototype.trim()` is reproduced with the ECMAScript whitespace set (`js_trim`), including U+FEFF and U+00A0 but excluding U+0085.
 
 ## Gaps / exclusions
@@ -43,4 +44,4 @@ Source: `packages/tui/src/fuzzy.ts` (161 lines). Rust: `crates/pi-tui/src/fuzzy.
 
 ## Discrepancies
 
-None found. Exact score bits are compared through the differential oracle (`scoreBits`), avoiding JSON decimal re-parsing.
+The 258073c32 delta changed matching to score all contiguous occurrences, not only the greedy alignment, and folded Greek final sigma before comparison. Native regressions cover ranking and uppercase Greek queries; the existing score-bit differential still passes.

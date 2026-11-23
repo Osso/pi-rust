@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 347, `gap` 20, `partial` 0, `todo` 479.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 349, `gap` 20, `partial` 0, `todo` 477.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -834,7 +834,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 |---|---:|---:|---|---|---|
 | `tui/native/darwin/src/darwin-modifiers.c` | 70 | — | gap | — | Existing 2026-10-19 macOS/Windows addon approval; actual exports mapped, not native parity. [Traceability](traceability/native-modifiers.md#native-addon-implementation-rows).; re-run vs 4f9e6f8a4 pending |
 | `tui/native/win32/src/win32-console-mode.c` | 53 | — | gap | — | Q1 re-inspected 53-line frozen helper: enableVirtualTerminalInput only; Windows/N-API unavailable on Linux, no native parity claimed; [trace](traceability/native-modifiers.md#native-addon-implementation-rows). |
-| `tui/src/autocomplete.ts` | 787 | 1 | todo | `crates/pi-tui/src/autocomplete.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/autocomplete.rs`; TS test port + real-fd differential; async argument-completion callback and locale collation documented as gaps; re-run vs 4f9e6f8a4 pending |
+| `tui/src/autocomplete.ts` | 787 | 1 | done | `crates/pi-tui/src/autocomplete.rs` | Pin 258073c32: leading-space slash commands, interior-token completion, case-insensitive escaped fd queries, safe option separation, scoped root `.gitignore`, `.git` exclusion, quoted directory ordering; 29 native tests and existing real-fd differential; [trace](traceability/autocomplete.md) |
 | `tui/src/components/box.ts` | 139 | 3 | done | `crates/pi-tui/src/components/box.rs` | Pin 258073c32 narrow-width padding clamp; native narrow-width test plus frozen box differential; [trace](traceability/box.md), [proof](q2-tui-components-proof.md). |
 | `tui/src/components/cancellable-loader.ts` | 40 | 5 | done | `crates/pi-tui/src/components/cancellable_loader.rs` | Q2 frozen revalidation: cancel/abort/repeated callback/dispose and render; native/frozen component corpus; [proof](q2-tui-components-proof.md), per-module traceability. Typed numeric/String and driver-owned boundaries explicit. |
 | `tui/src/components/dynamic-border.ts` | 15 | 3 | done | `crates/pi-tui/src/components/dynamic_border.rs` | Q2 frozen revalidation: width clamp/format callback; native/frozen component corpus; [proof](q2-tui-components-proof.md), per-module traceability. Typed numeric/String and driver-owned boundaries explicit. |
@@ -854,7 +854,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/editor-columns.ts` | 7 | — | todo | — | new on master |
 | `tui/src/editor-component.ts` | 74 | 3 | done | `crates/pi-tui/src/editor_component.rs` | Optional members mapped to default trait methods; typed callback fields ([traceability](traceability/editor-component.md)).; re-run vs 4f9e6f8a4 pending |
 | `tui/src/function-key.ts` | 39 | — | todo | — | new on master |
-| `tui/src/fuzzy.ts` | 152 | 0 | todo | `crates/pi-tui/src/fuzzy.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/fuzzy.rs`; exact score-bit differential; re-run vs 4f9e6f8a4 pending |
+| `tui/src/fuzzy.ts` | 152 | 0 | done | `crates/pi-tui/src/fuzzy.rs` | Pin 258073c32: best contiguous occurrence scoring and final-sigma folding; 20 native/differential tests; [trace](traceability/fuzzy.md) |
 | `tui/src/grapheme-boundary.ts` | 11 | — | todo | — | new on master |
 | `tui/src/index.ts` | 131 | 7 | todo | `crates/pi-tui/src/lib.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/lib.rs`; Q1 frozen root export mapping, concrete TUI constructor/render, removed later exports and migrated consumers; [proof](q1-tui-core-proof.md), [trace](traceability/tui-index.md). |
 | `tui/src/key-id.ts` | 17 | — | todo | — | new on master |
