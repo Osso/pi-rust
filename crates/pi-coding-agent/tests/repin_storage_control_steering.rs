@@ -4,9 +4,10 @@ use pi_coding_agent::core::runtime_process::ProcessIdentity;
 use pi_coding_agent::core::session_control_db::{
     CommitMultiAgentSteeringMutationInput, CommitMultiAgentSteeringMutationResult, MultiAgentRuntimeOwnerIdentity,
     RuntimeMailboxAddress, commit_multi_agent_steering_mutation, get_multi_agent_mailbox_message_status,
-    get_runtime_process_instance_id, read_multi_agent_agent, register_runtime_mailbox_listener, with_control_db,
+    get_runtime_process_instance_id, read_multi_agent_agent, with_control_db,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/steering-parity.jsonl";
@@ -431,7 +432,7 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
     assert_eq!(source_result["message"]["fromAgentId"], "supervisor");
     assert_eq!(source_result["message"]["toAgentId"], "child");
     assert_eq!(
-        source_result["message"]["fileRefs"],
+        &source_result["message"]["fileRefs"],
         request.file_refs.as_ref().unwrap()
     );
     assert_eq!(source_result["message"]["targetCheckpoint"], "after_tool_result");
@@ -445,7 +446,7 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
     assert_eq!(source_message_rows, native_message_rows);
     assert_eq!(source_message_rows.len(), 1);
     let stored_message: Value = serde_json::from_str(source_message_rows[0]["data"].as_str().unwrap()).unwrap();
-    assert_eq!(stored_message["fileRefs"], request.file_refs.as_ref().unwrap());
+    assert_eq!(&stored_message["fileRefs"], request.file_refs.as_ref().unwrap());
     assert_eq!(stored_message["targetCheckpoint"], "after_tool_result");
     assert_eq!(stored_message["threadId"], "review-thread-7");
     assert_eq!(stored_message["id"], "message_1");
