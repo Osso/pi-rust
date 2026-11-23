@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 352, `gap` 20, `partial` 0, `todo` 474.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 353, `gap` 20, `partial` 0, `todo` 473.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -601,7 +601,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/session-control-db/incoming-history.ts` | 134 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/sessions.rs` | Last assistant message and prompt-history operations map to the native session module. Empty-database migration now returns persisted, trimmed, deduplicated rows, as in the current source. Bidirectional actual-source/Rust proof covers the migration result and stored rows. [Trace](traceability/session-control-db.md#incoming-history-extraction). |
 | `coding-agent/src/core/session-control-db/migrations.ts` | 571 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/schema.rs` | Add/drop column batches recheck under `BEGIN IMMEDIATE`; covers `name_revision`, `reply_to_json`, `target_session_id`; 4 migration tests plus concurrent-open and exact schema/PRAGMA proofs pass. [Trace](traceability/session-control-db.md). |
 | `coding-agent/src/core/session-control-db/multi-agent-agent-updates.ts` | 227 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | Audited all update exports and shared ownership, activity guard, compare-and-update and retry behavior. Added the missing display-name update; source/Rust persisted values match, and frozen TypeScript reads the Rust-written row with unchanged `updatedAt`. [Trace](traceability/session-control-db.md#multi-agent-agent-updates). |
-| `coding-agent/src/core/session-control-db/multi-agent-attachment.ts` | 344 | — | todo | — | new on master |
+| `coding-agent/src/core/session-control-db/multi-agent-attachment.ts` | 344 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/agents.rs` | Actual-source proof covers nine creation validation/result cases, persisted-row presence, parent permission checks, and live-owner acquisition/idempotence/held results; existing source/Rust persisted-JSON comparisons cover exact agent JSON and seven lifecycle values. The source/Rust branch audit maps all exports. VERIFIED: Rust maps malformed persisted-parent and SQLite read-fault errors to `parent_not_found` where TypeScript throws; record these under the existing invalid-persisted-data/runtime-fault exclusions (`agents.rs:2181`, `multi-agent-child-creation.ts:104-117). [Trace](traceability/session-control-db.md#multi-agent-attachment). |
 | `coding-agent/src/core/session-control-db/multi-agent-bootstrap.ts` | 44 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/multi-agent-child-creation.ts` | 245 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/multi-agent-lifecycle.ts` | 352 | — | todo | — | new on master |
