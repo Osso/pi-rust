@@ -15,6 +15,8 @@ use tokio::sync::{oneshot, watch};
 
 const RAW_STDOUT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const RAW_STDOUT_MAX_CHUNK_LENGTH: usize = 1024;
+const HIGH_SURROGATE_START: u16 = 0xD800;
+const HIGH_SURROGATE_END: u16 = 0xDBFF;
 
 static TAKEN_OVER: AtomicBool = AtomicBool::new(false);
 
@@ -91,9 +93,10 @@ pub async fn flush_raw_stdout() {
 }
 
 /// Split on newlines, capping each chunk at 1024 UTF-16 code units like the source.
-///
-/// Astral characters can be cut mid-surrogate exactly as `String.prototype.slice`
-/// does; `from_utf16_lossy` then substitutes U+FFFD, matching Node's encoding.
+fn is_high_surrogate(unit: u16) -> bool {
+    (HIGH_SURROGATE_START..=HIGH_SURROGATE_END).contains(&unit)
+}
+
 fn split_raw_stdout_text(text: &str) -> Vec<String> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let newline = u16::from(b'\n');
@@ -101,10 +104,13 @@ fn split_raw_stdout_text(text: &str) -> Vec<String> {
     let mut offset = 0;
     while offset < units.len() {
         let max_end = (offset + RAW_STDOUT_MAX_CHUNK_LENGTH).min(units.len());
-        let end = units[offset..max_end]
+        let mut end = units[offset..max_end]
             .iter()
             .position(|unit| *unit == newline)
             .map_or(max_end, |position| offset + position + 1);
+        if end < units.len() && is_high_surrogate(units[end - 1]) {
+            end -= 1;
+        }
         chunks.push(String::from_utf16_lossy(&units[offset..end]));
         offset = end;
     }
