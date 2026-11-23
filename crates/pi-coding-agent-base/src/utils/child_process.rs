@@ -123,7 +123,7 @@ pub fn signal_number(name: &str) -> Option<i32> {
         .iter()
         .position(|signal| *signal == name)
         .map(|index| index as i32 + 1)
-        .or_else(|| match name {
+        .or(match name {
             "SIGIOT" => Some(6),
             "SIGPOLL" => Some(29),
             _ => None,
