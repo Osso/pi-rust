@@ -651,7 +651,7 @@ async fn parent_search_omits_abandoned_branch_entries() {
     assert_eq!(details(&active)["totalMatches"], json!(3));
     assert_eq!(
         matched_contents(&active),
-        vec!["needle active two", "needle active one", "needle root"]
+        vec!["needle root", "needle active one", "needle active two"]
     );
     let abandoned = search_parent(json!({"query":"needle abandoned"}), context)
         .await
