@@ -18,7 +18,7 @@ struct Case {
     context_window_bits: &'static str,
     enabled: bool,
     reserve_tokens_bits: &'static str,
-    keep_recent_tokens_bits: &'static str,
+    keep_recent_messages_bits: &'static str,
 }
 
 pub(crate) fn compare_all_fixtures(oracle: &mut TsOracle) {
@@ -55,7 +55,7 @@ fn case_request(case: &Case) -> Value {
         "contextWindowBits": case.context_window_bits,
         "enabled": case.enabled,
         "reserveTokensBits": case.reserve_tokens_bits,
-        "keepRecentTokensBits": case.keep_recent_tokens_bits,
+        "keepRecentMessagesBits": case.keep_recent_messages_bits,
     })
 }
 
@@ -68,7 +68,7 @@ fn normalize_case(case: &Case) -> Value {
     let settings = CompactionSettings {
         enabled: case.enabled,
         reserve_tokens: binary64_from_bits(case.reserve_tokens_bits),
-        keep_recent_tokens: binary64_from_bits(case.keep_recent_tokens_bits),
+        keep_recent_messages: binary64_from_bits(case.keep_recent_messages_bits),
     };
     json!({
         "name": case.name,
@@ -464,7 +464,7 @@ fn case(
     context_window_bits: &'static str,
     enabled: bool,
     reserve_tokens_bits: &'static str,
-    keep_recent_tokens_bits: &'static str,
+    keep_recent_messages_bits: &'static str,
 ) -> Case {
     Case {
         name,
@@ -472,7 +472,7 @@ fn case(
         context_window_bits,
         enabled,
         reserve_tokens_bits,
-        keep_recent_tokens_bits,
+        keep_recent_messages_bits,
     }
 }
 

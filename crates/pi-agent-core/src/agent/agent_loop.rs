@@ -6,16 +6,18 @@ use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{CallbackError, SimpleStreamOptions};
 use pi_ai::types::{
-    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, TextContent,
-    TextOrImageContent, Tool, ToolCall, ToolResultMessage, UserMessage, UserRole,
+    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, TextContent, Tool,
+    ToolCall, ToolResultMessage, UserMessage, UserRole,
 };
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventStream, event_stream};
 use pi_ai::utils::validation::validate_tool_arguments;
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use tokio::task::JoinSet;
 
+use crate::agent::steering_interruption::{STEERING_INTERRUPTION_NOTE, ends_interruptible_block};
 use crate::agent::stream_fn::default_stream_fn;
+use crate::agent::tool_result_cap::cap_tool_result;
 use crate::agent::types::{
     AfterToolCallContext, AfterToolCallHook, AgentContext, AgentError, AgentEvent, AgentLoopConfig, AgentMessage,
     AgentTool, AgentToolResult, AgentToolUpdateCallback, BeforeToolCallContext, PrepareNextTurnContext,
@@ -27,9 +29,6 @@ pub type AgentEventSink =
     Arc<dyn Fn(AgentEvent) -> pi_ai::request::BoxFuture<'static, Result<(), AgentError>> + Send + Sync>;
 
 const END_TURN_CONTINUATION_INSTRUCTION: &str = "Your previous response was already delivered. Do not continue, repeat, or infer a new user request. Call `end_turn` now with a concise reason.";
-
-const MAX_TOOL_RESULT_TEXT_BYTES: usize = 10 * 1024;
-const MAX_TOOL_RESULT_TEXT_LINES: usize = 2000;
 
 /// Starts an agent loop with a new prompt message, streaming events.
 pub fn agent_loop(
@@ -232,6 +231,7 @@ async fn resume_pending_tool_batch(
         let messages = finish_agent(new_messages.clone(), emit).await?;
         return Ok(ResumeOutcome::Stop(messages));
     }
+    emit_event(emit, AgentEvent::TurnStart).await?;
     Ok(ResumeOutcome::Continue)
 }
 
@@ -592,19 +592,36 @@ async fn stream_assistant_response(
             .filter(|key| !key.is_empty()),
         None => None,
     };
+    let request_controller = AbortController::new();
+    let request_signal = signal.as_ref().map_or_else(
+        || request_controller.signal(),
+        |signal| AbortSignal::any(&[signal.clone(), request_controller.signal()]),
+    );
+    let request_signal = Some(request_signal);
     let mut options: SimpleStreamOptions = config.stream_options.clone();
     options.stream.request.api_key = resolved_api_key.or_else(|| options.stream.request.api_key.clone());
-    options.stream.request.signal = signal.clone();
+    options.stream.request.signal = request_signal.clone();
 
     let mut response = await_with_abort(stream_fn(config.model.clone(), llm_context, options), signal).await??;
     let mut should_close = true;
-    let streamed = consume_assistant_stream(&mut response, context, signal, emit, &mut should_close).await;
+    let streamed = consume_assistant_stream(
+        &mut response,
+        context,
+        &request_signal,
+        &request_controller,
+        &config.should_interrupt_after_block,
+        emit,
+        &mut should_close,
+    )
+    .await;
     let result = match streamed {
-        Ok(streamed) => finish_assistant_message(context, signal, emit, streamed.message, streamed.added_partial).await,
+        Ok(streamed) => {
+            finish_assistant_message(context, &request_signal, emit, streamed.message, streamed.added_partial).await
+        }
         Err(error) => Err(error),
     };
     if should_close {
-        close_assistant_iterator(&response, signal).await?;
+        close_assistant_iterator(&response, &request_signal).await?;
     }
     result
 }
@@ -688,6 +705,8 @@ async fn consume_assistant_stream(
     response: &mut AssistantMessageEventStream,
     context: &mut AgentContext,
     signal: &Option<AbortSignal>,
+    request_controller: &AbortController,
+    should_interrupt_after_block: &Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     emit: &AgentEventSink,
     should_close: &mut bool,
 ) -> Result<StreamedAssistant, AgentError> {
@@ -735,6 +754,21 @@ async fn consume_assistant_stream(
                 }
                 partial_message = Some(partial.clone());
                 handle_stream_update(context, partial, &event, emit).await?;
+                let should_interrupt = should_interrupt_after_block
+                    .as_ref()
+                    .is_some_and(|should_interrupt| should_interrupt());
+                if should_interrupt && ends_interruptible_block(&event, partial) {
+                    request_controller.abort(None);
+                    let mut interrupted = partial.clone();
+                    interrupted
+                        .content
+                        .push(AssistantContent::Text(TextContent::new(STEERING_INTERRUPTION_NOTE)));
+                    interrupted.stop_reason = StopReason::Stop;
+                    return Ok(StreamedAssistant {
+                        message: interrupted,
+                        added_partial,
+                    });
+                }
             }
         }
     }
@@ -944,9 +978,17 @@ async fn execute_tool_calls_sequential(
                 is_error,
             },
             Preparation::Prepared(prepared) => {
-                let executed = execute_prepared_tool_call(prepared.clone(), signal, emit, started_at).await?;
-                finalize_executed_tool_call(current_context, assistant_message, prepared, executed, config, signal)
-                    .await
+                if is_aborted(signal) {
+                    FinalizedToolCallOutcome {
+                        tool_call: tool_call.clone(),
+                        result: create_error_tool_result("Operation aborted"),
+                        is_error: true,
+                    }
+                } else {
+                    let executed = execute_prepared_tool_call(prepared.clone(), signal, emit, started_at).await?;
+                    finalize_executed_tool_call(current_context, assistant_message, prepared, executed, config, signal)
+                        .await
+                }
             }
         };
         let finalized = cap_finalized_tool_call_outcome(finalized);
@@ -955,9 +997,6 @@ async fn execute_tool_calls_sequential(
         emit_tool_result_message(&tool_result_message, emit).await?;
         finalized_calls.push(finalized);
         messages.push(tool_result_message);
-        if is_aborted(signal) {
-            break;
-        }
     }
 
     Ok(ExecutedToolCallBatch {
@@ -978,9 +1017,6 @@ async fn execute_tool_calls_parallel(
 
     for tool_call in tool_calls {
         entries.push(build_parallel_entry(current_context, assistant_message, tool_call, config, signal, emit).await?);
-        if is_aborted(signal) {
-            break;
-        }
     }
 
     let ordered_finalized_calls = join_finalized_entries(entries).await?;
@@ -1026,8 +1062,14 @@ async fn build_parallel_entry(
             let signal = signal.clone();
             let emit = Arc::clone(emit);
             Ok(FinalizedEntry::Pending(Box::pin(async move {
-                let executed = execute_prepared_tool_call(prepared.clone(), &signal, &emit, started_at).await?;
-                let finalized = cap_finalized_tool_call_outcome(
+                let finalized = if is_aborted(&signal) {
+                    FinalizedToolCallOutcome {
+                        tool_call: prepared.tool_call.clone(),
+                        result: create_error_tool_result("Operation aborted"),
+                        is_error: true,
+                    }
+                } else {
+                    let executed = execute_prepared_tool_call(prepared.clone(), &signal, &emit, started_at).await?;
                     finalize_executed_tool_call(
                         &current_context,
                         &assistant_message,
@@ -1036,8 +1078,9 @@ async fn build_parallel_entry(
                         &config,
                         &signal,
                     )
-                    .await,
-                );
+                    .await
+                };
+                let finalized = cap_finalized_tool_call_outcome(finalized);
                 emit_tool_execution_end(&finalized, started_at, &emit).await?;
                 Ok(finalized)
             })))
@@ -1116,6 +1159,9 @@ async fn prepare_tool_call(
     config: &AgentLoopConfig,
     signal: &Option<AbortSignal>,
 ) -> Preparation {
+    if is_aborted(signal) {
+        return immediate_error("Operation aborted", original_arguments(tool_call));
+    }
     let Some(tool) = current_context.find_tool(&tool_call.name) else {
         return immediate_error(
             format!("Tool {} not found", tool_call.name),
@@ -1145,9 +1191,6 @@ async fn prepare_tool_call(
         Err(immediate) => return *immediate,
     };
 
-    if is_aborted(signal) {
-        return immediate_error("Operation aborted", validated_args);
-    }
     Preparation::Prepared(PreparedToolCall {
         tool_call: tool_call.clone(),
         tool,
@@ -1404,7 +1447,7 @@ fn apply_after_tool_call_result(
     if let Some(content) = after_result.content {
         result.content = content;
     }
-    if let Some(details) = after_result.details.filter(|details| !details.is_null()) {
+    if let Some(details) = after_result.details {
         result.details = Some(details);
     }
     if let Some(terminate) = after_result.terminate {
@@ -1426,82 +1469,6 @@ fn cap_finalized_tool_call_outcome(finalized: FinalizedToolCallOutcome) -> Final
         result: cap_tool_result(finalized.result),
         is_error: finalized.is_error,
     }
-}
-
-fn cap_tool_result(result: AgentToolResult) -> AgentToolResult {
-    let content = cap_tool_result_content(result.content);
-    let details = cap_tool_result_details(result.details);
-    AgentToolResult {
-        content,
-        details,
-        ..result
-    }
-}
-
-fn cap_tool_result_content(content: Vec<TextOrImageContent>) -> Vec<TextOrImageContent> {
-    content
-        .into_iter()
-        .map(|part| match part {
-            TextOrImageContent::Text(text) => {
-                let capped = cap_tool_result_text(&text.text);
-                if capped == text.text {
-                    TextOrImageContent::Text(text)
-                } else {
-                    TextOrImageContent::Text(TextContent { text: capped, ..text })
-                }
-            }
-            other => other,
-        })
-        .collect()
-}
-
-fn cap_tool_result_details(details: Option<pi_js_compat::js_json::JsValue>) -> Option<pi_js_compat::js_json::JsValue> {
-    use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
-    let details = details?;
-    let text = JsString::from(stringify_lossless(&details));
-    if !is_tool_result_text_too_large(&text) {
-        return Some(details);
-    }
-    Some(JsValue::object([
-        ("truncated", JsValue::Bool(true)),
-        (
-            "reason",
-            JsValue::String("tool result details exceeded storage cap".into()),
-        ),
-        ("maxBytes", JsValue::Number(MAX_TOOL_RESULT_TEXT_BYTES as f64)),
-        ("maxLines", JsValue::Number(MAX_TOOL_RESULT_TEXT_LINES as f64)),
-        ("preview", JsValue::String(cap_tool_result_text(&text))),
-    ]))
-}
-
-fn cap_tool_result_text(text: &pi_js_compat::js_json::JsString) -> pi_js_compat::js_json::JsString {
-    use pi_js_compat::js_json::JsString;
-    if !is_tool_result_text_too_large(text) {
-        return text.clone();
-    }
-    let lines: Vec<_> = text.units().split(|unit| *unit == u16::from(b'\n')).collect();
-    let first = lines.len().saturating_sub(MAX_TOOL_RESULT_TEXT_LINES);
-    let line_capped = JsString::join(
-        lines[first..].iter().map(|line| JsString::from_utf16(line.to_vec())),
-        "\n",
-    );
-    let mut units = line_capped.units();
-    // Buffer.byteLength measures Node UTF-8 encoding; never store its replacement text.
-    while !units.is_empty() && String::from_utf16_lossy(units).len() > MAX_TOOL_RESULT_TEXT_BYTES {
-        let start = std::cmp::max(1, units.len() / 10);
-        units = &units[start..];
-    }
-    let mut capped = JsString::from(format!(
-        "[tool output truncated: max {} bytes / {} lines]\n",
-        MAX_TOOL_RESULT_TEXT_BYTES, MAX_TOOL_RESULT_TEXT_LINES
-    ));
-    capped.push_str(JsString::from_utf16(units.to_vec()));
-    capped
-}
-
-fn is_tool_result_text_too_large(text: &pi_js_compat::js_json::JsString) -> bool {
-    text.units().split(|unit| *unit == u16::from(b'\n')).count() > MAX_TOOL_RESULT_TEXT_LINES
-        || text.to_utf8_lossy().len() > MAX_TOOL_RESULT_TEXT_BYTES
 }
 
 async fn emit_tool_execution_start(

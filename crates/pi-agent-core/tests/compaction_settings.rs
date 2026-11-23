@@ -7,11 +7,11 @@ use pi_agent_core::harness::{CompactionSettings, should_compact};
 
 fn assert_debug<T: Debug>(_: &T) {}
 
-fn settings(enabled: bool, reserve_tokens: f64, keep_recent_tokens: f64) -> ModuleSettings {
+fn settings(enabled: bool, reserve_tokens: f64, keep_recent_messages: f64) -> ModuleSettings {
     ModuleSettings {
         enabled,
         reserve_tokens,
-        keep_recent_tokens,
+        keep_recent_messages,
     }
 }
 
@@ -20,23 +20,23 @@ fn module_and_root_exports_expose_mutable_public_fields() {
     let mut module_settings = settings(false, 1.0, 2.0);
     module_settings.enabled = true;
     module_settings.reserve_tokens = 3.0;
-    module_settings.keep_recent_tokens = 4.0;
+    module_settings.keep_recent_messages = 4.0;
 
     let mut root_settings = CompactionSettings {
         enabled: false,
         reserve_tokens: 0.0,
-        keep_recent_tokens: 0.0,
+        keep_recent_messages: 0.0,
     };
     root_settings.enabled = module_settings.enabled;
     root_settings.reserve_tokens = module_settings.reserve_tokens;
-    root_settings.keep_recent_tokens = module_settings.keep_recent_tokens;
+    root_settings.keep_recent_messages = module_settings.keep_recent_messages;
 
     assert!(module_settings.enabled);
     assert_eq!(module_settings.reserve_tokens, 3.0);
-    assert_eq!(module_settings.keep_recent_tokens, 4.0);
+    assert_eq!(module_settings.keep_recent_messages, 4.0);
     assert!(root_settings.enabled);
     assert_eq!(root_settings.reserve_tokens, 3.0);
-    assert_eq!(root_settings.keep_recent_tokens, 4.0);
+    assert_eq!(root_settings.keep_recent_messages, 4.0);
     assert_debug(&module_settings);
     assert_debug(&root_settings);
     assert!(module_should_compact(99.0, 100.0, &module_settings));
@@ -51,7 +51,7 @@ fn preserves_unrestricted_binary64_setting_bits() {
     let configured = settings(true, f64::from_bits(RESERVE_BITS), f64::from_bits(KEEP_RECENT_BITS));
 
     assert_eq!(configured.reserve_tokens.to_bits(), RESERVE_BITS);
-    assert_eq!(configured.keep_recent_tokens.to_bits(), KEEP_RECENT_BITS);
+    assert_eq!(configured.keep_recent_messages.to_bits(), KEEP_RECENT_BITS);
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn applies_disabled_short_circuit_and_strict_threshold() {
     assert!(!should_compact(90.0, 100.0, &configured));
     assert!(!should_compact(89.0, 100.0, &configured));
 
-    configured.keep_recent_tokens = f64::NAN;
+    configured.keep_recent_messages = f64::NAN;
     assert!(should_compact(95.0, 100.0, &configured));
 
     configured.enabled = false;

@@ -9,8 +9,9 @@ use pi_agent_core::agent::{
     PromptInput,
 };
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{AssistantContent, AssistantMessage, AssistantMessageEvent, StopReason, UserContent};
+use pi_ai::types::{AssistantContent, AssistantMessage, AssistantMessageEvent, StopReason, TextContent, UserContent};
 use pi_ai::utils::event_stream::create_assistant_message_event_stream;
+use pi_js_compat::abort::AbortSignal;
 use serde_json::json;
 use support::*;
 
@@ -1185,4 +1186,350 @@ async fn prompt_accepts_agent_messages_and_batches() {
     let messages = agent.messages();
     let roles: Vec<JsString> = messages.iter().map(|message| message.role()).collect();
     assert_eq!(roles, vec!["user", "assistant", "user", "user", "assistant"]);
+}
+
+#[tokio::test]
+async fn steering_waits_for_a_thinking_block_and_replays_its_completed_content() {
+    use pi_ai::types::ThinkingContent;
+    use tokio::sync::{Notify, oneshot};
+
+    let requests = Arc::new(Mutex::new(Vec::<(pi_ai::types::Context, Option<AbortSignal>)>::new()));
+    let requests_hook = Arc::clone(&requests);
+    let release_thinking = Arc::new(Notify::new());
+    let release_hook = Arc::clone(&release_thinking);
+    let (started_tx, started_rx) = oneshot::channel();
+    let started_hook = Arc::new(Mutex::new(Some(started_tx)));
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(Arc::new(move |_model, context, options: SimpleStreamOptions| {
+            let call = {
+                let mut requests = requests_hook.lock().unwrap();
+                requests.push((context, options.stream.request.signal.clone()));
+                requests.len()
+            };
+            let release_thinking = Arc::clone(&release_hook);
+            let started_hook = Arc::clone(&started_hook);
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                if call == 1 {
+                    tokio::spawn(async move {
+                        sender.push(AssistantMessageEvent::Start {
+                            partial: assistant(Vec::new(), StopReason::Stop),
+                        });
+                        let open = assistant(
+                            vec![AssistantContent::Thinking(ThinkingContent::new("Plan A"))],
+                            StopReason::Stop,
+                        );
+                        sender.push(AssistantMessageEvent::ThinkingStart {
+                            content_index: 0,
+                            partial: open.clone(),
+                        });
+                        sender.push(AssistantMessageEvent::ThinkingDelta {
+                            content_index: 0,
+                            delta: "Plan A".into(),
+                            partial: open,
+                        });
+                        if let Some(started) = started_hook.lock().unwrap().take() {
+                            let _ = started.send(());
+                        }
+                        release_thinking.notified().await;
+                        let mut signed = ThinkingContent::new("Plan A");
+                        signed.thinking_signature = Some("sig-a".to_owned());
+                        let closed = assistant(vec![AssistantContent::Thinking(signed)], StopReason::Stop);
+                        sender.push(AssistantMessageEvent::ThinkingEnd {
+                            content_index: 0,
+                            content: "Plan A".into(),
+                            partial: closed.clone(),
+                        });
+                        sender.push(AssistantMessageEvent::TextStart {
+                            content_index: 1,
+                            partial: closed,
+                        });
+                    });
+                } else {
+                    sender.push(AssistantMessageEvent::Done {
+                        reason: pi_ai::types::DoneReason::Stop,
+                        message: text_assistant("done"),
+                    });
+                }
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let prompt_agent = agent.clone();
+    let prompt = tokio::spawn(async move { prompt_agent.prompt("hello").await });
+    started_rx.await.unwrap();
+    let first_signal = requests.lock().unwrap()[0].1.clone().unwrap();
+    agent.steer(user_message("change course"));
+    assert!(!first_signal.aborted());
+
+    release_thinking.notify_one();
+    prompt.await.unwrap().unwrap();
+
+    assert!(first_signal.aborted());
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let pi_ai::types::Message::Assistant(interrupted) = &requests[1].0.messages[1] else {
+        panic!("second request must include the interrupted assistant message");
+    };
+    assert_eq!(interrupted.stop_reason, StopReason::Stop);
+    let mut signed = ThinkingContent::new("Plan A");
+    signed.thinking_signature = Some("sig-a".to_owned());
+    assert_eq!(
+        interrupted.content,
+        vec![
+            AssistantContent::Thinking(signed),
+            AssistantContent::Text(TextContent::new("(Interrupted by a steering message.)")),
+        ]
+    );
+    assert!(matches!(requests[1].0.messages[2], pi_ai::types::Message::User(_)));
+}
+
+#[tokio::test]
+async fn steering_waits_for_a_text_block_and_replays_its_completed_content() {
+    use tokio::sync::{Notify, oneshot};
+
+    let requests = Arc::new(Mutex::new(Vec::<(pi_ai::types::Context, Option<AbortSignal>)>::new()));
+    let requests_hook = Arc::clone(&requests);
+    let release_text = Arc::new(Notify::new());
+    let release_hook = Arc::clone(&release_text);
+    let (started_tx, started_rx) = oneshot::channel();
+    let started_hook = Arc::new(Mutex::new(Some(started_tx)));
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(Arc::new(move |_model, context, options: SimpleStreamOptions| {
+            let call = {
+                let mut requests = requests_hook.lock().unwrap();
+                requests.push((context, options.stream.request.signal.clone()));
+                requests.len()
+            };
+            let release_text = Arc::clone(&release_hook);
+            let started_hook = Arc::clone(&started_hook);
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                if call == 1 {
+                    tokio::spawn(async move {
+                        sender.push(AssistantMessageEvent::Start {
+                            partial: assistant(Vec::new(), StopReason::Stop),
+                        });
+                        let open = assistant(
+                            vec![AssistantContent::Text(TextContent::new("Writing"))],
+                            StopReason::Stop,
+                        );
+                        sender.push(AssistantMessageEvent::TextStart {
+                            content_index: 0,
+                            partial: open.clone(),
+                        });
+                        sender.push(AssistantMessageEvent::TextDelta {
+                            content_index: 0,
+                            delta: "Writing".into(),
+                            partial: open,
+                        });
+                        if let Some(started) = started_hook.lock().unwrap().take() {
+                            let _ = started.send(());
+                        }
+                        release_text.notified().await;
+                        let closed = assistant(
+                            vec![AssistantContent::Text(TextContent::new("Writing the answer"))],
+                            StopReason::Stop,
+                        );
+                        sender.push(AssistantMessageEvent::TextEnd {
+                            content_index: 0,
+                            content: "Writing the answer".into(),
+                            partial: closed.clone(),
+                        });
+                        sender.push(AssistantMessageEvent::TextStart {
+                            content_index: 1,
+                            partial: closed,
+                        });
+                    });
+                } else {
+                    sender.push(AssistantMessageEvent::Done {
+                        reason: pi_ai::types::DoneReason::Stop,
+                        message: text_assistant("done"),
+                    });
+                }
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let prompt_agent = agent.clone();
+    let prompt = tokio::spawn(async move { prompt_agent.prompt("hello").await });
+    started_rx.await.unwrap();
+    let first_signal = requests.lock().unwrap()[0].1.clone().unwrap();
+    agent.steer(user_message("change course"));
+    assert!(!first_signal.aborted());
+
+    release_text.notify_one();
+    prompt.await.unwrap().unwrap();
+
+    assert!(first_signal.aborted());
+    let requests = requests.lock().unwrap();
+    let pi_ai::types::Message::Assistant(interrupted) = &requests[1].0.messages[1] else {
+        panic!("second request must include the interrupted assistant message");
+    };
+    assert_eq!(
+        interrupted.content,
+        vec![
+            AssistantContent::Text(TextContent::new("Writing the answer")),
+            AssistantContent::Text(TextContent::new("(Interrupted by a steering message.)")),
+        ]
+    );
+    assert_eq!(interrupted.stop_reason, StopReason::Stop);
+}
+
+#[tokio::test]
+async fn abort_after_a_tool_batch_starts_a_paired_failure_turn() {
+    let tool_started = Arc::new(tokio::sync::Notify::new());
+    let tool_started_hook = Arc::clone(&tool_started);
+    let release_tool = Arc::new(tokio::sync::Notify::new());
+    let release_tool_hook = Arc::clone(&release_tool);
+    let mut tool = TestTool::no_args("wait_tool", || text_result("unexpected"));
+    tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
+        let tool_started = Arc::clone(&tool_started_hook);
+        let release_tool = Arc::clone(&release_tool_hook);
+        Box::pin(async move {
+            tool_started.notify_one();
+            release_tool.notified().await;
+            Ok(text_result("late result"))
+        })
+    });
+    let agent = Agent::new(AgentOptions {
+        initial_state: Some(pi_agent_core::agent::AgentInitialState {
+            tools: Some(vec![Arc::new(tool)]),
+            ..Default::default()
+        }),
+        stream_fn: Some(scripted_stream_fn(vec![Script::message(tool_use(vec![
+            AssistantContent::ToolCall(tool_call("running", "wait_tool", json!({}))),
+        ]))])),
+        ..Default::default()
+    })
+    .unwrap();
+    let turn_events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let observed_turns = Arc::clone(&turn_events);
+    agent.subscribe(Arc::new(move |event, _| {
+        match event {
+            AgentEvent::TurnStart => observed_turns.lock().unwrap().push("turn_start"),
+            AgentEvent::TurnEnd { .. } => observed_turns.lock().unwrap().push("turn_end"),
+            _ => {}
+        }
+        Box::pin(async { Ok(()) })
+    }));
+
+    let run_agent = agent.clone();
+    let prompt = tokio::spawn(async move { run_agent.prompt("run tool").await });
+    tool_started.notified().await;
+    agent.abort();
+    prompt.await.unwrap().unwrap();
+    release_tool.notify_one();
+
+    assert_eq!(
+        *turn_events.lock().unwrap(),
+        vec!["turn_start", "turn_end", "turn_start", "turn_end"]
+    );
+    assert_eq!(
+        agent.messages().last().unwrap().as_assistant().unwrap().stop_reason,
+        StopReason::Aborted
+    );
+}
+
+#[tokio::test]
+async fn steering_aborts_before_a_block_and_during_a_tool_call() {
+    use tokio::sync::Notify;
+
+    for tool_call_active in [false, true] {
+        let request_signal = Arc::new(Mutex::new(None::<AbortSignal>));
+        let request_signal_hook = Arc::clone(&request_signal);
+        let request_signal_ready = Arc::new(Notify::new());
+        let request_signal_ready_hook = Arc::clone(&request_signal_ready);
+        let request_started = Arc::new(Notify::new());
+        let tool_call_started = Arc::new(Notify::new());
+        let tool_executions = Arc::new(AtomicUsize::new(0));
+        let tool_executions_hook = Arc::clone(&tool_executions);
+        let tool = TestTool::no_args("noop", move || {
+            tool_executions_hook.fetch_add(1, Ordering::SeqCst);
+            text_result("unexpected")
+        });
+        let agent = Agent::new(AgentOptions {
+            initial_state: Some(pi_agent_core::agent::AgentInitialState {
+                tools: Some(vec![Arc::new(tool)]),
+                ..Default::default()
+            }),
+            stream_fn: Some(Arc::new(move |_model, _context, options: SimpleStreamOptions| {
+                let signal = options.stream.request.signal.clone().unwrap();
+                *request_signal_hook.lock().unwrap() = Some(signal.clone());
+                request_signal_ready_hook.notify_one();
+                Box::pin(async move {
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    tokio::spawn(async move {
+                        sender.push(AssistantMessageEvent::Start {
+                            partial: assistant(Vec::new(), StopReason::Stop),
+                        });
+                        if tool_call_active {
+                            let message =
+                                tool_use(vec![AssistantContent::ToolCall(tool_call("call-1", "noop", json!({})))]);
+                            sender.push(AssistantMessageEvent::ToolCallStart {
+                                content_index: 0,
+                                partial: message,
+                            });
+                        }
+                        signal.wait().await;
+                        let mut error = if tool_call_active {
+                            tool_use(vec![AssistantContent::ToolCall(tool_call("call-1", "noop", json!({})))])
+                        } else {
+                            assistant(Vec::new(), StopReason::Stop)
+                        };
+                        error.stop_reason = StopReason::Aborted;
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: pi_ai::types::ErrorReason::Aborted,
+                            error,
+                        });
+                    });
+                    Ok(stream)
+                })
+            })),
+            ..Default::default()
+        })
+        .unwrap();
+        let request_started_observer = Arc::clone(&request_started);
+        let tool_call_started_observer = Arc::clone(&tool_call_started);
+        agent.subscribe(Arc::new(move |event, _| {
+            if matches!(event, AgentEvent::ModelRequestStart) {
+                request_started_observer.notify_one();
+            }
+            if matches!(
+                event,
+                AgentEvent::MessageUpdate {
+                    assistant_message_event,
+                    ..
+                } if matches!(assistant_message_event.as_ref(), AssistantMessageEvent::ToolCallStart { .. })
+            ) {
+                tool_call_started_observer.notify_one();
+            }
+            Box::pin(async { Ok(()) })
+        }));
+        let request_agent = agent.clone();
+        let prompt = tokio::spawn(async move { request_agent.prompt("start").await });
+        if tool_call_active {
+            tool_call_started.notified().await;
+        } else {
+            request_started.notified().await;
+        }
+        request_signal_ready.notified().await;
+
+        let signal = request_signal.lock().unwrap().clone().unwrap();
+        agent.steer(user_message("change course"));
+        assert!(signal.aborted());
+        prompt.await.unwrap().unwrap();
+
+        assert_eq!(tool_executions.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            agent.messages().last().unwrap().as_assistant().unwrap().stop_reason,
+            StopReason::Aborted
+        );
+    }
 }

@@ -11,6 +11,8 @@ pub const GREP_MAX_LINE_LENGTH: usize = 500;
 
 const KIBIBYTE: usize = 1024;
 const MEBIBYTE: usize = KIBIBYTE * KIBIBYTE;
+const HIGH_SURROGATE_START: u16 = 0xd800;
+const HIGH_SURROGATE_END: u16 = 0xdbff;
 
 /// Line and byte limits applied by head and tail truncation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,9 +83,9 @@ pub fn format_size(bytes: f64) -> String {
 pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -> TruncationResult {
     let content = content.into();
     let content = &content;
-    let lines = content.split('\n').collect::<Vec<_>>();
+    let lines = split_lines_for_counting(content);
     let totals = Totals::new(content, &lines);
-    if totals.fit(options) {
+    if totals.fits_limits(content, options) {
         return untruncated_result(content, totals, options);
     }
 
@@ -96,8 +98,7 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
     let mut output_bytes = 0;
     let mut truncated_by = TruncatedBy::Lines;
     for (index, line) in lines.iter().enumerate() {
-        let within_limit = (index as f64) < options.max_lines;
-        if !within_limit {
+        if (index as f64) >= options.max_lines {
             break;
         }
         let line_bytes = encode_node_utf8(line).len() + usize::from(index > 0);
@@ -130,7 +131,7 @@ pub fn truncate_tail(content: impl Into<JsString>, options: TruncationOptions) -
     let content = &content;
     let lines = split_lines_for_counting(content);
     let totals = Totals::new(content, &lines);
-    if totals.fit(options) {
+    if totals.fits_limits(content, options) {
         return untruncated_result(content, totals, options);
     }
 
@@ -157,8 +158,32 @@ pub fn truncate_line(line: impl Into<JsString>, max_chars: Option<f64>) -> Trunc
         };
     }
     TruncatedLine {
-        text: line.slice(0, slice_end(line.len(), max_chars)) + TRUNCATION_MARKER,
+        text: slice_head(&line, max_chars) + TRUNCATION_MARKER,
         was_truncated: true,
+    }
+}
+
+/// Returns the first `max_units` UTF-16 units without splitting a valid surrogate pair.
+pub fn slice_head(text: impl Into<JsString>, max_units: f64) -> JsString {
+    let text = text.into();
+    let end = slice_head_end(&text, max_units);
+    text.slice(0, slice_end(text.len(), end))
+}
+
+fn slice_head_end(text: &JsString, max_units: f64) -> f64 {
+    if !max_units.is_finite() || max_units < 1.0 || max_units.fract() != 0.0 {
+        return max_units;
+    }
+
+    let last_included_unit = (max_units as usize).saturating_sub(1);
+    let cuts_after_high_surrogate = text
+        .units()
+        .get(last_included_unit)
+        .is_some_and(|unit| (HIGH_SURROGATE_START..=HIGH_SURROGATE_END).contains(unit));
+    if cuts_after_high_surrogate {
+        max_units - 1.0
+    } else {
+        max_units
     }
 }
 
@@ -176,8 +201,13 @@ impl Totals {
         }
     }
 
-    fn fit(self, options: TruncationOptions) -> bool {
-        self.lines as f64 <= options.max_lines && self.bytes as f64 <= options.max_bytes
+    fn fits_limits(self, content: &JsString, options: TruncationOptions) -> bool {
+        let bytes_without_final_newline = if content.units().last() == Some(&u16::from(b'\n')) {
+            self.bytes.saturating_sub(1)
+        } else {
+            self.bytes
+        };
+        self.lines as f64 <= options.max_lines && bytes_without_final_newline as f64 <= options.max_bytes
     }
 }
 
@@ -193,8 +223,7 @@ fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSel
     let mut truncated_by = TruncatedBy::Lines;
     let mut last_line_partial = false;
     for line in lines.iter().rev() {
-        let within_limit = (output.len() as f64) < options.max_lines;
-        if !within_limit {
+        if (output.len() as f64) >= options.max_lines {
             break;
         }
         let line_bytes = encode_node_utf8(line).len() + usize::from(!output.is_empty());
@@ -224,8 +253,11 @@ fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSel
 }
 
 fn split_lines_for_counting(content: &JsString) -> Vec<JsString> {
+    if content.is_empty() {
+        return Vec::new();
+    }
     let mut lines = content.split('\n').collect::<Vec<_>>();
-    if lines.len() > 1 && lines.last().is_some_and(JsString::is_empty) {
+    if content.units().last() == Some(&u16::from(b'\n')) {
         lines.pop();
     }
     lines

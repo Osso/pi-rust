@@ -192,7 +192,7 @@ fn prepares_all_branch_messages_without_a_budget() {
     let tool_result = factory.message(tool_result_message("call-1", "contents"));
     let entries = vec![user, assistant, tool_result];
 
-    let preparation = prepare_branch_entries(&entries, Some(0.0));
+    let preparation = prepare_branch_entries(&entries, Some(0.0)).expect("preparation must succeed");
     assert_eq!(
         preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
         ["user", "assistant"]
@@ -208,16 +208,26 @@ fn carries_branch_summary_details_and_compaction_entries_into_preparation() {
         "earlier branch",
         Some(json!({"readFiles": ["old-read.ts"], "modifiedFiles": ["old-edit.ts"]})),
     );
-    let compaction = factory.compaction("compacted", Some(12.5));
+    let mut compaction = factory.compaction("compacted", Some(12.5));
+    let mut raw = compaction.value();
+    raw.as_object_mut().unwrap().insert(
+        "details".into(),
+        JsValue::from(json!({
+            "readFiles": ["compact-read.ts"], "modifiedFiles": ["compact-edit.ts"]
+        })),
+    );
+    compaction = Entry::from_value(raw).unwrap();
     let entries = vec![branch, compaction];
 
-    let preparation = prepare_branch_entries(&entries, Some(0.0));
+    let preparation = prepare_branch_entries(&entries, Some(0.0)).expect("preparation must succeed");
     assert_eq!(
         preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
         ["branchSummary", "compactionSummary"]
     );
     assert!(preparation.file_ops.read.contains("old-read.ts"));
     assert!(preparation.file_ops.edited.contains("old-edit.ts"));
+    assert!(preparation.file_ops.read.contains("compact-read.ts"));
+    assert!(preparation.file_ops.edited.contains("compact-edit.ts"));
 
     let AgentMessage::Custom(summary) = &preparation.messages[0] else {
         panic!("branch summary message must be custom");
@@ -246,11 +256,27 @@ fn respects_the_token_budget_when_selecting_branch_messages() {
         factory.message(message("latest user")),
     ];
 
-    let preparation = prepare_branch_entries(&entries, Some(20_000.0));
+    let preparation = prepare_branch_entries(&entries, Some(20_000.0)).expect("preparation must succeed");
     assert_eq!(preparation.messages.len(), 2);
     assert_eq!(preparation.messages[0].role(), "assistant");
     assert_eq!(preparation.messages[1].role(), "user");
     assert_eq!(preparation.total_tokens, 10_003.0);
+}
+
+#[test]
+fn tracks_files_from_the_whole_branch_before_applying_the_token_budget() {
+    let mut factory = EntryFactory::new();
+    let old_read = factory.message(tool_call_message("read", "old", json!({"path":"old.ts"})));
+    let middle = factory.message(message(&"x".repeat(8)));
+    let newest = factory.message(message("ok"));
+    let preparation = prepare_branch_entries(&[old_read, middle, newest], Some(2.0)).expect("preparation must succeed");
+
+    assert_eq!(
+        preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
+        ["user"]
+    );
+    assert_eq!(preparation.total_tokens, 1.0);
+    assert!(preparation.file_ops.read.contains("old.ts"));
 }
 
 #[test]
@@ -261,7 +287,7 @@ fn keeps_a_summary_entry_when_it_fits_below_ninety_percent_of_the_budget() {
         factory.message(message("a")),
     ];
 
-    let preparation = prepare_branch_entries(&entries, Some(10.0));
+    let preparation = prepare_branch_entries(&entries, Some(10.0)).expect("preparation must succeed");
     assert_eq!(
         preparation.messages.iter().map(AgentMessage::role).collect::<Vec<_>>(),
         ["branchSummary", "user"]
@@ -413,7 +439,7 @@ async fn generates_a_branch_summary_with_the_exact_prompt_and_file_sections() {
 
     let calls = log.lock().unwrap().clone();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].max_tokens, Some(2048.0));
+    assert_eq!(calls[0].max_tokens, Some(4096.0));
     assert_eq!(calls[0].cache_retention, None);
     assert!(
         calls[0]
@@ -438,6 +464,19 @@ async fn generates_a_branch_summary_with_the_exact_prompt_and_file_sections() {
     assert!(result.summary.contains("<read-files>\nsrc/a.ts\n</read-files>"));
     assert_eq!(result.read_files, ["src/a.ts"]);
     assert!(result.modified_files.is_empty());
+}
+
+#[tokio::test]
+async fn respects_the_model_output_cap_for_branch_summary_requests() {
+    let log: CallLog = Arc::default();
+    let (faux, model) = create_faux_model(false, 200000.0, 1024.0);
+    let models = registered_models(&faux);
+    faux.set_responses(scripted_responses(Arc::clone(&log), vec!["summary"]));
+
+    generate_branch_summary(&branch_entries(), &options(&models, &model))
+        .await
+        .expect("summary must succeed");
+    assert_eq!(log.lock().unwrap()[0].max_tokens, Some(1024.0));
 }
 
 #[tokio::test]
@@ -502,6 +541,17 @@ async fn returns_branch_summary_errors_for_failed_or_aborted_generations() {
         .expect_err("summary must fail");
     assert_eq!(error.code, BranchSummaryErrorCode::Aborted);
     assert_eq!(error.message, "stopped");
+
+    let (length_faux, length_model) = create_faux_model(false, 200000.0, 8192.0);
+    let models = registered_models(&length_faux);
+    length_faux.set_responses(vec![scripted_failure(StopReason::Length, "partial summary")]);
+    let error = generate_branch_summary(&branch_entries(), &options(&models, &length_model))
+        .await
+        .expect_err("length-stopped summary must fail");
+    assert_eq!(
+        error.message,
+        "Branch summary failed: generation hit the token cap and the summary is incomplete"
+    );
 }
 
 #[tokio::test]

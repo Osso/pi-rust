@@ -23,7 +23,7 @@ async function main(): Promise<void> {
 					input.entries,
 					Number(input.start),
 					Number(input.end),
-					Number(input.keep),
+					Number(input.keepRecentMessages),
 				);
 				result = {
 					ok: true,

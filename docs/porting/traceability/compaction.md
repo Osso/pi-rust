@@ -26,3 +26,15 @@ GREEN: `tree-compaction-dev2.log` (31 compaction +13 branch tests), `tree-compac
 
 RED `compaction-index-domain-red.log` exposed the usize-only infallible API. GREEN `compaction-index-domain-green1.log` and `compaction-index-domain-regression.log`:765 direct frozen cases (full/metadata/empty arrays),31 existing focused tests, and the unchanged whole frozen compaction differential. This closes the last index-domain proof gap. The parent-reported old find_cut_point differential RED was not reproduced: that target was already GREEN in `compaction-index-existing-red.log` before this slice, despite the artifact filename; no assertions were weakened to make it pass.
 
+## Re-pin 258073c32
+
+| Frozen delta | Rust behavior and proof |
+|---|---|
+| `CompactionSettings.keepRecentMessages` and default 20 | Public Rust field renamed to `keep_recent_messages`; default value matches the pinned object. `compaction_settings` and `default_compaction_settings_match_the_source_values`. Shared JavaScript object identity remains an open boundary in [default settings](default-compaction-settings.md). |
+| `estimateTokens` and recent-context selection | Hidden `bashExecution` records contribute zero estimated tokens and do not count toward `keepRecentMessages`. The cut point selects the closest valid point at or before the message-count boundary; the old fixed three-message/10,000-token suffix and active-turn-floor algorithm is removed. Native tests: `hidden_shell_executions_do_not_count_as_retained_context`, large-message, and split-turn cases. |
+| Recompaction state | If no assistant usage follows the previous compaction, `tokensBefore` sums current context estimates rather than reusing stale provider usage. Previous summary text carries into a split turn with no history messages. Branch-summary and compaction details join file operations before compaction. Native preparation cases cover stale usage, previous summaries, and branch/compaction details. |
+| Summary failure and split-turn prompt | `length` stop reasons use the frozen incomplete-summary error; split-turn prompts append nonempty custom instructions. Native generation/compaction tests cover both. |
+| Public index and end-to-end compaction | `compaction_index_domain::public_compaction_indices_match_all_js_number_branches` passes all 765 current-pin cases. `differential_compaction::compaction_core_matches_the_pinned_typescript_source` compares the core compaction APIs with the pinned source. |
+
+Proof: `/tmp/pi-rust-repin2/ai-core/compaction-core-suite.log` — 68 passed, 0 failed with the separate branch-summary differential excluded; `/tmp/pi-rust-repin2/ai-core/compaction-core-differential.log` — 1 passed. The unfiltered branch-summary differential remains a separate pending source row and is not claimed here.
+

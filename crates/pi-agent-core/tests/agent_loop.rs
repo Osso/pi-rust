@@ -1591,6 +1591,35 @@ async fn after_tool_call_can_mark_batch_as_terminating() {
 }
 
 #[tokio::test]
+async fn after_tool_call_can_replace_details_with_null() {
+    let tool = TestTool::new("echo", |_id, _params| text_result("echoed"));
+    let mut config = config();
+    config.after_tool_call = Some(Arc::new(|_context, _signal| {
+        Box::pin(async {
+            Ok(Some(AfterToolCallResult {
+                details: Some(JsValue::Null),
+                ..Default::default()
+            }))
+        })
+    }));
+    let stream = agent_loop(
+        vec![agent_message(user("echo something"))],
+        context(Vec::new(), vec![Arc::new(tool)]),
+        config,
+        None,
+        Some(scripted_stream_fn(vec![Script::message(tool_use(vec![
+            AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "hello"}))),
+        ]))])),
+    );
+    let (_, result) = collect_events(stream).await;
+    let messages = result.unwrap();
+    let AgentMessage::ToolResult(tool_result) = &messages[2] else {
+        panic!("tool result must be included in the message batch");
+    };
+    assert_eq!(tool_result.details, Some(JsValue::Null));
+}
+
+#[tokio::test]
 async fn continue_throws_when_context_has_no_messages() {
     let error = agent_loop_continue(context(Vec::new(), Vec::new()), config(), None, None)
         .err()
@@ -1827,7 +1856,7 @@ fn thinking_level_maps_onto_reasoning() {
     );
 }
 
-const TOOL_RESULT_CAP_PREFIX: &str = "[tool output truncated: max 10240 bytes / 2000 lines]\n";
+const TOOL_RESULT_CAP_PREFIX: &str = "[tool output truncated: max 11264 bytes / 2010 lines]\n";
 
 async fn tool_result_for(text: String, details: Option<JsValue>) -> pi_ai::types::ToolResultMessage {
     let tool = TestTool::new("big", move |_id, _params| AgentToolResult {
@@ -1873,7 +1902,7 @@ fn tool_result_text(result: &pi_ai::types::ToolResultMessage) -> JsString {
 
 #[tokio::test]
 async fn caps_tool_result_text_at_the_line_limit() {
-    let lines: Vec<String> = (0..2001)
+    let lines: Vec<String> = (0..2011)
         .map(|index| char::from(b'a' + (index % 26) as u8).to_string())
         .collect();
     let result = tool_result_for(lines.join("\n"), None).await;
@@ -1885,7 +1914,7 @@ async fn caps_tool_result_text_at_the_line_limit() {
 #[tokio::test]
 async fn caps_tool_result_text_at_the_byte_limit() {
     let result = tool_result_for("a".repeat(20000), None).await;
-    let expected = format!("{TOOL_RESULT_CAP_PREFIX}{}", "a".repeat(9567));
+    let expected = format!("{TOOL_RESULT_CAP_PREFIX}{}", "a".repeat(10629));
     assert_eq!(tool_result_text(&result), expected);
 }
 
@@ -1894,33 +1923,38 @@ async fn caps_tool_result_text_by_utf16_code_units() {
     let result = tool_result_for(format!("a{}", "😀".repeat(3000)), None).await;
     let mut expected = JsString::from(TOOL_RESULT_CAP_PREFIX);
     expected.push_unit(0xde00);
-    expected.push_str("😀".repeat(2430));
+    expected.push_str("😀".repeat(2700));
     assert_eq!(tool_result_text(&result), expected);
 }
 
 #[tokio::test]
 async fn caps_tool_result_details_with_a_capped_preview() {
-    let result = tool_result_for("small".to_owned(), Some(json!({"value": "y".repeat(20000)}))).await;
+    let medium_details = json!({"diff": "+".repeat(50_000)});
+    let medium = tool_result_for("small".to_owned(), Some(medium_details.clone())).await;
+    assert_eq!(medium.details, Some(medium_details));
+
+    let large_details = json!({"diff": "+".repeat(2 * 1024 * 1024)});
+    let result = tool_result_for("small".to_owned(), Some(large_details)).await;
     assert_eq!(tool_result_text(&result), "small");
-    let details = result.details.expect("details must survive capping");
+    let details = result.details.expect("large details must be replaced");
     assert_eq!(details["truncated"], json!(true));
     assert_eq!(details["reason"], json!("tool result details exceeded storage cap"));
-    assert_eq!(details["maxBytes"], json!(10240));
-    assert_eq!(details["maxLines"], json!(2000));
+    assert_eq!(details["maxBytes"], json!(1024 * 1024));
+    assert!(details.get("maxLines").is_none());
     let preview = details["preview"].as_string().expect("preview must be text");
     assert!(preview.starts_with(TOOL_RESULT_CAP_PREFIX));
     assert!(preview.ends_with("\"}"));
-    assert_eq!(preview.len(), TOOL_RESULT_CAP_PREFIX.len() + 9574);
+    assert!(preview.len() < 12 * 1024);
 }
 
 #[tokio::test]
 async fn js_details_at_storage_boundary_are_not_truncated() {
     let details = serde_json::from_str::<JsValue>(r#"{"2":2.0,"1":1.0,"x":3.0}"#).unwrap();
     let mut details = details.as_object().unwrap().clone();
-    // JS length is exactly 10240; serde's three .0 suffixes cross the cap.
-    details.insert("pad".into(), json!("x".repeat(10240 - 28)));
+    // The lossless JSON representation is exactly one MiB at the storage boundary.
+    details.insert("pad".into(), json!("x".repeat(1_048_576 - 28)));
     let details = JsValue::Object(details);
-    assert_eq!(pi_js_compat::js_json::stringify_lossless(&details).len(), 10240);
+    assert_eq!(pi_js_compat::js_json::stringify_lossless(&details).len(), 1_048_576);
     let result = tool_result_for("small".into(), Some(details.clone())).await;
     assert_eq!(result.details, Some(details));
 }
@@ -2002,4 +2036,138 @@ async fn rejects_steering_and_follow_up_queue_failures_at_the_poll_boundary() {
             .count();
         assert_eq!(assistant_ends, usize::from(!steering));
     }
+}
+
+fn aborted_batch_result_texts(events: &[AgentEvent]) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::MessageEnd {
+                message: AgentMessage::ToolResult(result),
+            } => Some((
+                result.tool_call_id.clone(),
+                result
+                    .content
+                    .iter()
+                    .filter_map(|content| match content {
+                        TextOrImageContent::Text(text) => Some(text.text.to_utf8().unwrap()),
+                        TextOrImageContent::Image(_) => None,
+                    })
+                    .collect::<String>(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tool_event_ids(events: &[AgentEvent], is_start: bool) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match (is_start, event) {
+            (true, AgentEvent::ToolExecutionStart { tool_call_id, .. })
+            | (false, AgentEvent::ToolExecutionEnd { tool_call_id, .. }) => Some(tool_call_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn aborted_tool_batches_emit_results_for_every_call() {
+    use pi_js_compat::abort::AbortController;
+
+    let sequential_controller = AbortController::new();
+    let abort_sequential = sequential_controller.clone();
+    let sequential_executed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sequential_executed_hook = Arc::clone(&sequential_executed);
+    let sequential_tool = TestTool::new("slow", move |_id, params| {
+        sequential_executed_hook
+            .lock()
+            .unwrap()
+            .push(params["value"].as_string().unwrap().to_utf8().unwrap());
+        abort_sequential.abort(None);
+        text_result("finished")
+    });
+    let mut sequential_config = config();
+    sequential_config.tool_execution = ToolExecutionMode::Sequential;
+    let calls = || {
+        vec![
+            AssistantContent::ToolCall(tool_call("tool-1", "slow", json!({"value": "first"}))),
+            AssistantContent::ToolCall(tool_call("tool-2", "slow", json!({"value": "second"}))),
+            AssistantContent::ToolCall(tool_call("tool-3", "slow", json!({"value": "third"}))),
+        ]
+    };
+    let sequential_stream = agent_loop(
+        vec![agent_message(user("run three"))],
+        context(Vec::new(), vec![Arc::new(sequential_tool)]),
+        sequential_config,
+        Some(sequential_controller.signal()),
+        Some(scripted_stream_fn(vec![Script::message(tool_use(calls()))])),
+    );
+    let (sequential_events, sequential_failure) = collect_events_allowing_failure(sequential_stream).await;
+    assert_eq!(sequential_failure, Some(JsString::from("Agent run aborted")));
+    assert_eq!(*sequential_executed.lock().unwrap(), vec!["first"]);
+    assert_eq!(
+        aborted_batch_result_texts(&sequential_events),
+        vec![
+            ("tool-1".to_owned(), "Agent run aborted".to_owned()),
+            ("tool-2".to_owned(), "Operation aborted".to_owned()),
+            ("tool-3".to_owned(), "Operation aborted".to_owned()),
+        ]
+    );
+    assert_eq!(
+        tool_event_ids(&sequential_events, true),
+        vec!["tool-1", "tool-2", "tool-3"]
+    );
+    assert_eq!(
+        tool_event_ids(&sequential_events, false),
+        vec!["tool-1", "tool-2", "tool-3"]
+    );
+
+    let parallel_controller = AbortController::new();
+    let abort_parallel = parallel_controller.clone();
+    let parallel_executed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let parallel_executed_hook = Arc::clone(&parallel_executed);
+    let parallel_tool = TestTool::new("slow", move |_id, params| {
+        parallel_executed_hook
+            .lock()
+            .unwrap()
+            .push(params["value"].as_string().unwrap().to_utf8().unwrap());
+        text_result("finished")
+    });
+    let hook_calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let hook_calls_hook = Arc::clone(&hook_calls);
+    let mut parallel_config = config();
+    parallel_config.before_tool_call = Some(Arc::new(move |context, _signal| {
+        hook_calls_hook.lock().unwrap().push(context.tool_call.id.clone());
+        if context.tool_call.id == "tool-2" {
+            abort_parallel.abort(None);
+        }
+        Box::pin(async { Ok(None) })
+    }));
+    let parallel_stream = agent_loop(
+        vec![agent_message(user("run three"))],
+        context(Vec::new(), vec![Arc::new(parallel_tool)]),
+        parallel_config,
+        Some(parallel_controller.signal()),
+        Some(scripted_stream_fn(vec![Script::message(tool_use(calls()))])),
+    );
+    let (parallel_events, parallel_failure) = collect_events_allowing_failure(parallel_stream).await;
+    assert_eq!(parallel_failure, Some(JsString::from("Agent run aborted")));
+    assert!(parallel_executed.lock().unwrap().is_empty());
+    assert_eq!(*hook_calls.lock().unwrap(), vec!["tool-1", "tool-2"]);
+    assert_eq!(
+        aborted_batch_result_texts(&parallel_events),
+        vec![
+            ("tool-1".to_owned(), "Operation aborted".to_owned()),
+            ("tool-2".to_owned(), "Operation aborted".to_owned()),
+            ("tool-3".to_owned(), "Operation aborted".to_owned()),
+        ]
+    );
+    assert_eq!(
+        tool_event_ids(&parallel_events, true),
+        vec!["tool-1", "tool-2", "tool-3"]
+    );
+    let mut ended = tool_event_ids(&parallel_events, false);
+    ended.sort();
+    assert_eq!(ended, vec!["tool-1", "tool-2", "tool-3"]);
 }

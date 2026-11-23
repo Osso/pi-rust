@@ -143,7 +143,8 @@ impl JsonlSessionRepo {
         Ok(Session::with_clock(Arc::new(storage), Arc::clone(&self.clock)))
     }
     pub async fn list(&self, options: JsonlSessionListOptions) -> Result<Vec<JsonlSessionMetadata>, SessionFailure> {
-        let directories = if let Some(cwd) = options.cwd.as_ref().filter(|cwd| !cwd.is_empty()) {
+        let cwd_filter = options.cwd.as_ref().filter(|cwd| !cwd.is_empty());
+        let directories = if let Some(cwd) = cwd_filter {
             vec![self.session_dir(cwd).await?]
         } else {
             self.list_session_dirs().await?
@@ -166,7 +167,12 @@ impl JsonlSessionRepo {
                 .filter(|file| file.kind != FileKind::Directory && file.name.ends_with(".jsonl"))
             {
                 match load_jsonl_session_metadata(self.fs.as_ref(), &file.path).await {
-                    Ok(metadata) => sessions.push(metadata),
+                    Ok(metadata) => {
+                        if cwd_filter.is_some_and(|cwd| metadata.cwd != *cwd) {
+                            continue;
+                        }
+                        sessions.push(metadata);
+                    }
                     Err(crate::harness::types::OperationFailure::Returned(error))
                         if error.code == SessionErrorCode::InvalidSession => {}
                     Err(error) => return Err(error),

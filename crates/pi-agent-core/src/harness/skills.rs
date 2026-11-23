@@ -547,28 +547,57 @@ async fn resolve_kind(
     })
 }
 
-fn prefix_ignore_pattern(line: &str, prefix: &JsString) -> Option<JsString> {
+/// Rebases a gitignore rule while preserving its anchoring, negation, and leading escapes.
+pub fn prefix_ignore_pattern(line: impl Into<JsString>, prefix: &JsString) -> Option<JsString> {
+    let line = line.into();
     let trimmed = line.trim();
-    if trimmed.is_empty() || (trimmed.starts_with('#') && !trimmed.starts_with("\\#")) {
+    if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
-    let mut pattern = line;
-    let mut negated = false;
-    if let Some(rest) = pattern.strip_prefix('!') {
-        negated = true;
-        pattern = rest;
-    } else if let Some(rest) = pattern.strip_prefix("\\!") {
-        pattern = rest;
+    if prefix.is_empty() {
+        return Some(line.clone());
     }
-    if let Some(rest) = pattern.strip_prefix('/') {
-        pattern = rest;
+
+    let negated = line.starts_with('!');
+    let pattern = if negated {
+        line.slice(1, line.len())
+    } else {
+        line.clone()
+    };
+    let without_trailing_slash = pattern.strip_suffix("/").unwrap_or(pattern.clone());
+    let anchored = pattern.starts_with("/") || without_trailing_slash.contains('/');
+    let relative_pattern = pattern.strip_prefix("/").unwrap_or(pattern);
+    let mut prefixed = escape_ignore_prefix(prefix);
+    if !anchored {
+        prefixed.push_str("**/");
     }
-    let prefixed = prefix.clone() + pattern;
+    prefixed.push_str(relative_pattern);
     Some(if negated {
         JsString::from("!") + prefixed
     } else {
         prefixed
     })
+}
+
+fn escape_ignore_prefix(prefix: &JsString) -> JsString {
+    const BACKSLASH: u16 = b'\\' as u16;
+    const HASH: u16 = b'#' as u16;
+    const BANG: u16 = b'!' as u16;
+    const STAR: u16 = b'*' as u16;
+    const QUESTION: u16 = b'?' as u16;
+    const OPEN_BRACKET: u16 = b'[' as u16;
+    const CLOSE_BRACKET: u16 = b']' as u16;
+
+    let mut escaped = JsString::default();
+    for (index, &unit) in prefix.units().iter().enumerate() {
+        let escaped_leading_marker = index == 0 && matches!(unit, HASH | BANG);
+        let escaped_glob_character = matches!(unit, BACKSLASH | STAR | QUESTION | OPEN_BRACKET | CLOSE_BRACKET);
+        if escaped_leading_marker || escaped_glob_character {
+            escaped.push_unit(BACKSLASH);
+        }
+        escaped.push_unit(unit);
+    }
+    escaped
 }
 
 fn validate_name(name: &JsString, parent_dir_name: &JsString) -> Vec<JsString> {

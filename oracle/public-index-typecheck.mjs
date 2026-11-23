@@ -2,7 +2,7 @@ import { selectTypecheckReference } from "./typecheck-reference.mjs";
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSourceTsconfig } from "./source-tsconfig.mjs";
 import { runCompiler } from "./typecheck-report.mjs";
@@ -11,9 +11,8 @@ import { runCompiler } from "./typecheck-report.mjs";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceLock = selectTypecheckReference(repoRoot);
 const sourceWorktree = sourceLock.worktree;
-// This fixture imports the pinned agent package index, not the protocol package schema.
-const publicIndexPath = join(sourceWorktree, "packages/agent/src/index.ts");
-const publicIndexImportPath = publicIndexPath.endsWith(".ts") ? publicIndexPath.slice(0, -3) : publicIndexPath;
+// This fixture imports the pinned agent-core package index, not the protocol package schema.
+const publicIndexPath = join(sourceWorktree, "packages/agent-core/src/index.ts");
 const definingTypesPath = join(sourceWorktree, "packages/agent-core/src/types.ts");
 const tsconfigPath = join(sourceWorktree, "tsconfig.json");
 const tsgoPath = join(sourceWorktree, "node_modules/.bin/tsgo");
@@ -22,15 +21,26 @@ const require = createRequire(import.meta.url);
 const ts = require(typescriptPath);
 
 const fixtureSource = `
+import type { Api, Model } from "@earendil-works/pi-ai";
 import {
 	BRANCH_SUMMARY_PREFIX,
 	BRANCH_SUMMARY_SUFFIX,
 	COMPACTION_SUMMARY_PREFIX,
 	COMPACTION_SUMMARY_SUFFIX,
 	shouldCompact,
+	streamProxy,
 } from ${JSON.stringify(publicIndexPath)};
 import type {
+	AgentContext,
+	AgentEvent,
 	AgentHarnessResources,
+	AgentLoopConfig,
+	AgentLoopTurnUpdate,
+	AgentState,
+	AgentTool,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	AfterToolCallContext,
 	BashExecutionMessage,
 	BranchSummaryMessage,
 	CompactionSettings,
@@ -43,7 +53,12 @@ import type {
 	ToolExecutionMode,
 	ThinkingLevel as AgentThinkingLevel,
 	AgentToolExecutionContext,
+	AgentHarnessOptions,
+	BeforeProviderPayloadEvent,
+	BeforeProviderRequestEvent,
 	BeforeToolCallResult,
+	GenerateBranchSummaryOptions,
+	ModelUpdateEvent,
 	Skill,
 } from ${JSON.stringify(publicIndexPath)};
 
@@ -53,6 +68,15 @@ type Exact<Actual, Expected> = [Actual] extends [Expected]
 		: false
 	: false;
 type Assert<Condition extends true> = Condition;
+// Reject Model<any>: any would otherwise pass the bidirectional assignability check.
+type IsAny<Value> = 0 extends (1 & Value) ? true : false;
+type IsExactUnknown<Value> = IsAny<Value> extends true ? false : Exact<Value, unknown>;
+type IsApiModel<Value> = Value extends { api: unknown }
+	? IsAny<Value["api"]> extends true
+		? false
+		: Exact<Value, Model<Api>>
+	: false;
+type FunctionParameters<Value> = Value extends (...args: infer Arguments) => unknown ? Arguments : never;
 
 type ExpectedCompactionSummaryPrefix =
 	"The conversation history before this point was compacted into the following summary:\\n\\n<summary>\\n";
@@ -93,7 +117,7 @@ type BranchSummaryMessageIsExact = Assert<Exact<BranchSummaryMessage, ExpectedBr
 type ExpectedCompactionSettings = {
 	enabled: boolean;
 	reserveTokens: number;
-	keepRecentTokens: number;
+	keepRecentMessages: number;
 };
 type CompactionSettingsIsExact = Assert<Exact<CompactionSettings, ExpectedCompactionSettings>>;
 
@@ -131,7 +155,6 @@ type AgentToolExecutionContextAgentIdIsOptionalString = Assert<
 type ExpectedBeforeToolCallResult = {
 	block?: boolean;
 	reason?: string;
-	terminate?: boolean;
 };
 type BeforeToolCallResultIsExact = Assert<
 	Exact<BeforeToolCallResult, ExpectedBeforeToolCallResult>
@@ -142,8 +165,49 @@ type BeforeToolCallResultBlockIsOptionalBoolean = Assert<
 type BeforeToolCallResultReasonIsOptionalString = Assert<
 	Exact<BeforeToolCallResult["reason"], string | undefined>
 >;
-type BeforeToolCallResultTerminateIsOptionalBoolean = Assert<
-	Exact<BeforeToolCallResult["terminate"], boolean | undefined>
+
+type BeforeProviderRequestModelUsesApi = Assert<IsApiModel<BeforeProviderRequestEvent["model"]>>;
+type BeforeProviderPayloadModelUsesApi = Assert<IsApiModel<BeforeProviderPayloadEvent["model"]>>;
+type ModelUpdateModelUsesApi = Assert<IsApiModel<ModelUpdateEvent["model"]>>;
+type GenerateBranchSummaryModelUsesApi = Assert<IsApiModel<GenerateBranchSummaryOptions["model"]>>;
+type ModelUpdatePreviousModelUsesApi = Assert<
+	Exact<ModelUpdateEvent["previousModel"], Model<Api> | undefined>
+>;
+type ModelUpdatePreviousModelIsNotAny = Assert<IsApiModel<NonNullable<ModelUpdateEvent["previousModel"]>>>;
+type AgentHarnessModelUsesApi = Assert<IsApiModel<AgentHarnessOptions["model"]>>;
+type AgentHarnessSystemPromptArguments = FunctionParameters<
+	NonNullable<AgentHarnessOptions["systemPrompt"]>
+>;
+type AgentHarnessSystemPromptModelUsesApi = Assert<
+	IsApiModel<AgentHarnessSystemPromptArguments[0]["model"]>
+>;
+type StreamProxyModelUsesApi = Assert<IsApiModel<Parameters<typeof streamProxy>[0]>>;
+type AgentLoopConfigModelUsesApi = Assert<IsApiModel<AgentLoopConfig["model"]>>;
+type AgentLoopTurnUpdateModelUsesApi = Assert<IsApiModel<NonNullable<AgentLoopTurnUpdate["model"]>>>;
+type AgentStateModelUsesApi = Assert<IsApiModel<AgentState["model"]>>;
+type AgentLoopInterruptPredicateIsExact = Assert<
+	Exact<AgentLoopConfig["shouldInterruptAfterBlock"], (() => boolean) | undefined>
+>;
+type AgentStateToolsUseDefaultAgentTool = Assert<Exact<AgentState["tools"], AgentTool[]>>;
+type AgentContextToolsUseDefaultAgentTool = Assert<Exact<AgentContext["tools"], AgentTool[] | undefined>>;
+type AgentToolResultDetailsAreUnknown = Assert<IsExactUnknown<AgentToolResult<unknown>["details"]>>;
+type AgentToolUpdateDetailsAreUnknown = Assert<
+	IsExactUnknown<Parameters<AgentToolUpdateCallback>[0]["details"]>
+>;
+type AfterToolResultUsesUnknown = Assert<Exact<AfterToolCallContext["result"], AgentToolResult<unknown>>>;
+type AgentToolDefaultResultDetailsAreUnknown = Assert<
+	IsExactUnknown<Awaited<ReturnType<AgentTool["execute"]>>["details"]>
+>;
+type ToolExecutionStartEvent = Extract<AgentEvent, { type: "tool_execution_start" }>;
+type ToolExecutionUpdateEvent = Extract<AgentEvent, { type: "tool_execution_update" }>;
+type ToolExecutionEndEvent = Extract<AgentEvent, { type: "tool_execution_end" }>;
+type ToolExecutionStartArgsAreUnknown = Assert<IsExactUnknown<ToolExecutionStartEvent["args"]>>;
+type ToolExecutionUpdateArgsAreUnknown = Assert<IsExactUnknown<ToolExecutionUpdateEvent["args"]>>;
+type ToolExecutionUpdateResultIsExact = Assert<
+	Exact<ToolExecutionUpdateEvent["partialResult"], AgentToolResult<unknown>>
+>;
+type ToolExecutionEndResultIsExact = Assert<
+	Exact<ToolExecutionEndEvent["result"], AgentToolResult<unknown>>
 >;
 
 type ExpectedPromptTemplateDiagnosticCode = "file_info_failed" | "list_failed" | "read_failed" | "parse_failed";
@@ -249,7 +313,7 @@ branchSummaryMessage.timestamp = Number.NEGATIVE_INFINITY;
 let compactionSettings: CompactionSettings = {
 	enabled: true,
 	reserveTokens: 10,
-	keepRecentTokens: 20,
+	keepRecentMessages: 20,
 };
 compactionSettings.enabled = false;
 compactionSettings.enabled = true;
@@ -257,10 +321,10 @@ compactionSettings.reserveTokens = -0;
 compactionSettings.reserveTokens = Number.NaN;
 compactionSettings.reserveTokens = Number.POSITIVE_INFINITY;
 compactionSettings.reserveTokens = Number.NEGATIVE_INFINITY;
-compactionSettings.keepRecentTokens = -0;
-compactionSettings.keepRecentTokens = Number.NaN;
-compactionSettings.keepRecentTokens = Number.POSITIVE_INFINITY;
-compactionSettings.keepRecentTokens = Number.NEGATIVE_INFINITY;
+compactionSettings.keepRecentMessages = -0;
+compactionSettings.keepRecentMessages = Number.NaN;
+compactionSettings.keepRecentMessages = Number.POSITIVE_INFINITY;
+compactionSettings.keepRecentMessages = Number.NEGATIVE_INFINITY;
 const compactionDecision = shouldCompact(Number.MAX_VALUE, -Number.MAX_VALUE, compactionSettings);
 
 let queueMode: QueueMode = "all";
@@ -328,19 +392,14 @@ beforeToolCallResult.block = undefined;
 beforeToolCallResult.reason = "";
 beforeToolCallResult.reason = "blocked\\n理由\\0";
 beforeToolCallResult.reason = undefined;
-beforeToolCallResult.terminate = false;
-beforeToolCallResult.terminate = true;
-beforeToolCallResult.terminate = undefined;
 const beforeToolCallResultPartial: BeforeToolCallResult = { block: true };
 const beforeToolCallResultFull: BeforeToolCallResult = {
 	block: false,
 	reason: "blocked",
-	terminate: true,
 };
 const beforeToolCallResultWithExplicitUndefined: BeforeToolCallResult = {
 	block: undefined,
 	reason: undefined,
-	terminate: undefined,
 };
 void beforeToolCallResult;
 void beforeToolCallResultPartial;
@@ -457,11 +516,13 @@ void resources;
 void customResources;
 `;
 
-const excessPropertyFixtureSource = `
-import type { BeforeToolCallResult } from ${JSON.stringify(publicIndexImportPath)};
+function excessPropertyFixtureSource(importPath) {
+	return `
+import type { BeforeToolCallResult } from ${JSON.stringify(importPath)};
 const invalid: BeforeToolCallResult = { extra: true };
 void invalid;
 `;
+}
 
 function formatDiagnostics(diagnostics) {
 	return ts.formatDiagnosticsWithColorAndContext(diagnostics, {
@@ -549,9 +610,9 @@ function assertOptionalPropertyType(checker, property, sourceFile, expectedFlag,
 }
 
 function resolveBeforeToolCallResultTarget(checker, indexFile, definingFile) {
-	const indexExports = moduleExports(checker, indexFile, "real agent package index");
+	const indexExports = moduleExports(checker, indexFile, "agent-core package index");
 	const publicSymbol = indexExports.find((symbol) => symbol.name === "BeforeToolCallResult");
-	if (publicSymbol === undefined) throw new Error("real agent package index does not export BeforeToolCallResult");
+	if (publicSymbol === undefined) throw new Error("agent-core package index does not export BeforeToolCallResult");
 
 	const isAlias = (publicSymbol.flags & ts.SymbolFlags.Alias) !== 0;
 	const publicDeclarations = publicSymbol.declarations ?? [];
@@ -564,7 +625,7 @@ function resolveBeforeToolCallResultTarget(checker, indexFile, definingFile) {
 		throw new Error("BeforeToolCallResult target is not the real interface declaration");
 	}
 	if (isAlias && (publicDeclarations.length === 0 || publicDeclarations.some((declaration) => declaration.getSourceFile() !== indexFile))) {
-		throw new Error("BeforeToolCallResult alias declaration escaped the real package index");
+		throw new Error("BeforeToolCallResult alias declaration escaped the agent-core package index");
 	}
 	if (!isAlias && (publicDeclarations.length === 0 || publicDeclarations.some((declaration) => declaration.getSourceFile() !== definingFile))) {
 		throw new Error("BeforeToolCallResult wildcard export does not resolve to the defining module");
@@ -575,19 +636,18 @@ function resolveBeforeToolCallResultTarget(checker, indexFile, definingFile) {
 function assertBeforeToolCallResultProperties(checker, target, definingFile) {
 	const properties = checker.getDeclaredTypeOfSymbol(target).getProperties();
 	const names = properties.map((property) => property.name);
-	if (names.join("\\0") !== "block\\0reason\\0terminate") {
+	if (names.join("\\0") !== "block\\0reason") {
 		throw new Error(`BeforeToolCallResult properties differ: ${names.join(",")}`);
 	}
 	assertOptionalPropertyType(checker, properties[0], definingFile, ts.TypeFlags.Boolean, "BeforeToolCallResult.block");
 	assertOptionalPropertyType(checker, properties[1], definingFile, ts.TypeFlags.String, "BeforeToolCallResult.reason");
-	assertOptionalPropertyType(checker, properties[2], definingFile, ts.TypeFlags.Boolean, "BeforeToolCallResult.terminate");
 }
 
 function proveBeforeToolCallResultExport(options) {
 	const program = ts.createProgram({ rootNames: [publicIndexPath, definingTypesPath], options });
-	const indexFile = sourceFileAt(program, publicIndexPath, "real agent package index");
+	const indexFile = sourceFileAt(program, publicIndexPath, "agent-core package index");
 	const definingFile = sourceFileAt(program, definingTypesPath, "real agent types module");
-	assertNoSourceDiagnostics(program, indexFile, "real agent package index");
+	assertNoSourceDiagnostics(program, indexFile, "agent-core package index");
 	assertNoSourceDiagnostics(program, definingFile, "real agent types module");
 
 	const target = resolveBeforeToolCallResultTarget(program.getTypeChecker(), indexFile, definingFile);
@@ -597,9 +657,10 @@ function proveBeforeToolCallResultExport(options) {
 
 function createExcessPropertyFixture() {
 	const temporaryDirectory = mkdtempSync(join(tmpdir(), "pi-before-tool-call-result-excess-"));
-	const fixturePath = join(temporaryDirectory, "excess-property.ts");
-	writeFileSync(fixturePath, excessPropertyFixtureSource, "utf8");
-	return { temporaryDirectory, fixturePath };
+	const fixturePath = join(temporaryDirectory, "excess-property.mts");
+	const source = excessPropertyFixtureSource(relative(temporaryDirectory, publicIndexPath));
+	writeFileSync(fixturePath, source, "utf8");
+	return { temporaryDirectory, fixturePath, source };
 }
 
 function createExcessPropertyProgram(options, fixturePath) {
@@ -617,7 +678,9 @@ function assertNoExcessPropertySyntaxDiagnostics(program, sourceFile) {
 function readSingleExcessPropertyDiagnostic(program, sourceFile) {
 	const diagnostics = program.getSemanticDiagnostics(sourceFile);
 	if (diagnostics.length !== 1) {
-		throw new Error(`unexpected excess-property semantic diagnostic count: ${diagnostics.length}`);
+		throw new Error(
+			`unexpected excess-property semantic diagnostic count: ${diagnostics.length}\n${formatDiagnostics(diagnostics)}`,
+		);
 	}
 	return diagnostics[0];
 }
@@ -631,9 +694,9 @@ function assertExcessPropertyDiagnosticKind(diagnostic) {
 	}
 }
 
-function assertExcessPropertyDiagnosticSpan(diagnostic, sourceFile) {
+function assertExcessPropertyDiagnosticSpan(diagnostic, sourceFile, fixtureSource) {
 	const expectedText = "extra";
-	const expectedStart = excessPropertyFixtureSource.indexOf(expectedText);
+	const expectedStart = fixtureSource.indexOf(expectedText);
 	const actualText = diagnostic.start === undefined
 		? ""
 		: sourceFile.text.slice(diagnostic.start, diagnostic.start + (diagnostic.length ?? 0));
@@ -659,7 +722,7 @@ function proveFreshExcessPropertyDiagnostic(options) {
 		assertNoExcessPropertySyntaxDiagnostics(program, sourceFile);
 		const diagnostic = readSingleExcessPropertyDiagnostic(program, sourceFile);
 		assertExcessPropertyDiagnosticKind(diagnostic);
-		assertExcessPropertyDiagnosticSpan(diagnostic, sourceFile);
+		assertExcessPropertyDiagnosticSpan(diagnostic, sourceFile, fixture.source);
 	} finally {
 		rmSync(fixture.temporaryDirectory, { recursive: true, force: true });
 	}
@@ -672,8 +735,8 @@ function validateSourceLock() {
 	if (typeof sourceLock.commit !== "string" || !/^[0-9a-f]{40}$/.test(sourceLock.commit)) {
 		throw new Error("source lock commit must be a 40-character hexadecimal string");
 	}
-	if (sourceLock.sourcePackage !== "@earendil-works/pi-protocol") {
-		throw new Error("source lock package is not the pinned Pi protocol package");
+	if (sourceLock.sourcePackage !== "@earendil-works/pi-coding-agent") {
+		throw new Error("source lock package is not the pinned coding-agent package");
 	}
 	if (typeof sourceLock.sourceVersion !== "string" || sourceLock.sourceVersion.length === 0) {
 		throw new Error("source lock version must be a non-empty string");
@@ -695,7 +758,7 @@ function runTypecheck(fixturePath) {
 
 function typecheckFixture() {
 	const temporaryDirectory = mkdtempSync(join(tmpdir(), "pi-public-index-typecheck-"));
-	const fixturePath = join(temporaryDirectory, "public-index-types.ts");
+	const fixturePath = join(temporaryDirectory, "public-index-types.mts");
 	writeFileSync(fixturePath, fixtureSource, "utf8");
 	try {
 		return runTypecheck(fixturePath);
@@ -715,7 +778,7 @@ try {
 		proveFreshExcessPropertyDiagnostic(options);
 		console.log(`compiler=${exportProof.compilerVersion}`);
 		console.log("BeforeToolCallResult export: real-index wildcard -> packages/agent-core/src/types.ts");
-		console.log("BeforeToolCallResult properties: block, reason, terminate; optional, writable");
+		console.log("BeforeToolCallResult properties: block, reason; optional, writable");
 		console.log(`exactOptionalPropertyTypes=${exportProof.exactOptionalPropertyTypes}`);
 		console.log("BeforeToolCallResult runtime interface identity: not claimed; source-shaped records only");
 		process.exitCode = 0;

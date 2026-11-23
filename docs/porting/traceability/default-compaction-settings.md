@@ -1,16 +1,16 @@
 # DEFAULT_COMPACTION_SETTINGS traceability
 
-Pinned source: `packages/agent/src/harness/compaction/compaction.ts:162-166` and package export `packages/agent/src/index.ts:58-75`, commit `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/agent-core/src/harness/compaction/compaction.ts` and `packages/agent-core/src/index.ts` at `258073c32`.
 
 | Source | Observable contract | Rust status |
 |---|---|---|
-| `compaction.ts:162-166` | One exported mutable object with `enabled: true`, `reserveTokens: 16384`, `keepRecentTokens: 20000` | Deferred: no approved safe Rust API representation currently preserves both direct package-level object access and shared mutable identity |
-| `index.ts:58-75` | Package export is the object itself, not a factory | No Rust fallback or alternate export added |
+| `CompactionSettings` and `DEFAULT_COMPACTION_SETTINGS` | Mutable object with `enabled: true`, `reserveTokens: 16384`, `keepRecentMessages: 20`; package index exports the object | `pi_agent_core::harness::compaction::DEFAULT_COMPACTION_SETTINGS` and Rust index exports carry the same field names and values; `compaction::default_compaction_settings_match_the_source_values` verifies the value |
+| Package export | Callers can mutate and observe the same object identity | Not represented by the Rust `const` API; no factory or unsafe mutable global is added |
 
-## Evidence
+## Evidence boundary
 
-`/tmp/pi-rust-default-compaction-settings-probe.out` imports the pinned package export, records the initial values, mutates `reserveTokens` and `keepRecentTokens`, and records `reserveTokens: 0`, `keepRecentTokens: null`, and `sameObject: true` in the same process. This proves mutation is observable through the shared export. `null` is invalid at the approved typed Rust boundary and intentionally excluded.
+The old `/tmp/pi-rust-default-compaction-settings-probe.out` used the pre-repin `keepRecentTokens` field. Do not use its `null` result as evidence for the 258073c32 source. Current field names and values come from the pinned source and the focused Rust value test.
 
-## Discrepancy
+## Open discrepancy
 
-A Rust `const` value is copied at each use and cannot provide one shared mutable object identity; a factory changes export shape and identity semantics. `static mut` would require unsafe access. Independent audit at clean HEAD `859641f` confirmed the classification. The discrepancy remains recorded rather than silently selecting either behavior.
+Rust matches the current default value but does not model a shared mutable JavaScript object or direct package-level JavaScript export. See [spec](../../specs/default-compaction-settings.md).

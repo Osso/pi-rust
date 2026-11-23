@@ -2,6 +2,7 @@ use pi_agent_core::harness::utils::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, GREP_MAX_LINE_LENGTH, TruncatedBy, TruncatedLine, TruncationOptions,
     TruncationResult, format_size, truncate_head, truncate_line, truncate_tail,
 };
+use pi_agent_core::slice_head;
 
 const TRUNCATION_MARKER: &str = "... [truncated]";
 
@@ -93,18 +94,12 @@ fn format_size_matches_byte_kilobyte_and_megabyte_thresholds() {
 }
 
 #[test]
-fn head_counts_terminal_empty_line_while_tail_does_not() {
+fn final_newline_does_not_consume_line_or_byte_limits() {
     let content = "é\r\n🙂\n";
 
     assert_eq!(
         truncate_head(content, options(2, 9)),
-        result(
-            "é\r\n🙂",
-            Some(TruncatedBy::Lines),
-            counts(3, 9, 2, 8),
-            NO_FLAGS,
-            options(2, 9)
-        )
+        result(content, None, counts(2, 9, 2, 9), NO_FLAGS, options(2, 9))
     );
     assert_eq!(
         truncate_tail(content, options(2, 9)),
@@ -113,26 +108,14 @@ fn head_counts_terminal_empty_line_while_tail_does_not() {
 }
 
 #[test]
-fn empty_input_still_has_one_split_line_and_zero_limits_truncate_it() {
+fn empty_input_has_no_lines_and_fits_zero_limits() {
     assert_eq!(
         truncate_head("", options(0, 0)),
-        result(
-            "",
-            Some(TruncatedBy::Lines),
-            counts(1, 0, 0, 0),
-            NO_FLAGS,
-            options(0, 0)
-        )
+        result("", None, counts(0, 0, 0, 0), NO_FLAGS, options(0, 0))
     );
     assert_eq!(
         truncate_tail("", options(0, 0)),
-        result(
-            "",
-            Some(TruncatedBy::Lines),
-            counts(1, 0, 0, 0),
-            NO_FLAGS,
-            options(0, 0)
-        )
+        result("", None, counts(0, 0, 0, 0), NO_FLAGS, options(0, 0))
     );
 }
 
@@ -316,14 +299,21 @@ fn truncate_line_supports_zero_and_custom_ascii_limits() {
 }
 
 #[test]
-fn truncate_line_slices_utf16_units_even_inside_a_scalar() {
+fn truncate_line_does_not_split_a_surrogate_pair() {
     assert_eq!(
         truncate_line("🙂x", Some(1.0)),
         TruncatedLine {
-            text: pi_js_compat::js_json::JsString::from_utf16(vec![0xd83d]) + TRUNCATION_MARKER,
+            text: TRUNCATION_MARKER.into(),
             was_truncated: true,
         }
     );
+}
+
+#[test]
+fn root_slice_head_keeps_surrogate_pairs_whole() {
+    assert_eq!(slice_head("🙂x", 1.0), "");
+    assert_eq!(slice_head("🙂x", 2.0), "🙂");
+    assert_eq!(slice_head("🙂x", 3.0), "🙂x");
 }
 
 #[test]

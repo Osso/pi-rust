@@ -187,6 +187,30 @@ fn capture_json(result: Result<pi_agent_core::harness::utils::ShellCaptureResult
 }
 
 #[tokio::test]
+async fn retains_chunks_needed_for_tail_truncation() {
+    let root = tempfile::tempdir().unwrap();
+    let file = Arc::new(Mutex::new(JsString::default()));
+    let env: Arc<dyn ExecutionEnv> = Arc::new(CaptureEnv {
+        inner: NodeExecutionEnv::new(NodeExecutionEnvOptions {
+            cwd: root.path().to_str().unwrap().into(),
+            shell_path: None,
+            shell_env: Default::default(),
+        }),
+        request: json!({"chunks": ["xx\n".repeat(40_000), "done\n"]}),
+        file: Arc::clone(&file),
+    });
+
+    let result = execute_shell_with_capture(&env, &"ignored".into(), ShellCaptureOptions::default())
+        .await
+        .unwrap();
+    let output = result.output.to_utf8().unwrap();
+
+    assert!(result.truncated);
+    assert!(output.ends_with("xx\nxx\ndone"));
+    assert!(output.split('\n').count() > 1_000);
+}
+
+#[tokio::test]
 async fn chunk_retention_spill_errors_callbacks_and_cancellation_match_frozen() {
     let mut oracle = oracle::TsOracle::spawn(
         "agent-core-shell-capture-oracle.ts",

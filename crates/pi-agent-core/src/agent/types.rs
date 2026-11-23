@@ -560,6 +560,7 @@ pub struct AgentLoopConfig {
     pub prepare_next_turn: Option<PrepareNextTurnHook>,
     pub get_steering_messages: Option<MessageQueueHook>,
     pub get_follow_up_messages: Option<MessageQueueHook>,
+    pub should_interrupt_after_block: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Default: [`ToolExecutionMode::Parallel`].
     pub tool_execution: ToolExecutionMode,
     pub before_tool_call: Option<BeforeToolCallHook>,
@@ -578,6 +579,7 @@ impl AgentLoopConfig {
             prepare_next_turn: None,
             get_steering_messages: None,
             get_follow_up_messages: None,
+            should_interrupt_after_block: None,
             tool_execution: ToolExecutionMode::Parallel,
             before_tool_call: None,
             after_tool_call: None,

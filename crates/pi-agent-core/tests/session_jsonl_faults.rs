@@ -18,6 +18,7 @@ struct Case {
     kind: &'static str,
     action: &'static str,
     fault: Option<FaultRule>,
+    missing_final_newline: bool,
 }
 fn base_entries() -> Vec<JsValue> {
     vec![
@@ -83,12 +84,14 @@ fn files(root: &std::path::Path) -> JsValue {
 async fn storage_case(case: Case, root: &std::path::Path, ids: IdGenerator) -> JsValue {
     let path: JsString = root.join("session.jsonl").to_str().unwrap().into();
     if case.action != "create" {
+        let final_newline = if case.missing_final_newline { "" } else { "\n" };
         std::fs::write(
             path.to_utf8().unwrap(),
             format!(
-                "{}\n{}\n",
+                "{}\n{}{}",
                 stringify_lossless(&header()),
-                stringify_lossless(&base_entries()[0])
+                stringify_lossless(&base_entries()[0]),
+                final_newline
             ),
         )
         .unwrap();
@@ -225,6 +228,7 @@ fn cases() -> Vec<Case> {
                     rejected: false,
                     code,
                 }),
+                missing_final_newline: false,
             });
         }
         if method != "joinPath" {
@@ -238,6 +242,7 @@ fn cases() -> Vec<Case> {
                     rejected: true,
                     code: FileErrorCode::PermissionDenied,
                 }),
+                missing_final_newline: false,
             });
         }
         if ["writeFile", "appendFile", "remove"].contains(&method) {
@@ -251,6 +256,7 @@ fn cases() -> Vec<Case> {
                     rejected: false,
                     code: FileErrorCode::PermissionDenied,
                 }),
+                missing_final_newline: false,
             });
         }
     }
@@ -271,6 +277,27 @@ fn cases() -> Vec<Case> {
             kind,
             action,
             fault: None,
+            missing_final_newline: false,
+        });
+    }
+    for action in ["append", "leaf"] {
+        cases.push(Case {
+            kind: "storage",
+            action,
+            fault: None,
+            missing_final_newline: true,
+        });
+        cases.push(Case {
+            kind: "storage",
+            action,
+            fault: Some(FaultRule {
+                method: "appendFile",
+                nth: 1,
+                after: false,
+                rejected: false,
+                code: FileErrorCode::PermissionDenied,
+            }),
+            missing_final_newline: true,
         });
     }
     cases
@@ -317,15 +344,16 @@ async fn jsonl_storage_and_repository_filesystem_failures_preserve_errors_disk_a
         let fault = case
             .fault
             .map(|rule| json!({"method":rule.method,"nth":rule.nth,"after":rule.after,"rejected":rule.rejected,"code":rule.code.as_str()}));
-        let input = json!({"kind":case.kind,"action":case.action,"root":root.path(),"fault":fault,"message":fault_message(),"header":header(),"base":base_entries(),"append":append_entry()});
+        let input = json!({"kind":case.kind,"action":case.action,"root":root.path(),"fault":fault,"message":fault_message(),"header":header(),"base":base_entries(),"append":append_entry(),"missingFinalNewline":case.missing_final_newline});
         let expected = oracle.request(&input);
         assert_eq!(
             actual,
             expected,
-            "kind={} action={} fault={}",
+            "kind={} action={} fault={} missingFinalNewline={}",
             case.kind,
             case.action,
-            stringify_lossless(&input["fault"])
+            stringify_lossless(&input["fault"]),
+            case.missing_final_newline
         );
     }
 }

@@ -4,7 +4,9 @@ pub mod agent_loop;
 pub mod proxy;
 #[path = "agent.rs"]
 pub mod runtime;
+mod steering_interruption;
 mod stream_fn;
+mod tool_result_cap;
 pub mod types;
 
 pub use agent_loop::{
@@ -16,6 +18,8 @@ pub use runtime::{
     Agent, AgentInitialState, AgentListener, AgentMessageIdentity, AgentOptions, AgentStateIdentity, ContinueOptions,
     PrepareNextTurnSignalHook, PromptInput,
 };
+pub use steering_interruption::STEERING_INTERRUPTION_NOTE;
+pub use tool_result_cap::is_tool_result_text_too_large;
 pub use types::{
     AfterToolCallContext, AfterToolCallHook, AfterToolCallResult, AgentContext, AgentError, AgentEvent,
     AgentLoopConfig, AgentLoopTurnUpdate, AgentMessage, AgentState, AgentTool, AgentToolCall,

@@ -17,3 +17,9 @@ DISCREPANCY preserved: generated quoted `__proto__` keys change prototype rather
 The frozen script has no exported parseOpenRouterImageModels, no strict option/parser, no early deduplication or custom field validation, and no HTTP status check. Removed those native behaviors. Retired parser-only/required-name/wrong-field/strict CLI fixtures and the malformed-sort fault matrix; these tested old-only interfaces or approved pathological exclusions, not the frozen script. The prototype fixture now runs through the real workflow instead of the removed parser API. HTTP tests prove empty artifact and success status both with no arguments and with ignored `--strict`.
 
 Oracle no longer imports the auto-running script into the JSONL process. It copies exact source bytes to an isolated temporary package and executes them with an injected fetch; generated module is then evaluated for the complete value/order comparison. No provider request is made. The original baseline failed at oracle framing; after that was corrected, the unchanged workflow assertion reproduced native Fetched1 versus frozen Fetched2 for duplicates (`/tmp/ai-image-script-red.log`).
+
+## Re-pin 258073c32
+
+- VERIFIED: the only source delta rewraps the `input_modalities` filter inside `new Set`; it adds no conditions, field changes, or runtime operations.
+- INFERRED: the existing Rust generator and frozen workflow proofs remain valid because the executable expression is unchanged. No implementation edit or new behavioral test is needed.
+- VERIFIED: the script's `main` fetches live OpenRouter data and overwrites `src/image-models.generated.ts`; the generator was not invoked. Existing oracle tests inject `fetch`, so they do not make a provider request.

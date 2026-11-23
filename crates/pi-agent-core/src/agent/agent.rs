@@ -13,6 +13,7 @@ use pi_js_compat::js_json::JsString;
 use tokio::sync::Notify;
 
 use crate::agent::agent_loop::{AgentEventSink, run_agent_loop, run_agent_loop_continue};
+use crate::agent::steering_interruption::{has_tool_call, update_block_open};
 use crate::agent::stream_fn::default_stream_fn;
 use crate::agent::types::{
     AfterToolCallHook, AgentContext, AgentError, AgentEvent, AgentLoopConfig, AgentLoopTurnUpdate, AgentMessage,
@@ -157,8 +158,8 @@ impl PendingMessageQueue {
         }
     }
 
-    fn clear(&mut self) {
-        self.messages.clear();
+    fn clear(&mut self) -> Vec<AgentMessage> {
+        std::mem::take(&mut self.messages)
     }
 }
 
@@ -247,6 +248,9 @@ struct AgentStorage {
     state: AgentState,
     model_generation: u64,
     message_tokens: Vec<AgentMessageIdentity>,
+    block_open: bool,
+    interrupt_after_block: bool,
+    turn_open: bool,
 }
 impl AgentStorage {
     fn new(state: AgentState) -> Self {
@@ -259,6 +263,9 @@ impl AgentStorage {
             state,
             model_generation: 0,
             message_tokens,
+            block_open: false,
+            interrupt_after_block: false,
+            turn_open: false,
         }
     }
     fn append_message(&mut self, message: AgentMessage) -> AgentMessageIdentity {
@@ -766,12 +773,22 @@ impl Agent {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = session_id;
     }
 
-    /// Queues a steering message and interrupts the active model request.
+    /// Queues a steering message and ends an interruptible content block before stopping the request.
     pub fn steer(&self, message: AgentMessage) {
         self.queue_lock(&self.inner.steering_queue).enqueue(message);
-        if self.state_lock().is_model_request_active
-            && let Some(run) = self.active_run_lock().as_ref()
-        {
+        let should_abort_request = {
+            let mut storage = self.state_lock();
+            if !storage.is_model_request_active {
+                return;
+            }
+            if storage.block_open && !has_tool_call(storage.streaming_message.as_ref()) {
+                storage.interrupt_after_block = true;
+                false
+            } else {
+                true
+            }
+        };
+        if should_abort_request && let Some(run) = self.active_run_lock().as_ref() {
             run.token.abort(None);
         }
     }
@@ -789,9 +806,10 @@ impl Agent {
         self.queue_lock(&self.inner.follow_up_queue).clear();
     }
 
-    pub fn clear_all_queues(&self) {
-        self.clear_steering_queue();
-        self.clear_follow_up_queue();
+    pub fn clear_all_queues(&self) -> Vec<AgentMessage> {
+        let steering = self.queue_lock(&self.inner.steering_queue).clear();
+        let follow_up = self.queue_lock(&self.inner.follow_up_queue).clear();
+        steering.into_iter().chain(follow_up).collect()
     }
 
     pub fn has_queued_messages(&self) -> bool {
@@ -853,11 +871,12 @@ impl Agent {
             return Err(AgentError::already_processing_continue());
         }
         let last_message = self.state_lock().messages.last().cloned();
-        let Some(last_message) = last_message else {
-            return Err(AgentError::no_messages_to_continue());
-        };
 
-        if options.process_queued_messages_first || last_message.role() == "assistant" {
+        if options.process_queued_messages_first
+            || last_message
+                .as_ref()
+                .is_some_and(|message| message.role() == "assistant")
+        {
             let queued_steering = self.queue_lock(&self.inner.steering_queue).drain();
             if !queued_steering.is_empty() {
                 return self.run_prompt_messages(queued_steering, true).await;
@@ -868,6 +887,9 @@ impl Agent {
             }
         }
 
+        if last_message.is_none() {
+            return Err(AgentError::no_messages_to_continue());
+        }
         self.run_continuation().await
     }
 
@@ -922,6 +944,9 @@ impl Agent {
         state.is_model_request_active = false;
         state.streaming_message = None;
         state.error_message = None;
+        state.block_open = false;
+        state.interrupt_after_block = false;
+        state.turn_open = false;
         Ok(())
     }
 
@@ -942,6 +967,9 @@ impl Agent {
         let error_message = CallbackError::from_error(error.message().clone(), error)
             .error_or_string_message()
             .map_err(AgentError::from)?;
+        if !self.state_lock().turn_open {
+            self.process_events(AgentEvent::TurnStart).await?;
+        }
         let partial = self
             .state_lock()
             .streaming_message
@@ -1005,6 +1033,9 @@ impl Agent {
             state.is_model_request_active = false;
             state.streaming_message = None;
             state.pending_tool_calls.clear();
+            state.block_open = false;
+            state.interrupt_after_block = false;
+            state.turn_open = false;
         }
         if let Some(run) = run {
             run.handle.finish();
@@ -1039,6 +1070,10 @@ impl Agent {
             prepare_next_turn: self.build_prepare_next_turn_hook(),
             get_steering_messages,
             get_follow_up_messages,
+            should_interrupt_after_block: Some({
+                let agent = self.clone();
+                Arc::new(move || agent.state_lock().interrupt_after_block)
+            }),
             tool_execution: *self
                 .inner
                 .tool_execution
@@ -1143,9 +1178,18 @@ impl Agent {
             let mut message_identity = None;
             match &event {
                 AgentEvent::ModelRequestStart => state.is_model_request_active = true,
-                AgentEvent::ModelRequestEnd => state.is_model_request_active = false,
-                AgentEvent::MessageStart { message } | AgentEvent::MessageUpdate { message, .. } => {
+                AgentEvent::ModelRequestEnd => {
+                    state.is_model_request_active = false;
+                    state.block_open = false;
+                    state.interrupt_after_block = false;
+                }
+                AgentEvent::MessageStart { message } => state.streaming_message = Some(message.clone()),
+                AgentEvent::MessageUpdate {
+                    message,
+                    assistant_message_event,
+                } => {
                     state.streaming_message = Some(message.clone());
+                    state.block_open = update_block_open(state.block_open, assistant_message_event);
                 }
                 AgentEvent::MessageEnd { message } => {
                     state.streaming_message = None;
@@ -1157,7 +1201,9 @@ impl Agent {
                 AgentEvent::ToolExecutionEnd { tool_call_id, .. } => {
                     state.pending_tool_calls.shift_remove(tool_call_id);
                 }
+                AgentEvent::TurnStart => state.turn_open = true,
                 AgentEvent::TurnEnd { message, .. } => {
+                    state.turn_open = false;
                     if let Some(assistant) = message.as_assistant()
                         && let Some(error_message) = &assistant.error_message
                         && !error_message.is_empty()

@@ -270,33 +270,72 @@ async fn proxy_events(
         .await
         .map_err(|error| error.message)?;
 
-    if !(200..300).contains(&response.status) {
-        let mut body = Vec::new();
-        while let Some(chunk) = read_proxy_chunk(response.body.as_mut(), &options.signal).await {
-            match chunk {
-                Ok(chunk) => body.extend(chunk),
-                Err(_) => {
-                    // Frozen response.json() failures preserve the HTTP status,
-                    // even if an earlier chunk contained a parseable error body.
-                    body.clear();
-                    break;
-                }
-            }
-        }
-        return Err(proxy_error_message(response.status, &response.status_text, &body));
+    read_proxy_error_body(
+        response.status,
+        &response.status_text,
+        response.body.as_mut(),
+        &options.signal,
+    )
+    .await?;
+    read_proxy_stream(response.status, response.body.as_mut(), &options.signal, sender, state).await
+}
+
+async fn read_proxy_error_body(
+    status: u16,
+    status_text: &str,
+    body: &mut dyn HttpBody,
+    signal: &Option<AbortSignal>,
+) -> Result<(), JsString> {
+    if (200..300).contains(&status) {
+        return Ok(());
     }
 
-    let mut buffer: Vec<u8> = Vec::new();
-    while let Some(chunk) = read_proxy_chunk(response.body.as_mut(), &options.signal).await {
-        if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+    let mut body_bytes = Vec::new();
+    while let Some(chunk) = read_proxy_chunk(body, signal).await {
+        match chunk {
+            Ok(chunk) => body_bytes.extend(chunk),
+            Err(_) => {
+                // Frozen response.json() failures preserve the HTTP status,
+                // even if an earlier chunk contained a parseable error body.
+                body_bytes.clear();
+                break;
+            }
+        }
+    }
+    Err(proxy_error_message(status, status_text, &body_bytes))
+}
+
+async fn read_proxy_stream(
+    status: u16,
+    body: &mut dyn HttpBody,
+    signal: &Option<AbortSignal>,
+    sender: &AssistantMessageEventSender,
+    state: &mut PartialState,
+) -> Result<(), JsString> {
+    // Fetch represents these successful HTTP statuses with a null response body.
+    if matches!(status, 204 | 205) {
+        return Err("Proxy response body is missing".into());
+    }
+
+    let mut buffer = Vec::new();
+    let mut saw_terminal_event = false;
+    while let Some(chunk) = read_proxy_chunk(body, signal).await {
+        if signal.as_ref().is_some_and(AbortSignal::aborted) {
             return Err("Request aborted by user".into());
         }
         buffer.extend(chunk.map_err(|error| error.message)?);
-        drain_lines(&mut buffer, sender, state)?;
+        drain_lines(&mut buffer, sender, state, &mut saw_terminal_event)?;
     }
 
-    if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+    let trailing_line = String::from_utf8_lossy(&buffer);
+    if !pi_js_compat::string::js_trim(&trailing_line).is_empty() {
+        process_proxy_line(&buffer, sender, state, &mut saw_terminal_event)?;
+    }
+    if signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err("Request aborted by user".into());
+    }
+    if !saw_terminal_event {
+        return Err("Connection closed by proxy server before the response completed".into());
     }
     Ok(())
 }
@@ -343,27 +382,48 @@ fn drain_lines(
     buffer: &mut Vec<u8>,
     sender: &AssistantMessageEventSender,
     state: &mut PartialState,
+    saw_terminal_event: &mut bool,
 ) -> Result<(), JsString> {
     while let Some(line_feed) = buffer.iter().position(|byte| *byte == b'\n') {
         let line: Vec<u8> = buffer.drain(..=line_feed).collect();
-        let line = if std::mem::take(&mut state.decoder_at_start) {
-            line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&line)
-        } else {
-            &line
-        };
-        let line = String::from_utf8_lossy(line);
-        let Some(data) = line.strip_prefix("data: ") else {
-            continue;
-        };
-        let data = pi_js_compat::string::js_trim(data);
-        if data.is_empty() {
-            continue;
+        process_proxy_line(&line, sender, state, saw_terminal_event)?;
+    }
+    Ok(())
+}
+
+fn process_proxy_line(
+    line_bytes: &[u8],
+    sender: &AssistantMessageEventSender,
+    state: &mut PartialState,
+    saw_terminal_event: &mut bool,
+) -> Result<(), JsString> {
+    let line_bytes = if std::mem::take(&mut state.decoder_at_start) {
+        line_bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(line_bytes)
+    } else {
+        line_bytes
+    };
+    let line = String::from_utf8_lossy(line_bytes);
+    let Some(data) = line.strip_prefix("data: ") else {
+        return Ok(());
+    };
+    let data = pi_js_compat::string::js_trim(data);
+    if data.is_empty() || data == "[DONE]" {
+        return Ok(());
+    }
+    let value = pi_js_compat::js_json::parse_lossless(data)
+        .map_err(|error| pi_js_compat::js_format!("Invalid proxy SSE JSON payload: {}", error.message()))?;
+    if !value.is_object() || !value.get("type").is_some_and(JsValue::is_string) {
+        return Err("Invalid proxy SSE payload: expected JSON object with string type".into());
+    }
+    let proxy_event = decode_proxy_event(&value).map_err(|error| JsString::from(error.to_string()))?;
+    if let Some(event) = process_proxy_event(proxy_event, state)? {
+        if matches!(
+            &event,
+            AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. }
+        ) {
+            *saw_terminal_event = true;
         }
-        let value = pi_js_compat::js_json::parse_lossless(data).map_err(|error| error.message().clone())?;
-        let proxy_event = decode_proxy_event(&value).map_err(|error| JsString::from(error.to_string()))?;
-        if let Some(event) = process_proxy_event(proxy_event, state)? {
-            sender.push(event);
-        }
+        sender.push(event);
     }
     Ok(())
 }

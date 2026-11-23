@@ -1,6 +1,6 @@
 # Agent core API
 
-Reference: immutable `4f9e6f8a4`, `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
+Reference: `258073c32` (re-pinned from `4f9e6f8a4`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
 
 - Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`.
 - A run failure preserves the current assistant partial, including content/usage/identity; emit `message_start` only when no assistant partial exists.
@@ -26,5 +26,18 @@ Reference: immutable `4f9e6f8a4`, `packages/agent-core/src/{agent-loop,agent,typ
 - Before-tool results expose only block/reason. Blocking never terminates a batch; an empty reason uses the default blocked message.
 - Agent tool update callbacks can fail synchronously. Definitions may catch that failure or propagate it; a failed partial-output spill must not override a later recovered final result. Event/timer throws route through the existing process-level uncaught handler, not an execute rejection.
 - Agent tool results expose content/details/isError/terminate only. No usage or added-tool-name metadata injection; coding-agent wrappers return the tool's value without active-tool diffing.
+
+## Re-pin 258073c32 contract delta
+
+- [x] When steering arrives during a thinking or text block on a tool-free assistant message, let that block end, abort only the provider request, retain the completed block, append `(Interrupted by a steering message.)`, and process the queued steering message. Steering before a block or during a tool-call response aborts at once. Tests: `agent::steering_waits_for_a_thinking_block_and_replays_its_completed_content`, `agent::steering_waits_for_a_text_block_and_replays_its_completed_content`, `agent::steering_aborts_before_a_block_and_during_a_tool_call`.
+- [x] If an active tool batch is aborted, emit a result and execution start/end events for every tool call. Do not execute calls that have not started. Test: `agent_loop::aborted_tool_batches_emit_results_for_every_call`.
+- [x] Preserve explicit `null` from `afterToolCall` as tool-result details. Test: `agent_loop::after_tool_call_can_replace_details_with_null`.
+- [x] Cap tool text at 11,264 UTF-8 bytes or 2,010 lines, and cap serialized details independently at 1 MiB. Tests: the `agent_loop::caps_tool_result_text_*`, `caps_tool_result_details_with_a_capped_preview`, and `js_details_at_storage_boundary_are_not_truncated` tests.
+- [x] `clear_all_queues` returns removed steering messages before removed follow-up messages. With `process_queued_messages_first`, continuation can start from an empty transcript when queued messages exist. Tests: `agent_continue_queue::clear_all_queues_returns_steering_then_follow_up_messages`, `agent_continue_queue::continues_an_empty_transcript_from_queued_steering`.
+- [x] After a restored tool batch closes its turn, emit a new `turn_start`; if failure occurs between turns, pair the failure's `turn_end` with a `turn_start`. Tests: `differential_agent_loop::agent_loop_scenarios_match_the_pinned_typescript_source`, `agent::abort_after_a_tool_batch_starts_a_paired_failure_turn`.
+- [x] Export `prefixIgnorePattern` through the package index. Rebase nested ignore rules without changing anchoring, negation, escaped markers, or literal prefix glob characters. Test: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning`, with root import in `public_entrypoints`.
+- [x] Export `sliceHead` through the package index. Return the requested UTF-16 prefix without splitting a valid surrogate pair. Tests: `truncate::root_slice_head_keeps_surrogate_pairs_whole`, `truncate::truncate_line_does_not_split_a_surrogate_pair`.
+
+- [x] Proxy SSE streams process the final unterminated event line, ignore `[DONE]`, and reject malformed or wrongly shaped payloads with frozen errors. Successful bodyless 204/205 responses report `Proxy response body is missing`; clean EOF without a `done` or `error` event fails. Tests: `proxy_eof_and_sse_framing_match_current_frozen`, `proxy_event_matrix_matches_frozen_module`.
 
 Scope excludes shared content/details losslessness. Other old-only harness/session/telemetry/tools/search exports await their owning slices. Proof status and remaining differences: [slice-1 traceability](../porting/traceability/agent-core-api-repin.md).

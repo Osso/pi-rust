@@ -14,9 +14,9 @@ fn parse_command_args_handles_quotes_delimiters_and_empty_tokens() {
     assert!(parse_command_args(" \t  \t").is_empty());
     assert_eq!(
         parse_command_args("  a\t\t'b c' \"d e\" pre'quoted'\"text\" 'f\"g' \"h'i\" '' \"\" "),
-        owned(&["a", "b c", "d e", "prequotedtext", "f\"g", "h'i"])
+        owned(&["a", "b c", "d e", "pre'quoted'\"text\"", "f\"g", "h'i", "", ""])
     );
-    assert_eq!(parse_command_args("'unterminated"), owned(&["unterminated"]));
+    assert_eq!(parse_command_args("'unterminated"), owned(&["'unterminated"]));
     assert_eq!(parse_command_args("a\\b \"c\\\\d\""), owned(&["a\\b", "c\\\\d"]));
 }
 
@@ -24,6 +24,28 @@ fn parse_command_args_handles_quotes_delimiters_and_empty_tokens() {
 fn parse_command_args_preserves_non_delimiter_content() {
     assert_eq!(parse_command_args("a\nb\rc\u{00a0}d"), owned(&["a\nb\rc\u{00a0}d"]));
     assert_eq!(parse_command_args("😀 e\u{301}\0,!?"), owned(&["😀", "e\u{301}\0,!?"]));
+}
+
+#[test]
+fn parse_command_args_matches_prompt_template_quote_boundaries() {
+    assert_eq!(
+        parse_command_args(r#"alpha "" beta ''"#),
+        owned(&["alpha", "", "beta", ""])
+    );
+    assert_eq!(
+        parse_command_args("why doesn't the user's cache work"),
+        owned(&["why", "doesn't", "the", "user's", "cache", "work"])
+    );
+    assert_eq!(
+        parse_command_args(r#"say "hello world"#),
+        owned(&["say", r#""hello"#, "world"])
+    );
+    assert_eq!(parse_command_args(r#""it's" 'x"#), owned(&["it's", "'x"]));
+    assert_eq!(parse_command_args(r#""quoted \"text\"""#), owned(&[r#"quoted "text""#]));
+    assert_eq!(
+        parse_command_args(r#""C:\dir\file" next"#),
+        owned(&[r#"C:\dir\file"#, "next"])
+    );
 }
 
 #[test]
@@ -56,32 +78,26 @@ fn substitute_args_replaces_slices_and_preserves_invalid_forms() {
 #[test]
 fn substitute_args_applies_passes_in_source_order() {
     let aggregate = owned(&["$ARGUMENTS", "tail"]);
-    assert_eq!(substitute_args("$1", &aggregate), "$ARGUMENTS tail");
+    assert_eq!(substitute_args("$1", &aggregate), "$ARGUMENTS");
 
     let at = owned(&["$@", "tail"]);
-    assert_eq!(substitute_args("$1", &at), "$@ tail");
-    assert_eq!(substitute_args("$ARGUMENTS", &at), "$@ tail tail");
+    assert_eq!(substitute_args("$1", &at), "$@");
+    assert_eq!(substitute_args("$ARGUMENTS", &at), "$@ tail");
 }
 
 #[test]
-fn substitute_args_expands_javascript_replacement_tokens() {
+fn substitute_args_keeps_javascript_replacement_tokens_literal() {
     let dollars = owned(&["$$"]);
-    assert_eq!(substitute_args("$ARGUMENTS", &dollars), "$");
+    assert_eq!(substitute_args("$ARGUMENTS", &dollars), "$$");
 
     let match_text = owned(&["$&"]);
-    assert_eq!(substitute_args("$ARGUMENTS", &match_text), "$ARGUMENTS");
+    assert_eq!(substitute_args("$ARGUMENTS", &match_text), "$&");
 
     let prefix = owned(&["$`"]);
-    assert_eq!(
-        substitute_args("x$ARGUMENTS y$ARGUMENTS z", &prefix),
-        "xx yx$ARGUMENTS y z",
-    );
+    assert_eq!(substitute_args("x$ARGUMENTS y$ARGUMENTS z", &prefix), "x$` y$` z",);
 
     let suffix = owned(&["$'"]);
-    assert_eq!(
-        substitute_args("x$ARGUMENTS y$ARGUMENTS z", &suffix),
-        "x y$ARGUMENTS z y z z",
-    );
+    assert_eq!(substitute_args("x$ARGUMENTS y$ARGUMENTS z", &suffix), "x$' y$' z",);
 
     let nonexistent_capture = owned(&["$1"]);
     assert_eq!(substitute_args("$ARGUMENTS", &nonexistent_capture), "$1");
@@ -90,7 +106,19 @@ fn substitute_args_expands_javascript_replacement_tokens() {
     assert_eq!(substitute_args("$ARGUMENTS", &nonexistent_named_capture), "$<name>");
 
     let at_prefix = owned(&["$`"]);
-    assert_eq!(substitute_args("x$@ y$@ z", &at_prefix), "xx yx$@ y z");
+    assert_eq!(substitute_args("x$@ y$@ z", &at_prefix), "x$` y$` z");
+}
+
+#[test]
+fn substitute_args_does_not_rescan_placeholders_inside_argument_values() {
+    assert_eq!(
+        substitute_args("Fix: $1", &owned(&["use $@ here", "b"])),
+        "Fix: use $@ here"
+    );
+    assert_eq!(
+        substitute_args("$ARGUMENTS", &owned(&["costs $1", "$ARGUMENTS"])),
+        "costs $1 $ARGUMENTS"
+    );
 }
 
 #[test]

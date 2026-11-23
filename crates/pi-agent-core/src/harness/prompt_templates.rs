@@ -302,60 +302,87 @@ fn push_file_info_diagnostic(diagnostics: &mut Vec<PromptTemplateDiagnostic>, er
     });
 }
 
-/// Parses ASCII-space/tab-delimited arguments, removing quotes and omitting empty tokens.
+/// Parses ASCII-space/tab-delimited arguments, removing quotes and preserving empty tokens.
 pub fn parse_command_args(input: impl Into<JsString>) -> Vec<JsString> {
+    const BACKSLASH: u16 = 0x5c;
+    const DOUBLE_QUOTE: u16 = 0x22;
+    const SINGLE_QUOTE: u16 = 0x27;
+    const SPACE: u16 = 0x20;
+    const TAB: u16 = 0x09;
+
     let input = input.into();
+    let units = input.units();
     let mut args = Vec::new();
     let mut current = JsString::default();
+    let mut in_arg = false;
     let mut quote = None;
-    for &unit in input.units() {
+    let mut quote_start = 0;
+    let mut index = 0;
+
+    while index < units.len() {
+        let unit = units[index];
         match quote {
+            Some(active) if unit == BACKSLASH && units.get(index + 1) == Some(&active) => {
+                current.push_unit(active);
+                index += 1;
+            }
             Some(active) if unit == active => quote = None,
             Some(_) => current.push_unit(unit),
-            None if unit == 0x22 || unit == 0x27 => quote = Some(unit),
-            None if unit == 0x20 || unit == 0x09 => push_nonempty_token(&mut args, &mut current),
-            None => current.push_unit(unit),
+            None if !in_arg && matches!(unit, DOUBLE_QUOTE | SINGLE_QUOTE) => {
+                quote = Some(unit);
+                quote_start = index;
+                in_arg = true;
+            }
+            None if matches!(unit, SPACE | TAB) => {
+                if in_arg {
+                    args.push(std::mem::take(&mut current));
+                    in_arg = false;
+                }
+            }
+            None => {
+                current.push_unit(unit);
+                in_arg = true;
+            }
         }
+        if quote.is_some() && index == units.len() - 1 {
+            quote = None;
+            current = JsString::from_utf16(vec![units[quote_start]]);
+            index = quote_start;
+        }
+        index += 1;
     }
-    push_nonempty_token(&mut args, &mut current);
+    if in_arg {
+        args.push(current);
+    }
     args
 }
 
-fn push_nonempty_token(args: &mut Vec<JsString>, current: &mut JsString) {
-    if !current.is_empty() {
-        args.push(std::mem::take(current));
-    }
-}
-
-/// Substitutes in frozen order; aggregate string replacements interpret JavaScript dollar tokens.
+/// Substitutes all placeholders in one pass; placeholder text inside arguments stays literal.
 pub fn substitute_args(content: impl Into<JsString>, args: &[JsString]) -> JsString {
     use pi_js_compat::js_regex::JsRegex;
-    let positional = JsRegex::new(r"\$(\d+)").expect("valid positional regex");
-    let result = positional.replace_all_with(content, |captures| {
-        let index = parse_position(&captures.get(1).expect("position capture").text());
-        index
+    let placeholders =
+        JsRegex::new(r"\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)").expect("valid prompt-template placeholder regex");
+    placeholders.replace_all_with(content, |captures| {
+        if let Some(start_capture) = captures.get(1) {
+            let start = parse_position(&start_capture.text()).saturating_sub(1).min(args.len());
+            let end = captures.get(2).map_or(args.len(), |length| {
+                start.saturating_add(parse_position(&length.text())).min(args.len())
+            });
+            return JsString::join(&args[start..end], " ");
+        }
+
+        let Some(placeholder) = captures.get(3).map(|capture| capture.text()) else {
+            return JsString::default();
+        };
+        if placeholder == "ARGUMENTS" || placeholder == "@" {
+            return JsString::join(args, " ");
+        }
+        parse_position(&placeholder)
             .checked_sub(1)
             .and_then(|index| args.get(index))
             .cloned()
             .unwrap_or_default()
-    });
-    let slices = JsRegex::new(r"\$\{@:(\d+)(?::(\d+))?\}").expect("valid slice regex");
-    let result = slices.replace_all_with(&result, |captures| {
-        let start = parse_position(&captures.get(1).expect("start capture").text())
-            .saturating_sub(1)
-            .min(args.len());
-        let end = captures.get(2).map_or(args.len(), |length| {
-            start.saturating_add(parse_position(&length.text())).min(args.len())
-        });
-        JsString::join(&args[start..end], " ")
-    });
-    let all_args = JsString::join(args, " ");
-    let arguments = JsRegex::new(r"\$ARGUMENTS")
-        .expect("valid arguments regex")
-        .replace_all(result, &all_args);
-    JsRegex::new(r"\$@")
-        .expect("valid aggregate regex")
-        .replace_all(arguments, all_args)
+    })
 }
 
 fn parse_position(text: &JsString) -> usize {

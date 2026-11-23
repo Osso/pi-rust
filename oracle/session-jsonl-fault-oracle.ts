@@ -26,6 +26,7 @@ interface Input {
 		rejected: boolean;
 		code: FileErrorCode;
 	} | null;
+	missingFinalNewline: boolean;
 }
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -183,11 +184,13 @@ async function runStorageCase(
 	api: StorageApi,
 ): Promise<unknown> {
 	const path = join(input.root, "session.jsonl");
-	if (input.action !== "create")
+	if (input.action !== "create") {
+		const finalNewline = input.missingFinalNewline ? "" : "\n";
 		writeFileSync(
 			path,
-			`${JSON.stringify(input.header)}\n${JSON.stringify(input.base[0])}\n`,
+			`${JSON.stringify(input.header)}\n${JSON.stringify(input.base[0])}${finalNewline}`,
 		);
+	}
 	const operation = storageOperation(input.action, api, fs, path);
 	if (operation) return { attempt: await observe(operation) };
 	return runStorageMutation(input, fs, real, api, path);

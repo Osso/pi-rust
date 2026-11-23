@@ -65,8 +65,18 @@ impl CaptureState {
         self.retained_units += text.len();
         self.chunks.push_back(text);
         // DISCREPANCY: frozen calls this outputBytes but counts UTF-16 units, not bytes.
-        while self.retained_units > DEFAULT_MAX_BYTES * 2 && self.chunks.len() > 1 {
-            self.retained_units -= self.chunks.pop_front().expect("nonempty chunks").len();
+        // Keep enough older output for truncate_tail to fill its retained suffix.
+        let max_retained_units = DEFAULT_MAX_BYTES * 2;
+        while self.chunks.len() > 1 {
+            let oldest_chunk_length = self.chunks.front().map_or(0, JsString::len);
+            if self.retained_units - oldest_chunk_length < max_retained_units {
+                break;
+            }
+
+            let Some(removed) = self.chunks.pop_front() else {
+                break;
+            };
+            self.retained_units -= removed.len();
         }
     }
 }
