@@ -8,8 +8,8 @@
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use std::sync::{Arc, Mutex};
 
-use pi_agent_core::AgentToolExecutionContext;
 use pi_agent_core::agent::{AgentTool, AgentToolResult, ToolError};
+use pi_agent_core::{AgentToolExecutionContext, is_tool_result_text_too_large};
 use pi_ai::request::BoxFuture;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use serde_json::Value;
@@ -40,10 +40,11 @@ pub fn cap_tool_result_output(
         }),
         "\n",
     );
-    let truncation = truncate_tail(&full_text, TruncationOptions::default());
-    if !truncation.truncated {
+    // Keep an existing continuation notice intact until the agent-loop hard cap is exceeded.
+    if !is_tool_result_text_too_large(&full_text) {
         return Ok(result);
     }
+    let truncation = truncate_tail(&full_text, TruncationOptions::default());
 
     if spill.full_output_path.is_none() {
         spill.full_output_path = Some(create_full_output_path()?);
@@ -217,17 +218,6 @@ pub(super) fn project_callback_tool_error(error: pi_js_compat::callback_error::C
 /// Wrap one definition into an [`AgentTool`] with the shared result cap.
 pub fn wrap_definition(definition: ToolDefinition, context_factory: Option<ToolContextFactory>) -> Arc<dyn AgentTool> {
     Arc::new(DefinitionTool::new(definition, context_factory))
-}
-
-/// Wrap definitions into [`AgentTool`]s with the shared result cap.
-pub fn wrap_definitions(
-    definitions: Vec<ToolDefinition>,
-    context_factory: Option<ToolContextFactory>,
-) -> Vec<Arc<dyn AgentTool>> {
-    definitions
-        .into_iter()
-        .map(|definition| wrap_definition(definition, context_factory.clone()))
-        .collect()
 }
 
 /// `wrapToolDefinition`: cap partial updates and the final result of an [`AgentTool`].
