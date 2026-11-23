@@ -149,6 +149,7 @@ async fn build_harness_with_runtime_observer(
     let fork_logs = Arc::clone(&logs);
     let shutdown_logs = Arc::clone(&logs);
     let shutdown_close_transcript_received = Arc::new(AtomicBool::new(false));
+    let shutdown_close_transcript_observer = Arc::clone(&shutdown_close_transcript_received);
     let extension_context: Arc<Mutex<Option<pi_coding_agent::core::extensions::ExtensionContext>>> =
         Arc::new(Mutex::new(None));
     let switch_context = Arc::clone(&extension_context);
@@ -234,7 +235,7 @@ async fn build_harness_with_runtime_observer(
             .unwrap();
             api.on_session_shutdown({
                 let shutdown_logs = Arc::clone(&shutdown_logs);
-                let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
+                let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_observer);
                 move |event: SessionShutdownEvent, _ctx: pi_coding_agent::core::extensions::ExtensionContext| {
                     let shutdown_logs = Arc::clone(&shutdown_logs);
                     let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
