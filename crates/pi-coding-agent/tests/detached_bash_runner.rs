@@ -848,7 +848,7 @@ fn activation_intent_is_removed_after_success_and_failure() {
     assert!(!Path::new(&intent_path).exists());
 
     let error = with_detached_bash_activation_intent(&activation_path, || {
-        Err(DetachedBashRunnerError::new("activation failed"))
+        Err::<(), _>(DetachedBashRunnerError::new("activation failed"))
     })
     .unwrap_err();
     assert_eq!(error.message(), &JsString::from("activation failed"));
