@@ -1,10 +1,10 @@
-//! Frozen generate-models.ts:328–589 metadata, actual module via AST exposure.
+//! Frozen generate-models.ts metadata, actual module via AST exposure.
 use crate::shared_oracle as oracle;
 use pi_ai::model_catalog_generator::apply_model_metadata;
 use pi_js_compat::{js_json, js_json::JsValue};
 
 #[test]
-fn metadata_matches_frozen_common_pin_without_old_only_fields() {
+fn metadata_matches_current_pin_without_old_only_fields() {
     let mut source = oracle::TsOracle::spawn("generator-repin-oracle.mts", "packages/ai/scripts/generate-models.ts");
     let models = js_json!([
         {"provider":"deepseek","id":"deepseek-v4-flash","api":"openai-completions","baseUrl":"https://api.deepseek.com","reasoning":true,"cost":{"input":1,"output":2,"cacheRead":0,"cacheWrite":0}},
@@ -66,6 +66,13 @@ fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
         "mythos-5",
         "deepseek-v4-flash",
         "gemini-3.7-flash",
+        "google/gemini-2.5-pro",
+        "google/gemini-3.1-pro",
+        "google/gemini-3.5-flash",
+        "google/gemini-3.4-flash",
+        "google/gemini-4-pro",
+        "GOOGLE/GEMINI-3.5-FLASH",
+        "other/gemini-2.5-pro",
         "GEMINI-3.1-PRO",
         "gemini-3.१-pro",
         "gemini-flash-lite-latest",
@@ -120,4 +127,46 @@ fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
         failures.len(),
         failures.first()
     );
+}
+
+#[test]
+fn openrouter_gemini_mandatory_reasoning_respects_reasoning_flag() {
+    let models = js_json!([
+        {
+            "id": "google/gemini-2.5-pro",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "baseUrl": "https://openrouter.ai/api/v1",
+            "reasoning": false,
+            "thinkingLevelMap": {"off": "none"}
+        },
+        {
+            "id": "google/gemini-2.5-pro",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "baseUrl": "https://openrouter.ai/api/v1",
+            "thinkingLevelMap": {"off": "none"}
+        },
+        {
+            "id": "google/gemini-2.5-pro",
+            "provider": "openrouter",
+            "api": "openai-completions",
+            "baseUrl": "https://openrouter.ai/api/v1",
+            "reasoning": true,
+            "thinkingLevelMap": {"off": "none", "high": "HIGH"}
+        }
+    ]);
+    let mut source = oracle::TsOracle::spawn("generator-repin-oracle.mts", "packages/ai/scripts/generate-models.ts");
+    let expected = source.request(&js_json!({"operation":"metadata","models":models.clone()}));
+    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+
+    let mut actual = models;
+    for model in actual.as_array_mut().unwrap() {
+        apply_model_metadata(model).unwrap();
+    }
+    assert_eq!(actual, expected["result"]);
+    assert_eq!(actual[0]["thinkingLevelMap"]["off"], JsValue::String("none".into()));
+    assert_eq!(actual[1]["thinkingLevelMap"]["off"], JsValue::String("none".into()));
+    assert_eq!(actual[2]["thinkingLevelMap"]["off"], JsValue::Null);
+    assert_eq!(actual[2]["thinkingLevelMap"]["high"], JsValue::String("HIGH".into()));
 }

@@ -1,4 +1,4 @@
-//! Frozen generate-models.ts:223–599 metadata mutations; native UTF-16 throughout.
+//! Frozen generate-models.ts metadata mutations; native UTF-16 throughout.
 use super::*;
 
 pub(super) fn merge(model: &mut JsValue, key: &str, patch: JsValue) {
@@ -272,6 +272,25 @@ fn apply_google_thinking(model: &mut JsValue, id: &JsString, api: &JsString) {
     }
 }
 
+fn is_openrouter_mandatory_reasoning_gemini(id: &JsString) -> bool {
+    let id = id.to_lowercase();
+    if !id.starts_with("google/gemini-") {
+        return false;
+    }
+    [
+        r"gemini-2\.5-pro",
+        r"gemini-3(?:\.\d+)?-pro",
+        r"gemini-3\.[5-9]-flash",
+        r"gemini-4-",
+    ]
+    .iter()
+    .any(|pattern| {
+        pi_js_compat::js_regex::JsRegex::new(*pattern)
+            .expect("frozen constant regexp")
+            .is_match(&id)
+    })
+}
+
 fn apply_provider_thinking(model: &mut JsValue, id: &JsString, provider: &JsString) {
     if provider == "groq" && id == "qwen/qwen3-32b" {
         merge(
@@ -296,6 +315,11 @@ fn apply_provider_thinking(model: &mut JsValue, id: &JsString, provider: &JsStri
         merge(model, "thinkingLevelMap", literal(json!({"off":null})));
     }
     if provider == "openrouter" && id.starts_with("inception/mercury-2") {
+        merge(model, "thinkingLevelMap", literal(json!({"off":null})));
+    }
+    if provider == "openrouter" && is_truthy(field(model, "reasoning")) && is_openrouter_mandatory_reasoning_gemini(id)
+    {
+        // These OpenRouter Gemini endpoints reject explicit reasoning.effort="none".
         merge(model, "thinkingLevelMap", literal(json!({"off":null})));
     }
     if provider == "openrouter" && id == "z-ai/glm-5.2" {
