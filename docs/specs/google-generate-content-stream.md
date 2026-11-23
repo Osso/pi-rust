@@ -25,7 +25,8 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/differential_google_api.rs::google_stream_repin_cases_match_frozen_for_both_adapters` — actual-source Studio and Vertex scenarios for all listed stream and header behavior.
+- `crates/pi-ai/tests/differential_google_api.rs::google_stream_repin_cases_match_frozen_for_both_adapters` — actual-source Studio and Vertex scenarios for part handling, terminal reasons, prompt blocking, and header merge behavior.
+- `crates/pi-ai/tests/differential_google_api.rs::google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters` — lossless actual-source comparison for unmatched UTF-16 block-reason text.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)

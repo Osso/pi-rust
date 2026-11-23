@@ -1438,7 +1438,6 @@ async fn google_stream_repin_cases_match_frozen_for_both_adapters() {
             "promptFeedback":{"blockReason":""}
         })],
     ];
-    let raw_prompt_feedback = r#"{"candidates":[{"finishReason":"STOP"}],"promptFeedback":{"blockReason":"\ud800"}}"#;
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
 
     for (provider_index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
@@ -1473,11 +1472,46 @@ async fn google_stream_repin_cases_match_frozen_for_both_adapters() {
                 .responses(vec![sse_events_response(&text_events("headers"))]),
         )
         .await;
-        run_scenario(
-            &mut source,
-            Scenario::new(first_id + 11, api, model).responses(vec![sse_raw_event_response(raw_prompt_feedback)]),
-        )
-        .await;
+    }
+}
+
+#[tokio::test]
+async fn google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters() {
+    let raw_prompt_feedback = r#"{"candidates":[{"finishReason":"STOP"}],"promptFeedback":{"blockReason":"\ud800"}}"#;
+    let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+
+    for (index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
+        let model = if api == "google-vertex" {
+            vertex_model("gemini-2.5-flash")
+        } else {
+            gemini_model("gemini-2.5-flash")
+        };
+        let scenario =
+            Scenario::new(640 + index as u32, api, model).responses(vec![sse_raw_event_response(raw_prompt_feedback)]);
+        let request = serde_json::to_string(&scenario.request()).expect("scenario request JSON");
+        let expected = source.request_raw_json(&request);
+        assert_eq!(expected.get("ok").and_then(|value| value.as_bool()), Some(true));
+        let expected_error = expected
+            .get("output")
+            .and_then(|output| output.get("result"))
+            .and_then(|result| result.get("errorMessage"))
+            .and_then(|message| message.as_string())
+            .expect("source prompt-block error message");
+
+        let model = serde_json::from_value(scenario.model.clone()).expect("model");
+        let context = serde_json::from_value(scenario.context.clone()).expect("context");
+        let fetch = RecordingFetch::new(scenario.responses.clone());
+        let options = stream_options(&scenario.stream, &scenario.extra, fetch, None);
+        let mut stream = if api == "google-vertex" {
+            google_vertex::stream(model, context, options)
+        } else {
+            google_generative_ai::stream(model, context, options)
+        };
+        while let Some(event) = stream.next().await {
+            event.expect("stream event");
+        }
+        let actual = stream.result().await.expect("stream result");
+        assert_eq!(actual.error_message.as_ref(), Some(expected_error), "provider {api}");
     }
 }
 
