@@ -320,7 +320,7 @@ fn malformed_final_arguments_are_reported_and_scratch_is_removed() {
             .arguments_error
             .as_deref()
             .expect("parse error")
-            .ends_with(&format!("Received arguments:\n{malformed}"))
+            .ends_with(format!("Received arguments:\n{malformed}"))
     );
     assert!(tool_call.partial_json.is_none());
 }
