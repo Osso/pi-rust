@@ -164,11 +164,11 @@ fn delete_selected_artifact_directories(
     let mut deleted_directories = Vec::new();
     let mut deleted_bytes = 0.0;
     for directory in quarantined {
-        if delete_quarantined_directory(&directory, process_references.as_ref(), errors) {
-            if let Some(candidate) = candidates_by_path.get(&directory.directory_path) {
-                deleted_bytes += candidate.byte_size;
-                deleted_directories.push(directory.directory_path);
-            }
+        if delete_quarantined_directory(&directory, process_references.as_ref(), errors)
+            && let Some(candidate) = candidates_by_path.get(&directory.directory_path)
+        {
+            deleted_bytes += candidate.byte_size;
+            deleted_directories.push(directory.directory_path);
         }
     }
     let total_bytes: f64 = candidates.iter().map(|candidate| candidate.byte_size).sum();
@@ -429,9 +429,7 @@ fn foreground_artifact_candidate(
             return None;
         }
     };
-    let Some(byte_size) = read_directory_byte_size(directory, errors) else {
-        return None;
-    };
+    let byte_size = read_directory_byte_size(directory, errors)?;
     let canonical = match fs::canonicalize(encode_node_utf8(directory)) {
         Ok(canonical) => filesystem_path_text(&canonical),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
