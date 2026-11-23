@@ -4317,7 +4317,8 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     let now = pi_ai::request::now_millis() as f64;
     let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
     fixture.faux.set_responses(vec![
-        end_turn_at("first", now - due_delay_ms + 60_000.0),
+        end_turn_at("first", now - due_delay_ms + 30_000.0),
+        end_turn_at("second", now - due_delay_ms + 60_000.0),
         tool_call_response("slow", json!({}), "slow-call"),
         end_turn_at("after-tool", now - due_delay_ms + 300_000.0),
         faux_assistant_message("idle summary", Default::default()).into(),
@@ -4327,6 +4328,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
         .prompt("x".repeat(410_000), Default::default())
         .await
         .unwrap();
+    fixture.session.prompt("follow-up", Default::default()).await.unwrap();
     let session = fixture.session.clone();
     let task = tokio::spawn(async move { session.prompt("slow operation", Default::default()).await });
     started.notified().await;
