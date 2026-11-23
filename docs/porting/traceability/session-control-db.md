@@ -18,7 +18,7 @@ The extracted module's request bodies match the corresponding `4f9e6f8a4` functi
 | Renew unique IDs in input order; update only matching claim tokens; report the first lost claim | `renew_architect_request_claims`; operation-script differential and Rust lifecycle test |
 | Complete only a matching claimed token and optional sender | `complete_architect_request`; operation-script differential and Rust lifecycle test |
 
-`cross_implementation_control_db::architect_requests_cross_implementations` is the bidirectional persistence proof: frozen TypeScript writes/Rust reads, then Rust writes/frozen TypeScript reads. It also alternates Rust and TypeScript claim, renew, and completion operations on both rows. Run the targeted test before closing the coverage row.
+`cross_implementation_control_db::architect_requests_cross_implementations` is the bidirectional persistence proof: frozen TypeScript writes/Rust reads, then Rust writes/frozen TypeScript reads. It also alternates Rust and TypeScript claim, renew, and completion operations on both rows. It passes at `/tmp/pi-rust-repin2/storage/test-architect-reciprocal-full.log`; `session_control_db::architect_requests_claim_renew_and_complete` passes at `/tmp/pi-rust-repin2/storage/test-architect-lifecycle-postcommit.log`. The operation-script differential also passes at `/tmp/pi-rust-repin2/storage/test-control-db-operation-scripts-postcommit.log`.
 
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
