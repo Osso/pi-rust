@@ -59,7 +59,7 @@ Differential oracle: `oracle/tui-leaves-oracle.ts` (`keys_parse`, `keys_match`, 
 - `KeyEventType` values are exposed as an enum; the parsed event type is not returned by `parseKey` in either implementation. `isKeyRelease`/`isKeyRepeat` inspect the raw input as in the source.
 - Windows Terminal detection is environment-dependent. Differential tests run without `WT_SESSION`; the local-vs-SSH branch is covered by the pure helper unit test. JavaScript callers passing non-string data/key IDs are excluded by the typed API (decision 2026-08-12).
 
-## Re-pin 258073c32 function-key delta (done; keys.ts row partial)
+## Re-pin 258073c32 delta (done)
 
 The pin adds `function-key.ts` and integrates its F1–F12 names and Kitty CSI/tilde sequences into `keys.ts`. Rust implements the parser fallback, function-codepoint naming, modified F-key matching, and F1/F2/F4 repeat/release suffix checks in `keys.rs`. See [function-key traceability](function-key.md).
 
@@ -67,5 +67,10 @@ The pin adds `function-key.ts` and integrates its F1–F12 names and Kitty CSI/t
 |---|---|---|
 | Modified F1–F12 CSI, tilde, and Kitty codepoint forms parse and match | `parse_function_key_sequence`, `format_function_key_name`, `matches_ascii_key` | `parses_and_matches_modified_function_key_sequences`, `parses_all_function_key_codes_and_tilde_encodings` |
 | F1, F2, and F4 repeat/release flags | `is_key_repeat`, `is_key_release` | `recognizes_function_key_repeat_and_release_events` |
+| VT/rxvt Home and End parsing | `legacy_sequence_key_id`, `parse_ascii_key` | `parses_vt_and_rxvt_home_end_sequences`, `differential_keys` |
+| Modified Escape matching | `matches_ascii_key` | `matches_modified_escape_only_with_matching_modifiers` |
+| Legacy Alt+symbol matching and parser mode gating | `match_single_key`, `parse_ascii_key` | `matches_legacy_alt_symbols_only_without_kitty_protocol` |
+| Digit codepoint is authoritative over base-layout digit | `matches_kitty_sequence` | `prefers_reported_digit_to_base_layout` |
+| Drop C0/DEL/C1 and Kitty private functionals from printable decode | `decode_ascii_kitty_printable`, `decode_modify_other_keys_printable` | `filters_kitty_functional_keys_and_c1_controls_from_printable_decode` |
 
-The function-key native target passes 26/26 and targeted clippy passes. VERIFIED: the pinned oracle expects `parseKey("\x1b[1~") === "home"`, while Rust `parse_key` returns `None` in `differential_keys` with Kitty disabled. This is a separate remaining `keys.ts` delta. Other key-module changes also remain pending, so the `keys.ts` coverage row is partial.
+The `keys` target passes 31/31; `differential_keys` passes 1/1; targeted clippy, fmt check, and source inventory pass. VERIFIED: the earlier `ESC[1~` mismatch is resolved; the pinned oracle and Rust both parse it as `home`.

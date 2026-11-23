@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 363, `gap` 20, `partial` 1, `todo` 462.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 364, `gap` 20, `partial` 0, `todo` 462.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -859,7 +859,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `tui/src/index.ts` | 131 | 7 | todo | `crates/pi-tui/src/lib.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/lib.rs`; Q1 frozen root export mapping, concrete TUI constructor/render, removed later exports and migrated consumers; [proof](q1-tui-core-proof.md), [trace](traceability/tui-index.md). |
 | `tui/src/key-id.ts` | 17 | — | todo | — | new on master |
 | `tui/src/keybindings.ts` | 251 | 1 | todo | `crates/pi-tui/src/keybindings.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-tui/src/keybindings.rs`; Q1 frozen 32-action defaults and all manager methods; direct shared-global mutation/replacement differential, Arc state; [proof](q1-tui-core-proof.md). |
-| `tui/src/keys.ts` | 1384 | 0 | partial | `crates/pi-tui/src/keys.rs` | Function-key delta ported. VERIFIED: `differential_keys` still fails on `\x1b[1~` (pinned `home`, Rust `None`); remaining pin changes are pending; [trace](traceability/keys.md) |
+| `tui/src/keys.ts` | 1384 | 0 | done | `crates/pi-tui/src/keys.rs` | Pin 258073c32 function keys, modified Escape, home/end variants, alt symbols, digit layout precedence, and printable control filtering; 31 native tests plus differential; [trace](traceability/keys.md) |
 | `tui/src/kill-ring.ts` | 55 | 0 | done | `crates/pi-tui/src/kill_ring.rs` | Pin 258073c32 adds `map` to expand killed paste markers before ID reset; 9 native/differential tests; [trace](traceability/kill-ring.md) |
 | `tui/src/native-modifiers.ts` | 59 | 0 | gap | `crates/pi-tui/src/native_modifiers.rs` | Q1 direct frozen Linux differential passes; frozen loader is Darwin-only, native Darwin helper remains gap; [trace](traceability/native-modifiers.md). |
 | `tui/src/paste-control-keys.ts` | 13 | — | done | `crates/pi-tui/src/paste_control_keys.rs` | Decode pasted CSI-u Ctrl-letter sequences before C0/DEL/C1 filtering; input/editor paste tests; [trace](traceability/paste-control-keys.md) |
