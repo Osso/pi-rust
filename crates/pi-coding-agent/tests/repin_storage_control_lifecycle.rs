@@ -728,7 +728,7 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
             "TypeScript must read the Rust-written cancel command"
         );
         assert_eq!(
-            native_mailbox_rows(&JsString::from(source_path), &agent_id),
+            native_mailbox_rows(&JsString::from(source_path.as_str()), &agent_id),
             source_messages,
             "Rust must read the TypeScript-written cancel command"
         );
@@ -1001,8 +1001,8 @@ fn terminal_details_and_replay_match_source() {
     });
     let source_details = json!({"error": error.clone(), "result": result.clone()});
     let native_details = AgentDetails {
-        error: Some(JsValue::from(error)),
-        result: Some(JsValue::from(result)),
+        error: Some(JsValue::from(error.clone())),
+        result: Some(JsValue::from(result.clone())),
     };
     let source_result = source_terminal(
         &mut source,
