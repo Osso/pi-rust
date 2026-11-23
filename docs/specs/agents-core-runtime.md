@@ -24,6 +24,8 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
+- [x] Closing an already-terminal agent reports its lifecycle; closing an idle `waiting_for_input` agent without a local runtime acquires attached ownership and records it aborted.
+- [x] The agents runtime claims `agents:close-all` synchronously, cancels active transcript-backed agents and descendants, returns the remaining active agents, and removes the request listener at session shutdown.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
 - [x] Lifecycle mirror observer errors use the store's frozen diagnostic boundary. Background construction-failure notifications preserve exact UTF-16; terminal notification UI is resolved at completion and rejects through the existing uncaught boundary when stale.
 

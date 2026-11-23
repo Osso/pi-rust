@@ -20,10 +20,11 @@ use pi_coding_agent::bundled_extensions::agents_core::runtime::{
     multi_agent_extension, wait_agents,
 };
 use pi_coding_agent::bundled_extensions::agents_core::shared::{
-    ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory,
+    ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory, empty_agent,
 };
 use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{SpawnAgentRuntimeInput, spawn_agent};
 use pi_coding_agent::core::desktop_notification::{DesktopNotification, DesktopNotificationHandle, DesktopNotifier};
+use pi_coding_agent::core::event_bus::{EventBus, EventBusController, EventRequest};
 use pi_coding_agent::core::extensions::types::{
     ExtensionActions, ExtensionContext, ExtensionContextActions, ExtensionMode, ExtensionUiContext, NotifyType,
 };
@@ -57,6 +58,7 @@ struct TestDir {
     _dir: tempfile::TempDir,
     control_db_path: String,
     session_path: JsString,
+    session_id: JsString,
     cwd: String,
 }
 
@@ -76,10 +78,12 @@ fn test_dir() -> TestDir {
     )
     .expect("session manager");
     let session_path = session_manager.get_session_file().expect("session file").to_owned();
+    let session_id = session_manager.get_session_id().to_owned();
     TestDir {
         _dir: dir,
         control_db_path,
         session_path,
+        session_id,
         cwd,
     }
 }
@@ -270,6 +274,16 @@ async fn test_context_with_extensions(
 }
 
 fn seed_child(store: &Arc<MultiAgentStore>, test: &TestDir, id: &str, transcript_session: &str) -> AgentSnapshot {
+    seed_child_named(store, test, id, transcript_session, "Child")
+}
+
+fn seed_child_named(
+    store: &Arc<MultiAgentStore>,
+    test: &TestDir,
+    id: &str,
+    transcript_session: &str,
+    display_name: &str,
+) -> AgentSnapshot {
     let coordinator =
         pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(store)
             .expect("coordinator");
@@ -278,7 +292,7 @@ fn seed_child(store: &Arc<MultiAgentStore>, test: &TestDir, id: &str, transcript
             &pi_coding_agent::core::lifecycle_coordinator::PrepareChildCommandInput {
                 spawn: pi_coding_agent::core::multi_agent_store::SpawnAgent {
                     parent_id: Some("main".to_owned().into()),
-                    display_name: "Child".to_owned().into(),
+                    display_name: display_name.to_owned().into(),
                     agent_type: "explore".into(),
                     origin: None,
                     cwd: test.cwd.clone().into(),
@@ -307,7 +321,7 @@ fn seed_child(store: &Arc<MultiAgentStore>, test: &TestDir, id: &str, transcript
     let created = coordinator
         .commit_running_child(
             &prepared,
-            &JsString::from(&test.session_path),
+            &test.session_id,
             pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::runtime_process_identity(),
             None,
         )
@@ -321,6 +335,31 @@ fn seed_child(store: &Arc<MultiAgentStore>, test: &TestDir, id: &str, transcript
     };
     store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
     agent
+}
+
+fn seed_parked_child(
+    store: &Arc<MultiAgentStore>,
+    test: &TestDir,
+    id: &str,
+    transcript_session: &str,
+) -> AgentSnapshot {
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
+            session_id: test.session_id.clone(),
+            agent_id: None,
+        },
+        identity.pid,
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .unwrap();
+    let mut child = seed_child_named(store, test, id, transcript_session, "Idle child");
+    child.lifecycle = AgentLifecycle::WaitingForInput;
+    child.revision += 1;
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+    child
 }
 
 struct FakeSession {
@@ -1145,6 +1184,7 @@ async fn cancel_agent_requests_cancellation_for_owned_runtime() {
             agent_id: agent_id.clone(),
             reason: Some("done".to_owned().into()),
         },
+        &"owner-session".into(),
     )
     .await
     .expect("cancel");
@@ -1158,6 +1198,106 @@ async fn cancel_agent_requests_cancellation_for_owned_runtime() {
         agent.lifecycle,
         AgentLifecycle::Cancelling | AgentLifecycle::Aborted
     ));
+}
+
+#[tokio::test]
+async fn cancel_agent_reports_finished_agent_without_mutating_it() {
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let mut finished = empty_agent("finished");
+    finished.display_name = "Finished worker".into();
+    finished.lifecycle = AgentLifecycle::Completed;
+    store.publish_lifecycle_coordinator_snapshot(&finished).unwrap();
+
+    let result = cancel_agent(
+        &store,
+        &create_multi_agent_runtime_handles(),
+        &CancelAgentParams {
+            agent_id: finished.id.clone(),
+            reason: None,
+        },
+        &"owner-session".into(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(text(&result), "Finished worker already completed; nothing to cancel.");
+    assert_eq!(
+        store.get_agent(&finished.id).unwrap().lifecycle,
+        AgentLifecycle::Completed
+    );
+}
+
+#[tokio::test]
+async fn close_all_agents_event_claim_closes_idle_transcript_child() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_parked_child(&store, &test, "idle-child", "idle-child-session");
+    let options = Arc::new(MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        runtime_handles: Some(create_multi_agent_runtime_handles()),
+        ..Default::default()
+    });
+    let factory = Arc::new(move |pi: &pi_coding_agent::core::extensions::types::ExtensionApi| {
+        let result = multi_agent_extension(pi, &options);
+        Box::pin(async move { result })
+            as BoxFuture<'static, Result<(), pi_coding_agent::core::extensions::types::HandlerError>>
+    });
+    let event_bus = Arc::new(EventBusController::new());
+    let runtime = create_extension_runtime();
+    let _extension = load_extension_from_factory(
+        factory,
+        &JsString::from(&test.cwd),
+        event_bus.clone(),
+        runtime,
+        &"<agents-core-close-all>".into(),
+    )
+    .await
+    .unwrap();
+
+    let mut request = EventRequest::new(json!({
+        "ownerSessionId": test.session_id,
+        "reason": "closed by /delete",
+    }));
+    assert!(
+        event_bus
+            .emit_request(&"agents:close-all".into(), &mut request)
+            .is_empty()
+    );
+    let response = request
+        .response
+        .expect("agents runtime claims close request")
+        .await
+        .unwrap();
+    let still_running: Vec<AgentSnapshot> = pi_js_compat::js_json::from_value(&response).unwrap();
+
+    assert!(
+        still_running.is_empty(),
+        "still running: {still_running:?}; stored: {:?}",
+        store.get_agent(&child.id)
+    );
+    assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
+}
+
+#[tokio::test]
+async fn cancel_agent_closes_parked_child_without_runtime() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_parked_child(&store, &test, "idle-child", "idle-child-session");
+    let result = cancel_agent(
+        &store,
+        &create_multi_agent_runtime_handles(),
+        &CancelAgentParams {
+            agent_id: child.id.clone(),
+            reason: Some("superseded".into()),
+        },
+        &test.session_id,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(text(&result), "Cancelled Idle child.");
+    assert_eq!(result.is_error, None);
+    assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1203,7 +1343,7 @@ async fn cancellation_uses_configured_timeout_and_propagates_dispatch_failure() 
             .shared(),
         );
         let start = tokio::time::Instant::now();
-        let result = cancel_owned_agent_runtime(&store, &handles, &agent.id, None).await;
+        let result = cancel_owned_agent_runtime(&store, &handles, &agent.id, &"owner-session".into(), None).await;
         if let Some(error) = failure {
             let Err(actual) = result else {
                 panic!("source rejects failed dispatch");

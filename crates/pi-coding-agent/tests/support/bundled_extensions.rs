@@ -126,6 +126,7 @@ pub struct Harness {
     pub extension: Extension,
     pub runner: ExtensionRunner,
     pub calls: Arc<Mutex<Calls>>,
+    pub event_bus: Arc<EventBusController>,
 }
 
 impl Harness {
@@ -140,7 +141,7 @@ impl Harness {
     ) -> Self {
         let runtime = create_extension_runtime();
         let calls = ui.calls();
-        let extension = load(runtime.clone(), cwd, ui.clone(), calls.clone(), setup).await;
+        let (extension, event_bus) = load(runtime.clone(), cwd, ui.clone(), calls.clone(), setup).await;
         let mut runner = ExtensionRunner::new(
             vec![extension.clone()],
             runtime,
@@ -158,6 +159,7 @@ impl Harness {
             extension,
             runner,
             calls,
+            event_bus,
         }
     }
 
@@ -180,7 +182,7 @@ async fn load(
     ui: Arc<RecordingUi>,
     calls: Arc<Mutex<Calls>>,
     setup: impl FnOnce(&ExtensionApi) -> Result<(), pi_coding_agent::core::extensions::types::HandlerError> + Send + 'static,
-) -> Extension {
+) -> (Extension, Arc<EventBusController>) {
     let _ = (ui, calls);
     let setup = Mutex::new(Some(setup));
     let factory: ExtensionFactory = Arc::new(move |api| {
@@ -192,10 +194,12 @@ async fn load(
         let result = setup(api);
         Box::pin(async move { result })
     });
-    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
-    load_extension_from_factory(factory, &JsString::from(cwd), bus, runtime, &JsString::from("<test>"))
+    let event_bus = Arc::new(EventBusController::new());
+    let bus: Arc<dyn EventBus> = event_bus.clone();
+    let extension = load_extension_from_factory(factory, &JsString::from(cwd), bus, runtime, &JsString::from("<test>"))
         .await
-        .expect("extension factory succeeds")
+        .expect("extension factory succeeds");
+    (extension, event_bus)
 }
 
 pub fn actions(calls: &Arc<Mutex<Calls>>) -> ExtensionActions {

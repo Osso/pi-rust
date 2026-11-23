@@ -4,6 +4,14 @@ Source: `packages/coding-agent/extensions/agents-core/src/runtime.ts`, 3,326 lin
 
 Whole-module audit completed 2026-10-25 under the approved lighter-proof rule. The runtime row is **done** within the user-observable parity scope. No realistic branch remains open in the factory, browser, registry, archive, artifact-root, cancellation-timeout or recovery audit. Non-persistence closure is source reading plus existing tests; the [control-DB reciprocal proof](session-control-db.md) and [runtime mailbox acceptance proof](runtime-mailbox-acceptance.md) remain separate, unchanged authorities. This is not a workspace-wide acceptance claim.
 
+## Re-pin delta: `control.ts` and close-all IPC (258073c32)
+
+`control.ts` extracts the existing cancellation/steering helpers and adds three observable cancellation branches: an inactive agent succeeds with the frozen “already <lifecycle>; nothing to cancel” text; an active `waiting_for_input` agent without a local runtime acquires attached ownership and is marked aborted; `/delete` can ask the runtime to close active transcript-backed agents. Rust maps these to `cancel_owned_agent_runtime`, `close_idle_agent_without_runtime`, `describe_cancellation`, `running_child_agents`, `close_all_agents`, and `register_close_all_agents_event`.
+
+The close event is `agents:close-all`. The request fields are `ownerSessionId` and `reason`; its claimed response is the list of agents still running after cancellation. Rust uses `EventRequest` so the listener claims synchronously and returns the frozen snapshot list asynchronously. It removes the subscription on session shutdown.
+
+Proof: `agents_core_runtime::cancel_agent_reports_finished_agent_without_mutating_it`; `agents_core_runtime::close_all_agents_event_claim_closes_idle_transcript_child` uses the current session's persisted child/owner state and the real registered event listener. `bundled_extensions_commands::session_archive_delete_closes_transcript_child_before_quit` and `session_archive_keeps_session_when_closed_children_still_run` compare the request payload and both response outcomes to the current-pin TypeScript oracle. The focused session-archive target passes 7/7 tests; the close-all event test passes 1/1.
+
 ## Reciprocal extension persistence (2026-10-26)
 
 | Boundary | Behavioral proof |
