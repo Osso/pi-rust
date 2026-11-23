@@ -20,7 +20,7 @@ VERIFIED: the pinned question response union includes `answer` with exact questi
 
 ## Frozen-source proof
 
-VERIFIED: the mail module passes 7/7 focused tests (`/tmp/pi-rust-repin2/storage2/test-mail-final6.log`); routed persistence/cancellation passes 1/1 (`test-routes-final1.log`); parser cases pass 4/4 (`test-question-parser-final3.log`); and the existing request validator passes 1/1 (`test-supervisor-db-final1.log`).
+VERIFIED: the mail module passes 7/7 focused tests (`/tmp/pi-rust-repin2/storage2/test-mail-final8.log`); routed persistence/cancellation passes 1/1 (`test-routes-final1.log`); parser cases pass 4/4 (`test-question-parser-final3.log`); and the existing request validator passes 1/1 (`test-supervisor-db-final1.log`). Touched-crate all-target Clippy and Cargo check pass (`clippy-mail-final3.log`, `check-mail-final2.log`).
 
 - `repin_control_requests::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways` — TypeScript and Rust create/read routed rows; source and native cancellation cover pending and completed-question states; exact route JSON with an unknown nested property is compared.
 - `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` — source and native remote request/cancel/reply producers write byte-identical JSON bodies.
