@@ -39,14 +39,14 @@ fn attached_agent(parent_id: &str) -> Value {
     })
 }
 
-fn active_parent() -> Value {
+fn parent_agent(lifecycle: &str) -> Value {
     json!({
         "id": "parent",
         "parentId": "main",
         "displayName": "Parent",
         "agentType": "worker",
         "origin": "spawned",
-        "lifecycle": "running",
+        "lifecycle": lifecycle,
         "revision": 1,
         "createdAt": SAFE_TIME,
         "updatedAt": SAFE_TIME,
@@ -172,8 +172,12 @@ fn assert_attachment_case_matches_source(source: &mut oracle::TsOracle, case: At
 #[test]
 fn attachment_validation_and_parent_results_match_frozen_source() {
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let mut wrong_origin = attached_agent("main");
+    wrong_origin["origin"] = json!("spawned");
     let mut wrong_lifecycle = attached_agent("main");
     wrong_lifecycle["lifecycle"] = json!("running");
+    let mut wrong_revision = attached_agent("main");
+    wrong_revision["revision"] = json!(2);
     let missing_parent = attached_agent("absent");
     let mut not_narrowed = attached_agent("parent");
     not_narrowed["permission"]["narrowed"] = json!(false);
@@ -190,8 +194,24 @@ fn attachment_validation_and_parent_results_match_frozen_source() {
             expected: Err("Attached agent payload ID does not match command identity".to_owned()),
         },
         AttachmentCase {
+            label: "wrong origin",
+            agent: wrong_origin,
+            command_id: "child",
+            parent: None,
+            seed_existing: false,
+            expected: Err("Attached agent creation requires waiting_for_input revision 1".to_owned()),
+        },
+        AttachmentCase {
             label: "wrong lifecycle",
             agent: wrong_lifecycle,
+            command_id: "child",
+            parent: None,
+            seed_existing: false,
+            expected: Err("Attached agent creation requires waiting_for_input revision 1".to_owned()),
+        },
+        AttachmentCase {
+            label: "wrong revision",
+            agent: wrong_revision,
             command_id: "child",
             parent: None,
             seed_existing: false,
@@ -206,10 +226,18 @@ fn attachment_validation_and_parent_results_match_frozen_source() {
             expected: Ok(json!({"ok": false, "error": "parent_not_found"})),
         },
         AttachmentCase {
+            label: "inactive parent",
+            agent: attached_agent("parent"),
+            command_id: "child",
+            parent: Some(parent_agent("completed")),
+            seed_existing: false,
+            expected: Ok(json!({"ok": false, "error": "parent_not_found"})),
+        },
+        AttachmentCase {
             label: "parent denies narrowed permission",
             agent: not_narrowed,
             command_id: "child",
-            parent: Some(active_parent()),
+            parent: Some(parent_agent("running")),
             seed_existing: false,
             expected: Ok(json!({"ok": false, "error": "permission_broadened"})),
         },
@@ -217,7 +245,7 @@ fn attachment_validation_and_parent_results_match_frozen_source() {
             label: "parent policy differs",
             agent: different_policy,
             command_id: "child",
-            parent: Some(active_parent()),
+            parent: Some(parent_agent("running")),
             seed_existing: false,
             expected: Ok(json!({"ok": false, "error": "permission_broadened"})),
         },
