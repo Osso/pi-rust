@@ -330,6 +330,7 @@ fn scripted_responses(log: &CallLog, responses: &[Value]) -> Vec<FauxResponseSte
                     let stop_reason = match response["stopReason"].as_str() {
                         Some("error") => Some(StopReason::Error),
                         Some("aborted") => Some(StopReason::Aborted),
+                        Some("length") => Some(StopReason::Length),
                         _ => None,
                     };
                     let error_message = response["errorMessage"].as_str().map(str::to_owned);
@@ -842,6 +843,15 @@ fn compare_serialize_conversation(oracle: &mut TsOracle) {
 
 fn compare_prepare_branch_entries(oracle: &mut TsOracle) {
     let mut factory = EntryFactory::new();
+    let mut compaction = factory.compaction("compacted", None, &JsString::from("first-kept"));
+    let mut compaction_value = compaction.value();
+    compaction_value.as_object_mut().unwrap().insert(
+        "details".into(),
+        JsValue::from(json!({
+            "readFiles": ["compact-read.ts"], "modifiedFiles": ["compact-edit.ts"]
+        })),
+    );
+    compaction = Entry::from_value(compaction_value).expect("compaction details must parse");
     let branch_entries = vec![
         factory.message(user_message("explore the branch"), None),
         factory.message(
@@ -858,6 +868,7 @@ fn compare_prepare_branch_entries(oracle: &mut TsOracle) {
             "earlier branch",
             Some(json!({"readFiles": ["old-read.ts"], "modifiedFiles": ["old-edit.ts"]})),
         ),
+        compaction,
     ];
     let huge = "x".repeat(40_000);
     let budget_entries = vec![
@@ -884,7 +895,7 @@ fn compare_prepare_branch_entries(oracle: &mut TsOracle) {
     });
     let response = oracle.request(&request);
     for (name, entries, budget) in &cases {
-        let preparation = prepare_branch_entries(entries, Some(*budget));
+        let preparation = prepare_branch_entries(entries, Some(*budget)).expect("branch preparation must succeed");
         let expected = json!({
             "messages": preparation.messages.iter().map(message_json).collect::<Vec<_>>(),
             "fileOps": file_ops_json(&preparation.file_ops),
@@ -1344,6 +1355,15 @@ async fn compare_generate_branch_summary(oracle: &mut TsOracle) {
             false,
             None,
             vec![json!({"text": "", "stopReason": "error", "errorMessage": "boom"})],
+        ),
+        (
+            "length",
+            entries.clone(),
+            model_spec(false, 8192.0, 200000.0),
+            None,
+            false,
+            None,
+            vec![json!({"text": "partial summary", "stopReason": "length"})],
         ),
         (
             "aborted",

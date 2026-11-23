@@ -1,10 +1,10 @@
 //! Frozen agent-core/harness/compaction/branch-summarization.ts.
 
 use super::utils::{
-    FileOperations, compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-    serialize_conversation,
+    FileOperations, add_summary_file_ops, compute_file_lists, create_file_ops, extract_file_ops_from_message,
+    format_file_operations, serialize_conversation, summarization_failure_reason,
 };
-use super::{complete_summary, estimate_tokens, get_message_from_entry, merge_file_details, response_text};
+use super::{complete_summary, estimate_tokens, get_message_from_entry, response_text};
 use crate::agent::AgentMessage;
 use crate::harness::messages::convert_to_llm;
 use crate::harness::session::{
@@ -15,12 +15,15 @@ use pi_ai::models::Models;
 use pi_ai::types::{Model, StopReason};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::node_error::NativeNodeError;
 use std::collections::HashSet;
 
 const BRANCH_SUMMARY_PREAMBLE: &str = "The user explored a different conversation branch before returning here.
 Summary of that exploration:
 
 ";
+const MAX_BRANCH_SUMMARY_OUTPUT_TOKENS: f64 = 4096.0;
+const SUMMARY_TOKEN_BUDGET_OVERFLOW_RATIO: f64 = 0.9;
 
 const BRANCH_SUMMARY_PROMPT: &str =
     "Create a structured summary of this conversation branch for context when returning later.
@@ -127,20 +130,34 @@ pub async fn collect_entries_for_branch_summary<M: SessionMetadataValue>(
     })
 }
 
-pub fn prepare_branch_entries(entries: &[SessionTreeEntry], token_budget: Option<f64>) -> BranchPreparation {
-    let token_budget = token_budget.unwrap_or(0.0);
+fn summary_file_operation_error(error: NativeNodeError) -> BranchSummaryError {
+    BranchSummaryError::new(
+        BranchSummaryErrorCode::SummarizationFailed,
+        error.message.clone(),
+        Some(Box::new(error)),
+    )
+}
+
+fn collect_branch_file_ops(entries: &[SessionTreeEntry]) -> Result<FileOperations, BranchSummaryError> {
     let mut file_ops = create_file_ops();
     for entry in entries {
-        if let Some(KnownSessionEntry::BranchSummary {
-            from_hook,
-            details: Some(details),
-            ..
-        }) = entry.known()
-            && *from_hook != Some(true)
-        {
-            merge_file_details(&mut file_ops, details);
+        let Some(entry) = entry.known() else {
+            continue;
+        };
+        match entry {
+            KnownSessionEntry::Message { message, .. } => extract_file_ops_from_message(message, &mut file_ops),
+            KnownSessionEntry::BranchSummary { from_hook, details, .. }
+            | KnownSessionEntry::Compaction { from_hook, details, .. } => {
+                add_summary_file_ops(*from_hook, details.as_ref(), &mut file_ops)
+                    .map_err(summary_file_operation_error)?
+            }
+            _ => {}
         }
     }
+    Ok(file_ops)
+}
+
+fn select_branch_messages(entries: &[SessionTreeEntry], token_budget: f64) -> (Vec<AgentMessage>, f64) {
     let mut messages = Vec::new();
     let mut total_tokens = 0.0;
     for entry in entries.iter().rev() {
@@ -150,11 +167,12 @@ pub fn prepare_branch_entries(entries: &[SessionTreeEntry], token_budget: Option
         let Some(message) = get_message_from_entry(entry) else {
             continue;
         };
-        // Frozen extracts file operations even from the first message excluded by the budget.
-        extract_file_ops_from_message(&message, &mut file_ops);
         let tokens = estimate_tokens(&message);
         if token_budget > 0.0 && total_tokens + tokens > token_budget {
-            if (entry.kind() == "compaction" || entry.kind() == "branch_summary") && total_tokens < token_budget * 0.9 {
+            let kind = entry.kind();
+            let is_summary = kind == "compaction" || kind == "branch_summary";
+            let fits_summary_overflow = total_tokens < token_budget * SUMMARY_TOKEN_BUDGET_OVERFLOW_RATIO;
+            if is_summary && fits_summary_overflow {
                 messages.push(message);
                 total_tokens += tokens;
             }
@@ -164,11 +182,20 @@ pub fn prepare_branch_entries(entries: &[SessionTreeEntry], token_budget: Option
         total_tokens += tokens;
     }
     messages.reverse();
-    BranchPreparation {
+    (messages, total_tokens)
+}
+
+pub fn prepare_branch_entries(
+    entries: &[SessionTreeEntry],
+    token_budget: Option<f64>,
+) -> Result<BranchPreparation, BranchSummaryError> {
+    let file_ops = collect_branch_file_ops(entries)?;
+    let (messages, total_tokens) = select_branch_messages(entries, token_budget.unwrap_or(0.0));
+    Ok(BranchPreparation {
         messages,
         file_ops,
         total_tokens,
-    }
+    })
 }
 
 pub async fn generate_branch_summary(
@@ -183,7 +210,7 @@ pub async fn generate_branch_summary(
     let preparation = prepare_branch_entries(
         entries,
         Some(context_window - options.reserve_tokens.unwrap_or(16384.0)),
-    );
+    )?;
     if preparation.messages.is_empty() {
         return Ok(BranchSummaryResult {
             summary: "No content to summarize".into(),
@@ -204,7 +231,12 @@ pub async fn generate_branch_summary(
         None => BRANCH_SUMMARY_PROMPT.into(),
     };
     let prompt = JsString::from("<conversation>\n") + conversation + "\n</conversation>\n\n" + instructions;
-    let response = complete_summary(options.models, options.model, prompt, 2048.0, options.signal)
+    let max_tokens = if options.model.max_tokens > 0.0 {
+        MAX_BRANCH_SUMMARY_OUTPUT_TOKENS.min(options.model.max_tokens)
+    } else {
+        MAX_BRANCH_SUMMARY_OUTPUT_TOKENS
+    };
+    let response = complete_summary(options.models, options.model, prompt, max_tokens, options.signal)
         .await
         .map_err(|error| {
             BranchSummaryError::new(
@@ -223,14 +255,10 @@ pub async fn generate_branch_summary(
             None,
         ));
     }
-    if response.stop_reason == StopReason::Error {
+    if matches!(response.stop_reason, StopReason::Error | StopReason::Length) {
         return Err(BranchSummaryError::new(
             BranchSummaryErrorCode::SummarizationFailed,
-            JsString::from("Branch summary failed: ")
-                + response
-                    .error_message
-                    .filter(|text| !text.is_empty())
-                    .unwrap_or_else(|| "Unknown error".into()),
+            JsString::from("Branch summary failed: ") + summarization_failure_reason(&response),
             None,
         ));
     }

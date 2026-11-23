@@ -544,17 +544,6 @@ fn extract_file_operations(
     }
     Ok(file_ops)
 }
-pub(super) fn merge_file_details(file_ops: &mut FileOperations, details: &Value) {
-    if let Some(read) = details.get("readFiles").and_then(Value::as_array) {
-        file_ops.read.extend(read.iter().filter_map(Value::as_string).cloned());
-    }
-    if let Some(modified) = details.get("modifiedFiles").and_then(Value::as_array) {
-        file_ops
-            .edited
-            .extend(modified.iter().filter_map(Value::as_string).cloned());
-    }
-}
-
 pub fn prepare_compaction(
     path_entries: &[Entry],
     settings: &CompactionSettings,
