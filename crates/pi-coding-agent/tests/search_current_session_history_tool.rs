@@ -147,7 +147,9 @@ async fn search_parent(
     context: pi_coding_agent::core::extensions::types::ExtensionContext,
 ) -> Result<AgentToolResult, ToolError> {
     let tool = pi_coding_agent::core::tools::search_current_session_history::create_search_parent_session_history_tool_definition();
-    (tool.execute)("search-parent".to_owned(), params, None, None, Some(context)).await
+    (tool.execute)("search-parent".to_owned(), params, None, None, Some(context))
+        .await
+        .map_err(|error| ToolError::new(error.message))
 }
 
 fn matched_contents(result: &AgentToolResult) -> Vec<String> {
