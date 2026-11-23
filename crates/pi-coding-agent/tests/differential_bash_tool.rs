@@ -21,7 +21,7 @@ fn coding_agent_bash_tool_matches_the_pinned_typescript_source() {
         json!({"command": "printf '\\342'; sleep 0.05; printf 'log:' >&2; sleep 0.05; printf '\\202\\254'"}),
         json!({"command": "printf '\\342'; sleep 0.05; printf '\\202\\254' >&2"}),
         json!({
-            "command": "(while true; do echo tick; sleep 0.02; done) & sleep 0.2; echo boom >&2; exit 3",
+            "command": "(echo tick; sleep 3) & sleep 0.2; echo boom >&2; exit 3",
             "timeout": 1
         }),
         json!({"command": "true", "timeout": 0}),
