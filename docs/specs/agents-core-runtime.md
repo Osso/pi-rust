@@ -23,6 +23,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Captured agent order selects terminal wakes.
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
+- [ ] A session with child-agent listeners but no main listener rejects `main`/`supervisor` sends; offline main-session mail stays queued, and child-ID routing still reaches the child.
 - [x] Messages to a completed direct child return the closed-agent error for direct and session-addressed sends, without adding a store or runtime mailbox message.
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
 - [x] Closing an already-terminal agent reports its lifecycle; closing an idle `waiting_for_input` agent without a local runtime acquires attached ownership and records it aborted.

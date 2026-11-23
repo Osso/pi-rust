@@ -1715,6 +1715,132 @@ async fn send_agent_message_rejects_completed_direct_child_without_queueing() {
 }
 
 #[tokio::test]
+async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delivery() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child(&store, &test, "child", "saved-session");
+    let session_path = JsString::from("/tmp/saved-session.jsonl");
+    let created_at = pi_coding_agent::utils::iso_time::now_iso_string();
+    let session_metadata = json!({
+        "sessionPath": session_path,
+        "id": "saved-session",
+        "cwd": test.cwd,
+        "createdAt": created_at,
+        "modifiedAt": pi_coding_agent::utils::iso_time::now_iso_string(),
+        "messageCount": 0,
+        "firstMessage": "",
+    });
+    let session_metadata = pi_js_compat::js_json::from_value(&session_metadata).unwrap();
+    write_session_metadata(&test.control_db_path, &session_metadata).unwrap();
+
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let offline_body = JsString::from("Queue for offline main thread");
+    let offline_result = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            file_refs: None,
+            message: offline_body.clone(),
+            thread_id: None,
+            to_agent_id: "main".into(),
+            to_session_id: Some("saved-session".into()),
+            to_host: None,
+        },
+        Some(&ctx),
+        None,
+    )
+    .expect("offline main message");
+    assert_eq!(text(&offline_result), "Sent message to session saved-session.");
+    assert_eq!(offline_result.is_error, None);
+
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
+            session_id: "saved-session".into(),
+            agent_id: Some(child.id.clone()),
+        },
+        identity.pid,
+        Some(&session_path),
+        pi_coding_agent::core::session_control_db::RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(pi_coding_agent::core::runtime_process::serialize_process_identity(
+                &identity,
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    for target in ["main", "supervisor"] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                file_refs: None,
+                message: "wrong main address".into(),
+                thread_id: None,
+                to_agent_id: target.into(),
+                to_session_id: Some("saved-session".into()),
+                to_host: None,
+            },
+            Some(&ctx),
+            None,
+        )
+        .expect("route error");
+        assert_eq!(
+            text(&result),
+            format!(
+                "Could not send agent message to {target} in session saved-session: Session saved-session has child-agent listeners (child) but no main-thread listener. Set toAgentId to the intended child agent ID; \"main\" and \"supervisor\" address only a main thread."
+            )
+        );
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(store.list_mailbox_messages().unwrap().len(), 1);
+        assert_eq!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().len(), 1);
+    }
+
+    let child_body = JsString::from("Approval delivered through child ID");
+    let child_result = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            file_refs: None,
+            message: child_body.clone(),
+            thread_id: None,
+            to_agent_id: child.id.clone(),
+            to_session_id: None,
+            to_host: None,
+        },
+        Some(&ctx),
+        None,
+    )
+    .expect("child-addressed message");
+    assert_eq!(text(&child_result), "Sent message to child.");
+    assert_eq!(child_result.is_error, None);
+
+    let messages = store.list_mailbox_messages().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body.as_ref() == Some(&offline_body))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body.as_ref() == Some(&child_body))
+    );
+    let runtime_rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(runtime_rows.len(), 2);
+    let offline_route = runtime_rows
+        .iter()
+        .find(|row| row.recipient.agent_id.is_none())
+        .expect("offline main-session route remains queued");
+    assert_eq!(offline_route.recipient.session_id, "saved-session");
+    let child_route = runtime_rows
+        .iter()
+        .find(|row| row.recipient.agent_id.as_ref() == Some(&child.id))
+        .expect("correct child-ID route");
+    assert_eq!(child_route.recipient.session_id, "saved-session");
+}
+
+#[tokio::test]
 async fn mailbox_error_output_matches_frozen_target_and_identity_text() {
     let mut ts = repin_oracle::TsOracle::spawn(
         "agents-core-repin-oracle.ts",
