@@ -511,6 +511,7 @@ impl AgentSessionRuntime {
             SessionShutdownEvent {
                 reason,
                 target_session_file: target_session_file.clone(),
+                close_transcript: None,
             },
         )
         .await;

@@ -206,6 +206,7 @@ async fn claude_bridge_shutdown_finishes_active_stream_and_reaps_its_process() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
     let result = tokio::time::timeout(std::time::Duration::from_millis(100), stream.result()).await;

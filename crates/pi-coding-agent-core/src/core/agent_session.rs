@@ -7892,6 +7892,7 @@ impl AgentSession {
             SessionShutdownEvent {
                 reason: crate::core::extensions::types::SessionShutdownReason::Reload,
                 target_session_file: None,
+                close_transcript: None,
             },
         )
         .await;

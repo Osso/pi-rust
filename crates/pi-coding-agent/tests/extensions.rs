@@ -1606,6 +1606,7 @@ async fn session_shutdown_helper_reports_handler_presence() {
             SessionShutdownEvent {
                 reason: SessionShutdownReason::Quit,
                 target_session_file: None,
+                close_transcript: None,
             }
         )
         .await
@@ -1616,6 +1617,7 @@ async fn session_shutdown_helper_reports_handler_presence() {
             SessionShutdownEvent {
                 reason: SessionShutdownReason::Quit,
                 target_session_file: None,
+                close_transcript: None,
             }
         )
         .await
