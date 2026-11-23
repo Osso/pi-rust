@@ -4,11 +4,11 @@ The interactive mode tracks image files created by clipboard paste and removes t
 
 ## What it must do
 
-- [ ] Keep tracked files whose paths do not occur in submitted text.
-- [ ] After a successful idle submission, remove only tracked files referenced by that text.
-- [ ] For text queued during an active run, keep referenced files until that session emits `AgentSettled`.
-- [ ] If the mode is disposed before settlement, remove every tracked file and unsubscribe pending settlement listeners.
-- [ ] Ignore file-removal errors and forget each attempted path.
+- [x] Keep tracked files whose paths do not occur in submitted text.
+- [x] After a successful idle submission, remove only tracked files referenced by that text.
+- [x] For text queued during an active run, keep referenced files until that session emits `AgentSettled`, not `AgentEnd`.
+- [x] If the mode is disposed before settlement, remove every tracked file and unsubscribe pending settlement listeners.
+- [x] Ignore file-removal errors and forget each attempted path.
 
 ## How it works
 
@@ -26,7 +26,7 @@ The interactive mode tracks image files created by clipboard paste and removes t
 
 ## Known gaps (current cycle)
 
-- [ ] Run the focused lifecycle tests and final Rust gates.
+- [ ] Run final strict Clippy, cargo check, inventory, and diff checks.
 
 ## Out of scope
 
