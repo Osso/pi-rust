@@ -1,6 +1,6 @@
 //! Wait tool runtime (`extensions/agents-core/src/wait-runtime.ts`).
 
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_format;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -796,7 +796,7 @@ mod notification_performance_tests {
             control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
             session_path: "/fixture/session".into(),
         };
-        let fixture_now = pi_coding_agent::utils::iso_time::now_iso_string();
+        let fixture_now = crate::utils::iso_time::now_iso_string();
         let fixture_now_text = fixture_now.to_utf8().unwrap();
         seed_terminal_history(&session, &fixture_now_text);
         let store_clock = fixture_now.clone();
@@ -853,7 +853,7 @@ mod notification_performance_tests {
             control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
             session_path: "/fixture/session".into(),
         };
-        let now = pi_coding_agent::utils::iso_time::now_iso_string().to_utf8().unwrap();
+        let now = crate::utils::iso_time::now_iso_string().to_utf8().unwrap();
         seed_active_explore_consultation(&session, &now);
         let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
         store.restore_from_session_manager(&session).unwrap();
