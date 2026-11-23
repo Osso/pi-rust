@@ -374,7 +374,7 @@ fn assert_cross_reads(fixture: &mut Fixture, message_id: &str) {
     )
     .unwrap();
     let native_source_message = get_multi_agent_mailbox_message_status(
-        &JsString::from(fixture.source_path.as_str()),
+        JsString::from(fixture.source_path.as_str()),
         SESSION_PATH,
         &JsString::from(message_id),
     )
