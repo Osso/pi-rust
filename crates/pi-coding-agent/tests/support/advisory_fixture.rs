@@ -322,7 +322,7 @@ fn assert_request(record: &JsValue, case: &Case, before: f64, after: f64) {
     assert_eq!(record["payloadJson"], json!(js_json::stringify_lossless(&case.params)));
     let deadline = pi_js_compat::date::date_parse_utf16(record["deadline"].as_string().unwrap().units());
     assert!(
-        deadline >= before + 180_000.0 && deadline <= after + 180_000.0,
+        deadline >= before + 900_000.0 && deadline <= after + 900_000.0,
         "wrong advisory deadline"
     );
 }
