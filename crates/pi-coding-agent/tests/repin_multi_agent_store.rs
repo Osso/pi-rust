@@ -235,6 +235,7 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
         sessions.parent_session_id.clone(),
     )
     .await;
+    assert_eq!(child_session_id, sessions.child_session_id);
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let mut source = oracle::TsOracle::spawn(
         "main-parent-mailbox-oracle.mts",
