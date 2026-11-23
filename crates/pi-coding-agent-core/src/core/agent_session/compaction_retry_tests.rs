@@ -191,3 +191,66 @@ async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
     );
     session.dispose();
 }
+
+#[tokio::test]
+async fn transient_background_failure_waits_before_restarting() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let request_count = Arc::new(AtomicUsize::new(0));
+    let request_count_for_stream = Arc::clone(&request_count);
+    let stream_started = Arc::new(tokio::sync::Notify::new());
+    let release_stream = Arc::new(tokio::sync::Semaphore::new(0));
+    let stream_started_for_stream = Arc::clone(&stream_started);
+    let release_stream_for_stream = Arc::clone(&release_stream);
+    let stream_fn: StreamFn = Arc::new(move |_, _, _| {
+        let request_count = Arc::clone(&request_count_for_stream);
+        let stream_started = Arc::clone(&stream_started_for_stream);
+        let release_stream = Arc::clone(&release_stream_for_stream);
+        Box::pin(async move {
+            request_count.fetch_add(1, Ordering::SeqCst);
+            stream_started.notify_one();
+            release_stream
+                .acquire()
+                .await
+                .expect("release background stream")
+                .forget();
+            Err(AgentError::new("Request timed out"))
+        })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("start first background compaction");
+    let first_generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .expect("first background cache")
+        .generation
+        .clone();
+    stream_started.notified().await;
+    release_stream.add_permits(1);
+    first_generation.await;
+    assert_eq!(request_count.load(Ordering::SeqCst), 1);
+
+    session
+        .take_background_compaction()
+        .await
+        .expect("take failed background cache");
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("attempt a background retry before the local deadline");
+    let retry_generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .map(|cache| cache.generation.clone());
+    if let Some(generation) = retry_generation {
+        stream_started.notified().await;
+        release_stream.add_permits(1);
+        generation.await;
+    }
+
+    assert_eq!(
+        request_count.load(Ordering::SeqCst),
+        1,
+        "a retryable failure must block a new background request during its cooldown"
+    );
+    session.dispose();
+}
