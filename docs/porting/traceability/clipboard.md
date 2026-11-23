@@ -18,7 +18,7 @@ Frozen `packages/coding-agent/src/utils/clipboard.ts`,258073c32,145lines. The `4
 - Pinned TypeScript `clipboard-writer-process-group.test.ts` passes2/2 for wl-copy and xclip outside the caller's process group.
 - First differential run found that Unix Tokio `ChildStdio::poll_shutdown` does not close stdin. Explicitly dropping the writer pipe after `write_all` sends EOF; the matrix and timeout differential pass after the fix. No dependency was added.
 - Native uses `CommandExt::process_group(0)` on Unix to match the tested Ctrl+Z process-group boundary; it does not create a new session.
-- Strict Clippy for `pi-coding-agent-base` and `pi-coding-agent`, format, cargo check, and pre-final source inventory pass. `rust-code-analysis-cli` is unavailable; manual changed-line audit found no readability issue. Final inventory after status update is pending.
+- Strict Clippy for `pi-coding-agent-base` and `pi-coding-agent`, format, cargo check, source inventory, and diff check pass. Final status inventory:846 rows/202,480 lines; done439/gap23/partial3/todo381. `rust-code-analysis-cli` is unavailable; manual changed-line audit found no readability issue.
 
 ## Genuine REDs before production edits
 
