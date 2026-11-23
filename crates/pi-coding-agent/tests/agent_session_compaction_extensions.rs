@@ -899,6 +899,15 @@ fn background_compaction_event_wire_tags_match_actual_frozen_emission() {
     }
 }
 
+#[test]
+fn agent_settled_extension_event_matches_frozen_wire_shape() {
+    use pi_coding_agent::core::extensions::types::ExtensionEvent;
+    let wire = json!({"type": "agent_settled"});
+    let event: ExtensionEvent = serde_json::from_value(wire.clone()).expect("frozen event must be representable");
+    assert_eq!(event.event_type(), "agent_settled");
+    assert_eq!(serde_json::to_value(event).expect("event serialization"), wire);
+}
+
 #[tokio::test]
 async fn background_compaction_handler_registration_and_dispatch_preserve_order() {
     let env = env_with(json!({"enabled": false}), None, None).await;

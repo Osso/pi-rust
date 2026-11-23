@@ -333,6 +333,7 @@ fn record_events(session: &AgentSession) -> Arc<std::sync::Mutex<Vec<String>>> {
             AgentSessionEvent::Agent(agent_event) => agent_event_name(agent_event),
             AgentSessionEvent::Message(message_event) => agent_event_name(&message_event.event),
             AgentSessionEvent::AgentEnd(_) => "agent_end",
+            AgentSessionEvent::AgentSettled(_) => "agent_settled",
             AgentSessionEvent::QueueUpdate(_) => "queue_update",
             AgentSessionEvent::SteeringMessageQueued(_) => "steering_message_queued",
             AgentSessionEvent::CompactionStart(_) => "compaction_start",
@@ -550,18 +551,74 @@ async fn prompt_persists_user_and_assistant_messages() {
     assert_eq!(types.first().map(String::as_str), Some("agent_start"));
     assert!(types.contains(&"message_start".to_owned()));
     assert!(types.contains(&"message_end".to_owned()));
-    assert_eq!(types.last().map(String::as_str), Some("agent_end"));
+    assert!(types.contains(&"agent_end".to_owned()));
+    assert_eq!(types.last().map(String::as_str), Some("agent_settled"));
 }
 
 #[tokio::test]
 async fn prompt_rejects_unknown_slash_command() {
     let fixture = fixture().await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
     let error = fixture
         .session
         .prompt("/does-not-exist", PromptOptions::default())
         .await
         .expect_err("unknown slash command must fail");
     assert_eq!(error.message(), "Unknown slash command: /does-not-exist");
+    assert!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|event| { event.get("type").and_then(serde_json::Value::as_str) != Some("agent_settled") })
+    );
+}
+
+#[tokio::test]
+async fn agent_settled_marks_provider_aborted_message() {
+    let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("hello", PromptOptions::default())
+        .await
+        .expect("aborted assistant response");
+
+    let settled_events = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": true})]);
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -786,6 +843,14 @@ async fn cycle_thinking_level_wraps_available_levels() {
 #[tokio::test]
 async fn abort_clears_queues_and_reports_idle() {
     let fixture = fixture().await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
     let gate = Arc::new(tokio::sync::Notify::new());
     let gate_for_stream = Arc::clone(&gate);
     fixture
@@ -815,6 +880,14 @@ async fn abort_clears_queues_and_reports_idle() {
     assert_eq!(fixture.session.pending_message_count(), 0);
     gate.notify_one();
     let _ = prompt_task.await;
+    let settled_events = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": true})]);
 }
 
 #[tokio::test]
@@ -4367,12 +4440,28 @@ async fn fixture_with_timeout_extension(factory: pi_coding_agent::core::extensio
 
 #[tokio::test(start_paused = true)]
 async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery() {
-    use pi_coding_agent::core::extensions::types::{AgentEndEvent, ExtensionContext};
+    use pi_coding_agent::core::bash_executor::BashResult;
+    use pi_coding_agent::core::extensions::types::{AgentEndEvent, AgentSettledEvent, ExtensionContext};
     use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
     let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
     let cell = session_cell.clone();
+    let settled_idle_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let idle_capture = Arc::clone(&settled_idle_states);
+    let settled_received = Arc::new(tokio::sync::Notify::new());
+    let settled_received_capture = Arc::clone(&settled_received);
+    let settled_release = Arc::new(tokio::sync::Notify::new());
+    let settled_release_capture = Arc::clone(&settled_release);
+    let settled_completed = Arc::new(tokio::sync::Notify::new());
+    let settled_completed_capture = Arc::clone(&settled_completed);
+    let settled_order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let extension_order_capture = Arc::clone(&settled_order);
     let factory: ExtensionFactory = Arc::new(move |api| {
         let cell = cell.clone();
+        let idle_capture = Arc::clone(&idle_capture);
+        let settled_received_capture = Arc::clone(&settled_received_capture);
+        let settled_release_capture = Arc::clone(&settled_release_capture);
+        let settled_completed_capture = Arc::clone(&settled_completed_capture);
+        let extension_order_capture = Arc::clone(&extension_order_capture);
         api.on_agent_end(move |event: AgentEndEvent, _ctx: ExtensionContext| {
             let session = cell.lock().unwrap().clone().expect("session initialized");
             Box::pin(async move {
@@ -4390,16 +4479,59 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
             }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
         })
         .unwrap();
+        api.on_agent_settled(move |_event: AgentSettledEvent, ctx: ExtensionContext| {
+            let idle_capture = Arc::clone(&idle_capture);
+            let settled_received_capture = Arc::clone(&settled_received_capture);
+            let settled_release_capture = Arc::clone(&settled_release_capture);
+            let settled_completed_capture = Arc::clone(&settled_completed_capture);
+            let extension_order_capture = Arc::clone(&extension_order_capture);
+            Box::pin(async move {
+                extension_order_capture.lock().unwrap().push("extension_start");
+                idle_capture.lock().unwrap().push(ctx.is_idle()?);
+                settled_received_capture.notify_one();
+                settled_release_capture.notified().await;
+                extension_order_capture.lock().unwrap().push("extension_complete");
+                settled_completed_capture.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
     let session_events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
     let captured_session_events = Arc::clone(&session_events);
+    let public_order_capture = Arc::clone(&settled_order);
     fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            public_order_capture.lock().unwrap().push("public");
+        }
         captured_session_events
             .lock()
             .unwrap()
             .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
+    let bash_recorded = Arc::new(AtomicBool::new(false));
+    let bash_recorded_capture = Arc::clone(&bash_recorded);
+    let bash_session = fixture.session.clone();
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(
+            event,
+            AgentSessionEvent::Agent(pi_agent_core::agent::types::AgentEvent::AgentStart)
+        ) && !bash_recorded_capture.swap(true, Ordering::SeqCst)
+        {
+            bash_session.record_bash_result(
+                &JsString::from("echo settled"),
+                &BashResult {
+                    output: JsString::from("settled"),
+                    exit_code: Some(0.0),
+                    cancelled: false,
+                    truncated: false,
+                    full_output_path: None,
+                },
+                None,
+            );
+        }
     }));
     *session_cell.lock().unwrap() = Some(fixture.session.clone());
     fixture
@@ -4409,6 +4541,20 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
     let mut task = tokio::spawn(async move { session.prompt("Work", Default::default()).await });
     drive_until_finished(&mut task).await;
     task.await.unwrap().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(1), settled_received.notified())
+        .await
+        .expect("extension agent_settled event");
+    let order_before_release = settled_order.lock().unwrap().clone();
+    assert_eq!(*settled_idle_states.lock().unwrap(), vec![true]);
+    settled_release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(1), settled_completed.notified())
+        .await
+        .expect("extension agent_settled completion");
+    assert_eq!(order_before_release, vec!["extension_start", "public"]);
+    assert_eq!(
+        *settled_order.lock().unwrap(),
+        vec!["extension_start", "public", "extension_complete"]
+    );
     let users = fixture
         .session
         .messages()
@@ -4443,8 +4589,13 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
         .iter()
         .rposition(|event_type| *event_type == "agent_end")
         .expect("agent_end event");
+    let last_bash_commit = event_types
+        .iter()
+        .rposition(|event_type| *event_type == "bash_messages_committed")
+        .expect("pending bash messages commit");
     assert_eq!(event_types.last(), Some(&"agent_settled"));
     assert!(last_agent_end < event_types.len() - 1);
+    assert!(last_bash_commit < event_types.len() - 1);
     *session_cell.lock().unwrap() = None;
     fixture.session.dispose();
 }

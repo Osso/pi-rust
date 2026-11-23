@@ -523,6 +523,7 @@ pub enum AgentSessionEvent {
     Agent(AgentEvent),
     Message(AgentMessageEvent),
     AgentEnd(AgentEndEvent),
+    AgentSettled(AgentSettledEvent),
     QueueUpdate(QueueUpdateEvent),
     SteeringMessageQueued(SteeringMessageQueuedEvent),
     CompactionStart(CompactionStartEvent),
@@ -579,6 +580,13 @@ impl AgentEndEvent {
             session_continuation,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentSettledEvent {
+    #[serde(rename = "type")]
+    pub event_type: &'static str,
+    pub aborted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -4539,11 +4547,12 @@ impl AgentSession {
             Ok(()) => self.continue_post_agent_runs(&dispatch).await,
             Err(error) => Err(error),
         };
-        self.finish_thinking_timeout_dispatch(&dispatch, result.as_ref().err());
+        self.finish_thinking_timeout_dispatch(&dispatch, result.as_ref().err())
+            .await;
         result
     }
 
-    fn finish_thinking_timeout_dispatch(
+    async fn finish_thinking_timeout_dispatch(
         &self,
         dispatch: &Arc<Mutex<ThinkingTimeoutDispatch>>,
         final_error: Option<&AgentSessionError>,
@@ -4583,6 +4592,19 @@ impl AgentSession {
         *lock(&self.inner.system_prompt_override) = None;
         self.flush_pending_bash_messages();
         self.schedule_idle_compaction();
+        let aborted = cancelled
+            || (final_error.is_none()
+                && self
+                    .find_last_assistant_message()
+                    .is_some_and(|message| message.stop_reason == StopReason::Aborted));
+        let runner = self.runner();
+        let event = AgentSettledEvent {
+            event_type: "agent_settled",
+            aborted,
+        };
+        runner
+            .emit_agent_settled_before(|| self.emit(AgentSessionEvent::AgentSettled(event)))
+            .await;
     }
 
     async fn continue_post_agent_runs(

@@ -15,6 +15,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Remove subscriptions from their original owner when rebinding; preserve unrelated replacement-session observers.
 - [x] Register signal listeners before startup can proceed; a first-turn SIGTERM/SIGHUP disposes and exits normally with143/129.
 - [x] Match signal/default-handler exit behavior during pending disposal; keep the receiver responsive for repeated signals and skip duplicate child cleanup.
+- [ ] Forward the `agent_settled` session event unchanged as one JSONL event with its exact `aborted` value.
 
 ### Extension UI
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
