@@ -1,13 +1,13 @@
 # Ls tool
 
-Match `coding-agent/src/core/tools/ls.ts` at immutable4f9e6f8a4. [Traceability](../porting/traceability/ls.md).
+Match `coding-agent/src/core/tools/ls.ts` at immutable `258073c32`. [Traceability](../porting/traceability/ls.md).
 
 ## Numeric limits
-- [x] Retain optional binary64 limits, including fractions, signed zero, NaN and infinities; absence uses500.
-- [x] Filesystem listing compares successful entry count directly to the number before the next stat; skipped stat failures do not count. Empty results return the frozen empty-directory result without a notice.
-- [x] RTK listing applies Array.slice conversion, including negative relative indices and NaN→0; its entry-limit flag independently compares line count to the original number.
-- [x] Preserve original numeric details and JavaScript spelling of limit/doubled-limit notices; JSON wire serializes non-finite numbers as null.
-- [x] Use the shared [slice-index authority](js-slice-index.md), not integer coercion/defaulting.
+- [x] Declare `minimum: 1` in the limit schema. At execution, apply JavaScript `Math.max(1, Math.floor(limit ?? 500))` semantics to both filesystem and RTK paths.
+- [x] Filesystem listing stats each candidate before enforcing the limit. Stat failures do not count or trigger the limit notice; empty results return the frozen empty-directory result without a notice.
+- [x] RTK listing applies `Array.slice` using the normalized limit; its entry-limit flag compares line count to that same normalized value.
+- [x] Use the normalized limit in details and notice text, including its doubled value. JSON wire serializes non-finite numbers as null.
+- [x] Use the shared [slice-index authority](js-slice-index.md) for RTK slicing.
 
 ## Rendering
 - [x] Reuse the prior Text component in each call/result slot; update its text without stale output.
@@ -24,8 +24,8 @@ Match `coding-agent/src/core/tools/ls.ts` at immutable4f9e6f8a4. [Traceability](
 - [x] Whole current-pin symbol/branch map; typed invalid-runtime exclusions and approved overflow-prefix gap explicit.
 
 ## Proof
-`differential_ls_numbers`:17 actual frozen injected-operation cases plus17 real fake-RTK process cases. Exact traces prove limit checks happen before stat and enough entries remain for a second page. `ls_tool` covers ordinary sorting, dotfiles, directories, limits and byte truncation.
+VERIFIED: `suite_tools` `ls_tool::` filter passes 9/9 tests, including the schema minimum, fractional flooring, and dangling-entry limit notice cases. `differential_ls_numbers` passes17 injected-operation cases and17 fake-RTK cases; exact traces prove fractional limits floor consistently and filesystem limit checks occur after candidate stat. `differential_ls_filesystem` passes8 real-filesystem boundary cases.
 
-`differential_ls_filesystem` adds8 actual-frozen real-file cases at exists/stat/readdir boundaries. `differential_ls_rtk_io` covers15 ordinary/error/validation/truncation/overflow-label cases plus native both-stream termination safety. Renderer16-frame and abort9-history differentials preserve built-in state/lifetime behavior. Final gate results/revisions live in the proof ledger.
+VERIFIED: `differential_ls_rtk_io::rtk_process_outputs_and_bounded_capture` passes; renderer16-frame and abort9-history differentials retain the built-in state/lifetime proof. Strict touched-crate Clippy and `cargo fmt --all -- --check` pass. Final gate logs and revisions live in the tools3 ledger.
 
 No new dependency or numeric deviation.
