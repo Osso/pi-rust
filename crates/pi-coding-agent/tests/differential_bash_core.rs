@@ -5,9 +5,13 @@ use pi_coding_agent::core::tools::bash::{
     BashDetachedResult, BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashSpawnContext,
     BashTool, BashToolOptions,
 };
+use pi_coding_agent::core::tools::truncate::DEFAULT_MAX_BYTES;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
-use std::sync::{Arc, Mutex};
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+};
 const ENV_NAMES: [&str; 5] = [
     "PI_SESSION_ID",
     "PI_SESSION_FILE",
@@ -210,6 +214,45 @@ async fn bash_executor_preserves_custom_binary64_exit_values() {
         let actual = json!({"exitCode":result.exit_code.map(pi_js_compat::number::js_number_to_string).unwrap_or_else(||"undefined".into()),"negativeZero":result.exit_code.is_some_and(|code|code==0.0&&code.is_sign_negative()),"output":result.output,"cancelled":result.cancelled,"truncated":result.truncated});
         assert_eq!(actual, expected["output"][index], "executor exit {index}");
     }
+}
+
+#[tokio::test]
+async fn bash_truncation_notice_reports_an_ended_long_line_size() {
+    const LONG_LINE_BYTES: usize = 50_000;
+    let mut original = vec![b'x'; LONG_LINE_BYTES];
+    original.push(b'\n');
+    let case = json!({"command":"ended-long-line","chunks":[original.clone()]});
+    let actual = execute_case(&case).await;
+    let value = &actual["result"]["value"];
+    let content = value["content"].as_array().unwrap();
+    let output = content
+        .iter()
+        .filter_map(|block| block.get("text").and_then(JsValue::as_string))
+        .map(|text| text.to_utf8().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let path = value["details"]["fullOutputPath"]
+        .as_string()
+        .expect("spilled output path")
+        .to_utf8()
+        .unwrap();
+    let spilled = fs::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+
+    let expected_tail = "x".repeat(DEFAULT_MAX_BYTES);
+    assert_eq!(output.split("\n\n").next(), Some(expected_tail.as_str()));
+    assert!(
+        output.contains("[Showing last 10.0KB of line 1 (line is 48.8KB). Full output: "),
+        "{output}"
+    );
+    assert_eq!(spilled, original);
+    assert_eq!(value["details"]["truncation"]["truncated"], json!(true));
+    assert_eq!(value["details"]["truncation"]["truncatedBy"], json!("bytes"));
+    assert_eq!(value["details"]["truncation"]["totalLines"], json!(1));
+    assert_eq!(value["details"]["truncation"]["totalBytes"], json!(LONG_LINE_BYTES + 1));
+    assert_eq!(value["details"]["truncation"]["outputLines"], json!(1));
+    assert_eq!(value["details"]["truncation"]["outputBytes"], json!(DEFAULT_MAX_BYTES));
+    assert_eq!(value["details"]["truncation"]["lastLinePartial"], json!(true));
 }
 
 #[tokio::test]

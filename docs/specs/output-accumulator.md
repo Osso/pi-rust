@@ -1,19 +1,53 @@
 # Streaming output accumulator
 
-Port `packages/coding-agent/src/core/tools/output-accumulator.ts` at the common pin.
+The output accumulator streams tool output for `packages/coding-agent/src/core/tools/output-accumulator.ts`; the Rust implementation is `crates/pi-coding-agent-tool-support/src/core/tools/output_accumulator.rs`.
 
-## Contract
+## What it must do
 
-- Streaming UTF-8 decoding, decoded tail, full raw spill bytes and line-byte counters follow frozen append/finish/snapshot ordering. Finish is idempotent; append after finish rejects.
-- Limits retain JavaScript binary64 values, including signed zero, fractions and nonfinite values. Rolling bytes use JavaScript Math.max; Buffer property lookup precedes slice-index coercion.
-- Snapshot returns frozen content, full truncation metadata and optional original artifact path. Its metadata serializes through the shared lossless JSON authority.
-- Default spill path resolves tmpdir at first spill and uses the supplied prefix plus eight cryptographic random bytes encoded as sixteen lowercase hex digits. The first path remains after close; it is not reopened by later persistence requests.
-- Append returns before stream-error delivery. A close listener atomically claims pending errors; without a listener, a yielding task delivers the original native error through shared uncaught authority. Capture the owning Tokio runtime at construction.
-- Native synchronous failures return Result to the caller from append/finish/snapshot and their path-creation helper; they never use panic as an error carrier. Bash propagates through the existing CallbackError/tool-rejection boundary. Deferred unclaimed stream errors alone use uncaught authority.
-- Constructor path validation throws synchronously before a stream exists. Retain the first raw path even when validation rejects; subsequent close resolves without reopening.
-- Close resolves on the stream finish event and removes its listener before descriptor close. A later descriptor-close error is uncaught, not a close rejection. Public accumulator finish only flushes the decoder; it does not install a stream error listener.
-- Invalid JavaScript runtime input types remain outside typed native APIs.
+### Lifecycle and decoding
+- [x] Decode UTF-8 across chunk boundaries, count raw and decoded bytes and lines, preserve original bytes for spill files, and track the current or most recently ended line's UTF-8 byte length.
+- [x] `finish` flushes pending decoder bytes and is idempotent. Appending after finish returns an error.
+- [x] The public `finish` operation flushes decoding only; it does not attach a stream-error listener.
 
-## Proof and remaining work
+### Snapshots and limits
+- [x] A snapshot returns the retained decoded text, full truncation metadata, and the original spill path when one exists. Metadata uses the shared lossless JSON authority.
+- [x] A final LF counts in total bytes but is excluded from byte-limit fit and spill checks. Exactly `maxBytes` of line data plus a final LF remains complete and does not create a spill file.
+- [x] Rolling-tail snapshots keep the terminal line or blank line after removing a trimmed first line.
+- [x] Intended numeric limits preserve JavaScript binary64 comparison behavior; rolling-byte bounds use JavaScript `Math.max` semantics.
 
-[Traceability](../porting/traceability/output-accumulator.md) maps the entire common-pin API and branches to numeric, decoder, metadata, raw-prefix, lifecycle and real stream-fault proofs; checkpoint status and global gate blockers remain explicit. Tests: `differential_output_accumulator`, `differential_accumulator_sequences`, `differential_accumulator_open_errors`, `differential_accumulator_path_error`, `differential_tmpdir_consumers`, `output_accumulator`, `lossless_output_accumulator`.
+### Spill and errors
+- [x] The first spill resolves tmpdir at spill time and uses the supplied prefix plus eight cryptographic random bytes as sixteen lowercase hexadecimal digits. Later persistence uses the first path and does not reopen it after close.
+- [x] Synchronous append, finish, snapshot, and path-creation failures return through `Result`, not panic. Bash propagates them through its existing tool-error boundary.
+- [x] A close listener claims pending stream errors; without one, a yielding task delivers the original error through the shared uncaught authority. Close resolves on stream finish; a later descriptor-close error is uncaught, not a close rejection.
+- [x] Constructor path validation fails synchronously before a stream exists and retains the original path; a later close does not reopen it.
+- [x] Bash truncation notices report the retained final line's byte size, including when its terminating LF has arrived.
+
+## How it works
+
+- [Porting traceability](../porting/traceability/output-accumulator.md) maps source branches to the native implementation and behavioral proofs.
+- [Node tmpdir contract](node-tmpdir.md) records the shared spill-directory behavior.
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-tool-support/src/core/tools/output_accumulator.rs` — decoder, rolling tail, counters, snapshots, spill, and stream lifecycle.
+- `crates/pi-coding-agent-tools/src/core/tools/bash.rs` — accumulator consumer, truncation notice, and error propagation.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/output_accumulator.rs`
+- `crates/pi-coding-agent/tests/differential_output_accumulator.rs`
+- `crates/pi-coding-agent/tests/differential_accumulator_sequences.rs`
+- `crates/pi-coding-agent/tests/differential_bash_core.rs`
+- `crates/pi-coding-agent/tests/differential_accumulator_open_errors.rs`
+- `crates/pi-coding-agent/tests/differential_accumulator_path_error.rs`
+- `crates/pi-coding-agent/tests/differential_tmpdir_consumers.rs`
+- `crates/pi-coding-agent/tests/lossless_output_accumulator.rs`
+
+## Known gaps (current cycle)
+
+None within the intended typed-input domain.
+
+## Out of scope
+
+- Invalid JavaScript runtime input types are not represented by the native typed APIs.
+- VERIFIED: the pinned TypeScript source throws `Error: UTF-8 buffer byte 13.5 is missing` for `maxBytes: 1.25` when rolling-tail code indexes a fractional Buffer property. The Rust API remains infallible; this approved out-of-domain typed-boundary gap is not an unrestricted numeric-parity claim.
