@@ -62,6 +62,22 @@ fn end_turn_result(is_error: bool) -> AgentMessage {
     })
 }
 
+fn custom_message(custom_type: &str, content: &str, details: Option<serde_json::Value>) -> AgentMessage {
+    let mut message = serde_json::Map::new();
+    message.insert("role".to_owned(), json!("custom"));
+    message.insert("customType".to_owned(), json!(custom_type));
+    message.insert("content".to_owned(), json!(content));
+    if let Some(details) = details {
+        message.insert("details".to_owned(), details);
+    }
+    AgentMessage::Custom(
+        message
+            .into_iter()
+            .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+            .collect::<pi_js_compat::js_json::JsObject>(),
+    )
+}
+
 #[test]
 fn empty_message_list_does_not_continue() {
     assert!(!should_continue_interrupted_session(&[]));
@@ -119,4 +135,22 @@ fn self_restart_messages_are_skipped_before_the_check() {
         ),
     ];
     assert!(should_continue_interrupted_session(&messages));
+}
+
+#[test]
+fn interrupted_restart_notice_continues_after_custom_input() {
+    let messages = [
+        custom_message("loop", "scheduled prompt", None),
+        custom_message("self_restart", "restarting", Some(json!({"interruptedRun": true}))),
+    ];
+    assert!(should_continue_interrupted_session(&messages));
+}
+
+#[test]
+fn non_interrupted_restart_notice_does_not_continue_after_custom_input() {
+    let messages = [
+        custom_message("loop", "scheduled prompt", None),
+        custom_message("self_restart", "restarting", Some(json!({"interruptedRun": false}))),
+    ];
+    assert!(!should_continue_interrupted_session(&messages));
 }
