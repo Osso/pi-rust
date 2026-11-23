@@ -1059,6 +1059,68 @@ async fn auto_compaction_reports_the_disabled_message_when_no_extension_result_e
 }
 
 #[tokio::test]
+async fn rate_limited_auto_compaction_waits_for_cooldown_or_model_change() {
+    let env = env_with(json!({"keepRecentMessages": 1, "reserveTokens": 99_000}), None, None).await;
+    let rate_limit = || {
+        pi_ai::providers::faux::FauxResponseStep::from(faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some("429 Too Many Requests: rate limit reached; try again in 60s".into()),
+                ..Default::default()
+            },
+        ))
+    };
+    let answer = || {
+        pi_ai::providers::faux::FauxResponseStep::from(faux_assistant_message(
+            "answer",
+            FauxAssistantMessageOptions::default(),
+        ))
+    };
+    let threshold_starts = || {
+        env.events
+            .lock()
+            .expect("events")
+            .iter()
+            .filter(|event| matches!(event, AgentSessionEvent::CompactionStart(start) if start.reason == "threshold"))
+            .count()
+    };
+
+    env.faux.set_responses(vec![answer(), rate_limit()]);
+    env.session
+        .prompt("first", pi_coding_agent::core::agent_session::PromptOptions::default())
+        .await
+        .expect("first prompt");
+    assert_eq!(
+        threshold_starts(),
+        1,
+        "the first automatic compaction reaches the provider"
+    );
+
+    env.faux.set_responses(vec![answer(), rate_limit()]);
+    env.session
+        .prompt("second", pi_coding_agent::core::agent_session::PromptOptions::default())
+        .await
+        .expect("second prompt");
+    assert_eq!(
+        threshold_starts(),
+        1,
+        "the cooldown blocks another automatic compaction"
+    );
+
+    env.session
+        .set_model(env.faux.get_model(None).expect("faux model"))
+        .await
+        .expect("select model to clear cooldown");
+    env.faux.set_responses(vec![answer(), rate_limit()]);
+    env.session
+        .prompt("third", pi_coding_agent::core::agent_session::PromptOptions::default())
+        .await
+        .expect("third prompt");
+    assert_eq!(threshold_starts(), 2, "model selection clears the rate-limit cooldown");
+}
+
+#[tokio::test]
 async fn background_compaction_cache_uses_the_compaction_hook() {
     let env = env_with(
         json!({"keepRecentMessages": 1, "reserveTokens": 0}),

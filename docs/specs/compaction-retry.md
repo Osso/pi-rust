@@ -1,0 +1,37 @@
+# Compaction retry cooldown
+
+The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.ts` limits automatic summary requests after provider rate limits. The native contract is implemented in Rust. See the [compaction retry system](../wiki/systems/compaction-retry.md) for implementation details.
+
+## What it must do
+
+- [ ] Return no cooldown for errors that are not rate limits.
+- [ ] Parse the first provider `try again in <number><unit>` hint. Accept milliseconds, seconds, and minutes, then round to the nearest millisecond.
+- [ ] Use a 60-second default when a rate-limit error has no usable hint. Clamp usable hints to 1 second through 1 hour.
+- [ ] Block automatic and background compaction until the cooldown expires.
+- [ ] After three rate-limited compaction failures without a successful compaction or model selection, block automatic compaction until one of those reset events occurs.
+- [ ] Do not record a failure when the compaction signal is aborted. Manual compaction remains available during a cooldown.
+
+## How it works
+
+- [Compaction retry trace](../porting/traceability/compaction-retry.md)
+- [Agent-session trace](../porting/traceability/agent-session.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: rate-limit cooldown parsing and failure state.
+- `crates/pi-coding-agent-core/src/core/agent_session.rs`: automatic/background compaction gates and reset points.
+- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: runtime behavior proof.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: cooldown parsing, bounds, failure threshold, and reset behavior.
+- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: automatic compaction cooldown and model-selection reset.
+
+## Known gaps (current cycle)
+
+- [ ] Focused Rust tests and touched-crate Clippy are pending.
+
+## Out of scope
+
+- Provider retry classification and summary-request retry policy remain in `pi-ai` and compaction generation.
+- Background-compaction cache retry delay and retryable-error eviction are tracked by the `agent-session-background-compaction.ts` source row.
