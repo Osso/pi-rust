@@ -10,9 +10,9 @@ use pi_js_compat::js_json::JsString;
 use std::thread;
 
 use pi_coding_agent::core::session_control_db::{
-    PostSharedChannelMessageInput, RuntimeMailboxAddress, WritableSessionMetadata, list_shared_channel_messages_after,
-    read_prompt_history, read_session_health, read_session_metadata, read_session_name_state, write_session_metadata,
-    write_session_name,
+    PostArchitectRequestInput, PostSharedChannelMessageInput, RuntimeMailboxAddress, WritableSessionMetadata,
+    list_pending_architect_requests, list_shared_channel_messages_after, post_architect_request, read_prompt_history,
+    read_session_health, read_session_metadata, read_session_name_state, write_session_metadata, write_session_name,
 };
 use pi_coding_agent::core::sqlite::DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS;
 use pi_js_compat::js_json;
@@ -201,6 +201,49 @@ fn rust_writes_are_readable_by_typescript_in_source_order() {
         js_json::stringify(&serde_json::to_value(&rust_messages).expect("messages value"))
     );
     assert_eq!(outputs[3], json!(["rust prompt"]));
+}
+
+#[test]
+fn architect_requests_cross_implementations() {
+    let (_ts_directory, ts_db) = temp_db();
+    let (_rust_directory, rust_db) = temp_db();
+    let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+
+    let ts_outputs = oracle_call(
+        &mut oracle,
+        20,
+        vec![
+            json!({"op":"call","args":["postArchitectRequest",[ts_db.clone(),{"senderSessionId":"ts-sender","projectCwd":"/repo/ts","body":"  question from TS  "}]]}),
+            json!({"op":"call","args":["listPendingArchitectRequests",[ts_db.clone(),20]]}),
+        ],
+    );
+    assert_eq!(ts_outputs[0], json!(1));
+    let rust_read = list_pending_architect_requests(&ts_db, 20).expect("read TypeScript request");
+    assert_eq!(
+        js_json::stringify(&ts_outputs[1]),
+        js_json::stringify(&js_json::to_value(&rust_read).expect("Rust value"))
+    );
+
+    let rust_id = post_architect_request(
+        &rust_db,
+        &PostArchitectRequestInput {
+            sender_session_id: "rust-sender".into(),
+            project_cwd: "/repo/rust".into(),
+            body: "  question from Rust  ".into(),
+        },
+    )
+    .expect("post Rust request");
+    assert_eq!(rust_id, 1);
+    let ts_reads = oracle_call(
+        &mut oracle,
+        21,
+        vec![json!({"op":"call","args":["listPendingArchitectRequests",[rust_db.clone(),20]]})],
+    );
+    let rust_read = list_pending_architect_requests(&rust_db, 20).expect("read Rust request");
+    assert_eq!(
+        js_json::stringify(&ts_reads[0]),
+        js_json::stringify(&js_json::to_value(&rust_read).expect("Rust value"))
+    );
 }
 
 #[test]

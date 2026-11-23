@@ -6,6 +6,20 @@
 
 Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares actual frozen TypeScript and Rust database behavior for snapshot preservation, stale and accepted writes, and clear. `repin_control_schema::name_revision_is_added_to_existing_v15_databases_in_both_runtimes` checks existing-v15 migration/default behavior in both runtimes. Both pass after commit at `/tmp/pi-rust-repin2/storage/test-session-name-postcommit.log` and `/tmp/pi-rust-repin2/storage/test-name-revision-migration.log`. The operation-script differential also passes at `/tmp/pi-rust-repin2/storage/test-control-db-operation-scripts-postcommit.log`.
 
+## Architect request queue extraction (`architect.ts`)
+
+The extracted module's request bodies match the corresponding `4f9e6f8a4` functions in the former monolith. The Rust mapping is `requests.rs`:
+
+| Frozen behavior | Rust behavior / proof |
+|---|---|
+| Trim request bodies, reject empty input, persist optional project path and return row ID | `post_architect_request`; `differential_control_db::operation_scripts_match_the_pinned_typescript_module` |
+| List pending rows by ascending ID with `max(1, floor(limit))` | `list_pending_architect_requests`; operation-script differential |
+| Requeue claims older than two minutes, then claim pending rows by ID in an immediate transaction | `claim_pending_architect_requests`; operation-script differential and `session_control_db::architect_requests_claim_renew_and_complete` |
+| Renew unique IDs in input order; update only matching claim tokens; report the first lost claim | `renew_architect_request_claims`; operation-script differential and Rust lifecycle test |
+| Complete only a matching claimed token and optional sender | `complete_architect_request`; operation-script differential and Rust lifecycle test |
+
+`cross_implementation_control_db::architect_requests_cross_implementations` is the bidirectional persistence proof: frozen TypeScript writes/Rust reads, then Rust writes/frozen TypeScript reads. Run the targeted test before closing the coverage row.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.
