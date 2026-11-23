@@ -134,6 +134,8 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
         ]
     }));
     assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["output"][1]["ok"], true, "{response}");
+    assert_eq!(response["output"][4]["ok"], true, "{response}");
     assert_eq!(response["output"][1]["value"]["message"]["toAgentId"], "main");
     assert_eq!(response["output"][2]["value"]["exploreConsultation"], true);
     assert_eq!(response["output"][4]["value"]["message"]["toAgentId"], "");
