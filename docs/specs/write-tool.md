@@ -8,7 +8,7 @@ Match frozen `coding-agent/src/core/tools/write.ts` at `4f9e6f8a4`: queued whole
 - [x] Resolve the original string path against the tool cwd; injected operations receive its exact UTF-16 path/content.
 - [x] Serialize operations on the resolved file; check abort before mkdir, after mkdir and after write, without releasing the queue while an awaited operation remains active.
 - [x] Preserve operation failure ordering; abort observations report the frozen Operation aborted message, not the signal reason.
-- [x] Create parent directories, write Node UTF-8 bytes, and report the frozen UTF-16 content.length count labelled bytes.
+- [x] Create parent directories, write Node UTF-8 bytes, and report `Buffer.byteLength(content, "utf8")` as the byte count.
 - [x] Reject queue-key realpath failures before mkdir/write through the [shared Node boundary](node-realpath.md), retaining exact NUL and OS messages.
 
 ### Rendering
@@ -32,6 +32,7 @@ Match frozen `coding-agent/src/core/tools/write.ts` at `4f9e6f8a4`: queued whole
 ## Current-pin proof
 - [x] Current-pin default filesystem/failure matrix and gated operation/abort ordering.
 - [x] Current-pin stateful render sequence proof and consumer reuse audit.
+- [ ] The actual interactive result-boundary differential awaits the interactive lane's `ToolExecutionComponent` vertical-padding re-pin (1→0); see [traceability](../porting/traceability/write.md).
 
 ## Out of scope
 - Invalid execution input types excluded by typed WriteToolInput; renderer-invalid arguments remain in scope.

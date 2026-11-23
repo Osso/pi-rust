@@ -154,10 +154,11 @@ async fn execute_write(
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
         check_aborted(signal.as_ref())?;
+        let content_byte_length = encode_node_utf8(content).len();
         Ok(AgentToolResult {
             content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
                 "Successfully wrote {} bytes to {}",
-                content.len().to_string(),
+                content_byte_length,
                 path
             )))],
             details: None,

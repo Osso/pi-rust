@@ -48,7 +48,7 @@ fn writes_file_contents_and_creates_parent_directories() {
 }
 
 #[test]
-fn write_reports_utf16_code_unit_length() {
+fn write_reports_utf8_byte_length() {
     let temp = tempfile::tempdir().expect("temp dir");
     let tool = WriteTool::new(temp.path().to_str().expect("utf-8 test path"));
     let file = temp.path().join("emoji.txt");
@@ -57,8 +57,10 @@ fn write_reports_utf16_code_unit_length() {
         json!({"path": file.to_str().expect("utf-8 test path"), "content": "a😀b"}),
     )
     .expect("write result");
+
+    assert_eq!(std::fs::read(&file).expect("written bytes").len(), 6);
     assert!(
-        text(&result).contains("Successfully wrote 4 bytes"),
+        text(&result).contains("Successfully wrote 6 bytes"),
         "{:?}",
         text(&result)
     );
