@@ -6,7 +6,6 @@ use super::{oracle::TsOracle, support::ok_response};
 const FIRST_REQUEST_ID: u64 = 10_026;
 const DISCREPANCY_REQUEST_ID: u64 = 10_031;
 const MARKER: &str = "... [truncated]";
-const HIGH_SURROGATE: u16 = 0xd83d;
 
 pub(crate) fn compare_all_fixtures(oracle: &mut TsOracle) {
     compare_shared_fixtures(oracle);
@@ -36,15 +35,14 @@ fn compare_shared_fixtures(oracle: &mut TsOracle) {
 
 fn compare_split_surrogate(oracle: &mut TsOracle) {
     let expected = oracle.request(&line_request(DISCREPANCY_REQUEST_ID, "🙂x", Some(1)));
-    let mut source_units = vec![HIGH_SURROGATE];
-    source_units.extend(MARKER.encode_utf16());
+    let source_units = MARKER.encode_utf16().collect::<Vec<_>>();
     assert_eq!(
         expected,
         ok_response(
             DISCREPANCY_REQUEST_ID,
             json!({"textUtf16": source_units, "wasTruncated": true}),
         ),
-        "pinned UTF-16 source discrepancy changed"
+        "pinned surrogate-pair-preserving slice behavior changed"
     );
 
     let rust = truncate_line("🙂x", Some(1.0));
