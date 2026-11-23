@@ -9255,3 +9255,6 @@ mod supervisor_project_failure_tests {
         session.dispose();
     }
 }
+
+#[cfg(test)]
+mod compaction_retry_tests;

@@ -20,12 +20,12 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 
 - `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: rate-limit cooldown parsing and failure state.
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: automatic/background compaction gates and reset points.
-- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: runtime behavior proof.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: AgentSession retry-limit behavior proof.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: cooldown parsing, bounds, failure threshold, and reset behavior.
-- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: automatic compaction cooldown and model-selection reset.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: three rate-limited automatic compactions and a blocked fourth attempt.
 
 ## Known gaps (current cycle)
 
