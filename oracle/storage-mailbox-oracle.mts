@@ -16,13 +16,27 @@ type Request = {
 	db: string;
 	path: string;
 	input?: unknown;
-	messages?: unknown[];
+	messages?: Array<{ storeRef: { messageId: string; sessionPath: string } }>;
 	text?: string;
 	ids?: number[];
 	message?: unknown;
 	handled?: string[];
 	recipientSessionId?: string;
 };
+function acceptanceRefs(entries: unknown[]): unknown[] {
+	return entries.flatMap((value) => {
+		if (value === null || typeof value !== "object" || Array.isArray(value)) return [];
+		const entry = value as Record<string, unknown>;
+		if (entry.type === "message")
+			return Array.isArray(entry.mailboxStoreRefs) ? entry.mailboxStoreRefs : [];
+		if (entry.type !== "custom" || entry.customType !== "runtime_mailbox_acceptance") return [];
+		const data = entry.data;
+		if (data === null || typeof data !== "object" || Array.isArray(data)) return [];
+		const refs = (data as Record<string, unknown>).mailboxStoreRefs;
+		return Array.isArray(refs) ? refs : [];
+	});
+}
+
 async function handle(request: Request): Promise<unknown> {
 	if (request.op === "create") {
 		const session = SessionManager.create(request.dir, request.dir);
@@ -35,20 +49,21 @@ async function handle(request: Request): Promise<unknown> {
 	}
 	if (request.op === "deliveryTrace") {
 		const session = SessionManager.create(request.dir, request.dir);
+		const messages = request.messages ?? [];
 		session.setMetadataControlDbPath(request.db);
 		session.persistForRecovery();
 		const trace: { id: string; acceptedCount: number }[] = [];
 		let prompt: string | null = null;
 		await delivery.deliverClaimedRuntimeMailboxMessages({
 			controlDbPath: request.db,
-			messages: request.messages,
+			messages,
 			recipientSessionId: request.recipientSessionId,
 			sessionManager: session,
 			intercept: async (message: { storeRef: { messageId: string } }) => {
 				trace.push({
 					id: message.storeRef.messageId,
-					acceptedCount: transcript.readAcceptedRuntimeMailboxStoreRefs(
-						session.getSessionFile(),
+					acceptedCount: messages.filter((candidate) =>
+						transcript.isMailboxStoreRefAccepted(session.getEntries(), candidate.storeRef),
 					).length,
 				});
 				return request.handled?.includes(message.storeRef.messageId) ?? false;
@@ -62,9 +77,7 @@ async function handle(request: Request): Promise<unknown> {
 		return {
 			trace,
 			prompt,
-			refs: transcript.readAcceptedRuntimeMailboxStoreRefs(
-				session.getSessionFile(),
-			),
+			refs: acceptanceRefs(session.getEntries()),
 		};
 	}
 	if (request.op === "toolDelivery")
@@ -77,11 +90,15 @@ async function handle(request: Request): Promise<unknown> {
 	if (request.op === "accept" || request.op === "acceptRaw") {
 		const session = SessionManager.open(request.path);
 		const recipient = { sessionId: session.getSessionId(), agentId: null };
+		const entries = session.getEntries();
 		control.registerRuntimeMailboxListener(
 			request.db,
 			recipient,
 			process.pid,
 			request.path,
+			{
+				isMailboxStoreRefAccepted: (ref: unknown) => transcript.isMailboxStoreRefAccepted(entries, ref),
+			},
 		);
 		const messages = control.takeRuntimeMailboxMessagesForDelivery(
 			request.db,
@@ -117,12 +134,12 @@ async function handle(request: Request): Promise<unknown> {
 		}
 		return {
 			persisted: acceptance.isRuntimeMailboxMessagePersisted(message),
-			refs: transcript.readAcceptedRuntimeMailboxStoreRefs(request.path),
+			refs: acceptanceRefs(session.getEntries()),
 		};
 	}
 	const session = SessionManager.openReadOnly(request.path);
 	return {
-		refs: transcript.readAcceptedRuntimeMailboxStoreRefs(request.path),
+		refs: acceptanceRefs(session.getEntries()),
 		messages: session
 			.getEntries()
 			.filter((entry: { type: string }) => entry.type === "message")

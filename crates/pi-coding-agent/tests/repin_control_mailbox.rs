@@ -22,15 +22,26 @@ fn address() -> RuntimeMailboxAddress {
 fn input(id: &str) -> Value {
     json!({"recipient":address(),"sender":{"sessionId":"sender","agentId":null},"kind":"message","storeRef":{"sessionPath":"/fixture/source.jsonl","messageId":id},"message":{"id":id,"fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","body":"  hello\n\n"}})
 }
+fn registration_options(
+    entries: Vec<pi_coding_agent::core::session_manager::SessionEntry>,
+) -> RuntimeMailboxRegistrationOptions {
+    let is_accepted: std::sync::Arc<RuntimeMailboxAcceptanceCheck> = std::sync::Arc::new(move |store_ref| {
+        pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted(&entries, store_ref)
+    });
+    RuntimeMailboxRegistrationOptions {
+        is_mailbox_store_ref_accepted: Some(is_accepted),
+        ..Default::default()
+    }
+}
 fn register(db: &str, path: Option<&JsString>) {
-    register_runtime_mailbox_listener(
-        db,
-        &address(),
-        std::process::id(),
-        path,
-        RuntimeMailboxRegistrationOptions::default(),
-    )
-    .unwrap();
+    let entries = path
+        .map(|path| {
+            pi_coding_agent::core::session_manager::SessionManager::open(path, None, None)
+                .unwrap()
+                .get_entries()
+        })
+        .unwrap_or_default();
+    register_runtime_mailbox_listener(db, &address(), std::process::id(), path, registration_options(entries)).unwrap();
 }
 #[test]
 fn undated_enqueue_retry_after_ts_birth_is_idempotent() {
@@ -158,8 +169,6 @@ fn dead_owned_ts_claim_with_durable_complete_record_is_deleted_not_requeued() {
         .to_str()
         .expect("utf-8 test path")
         .to_owned();
-    let transcript = t.path().join("recipient.jsonl");
-    let path = transcript.to_str().expect("utf-8 test path").to_owned();
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let data = input("accepted");
     let id = call(&mut ts, "enqueueStoredRuntimeMailboxMessage", json!([db, data]))
@@ -167,7 +176,7 @@ fn dead_owned_ts_claim_with_durable_complete_record_is_deleted_not_requeued() {
         .unwrap() as i64;
     let owner_identity: pi_coding_agent::core::runtime_process::ProcessIdentity = js_json::from_value(
         &js_json::parse_lossless(
-            step(&mut ts, "registerSelf", json!([db, address(), path]))
+            step(&mut ts, "registerSelf", json!([db, address(), null]))
                 .as_string()
                 .unwrap(),
         )
@@ -178,7 +187,15 @@ fn dead_owned_ts_claim_with_durable_complete_record_is_deleted_not_requeued() {
         call(&mut ts, "claimRuntimeMailboxMessages", json!([db, address(), 20]))[0]["status"],
         json!("claimed")
     );
-    std::fs::write(&transcript,format!("{}\n{}",js_json::stringify_lossless(&json!({"type":"custom","customType":"runtime_mailbox_acceptance","data":{"mailboxStoreRefs":[input("accepted")["storeRef"].clone()]}})),"{partial")).unwrap();
+    let wire = js_json::stringify_lossless(&json!({"mailboxStoreRefs":[input("accepted")["storeRef"].clone()]}));
+    let path = step(
+        &mut ts,
+        "createReceipt",
+        json!([t.path().join("recipient"), wire, true]),
+    )
+    .as_string()
+    .unwrap()
+    .to_owned();
     drop(ts); // owned fixture process exits before replacement registration/recovery
     fixture_process::wait_for_owned_fixture_exit(&owner_identity);
     register(&db, Some(&JsString::from(&path)));
@@ -418,8 +435,9 @@ fn foreign_claimant_fences_release_fail_and_delivery() {
 }
 
 #[test]
-fn malformed_complete_receipt_after_matching_ref_aborts_recovery_before_delete() {
+fn loaded_receipt_survives_later_transcript_corruption_during_recovery() {
     use std::io::Write;
+    use std::sync::Arc;
     let t = tempfile::tempdir().unwrap();
     let db = t
         .path()
@@ -448,6 +466,14 @@ fn malformed_complete_receipt_after_matching_ref_aborts_recovery_before_delete()
     let wire = serde_json::to_string(&json!({"mailboxStoreRefs":[input("parse-order")["storeRef"]]})).unwrap();
     let path = step(&mut ts, "createReceipt", json!([t.path().join("receipt"), wire, true]));
     step(&mut ts, "registerSelf", json!([db, address(), path]));
+    let source_entries = step(&mut ts, "readEntries", json!([path]));
+    assert_eq!(
+        step(&mut ts, "acceptedRef", json!([path, input("parse-order")["storeRef"]])),
+        json!(true)
+    );
+    let session_path = path.as_string().unwrap();
+    let session = pi_coding_agent::core::session_manager::SessionManager::open(session_path, None, None).unwrap();
+    let entries = session.get_entries();
     std::fs::OpenOptions::new()
         .append(true)
         .open(encode_node_utf8(path.as_string().unwrap()))
@@ -456,29 +482,28 @@ fn malformed_complete_receipt_after_matching_ref_aborts_recovery_before_delete()
         .unwrap();
     drop(ts);
     fixture_process::wait_for_owned_fixture_exit(&owner);
-    let error = register_runtime_mailbox_listener(
+    let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> = Arc::new(move |store_ref| {
+        pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted(&entries, store_ref)
+    });
+    register_runtime_mailbox_listener(
         &db,
         &address(),
         std::process::id(),
-        path.as_string(),
-        Default::default(),
+        Some(session_path),
+        RuntimeMailboxRegistrationOptions {
+            is_mailbox_store_ref_accepted: Some(is_accepted),
+            ..Default::default()
+        },
     )
-    .unwrap_err();
+    .unwrap();
+    assert!(read_runtime_mailbox_message(&db, id).unwrap().is_none());
     assert_eq!(
-        read_runtime_mailbox_message(&db, id).unwrap().unwrap().status,
-        RuntimeMailboxMessageStatus::Claimed
+        source_entries.as_array().unwrap().len(),
+        1,
+        "the source callback checks the entries that were loaded before the file changed"
     );
     let mut peer = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    let expected = peer.request(&json!({"id":1,"steps":[{"op":"acceptedRefsWire","path":path}]}));
-    assert_eq!(expected["output"][0]["ok"], json!(false));
-    assert_eq!(
-        error.message(),
-        expected["output"][0]["error"]["message"].as_string().unwrap()
-    );
-    assert_eq!(
-        call(&mut peer, "readRuntimeMailboxMessage", json!([db, id]))["status"],
-        json!("claimed")
-    );
+    assert!(call(&mut peer, "readRuntimeMailboxMessage", json!([db, id])).is_null());
 }
 
 #[test]
@@ -520,12 +545,16 @@ fn raw_null_ref_recovery_obeys_some_short_circuit_order() {
         step(&mut ts, "registerSelf", json!([db, address(), path]));
         drop(ts);
         fixture_process::wait_for_owned_fixture_exit(&owner);
+        let entries =
+            pi_coding_agent::core::session_manager::SessionManager::open(path.as_string().unwrap(), None, None)
+                .unwrap()
+                .get_entries();
         let recovered = register_runtime_mailbox_listener(
             &db,
             &address(),
             std::process::id(),
             path.as_string(),
-            Default::default(),
+            registration_options(entries),
         );
         if matching_first {
             recovered.unwrap();

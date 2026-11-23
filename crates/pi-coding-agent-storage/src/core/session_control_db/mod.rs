@@ -243,8 +243,12 @@ pub struct RuntimeMailboxListener {
 
 type RuntimeProcessAliveProbe = dyn Fn(u32) -> Result<bool, pi_js_compat::callback_error::CallbackError> + Send + Sync;
 
+/// Checks a store reference against the runtime's loaded session entries.
+pub type RuntimeMailboxAcceptanceCheck = dyn Fn(&RuntimeMailboxStoreRef) -> Result<bool, ControlDbError> + Send + Sync;
+
 #[derive(Clone, Default)]
 pub struct RuntimeMailboxRegistrationOptions {
+    pub is_mailbox_store_ref_accepted: Option<Arc<RuntimeMailboxAcceptanceCheck>>,
     pub is_runtime_process_alive: Option<Arc<RuntimeProcessAliveProbe>>,
     pub reconcile_runtime_replacement: Option<bool>,
     pub runtime_instance_id: Option<String>,

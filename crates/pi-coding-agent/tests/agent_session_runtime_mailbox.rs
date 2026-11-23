@@ -31,6 +31,7 @@ use pi_coding_agent::core::multi_agent_store::{
 };
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
 use pi_coding_agent::core::runtime_coordination_format::format_runtime_mailbox_prompt;
+use pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted;
 use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
 use pi_coding_agent::core::session_control_db::{
     CreateMultiAgentChildWithRuntimeOwnershipResult, EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress,
@@ -203,6 +204,23 @@ fn session_path(env: &TestEnv) -> JsString {
         .get_session_file()
         .expect("session file")
         .to_owned()
+}
+
+fn mailbox_store_ref(env: &TestEnv, message_id: &str) -> RuntimeMailboxStoreRef {
+    RuntimeMailboxStoreRef {
+        session_path: session_path(env),
+        message_id: message_id.into(),
+    }
+}
+
+fn assert_receipts_accepted(env: &TestEnv, refs: &[RuntimeMailboxStoreRef]) {
+    let entries = lock_session_manager(&env.session_manager).get_entries();
+    for store_ref in refs {
+        assert!(
+            is_mailbox_store_ref_accepted(&entries, store_ref).unwrap(),
+            "{store_ref:?}"
+        );
+    }
 }
 
 fn user_texts(session: &AgentSession) -> Vec<JsString> {
@@ -415,11 +433,10 @@ async fn acceptance_tracks_distinct_messages_once_and_releases_only_unaccepted_c
     assert!(!acceptance.consume_persisted_message(&first));
     assert!(acceptance.consume_persisted_message(&second));
     assert!(!acceptance.consume_persisted_message(&second));
-    let receipts = pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs(Some(
-        &JsString::from(&session_path(&env)),
-    ))
-    .expect("receipts");
-    assert_eq!(receipts.len(), 2);
+    assert_receipts_accepted(
+        &env,
+        &refs.iter().map(|message| message.store_ref.clone()).collect::<Vec<_>>(),
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -536,11 +553,7 @@ async fn question_tool_result_persists_receipt_before_consuming_answer() {
         faux_assistant_message("done", Default::default()).into(),
     ]);
     env.session.prompt("ask", PromptOptions::default()).await.unwrap();
-    let receipts = pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs(Some(
-        &JsString::from(&session_path(&env)),
-    ))
-    .unwrap();
-    assert_eq!(receipts.len(), 1, "tool result must carry durable answer receipt");
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "ask_questions:child:call")]);
     assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
     let records = std::fs::read_to_string(pi_js_compat::js_json::encode_node_utf8(&session_path(&env))).unwrap();
     assert_eq!(
@@ -628,11 +641,7 @@ async fn idle_mailbox_prompt_completes_tool_result_and_next_assistant_turn() {
             .expect("accepted row")
             .is_none()
     );
-    let receipts = pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs(Some(
-        &JsString::from(&session_path(&env)),
-    ))
-    .expect("durable receipt");
-    assert_eq!(receipts.len(), 1);
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "mailbox-tool-turn")]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -670,11 +679,13 @@ async fn polling_claims_mailbox_messages_only_after_listener_binding() {
     );
     advance(30_000).await;
     assert_eq!(user_texts(&env.session), vec![expected_prompt]);
-    let accepted = pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs(Some(
-        &JsString::from(&session_path(&env)),
-    ))
-    .expect("receipt refs");
-    assert_eq!(accepted.len(), 2, "both distinct messages must have durable receipts");
+    assert_receipts_accepted(
+        &env,
+        &[
+            mailbox_store_ref(&env, "runtime_test_poll"),
+            mailbox_store_ref(&env, "runtime_test_poll_second"),
+        ],
+    );
     let transcript =
         std::fs::read_to_string(pi_js_compat::js_json::encode_node_utf8(&session_path(&env))).expect("transcript");
     let user_records = transcript

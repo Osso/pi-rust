@@ -215,7 +215,8 @@ fn source_receipts_survive_retained_rewrite_with_omission_null_empty_and_raw_val
 }
 
 #[test]
-fn rust_append_receipt_is_read_by_frozen_complete_record_acceptance_scan() {
+fn rust_append_receipt_is_accepted_by_frozen_loaded_entry_check() {
+    use pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted;
     use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().display().to_string();
@@ -231,10 +232,11 @@ fn rust_append_receipt_is_read_by_frozen_complete_record_acceptance_scan() {
     manager.persist_for_recovery().unwrap();
     manager.fsync().unwrap();
     let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
-    assert_eq!(
-        call(&mut ts, json!({"op":"scan","path":manager.get_session_file()})),
-        serde_json::to_value(refs).unwrap()
-    );
+    let path = manager.get_session_file();
+    let entries = manager.get_entries();
+    let source = call(&mut ts, json!({"op":"acceptsRef","path":path,"ref":refs[0]}));
+    assert_eq!(source, json!(true));
+    assert!(is_mailbox_store_ref_accepted(&entries, &refs[0]).unwrap());
 }
 
 fn peak_rss_kib() -> u64 {

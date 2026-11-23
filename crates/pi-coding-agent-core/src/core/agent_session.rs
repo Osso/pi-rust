@@ -46,7 +46,10 @@ use crate::core::resource_loader::{LoadedPrompts, ResourceLoader};
 use crate::core::runtime_message_markers::{
     RuntimeMessageMarker, is_duplicate_turn_guard_message as is_duplicate_turn_guard_message_marker,
 };
-use crate::core::session_control_db::{RuntimeMailboxMessage, SessionNameWriteResult};
+use crate::core::session_control_db::{
+    RuntimeMailboxAcceptanceCheck, RuntimeMailboxMessage, RuntimeMailboxRegistrationOptions, RuntimeMailboxStoreRef,
+    SessionNameWriteResult,
+};
 use crate::core::session_manager::{SessionEntry, SessionManager, SessionManagerError, get_latest_compaction_entry};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerGuard, lock_settings_manager};
 use crate::core::slash_commands::builtin_slash_commands;
@@ -3250,12 +3253,20 @@ impl AgentSession {
     fn register_runtime_mailbox_listeners(&self, control_db_path: &JsString, agent_id: Option<&JsString>) {
         let recipient = self.runtime_mailbox_recipient();
         let session_file = if agent_id.is_none() { self.session_file() } else { None };
+        let entries = lock(&self.inner.session_manager).get_entries();
+        let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> = Arc::new(move |store_ref: &RuntimeMailboxStoreRef| {
+            crate::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted(&entries, store_ref)
+        });
+        let options = RuntimeMailboxRegistrationOptions {
+            is_mailbox_store_ref_accepted: Some(is_accepted),
+            ..Default::default()
+        };
         if let Err(error) = crate::core::session_control_db::register_runtime_mailbox_listener(
             control_db_path,
             &recipient,
             std::process::id(),
             session_file.as_ref(),
-            Default::default(),
+            options,
         ) {
             eprintln!("Failed to refresh runtime mailbox listeners: {error}");
         }

@@ -1,13 +1,15 @@
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::runtime_mailbox_acceptance::{RuntimeMailboxAcceptance, RuntimeMailboxAcceptanceRef};
-use pi_coding_agent::core::runtime_mailbox_transcript::read_accepted_runtime_mailbox_store_refs;
+use pi_coding_agent::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted;
 use pi_coding_agent::core::session_control_db::{
-    RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, enqueue_stored_runtime_mailbox_message,
-    register_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
+    RuntimeMailboxAcceptanceCheck, RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, RuntimeMailboxStoreRef,
+    enqueue_stored_runtime_mailbox_message, register_runtime_mailbox_listener,
+    take_runtime_mailbox_messages_for_delivery,
 };
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json::{JsString, JsValue};
 use serde_json::{Value, json};
+use std::sync::Arc;
 fn call(source: &mut oracle::TsOracle, mut request: Value) -> Value {
     request["id"] = json!(1);
     let response = source.request(&request);
@@ -30,12 +32,18 @@ fn source_and_native_mailbox_claims_accept_into_the_same_recipient_jsonl() {
         session_id: session.get_session_id().clone(),
         agent_id: None,
     };
+    let entries = session.get_entries();
+    let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> =
+        Arc::new(move |store_ref| is_mailbox_store_ref_accepted(&entries, store_ref));
     register_runtime_mailbox_listener(
         db.to_str().unwrap(),
         &recipient,
         std::process::id(),
         Some(&path),
-        RuntimeMailboxRegistrationOptions::default(),
+        RuntimeMailboxRegistrationOptions {
+            is_mailbox_store_ref_accepted: Some(is_accepted),
+            ..Default::default()
+        },
     )
     .unwrap();
     let mut ids = Vec::new();
@@ -88,12 +96,16 @@ fn source_and_native_mailbox_claims_accept_into_the_same_recipient_jsonl() {
     assert_eq!(observed["refs"], json!(expected_refs));
     assert_eq!(observed["remaining"], json!([null, null]));
     assert_eq!(observed["messages"].as_array().unwrap().len(), 2);
-    let native_refs = read_accepted_runtime_mailbox_store_refs(Some(&path)).unwrap();
-    assert_eq!(JsValue::Array(native_refs), JsValue::from(&observed["refs"]));
     let reopened = SessionManager::open(&path, None, None).unwrap();
+    let entries = reopened.get_entries();
     assert_eq!(
-        reopened.get_entries().len(),
+        entries.len(),
         2,
         "both source/native complete acceptance records survive reopen"
     );
+    for reference in &expected_refs {
+        let store_ref: RuntimeMailboxStoreRef = pi_js_compat::js_json::from_value(&JsValue::from(reference)).unwrap();
+        assert!(is_mailbox_store_ref_accepted(&entries, &store_ref).unwrap());
+    }
+    assert_eq!(observed["refs"], json!(expected_refs));
 }

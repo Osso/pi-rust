@@ -78,7 +78,7 @@ Current-pin proof passes: the control-DB operation-script differential; schema-c
 
 Recorded invalid-persisted-data gaps: the current TypeScript nullable/optional field helpers throw on missing or wrong-typed address/optional text fields; Rust's `runtime_mailbox_message_from_canonical_row` maps wrong-typed optional text to `None`. `parseStoredJsonObject` also attaches a JavaScript `cause` for malformed JSON that the Rust error carrier does not preserve. These values are outside valid writer-produced records. `parseFileRefs` matches POSIX `isAbsolute`; Windows path rules remain the existing platform gap.
 
-Test-fixture note: the old empty-host and `limit=0` discrepancy assertions described the prior source pin. They now match the current source and pass. One related test still uses the removed `readAcceptedRuntimeMailboxStoreRefs` oracle operation; it is handled in the `runtime-mailbox-transcript.ts` row, not treated as codec evidence.
+Test-fixture note: the old empty-host and `limit=0` discrepancy assertions described the prior source pin. They now match the current source and pass. Runtime mailbox registration now accepts the current loaded-entry predicate callback; the focused transcript audit and oracle updates are recorded in [runtime-mailbox-transcript](runtime-mailbox-transcript.md). The remaining control-database rows stay open.
 
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
