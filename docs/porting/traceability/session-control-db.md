@@ -20,6 +20,21 @@ The extracted module's request bodies match the corresponding `4f9e6f8a4` functi
 
 `cross_implementation_control_db::architect_requests_cross_implementations` is the bidirectional persistence proof: frozen TypeScript writes/Rust reads, then Rust writes/frozen TypeScript reads. It also alternates Rust and TypeScript claim, renew, and completion operations on both rows. It passes at `/tmp/pi-rust-repin2/storage/test-architect-reciprocal-full.log`; `session_control_db::architect_requests_claim_renew_and_complete` passes at `/tmp/pi-rust-repin2/storage/test-architect-lifecycle-postcommit.log`. The operation-script differential also passes at `/tmp/pi-rust-repin2/storage/test-control-db-operation-scripts-postcommit.log`.
 
+## Shared helper extraction (`helpers.ts`)
+
+The extracted module maps the former monolith's shared helpers to native storage code. `writeCanonicalMailboxPayload` matches `write_canonical_mailbox_payload` in `mod.rs`; `withImmediateTransaction` maps to `with_immediate_transaction` and uses `BEGIN IMMEDIATE`, commit on success, and rollback on callback error; `normalizeSessionName` maps to `normalize_session_name` with JavaScript trim semantics. The current-pin `TERMINAL_AGENT_ROW_TABLES` constant matches the three tables and order in `retention.rs`. `TableInfoRow` and `PersistedAgentRow` are type-only; the latter's detached-artifact consumer remains an open row.
+
+`parseProcessIdentity` now uses `parseStoredJsonObject(value, context)` in the extracted source. Rust `parse_process_identity` matches normal OS-generated identity values. Malformed persisted JSON/error wording and non-OS numeric identities remain recorded invalid-persisted-data gaps: frozen checks safe integers, while the native `pid` carrier is `u32`. Do not infer exact parity for those values.
+
+| Behavior | Existing proof |
+|---|---|
+| Name normalization, including raw UTF-16 units and SQLite text-boundary projection | `session_control_db::session_name_normalization_matches_the_typescript_helper`; `lossless_runtime_mailbox::session_name_normalization_retains_units_until_sql_text_binding` |
+| Immediate transaction rollback/reentry and original callback behavior | `session_control_db::runtime_mailbox_routing_preserves_payload_order_and_identity`; `repin_storage_control_reentrant` |
+| Canonical mailbox updates and stored-object migration | operation-script differential and `repin_control_schema` migration fixtures |
+| Terminal table cleanup | `repin_control_terminal_retention::terminal_agent_retention_matches_the_frozen_control_db_opener` |
+
+Runtime fault gaps: if `COMMIT` fails, frozen JavaScript attempts `ROLLBACK`, while Rust returns the commit error without that attempt. If rollback fails while handling either error, frozen JavaScript surfaces the rollback error; Rust preserves the original callback/commit error. These are SQLite runtime-fault shapes covered by the standing gap policy.
+
 ## Historical frozen audit — 2026-10-25 (source `4f9e6f8a4`)
 
 Closed at the prior source pin under the user-observable parity bar: all 7547 lines/127 exported functions and their normal private branches mapped to the native module. This audit does not close the re-pin row for `258073c32`; current re-pin evidence is recorded below. Final whole-runtime integration is parent-owned.
