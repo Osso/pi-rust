@@ -20,7 +20,8 @@ Accumulator prerequisite follow-up replaces raw error-reporting threads with the
 ## Proof lineage
 
 - Actual spill RED8: `bash-executor-spill-red-5.log`. Later valid RED6: `bash-executor-spill-red-6.log`; initial close fixtures and async file-observation race are explicitly invalid, not acceptance evidence.
-- Re-pin delta proof: `suite_interactive ansi::` passes 6 tests; stream16 passes 2 tests, direct Bash executor passes 7 tests, and Spill19 passes 1 isolated integration test. Touched-crate clippy is pending.
+- Re-pin delta proof: `suite_interactive ansi::` passes 6 tests; stream16 passes 2 tests, direct Bash executor passes 7 tests, and Spill19 passes 1 isolated integration test.
+- `cargo clippy -p pi-coding-agent-base -p pi-coding-agent-tools -p pi-coding-agent --all-targets -- -D warnings`: PASS.
 - `5aeea396`: first GREEN17; `f1040d8f`: fallible callback and18th full-file history; `76cade0a`: combined-fault19th history. Direct numeric and stream suites retain their separately recorded scope.
 - Native chunk callback errors retain exact UTF16 through the approved message-only ToolError boundary; unhandled IO events retain original Node error records through shared uncaught authority. No panic carrier, writer queue, fallback or production fault seam.
 - Final code/proof revision and warning-free workspace check are linked from the [Bash module checkpoint](bash.md). `/tmp/pi-rust-repin-core-tools/ledger.md` records commands, exact revisions and invalidation scope.
