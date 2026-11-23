@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 462, `gap` 23, `partial` 3, `todo` 358.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 463, `gap` 23, `partial` 3, `todo` 357.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -437,7 +437,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/safe/src/index.ts` | 71 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/safe.rs` | /safe completions/status/toggle and the safe-mode tool gate; differential covers allowlist and blocked tools.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/self-restart/src/index.ts` | 32 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/self_restart.rs` | /restart command and restart_self tool metadata/result; differential.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/session-archive/src/index.ts` | 134 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/session_archive.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/session_archive.rs`; Frozen whole-module re-port; registration/commands/quit-after-final-write, awaited `closeTranscript` before deletion, and missing-callback preservation; callback-order and missing-callback tests pass (1/1 each). Shutdown stderr differential/behavior GREEN; [trace](traceability/session-archive.md). |
-| `coding-agent/extensions/session-autoname/src/index.ts` | 81 | — | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/session_autoname.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/session_autoname.rs`; Frozen model-invoked naming tool replaces old provider title generation. The re-pin adds session-scoped revision tokens, stale-write refusals, same-title external-write coverage and 80-code-point truncation; 17 frozen cases pass. The full row remains `todo`; [map](traceability/session-autoname.md). |
+| `coding-agent/extensions/session-autoname/src/index.ts` | 81 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/session_autoname.rs` | Re-pin 258073c32 delta already present in Rust: session-scoped revision tokens, stale-write refusals, same-title external-write coverage and 80-code-point truncation. 17-case current-pin tool differential and bidirectional DB proof pass. [Map](traceability/session-autoname.md). |
 | `coding-agent/extensions/session-id/src/index.ts` | 10 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/session_id.rs` | /session-id notification; differential.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/spec-validation/src/index.ts` | 34 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/spec_validation.rs` | Prompt text, idle gate, sendUserMessage and editor clear; differential.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/supervisor-session/src/due-tasks.ts` | 172 | — | todo | — | new on master |
