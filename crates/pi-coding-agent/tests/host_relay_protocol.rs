@@ -134,7 +134,7 @@ async fn paired_streams_retry_lost_ack_without_resurrecting_deleted_mailbox() {
         .to_str()
         .expect("utf-8 test path")
         .to_owned();
-    let input:EnqueueStoredRuntimeMailboxMessageInput=serde_json::from_value(json!({"kind":"message","recipientHost":"peer","recipient":{"sessionId":"r","agentId":null},"sender":{"sessionId":"s","agentId":null},"storeRef":{"sessionPath":"/s","messageId":"m"},"message":{"id":"m","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main","body":"once"}})).unwrap();
+    let input:EnqueueStoredRuntimeMailboxMessageInput=serde_json::from_value(json!({"kind":"reply","recipientHost":"peer","recipient":{"sessionId":"r","agentId":null},"sender":{"sessionId":"s","agentId":null},"storeRef":{"sessionPath":"/s","messageId":"m"},"message":{"id":"m","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":"once"}})).unwrap();
     enqueue_stored_runtime_mailbox_message(&a, &input).unwrap();
     let (left, right) = tokio::io::duplex(65536);
     let (_read, mut write) = tokio::io::split(right);
@@ -183,7 +183,13 @@ async fn paired_streams_retry_lost_ack_without_resurrecting_deleted_mailbox() {
     let first = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
         .unwrap()
         .unwrap();
-    import_relay_mailbox(&JsString::from(&b), &JsString::from("origin"), &first).unwrap();
+    import_relay_mailbox(
+        &JsString::from(&b),
+        &JsString::from("origin"),
+        &first,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
     assert!(list_runtime_mailbox_messages(&b).unwrap().is_empty());
     ack_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), &first).unwrap();
     assert!(list_runtime_mailbox_messages(&a).unwrap().is_empty());
@@ -232,7 +238,7 @@ async fn incoming_mailbox_progresses_while_writer_is_blocked_and_queued_ack_drai
         .expect("utf-8 test path")
         .to_owned();
     let peer = temp.path().join("ts.sqlite");
-    let frames=vec![json!({"type":"hello","host":"fixture-peer"}).to_string(),json!({"type":"mailbox","seq":1,"sessionPath":"/s","messageId":"m","data":{"id":"m","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main","body":"under backpressure","createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),"recipientHost":"fixture-local","relaySeq":1,"recipientSessionId":"r","recipientAgentId":null,"senderSessionId":"s","senderAgentId":null}}).to_string()];
+    let frames=vec![json!({"type":"hello","host":"fixture-peer"}).to_string(),json!({"type":"mailbox","seq":1,"sessionPath":"/s","messageId":"m","data":{"id":"m","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":"under backpressure","createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),"recipientHost":"fixture-local","relaySeq":1,"recipientSessionId":"r","recipientAgentId":null,"senderSessionId":"s","senderAgentId":null}}).to_string()];
     let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
     let response = ts.request(&json!({"op":"protocol","path":peer,"frames":frames,"blocked":true}));
     assert_eq!(response["ok"], true, "{response}");
@@ -292,7 +298,7 @@ async fn assert_surrogate_retry_matches_frozen(field: &str) {
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let peer = if field == "peer" { r"p\ud800" } else { "peer" };
     let hello = format!(r#"{{"type":"hello","host":"{peer}"}}"#);
-    let mut message = json!({"type":"mailbox","seq":1,"sessionPath":"/s","messageId":"m","data":{"id":"m","kind":"custom","status":"pending","fromAgentId":"main","toAgentId":"main","body":"test","createdAt":now,"recipientHost":"fixture-local","relaySeq":1,"recipientSessionId":"r","recipientAgentId":null,"senderSessionId":"s","senderAgentId":null}});
+    let mut message = json!({"type":"mailbox","seq":1,"sessionPath":"/s","messageId":"m","data":{"id":"m","kind":"system","status":"pending","fromAgentId":"main","toAgentId":"main","body":"test","createdAt":now,"recipientHost":"fixture-local","relaySeq":1,"recipientSessionId":"r","recipientAgentId":null,"senderSessionId":"s","senderAgentId":null}});
     if field != "peer" {
         message["data"][field] = json!("SURROGATE");
     }

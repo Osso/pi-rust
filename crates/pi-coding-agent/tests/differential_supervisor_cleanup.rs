@@ -66,6 +66,7 @@ async fn provider_cleanup_failure_stops_before_prompt_and_completes_error_like_f
             project_id: "pi".into(),
             kind: SupervisorRequestKind::GoalIdleReview,
             payload: Default::default(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )

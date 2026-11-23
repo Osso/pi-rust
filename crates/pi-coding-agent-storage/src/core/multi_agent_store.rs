@@ -1957,16 +1957,19 @@ impl MultiAgentStore {
             return Ok(result);
         }
         let target = self.lock().agents.get(&input.to_agent_id).cloned();
-        let Some(target) = target else {
+        let can_address_main_parent = input.to_agent_id == MAIN_THREAD_AGENT_ID && is_main_thread_child(&current);
+        if target.is_none() && !can_address_main_parent {
             return Ok(MailboxMessageCommandResult::TargetNotFound {
                 current: Box::new(copy_agent(&current)),
                 target_id: input.to_agent_id.clone(),
             });
-        };
-        if !self.can_send_direct_message(&current.id, &target.id) {
+        }
+        if let Some(target) = target.as_ref()
+            && !self.can_send_direct_message(&current.id, &target.id)
+        {
             return Ok(MailboxMessageCommandResult::ForbiddenTarget {
                 current: Box::new(copy_agent(&current)),
-                target: Box::new(copy_agent(&target)),
+                target: Box::new(copy_agent(target)),
             });
         }
         let timestamp = self.now()?;
@@ -1975,7 +1978,7 @@ impl MultiAgentStore {
             id: self.create_message_id()?,
             thread_id: input.thread_id.clone(),
             from_agent_id: current.id.clone(),
-            to_agent_id: target.id.clone(),
+            to_agent_id: input.to_agent_id.clone(),
             kind: MailboxMessageKindValue::Message,
             status: MailboxMessageStatusValue::Pending,
             created_at: timestamp.clone(),

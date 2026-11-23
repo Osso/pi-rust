@@ -1,6 +1,6 @@
 # coding-agent detached-job-runner traceability
 
-Pinned source: `packages/coding-agent/src/core/detached-job-runner.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/detached-job-runner.ts` at `258073c32`.
 
 Rust: `crates/pi-coding-agent-tools/src/core/detached_job_runner.rs`. Tests: `crates/pi-coding-agent/tests/detached_job_runner.rs` (13 behavioral).
 
@@ -23,7 +23,7 @@ Rust: `crates/pi-coding-agent-tools/src/core/detached_job_runner.rs`. Tests: `cr
 | `register` (background child, output file ref first, exact ownership) | `register` | `binds_preallocated_artifacts_ownership_projection_and_exact_finalization` |
 | `detachedJobArtifactRoot` (session stem, empty → throw) | `detached_job_artifact_root` | `isolates_reused_agent_ids_by_supervisor_session`, `artifact_paths_are_scoped_under_the_detached_jobs_root` |
 | `terminateDetachedRunner` (group then pid, ESRCH ignored) | `detached_bash_runner::terminate_foreground_runner` | `preserves_retained_artifacts_when_launch_manifest_persistence_fails` (runner is killed) |
-| `DetachedJobRunnerContract` | `DetachedJobRunnerContract` trait | compile-time surface; no TS call sites in this module |
+| `DetachedJobRunnerContract` | Removed from Rust | Removed by 258073c32 (`037dcfae7`); repository search found no remaining Rust callers. |
 
 Gaps / deviations:
 

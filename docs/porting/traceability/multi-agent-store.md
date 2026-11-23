@@ -151,6 +151,14 @@ transcript update, parent contact, mailbox send/pending/deliver, outbound sessio
 projection snapshot, agent-id allocation, completion notification consumption, and final state
 reads. Outputs are compared as parsed JSON.
 
+## Pinned 258073c32 main-parent direct-mail route
+
+The new `multi-agent-mailbox-state.ts::sendMailboxMessage` branch accepts an absent `main` recipient only when the sender is a main-thread child. It does not create a synthetic `main` agent row or bypass the existing parent/child authorization when a real recipient row exists. Rust uses the existing `is_main_thread_child` predicate for the same missing-target case; nested children still receive `target_not_found`.
+
+The runtime mapping is explicit: `session_factories.rs::create_child_agent_session_options` stores the current parent session ID as `multi_agent_parent_session_id`; `AgentSession` exposes that ID to the extension context; `mailbox_runtime.rs::resolve_runtime_recipient` maps a `main` mailbox message to `{ agent_id: None, session_id: parent_session_id }`. The main listener uses that same session-keyed address.
+
+`repin_multi_agent_store::main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways` runs the pinned `messaging.ts` and `MultiAgentStore` through `oracle/main-parent-mailbox-oracle.mts`, then cross-reads mailbox rows and runtime IPC in Rust and TypeScript. The pinned `mailbox-child-to-main-parent.test.ts` passes 2/2 (`/tmp/pi-rust-repin2/storage2/frozen-mailbox-child-main.log`). VERIFIED: the new native integration test reproduced `target_not_found` before the store fix; its first post-fix run passed, and the final reciprocal checks are pending after the assertion additions.
+
 ## Discrepancies / gaps
 
 - The historical claim that mailbox JSON key order was unobservable was not an approved deviation. Current persistence/wire parity requires the distinct frozen constructor and copyMessage orders; the storage-3 byte-level RED above supersedes that claim. Parsed-value differentials alone do not prove this boundary.

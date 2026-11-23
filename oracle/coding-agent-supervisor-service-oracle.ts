@@ -2,14 +2,18 @@ import { requireCases, runOracle } from "./coding-agent-utils-oracle-support.ts"
 
 type Case =
 	| { kind: "prompt"; name: string; request: unknown }
-	| { kind: "parse"; name: string; requestKind: string; response: unknown }
+	| { kind: "parse"; name: string; requestKind: string; response: unknown; payload?: unknown }
 	| { kind: "instruction"; name: string; response: unknown }
 	| { kind: "instructionContext"; name: string; instructions: string; timestamp: number }
 	| { kind: "feedback"; name: string; reason: string }; 
 
 void runOracle((api, request) => {
 	const buildSupervisorPrompt = api.buildSupervisorPrompt as (request: unknown) => string;
-	const parseSupervisorResponse = api.parseSupervisorResponse as (kind: string, response: unknown) => unknown;
+	const parseSupervisorResponse = api.parseSupervisorResponse as (
+		kind: string,
+		response: unknown,
+		payload?: unknown,
+	) => unknown;
 	return {
 		results: requireCases(request).map((value) => {
 			const input = value as Case;
@@ -30,7 +34,7 @@ void runOracle((api, request) => {
 			}
 			return {
 				name: input.name,
-				value: JSON.stringify(parseSupervisorResponse(input.requestKind, input.response) ?? null),
+				value: JSON.stringify(parseSupervisorResponse(input.requestKind, input.response, input.payload) ?? null),
 			};
 		}),
 	};

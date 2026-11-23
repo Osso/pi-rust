@@ -8,6 +8,8 @@ pub mod supervisor {
     pub mod approval_reviewer;
     pub mod client;
     pub mod ensure_running;
+    pub mod inspect_session;
+    pub mod mail;
     pub mod project_resolver;
     pub mod request_wake;
 }
