@@ -1,8 +1,8 @@
 # Bedrock ConverseStream traceability
 
-Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../source-lock.json), 1084 lines. Native: `bedrock_converse_stream.rs` plus existing credential, SigV4 and eventstream helpers in `crates/pi-ai/src/api/`.
+Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../source-lock.json), 1158 lines. Native: `bedrock_converse_stream.rs` plus existing credential, SigV4 and eventstream helpers in `crates/pi-ai/src/api/`.
 
-## Whole-module audit (2026-10-25)
+## Whole-module audit (2026-11-23)
 
 | Source exports / branches | Current proof |
 |---|---|
@@ -10,17 +10,17 @@ Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../sou
 | configured region/credentials, standard endpoint region, endpoint selection, profile, bearer/skip auth, custom headers | exact actual-Smithy requests/signatures. Four new RED/GREEN cases cover empty region/bearer/profile, explicit profile with configured env credentials, and scoped profile versus actual ambient profile. Explicit credentials win over profile; ambient AWS_PROFILE reads process env, not scoped overrides |
 | SDK endpoint/credential feature headers | exact SDK identity/attempt/auth headers; explicit standard endpoints also carry N. Old notes saying only nonstandard hostnames carry N were incomplete; the scoped-profile source regression proves the standard explicit case |
 | `buildAdditionalModelRequestFields`, GovCloud, Claude/adaptive/xhigh/caching/signature/model-name helpers | original adaptive/budget/display/interleaved/GovCloud/alias/inference-profile cases; current native Model.name carrier remains native; default budgets, custom overrides and off/base clamp preserved |
-| cache retention, system prompt, required/nonblank text, message conversion, consecutive tool results, tool config and image blocks | exact wire strings and the recorded command objects; last-user/system cache points and TTL; source empty placeholders, thinking-signature/plain-text fallback and non-Anthropic omission; tool schemas keep empty keys and have no old strict/constrained rewrite |
+| cache retention, system prompt, required/nonblank text, message conversion, consecutive tool results, tool config and image blocks | exact wire strings and recorded command objects; last-user/system cache points and TTL; source empty placeholders, signed-empty thinking replay, redacted reasoning replay, thinking-signature/plain-text fallback and non-Anthropic omission; tool schemas keep empty keys and have no old strict/constrained rewrite |
 | `normalizeToolCallId` | Per-UTF-16-unit ASCII replacement followed by hash-suffix truncation to64 units; the current frozen wire differential checks distinct long IDs and paired tool results. |
 | `createImageBlock` error propagation, JS text trim | unsupported SVG now fails before onPayload/HTTP, not silent omission; private conversion/build functions propagate Result. A BOM-only user string becomes the source empty placeholder, not retained text |
-| eventstream decode, message start, content start/delta/stop, metadata, stop mapping/catch cleanup | full exact push-time snapshots, fractional-index legacy fixture, tool JSON/signatures, cost/usage and end/error cases; raw event JSON uses existing JsValue, not scalar serde Value. New real-Smithy raw frames prove unmatched UTF16 text, thinking and argument values through full events and final output |
-| `formatBedrockError`, reserved headers, retries and native reason boundaries | parsed SDK service errors versus raw gateway bodies, data-retention hint, five named exception prefixes; retained 30 actual source/native real-socket abort cases across pre-abort/pending headers/body; no invented diagnostics/rawStopReason |
+| eventstream decode, message start, content start/delta/stop, metadata, stop mapping/catch cleanup | Exact push-time snapshots cover strict tool-argument parsing plus `argumentsError` at block stop and terminal close, required `messageStop`, ignored missing block indices, redacted-chunk placeholder/flush at stop, terminal and error, cost/usage and end/error cases. Existing `JsValue` keeps raw event JSON lossless; real-Smithy frames retain unmatched UTF-16 text, thinking and arguments. |
+| `formatBedrockError`, reserved headers, retries and native reason boundaries | Modeled service exceptions retain the SDK message without a synthetic status/body prefix; generic gateway bodies, data-retention hint and five named prefixes match the source. Thirty actual-source/native real-socket abort cases cover pre-request, headers and body; no invented diagnostics/rawStopReason. |
 
-**DISCREPANCY preserved:** parsed real Node HTTP service exceptions lose the raw response body through normalizeProviderError's consumed IncomingMessage and stringify as `[object Object]`; raw unparseable gateway text is retained. The source loopback fixture reproduces this without error masking. [Earlier provider-oracle audit](../ai-scripted-provider-oracles.md).
+VERIFIED: the current-pin `errors-retry` case preserves the parsed `ValidationException` message without a synthetic `400: [object Object]` prefix; generic gateway body cases retain their source formatting. The actual-source request/error matrix covers both.
 
-## Re-pin 258073c32 — tool ID truncation
+## Re-pin 258073c32 — tool IDs, terminal parsing, and redacted reasoning
 
-The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; `bedrock_long_tool_call_ids_remain_distinct_and_pair_with_results` compares the full request body with the current-pin oracle. The coverage row remains `todo` until the full row delta audit is complete.
+The current pin replaces prefix-only tool-ID clipping with `truncateWithHash`; Rust uses `utils::hash::sanitize_and_truncate_tool_call_id`, and `bedrock_long_tool_call_ids_remain_distinct_and_pair_with_results` compares full request bodies with the oracle. It also uses strict `parseToolCallArguments` at block stop and successful message termination, rejects streams without `messageStop`, ignores block starts/deltas with no index, and flushes/strips scratch on stop, normal completion, and error. Redacted reasoning accumulates raw bytes, emits `[Reasoning redacted]`, stores base64 in `thinkingSignature`, and replays that payload as `redactedContent`; supported models retain signed-empty reasoning. The 14-test current-source differential module covers these branches and the full request/event matrix.
 
 ## Recorded SDK/runtime gaps
 
@@ -32,4 +32,4 @@ The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHas
 | gap | Native resolves profile credentials before building payload/onPayload; source SDK authentication is lazy. The SDK provider-chain object and missing-profile/callback I/O ordering remain a recorded runtime boundary, not a pending proof expansion; static-env wire paths remain exact. |
 | gap | Missing/exotic typed HTTP bodies, pathological wrong-typed JSON, numeric extremes, OS/runtime fault shapes, IDNA edges and Node scheduling oddities use the project bar. No new production carrier is added for those shapes; human protocol values retain the existing native carrier. |
 
-Latest proof: 27 focused tests PASS: 17 native behaviors and10 differential/normalization tests. These include32 source request/content/config scenarios plus30 source/native abort-boundary cases. The independent bearer-signature assertion now models source truthiness/env resolution; it was stale after the successful production fix. The generic captured-payload assertion compares source null when conversion fails before callback, rather than assuming every callback runs. [Exact ledger](../ai-api-repin-proof.md).
+Feature verification at commit `ab21d4850`: the 14-test current-source Bedrock differential module passed, including the full scripted request/event matrix, redacted replay/flush, 30 real-Smithy abort combinations and the service-error retry case. Native validation-error, default-abort and replay tests also passed. [Exact ledger](../ai-api-repin-proof.md).

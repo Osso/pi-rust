@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 425, `gap` 22, `partial` 2, `todo` 397.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 426, `gap` 22, `partial` 2, `todo` 396.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -56,7 +56,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/api/azure-openai-responses.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/azure_openai_responses.rs` | `azure_open_ai_responses_api()` lazy adapter.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/api/azure-openai-responses.ts` | 298 | 1 | done | `crates/pi-ai/src/api/azure_openai_responses.rs` | VERIFIED — current-pin truthy `maxTokens` floor (16) and supported `max`/`ultra` simple reasoning match frozen scenarios 200, 210–211; prior whole-module proof remains in [trace](traceability/azure-openai-responses.md). |
 | `ai/src/api/bedrock-converse-stream.lazy.ts` | 30 | 2 | done | `crates/pi-ai/src/bedrock_provider.rs` | `bedrock_converse_stream_api` + override seam; lazy test; re-run vs 4f9e6f8a4 pending |
-| `ai/src/api/bedrock-converse-stream.ts` | 1158 | 1 | todo | `crates/pi-ai/src/api/bedrock_converse_stream.rs` | Re-pin 258073c32: long tool IDs now use hash-suffix truncation; row remains todo for other deltas. Whole-module body audit;32 scripted source cases +30 real-Smithy abort cases +17 native behaviors. Fixed UTF16 IDs/event payloads, silent image errors, JS trim and config/profile/credential/endpoint features. Explicit recorded SDK/callback/I/O-order gaps. [Trace](traceability/bedrock-converse-stream.md). |
+| `ai/src/api/bedrock-converse-stream.ts` | 1158 | 1 | done | `crates/pi-ai/src/api/bedrock_converse_stream.rs` | VERIFIED — full 258073c32 runtime delta: hash-suffixed IDs, strict final tool arguments, required `messageStop`, terminal scratch cleanup, missing-index handling, redacted reasoning capture/replay and signed-empty replay. Current-source differential module 14/14, including 30 Smithy abort combinations and service-error formatting; targeted native validation/default-abort/replay tests pass. Existing SDK/callback/I/O-order gaps remain. [Trace](traceability/bedrock-converse-stream.md). |
 | `ai/src/api/cloudflare.ts` | 15 | 0 | done | `crates/pi-ai/src/api/cloudflare.rs` | Four endpoint constants; exact differential.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/api/github-copilot-headers.ts` | 37 | 1 | done | `crates/pi-ai/src/api/github_copilot_headers.rs` | Initiator/vision/header builders; differential 16 requests.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/api/google-generative-ai.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/google_generative_ai.rs` | `google_generative_ai_api()` lazy wrapper.; re-run vs 4f9e6f8a4 pending |
