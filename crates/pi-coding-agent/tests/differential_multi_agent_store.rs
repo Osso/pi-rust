@@ -33,6 +33,18 @@ fn agent(id: &str, parent: Option<&str>, lifecycle: &str, revision: i64) -> Valu
     })
 }
 
+fn agent_without_parent(id: &str, lifecycle: &str, revision: i64) -> Value {
+    let mut agent = agent(id, None, lifecycle, revision);
+    assert!(
+        agent
+            .as_object_mut()
+            .expect("agent fixture is an object")
+            .shift_remove("parentId")
+            .is_some()
+    );
+    agent
+}
+
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, JsString> {
     js_json::to_value(&value).map_err(|error| JsString::from(error.to_string()))
 }
@@ -327,7 +339,7 @@ fn script() -> Vec<Value> {
         ),
         step(
             "publishLifecycleCoordinatorSnapshot",
-            vec![agent("missing-parent", None, "running", 1)],
+            vec![agent_without_parent("missing-parent", "running", 1)],
         ),
         step(
             "contactParent",
