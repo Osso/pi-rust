@@ -442,7 +442,7 @@ fn keeps_the_latest_twenty_messages_untruncated_after_a_long_turn() {
     let context = build_session_context(&context_entries, LeafSelection::Last);
     let context_text = message_text(&context.messages);
     assert_eq!(context.messages.len(), 21);
-    assert!(context_text.contains(&format!("edited 0 {}", "z".repeat(30_000))));
+    assert!(context_text.contains(format!("edited 0 {}", "z".repeat(30_000))));
     assert!(context_text.contains("Yes, add SAE"));
     assert!(context_text.contains("final report"));
 }
