@@ -6462,7 +6462,6 @@ impl AgentSession {
             r#type: crate::core::compaction::CompactionSourceType::Local,
             provider: model.provider,
             model: model.id,
-            endpoint: None,
         })
     }
 

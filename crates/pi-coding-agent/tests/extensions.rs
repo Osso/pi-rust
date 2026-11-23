@@ -915,7 +915,6 @@ async fn session_events_scenario(temp_dir: &str) -> Value {
                     r#type: CompactionSourceType::Local,
                     provider: "p".to_owned(),
                     model: "m".to_owned(),
-                    endpoint: None,
                 }),
             }))
         }))
@@ -923,10 +922,9 @@ async fn session_events_scenario(temp_dir: &str) -> Value {
         api.on_session_compaction_source(h!(SessionCompactionSourceEvent, |_e, _c| {
             Ok(Some(SessionCompactionSourceResult {
                 source: Some(CompactionSourceInfo {
-                    r#type: CompactionSourceType::OpenAiRemote,
+                    r#type: CompactionSourceType::Local,
                     provider: "p2".to_owned(),
                     model: "m2".to_owned(),
-                    endpoint: Some(JsString::from("https://e")),
                 }),
             }))
         }))

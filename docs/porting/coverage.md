@@ -882,9 +882,9 @@ Level is the old import-graph depth where available, not recomputed for changed 
 
 217 old rows; not part of active totals. Removed Rust slices are recorded in [removed-rust-sources.json](removed-rust-sources.json); other deletions remain deferred.
 
-| Old source | Old status | Rust crate/module to delete |
+| Old source | Old status | Rust disposition / module to delete |
 |---|---|---|
-| `coding-agent/extensions/openai-remote-compact/src/index.ts` | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/openai_remote_compact.rs` |
+| `coding-agent/extensions/openai-remote-compact/src/index.ts` | done | Removed in `595c6c09e`; provider-native saved-history support remains |
 | `coding-agent/src/core/tools/broadcast.ts` | gap | — |
 | `coding-agent/src/modes/interactive/components/status-indicator.ts` | done | `crates/pi-coding-agent-ui/src/modes/interactive/components/status_indicator.rs` |
 | `coding-agent/src/supervisor/main.ts` | done | `crates/pi-coding-agent/src/supervisor/main.rs` |

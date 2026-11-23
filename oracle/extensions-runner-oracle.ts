@@ -694,7 +694,7 @@ const SCENARIOS: Record<string, Array<[string, string]>> = {
 	pi.on("compaction", () => ({ compaction: { summary: "s", firstKeptEntryId: "e1", tokensBefore: 3 } }));
 	pi.on("compaction", () => { log("compaction:b"); });
 	pi.on("session_compaction_source", () => ({ source: { type: "local", provider: "p", model: "m" } }));
-	pi.on("session_compaction_source", () => ({ source: { type: "openai_remote", provider: "p2", model: "m2", endpoint: "https://e" } }));
+	pi.on("session_compaction_source", () => ({ source: { type: "local", provider: "p2", model: "m2" } }));
 }`],
 	],
 	mutations: [

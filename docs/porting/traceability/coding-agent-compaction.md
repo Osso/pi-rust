@@ -26,6 +26,7 @@ Internal extraction, valid cut points, protected three-message/10000-token suffi
 - Removed the old budget-cut pass: frozen ignores `_keepRecentTokens`. Parent's cut-point baseline is reproduced in `/tmp/repin-compaction-cut-red.log`; frozen retains index2, old native retained index4. `red2.log` proves custom turn-start classification differed too. Both are now GREEN.
 - Added percentage settings, validation ordering, inclusive boundaries and model-threshold forwarding. `/tmp/repin-compaction-threshold-red.log` records the old predicate mismatches. Session wiring and trailing-message ordering are mapped in [agent-session](agent-session.md).
 - Propagated `sessionId` through compaction and branch-summary stream requests; native summary option fixtures pass `None` when no session is supplied.
+- Re-pin 258073c32 removes OpenAI remote-compaction endpoint calls and remote source metadata. Normal plaintext compaction and generic hooks remain; provider-native saved-history loading, request serialization, materialization, and editing remain.
 - Copied frozen current-state update wording and continuation guidance; trim custom focus and suppress empty previous-summary tags. Prefix summaries receive the same focus. Empty history/prefix output now raises the source error.
 - Removed `SummaryWithUsage`, `generate_summary_with_usage`, usage aggregation, old options naming and result usage. No compatibility alias remains. Mechanical fixture/export fallout is listed in the [proof ledger](../agent-session-repin-proof.md).
 

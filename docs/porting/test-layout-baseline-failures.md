@@ -29,7 +29,7 @@ Rechecked each assigned extant target separately with `cargo test -j3 -p <packag
 | `pi-coding-agent` | `differential_config_lossless_package` | Resolved: `/tmp/triage2-final2-differential_config_lossless_package.log` |
 | `pi-coding-agent` | `differential_interactive_components` | Resolved: `/tmp/triage2-final2-differential_interactive_components.log` |
 | `pi-coding-agent` | `differential_keybindings` | Resolved on parent baseline: `/tmp/triage2-differential_keybindings.log` |
-| `pi-coding-agent` | `differential_openai_remote_compact` | Remaining: handed to agent_278 by main; `/tmp/triage2-differential_openai_remote_compact.log` |
+| `pi-coding-agent` | `differential_openai_remote_compact` | Retired: endpoint integration and target removed in upstream `595c6c09e` |
 | `pi-coding-agent` | `differential_slash_commands` | Resolved on parent baseline: `/tmp/triage2-differential_slash_commands.log` |
 | `pi-coding-agent` | `differential_supervisor_request_loop` | Remaining: handed to agent_265 by main; `/tmp/triage2-differential_supervisor_request_loop.log` |
 | `pi-coding-agent` | `differential_supervisor_service` | Remaining: handed to agent_265 by main; `/tmp/triage2-differential_supervisor_service.log` |
@@ -105,7 +105,7 @@ Evidence: `/tmp/test-consolidate-proof/before-suite.log`, `baseline-results.json
 | `pi-coding-agent` | `differential_config_lossless_package` | Existing assertion output differs from the pinned oracle or expected contract. |
 | `pi-coding-agent` | `differential_interactive_components` | Existing assertion output differs from the pinned oracle or expected contract. |
 | `pi-coding-agent` | `differential_keybindings` | Existing assertion output differs from the pinned oracle or expected contract. |
-| `pi-coding-agent` | `differential_openai_remote_compact` | Existing assertion output differs from the pinned oracle or expected contract. |
+| `pi-coding-agent` | `differential_openai_remote_compact` | Historical failure; target removed with the retired endpoint integration in `595c6c09e`. |
 | `pi-coding-agent` | `differential_slash_commands` | Existing assertion output differs from the pinned oracle or expected contract. |
 | `pi-coding-agent` | `differential_supervisor_request_loop` | Existing assertion output differs from the pinned oracle or expected contract. |
 | `pi-coding-agent` | `differential_supervisor_service` | Existing assertion output differs from the pinned oracle or expected contract. |

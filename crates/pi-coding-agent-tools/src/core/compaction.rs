@@ -50,8 +50,6 @@ pub struct CompactionDetails {
 pub enum CompactionSourceType {
     #[serde(rename = "local")]
     Local,
-    #[serde(rename = "openai_remote")]
-    OpenAiRemote,
 }
 
 /// Runtime source used for logging. Not persisted in session entries.
@@ -61,8 +59,6 @@ pub struct CompactionSourceInfo {
     pub r#type: CompactionSourceType,
     pub provider: String,
     pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endpoint: Option<JsString>,
 }
 
 /// Result from [`compact`] — the session manager adds uuid/parentUuid when saving.
@@ -1146,7 +1142,6 @@ pub async fn compact(
             r#type: CompactionSourceType::Local,
             provider: model.provider.clone(),
             model: model.id.clone(),
-            endpoint: None,
         }),
         provider_native: None,
         details: Some(

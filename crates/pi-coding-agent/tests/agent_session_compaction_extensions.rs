@@ -104,7 +104,6 @@ fn extension_result(
             r#type: CompactionSourceType::Local,
             provider: "faux".to_owned(),
             model: "faux-1".to_owned(),
-            endpoint: None,
         }),
         provider_native: None,
         details: Some(JsValue::from(json!({"origin": "extension"}))),
@@ -511,7 +510,6 @@ async fn manual_compaction_uses_the_compaction_hook_and_marks_from_hook() {
             r#type: CompactionSourceType::Local,
             provider: "faux".to_owned(),
             model: "faux-1".to_owned(),
-            endpoint: None,
         })
     );
     assert_eq!(

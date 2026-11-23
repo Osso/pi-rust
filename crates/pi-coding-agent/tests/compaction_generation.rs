@@ -666,6 +666,6 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
 
 #[test]
 fn value_round_trips_through_serde() {
-    let value: Value = serde_json::to_value(CompactionSourceType::OpenAiRemote).expect("serialize");
-    assert_eq!(value, json!("openai_remote"));
+    let value: Value = serde_json::to_value(CompactionSourceType::Local).expect("serialize");
+    assert_eq!(value, json!("local"));
 }
