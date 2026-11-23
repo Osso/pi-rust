@@ -140,6 +140,41 @@ fn bootstrap_persists_exact_agent_json_and_cross_reads_both_directions() {
         native_agent_data(&native_path, agent_id),
         "source and Rust bootstrap must persist the same JSON bytes"
     );
+
+    let mut updated_data = data;
+    updated_data["displayName"] = json!("Updated bootstrap fixture");
+    assert!(
+        source_call(
+            &mut source,
+            "bootstrapMultiAgentAgent",
+            json!([source_path, SESSION_PATH, agent_id, updated_data.clone()])
+        )
+        .is_ok()
+    );
+    bootstrap_multi_agent_agent(
+        &native_path,
+        SESSION_PATH,
+        &JsString::from(agent_id),
+        &JsValue::from(updated_data),
+    )
+    .unwrap();
+    assert_eq!(
+        source_agent_data(&mut source, source_path, agent_id),
+        native_agent_data(&native_path, agent_id),
+        "source and Rust bootstrap must update the same JSON bytes"
+    );
+    let source_reads_updated = source_call(
+        &mut source,
+        "readMultiAgentAgent",
+        json!([source_path, SESSION_PATH, agent_id]),
+    )
+    .unwrap();
+    let native_reads_updated = JsValue::from(json!(
+        read_multi_agent_agent(&native_path, SESSION_PATH, JsString::from(agent_id))
+            .unwrap()
+            .unwrap()
+    ));
+    assert_eq!(native_reads_updated, JsValue::from(source_reads_updated));
 }
 
 #[test]
