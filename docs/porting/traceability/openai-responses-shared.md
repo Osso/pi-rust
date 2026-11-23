@@ -21,9 +21,18 @@ VERIFIED: current-pin conversion scenario3 emits `(no output)` when a tool resul
 
 Old-only final-answer phase stop reset, hosted-search gating, custom/deferred/namespace/tool-search behavior and final-response encrypted-reasoning backfill are removed. Malformed or non-Responses reasoning signatures are ignored, as in the current pin. Frozen-source behavior comparisons are tracked in the [proof ledger](../ai-api-repin-proof.md).
 
-## Re-pin 258073c32 — tool ID truncation
+## Re-pin 258073c32 — IDs, final arguments, and stream settlement
 
-The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; the long-ID case in `replay_unicode_ids_and_pipe_segments_match_frozen` compares request conversion with the current-pin oracle. The coverage row remains `todo` until the full row delta audit is complete.
+The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust sanitizes UTF-16 units and calls `truncate_with_hash` through `sanitize_and_truncate_tool_call_id`; native and frozen differential cases keep distinct long IDs paired with their results.
+
+The stream deltas are also ported in `process_responses_stream`:
+
+- Complete function-call items use `parse_tool_call_arguments`, retain malformed received text in `arguments_error`, and remove `partial_json`. Items with `status: "incomplete"` remain unfinished.
+- A failed image-generation item clears any streamed preview.
+- `response.incomplete` finalizes response ID, usage, and cost, then forces `StopReason::Length` before a non-`max_output_tokens` error. It also forces `Length` when the response status is absent.
+- After a successful terminal event, unfinished calls are removed only for `Length`; otherwise the stream returns the frozen error naming the tool and call ID. The source-only `openai-responses-unfinished-call.ts` helper maps to this behavior in the existing Rust shared module.
+
+Frozen differential coverage is in `terminal_tool_and_image_deltas_match_frozen`; native tests assert final output after both success and error paths in `openai_responses_shared.rs`. The differential harness checks event/output values on success and error text on failure, so the native tests also check response ID, usage, stop reason, retained scratch, and dropped calls.
 
 ## Explicit gaps
 

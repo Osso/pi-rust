@@ -209,6 +209,25 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+fn run_stream_events(
+    events: Vec<Value>,
+    output: &mut AssistantMessage,
+    model: &Model,
+) -> Result<(), pi_ai::api::openai_responses_shared::ResponsesStreamFailure<std::convert::Infallible>> {
+    let mut source = VecResponsesEventSource::new(events);
+    let (sender, _stream) = create_assistant_message_event_stream();
+    block_on(process_responses_stream(&mut source, output, &sender, model, None))
+}
+
+fn stream_error(
+    result: Result<(), pi_ai::api::openai_responses_shared::ResponsesStreamFailure<std::convert::Infallible>>,
+) -> pi_js_compat::js_json::JsString {
+    match result.expect_err("expected stream failure") {
+        pi_ai::api::openai_responses_shared::ResponsesStreamFailure::Message(message) => message,
+        pi_ai::api::openai_responses_shared::ResponsesStreamFailure::Source(error) => match error {},
+    }
+}
+
 #[test]
 fn stream_without_terminal_event_fails() {
     let model = model("openai", "openai-responses", "gpt-5.5");
@@ -273,5 +292,133 @@ fn function_call_arguments_are_parsed_and_scratch_state_removed() {
     assert_eq!(
         tool_call.arguments["content"],
         pi_js_compat::js_json::JsValue::String(("updated").into())
+    );
+}
+
+#[test]
+fn malformed_final_arguments_are_reported_and_scratch_is_removed() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    let malformed = r#"{"path":"README.md","content":"updated","mode":.5}"#;
+    let events = vec![
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"edit","arguments":""}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":malformed}),
+        json!({"type":"response.output_item.done","output_index":0,
+            "item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"edit","arguments":malformed}}),
+        json!({"type":"response.completed","response":{"id":"resp_bad","status":"completed"}}),
+    ];
+
+    run_stream_events(events, &mut output, &model).expect("stream");
+
+    let pi_ai::types::AssistantContent::ToolCall(tool_call) = &output.content[0] else {
+        panic!("expected tool call");
+    };
+    assert!(tool_call.arguments.is_empty());
+    assert!(
+        tool_call
+            .arguments_error
+            .as_deref()
+            .expect("parse error")
+            .ends_with(&format!("Received arguments:\n{malformed}"))
+    );
+    assert!(tool_call.partial_json.is_none());
+}
+
+#[test]
+fn failed_image_generation_clears_streamed_preview() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    let events = vec![
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"image_generation_call","id":"ig_failed","status":"in_progress"}}),
+        json!({"type":"response.image_generation_call.partial_image","output_index":0,"partial_image_b64":"preview"}),
+        json!({"type":"response.output_item.done","output_index":0,
+            "item":{"type":"image_generation_call","id":"ig_failed","status":"failed","result":null}}),
+        json!({"type":"response.completed","response":{"id":"resp_image","status":"completed"}}),
+    ];
+
+    run_stream_events(events, &mut output, &model).expect("stream");
+
+    assert!(output.image_generation_result.is_none());
+}
+
+#[test]
+fn output_limit_drops_incomplete_tool_call_and_sets_length_without_status() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    let events = vec![
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","id":"fc_cut","call_id":"call_cut","name":"read","arguments":""}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"README"}),
+        json!({"type":"response.output_item.done","output_index":0,
+            "item":{"type":"function_call","id":"fc_cut","call_id":"call_cut","name":"read","arguments":"{\"path\":\"README","status":"incomplete"}}),
+        json!({"type":"response.incomplete","response":{"id":"resp_cut",
+            "incomplete_details":{"reason":"max_output_tokens"},
+            "usage":{"input_tokens":10,"output_tokens":6,"total_tokens":16,
+                "input_tokens_details":{"cached_tokens":2}}}}),
+    ];
+
+    run_stream_events(events, &mut output, &model).expect("output-limit stream");
+
+    assert_eq!(output.stop_reason, pi_ai::types::StopReason::Length);
+    assert_eq!(output.response_id.as_deref(), Some("resp_cut"));
+    assert!(output.content.is_empty());
+    assert_eq!(output.usage.input, 8.0);
+    assert_eq!(output.usage.output, 6.0);
+}
+
+#[test]
+fn non_max_incomplete_finalizes_output_before_returning_error() {
+    let mut model = model("openai", "openai-responses", "gpt-5.5");
+    model.cost.rates.input = 2.0;
+    model.cost.rates.output = 8.0;
+    model.cost.rates.cache_read = 1.0;
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    let events = vec![json!({
+        "type":"response.incomplete",
+        "response":{"id":"resp_filter","status":"incomplete",
+            "incomplete_details":{"reason":"content_filter"},
+            "usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13,
+                "input_tokens_details":{"cached_tokens":2}}
+        }
+    })];
+
+    let message = stream_error(run_stream_events(events, &mut output, &model));
+
+    assert_eq!(message, "Incomplete response returned, reason: content_filter");
+    assert_eq!(output.stop_reason, pi_ai::types::StopReason::Length);
+    assert_eq!(output.response_id.as_deref(), Some("resp_filter"));
+    assert_eq!(output.usage.input, 8.0);
+    assert_eq!(output.usage.output, 3.0);
+    assert_eq!(output.usage.cache_read, 2.0);
+    assert!((output.usage.cost.total - 0.000042).abs() < 1e-12);
+}
+
+#[test]
+fn completed_response_rejects_unfinished_tool_call_without_discarding_output() {
+    let model = model("openai", "openai-responses", "gpt-5.5");
+    let mut output = AssistantMessage::empty("openai-responses", "openai", "gpt-5.5", 1234.0);
+    let events = vec![
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","id":"fc_open","call_id":"call_open","name":"bash","arguments":""}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"command\":\"ls"}),
+        json!({"type":"response.completed","response":{"id":"resp_open","status":"completed"}}),
+    ];
+
+    let message = stream_error(run_stream_events(events, &mut output, &model));
+
+    assert_eq!(
+        message,
+        "OpenAI Responses stream completed with an unfinished tool call: bash (call_open|fc_open)"
+    );
+    assert_eq!(output.stop_reason, pi_ai::types::StopReason::ToolUse);
+    assert_eq!(output.response_id.as_deref(), Some("resp_open"));
+    let pi_ai::types::AssistantContent::ToolCall(tool_call) = &output.content[0] else {
+        panic!("expected unfinished tool call");
+    };
+    assert_eq!(
+        tool_call.partial_json.as_ref().unwrap(),
+        &pi_js_compat::js_json::JsString::from("{\"command\":\"ls")
     );
 }

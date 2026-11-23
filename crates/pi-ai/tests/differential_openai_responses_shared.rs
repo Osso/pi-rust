@@ -822,3 +822,69 @@ fn message_phase_does_not_override_existing_stop_reason() {
         None,
     );
 }
+
+#[test]
+fn terminal_tool_and_image_deltas_match_frozen() {
+    let mut source = TsOracle::spawn(
+        "openai-responses-shared-oracle.ts",
+        "packages/ai/src/api/openai-responses-shared.ts",
+    );
+    let model = model("openai", "openai-responses", "test", true);
+    let output = stream_boundary_output();
+
+    let malformed_arguments = r#"{"path":"README.md","content":"updated","mode":.5}"#;
+    let malformed_tool = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"edit","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":malformed_arguments},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"edit","arguments":malformed_arguments}},
+        {"type":"response.completed","response":{"id":"resp_bad","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 12, &model, &malformed_tool, &output, None);
+
+    let failed_image = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"image_generation_call","id":"ig_failed","status":"in_progress"}},
+        {"type":"response.image_generation_call.partial_image","output_index":0,"partial_image_b64":"preview"},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"image_generation_call","id":"ig_failed","status":"failed","result":null}},
+        {"type":"response.completed","response":{"id":"resp_image","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 13, &model, &failed_image, &output, None);
+
+    let output_limit_drops_unfinished = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_cut","call_id":"call_cut","name":"read","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"README"},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"function_call","id":"fc_cut","call_id":"call_cut","name":"read","arguments":"{\"path\":\"README","status":"incomplete"}},
+        {"type":"response.incomplete","response":{"id":"resp_cut","incomplete_details":{"reason":"max_output_tokens"}}}
+    ]);
+    compare_stream(&mut source, 14, &model, &output_limit_drops_unfinished, &output, None);
+
+    let non_max_incomplete = json!([
+        {"type":"response.incomplete","response":{"id":"resp_filter","status":"incomplete",
+         "incomplete_details":{"reason":"content_filter"},
+         "usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}
+    ]);
+    compare_stream(&mut source, 15, &model, &non_max_incomplete, &output, None);
+
+    let unfinished_call = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_open","call_id":"call_open","name":"bash","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"command\":\"ls"},
+        {"type":"response.completed","response":{"id":"resp_open","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 16, &model, &unfinished_call, &output, None);
+
+    let incomplete_item = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"function_call","id":"fc_item","call_id":"call_item","name":"read","arguments":""}},
+        {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"part"},
+        {"type":"response.output_item.done","output_index":0,
+         "item":{"type":"function_call","id":"fc_item","call_id":"call_item","name":"read","arguments":"{\"path\":\"final\"}","status":"incomplete"}},
+        {"type":"response.completed","response":{"id":"resp_item","status":"completed"}}
+    ]);
+    compare_stream(&mut source, 17, &model, &incomplete_item, &output, None);
+}
