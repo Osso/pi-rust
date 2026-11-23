@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-type Request = { op: string; fn: string; args: string; path: string; frames: string[]; blocked?: boolean;
+type Request = { op: string; fn: string; args: string; path: string; pid?: number; frames: string[]; blocked?: boolean;
     settings?: { peer: string; remoteCommand?: string }; readyPath?: string; stopAfterMs?: number };
 
 async function loadApi(root: string) {
@@ -76,6 +76,12 @@ async function execute(api: Api, request: Request): Promise<unknown> {
     if (request.op === "ensure") {
         await api.resident.ensureRelayRunning(request.path, request.settings);
         return readFileSync(`${request.path}.relay.json`, "utf8");
+    }
+    if (request.op === "relayRunning") return api.resident.isRelayRunning(request.path);
+    if (request.op === "executableReplaced") {
+        const pid = request.pid;
+        if (pid === undefined) throw new Error("host relay oracle requires pid");
+        return api.process.isRuntimeExecutableReplaced(pid);
     }
     if (request.op === "writeIdentity") {
         const wire = JSON.stringify({ ...api.process.readProcessIdentity(process.pid), version: api.config.VERSION });

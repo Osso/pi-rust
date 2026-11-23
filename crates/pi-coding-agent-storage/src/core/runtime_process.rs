@@ -91,6 +91,23 @@ pub fn read_process_group_id(pid: u32) -> Result<u64, ProcessIdentityError> {
     read_process_stat(pid).map(|stat| stat.process_group_id)
 }
 
+/// Whether Linux reports that a deployment removed this process's executable.
+pub fn is_runtime_executable_replaced(pid: u32) -> Result<bool, ProcessIdentityError> {
+    if !cfg!(target_os = "linux") {
+        return Ok(false);
+    }
+    let path = format!("/proc/{pid}/exe");
+    let executable = match std::fs::read_link(&path) {
+        Ok(executable) => executable,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            let message = pi_js_compat::node_fs::node_fs_error(&source, "readlink", &path.into());
+            return Err(error(message));
+        }
+    };
+    Ok(executable.to_string_lossy().ends_with(" (deleted)"))
+}
+
 pub fn is_process_identity_alive(identity: &ProcessIdentity) -> bool {
     match read_process_stat(identity.pid) {
         Ok(stat) => {

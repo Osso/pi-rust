@@ -1,7 +1,9 @@
 //! Resident/client process boundaries, sandbox-owned files/processes and an executable fake SSH only.
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::host_relay_resident::*;
-use pi_coding_agent::core::runtime_process::{is_process_identity_alive, read_process_identity};
+use pi_coding_agent::core::runtime_process::{
+    is_process_identity_alive, is_runtime_executable_replaced, read_process_identity,
+};
 use pi_coding_agent::core::session_control_db::*;
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
@@ -213,6 +215,97 @@ fn concurrent_startup_creates_one_resident_reuses_version_and_replaces_old_versi
     wait_until(|| f.resident().is_none());
     assert!(!Path::new(&format!("{}.relay.json", f.db)).exists());
 }
+#[test]
+fn replaces_a_same_version_resident_when_its_executable_is_deleted() {
+    let mut f = Fixture::new(true);
+    f.ensure();
+    let stale = f.resident().expect("initial relay identity");
+    let stale_process = read_process_identity(stale.pid).unwrap();
+    assert!(!is_runtime_executable_replaced(stale.pid).unwrap());
+
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let result = ts.request(&json!({"op":"executableReplaced","pid":stale.pid}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "false");
+
+    fs::remove_file(&f.exe).unwrap();
+    let executable = fs::read_link(format!("/proc/{}/exe", stale.pid)).unwrap();
+    assert!(executable.to_string_lossy().ends_with(" (deleted)"));
+    assert!(is_runtime_executable_replaced(stale.pid).unwrap());
+    let result = ts.request(&json!({"op":"executableReplaced","pid":stale.pid}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "true");
+
+    f.exe = f.temp.path().join("pi-replacement");
+    fs::copy(env!("CARGO_BIN_EXE_host-relay-harness"), &f.exe).unwrap();
+    f.ensure();
+    let current = f.resident().expect("replacement relay identity");
+    assert_ne!(current.pid, stale.pid);
+    assert!(!is_process_identity_alive(&stale_process));
+    assert!(!is_runtime_executable_replaced(current.pid).unwrap());
+    let result = ts.request(&json!({"op":"executableReplaced","pid":current.pid}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "false");
+
+    f.ensure();
+    assert_eq!(f.resident().unwrap().pid, current.pid);
+}
+
+#[test]
+fn relay_running_status_matches_frozen_live_missing_and_invalid_identity() {
+    let f = Fixture::new(false);
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+
+    assert!(!is_runtime_executable_replaced(4_194_303).unwrap());
+    let result = ts.request(&json!({"op":"executableReplaced","pid":4_194_303}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "false");
+
+    assert!(!is_relay_running(&f.db).unwrap());
+    let result = ts.request(&json!({"op":"relayRunning","path":f.db}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "false");
+
+    let process = read_process_identity(std::process::id()).unwrap();
+    write_relay_identity(
+        &f.db,
+        &RelayIdentity {
+            pid: process.pid,
+            start_time_ticks: process.start_time_ticks,
+            version: "fixture".into(),
+        },
+    )
+    .unwrap();
+    assert!(is_relay_running(&f.db).unwrap());
+    let result = ts.request(&json!({"op":"relayRunning","path":f.db}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "true");
+
+    write_relay_identity(
+        &f.db,
+        &RelayIdentity {
+            pid: 4_194_303,
+            start_time_ticks: 1,
+            version: "fixture".into(),
+        },
+    )
+    .unwrap();
+    assert!(!is_relay_running(&f.db).unwrap());
+    let result = ts.request(&json!({"op":"relayRunning","path":f.db}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["wire"], "false");
+
+    fs::write(
+        format!("{}.relay.json", f.db),
+        r#"{"pid":"wrong","startTimeTicks":1,"version":"x"}"#,
+    )
+    .unwrap();
+    let rust = is_relay_running(&f.db).unwrap_err();
+    let result = ts.request(&json!({"op":"relayRunning","path":f.db}));
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["error"], rust);
+}
+
 #[tokio::test]
 async fn startup_lock_is_shared_and_awaiting_it_does_not_block_executor() {
     let f = Fixture::new(true);
