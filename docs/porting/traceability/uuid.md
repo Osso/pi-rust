@@ -11,6 +11,10 @@ Frozen: `packages/agent-core/src/harness/session/uuid.ts:1–54`, 4f9e6f8a4. Rus
 | Timestamp/sequence byte packing :33–47 | Eight direct frozen VM vectors include negative timestamps, rollback, reseed, sequence overflow, >48-bit timestamps and max Date millis. Negative timestamps follow frozen division/truncation/bitwise conversion, not signed integer shifts. |
 | `formatUuid` :50–54 | Exact lowercase hex, hyphens, version/variant and deterministic vector strings. |
 
+## Re-pin 258073c32
+
+The current source destructures `Uint8Array` slots and checks for `undefined` to satisfy indexed-access typing. The local `new Uint8Array(16)` buffer always has these slots; Rust's `[u8; 16]` already enforces the same length. This delta has no runtime behavior on the supported path, so no production edit was needed. Current-pin proof: four UUID unit cases and four `suite_core uuid` cases, including the direct 200-ID frozen oracle.
+
 GAP (unsupported environment): frozen :4–11 falls back to `Math.random` only when `globalThis.crypto` is absent. The frozen package requires Node `>=22.19.0` (`packages/agent-core/package.json`, `engines.node`); parent classifies this branch as unreachable in supported runtimes (2026-10-22). Rust has no equivalent JS-global realm: native UUIDs always use OS entropy, and entropy failures fail explicitly. No weak fallback is added.
 
 DISCREPANCY preserved: negative timestamps use JS division before bitwise coercion. For timestamp -1 and zero entropy, frozen outputs `00000000-00ff-7000-8000-000000000000`, not a two's-complement all-FF timestamp. `uuid-negative-red.log` reproduced the old Rust mismatch; direct frozen vectors now match.
