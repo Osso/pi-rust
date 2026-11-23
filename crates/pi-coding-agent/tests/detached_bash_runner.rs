@@ -838,7 +838,7 @@ fn activation_intent_is_removed_after_success_and_failure() {
     let intent_path = format!("{}.pending", activation_path.to_utf8().unwrap());
 
     let result = with_detached_bash_activation_intent(&activation_path, || {
-        let value = js_json::parse_lossless(&fs::read_to_string(&intent_path).unwrap()).unwrap();
+        let value = js_json::parse_lossless(fs::read_to_string(&intent_path).unwrap()).unwrap();
         let identity: ProcessIdentity = js_json::from_value(&value).unwrap();
         assert_eq!(identity.pid, std::process::id());
         Ok("activated")
