@@ -1,17 +1,17 @@
 {
-  "worktree": "/home/osso/.worktrees/pi-rust-source-4f9e6f8a4",
-  "commit": "4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d",
+  "worktree": "/home/osso/.worktrees/pi-rust-source-258073c32",
+  "commit": "258073c32c31095f6c887f64585f3820893aa130",
   "sourcePackage": "@earendil-works/pi-coding-agent",
-  "sourceVersion": "0.80.3",
-  "lockedOn": "2026-10-21",
+  "sourceVersion": "1.0.0",
+  "lockedOn": "2026-11-22",
   "modelCatalog": {
     "path": "packages/ai/src/models.generated.ts",
     "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust provider data remains unchanged pending re-pin parity work."
   },
   "typecheckReference": {
     "status": "unmodified",
-    "baseCommit": "4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d",
-    "note": "Original public index plus tracked ambient declaration compiles without provider patch. Type and runtime proofs use worktree above. Old patch fails cloudflare-ai-gateway.ts:6 and opencode-go.ts:2; retired, no replacement source changes."
+    "baseCommit": "258073c32c31095f6c887f64585f3820893aa130",
+    "note": "Unmodified source; type and runtime proofs use the worktree above."
   },
-  "note": "Later master commits are tracked as explicit deltas."
+  "note": "Re-pinned 2026-11-22 from 4f9e6f8a4 (user decision): origin/master df4a747ef plus three local agent-server commits. Later master commits are tracked as explicit deltas."
 }

@@ -28,18 +28,20 @@ class InventoryTests(unittest.TestCase):
         changes = [["M", ["packages/a/change.ts"]], ["R", ["packages/a/old.ts", "packages/a/new.ts"]],
                    ["D", ["packages/a/gone.ts"]], ["A", ["packages/a/add.ts"]]]
         expected = {"a/same.ts": 1, "a/change.ts": 2, "a/new.ts": 2, "a/add.ts": 2}
-        rows, removed = inventory.repin_rows(old, expected, changes)
+        rows, removed = inventory.repin_rows(old, expected, changes, "258073c32abc")
         rows = {row[0]: row for row in rows}
-        self.assertEqual(rows["a/same.ts"][3], "done")
-        self.assertIn("re-run vs 4f9e6f8a4 pending", rows["a/same.ts"][5])
+        self.assertEqual(rows["a/same.ts"], old["a/same.ts"])
         for name in ["a/change.ts", "a/new.ts"]:
             self.assertEqual(rows[name][3], "todo")
-            self.assertIn("old status: done", rows[name][5])
+            self.assertIn("re-pin 258073c32 delta; old status: done", rows[name][5])
             self.assertEqual(rows[name][4], "`crates/a.rs`")
+        self.assertIn("old path: `a/old.ts`", rows["a/new.ts"][5])
         self.assertEqual(rows["a/add.ts"][3:], ["todo", "—", "new on master"])
-        self.assertEqual([row[0] for row in removed], ["a/gone.ts"])
-        text = inventory.render(list(rows.values()), removed)
+        self.assertEqual(removed, [["a/gone.ts", "done", "`crates/a.rs`"]])
+        prior = [["b/older.ts", "gap", "—"]]
+        text = inventory.render(list(rows.values()), removed + prior)
         inventory.validate(text, expected)
+        self.assertEqual(inventory.parse_removed(text), removed + prior)
         for mutated in [text.replace("| 2 |", "| 9 |", 1),
                         text.replace("| done |", "| invalid |", 1),
                         text.replace("4 unique files", "5 unique files"),
@@ -47,14 +49,6 @@ class InventoryTests(unittest.TestCase):
                         text.replace("## Removed by re-pin", "| `a/same.ts` | 1 | 0 | done | — | duplicate |\n\n## Removed by re-pin")]:
             with self.assertRaises((AssertionError, ValueError)):
                 inventory.validate(mutated, expected)
-
-    def test_legacy_mapping_column_is_normalized_without_losing_proof(self):
-        old = {"a/change.ts": ["a/change.ts", "1", "`crates/a.rs`", "done", "real compiler proof", "notes"]}
-        rows, removed = inventory.repin_rows(old, {"a/change.ts": 2}, [["M", ["packages/a/change.ts"]]])
-        self.assertEqual(rows[0][2], "—")
-        self.assertEqual(rows[0][4], "`crates/a.rs`")
-        self.assertIn("real compiler proof", rows[0][5])
-        self.assertIn("old Rust: `crates/a.rs`", rows[0][5])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ SOURCE_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs", ".c", ".sh", ".sql", ".css", 
 OTHER_EXTENSIONS = {".md", ".json", ".jsonl", ".service", "", ".png", ".node", ".wasm"}
 STATUSES = {"todo", "partial", "done", "gap"}
 REMOVED = "## Removed by re-pin (old pin only)"
+REPIN_BASE = "0c2c8de3e66347b4361b16a5e4e46aa26f814c98"  # matrix at 4f9e6f8a4 before the 258073c32 re-pin
 
 
 def git(root, *args):
@@ -46,12 +47,17 @@ def parse_rows(text):
     return rows
 
 
-def repin_rows(old, expected, changes):
+def parse_removed(text):
+    if REMOVED not in text:
+        return []
+    return [[fields[0].strip("`"), fields[1], fields[2]]
+            for line in text.split(REMOVED)[1].splitlines()
+            if re.match(r"^\| `[^`]+` \|", line)
+            for fields in [line.strip("| ").split(" | ", 2)]]
+
+
+def repin_rows(old, expected, changes, commit):
     old = {name: row.copy() for name, row in old.items()}
-    for row in old.values():
-        if not (row[2].isdigit() or row[2] == "—"):
-            assert row[2].startswith("`"), f"Invalid legacy level: {row[0]}"
-            row[2], row[4], row[5] = "—", row[2], row[4] + "; " + row[5]
     changed, renamed = {}, {}
     for kind, paths in changes:
         paths = [p.removeprefix("packages/") for p in paths]
@@ -70,16 +76,16 @@ def repin_rows(old, expected, changes):
             if kind in {"M", "R"}:
                 row[3] = "todo"
                 origin = f"; old path: `{previous[0]}`" if kind == "R" else ""
-                row[5] = f"re-pin delta; old status: {previous[3]}; old Rust: {previous[4]}{origin}; {previous[5]}"
+                row[5] = f"re-pin {commit[:9]} delta; old status: {previous[3]}; old Rust: {previous[4]}{origin}; {previous[5]}"
             else:
                 assert kind is None, (name, kind)
                 assert int(previous[1]) == lines, f"Unclassified line delta: {name}"
-                row[5] += "; re-run vs 4f9e6f8a4 pending"
         else:
             raise ValueError(f"Unclassified new source: {name}")
         rows.append(row)
     renamed_old = set(renamed.values())
-    removed = [row for name, row in sorted(old.items()) if name not in expected and name not in renamed_old]
+    removed = [[name, row[3], row[4]] for name, row in sorted(old.items())
+               if name not in expected and name not in renamed_old]
     return rows, removed
 
 
@@ -89,7 +95,7 @@ def render(rows, removed, removed_rust_sources=()):
     text = ["# Port coverage matrix", "",
             f"Source: `packages/` at [source-lock.json](source-lock.json): **{len(rows):,} unique files, {total:,} lines**.",
             "Selection and validation: [inventory](inventory.md). Status counts: " + ", ".join(f"`{s}` {counts[s]}" for s in sorted(STATUSES)) + ".", "",
-            "Only byte-identical rows retain old labels/mappings; those proofs still require re-run. Modified/renamed rows are `todo`; old approvals remain pending revalidation. No Rust code deleted by this inventory.", "",
+            "Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.", "",
             "Level is the old import-graph depth where available, not recomputed for changed modules."]
     for package in sorted({row[0].split("/")[0] for row in rows}):
         group = [row for row in rows if row[0].startswith(package + "/")]
@@ -98,11 +104,10 @@ def render(rows, removed, removed_rust_sources=()):
         text += ["| `" + row[0] + "` | " + " | ".join(row[1:]) + " |" for row in group]
     text += ["", REMOVED, "", f"{len(removed)} old rows; not part of active totals. Removed Rust slices are recorded in [removed-rust-sources.json](removed-rust-sources.json); other deletions remain deferred.", "",
              "| Old source | Old status | Rust crate/module to delete |", "|---|---|---|"]
-    for row in removed:
-        rust = row[4]
-        if any(row[0].startswith(prefix) for prefix in removed_rust_sources):
+    for source, status, rust in removed:
+        if any(source.startswith(prefix) for prefix in removed_rust_sources):
             rust = "Removed: no frozen counterpart (2026-10-21)"
-        text.append(f"| `{row[0]}` | {row[3]} | {rust} |")
+        text.append(f"| `{source}` | {status} | {rust} |")
     return "\n".join(text) + "\n"
 
 
@@ -147,11 +152,12 @@ def main():
     expected, excluded = select_sources({name: (source / name).read_bytes() for name in names})
     matrix = root / "docs/porting/coverage.md"
     if args.write:
-        old_text = git(root, "show", "8035c95a:docs/porting/coverage.md").decode()
-        old = {row[0]: row for row in parse_rows(old_text)}
+        old_text = git(root, "show", f"{REPIN_BASE}:docs/porting/coverage.md").decode()
+        old = {row[0]: row for row in parse_rows(old_text.split(REMOVED)[0])}
         changes = json.loads((root / "docs/porting/repin-classification.json").read_text())
         removed_rust_sources = json.loads((root / "docs/porting/removed-rust-sources.json").read_text())
-        matrix.write_text(render(*repin_rows(old, expected, changes), removed_rust_sources))
+        rows, removed = repin_rows(old, expected, changes, lock["commit"])
+        matrix.write_text(render(rows, removed + parse_removed(old_text), removed_rust_sources))
     counts = validate(matrix.read_text(), expected)
     print(f"PASS: {len(expected)} unique rows, {sum(expected.values())} lines; zero missing/extra/duplicate/count mismatches")
     print("Statuses:", dict(sorted(counts.items())))
