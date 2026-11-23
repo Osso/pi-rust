@@ -1284,6 +1284,16 @@ fn consume_tool_call_delta(
         state.current_block = None;
     }
 
+    let block_index = find_or_start_tool_call_block(output, sender, tool_call, state);
+    append_tool_call_arguments(output, sender, tool_call, block_index);
+}
+
+fn find_or_start_tool_call_block(
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    tool_call: &JsValue,
+    state: &mut StreamState,
+) -> usize {
     let id = tool_call.get("id").and_then(ingress_metadata_text).unwrap_or_default();
     let id_is_missing = id.is_empty() || id == "null";
     let index_value = tool_call.get("index").and_then(JsValue::as_f64).unwrap_or(0.0);
@@ -1295,39 +1305,55 @@ fn consume_tool_call_delta(
     };
     let key = format!("{call_id}:{index_key}");
 
+    if let Some(index) = find_existing_tool_call_block_index(state, &key, &index_key, id_is_missing)
+        && matches!(output.content.get(index), Some(AssistantContent::ToolCall(_)))
+    {
+        return index;
+    }
+
+    let function = tool_call.get("function");
+    let name = function
+        .and_then(|function| function.get("name"))
+        .and_then(ingress_metadata_text)
+        .unwrap_or_default();
+    let mut block = ToolCall::new(call_id, name, Default::default());
+    block.partial_args = Some(Default::default());
+    output.content.push(AssistantContent::ToolCall(block));
+    let index = output.content.len() - 1;
+    state.tool_blocks.push((key.clone(), index));
+    state.tool_blocks_by_index.insert(index_key, index);
+    sender.push(AssistantMessageEvent::ToolCallStart {
+        content_index: index,
+        partial: output.clone(),
+    });
+    index
+}
+
+fn find_existing_tool_call_block_index(
+    state: &StreamState,
+    key: &str,
+    index_key: &str,
+    id_is_missing: bool,
+) -> Option<usize> {
     let existing_by_key = state
         .tool_blocks
         .iter()
-        .find(|(existing_key, _)| existing_key == &key)
+        .find(|(existing_key, _)| existing_key == key)
         .map(|(_, index)| *index);
     let continued = if id_is_missing {
-        state.tool_blocks_by_index.get(&index_key).copied()
+        state.tool_blocks_by_index.get(index_key).copied()
     } else {
         None
     };
-    let existing = existing_by_key.or(continued);
-    let block_index = match existing {
-        Some(index) if matches!(output.content.get(index), Some(AssistantContent::ToolCall(_))) => index,
-        _ => {
-            let function = tool_call.get("function");
-            let name = function
-                .and_then(|function| function.get("name"))
-                .and_then(ingress_metadata_text)
-                .unwrap_or_default();
-            let mut block = ToolCall::new(call_id, name, Default::default());
-            block.partial_args = Some(Default::default());
-            output.content.push(AssistantContent::ToolCall(block));
-            let index = output.content.len() - 1;
-            state.tool_blocks.push((key.clone(), index));
-            state.tool_blocks_by_index.insert(index_key, index);
-            sender.push(AssistantMessageEvent::ToolCallStart {
-                content_index: index,
-                partial: output.clone(),
-            });
-            index
-        }
-    };
+    existing_by_key.or(continued)
+}
 
+fn append_tool_call_arguments(
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    tool_call: &JsValue,
+    block_index: usize,
+) {
     let function = tool_call.get("function");
     let args_delta = match function.and_then(|function| function.get("arguments")) {
         Some(JsValue::String(arguments)) => arguments.clone(),
