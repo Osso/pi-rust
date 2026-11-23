@@ -116,7 +116,7 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
         "multi-agent-store-oracle.ts",
         "packages/coding-agent/src/core/multi-agent-store.ts",
     );
-    let now = pi_coding_agent::utils::iso_time::now_iso_string().to_utf8().unwrap();
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let source_agent = explore_consultation_agent("source-written", "running", 1, &now);
     let terminal_agent = explore_consultation_agent("source-terminal", "completed", 2, &now);
     let mut source_empty_parent = explore_consultation_agent("source-empty", "running", 1, &now);
