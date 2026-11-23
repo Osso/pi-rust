@@ -4,9 +4,9 @@ The Mistral adapter converts streamed chat-completion chunks into assistant even
 
 ## What it must do
 
-- [ ] Treat only a truthy `finish_reason` as terminal; `[DONE]` ends iteration but does not satisfy this requirement. If the body closes without a finish reason, report `Mistral stream ended without finish_reason` and keep partial content.
-- [ ] Merge a tool-call continuation into the open call at the same stream index when the continuation has no `id`.
-- [ ] Parse complete tool arguments as a JSON object. For malformed input, use empty arguments and retain an `argumentsError` that includes the received text; do not keep a partial parsed prefix.
+- [x] Treat only a truthy `finish_reason` as terminal; `[DONE]` ends iteration but does not satisfy this requirement. If the body closes without a finish reason, report `Mistral stream ended without finish_reason` and keep partial content.
+- [x] Merge a tool-call continuation into the open call at the same stream index when the continuation has no `id`.
+- [x] Parse complete tool arguments as a JSON object. For malformed input, use empty arguments and retain an `argumentsError` that includes the received text; do not keep a partial parsed prefix.
 
 ## How it works
 
@@ -26,11 +26,12 @@ The Mistral adapter converts streamed chat-completion chunks into assistant even
 - `crates/pi-ai/tests/differential_mistral_conversations.rs::mistral_stream_without_finish_reason_matches_frozen`
 - `crates/pi-ai/tests/differential_mistral_conversations.rs::mistral_tool_call_continuation_without_id_matches_frozen`
 - `crates/pi-ai/tests/differential_mistral_conversations.rs::mistral_malformed_final_tool_arguments_match_frozen`
+- `crates/pi-ai/tests/differential_mistral_conversations.rs::mistral_valid_sdk_events_preserve_full_native_snapshots` — confirms `[DONE]` alone does not replace a missing finish reason.
 
 ## Known gaps (current cycle)
 
-- [ ] Run the new focused native and current-source tests after the implementation commit, then check the three contract bullets they prove.
+None in these three re-pin behaviors. The internal missing-array-item guard remains under the approved reference-identity gap in traceability.
 
 ## Out of scope
 
-The recorded SDK callback, nested validation, exotic runtime-shape, and OS-boundary gaps remain in the linked Mistral traceability page.
+The internal missing-array-item exception for a mutated partial array remains under the approved reference-identity gap. Broader SDK callback, nested-validation, exotic runtime-shape, and OS-boundary gaps remain in the linked Mistral traceability page.
