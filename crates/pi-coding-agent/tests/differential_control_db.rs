@@ -682,6 +682,52 @@ fn operation_scripts_match_the_pinned_typescript_module() {
 }
 
 #[test]
+fn prompt_history_migration_matches_trimmed_persisted_rows_bidirectionally() {
+    let (_rust_directory, rust_db) = temp_db();
+    let (_source_directory, source_db) = temp_db();
+    let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+    let legacy = json!([" one ", "two", "two", "three "]);
+    let source = oracle.request(&json!({
+        "id": 9201,
+        "steps": [
+            {"op":"call","args":["readOrMigratePromptHistory",[source_db, legacy, 10]]},
+            {"op":"call","args":["readPromptHistory",[source_db, 10]]},
+        ],
+    }));
+    assert_eq!(source["ok"], Value::Bool(true), "source failed: {source:?}");
+    let source_outputs = source["output"].as_array().expect("source outputs");
+    let rust_migrated = to_value(
+        read_or_migrate_prompt_history(
+            &rust_db,
+            &[" one ".into(), "two".into(), "two".into(), "three ".into()],
+            10,
+        )
+        .expect("native migration"),
+    )
+    .expect("serialize native result");
+    assert_eq!(
+        rust_migrated, source_outputs[0]["value"],
+        "migration return value differs"
+    );
+
+    let rust_reads_source =
+        to_value(read_prompt_history(&source_db, 10).expect("read source rows")).expect("serialize source rows");
+    assert_eq!(rust_reads_source, source_outputs[1]["value"]);
+    let rust_stored =
+        to_value(read_prompt_history(&rust_db, 10).expect("read native rows")).expect("serialize native rows");
+    let source_reads_rust = oracle.request(&json!({
+        "id": 9202,
+        "steps": [{"op":"call","args":["readPromptHistory",[rust_db, 10]]}],
+    }));
+    assert_eq!(
+        source_reads_rust["ok"],
+        Value::Bool(true),
+        "source read failed: {source_reads_rust:?}"
+    );
+    assert_eq!(source_reads_rust["output"][0]["value"], rust_stored);
+}
+
+#[test]
 fn unsupported_future_schema_errors_match() {
     let (_directory, db) = temp_db();
     let connection = create_sqlite_database(&db).expect("open");

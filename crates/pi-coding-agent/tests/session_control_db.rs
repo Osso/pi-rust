@@ -494,7 +494,7 @@ fn prompt_history_deduplicates_and_migrates_legacy_entries() {
     let migrated =
         read_or_migrate_prompt_history(&db2, &["one".into(), "two".into(), "two".into(), "three".into()], 10)
             .expect("migrate");
-    assert_eq!(migrated, vec!["one", "two", "two", "three"]);
+    assert_eq!(migrated, vec!["one", "two", "three"]);
     assert_eq!(
         read_prompt_history(&db2, 10).expect("history"),
         vec!["one", "two", "three"]

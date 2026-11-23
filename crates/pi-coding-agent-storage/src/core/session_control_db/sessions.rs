@@ -1275,7 +1275,7 @@ pub fn read_or_migrate_prompt_history(
         }
         let inserted = insert_prompt_history_migration_rows(db, &prepared_rows)?;
         if inserted == prepared_rows.len() as i64 {
-            return Ok(legacy_entries[..legacy_end].to_vec());
+            return read_prompt_history_rows(db, limit);
         }
         if inserted == 0 {
             return read_prompt_history_rows(db, limit);
