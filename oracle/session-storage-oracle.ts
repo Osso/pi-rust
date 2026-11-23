@@ -187,7 +187,7 @@ async function main() {
 			);
 		}
 		if (r.op === "receiptTokens" || r.op === "scan") {
-			const entries = manager.SessionManager.open(r.path).getEntries();
+			const entries = manager.SessionManager.openReadOnly(r.path).getEntries();
 			return r.op === "receiptTokens"
 				? JSON.stringify(acceptanceRefs(entries))
 				: acceptanceRefs(entries);
@@ -197,7 +197,7 @@ async function main() {
 				pathToFileURL(join(root, "runtime-mailbox-transcript.ts")).href
 			);
 			return acceptance.isMailboxStoreRefAccepted(
-				manager.SessionManager.open(r.path).getEntries(),
+				manager.SessionManager.openReadOnly(r.path).getEntries(),
 				r.ref,
 			);
 		}
