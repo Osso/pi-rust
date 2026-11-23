@@ -204,7 +204,8 @@ fn actual_default_runtime_restart_child() {
         let before: serde_json::Value =
             serde_json::from_slice(&std::fs::read(proof["before"].as_str().unwrap()).unwrap()).unwrap();
         let session = std::env::var("PI_SELF_RESTART_SESSION").unwrap();
-        let value = json!({"pid":std::process::id(),"samePid":before["pid"]==json!(std::process::id()),"oldPidMatches":std::env::var("PI_SELF_RESTART_OLD_PID").unwrap()==before["pid"].as_u64().unwrap().to_string(),"cwdRetained":json!(std::env::current_dir().unwrap())==before["cwd"],"sessionExists":std::path::Path::new(&session).exists(),"marker":std::env::var("PI_SELF_RESTART_REQUEST").unwrap()});
+        let interrupted_run = std::env::var("PI_SELF_RESTART_INTERRUPTED_RUN").as_deref() == Ok("1");
+        let value = json!({"pid":std::process::id(),"samePid":before["pid"]==json!(std::process::id()),"oldPidMatches":std::env::var("PI_SELF_RESTART_OLD_PID").unwrap()==before["pid"].as_u64().unwrap().to_string(),"cwdRetained":json!(std::env::current_dir().unwrap())==before["cwd"],"sessionExists":std::path::Path::new(&session).exists(),"marker":std::env::var("PI_SELF_RESTART_REQUEST").unwrap(),"interruptedRun":interrupted_run});
         std::fs::write(proof["after"].as_str().unwrap(), value.to_string()).unwrap();
         return;
     }
@@ -214,6 +215,34 @@ fn actual_default_runtime_restart_child() {
         .unwrap();
     executor.block_on(async {
         let harness = build_harness(false, false).await;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let signal_started = entered.clone();
+        let wait_for_release = release.clone();
+        harness
+            .faux
+            .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                move |_, _, _, _| {
+                    let signal_started = signal_started.clone();
+                    let wait_for_release = wait_for_release.clone();
+                    Box::pin(async move {
+                        signal_started.notify_one();
+                        wait_for_release.notified().await;
+                        Ok(pi_ai::providers::faux::faux_assistant_message(
+                            "completed",
+                            Default::default(),
+                        ))
+                    })
+                },
+            ))]);
+        let session = harness.runtime.session();
+        let agent = session.agent().clone();
+        let _running = tokio::spawn(async move { agent.prompt("in flight").await });
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("provider response must start");
+        assert!(session.is_streaming());
+
         let proof =
             json!({"proof":"runtime-default","before":root.join("before.json"),"after":root.join("after.json")});
         std::fs::write(
@@ -274,6 +303,7 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
         .env_remove("PI_SELF_RESTART_SESSION")
         .env_remove("PI_SELF_RESTART_PROMPT")
         .env_remove("PI_SELF_RESTART_OLD_PID")
+        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -292,6 +322,8 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
         actual["pid"], child_pid,
         "default restart must preserve the actual kernel PID"
     );
+    assert_eq!(actual["interruptedRun"], true, "active stream state must cross exec");
+    actual.as_object_mut().unwrap().remove("interruptedRun");
     actual.as_object_mut().unwrap().remove("pid");
     assert_eq!(actual, expected);
 }
