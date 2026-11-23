@@ -156,3 +156,29 @@ fn set_user_bindings_rebuilds_keys_and_conflicts() {
         }]
     );
 }
+
+#[test]
+fn reports_user_binding_conflicts_with_canonical_key_ids() {
+    let keybindings = manager(vec![
+        ("tui.input.submit", vec!["Shift+CTRL+x"]),
+        ("tui.select.confirm", vec!["ctrl+shift+x"]),
+        ("tui.input.newLine", vec!["esc"]),
+        ("tui.select.cancel", vec!["escape"]),
+    ]);
+
+    assert_eq!(
+        keybindings.get_conflicts(),
+        vec![
+            KeybindingConflict {
+                key: "ctrl+shift+x".into(),
+                keybindings: vec!["tui.input.submit".into(), "tui.select.confirm".into()],
+            },
+            KeybindingConflict {
+                key: "escape".into(),
+                keybindings: vec!["tui.input.newLine".into(), "tui.select.cancel".into()],
+            },
+        ]
+    );
+    assert_eq!(keybindings.get_keys("tui.input.submit"), vec!["Shift+CTRL+x"]);
+    assert_eq!(keybindings.get_keys("tui.input.newLine"), vec!["esc"]);
+}

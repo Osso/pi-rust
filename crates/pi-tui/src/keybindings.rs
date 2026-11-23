@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use crate::key_id::canonical_key_id;
 use crate::keys::matches_key;
 use pi_js_compat::js_json::JsString;
 
@@ -195,7 +196,7 @@ impl KeybindingsManager {
             if !self.definitions.iter().any(|(id, _)| id == keybinding) {
                 continue;
             }
-            for key in normalize_keys(Some(keys)) {
+            for key in normalize_keys(Some(keys)).into_iter().map(canonical_key_id) {
                 match user_claims.iter_mut().find(|(claimed, _)| *claimed == key) {
                     Some((_, claimants)) => {
                         if !claimants.contains(keybinding) {

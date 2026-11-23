@@ -2,6 +2,7 @@
 
 mod editor_columns;
 mod grapheme_boundary;
+mod key_id;
 mod mermaid;
 mod paste_control_keys;
 mod terminal_controls;
@@ -48,6 +49,7 @@ pub use components::text::Text;
 pub use components::truncated_text::TruncatedText;
 pub use editor_component::EditorComponent;
 pub use fuzzy::{FuzzyMatch, fuzzy_filter, fuzzy_match};
+pub use key_id::canonical_key_id;
 pub use keybindings::{
     KeyId, Keybinding, KeybindingConflict, KeybindingDefinition, KeybindingDefinitions, Keybindings, KeybindingsConfig,
     KeybindingsManager, get_keybindings, set_keybindings, tui_keybindings,

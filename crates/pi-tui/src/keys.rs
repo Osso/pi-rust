@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::key_id::split_key_id;
 use crate::text_units::ascii_protocol;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::utf16_len;
@@ -464,18 +465,17 @@ fn format_key_name_with_modifiers(key_name: &str, modifier: i64) -> Option<Strin
 }
 
 fn parse_key_id(key_id: &str) -> Option<ParsedKeyId> {
-    let lowercase = key_id.to_lowercase();
-    let parts: Vec<&str> = lowercase.split('+').collect();
-    let key = parts.last()?;
+    let parts = split_key_id(&JsString::from(key_id));
+    let key = ascii_protocol(parts.last()?)?;
     if key.is_empty() {
         return None;
     }
     Some(ParsedKeyId {
-        key: (*key).to_string(),
-        ctrl: parts.contains(&"ctrl"),
-        shift: parts.contains(&"shift"),
-        alt: parts.contains(&"alt"),
-        super_modifier: parts.contains(&"super"),
+        key: key.to_string(),
+        ctrl: parts.iter().any(|part| part == "ctrl"),
+        shift: parts.iter().any(|part| part == "shift"),
+        alt: parts.iter().any(|part| part == "alt"),
+        super_modifier: parts.iter().any(|part| part == "super"),
     })
 }
 

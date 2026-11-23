@@ -1,6 +1,7 @@
 use pi_js_compat::js_json::JsString;
 use std::sync::Mutex;
 
+use pi_tui::canonical_key_id;
 use pi_tui::keys::{
     KeyEventType, decode_kitty_printable, decode_printable_key, is_key_release, is_key_repeat,
     is_kitty_protocol_active, matches_key, parse_key, set_kitty_protocol_active,
@@ -512,4 +513,21 @@ fn detects_key_release_and_repeat_events() {
 fn key_event_type_is_exported() {
     assert_eq!(KeyEventType::Press, KeyEventType::Press);
     assert_ne!(KeyEventType::Press, KeyEventType::Release);
+}
+
+#[test]
+fn matches_literal_plus_and_control_plus_key_ids() {
+    assert!(matches_key("+", "+"));
+    assert!(matches_key("\x1b[43;5u", "ctrl++"));
+}
+
+#[test]
+fn canonicalizes_key_ids_for_conflict_identity() {
+    assert_eq!(canonical_key_id("Shift+CTRL+x"), "ctrl+shift+x");
+    assert_eq!(canonical_key_id("ALT+Esc"), "alt+escape");
+    assert_eq!(canonical_key_id("return"), "enter");
+    assert_eq!(canonical_key_id("unknown+CTRL+X"), "ctrl+x");
+    assert_eq!(canonical_key_id("+"), "+");
+    assert_eq!(canonical_key_id("ctrl++"), "ctrl++");
+    assert_eq!(canonical_key_id("ctrl+"), "ctrl+");
 }

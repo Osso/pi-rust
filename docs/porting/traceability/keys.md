@@ -15,7 +15,7 @@ Differential oracle: `oracle/tui-leaves-oracle.ts` (`keys_parse`, `keys_match`, 
 | `type KeyEventType` | `enum KeyEventType { Press, Repeat, Release }` | `key_event_type_is_exported` |
 | `isKeyRelease(data)` | `is_key_release(&str) -> bool` | unit + differential |
 | `isKeyRepeat(data)` | `is_key_repeat(&str) -> bool` | unit + differential |
-| `matchesKey(data, keyId)` | `matches_key(&str, &str) -> bool` | 20 unit tests + differential matrix |
+| `matchesKey(data, keyId)` | `matches_key(&str, &str) -> bool` | key matching tests + differential matrix |
 | `parseKey(data)` | `parse_key(&str) -> Option<String>` | unit + differential corpus |
 | `decodeKittyPrintable(data)` | `decode_kitty_printable(&str) -> Option<String>` | unit + differential |
 | `decodePrintableKey(data)` | `decode_printable_key(&str) -> Option<String>` | unit + differential |
@@ -39,14 +39,14 @@ Differential oracle: `oracle/tui-leaves-oracle.ts` (`keys_parse`, `keys_match`, 
 | `isDigitKey` | `is_digit_key` | digit tests |
 | `matchesPrintableModifyOtherKeys` | `matches_printable_modify_other_keys` | modifyOther printable tests |
 | `formatKeyNameWithModifiers` | `format_key_name_with_modifiers` | super/combined parse tests |
-| `parseKeyId` | `parse_key_id` | all `matches_key` tests |
+| `parseKeyId` | `parse_key_id` + `split_key_id` | all `matches_key` tests, including literal plus |
 | `formatParsedKey` | `format_parsed_key` | parse tests |
 | `KITTY_CSI_U_REGEX`, `decodeModifyOtherKeysPrintable` | `parse_kitty_csi_u`, `decode_modify_other_keys_printable` | decode tests |
 
 ## Behavioral notes
 
 - Global Kitty state is an `AtomicBool`; the TypeScript module-level mutable variable maps directly.
-- `matchesKey` lowercases the whole key ID and splits on `+`; modifier order in `parseKey` output is always shift, ctrl, alt, super.
+- `matchesKey` uses `splitKeyId`, which lowercases IDs, treats `+` and terminal `++` as plus-key spellings, and otherwise splits on `+`; modifier order in `parseKey` output is always shift, ctrl, alt, super. See [key-id traceability](key-id.md) for canonical conflict identity.
 - Legacy ambiguity is mode-aware: `\x1b `, `\x1bB`, `\x1bF`, `\x1b<letter>`, `\x1b<control>`, `\n`, and `\x1b\r` change meaning when Kitty protocol is active.
 - `data.length` checks use UTF-16 length (`pi_js_compat::string::utf16_len`) so astral characters keep JavaScript behavior (`\x1b` + emoji is length 3 and is not parsed as an alt key).
 - `String.fromCharCode` semantics for symbol checks and printable decode are reproduced with `char_from_utf16_code` (low 16 bits; surrogate results are not symbol keys).
@@ -72,5 +72,6 @@ The pin adds `function-key.ts` and integrates its F1–F12 names and Kitty CSI/t
 | Legacy Alt+symbol matching and parser mode gating | `match_single_key`, `parse_ascii_key` | `matches_legacy_alt_symbols_only_without_kitty_protocol` |
 | Digit codepoint is authoritative over base-layout digit | `matches_kitty_sequence` | `prefers_reported_digit_to_base_layout` |
 | Drop C0/DEL/C1 and Kitty private functionals from printable decode | `decode_ascii_kitty_printable`, `decode_modify_other_keys_printable` | `filters_kitty_functional_keys_and_c1_controls_from_printable_decode` |
+| Literal `+` and trailing `++` key IDs | `split_key_id`, `parse_key_id` | `matches_literal_plus_and_control_plus_key_ids` |
 
-The `keys` target passes 31/31; `differential_keys` passes 1/1; targeted clippy, fmt check, and source inventory pass. VERIFIED: the earlier `ESC[1~` mismatch is resolved; the pinned oracle and Rust both parse it as `home`.
+The `keys` target passes 33/33; `differential_keys` passes 1/1; targeted clippy, fmt check, and source inventory pass. VERIFIED: the earlier `ESC[1~` mismatch is resolved; the pinned oracle and Rust both parse it as `home`. The plus-key behavior is covered by the `key-id` slice.
