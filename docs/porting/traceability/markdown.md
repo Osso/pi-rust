@@ -31,3 +31,19 @@ Mutants disabling reuse, invalidating on edits, violating theme identity, or eag
 ## Native UTF-16 migration
 
 `raw_markdown` compares 64 frozen marked token streams and 176 frozen Markdown scenarios (including cached renders): high/low surrogates, astral pairs, mixed combining text, heading/strong/em/strict-del/code, links/definitions, lists/tasks, tables/escaped pipes, HTML, indented code and breaks. Source RED: astral strong text retained literal `**` until code-point delimiter lengths were restored; native cursor/range arithmetic stays in units. Actual `cargo test -j4 -p pi-tui --test raw_markdown` compiles the whole library and passes. Dedicated raw styling/highlighter callback/cross-update cache scenarios and legacy test consumers remain pending; older scalar proofs above are not native proof.
+
+## Re-pin 258073c32 delta
+
+The pinned renderer now strips non-SGR terminal controls before lexing and replaces tabs afterward. It shrinks horizontal padding at narrow widths, emits a spacing row after a list before a heading/fence, preserves an empty ordered marker and a parent bullet before a nested list, and renders blockquotes without borders when the width cannot fit them. Partial closing-fence detection accepts up to three spaces before the opener and final partial marker. Table columns keep a two-cell floor for wide graphemes when it fits, measure empty columns at their minimum width, honor GFM alignment, and restore enclosing styles around wrapped cells. `markdown-token-cache.ts` and `table-cell.ts` are helper modules; Rust keeps token caching in `Markdown` and puts cell padding in `markdown/table_cell.rs`. `terminal-controls.ts` maps to the crate-private `terminal_controls` module. See [token-cache](markdown-token-cache.md), [table-cell](table-cell.md), and [terminal-controls](terminal-controls.md).
+
+| Pinned behavior | Rust path | Behavioral test |
+|---|---|---|
+| Strip OSC/CSI/control bytes and keep SGR | `terminal_controls::strip_terminal_controls`, `render_content` | `strips_terminal_controls_but_preserves_sgr_and_content` |
+| Shrink padding; return stable empty output | `render_content`, `Component::render` | `shrinks_horizontal_padding_to_fit_narrow_markdown_widths`, `returns_a_stable_empty_line_for_comment_only_markdown` |
+| Empty ordered markers, nested-list parent marker, list spacing | `ordered_list_marker`, `render_list`, `render_token` | `preserves_the_source_marker_of_an_empty_ordered_item`, `keeps_the_parent_bullet_when_a_nested_list_is_the_first_child`, `separates_a_list_from_a_following_heading_or_code_fence` |
+| Indented partial closing fence | `has_partial_closing_fence`, `trim_partial_closing_fence_text` | `stabilizes_partial_closing_fence_rendering` |
+| No quote border below width 3 | `render_token` blockquote branch | `omits_blockquote_borders_when_the_viewport_cannot_fit_them`, `renders_deeply_nested_blockquotes_without_exploding` |
+| Wide/empty columns, GFM alignment, wrapped styles | `render_table`, `wrap_cell_text`, `pad_table_cell` | `keeps_wide_character_columns_visible_when_a_long_cell_wraps`, `keeps_empty_table_columns_within_the_available_width`, table-cell styling tests |
+| Incremental text changes produce fresh rendered output | `set_text`, `render_cached_tokens` | `incremental_text_change_updates_rendered_output` |
+
+Focused native tests are in `crates/pi-tui/tests/markdown.rs`. The new behavior tests have a RED run; production proof is pending.

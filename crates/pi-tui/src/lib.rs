@@ -4,6 +4,7 @@ mod editor_columns;
 mod grapheme_boundary;
 mod mermaid;
 mod paste_control_keys;
+mod terminal_controls;
 pub mod text_units;
 mod typed_text;
 mod unicode_tables;

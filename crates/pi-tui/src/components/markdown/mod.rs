@@ -6,16 +6,22 @@
 pub mod lexer;
 pub mod tokens;
 
+mod table_cell;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use pi_js_compat::js_json::JsString;
 
+use crate::terminal_controls::strip_terminal_controls;
 use crate::terminal_image::{get_capabilities, hyperlink, is_image_line};
 use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
 
-use self::tokens::{ListItem, ListStart, TableCell, Token};
+use self::table_cell::pad_table_cell;
+use self::tokens::{Align, ListItem, ListStart, TableCell, Token};
+
+const WRAPPED_CELL_STYLE_RESET: &str = "\x1b[22;23;24;25;27;28;29;39m";
 
 /// Caller-supplied text styling function.
 pub type StyleFn = Box<dyn Fn(&JsString) -> JsString>;
@@ -296,20 +302,21 @@ impl Markdown {
     }
 
     fn render_content(&mut self, width: usize) -> Vec<JsString> {
-        let content_width = width.saturating_sub(self.padding_x * 2).max(1);
+        let padding_x = self.padding_x.min(width.saturating_sub(1) / 2);
+        let content_width = width.saturating_sub(padding_x * 2).max(1);
         let text = self.text.clone();
 
         if text.trim().is_empty() {
             return Vec::new();
         }
 
-        let normalized = text.replace('\t', "   ");
+        let normalized = strip_terminal_controls(&text).replace('\t', "   ");
         let mut tokens = lexer::lex(&normalized);
         trim_partial_closing_fences(&mut tokens);
 
         let wrapped_lines = self.render_cached_tokens(&tokens, content_width);
 
-        let left_margin = " ".repeat(self.padding_x);
+        let left_margin = " ".repeat(padding_x);
         let right_margin = left_margin.clone();
         let background = self
             .default_text_style
@@ -481,9 +488,18 @@ impl Markdown {
             }
             Token::List { .. } => {
                 lines.extend(self.render_list(token, 0, width, style_context));
+                if next_token_type.is_some_and(|next| next != "space" && next != "list") {
+                    lines.push(JsString::default());
+                }
             }
-            Token::Table { header, rows, raw, .. } => {
-                lines.extend(self.render_table(header, rows, raw, width, next_token_type, style_context));
+            Token::Table {
+                header,
+                align,
+                rows,
+                raw,
+                ..
+            } => {
+                lines.extend(self.render_table(header, align, rows, raw, width, next_token_type, style_context));
             }
             Token::Blockquote { tokens, .. } => {
                 let quote_style = |text: &JsString| self.theme.quote(&self.theme.italic(text));
@@ -496,7 +512,8 @@ impl Markdown {
                         quote_style(&reapplied)
                     }
                 };
-                let quote_content_width = width.saturating_sub(2).max(1);
+                let has_border = width >= 3;
+                let quote_content_width = if has_border { width - 2 } else { width };
                 let plain = |text: &JsString| text.clone();
                 let quote_context = InlineStyleContext {
                     apply_text: &plain,
@@ -515,14 +532,18 @@ impl Markdown {
                 while rendered_quote_lines.last().is_some_and(JsString::is_empty) {
                     rendered_quote_lines.pop();
                 }
-                for quote_line in rendered_quote_lines {
-                    let styled = apply_quote_style(&quote_line);
-                    for wrapped in wrap_text_with_ansi(&styled, quote_content_width) {
-                        lines.push(self.theme.quote_border(&"│ ".into()) + wrapped);
+                if !has_border {
+                    lines.extend(rendered_quote_lines);
+                } else {
+                    for quote_line in rendered_quote_lines {
+                        let styled = apply_quote_style(&quote_line);
+                        for wrapped in wrap_text_with_ansi(&styled, quote_content_width) {
+                            lines.push(self.theme.quote_border(&"│ ".into()) + wrapped);
+                        }
                     }
-                }
-                if next_token_type.is_some_and(|next| next != "space") {
-                    lines.push(JsString::default());
+                    if next_token_type.is_some_and(|next| next != "space") {
+                        lines.push(JsString::default());
+                    }
                 }
             }
             Token::Hr { .. } => {
@@ -697,6 +718,9 @@ impl Markdown {
 
             for item_token in &item.tokens {
                 if matches!(item_token, Token::List { .. }) {
+                    if !rendered_any_line {
+                        lines.push(first_prefix.clone());
+                    }
                     lines.extend(self.render_list(item_token, depth + 1, width, style_context));
                     rendered_any_line = true;
                     continue;
@@ -744,10 +768,12 @@ impl Markdown {
             return None;
         }
         index += 1;
-        if !matches!(bytes.get(index), Some(32) | Some(9)) {
-            return None;
-        }
-        Some(item.raw.slice(digits_start, index) + JsString::from(" "))
+        let has_separator = match bytes.get(index) {
+            Some(32) | Some(9) | Some(10) | None => true,
+            Some(13) => bytes.get(index + 1) == Some(&10),
+            _ => false,
+        };
+        has_separator.then(|| item.raw.slice(digits_start, index) + JsString::from(" "))
     }
 
     fn unordered_list_marker(&self, item: &ListItem) -> Option<JsString> {
@@ -789,13 +815,24 @@ impl Markdown {
         }
     }
 
-    fn wrap_cell_text(&self, text: &JsString, max_width: usize) -> Vec<JsString> {
-        wrap_text_with_ansi(text, max_width.max(1))
+    fn wrap_cell_text(&self, text: &JsString, max_width: usize, style_prefix: Option<&JsString>) -> Vec<JsString> {
+        let mut lines = wrap_text_with_ansi(text, max_width.max(1));
+        let last_line = lines.len().saturating_sub(1);
+        for (index, line) in lines.iter_mut().enumerate() {
+            if index < last_line {
+                line.push_str(WRAPPED_CELL_STYLE_RESET);
+            }
+            if let Some(style_prefix) = style_prefix {
+                line.push_str(style_prefix);
+            }
+        }
+        lines
     }
 
     fn render_table(
         &self,
         header: &[TableCell],
+        align: &[Option<Align>],
         rows: &[Vec<TableCell>],
         raw: &JsString,
         available_width: usize,
@@ -841,47 +878,57 @@ impl Markdown {
         }
 
         let mut min_column_widths = min_word_widths.clone();
-        let mut min_cells_width: usize = min_column_widths.iter().sum();
-        if min_cells_width > available_for_cells {
-            min_column_widths = vec![1; num_cols];
-            let remaining = available_for_cells - num_cols;
+        if min_column_widths.iter().sum::<usize>() > available_for_cells {
+            let wide_floors: Vec<usize> = min_word_widths.iter().map(|width| (*width).min(2)).collect();
+            min_column_widths = if wide_floors.iter().sum::<usize>() <= available_for_cells {
+                wide_floors
+            } else {
+                vec![1; num_cols]
+            };
+            let minimum_width: usize = min_column_widths.iter().sum();
+            let remaining = available_for_cells - minimum_width;
             if remaining > 0 {
-                let total_weight: usize = min_word_widths.iter().map(|width| width.saturating_sub(1)).sum();
-                let growth: Vec<usize> = min_word_widths
+                let weights: Vec<usize> = min_word_widths
                     .iter()
-                    .map(|width| {
-                        let weight = width.saturating_sub(1);
-                        (weight * remaining).checked_div(total_weight).unwrap_or(0)
+                    .zip(&min_column_widths)
+                    .map(|(word_width, column_width)| word_width.saturating_sub(*column_width))
+                    .collect();
+                let total_weight: usize = weights.iter().sum();
+                let growth: Vec<usize> = weights
+                    .iter()
+                    .map(|weight| {
+                        if total_weight == 0 {
+                            0
+                        } else {
+                            ((*weight as f64 / total_weight as f64) * remaining as f64).floor() as usize
+                        }
                     })
                     .collect();
-                for (index, value) in growth.iter().enumerate() {
-                    min_column_widths[index] += value;
+                for (column_width, growth) in min_column_widths.iter_mut().zip(&growth) {
+                    *column_width += growth;
                 }
                 let allocated: usize = growth.iter().sum();
-                let mut leftover = remaining - allocated;
-                let mut index = 0;
-                while leftover > 0 && index < num_cols {
-                    min_column_widths[index] += 1;
-                    leftover -= 1;
-                    index += 1;
+                for column_width in min_column_widths.iter_mut().take(remaining.saturating_sub(allocated)) {
+                    *column_width += 1;
                 }
             }
-            min_cells_width = min_column_widths.iter().sum();
         }
 
-        let total_natural_width: usize = natural_widths.iter().sum::<usize>() + border_overhead;
+        let min_cells_width: usize = min_column_widths.iter().sum();
+        let fitted_natural_widths: Vec<usize> = natural_widths
+            .iter()
+            .zip(&min_column_widths)
+            .map(|(natural_width, minimum_width)| (*natural_width).max(*minimum_width))
+            .collect();
+        let fitted_natural_width = fitted_natural_widths.iter().sum::<usize>() + border_overhead;
         let mut column_widths: Vec<usize>;
-        if total_natural_width <= available_width {
-            column_widths = natural_widths
-                .iter()
-                .enumerate()
-                .map(|(index, width)| (*width).max(min_column_widths[index]))
-                .collect();
+        if fitted_natural_width <= available_width {
+            column_widths = fitted_natural_widths;
         } else {
             let total_grow_potential: usize = natural_widths
                 .iter()
-                .enumerate()
-                .map(|(index, width)| width.saturating_sub(min_column_widths[index]))
+                .zip(&min_column_widths)
+                .map(|(natural_width, minimum_width)| natural_width.saturating_sub(*minimum_width))
                 .sum();
             let extra_width = available_for_cells.saturating_sub(min_cells_width);
             column_widths = min_column_widths
@@ -889,8 +936,12 @@ impl Markdown {
                 .enumerate()
                 .map(|(index, min_width)| {
                     let delta = natural_widths[index].saturating_sub(*min_width);
-                    let grow = (delta * extra_width).checked_div(total_grow_potential).unwrap_or(0);
-                    min_width + grow
+                    let grow = if total_grow_potential == 0 {
+                        0
+                    } else {
+                        ((delta as f64 / total_grow_potential as f64) * extra_width as f64).floor() as usize
+                    };
+                    *min_width + grow
                 })
                 .collect();
 
@@ -922,7 +973,11 @@ impl Markdown {
             .enumerate()
             .map(|(index, cell)| {
                 let text = self.render_inline_tokens(&cell.tokens, style_context);
-                self.wrap_cell_text(&text, column_widths[index])
+                self.wrap_cell_text(
+                    &text,
+                    column_widths[index],
+                    style_context.map(|context| &context.style_prefix),
+                )
             })
             .collect();
         let header_line_count = header_cell_lines.iter().map(Vec::len).max().unwrap_or(0);
@@ -932,7 +987,7 @@ impl Markdown {
                 .enumerate()
                 .map(|(column, cell_lines)| {
                     let text = cell_lines.get(line_index).cloned().unwrap_or_default();
-                    let padded = text.clone() + " ".repeat(column_widths[column].saturating_sub(visible_width(text)));
+                    let padded = pad_table_cell(&text, column_widths[column], align.get(column).copied().flatten());
                     self.theme.bold(&padded)
                 })
                 .collect();
@@ -952,7 +1007,11 @@ impl Markdown {
                 .enumerate()
                 .map(|(index, cell)| {
                     let text = self.render_inline_tokens(&cell.tokens, style_context);
-                    self.wrap_cell_text(&text, column_widths[index])
+                    self.wrap_cell_text(
+                        &text,
+                        column_widths[index],
+                        style_context.map(|context| &context.style_prefix),
+                    )
                 })
                 .collect();
             let row_line_count = row_cell_lines.iter().map(Vec::len).max().unwrap_or(0);
@@ -962,7 +1021,7 @@ impl Markdown {
                     .enumerate()
                     .map(|(column, cell_lines)| {
                         let text = cell_lines.get(line_index).cloned().unwrap_or_default();
-                        text.clone() + " ".repeat(column_widths[column].saturating_sub(visible_width(text)))
+                        pad_table_cell(&text, column_widths[column], align.get(column).copied().flatten())
                     })
                     .collect();
                 lines.push(JsString::from("│ ") + JsString::join(parts, " │ ") + JsString::from(" │"));
@@ -1012,6 +1071,42 @@ fn is_html_comment_only(html: &JsString) -> bool {
     trimmed.starts_with("<!--") && trimmed.ends_with("-->") && trimmed.len() >= 7
 }
 
+fn has_partial_closing_fence(raw: &JsString) -> bool {
+    let units = raw.units();
+    let opening_indent = units.iter().take(3).take_while(|unit| **unit == 32).count();
+    let Some(marker) = units
+        .get(opening_indent)
+        .copied()
+        .filter(|unit| matches!(*unit, 96 | 126))
+    else {
+        return false;
+    };
+    let marker_length = units[opening_indent..]
+        .iter()
+        .take_while(|unit| **unit == marker)
+        .count();
+    if marker_length < 3 {
+        return false;
+    }
+
+    let Some(last_line) = raw.split('\n').last() else {
+        return false;
+    };
+    let last_units = last_line.units();
+    let closing_indent = last_units.iter().take(3).take_while(|unit| **unit == 32).count();
+    let closing_marker = &last_units[closing_indent..];
+    !closing_marker.is_empty()
+        && closing_marker.len() < marker_length
+        && closing_marker.iter().all(|unit| **unit == marker)
+}
+
+fn trim_partial_closing_fence_text(text: &JsString) -> JsString {
+    match text.units().iter().rposition(|unit| *unit == 10) {
+        Some(newline) => text.slice(0, newline).clone(),
+        None => JsString::default(),
+    }
+}
+
 pub fn trim_partial_closing_fences(tokens: &mut [Token]) {
     let Some(token) = tokens.last_mut() else {
         return;
@@ -1023,33 +1118,8 @@ pub fn trim_partial_closing_fences(tokens: &mut [Token]) {
             }
         }
         Token::Blockquote { tokens, .. } => trim_partial_closing_fences(tokens),
-        Token::Code { raw, text, .. } => {
-            let marker_length = raw
-                .units()
-                .iter()
-                .copied()
-                .take_while(|ch| *ch == 96 || *ch == 126)
-                .count();
-            if marker_length < 3 {
-                return;
-            }
-            let marker = raw.slice(0, marker_length);
-            let Some(last_line) = raw.split('\n').last() else {
-                return;
-            };
-            let marker_character = marker.units().first().copied().unwrap_or(96);
-            if last_line.is_empty()
-                || last_line.len() >= marker.len()
-                || !last_line.units().iter().copied().all(|ch| ch == marker_character)
-            {
-                return;
-            }
-            let remove = last_line.len().min(text.len());
-            let mut trimmed = text.slice(0, text.len() - remove).clone();
-            if trimmed.ends_with('\n') {
-                trimmed = trimmed.slice(0, trimmed.len() - 1);
-            }
-            *text = trimmed;
+        Token::Code { raw, text, .. } if has_partial_closing_fence(raw) => {
+            *text = trim_partial_closing_fence_text(text);
         }
         _ => {}
     }
