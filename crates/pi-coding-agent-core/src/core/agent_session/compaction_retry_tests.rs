@@ -64,7 +64,7 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
         model: Some(faux.get_model(None).expect("faux model")),
         thinking_level: Some(ThinkingLevel::Off),
         no_tools: Some(NoTools::All),
-        resource_loader: Some(Arc::new(StaticResourceLoader::new())),
+        resource_loader: Some(StaticResourceLoader::new()),
         session_manager: Some(manager),
         settings_manager: Some(Arc::new(Mutex::new(settings_manager))),
         control_db_path: Some(control_db_path),
