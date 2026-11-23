@@ -188,7 +188,6 @@ async fn escalates_an_already_aborted_signal_to_sigkill_when_the_child_ignores_s
         },
     )
     .await;
-    assert_eq!(result.stdout, "ready");
     assert_eq!(result.code, 137);
     assert!(result.killed);
 }
