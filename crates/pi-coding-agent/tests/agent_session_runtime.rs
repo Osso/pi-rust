@@ -1224,6 +1224,79 @@ async fn new_session_cleans_up_the_outgoing_session_resources() {
 }
 
 #[tokio::test]
+async fn cancelled_before_fork_returns_selected_user_text() {
+    let harness = build_harness(false, true).await;
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("done", Default::default()).into(),
+    ]);
+    let session = harness.runtime.session();
+    session
+        .prompt("fork this user prompt", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let user_message = session
+        .get_user_messages_for_forking()
+        .into_iter()
+        .next()
+        .expect("user message");
+    let session_file = session.session_file();
+
+    let result = harness
+        .runtime
+        .fork(&user_message.entry_id, ForkPosition::Before, None)
+        .await
+        .expect("cancelled fork");
+
+    assert!(result.cancelled);
+    assert_eq!(result.selected_text, Some(user_message.text));
+    assert_eq!(harness.runtime.session().session_file(), session_file);
+}
+
+#[tokio::test]
+async fn fork_keeps_the_live_cwd_after_relocation() {
+    let harness = build_harness(false, false).await;
+    let original_cwd = harness.runtime.cwd().to_owned();
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist before relocation");
+    let target = harness._temp.path().join("fork-target");
+    std::fs::create_dir(&target).expect("target directory");
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+    harness.runtime.relocate(&target_cwd, None).await.expect("relocate");
+
+    let relocated_session = harness.runtime.session();
+    let session_file = relocated_session.session_file().expect("relocated session file");
+    let transcript = std::fs::read_to_string(encode_node_utf8(&session_file)).expect("transcript");
+    let header_line = transcript.lines().next().expect("session header");
+    let header: serde_json::Value = serde_json::from_str(header_line).expect("parse session header");
+    let original_cwd_string = encode_node_utf8(&original_cwd);
+    assert_eq!(header["cwd"].as_str(), Some(original_cwd_string.as_str()));
+
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("done", Default::default()).into(),
+    ]);
+    relocated_session
+        .prompt("Work in the changed directory", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let leaf_id = lock_session_manager(&relocated_session.session_manager_handle())
+        .get_leaf_id()
+        .expect("leaf")
+        .to_owned();
+
+    harness
+        .runtime
+        .fork(&leaf_id, ForkPosition::At, None)
+        .await
+        .expect("fork");
+
+    assert_eq!(harness.runtime.cwd(), target_cwd);
+    assert_eq!(*harness.runtime.session().cwd(), target_cwd);
+}
+
+#[tokio::test]
 async fn before_switch_and_before_fork_cancellation_keep_the_current_session() {
     let harness = build_harness(true, true).await;
     let session_id = harness.runtime.session().session_id();
