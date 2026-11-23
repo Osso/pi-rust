@@ -24,6 +24,7 @@ pub mod session_directory;
 pub mod session_errors;
 pub mod session_health;
 pub mod session_history;
+pub mod session_inspection;
 pub mod session_manager;
 pub mod session_tool_output;
 pub mod session_transcript;

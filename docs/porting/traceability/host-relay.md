@@ -15,4 +15,6 @@ Frozen: `packages/coding-agent/src/core/host-relay.ts`, common pin `4f9e6f8a4`. 
 | Input/output failure, cleanup | CLI/fake-SSH TERM and protocol failures; dedicated injected I/O-error tests pending |
 | runRelayServe / CLI dispatch | real `pi relay serve` process with no provider credentials, hello then EOF succeeds; RED before implementation returned No models available |
 
+VERIFIED: the current-pin protocol differential target passes 5/6; `validation_handshake_routes_and_acks_match_frozen` still differs for duplicate hello, where TypeScript returns `relay hello frame: Invalid relay peer hello` and Rust returns `Invalid relay peer hello` (`/tmp/pi-rust-repin2/storage2/test-host-relay-protocol-final4.log`). This error-prefix delta remains open in the protocol row and is outside the store slice.
+
 Current proof: [relay proof ledger](../host-relay-proof.md). No live transports.
