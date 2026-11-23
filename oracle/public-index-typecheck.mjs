@@ -21,6 +21,7 @@ const require = createRequire(import.meta.url);
 const ts = require(typescriptPath);
 
 const fixtureSource = `
+import type { Api, Model } from "@earendil-works/pi-ai";
 import {
 	BRANCH_SUMMARY_PREFIX,
 	BRANCH_SUMMARY_SUFFIX,
@@ -42,7 +43,12 @@ import type {
 	ToolExecutionMode,
 	ThinkingLevel as AgentThinkingLevel,
 	AgentToolExecutionContext,
+	AgentHarnessOptions,
+	BeforeProviderPayloadEvent,
+	BeforeProviderRequestEvent,
 	BeforeToolCallResult,
+	GenerateBranchSummaryOptions,
+	ModelUpdateEvent,
 	Skill,
 } from ${JSON.stringify(publicIndexPath)};
 
@@ -52,6 +58,14 @@ type Exact<Actual, Expected> = [Actual] extends [Expected]
 		: false
 	: false;
 type Assert<Condition extends true> = Condition;
+// Reject Model<any>: any would otherwise pass the bidirectional assignability check.
+type IsAny<Value> = 0 extends (1 & Value) ? true : false;
+type IsApiModel<Value> = Value extends { api: unknown }
+	? IsAny<Value["api"]> extends true
+		? false
+		: Exact<Value, Model<Api>>
+	: false;
+type FunctionParameters<Value> = Value extends (...args: infer Arguments) => unknown ? Arguments : never;
 
 type ExpectedCompactionSummaryPrefix =
 	"The conversation history before this point was compacted into the following summary:\\n\\n<summary>\\n";
@@ -139,6 +153,22 @@ type BeforeToolCallResultBlockIsOptionalBoolean = Assert<
 >;
 type BeforeToolCallResultReasonIsOptionalString = Assert<
 	Exact<BeforeToolCallResult["reason"], string | undefined>
+>;
+
+type BeforeProviderRequestModelUsesApi = Assert<IsApiModel<BeforeProviderRequestEvent["model"]>>;
+type BeforeProviderPayloadModelUsesApi = Assert<IsApiModel<BeforeProviderPayloadEvent["model"]>>;
+type ModelUpdateModelUsesApi = Assert<IsApiModel<ModelUpdateEvent["model"]>>;
+type GenerateBranchSummaryModelUsesApi = Assert<IsApiModel<GenerateBranchSummaryOptions["model"]>>;
+type ModelUpdatePreviousModelUsesApi = Assert<
+	Exact<ModelUpdateEvent["previousModel"], Model<Api> | undefined>
+>;
+type ModelUpdatePreviousModelIsNotAny = Assert<IsApiModel<NonNullable<ModelUpdateEvent["previousModel"]>>>;
+type AgentHarnessModelUsesApi = Assert<IsApiModel<AgentHarnessOptions["model"]>>;
+type AgentHarnessSystemPromptArguments = FunctionParameters<
+	NonNullable<AgentHarnessOptions["systemPrompt"]>
+>;
+type AgentHarnessSystemPromptModelUsesApi = Assert<
+	IsApiModel<AgentHarnessSystemPromptArguments[0]["model"]>
 >;
 
 type ExpectedPromptTemplateDiagnosticCode = "file_info_failed" | "list_failed" | "read_failed" | "parse_failed";

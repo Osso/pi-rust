@@ -28,3 +28,11 @@ Frozen behavior is Error `instanceof` passthrough, string -> Error(string), othe
 | agent-harness.ts130/583/981/986/991 | System-prompt/hooks/listeners/turn/reporting reject with AgentHarnessError/AgentError, session/environment errors convert into those typed carriers; aggregate cause vector stores typed Error members. Working-harness failure/abort/settled persistence/concurrency proof. |
 
 General owned-value, immutable-event snapshot and typed-input exclusions are recorded in AGENTS.md. This type module's mapping is complete; separate runtime coverage rows still track unproven session/compaction/harness branches rather than inheriting a full parity claim from these records.
+
+## Re-pin 258073c32
+
+The current source has 846 lines. Its type delta changes seven model fields from `Model<any>` to `Model<Api>`: `BeforeProviderRequestEvent.model`, `BeforeProviderPayloadEvent.model`, both `ModelUpdateEvent` fields, `GenerateBranchSummaryOptions.model`, `AgentHarnessOptions.model`, and the system-prompt callback context's `model`. Rust uses the concrete `pi_ai::types::Model`; its `api` field is `Api`, and `Api` is `String`. The concrete field already excludes non-string API values, so the TypeScript generic narrowing needs no new Rust type parameter or runtime change.
+
+`CompactionSettings.keepRecentTokens` is now `keepRecentMessages`; Rust `CompactionSettings.keep_recent_messages` carries the same value. The runtime algorithm is covered in [compaction traceability](compaction.md).
+
+`oracle/public-index-typecheck.mjs` compiles the current pinned public index and asserts the seven model values use exactly `Model<Api>` (including a guard against `Model<any>`); it also checks that `ModelUpdateEvent.previousModel` remains optional and checks the exact `CompactionSettings.keepRecentMessages` shape. `python3 scripts/test-sandbox.py -- node oracle/public-index-typecheck.mjs` passed. The `types.ts` delta is type-only.
