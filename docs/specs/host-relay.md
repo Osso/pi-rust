@@ -1,6 +1,6 @@
 # Host relay
 
-Reference: frozen `4f9e6f8a4` `core/host-relay{,-client,-resident,-store}.ts`.
+Reference: pinned `258073c32` `core/host-relay{,-client,-resident,-store}.ts`, re-pinned from `4f9e6f8a4`.
 
 ## Contract
 
@@ -14,7 +14,7 @@ Reference: frozen `4f9e6f8a4` `core/host-relay{,-client,-resident,-store}.ts`.
 
 ## Boundaries
 
-Native binaries use the frozen compiled-binary launch branch. Linux `setsid` supplies Node's detached-session semantics without unsafe pre-exec code. Tests use private databases, streams and executable SSH fakes, never real SSH or hosts. No new Rust dependencies. The identity's version is the active runtime's package version, not a relay-local constant. The embedded version now matches the frozen package version; see the bounded [config version checkpoint](../porting/traceability/config.md#frozen-version-checkpoint). `PI_PACKAGE_DIR` overrides still supply their own runtime package version.
+Native binaries use the frozen compiled-binary launch branch. Linux `setsid` supplies Node's detached-session semantics without unsafe pre-exec code. Tests use private databases, streams and executable SSH fakes, never real SSH or hosts. No new Rust dependencies. The identity's version is the active runtime's package version, not a relay-local constant. Global package metadata re-pin remains separate; see the bounded [config version checkpoint](../porting/traceability/config.md#frozen-version-checkpoint). `PI_PACKAGE_DIR` overrides still supply their own runtime package version.
 
 The CLI flag/diagnostics and early standalone rejection are included. Broader standalone orchestration/restart-handoff suppression remains the pre-existing main/CLI slice Q14 gap; this relay slice does not claim full `--no-supervisor` parity. [Main traceability](../porting/traceability/main.md).
 
