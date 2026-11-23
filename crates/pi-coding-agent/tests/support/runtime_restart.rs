@@ -180,7 +180,10 @@ async fn in_process_restart_notice_uses_frozen_truthiness_and_utf16() {
         ]));
         assert_eq!(actual, expected, "notice {notice:?}");
         let expected_details = if notice.as_ref().is_some_and(|notice| !notice.is_empty()) {
-            vec![Some(JsValue::Bool(false))]
+            vec![Some(JsValue::Object(JsObject::from([(
+                "interruptedRun".into(),
+                JsValue::Bool(false),
+            )])))]
         } else {
             vec![]
         };
@@ -598,7 +601,7 @@ async fn process_restart_receives_active_run_state() {
             .message,
         "fixture restarter stop"
     );
-    tokio::time::timeout(Duration::from_secs(5), running)
+    let _prompt_result = tokio::time::timeout(Duration::from_secs(5), running)
         .await
         .expect("in-flight prompt must finish");
     assert_eq!(*observed.lock().unwrap(), Some(true));
