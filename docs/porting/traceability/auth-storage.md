@@ -1,15 +1,15 @@
 # Auth storage
 
-Frozen `packages/coding-agent/src/core/auth-storage.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`; all563 lines audited. Approved persistence delta `0c9f0390` is separately locked at checkout26c8050f; common source bytes are unchanged. [Contract](../../specs/auth-storage.md), [delta lock](../delta-lock.json).
+Frozen `packages/coding-agent/src/core/auth-storage.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`; all563 baseline lines audited. The `4f9e6f8a4`→`258073c32` diff adds the approved refresh-persistence guard (`0c9f0390f`), non-object root rejection (`17df9e4f9`), symlink-target lock identity (`8708c8bc6`, `e7b7d0b44`), and OAuth refresh settlement (`45a077b69`). [Contract](../../specs/auth-storage.md), [delta lock](../delta-lock.json).
 
 | Frozen exports / branches | Native mapping and proof |
 | --- | --- |
-| FileAuthStorageBackend constructor/path normalization, parent0700, file0600, UTF-8 read/write/chmod | FileAuthStorageBackend; public/backend modes/errors fixtures, actual TS/Rust reciprocal bytes and lock holders |
+| FileAuthStorageBackend constructor/path normalization, parent0700, file0600, UTF-8 read/write/chmod; sync/async locks resolve symlink aliases to the target file | FileAuthStorageBackend; public/backend modes/errors fixtures, actual TS/Rust reciprocal bytes and lock holders, bidirectional alias lock test `auth_storage_cross_process::auth_file_symlink_aliases_share_typescript_and_rust_locks` |
 | Sync lock:10 attempts,20ms ELOCKED retry,30s stale, release in finally | Source/native contention and best-effort snapshot fixtures; source lock behavior retained |
 | Async lock:10 randomized exponential100ms–10s retries,30s stale/15s heartbeat; compromise before callback/after callback/after write; ignore unlock failures | auth_phase1/process real release barriers, heartbeat/compromise/crashed-holder fixtures; rotation rescue tests cover callback/write boundaries |
 | InMemoryAuthStorageBackend: independent callback snapshots, optional next write, raw callback rejection | Backend no-next/raw-rejection source comparisons and overlapping expired refresh source/native proof |
 | AuthStorage create/fromStorage/inMemory/reload: independent cached snapshots; errors retain old snapshot; no implicit getter reload | Actual-source snapshot-reloads/raw-get matrix plus load-error/recovery tests |
-| parseStorageData / recordError / drainErrors | Native lossless JSON, native/shared Error carrier, one-shot drain. New malformed-file RED proves SyntaxError brand was replaced with Error; constructor/message now preserved through the shared native constructor |
+| parseStorageData / recordError / drainErrors | Native lossless JSON and shared Error carrier, one-shot drain; malformed syntax retains SyntaxError and valid non-object roots report `Auth storage must be a JSON object`, covered by the actual-source raw-get matrix |
 | persistProviderChange/set/remove/logout: reload after load error, merge current file, exact pretty bytes/no newline, preserve unrelated providers/order, record and propagate failure | Public reciprocal TS→Rust→TS/native reverse fixtures; concurrent public sets, removal failure, errors/reload recovery, ordered raw updates |
 | get/getProviderEnv/list/has/getAll: raw records, own keys, copied provider env, JS key order | Source raw-get/no-command-execution, numeric-key ordering, native UTF-16/distinct surrogate/U+FFFD keys and extras |
 | Runtime override set/remove, hasAuth, getAuthStatus | Stored/runtime/environment precedence and labels; logout removes only storage, runtime override stays until explicitly removed |
@@ -36,6 +36,9 @@ Parent approved deleting CredentialStore read/modify/delete, resolving reads, re
 
 ## Current proof
 
+- Current-pin non-object root differential: `auth_storage::frozen_get_reads_raw_credentials_without_resolution_execution_or_validation` PASS, `/tmp/pi-rust-repin2/session-runtime2/auth-nonobject-green.log`.
+- Bidirectional TypeScript/Rust symlink lock proof: `auth_storage_cross_process::auth_file_symlink_aliases_share_typescript_and_rust_locks` PASS, `/tmp/pi-rust-repin2/session-runtime2/auth-symlink-lock-green.log`.
+- Touched-crate clippy (`pi-coding-agent`, `pi-coding-agent-models`, all targets/features, `-D warnings`) PASS, `/tmp/pi-rust-repin2/session-runtime2/auth-storage-clippy.log`.
 -17 public/backend/reciprocal tests: `/tmp/settings-models-auth-adapter-green.log`.
 -8 heartbeat/compromise/public/error fixtures and private parent modes: `auth-backend-public-green.log`, `auth-modes-green.log`.
 -4 lossless/overlap plus3 rotation/rescue cases: `auth-carrier-regressions-green.log`.

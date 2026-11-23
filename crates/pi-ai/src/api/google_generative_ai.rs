@@ -205,11 +205,14 @@ async fn run(
     sender.push(AssistantMessageEvent::Start {
         partial: output.clone(),
     });
-    pump_stream(&mut google_stream, output, sender, model)
+    let finished = pump_stream(&mut google_stream, output, sender, model)
         .await
         .map_err(|error| error.message)?;
 
     let reason = completed_reason(output, signal)?;
+    if !finished {
+        return Err("Google stream ended without finishReason".into());
+    }
     sender.push(AssistantMessageEvent::Done {
         reason,
         message: output.clone(),

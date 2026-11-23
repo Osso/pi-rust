@@ -33,6 +33,7 @@ function captureGenerationRequest(
 		context: { ...context, messages },
 		options: {
 			apiKey: options.apiKey,
+			sessionId: options.sessionId,
 			headers: options.headers,
 			env: options.env,
 			maxTokens: options.maxTokens,
@@ -71,12 +72,13 @@ const handlers: Record<string, Handler> = {
 					reserveTokens: 1000,
 					customInstructions: request.customInstructions,
 					replaceInstructions: request.replaceInstructions,
+					sessionId: request.sessionId,
 				});
 			} else if (request.kind === "materialize") {
 				value = await api.materializeCompactionSummary(
 					request.entry,
 					request.model,
-					{ ...options, reserveTokens: 1000 },
+					{ ...options, reserveTokens: 1000, sessionId: request.sessionId },
 				);
 			} else if (request.kind === "summary") {
 				value = await api.generateSummary(
@@ -91,18 +93,18 @@ const handlers: Record<string, Handler> = {
 					undefined,
 					streamFn,
 					options.env,
+					request.sessionId,
 				);
 			} else {
 				const preparation = request.preparation as Record<string, unknown> & {
-					fileOps: { read: unknown[]; written: unknown[]; edited: unknown[] };
+					fileOps: { read: unknown[]; modified: unknown[] };
 				};
 				value = await api.compact(
 					{
 						...preparation,
 						fileOps: {
 							read: new Set(preparation.fileOps.read),
-							written: new Set(preparation.fileOps.written),
-							edited: new Set(preparation.fileOps.edited),
+							modified: new Set(preparation.fileOps.modified),
 						},
 					},
 					request.model,
@@ -113,6 +115,7 @@ const handlers: Record<string, Handler> = {
 					undefined,
 					streamFn,
 					options.env,
+					request.sessionId,
 				);
 				(value as Record<string, unknown>).durationMs = 0;
 			}
@@ -189,7 +192,7 @@ const handlers: Record<string, Handler> = {
 			request.entries,
 			request.startIndex as number,
 			request.endIndex as number,
-			request.keepRecentTokens as number,
+			request.keepRecentMessages as number,
 		),
 	findTurnStartIndex: (api, request) =>
 		api.findTurnStartIndex(
@@ -205,8 +208,8 @@ const handlers: Record<string, Handler> = {
 			| (Record<string, unknown> & {
 					fileOps: {
 						read: Set<string>;
-						written: Set<string>;
-						edited: Set<string>;
+						modified: Set<string>;
+						
 					};
 			  })
 			| undefined;
@@ -220,8 +223,8 @@ const handlers: Record<string, Handler> = {
 			previousSummary: preparation.previousSummary ?? null,
 			fileOps: {
 				read: [...preparation.fileOps.read],
-				written: [...preparation.fileOps.written],
-				edited: [...preparation.fileOps.edited],
+				modified: [...preparation.fileOps.modified],
+				
 			},
 			settings: preparation.settings,
 		};
@@ -231,8 +234,8 @@ const handlers: Record<string, Handler> = {
 	fileLists: (api, request) => {
 		const fileOps = api.createFileOps() as {
 			read: Set<string>;
-			written: Set<string>;
-			edited: Set<string>;
+			modified: Set<string>;
+			
 		};
 		for (const message of request.messages as unknown[])
 			api.extractFileOpsFromMessage(message, fileOps);
@@ -242,8 +245,7 @@ const handlers: Record<string, Handler> = {
 		};
 		return {
 			read: [...fileOps.read],
-			written: [...fileOps.written],
-			edited: [...fileOps.edited],
+			modified: [...fileOps.modified],
 			readFiles,
 			modifiedFiles,
 			formatted: api.formatFileOperations(readFiles, modifiedFiles),
@@ -255,15 +257,15 @@ const handlers: Record<string, Handler> = {
 			request.tokenBudget as number,
 		) as {
 			messages: unknown[];
-			fileOps: { read: Set<string>; written: Set<string>; edited: Set<string> };
+			fileOps: { read: Set<string>; modified: Set<string> };
 			totalTokens: number;
 		};
 		return {
 			messages: preparation.messages,
 			fileOps: {
 				read: [...preparation.fileOps.read],
-				written: [...preparation.fileOps.written],
-				edited: [...preparation.fileOps.edited],
+				modified: [...preparation.fileOps.modified],
+				
 			},
 			totalTokens: preparation.totalTokens,
 		};

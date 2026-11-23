@@ -756,6 +756,98 @@ async fn mistral_sse_decoder_removes_only_the_leading_transport_bom() {
     }
 }
 
+#[tokio::test]
+async fn mistral_stream_without_finish_reason_matches_frozen() {
+    let incomplete = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "delta": {"content": "Partial"}, "finish_reason": null}]
+    })
+    .to_string();
+    compare_mistral_contract(scenario(
+        760,
+        model("mistral-large-latest", false),
+        json!({"messages":[user(json!("hello"))]}),
+        json!({"apiKey":"key"}),
+        json!({"chunks":[format!("data: {incomplete}\n\n")]}),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn mistral_tool_call_continuation_without_id_matches_frozen() {
+    let first_fragment = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "delta": {"tool_calls": [{
+            "id": "abc123456",
+            "index": 0,
+            "function": {"name": "read", "arguments": "{\"path\":\""}
+        }]}, "finish_reason": null}]
+    })
+    .to_string();
+    let continuation = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": 0,
+            "function": {"name": "read", "arguments": "README.md\"}"}
+        }]}, "finish_reason": null}]
+    })
+    .to_string();
+    let finish = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]
+    })
+    .to_string();
+    compare_mistral_contract(scenario(
+        761,
+        model("mistral-large-latest", false),
+        json!({"messages":[user(json!("read"))]}),
+        json!({"apiKey":"key"}),
+        json!({"chunks":sse(&[first_fragment,continuation,finish])}),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn mistral_malformed_final_tool_arguments_match_frozen() {
+    let malformed_arguments = r#"{"action":"apply","actions":[{"kind":"seek","time":.5}]}"#;
+    let malformed_tool = json!({
+        "id": "cmpl-2",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "mistral-large-latest",
+        "choices": [{
+            "index": 0,
+            "delta": {"tool_calls": [{
+                "id": "call00001",
+                "index": 0,
+                "function": {"name": "edit", "arguments": malformed_arguments}
+            }]},
+            "finish_reason": "tool_calls"
+        }]
+    })
+    .to_string();
+    compare_mistral_contract(scenario(
+        762,
+        model("mistral-large-latest", false),
+        json!({"messages":[user(json!("edit"))]}),
+        json!({"apiKey":"key"}),
+        json!({"chunks":sse(&[malformed_tool])}),
+    ))
+    .await;
+}
+
 #[test]
 fn mistral_stream_matches_the_pinned_typescript_module() {
     let mut oracle = oracle::TsOracle::spawn(

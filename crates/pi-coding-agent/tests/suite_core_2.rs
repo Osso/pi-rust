@@ -50,8 +50,6 @@ pub mod differential_mime;
 pub mod differential_multi_agent_store;
 #[path = "differential_node_error_strings.rs"]
 pub mod differential_node_error_strings;
-#[path = "differential_openai_remote_compact.rs"]
-pub mod differential_openai_remote_compact;
 #[path = "differential_output_accumulator.rs"]
 pub mod differential_output_accumulator;
 #[path = "differential_package_manager.rs"]

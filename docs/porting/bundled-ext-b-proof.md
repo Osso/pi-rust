@@ -1,6 +1,6 @@
 # Bundled extensions B re-pin proof
 
-Reference: unmodified `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`. No live providers or real host sandboxes.
+Reference: unmodified `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`. No live providers or real host sandboxes. The remote-compaction proof rows below are historical only: upstream commit `595c6c09e` removed the endpoint integration, and this re-pin deletes its Rust module, registration, tests, oracle, and interactive endpoint labels. Saved provider-native history remains supported.
 
 ## Proof ledger
 
@@ -14,7 +14,7 @@ Reference: unmodified `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`. No live provid
 
 ## Scope
 
-Nine assigned source rows: bwrap backend/index, claude-bash-hook, claude-memory-enrich, codex-image-generation, codex-usage, codex-web-search, default-footer, openai-remote-compact. Module traceability contains branch coverage and explicit gaps. Focused Clippy follows implementation; no full-suite run is authorized.
+Assigned source rows: bwrap backend/index, claude-bash-hook, claude-memory-enrich, codex-image-generation, codex-usage, codex-web-search, and default-footer. OpenAI remote compaction is retired at the common pin. Module traceability contains branch coverage and explicit gaps. Focused Clippy follows implementation; no full-suite run is authorized.
 
 ## Enrich lifecycle
 

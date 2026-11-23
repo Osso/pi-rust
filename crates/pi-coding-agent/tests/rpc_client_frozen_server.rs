@@ -44,7 +44,7 @@ fn create_server_options(root: &Path, source: &Path) -> RpcClientOptions {
     }
     std::fs::write(
         root.join("agent/settings.json"),
-        r#"{"compaction":{"enabled":false,"keepRecentTokens":1,"reserveTokens":100},"retry":{"enabled":false}}"#,
+        r#"{"compaction":{"enabled":false,"keepRecentMessages":1,"reserveTokens":100},"retry":{"enabled":false}}"#,
     )
     .unwrap();
     let mut options = RpcClientOptions {

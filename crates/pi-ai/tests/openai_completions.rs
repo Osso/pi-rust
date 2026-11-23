@@ -107,6 +107,37 @@ fn tool_call_ids_are_normalized_for_pipe_ids() {
 }
 
 #[test]
+fn long_tool_call_ids_remain_distinct_and_paired_with_results() {
+    let model = model("openai", "gpt-5", "https://api.openai.com/v1", true);
+    let name = "mcp__inventory__lookup_records_with_account_metadata";
+    let ids = [format!("{name}_1794672000000_1"), format!("{name}_1794672000000_2")];
+    let context = context(json!({
+        "messages": [
+            {"role": "user", "content": "look up both", "timestamp": 0},
+            assistant(json!(ids.iter().map(|id| json!({"type": "toolCall", "id": id, "name": name, "arguments": {}})).collect::<Vec<_>>()), "google", "gemini-2.5-pro"),
+            {"role": "toolResult", "toolCallId": ids[0], "toolName": name, "content": [{"type": "text", "text": "result 1"}], "isError": false, "timestamp": 2},
+            {"role": "toolResult", "toolCallId": ids[1], "toolName": name, "content": [{"type": "text", "text": "result 2"}], "isError": false, "timestamp": 3}
+        ]
+    }));
+    let messages = convert_messages(&model, &context, &get_compat(&model));
+    let call_ids = messages[1]["tool_calls"]
+        .as_array()
+        .expect("assistant tool calls")
+        .iter()
+        .map(|call| call["id"].as_string().expect("call id").clone())
+        .collect::<Vec<_>>();
+    let result_ids = messages[2..]
+        .iter()
+        .map(|message| message["tool_call_id"].as_string().expect("result id").clone())
+        .collect::<Vec<_>>();
+
+    assert_eq!(call_ids.len(), 2);
+    assert_ne!(call_ids[0], call_ids[1]);
+    assert!(call_ids.iter().all(|id| id.len() <= 40));
+    assert_eq!(result_ids, call_ids);
+}
+
+#[test]
 fn empty_tools_are_sent_when_the_transcript_has_tool_history() {
     let model = model("openai", "gpt-5", "https://api.openai.com/v1", true);
     let context = context(json!({

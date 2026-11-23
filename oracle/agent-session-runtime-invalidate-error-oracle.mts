@@ -11,6 +11,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			dispose() { this.disposed = true; } };
 		const receiver = Object.create(AgentSessionRuntime.prototype);
 		receiver.lifecycleTransitionTail = Promise.resolve();
+		receiver._services = { authStorage: { settled: async () => {} } };
 		receiver._session = old;
 		let fail = true;
 		receiver.setBeforeSessionInvalidate(() => {

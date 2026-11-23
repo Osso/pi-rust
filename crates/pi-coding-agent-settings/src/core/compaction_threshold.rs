@@ -1,25 +1,36 @@
-//! Optional automatic-compaction percentage (`core/compaction-threshold.ts`).
+//! Positive integer compaction token settings (`core/compaction-threshold.ts`).
 
 use pi_js_compat::js_json::{JsString, JsValue, to_js_string};
 
 use super::settings_manager::SettingsFailure;
 
-/// Missing means reserve-token triggering; present values must be finite percentages in `(0, 100]`.
-pub fn parse_compaction_threshold_percent(value: Option<&JsValue>) -> Result<Option<f64>, SettingsFailure> {
+fn parse_token_count_setting(name: &str, value: Option<&JsValue>) -> Result<Option<f64>, SettingsFailure> {
     let Some(value) = value else {
         return Ok(None);
     };
-    if let Some(percent) = value.as_f64()
-        && percent.is_finite()
-        && percent > 0.0
-        && percent <= 100.0
+    if let Some(tokens) = value.as_f64()
+        && tokens.is_finite()
+        && tokens.fract() == 0.0
+        && tokens > 0.0
     {
-        return Ok(Some(percent));
+        return Ok(Some(tokens));
     }
     let text = to_js_string(value).map_err(SettingsFailure::new)?;
     Err(SettingsFailure::new(
-        JsString::from("Invalid compaction.thresholdPercent setting: ")
+        JsString::from("Invalid compaction.")
+            + name
+            + " setting: "
             + text
-            + ". Use a finite number greater than 0 and at most 100, or remove the setting.",
+            + ". Use a positive integer, or remove the setting.",
     ))
+}
+
+/// Validate the optional absolute context token count that triggers automatic compaction.
+pub fn parse_compaction_threshold_tokens(value: Option<&JsValue>) -> Result<Option<f64>, SettingsFailure> {
+    parse_token_count_setting("thresholdTokens", value)
+}
+
+/// Validate the optional absolute context token count that starts background compaction.
+pub fn parse_background_compaction_start_tokens(value: Option<&JsValue>) -> Result<Option<f64>, SettingsFailure> {
+    parse_token_count_setting("backgroundStartTokens", value)
 }

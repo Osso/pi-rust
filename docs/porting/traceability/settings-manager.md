@@ -10,7 +10,7 @@ Frozen settings-manager has no tuiMode/fullscreen known API. Removed typed gette
 `get_agent_profile` accepts `&JsString`, trims native units and queries the configured native key; built-in profile selection alone compares scalar literals. After the source-backed public spawn regressions executed RED, the getter now returns `Option<JsValue>` and clones configured JSON directly; it no longer deserializes/drops the whole profile. Callers project only accessed fields. Built-in defaults serialize to that same native representation, without a parallel typed configured-profile authority. Frozen getter itself only clones configured/default values (lines 509–516), so malformed settings are not blanket-rejected; only errors at fields actually accessed may propagate. The two actual in-crate REDs cover numeric-model failure and preservation of Fresh context with unrelated malformed tools; both pass at `4636282b` (`agents-core-drift-incrate-green.log`). This is bounded profile behavior, not whole settings parity.
 
 Frozen source: `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, `packages/coding-agent/src/core/settings-manager.ts`.
-Rust: `crates/pi-coding-agent-settings/src/core/settings_manager.rs`. Governing [contract](../../specs/settings-manager.md); [percentage helper](compaction-threshold.md).
+Rust: `crates/pi-coding-agent-settings/src/core/settings_manager.rs`. Governing [contract](../../specs/settings-manager.md); [token-threshold helper](compaction-threshold.md).
 
 ## Historical Mermaid settings
 
@@ -57,6 +57,7 @@ All 70 frozen getters/is methods are observed in `snapshot`; all 53 setters have
 | `getMergedSettings` | `get_merged_settings` | effective getter snapshot |
 | `getAgentProfile` | `get_agent_profile` | effective getter snapshot |
 | `getPermissionPromptTool` | `get_permission_prompt_tool` | effective getter snapshot |
+| `getSupervisorModel` | `get_supervisor_model` | merged settings snapshot and isolated override test |
 | `getApprovalPolicy` | `get_approval_policy` | effective getter snapshot |
 | `getApprovalPreset` | `get_approval_preset` | effective getter snapshot |
 | `setApprovalPolicy` | `set_approval_policy` | API mutation then effective snapshot and persisted file comparison |
@@ -92,8 +93,8 @@ All 70 frozen getters/is methods are observed in `snapshot`; all 53 setters have
 | `getIdleCompactionEnabled` | `get_idle_compaction_enabled` | effective getter snapshot |
 | `setCompactionEnabled` | `set_compaction_enabled` | API mutation then effective snapshot and persisted file comparison |
 | `getCompactionReserveTokens` | `get_compaction_reserve_tokens` | effective getter snapshot |
-| `getCompactionKeepRecentTokens` | `get_compaction_keep_recent_tokens` | effective getter snapshot |
-| `getCompactionSettings` | `get_compaction_settings` | effective getter snapshot |
+| `getCompactionSettings` | `get_compaction_settings` | token threshold and message-count defaults; helper differential |
+
 | `getBranchSummarySettings` | `get_branch_summary_settings` | effective getter snapshot |
 | `getBranchSummarySkipPrompt` | `get_branch_summary_skip_prompt` | effective getter snapshot |
 | `getRetryEnabled` | `get_retry_enabled` | effective getter snapshot |
@@ -180,7 +181,7 @@ All 70 frozen getters/is methods are observed in `snapshot`; all 53 setters have
 
 | Contract | Test / exact evidence | Remaining boundary |
 | --- | --- | --- |
-| One-level object overlay | `nested_scope_overlay_replaces_grandchildren`; differential `one-level-overlay` | source misleading recursive comment recorded; no recursive semantic deviation |
+| Recursive object overlay | `repinned_settings_merge_recursively_and_keep_runtime_overrides`; differential `recursive-overrides-survive-reload-and-save` | nested global/project/runtime values retain all children; arrays and null still replace |
 | agents/retry.provider/permissionRules.allow | global/project concrete grandchildren; arrays/null/session overrides | invalid non-object JS runtime values outside declared types not universally modeled |
 | Unknown properties + competing writes | `settings_manager_bidirectional_stale_writers_preserve_unknown_fields`: persistent TS/Rust managers, raw producer, both directions; overlapping process writes to distinct terminal children | after-flush observations do not prove automatic native event-loop drain |
 | Unchanged migrations | differential `migrations`; native legacy preset/package cases | malformed JS-only values not exhaustive |
@@ -191,9 +192,9 @@ All 70 frozen getters/is methods are observed in `snapshot`; all 53 setters have
 
 ## Explicit boundaries / consumers TODO
 
-- Settings module has no retry scheduling, percentage-triggered compaction, idle scheduling, transcript suppression, or relay startup. B2/B3/relay proof remains TODO.
+- Settings module has no retry scheduling, automatic compaction triggering, idle scheduling, transcript suppression, or relay startup. Those consumers have separate traceability.
 - Rust JSON boundary cannot represent `NaN`/infinities; direct JS-invalid runtime types and non-object root documents are not claimed equivalent. Typed core exclusion is tracked in project rules.
-- Error scope/throw behavior is compared. New retry/percentage errors use JavaScript string conversion; timeout errors now use lossless JavaScript String conversion (successor correction).
+- Error scope/throw behavior is compared. Compaction token-setting errors use JavaScript String conversion; timeout errors now use lossless JavaScript String conversion (successor correction).
 - RED same-turn setter/external-write/flush mismatch reproduced at e2d89154 + fixture correction (`red-queued-ordering.txt`). Setters now queue scoped snapshots; mutable `flush` drains FIFO and `reload` first flushes. Shared guard release now schedules an owned FIFO worker without a runtime dependency. AgentSession's persistent setters/accessor, interactive shared-lock consumers, and package-manager adapter use this boundary. Standalone mutable managers and raw mutex locks do not self-schedule; explicit `flush`/`reload` retain synchronous barrier behavior.
 - Configured external editor is observed. Environment defaults are sandbox-isolated; broader host-locale/environment branches are not established by these fixtures.
 
@@ -234,3 +235,11 @@ One native round-trip test asserts exact file bytes before and after a typed sou
 ## File decoding (compat re-audit 2026-10-26)
 
 Source reads with `readFileSync(path, "utf-8")` (settings-manager.ts:282); native reads bytes and decodes with U+FFFD replacement of invalid sequences (same rule as Node), so a stray Latin-1 byte no longer drops the file. RED/GREEN: `lossless_settings::invalid_utf8_bytes_decode_like_node_without_dropping_the_scope` (/tmp/config-utf8-red*.log, /tmp/config-utf8-green.log).
+
+## Re-pin 258073c32 settings delta
+
+- `deepMergeSettings` now merges nested plain objects recursively. Runtime overrides remain the final layer after reload, project-trust changes, and saves; they do not enter persisted scope snapshots.
+- `compaction.thresholdTokens` and `backgroundStartTokens` require positive integers. `keepRecentMessages` defaults to20; `thresholdPercent` is not interpreted and causes an initial scoped load error while remaining unknown persisted data.
+- `supervisorModel` is exposed from merged settings. Sandbox reads honor runtime overrides; a higher-scope approval policy replaces an inherited preset that names a different policy. `setWarnings` merges supplied warning keys and marks only those children as modified.
+- Added native persistence/behavior cases: `repinned_settings_merge_recursively_and_keep_runtime_overrides`, `removed_compaction_percentage_is_reported_on_load`, `higher_scope_approval_policy_replaces_a_conflicting_preset`, and `empty_and_non_object_settings_files_are_reported`.
+- Updated reciprocal `differential_settings_manager` fixtures and TS oracle observations to cover the new compaction keys, nested values, supervisor model, retained legacy percentage data, and project/global file writes. `threshold_helper` now compares both token-count exports against the common pin.

@@ -1,7 +1,7 @@
 use crate::shared_oracle as oracle;
 
 use pi_ai::utils::error_body::{
-    ErrorBody, NormalizedProviderError, ProviderError, ProviderErrorInput, format_provider_error,
+    ErrorBody, NormalizedProviderError, ProviderError, ProviderErrorCause, ProviderErrorInput, format_provider_error,
     normalize_provider_error, truncate_error_text,
 };
 use serde_json::{Value, json};
@@ -29,7 +29,11 @@ fn compare_error_cases(oracle: &mut oracle::TsOracle, cases: Vec<ErrorCase>) {
         .expect("normalize results must be an array");
     assert_eq!(results.len(), cases.len());
     for (result, case) in results.iter().zip(cases.iter()) {
-        let normalized = normalize_provider_error(&ProviderErrorInput::Error(Box::new(case.error.clone())));
+        let input = match &case.cause {
+            Some(cause) => ProviderErrorInput::ErrorWithCause(Box::new(case.error.clone()), Box::new(cause.clone())),
+            None => ProviderErrorInput::Error(Box::new(case.error.clone())),
+        };
+        let normalized = normalize_provider_error(&input);
         assert_eq!(
             result["status"].as_f64(),
             normalized.status,
@@ -119,6 +123,7 @@ fn compare_truncation(oracle: &mut oracle::TsOracle) {
 
 struct ErrorCase {
     error: ProviderError,
+    cause: Option<ProviderErrorCause>,
     prefix: Option<String>,
 }
 
@@ -135,6 +140,7 @@ impl ErrorCase {
             "metadataHttpStatusCode": error.metadata_http_status_code,
             "responseStatusCode": error.response_status_code,
             "responseBody": error.response_body.as_ref().map(body_value),
+            "cause": self.cause.as_ref().map(cause_value),
             "prefix": self.prefix,
         })
     }
@@ -150,8 +156,26 @@ fn body_value(body: &ErrorBody) -> Value {
 fn case(error: ProviderError, prefix: Option<&str>) -> ErrorCase {
     ErrorCase {
         error,
+        cause: None,
         prefix: prefix.map(str::to_owned),
     }
+}
+
+fn case_with_cause(error: ProviderError, prefix: Option<&str>, cause: ProviderErrorCause) -> ErrorCase {
+    ErrorCase {
+        error,
+        cause: Some(cause),
+        prefix: prefix.map(str::to_owned),
+    }
+}
+
+fn cause_value(cause: &ProviderErrorCause) -> Value {
+    json!({
+        "name": cause.name,
+        "message": cause.message,
+        "code": cause.code,
+        "cause": cause.cause.as_deref().map(cause_value),
+    })
 }
 
 fn base(message: &str) -> ProviderError {
@@ -301,6 +325,50 @@ fn error_cases() -> Vec<ErrorCase> {
             ..base("contains trimmed body")
         },
         None,
+    ));
+    cases.push(case_with_cause(
+        base("Connection error."),
+        None,
+        ProviderErrorCause {
+            name: Some("TypeError".into()),
+            message: "fetch failed".into(),
+            code: None,
+            cause: Some(Box::new(ProviderErrorCause {
+                name: Some("Error".into()),
+                message: "other side closed".into(),
+                code: Some(pi_js_compat::js_json::JsValue::String("UND_ERR_SOCKET".into())),
+                cause: None,
+            })),
+        },
+    ));
+    cases.push(case_with_cause(
+        base("Connection error."),
+        Some("Provider"),
+        ProviderErrorCause {
+            name: Some("TypeError".into()),
+            message: "".into(),
+            code: None,
+            cause: Some(Box::new(ProviderErrorCause {
+                name: Some("ECONNREFUSED".into()),
+                message: "".into(),
+                code: Some(pi_js_compat::js_json::JsValue::Number(111.0)),
+                cause: None,
+            })),
+        },
+    ));
+    cases.push(case_with_cause(
+        ProviderError {
+            status: Some(503.0),
+            body: Some(ErrorBody::Text("unavailable".into())),
+            ..base("SDK response")
+        },
+        None,
+        ProviderErrorCause {
+            name: Some("Error".into()),
+            message: "socket closed".into(),
+            code: None,
+            cause: None,
+        },
     ));
     cases
 }

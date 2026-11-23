@@ -57,11 +57,20 @@ fn stream(responses: Vec<AssistantMessage>, requests: Arc<Mutex<Vec<Value>>>) ->
         for message in context["messages"].as_array_mut().expect("request messages") {
             message["timestamp"] = json!(0);
         }
-        requests.lock().unwrap().push(json!({"model": model, "context": context, "options": {
-            "apiKey": options.stream.request.api_key, "headers": options.stream.request.headers,
-            "env": options.stream.request.env, "maxTokens": options.stream.max_tokens.map(pi_js_compat::number::js_number_value),
+        let mut captured_options = json!({
+            "apiKey": options.stream.request.api_key,
+            "headers": options.stream.request.headers,
+            "env": options.stream.request.env,
+            "maxTokens": options.stream.max_tokens.map(pi_js_compat::number::js_number_value),
             "cacheRetention": options.stream.cache_retention,
-        }}));
+        });
+        if let Some(session_id) = options.stream.session_id {
+            captured_options["sessionId"] = json!(session_id);
+        }
+        requests
+            .lock()
+            .unwrap()
+            .push(json!({"model": model, "context": context, "options": captured_options}));
         let message = responses.lock().unwrap().pop_front().expect("scripted response");
         Box::pin(async move {
             let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
@@ -116,6 +125,7 @@ async fn branch_generation_matches_frozen_result_and_instruction_truthiness() {
                 api_key: Some("fixture-key".into()),
                 headers: Some(headers()),
                 env: Some(env()),
+                session_id: Some("fixture-session".into()),
                 signal: None,
                 custom_instructions: instructions.as_ref(),
                 replace_instructions: replace,
@@ -128,7 +138,7 @@ async fn branch_generation_matches_frozen_result_and_instruction_truthiness() {
             &mut oracle,
             json!({"id": 1, "module": "core/compaction/branch-summarization.ts", "operation": "generation", "kind": "branch",
             "entries": entries, "model": model, "responses": [response], "customInstructions": instructions,
-            "replaceInstructions": replace}),
+            "replaceInstructions": replace, "sessionId": "fixture-session"}),
             outcome(result),
             &requests,
         );
@@ -158,6 +168,7 @@ async fn summary_generation_matches_frozen_guidance_focus_and_empty_errors() {
             api_key: Some("fixture-key".into()),
             headers: Some(headers()),
             env: Some(env()),
+            session_id: Some("fixture-session".into()),
             signal: None,
             custom_instructions: custom.as_ref(),
             previous_summary: previous.as_ref(),
@@ -169,7 +180,7 @@ async fn summary_generation_matches_frozen_guidance_focus_and_empty_errors() {
             &mut oracle,
             json!({"id": 1, "module": "core/compaction/compaction.ts", "operation": "generation", "kind": "summary",
             "messages": messages, "model": model, "responses": [response], "customInstructions": custom,
-            "previousSummary": previous}),
+            "previousSummary": previous, "sessionId": "fixture-session"}),
             outcome(result),
             &requests,
         );
@@ -208,6 +219,7 @@ async fn materialization_matches_frozen_checkpoints_requests_and_outcomes() {
                 env: Some(env()),
                 signal: None,
                 stream_fn: Some(&stream),
+                session_id: Some("fixture-session".into()),
             },
         )
         .await
@@ -218,7 +230,7 @@ async fn materialization_matches_frozen_checkpoints_requests_and_outcomes() {
         compare(
             &mut oracle,
             json!({"id": 1, "module": "core/compaction/compaction.ts", "operation": "generation", "kind": "materialize",
-            "entry": entry, "model": model, "responses": [response]}),
+            "entry": entry, "model": model, "responses": [response], "sessionId": "fixture-session"}),
             outcome(result),
             &requests,
         );
@@ -270,6 +282,7 @@ async fn split_compaction_matches_frozen_request_and_result_shapes() {
                 signal: None,
                 thinking_level: None,
                 stream_fn: Some(&stream),
+                session_id: Some("fixture-session".into()),
             },
         )
         .await
@@ -280,7 +293,8 @@ async fn split_compaction_matches_frozen_request_and_result_shapes() {
         compare(
             &mut oracle,
             json!({"id": 1, "module": "core/compaction/compaction.ts", "operation": "generation", "kind": "compact",
-            "preparation": preparation, "model": model, "responses": responses, "customInstructions": instructions}),
+            "preparation": preparation, "model": model, "responses": responses, "customInstructions": instructions,
+            "sessionId": "fixture-session"}),
             outcome(result),
             &requests,
         );

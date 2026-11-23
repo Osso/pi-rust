@@ -260,13 +260,9 @@ fn failed_rotation_persistence_and_reload_never_succeed_from_memory() {
         );
         let baseline = frozen.request(&request);
         assert_eq!(baseline["ok"], true, "{baseline}");
-        let mut expected_frozen = native.clone();
-        expected_frozen["result"] = json!("new");
-        expected_frozen["error"] = Value::Null;
-        expected_frozen["cause"] = Value::Null;
         assert_eq!(
-            baseline["output"], expected_frozen,
-            "only approved memory-only-success discrepancy is allowed"
+            baseline["output"], native,
+            "the re-pinned common source now uses the successful-reload guard"
         );
         assert_eq!(
             storage.get("phase1-rotation").unwrap().to_serde().unwrap()["refresh"],

@@ -3,7 +3,7 @@
 //! Shared request conversion and stop-reason helpers for the Google
 //! Generative AI and Google Vertex adapters.
 
-use pi_js_compat::js_json::{JsObject, JsValue};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -12,6 +12,7 @@ use crate::types::{
     AssistantContent, AssistantMessage, Context, Message, Modality, Model, ModelThinkingLevel, StopReason, Tool,
     ToolResultMessage, UserContent,
 };
+use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
 /// Frozen Google API response-token ceiling, exclusive of 65536.
@@ -103,15 +104,7 @@ pub fn convert_messages(model: &Model, context: &Context, now: f64) -> Vec<Googl
     let require_ids = requires_tool_call_id(&model.id);
     let normalize_tool_call_id = |id: &str, _: &Model, _: &AssistantMessage| -> String {
         if require_ids {
-            let sanitized: String = id
-                .encode_utf16()
-                .map(|unit| {
-                    char::from_u32(u32::from(unit))
-                        .filter(|character| character.is_ascii_alphanumeric() || *character == '_' || *character == '-')
-                        .unwrap_or('_')
-                })
-                .collect();
-            sanitized.chars().take(64).collect()
+            sanitize_and_truncate_tool_call_id(id, 64)
         } else {
             id.to_owned()
         }
@@ -182,10 +175,10 @@ fn convert_assistant_block(model: &Model, same_provider_and_model: bool, block: 
 }
 
 fn convert_text_block(same_provider_and_model: bool, text: &crate::types::TextContent) -> Option<JsValue> {
-    if text.text.trim().is_empty() {
+    let signature = resolve_thought_signature(same_provider_and_model, text.text_signature.as_deref());
+    if text.text.trim().is_empty() && signature.is_none() {
         return None;
     }
-    let signature = resolve_thought_signature(same_provider_and_model, text.text_signature.as_deref());
     let mut part = JsObject::new();
     part.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
     insert_signature(&mut part, signature);
@@ -193,13 +186,16 @@ fn convert_text_block(same_provider_and_model: bool, text: &crate::types::TextCo
 }
 
 fn convert_thinking_block(same_provider_and_model: bool, thinking: &crate::types::ThinkingContent) -> Option<JsValue> {
-    if thinking.thinking.trim().is_empty() {
-        return None;
-    }
     if !same_provider_and_model {
+        if thinking.thinking.trim().is_empty() {
+            return None;
+        }
         return Some(pi_js_compat::js_json!({"text": sanitize_surrogates(&thinking.thinking)}));
     }
     let signature = resolve_thought_signature(same_provider_and_model, thinking.thinking_signature.as_deref());
+    if thinking.thinking.trim().is_empty() && signature.is_none() {
+        return None;
+    }
     let mut part = JsObject::new();
     part.insert("thought".into(), JsValue::Bool(true));
     part.insert(
@@ -279,7 +275,7 @@ fn function_response_part(
     text_result: &str,
     image_content: &[&crate::types::ImageContent],
 ) -> JsValue {
-    let has_text = !text_result.is_empty();
+    let has_text = !JsString::from(text_result).trim().is_empty();
     let response_value = if has_text {
         sanitize_surrogates(text_result)
     } else if image_content.is_empty() {
@@ -430,15 +426,6 @@ pub fn map_stop_reason(reason: &str) -> Result<StopReason, String> {
         | "UNEXPECTED_TOOL_CALL"
         | "NO_IMAGE" => Ok(StopReason::Error),
         unknown => Err(format!("Unhandled stop reason: {unknown}")),
-    }
-}
-
-/// Map a raw finish-reason string to a Pi stop reason.
-pub fn map_stop_reason_string(reason: &str) -> StopReason {
-    match reason {
-        "STOP" => StopReason::Stop,
-        "MAX_TOKENS" => StopReason::Length,
-        _ => StopReason::Error,
     }
 }
 

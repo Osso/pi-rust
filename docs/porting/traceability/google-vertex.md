@@ -1,19 +1,21 @@
 # Google Vertex API traceability
 
-Frozen: `packages/ai/src/api/google-vertex.ts` at [source lock](../source-lock.json),599 lines. Native: `crates/pi-ai/src/api/google_vertex.rs` and `google_client.rs`.
+Frozen: `packages/ai/src/api/google-vertex.ts` at [source lock](../source-lock.json), 614 lines. Native: `crates/pi-ai/src/api/google_vertex.rs` and `google_client.rs`.
 
-## Whole-module body audit (2026-10-25)
+## Whole-module body audit (2026-11-23)
 
 | Source symbols / branches | Native proof |
 |---|---|
 | `GoogleVertexOptions`, API_VERSION, credentials marker, THINKING_LEVEL_MAP | typed options and identical SDK enum strings; original21 real-SDK loopback scenarios |
 | `resolveApiKey`, `isPlaceholderApiKey`, `resolveProject`, `resolveLocation` | trimmed API key; marker/empty/placeholder→ADC; truthy project→GOOGLE_CLOUD_PROJECT→GCLOUD_PROJECT; truthy location→GOOGLE_CLOUD_LOCATION; exact missing errors; new empty-option/env-precedence cases |
-| `createClient`, `createClientWithApiKey`, `buildHttpOptions`, `resolveCustomBaseUrl`, `buildGoogleAuthOptions` | native ADC/key modes, custom collection-scope endpoint or location defaults, placeholder base suppression, model→caller headers, captured keyFilename; credentials load is deferred until HTTP auth, after onPayload; genuine callback-priority RED pins missing-file ordering |
+| `createClient`, `createClientWithApiKey`, `buildHttpOptions`, `resolveCustomBaseUrl`, `buildGoogleAuthOptions` | native ADC/key modes, custom collection-scope endpoint or location defaults, placeholder base suppression, model→caller headers, captured keyFilename; credentials load is deferred until HTTP auth, after onPayload. Current-pin case-insensitive caller override and null suppression pass the frozen request differential. |
 | `baseUrlIncludesApiVersion`, SDK constructUrl/requestStream | parsed pathname version segments, regex-equivalent segment fallback only for invalid URL input; query-bearing base URL regression; URL serialization and alt=sse setter preserve source behavior; full projects/... model resource does not get a second caller project prefix |
 | `buildParams`, thinking config and disabled/level/budget helpers | exact source body text;65535 cap, optional system/tools/choice, latest server-managed alias, unanchored Pro/Flash match, gemini-3.7-flash off LOW; Vertex budget map intentionally differs from Studio Flash-Lite/Gemma cases |
 | `streamSimple` | base field selection, no synchronous auth requirement, reasoning clamp/off→high, explicit level or budget; API-specific project/location are not copied by source base helper |
-| `stream`: fixed output API, resolve client, replaceable payload, SDK request/start, shared text/thinking/function state machine, first response ID, finish/usage/cost, final close/abort/error/catch | original21 plus new wire/config cases and shared native callback matrix; text/signature/argument values stay native; empty/duplicate IDs generate from the Vertex-only counter |
+| `stream`: fixed output API, resolve client, replaceable payload, SDK request/start, shared text/thinking/function state machine, first response ID, finish/usage/cost, final close/abort/error/catch | Original 21 plus wire/config cases and shared callback matrix; current-pin part boundaries, signature-only parts, finishReason truthiness/EOF, STOP-only toolUse promotion, and promptFeedback-after-usage cases pass. |
 | module toolCallCounter, absent function name, lazy factory | exact source/native isolated counter sequence1,1,2,2 across alternating Studio/Vertex calls; absent name prefix `undefined_` retained; native lazy-wrapper behavior |
+
+VERIFIED: 12 current-source scenarios for Google Vertex pass within `cargo test -p pi-ai --test suite_core_1 google_api::` (17 tests passed, 2 isolated children ignored); the matrix also includes the Google Generative AI adapter. The source's custom-budget non-null assertion change has no Rust runtime behavior. `cargo check`, Clippy, and fmt pass.
 
 **DISCREPANCIES preserved:** Simple drops project/location passed as API-specific extras and requires env-derived values in ADC mode (original source cases111/112); absent function name yields `undefined_` in the generated ID while tool name is empty. Neither behavior is silently fixed.
 

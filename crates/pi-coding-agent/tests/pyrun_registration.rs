@@ -247,6 +247,7 @@ async fn pyrun_custom_prompt_and_handler_disposal_match_frozen() {
                 pi_coding_agent::core::extensions::types::SessionShutdownEvent {
                     reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
                     target_session_file: None,
+                    close_transcript: None,
                 },
             ),
         )

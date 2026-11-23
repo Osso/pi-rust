@@ -5,6 +5,8 @@
 //! this crate and proven against the pinned TypeScript module through the
 //! differential oracle.
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
@@ -34,8 +36,9 @@ use crate::types::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
+use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::json_parse::parse_streaming_json;
+use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::base64;
@@ -43,6 +46,7 @@ use pi_js_compat::date::date_parse;
 use pi_js_compat::number::{js_number_to_string, js_number_value, parse_number};
 
 const EMPTY_TEXT_PLACEHOLDER: &str = "<empty>";
+const REDACTED_THINKING_PLACEHOLDER: &str = "[Reasoning redacted]";
 const BEDROCK_DATA_RETENTION_DOCS_URL: &str =
     "https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html";
 const MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS: usize = 200;
@@ -265,14 +269,21 @@ async fn run_stream(
     let timestamp = now_millis() as f64;
     let mut output = AssistantMessage::empty("bedrock-converse-stream", &model.provider, &model.id, timestamp);
     let signal = stream_options.request.signal.clone();
-    let result = drive(&sender, &model, &context, stream_options, &mut output).await;
+    let mut redacted_chunks = HashMap::new();
+    let result = drive(
+        &sender,
+        &model,
+        &context,
+        stream_options,
+        &mut output,
+        &mut redacted_chunks,
+    )
+    .await;
     let Err(error) = result else {
         return;
     };
 
-    for block in &mut output.content {
-        strip_bedrock_stream_scratch(block);
-    }
+    strip_bedrock_output_scratch(&mut output, &mut redacted_chunks);
     output.stop_reason = if signal.as_ref().is_some_and(|signal| signal.aborted()) {
         StopReason::Aborted
     } else {
@@ -291,12 +302,35 @@ async fn run_stream(
     sender.end(Some(output));
 }
 
+fn strip_bedrock_output_scratch(output: &mut AssistantMessage, redacted_chunks: &mut HashMap<usize, Vec<u8>>) {
+    for (index, block) in output.content.iter_mut().enumerate() {
+        flush_redacted_content(block, index, redacted_chunks);
+        strip_bedrock_stream_scratch(block);
+    }
+}
+
+fn finalize_bedrock_terminal_output(
+    output: &mut AssistantMessage,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) -> Result<(), BedrockError> {
+    for block in &mut output.content {
+        if let AssistantContent::ToolCall(tool_call) = block
+            && tool_call.partial_json.is_some()
+        {
+            finalize_bedrock_tool_call_arguments(tool_call).map_err(BedrockError::stream)?;
+        }
+    }
+    strip_bedrock_output_scratch(output, redacted_chunks);
+    Ok(())
+}
+
 async fn drive(
     sender: &AssistantMessageEventSender,
     model: &Model,
     context: &Context,
     stream_options: StreamOptions,
     output: &mut AssistantMessage,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) -> Result<(), BedrockError> {
     let options = BedrockOptions::from_stream_options(stream_options)
         .map_err(|message| BedrockError::other(format!("Invalid Bedrock options: {message}")))?;
@@ -345,6 +379,7 @@ async fn drive(
 
     let mut body = response.body;
     let mut decoder = EventStreamDecoder::new();
+    let mut message_stopped = false;
     loop {
         let Some(chunk) = body.next_chunk().await else {
             break;
@@ -361,7 +396,12 @@ async fn drive(
             .next_message()
             .map_err(|error| BedrockError::stream(error.message()).with_request_id(request_id.as_deref()))?
         {
-            handle_message(sender, model, output, &message, request_id.as_deref())?;
+            let is_message_stop = message
+                .headers
+                .get(":event-type")
+                .is_some_and(|event_type| event_type == "messageStop");
+            handle_message(sender, model, output, &message, request_id.as_deref(), redacted_chunks)?;
+            message_stopped |= is_message_stop;
         }
     }
 
@@ -377,6 +417,10 @@ async fn drive(
         )
         .with_request_id(request_id.as_deref())),
         reason => {
+            if !message_stopped {
+                return Err(BedrockError::stream("Bedrock stream ended before messageStop"));
+            }
+            finalize_bedrock_terminal_output(output, redacted_chunks)?;
             let done_reason = match reason {
                 StopReason::Stop => DoneReason::Stop,
                 StopReason::Length => DoneReason::Length,
@@ -530,62 +574,11 @@ fn convert_user_message(message: &crate::types::UserMessage) -> Result<JsValue, 
 }
 
 fn convert_assistant_message(message: &AssistantMessage, model: &Model) -> Option<JsValue> {
-    if message.content.is_empty() {
-        return None;
-    }
-    let mut content = Vec::new();
-    for block in &message.content {
-        match block {
-            AssistantContent::Text(text) => {
-                if let Some(text) = non_blank_text_block(&text.text) {
-                    content.push(text);
-                }
-            }
-            AssistantContent::ToolCall(tool_call) => {
-                content.push(object(vec![(
-                    "toolUse",
-                    object(vec![
-                        ("toolUseId", pi_js_compat::js_json!(tool_call.id)),
-                        ("name", pi_js_compat::js_json!(tool_call.name)),
-                        ("input", JsValue::Object(tool_call.arguments.clone())),
-                    ]),
-                )]));
-            }
-            AssistantContent::Thinking(thinking) => {
-                let text = sanitize_surrogates(&thinking.thinking);
-                if JsString::from(text.as_str()).trim().is_empty() {
-                    continue;
-                }
-                if supports_thinking_signature(model) {
-                    match thinking
-                        .thinking_signature
-                        .as_deref()
-                        .filter(|signature| !JsString::from(*signature).trim().is_empty())
-                    {
-                        Some(signature) => content.push(object(vec![(
-                            "reasoningContent",
-                            object(vec![(
-                                "reasoningText",
-                                object(vec![
-                                    ("text", pi_js_compat::js_json!(text)),
-                                    ("signature", pi_js_compat::js_json!(signature)),
-                                ]),
-                            )]),
-                        )])),
-                        None => content.push(object(vec![("text", pi_js_compat::js_json!(text))])),
-                    }
-                } else {
-                    content.push(object(vec![(
-                        "reasoningContent",
-                        object(vec![(
-                            "reasoningText",
-                            object(vec![("text", pi_js_compat::js_json!(text))]),
-                        )]),
-                    )]));
-                }
-            }
-        }
-    }
+    let content = message
+        .content
+        .iter()
+        .filter_map(|block| convert_assistant_content_block(block, model))
+        .collect::<Vec<_>>();
     if content.is_empty() {
         return None;
     }
@@ -593,6 +586,78 @@ fn convert_assistant_message(message: &AssistantMessage, model: &Model) -> Optio
         ("role", pi_js_compat::js_json!("assistant")),
         ("content", JsValue::Array(content)),
     ]))
+}
+
+fn convert_assistant_content_block(block: &AssistantContent, model: &Model) -> Option<JsValue> {
+    match block {
+        AssistantContent::Text(text) => non_blank_text_block(&text.text),
+        AssistantContent::ToolCall(tool_call) => Some(object(vec![(
+            "toolUse",
+            object(vec![
+                ("toolUseId", pi_js_compat::js_json!(tool_call.id)),
+                ("name", pi_js_compat::js_json!(tool_call.name)),
+                ("input", JsValue::Object(tool_call.arguments.clone())),
+            ]),
+        )])),
+        AssistantContent::Thinking(thinking) => convert_thinking_block(thinking, model),
+    }
+}
+
+fn convert_thinking_block(thinking: &ThinkingContent, model: &Model) -> Option<JsValue> {
+    if thinking.redacted == Some(true) {
+        return convert_redacted_thinking_block(thinking);
+    }
+    convert_text_thinking_block(thinking, model)
+}
+
+fn convert_redacted_thinking_block(thinking: &ThinkingContent) -> Option<JsValue> {
+    let bytes = decode_redacted_content(thinking.thinking_signature.as_deref())?;
+    Some(object(vec![(
+        "reasoningContent",
+        object(vec![("redactedContent", JsValue::String(base64::btoa(&bytes).into()))]),
+    )]))
+}
+
+fn convert_text_thinking_block(thinking: &ThinkingContent, model: &Model) -> Option<JsValue> {
+    let text = sanitize_surrogates(&thinking.thinking);
+    let signature = thinking
+        .thinking_signature
+        .as_deref()
+        .filter(|signature| !JsString::from(*signature).trim().is_empty());
+    let supports_signature = supports_thinking_signature(model);
+    let has_text = !JsString::from(text.as_str()).trim().is_empty();
+    let can_replay_signature = supports_signature && signature.is_some();
+    let should_keep_thinking = has_text || can_replay_signature;
+    if !should_keep_thinking {
+        return None;
+    }
+    Some(build_thinking_content(text, signature, supports_signature))
+}
+
+fn build_thinking_content(text: String, signature: Option<&str>, supports_signature: bool) -> JsValue {
+    if supports_signature {
+        match signature {
+            Some(signature) => object(vec![(
+                "reasoningContent",
+                object(vec![(
+                    "reasoningText",
+                    object(vec![
+                        ("text", pi_js_compat::js_json!(text)),
+                        ("signature", pi_js_compat::js_json!(signature)),
+                    ]),
+                )]),
+            )]),
+            None => object(vec![("text", pi_js_compat::js_json!(text))]),
+        }
+    } else {
+        object(vec![(
+            "reasoningContent",
+            object(vec![(
+                "reasoningText",
+                object(vec![("text", pi_js_compat::js_json!(text))]),
+            )]),
+        )])
+    }
 }
 
 fn convert_tool_result(message: &ToolResultMessage) -> Result<JsValue, BedrockError> {
@@ -676,13 +741,7 @@ fn placeholder_text_block() -> JsValue {
 }
 
 fn normalize_tool_call_id(id: &str) -> String {
-    id.encode_utf16()
-        .take(64)
-        .map(|unit| match u8::try_from(unit) {
-            Ok(byte) if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') => char::from(byte),
-            _ => '_',
-        })
-        .collect()
+    sanitize_and_truncate_tool_call_id(id, 64)
 }
 
 fn convert_tool_config(tools: Option<&[Tool]>, tool_choice: Option<&BedrockToolChoice>) -> Option<JsValue> {
@@ -972,12 +1031,26 @@ fn strip_bedrock_stream_scratch(block: &mut AssistantContent) {
     }
 }
 
+fn flush_redacted_content(
+    block: &mut AssistantContent,
+    content_index: usize,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) {
+    let Some(bytes) = redacted_chunks.remove(&content_index) else {
+        return;
+    };
+    if let AssistantContent::Thinking(block) = block {
+        block.thinking_signature = Some(base64::btoa(&bytes));
+    }
+}
+
 fn handle_message(
     sender: &AssistantMessageEventSender,
     model: &Model,
     output: &mut AssistantMessage,
     message: &crate::api::bedrock_eventstream::EventStreamMessage,
     request_id: Option<&str>,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) -> Result<(), BedrockError> {
     let message_type = message.headers.get(":message-type").map(String::as_str);
     if message_type == Some("exception") || message_type == Some("error") {
@@ -1018,8 +1091,8 @@ fn handle_message(
             });
         }
         "contentBlockStart" => start_tool_block(sender, output, &payload),
-        "contentBlockDelta" => handle_content_block_delta(sender, output, &payload),
-        "contentBlockStop" => handle_content_block_stop(sender, output, &payload),
+        "contentBlockDelta" => handle_content_block_delta(sender, output, &payload, redacted_chunks),
+        "contentBlockStop" => handle_content_block_stop(sender, output, &payload, redacted_chunks)?,
         "messageStop" => {
             let reason = payload
                 .get("stopReason")
@@ -1064,6 +1137,9 @@ fn validate_bedrock_metadata(payload: &JsValue, event_type: &str) -> Result<(), 
 }
 
 fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
+    let Some(provider_index) = payload.get("contentBlockIndex").and_then(JsValue::as_f64) else {
+        return;
+    };
     let Some(tool_use) = payload.get("start").and_then(|start| start.get("toolUse")) else {
         return;
     };
@@ -1079,7 +1155,7 @@ fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut Assistant
         JsObject::new(),
     );
     block.partial_json = Some(JsString::default());
-    block.index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
+    block.index = Some(provider_index);
     output.content.push(AssistantContent::ToolCall(block));
     sender.push(AssistantMessageEvent::ToolCallStart {
         content_index: output.content.len() - 1,
@@ -1087,13 +1163,20 @@ fn start_tool_block(sender: &AssistantMessageEventSender, output: &mut Assistant
     });
 }
 
-fn handle_content_block_delta(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
-    let provider_index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
+fn handle_content_block_delta(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    payload: &JsValue,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) {
+    let Some(provider_index) = payload.get("contentBlockIndex").and_then(JsValue::as_f64) else {
+        return;
+    };
     let Some(delta) = payload.get("delta") else { return };
     let index = output
         .content
         .iter()
-        .position(|block| stream_block_index(block) == provider_index);
+        .position(|block| stream_block_index(block) == Some(provider_index));
     if let Some(text) = delta.get("text").and_then(JsValue::as_string) {
         append_text_delta(sender, output, index, provider_index, text);
     } else if let Some(tool_use) = delta.get("toolUse") {
@@ -1109,7 +1192,7 @@ fn handle_content_block_delta(sender: &AssistantMessageEventSender, output: &mut
             );
         }
     } else if let Some(reasoning) = delta.get("reasoningContent") {
-        append_thinking_delta(sender, output, index, provider_index, reasoning);
+        append_thinking_delta(sender, output, index, provider_index, reasoning, redacted_chunks);
     }
 }
 
@@ -1117,12 +1200,12 @@ fn append_text_delta(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     index: Option<usize>,
-    provider_index: Option<f64>,
+    provider_index: f64,
     text: &JsString,
 ) {
     let index = index.unwrap_or_else(|| {
         let mut block = crate::types::TextContent::new("");
-        block.index = provider_index;
+        block.index = Some(provider_index);
         output.content.push(AssistantContent::Text(block));
         let index = output.content.len() - 1;
         sender.push(AssistantMessageEvent::TextStart {
@@ -1168,13 +1251,14 @@ fn append_thinking_delta(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     index: Option<usize>,
-    provider_index: Option<f64>,
+    provider_index: f64,
     reasoning: &JsValue,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
 ) {
     let index = index.unwrap_or_else(|| {
         let mut block = ThinkingContent::new("");
         block.thinking_signature = Some(String::new());
-        block.index = provider_index;
+        block.index = Some(provider_index);
         output.content.push(AssistantContent::Thinking(block));
         let index = output.content.len() - 1;
         sender.push(AssistantMessageEvent::ThinkingStart {
@@ -1183,44 +1267,121 @@ fn append_thinking_delta(
         });
         index
     });
+    append_reasoning_text_delta(sender, output, index, reasoning);
+    append_reasoning_signature(output, index, reasoning);
+    if let Some(chunk) = decode_redacted_content_chunk(reasoning) {
+        append_redacted_thinking_chunk(sender, output, index, chunk, redacted_chunks);
+    }
+}
+
+fn append_reasoning_text_delta(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    content_index: usize,
+    reasoning: &JsValue,
+) {
     if let Some(text) = reasoning
         .get("text")
         .and_then(JsValue::as_string)
         .filter(|text| !text.is_empty())
-        && let AssistantContent::Thinking(block) = &mut output.content[index]
+        && let AssistantContent::Thinking(block) = &mut output.content[content_index]
     {
         block.thinking.push_str(text);
         sender.push(AssistantMessageEvent::ThinkingDelta {
-            content_index: index,
+            content_index,
             delta: text.clone(),
             partial: output.clone(),
         });
     }
+}
+
+fn append_reasoning_signature(output: &mut AssistantMessage, content_index: usize, reasoning: &JsValue) {
     if let Some(signature) = reasoning
         .get("signature")
         .and_then(crate::api::openai_sdk::ingress_metadata_text)
         .filter(|signature| !signature.is_empty())
-        && let AssistantContent::Thinking(block) = &mut output.content[index]
+        && let AssistantContent::Thinking(block) = &mut output.content[content_index]
+        && block.redacted != Some(true)
     {
         block.thinking_signature.get_or_insert_default().push_str(&signature);
     }
 }
 
-fn handle_content_block_stop(sender: &AssistantMessageEventSender, output: &mut AssistantMessage, payload: &JsValue) {
+fn decode_redacted_content(signature: Option<&str>) -> Option<Vec<u8>> {
+    let signature = signature.filter(|signature| !signature.is_empty())?;
+    decode_redacted_bytes(&JsString::from(signature))
+}
+
+fn decode_redacted_content_chunk(reasoning: &JsValue) -> Option<Vec<u8>> {
+    let encoded = reasoning.get("redactedContent").and_then(JsValue::as_string)?;
+    decode_redacted_bytes(encoded)
+}
+
+fn decode_redacted_bytes(encoded: &JsString) -> Option<Vec<u8>> {
+    let bytes = base64::atob(encoded).ok()?;
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+fn append_redacted_thinking_chunk(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    content_index: usize,
+    chunk: Vec<u8>,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) {
+    let placeholder = match output.content.get_mut(content_index) {
+        Some(AssistantContent::Thinking(block)) if block.redacted != Some(true) => {
+            block.redacted = Some(true);
+            block.thinking_signature = Some(String::new());
+            let placeholder = JsString::from(REDACTED_THINKING_PLACEHOLDER);
+            block.thinking.push_str(&placeholder);
+            Some(placeholder)
+        }
+        Some(AssistantContent::Thinking(_)) => None,
+        _ => return,
+    };
+    if let Some(placeholder) = placeholder {
+        sender.push(AssistantMessageEvent::ThinkingDelta {
+            content_index,
+            delta: placeholder,
+            partial: output.clone(),
+        });
+    }
+    redacted_chunks.entry(content_index).or_default().extend(chunk);
+}
+
+fn finalize_bedrock_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
+    let parsed = parse_tool_call_arguments(block.partial_json.as_ref());
+    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
+        return Err("parseToolCallArguments did not return object arguments".into());
+    };
+    block.arguments = arguments.clone();
+    block.arguments_error = parsed
+        .get("argumentsError")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .map(Box::new);
+    Ok(())
+}
+
+fn handle_content_block_stop(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    payload: &JsValue,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+) -> Result<(), BedrockError> {
     let provider_index = payload.get("contentBlockIndex").and_then(JsValue::as_f64);
     let Some(index) = output
         .content
         .iter()
         .position(|block| stream_block_index(block) == provider_index)
     else {
-        return;
+        return Ok(());
     };
     if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-        block.arguments = parse_streaming_json(block.partial_json.as_ref())
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
+        finalize_bedrock_tool_call_arguments(block).map_err(BedrockError::stream)?;
     }
+    flush_redacted_content(&mut output.content[index], index, redacted_chunks);
     strip_bedrock_stream_scratch(&mut output.content[index]);
     let event = match &output.content[index] {
         AssistantContent::Text(block) => AssistantMessageEvent::TextEnd {
@@ -1240,6 +1401,7 @@ fn handle_content_block_stop(sender: &AssistantMessageEventSender, output: &mut 
         },
     };
     sender.push(event);
+    Ok(())
 }
 
 fn handle_metadata(usage: &JsValue, model: &Model, output: &mut AssistantMessage) {
@@ -1582,15 +1744,33 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn smithy_abort_error(signal: &AbortSignal) -> BedrockError {
     use pi_js_compat::abort::AbortReason;
-    match signal.reason().expect("aborted request signal") {
+    let Some(reason) = signal.reason() else {
+        return BedrockError::abort("Request aborted");
+    };
+    match reason {
         AbortReason::Value(value) if pi_js_compat::js_json::is_truthy(&value) => {
             match pi_js_compat::js_json::to_js_string(&value) {
                 Ok(message) => BedrockError::abort(message),
                 Err(message) => BedrockError::other(message),
             }
         }
-        _ => BedrockError::abort("Request aborted"),
+        AbortReason::Error(error) => BedrockError::abort(request_aborted_message(error.message, None)),
+        AbortReason::DomException(error) => {
+            let code = error.value().get("code").and_then(JsValue::as_f64);
+            BedrockError::abort(request_aborted_message(error.message, code))
+        }
+        AbortReason::Value(_) => BedrockError::abort("Request aborted"),
     }
+}
+
+fn request_aborted_message(message: JsString, code: Option<f64>) -> JsString {
+    let mut parts = vec![JsString::from("Request aborted: "), message];
+    if let Some(code) = code {
+        parts.push(" (".into());
+        parts.push(js_number_to_string(code).into());
+        parts.push(")".into());
+    }
+    JsString::join(parts, "")
 }
 
 async fn read_body(mut body: Box<dyn HttpBody>) -> Result<Vec<u8>, BedrockError> {
@@ -1735,20 +1915,24 @@ fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> Bedrock
             .map(str::to_owned)
     });
     let message = parsed_message.unwrap_or_else(|| code.clone().unwrap_or_else(|| "UnknownError".to_owned()));
-    // Frozen normalizeProviderError stringifies the consumed Node IncomingMessage.
-    // Its cycle makes safeJsonStringify return String(responseBody), not raw bytes.
-    let body = Some(if parsed.is_some() {
-        "[object Object]".to_owned()
+    let is_service_exception = code.is_some();
+    let body = if is_service_exception {
+        None
     } else {
-        text
-    });
+        // A generic HTTP failure retains the consumed Node IncomingMessage representation.
+        Some(if parsed.is_some() {
+            "[object Object]".to_owned()
+        } else {
+            text
+        })
+    };
     BedrockError {
         name: code.clone(),
         message: message.into(),
         status: Some(f64::from(status)),
         body,
         request_id,
-        service_exception: code.is_some(),
+        service_exception: is_service_exception,
     }
 }
 

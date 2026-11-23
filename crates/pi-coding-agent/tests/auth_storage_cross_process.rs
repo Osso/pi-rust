@@ -254,6 +254,75 @@ fn rust_waits_for_a_typescript_holder_and_typescript_reports_rust_holders() {
     holder.release().unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn auth_file_symlink_aliases_share_typescript_and_rust_locks() {
+    let root = source_root();
+    let dir = temp_dir("symlink-locks");
+    let auth_path = dir.join("auth.json");
+    let alias_path = dir.join("auth-alias.json");
+    let source_release = dir.join("source-release");
+    fs::write(&auth_path, r#"{"anthropic":{"type":"api_key","key":"held"}}"#).unwrap();
+    std::os::unix::fs::symlink(&auth_path, &alias_path).unwrap();
+
+    let mut source_holder = spawn_peer(
+        &root,
+        "hold-until-file",
+        &auth_path,
+        Some(source_release.to_str().unwrap()),
+    );
+    assert_eq!(read_line(&mut source_holder), "LOCKED");
+    let backend = FileAuthStorageBackend::new(&JsString::from(alias_path.to_str().unwrap())).unwrap();
+    let operation = backend.with_lock_async(Box::new(|_| Box::pin(async { Ok(None) })));
+    tokio::pin!(operation);
+    let acquired_while_source_held = runtime().block_on(async {
+        let acquired_early = tokio::time::timeout(Duration::from_millis(300), &mut operation).await;
+        fs::write(&source_release, b"").unwrap();
+        match acquired_early {
+            Ok(result) => {
+                result.expect("Rust alias lock operation must succeed");
+                true
+            }
+            Err(_) => {
+                tokio::time::timeout(Duration::from_secs(5), &mut operation)
+                    .await
+                    .expect("Rust must acquire the alias lock after TypeScript releases it")
+                    .expect("Rust alias lock operation must succeed");
+                false
+            }
+        }
+    });
+    assert_eq!(read_line(&mut source_holder), "RELEASED");
+    assert!(source_holder.wait().unwrap().success());
+    assert!(
+        !acquired_while_source_held,
+        "Rust must wait for a TypeScript lock held through the target path"
+    );
+
+    let (locked_sender, locked_receiver) = std::sync::mpsc::channel();
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let backend = FileAuthStorageBackend::new(&JsString::from(alias_path.to_str().unwrap())).unwrap();
+    let rust_holder = std::thread::spawn(move || {
+        backend.with_lock(Box::new(move |_| {
+            locked_sender.send(()).unwrap();
+            release_receiver.recv().expect("Rust lock release signal");
+            Ok(None)
+        }))
+    });
+    locked_receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Rust must acquire the alias lock");
+    let mut blocked_typescript = spawn_peer(&root, "try", &auth_path, None);
+    let typescript_result = read_line(&mut blocked_typescript);
+    release_sender.send(()).unwrap();
+    rust_holder.join().unwrap().unwrap();
+    let _ = blocked_typescript.wait();
+    assert_eq!(
+        typescript_result, "ELOCKED ELOCKED",
+        "TypeScript must detect a Rust lock held through the alias path"
+    );
+}
+
 #[test]
 fn held_lock_sync_reads_match_frozen_best_effort_snapshots() {
     let dir = temp_dir("held-sync-read");

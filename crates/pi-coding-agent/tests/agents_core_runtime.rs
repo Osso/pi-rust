@@ -747,6 +747,7 @@ async fn child_shutdown_does_not_invalidate_shared_parent_dispatches() {
                 SessionShutdownEvent {
                     reason,
                     target_session_file: None,
+                    close_transcript: None,
                 },
                 ctx.clone(),
             )

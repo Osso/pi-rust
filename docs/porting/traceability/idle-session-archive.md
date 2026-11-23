@@ -17,7 +17,7 @@ Common source [lock](../source-lock.json); [contract](../../specs/idle-session-a
 | `canPublishArchivedTranscript` :167-183 | reread references/DB and compare dev/ino/size/mtime/ctime | real native filesystem/SQLite boundary tests:7 file mutations and4 late DB guards; source branch audit. Tests call publication recheck after snapshot mutation, not a timing-dependent whole-pass race |
 | `readArchiveMatchesOriginal` :202-223 | bounded streaming, partial-read loop, byte comparison and original EOF | source differential above; archive directory EISDIR/read; malformed frame; late truncated frame process proof below |
 | `publishArchivedTranscript` :225-240 | no-overwrite hard link; archive DB relocation then source unlink; cleanup/unarchive on failure | full-pass real frozen/native SQL-trigger relocation failure; native real-filesystem EEXIST collision and EISDIR unlink rollback, checking surviving files and metadata. Rare syscall races are branch-level, not whole-pass scheduling proof |
-| runtime creation :699 | after detached cleanup, before factory await; archive task not awaited | actual pinned runtime factory-rejection RED→GREEN: source/native archive old data and metadata despite factory rejection |
+| runtime creation :710-715; disposal :678-683 | start after detached cleanup and before factory await; retain the task, then await it after teardown in `finally` | factory-rejection RED→GREEN remains; `dispose_waits_for_startup_archive_after_teardown_fails` proves disposal waits despite teardown failure (`startup-archive-dispose-green.log`) |
 
 No old-only test deleted in this slice. No timing emulation or added dependencies. Final integration gates belong to main; this module evidence does not imply whole runtime acceptance.
 

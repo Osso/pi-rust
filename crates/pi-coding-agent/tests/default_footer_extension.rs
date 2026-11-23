@@ -678,6 +678,7 @@ async fn background_compaction_status_lifecycle_matches_frozen() {
         ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }),
         ExtensionEvent::SessionStart(SessionStartEvent {
             reason: SessionStartReason::Startup,

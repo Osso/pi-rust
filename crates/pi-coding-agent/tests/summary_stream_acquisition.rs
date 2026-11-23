@@ -37,6 +37,7 @@ async fn summary_and_materialization_propagate_acquisition_failure_without_retry
     let user: AgentMessage = serde_json::from_str(r#"{"role":"user","content":"summarize","timestamp":1}"#).unwrap();
     let failure = generate_summary(&GenerateSummaryOptions {
         current_messages: &[user],
+        session_id: None,
         model: &model,
         reserve_tokens: 2000.0,
         api_key: None,
@@ -64,6 +65,7 @@ async fn summary_and_materialization_propagate_acquisition_failure_without_retry
             headers: None,
             env: None,
             signal: None,
+            session_id: None,
             stream_fn: Some(&stream),
         },
     )
@@ -90,6 +92,7 @@ async fn branch_summary_propagates_acquisition_failure_instead_of_a_provider_err
             api_key: None,
             headers: None,
             env: None,
+            session_id: None,
             signal: None,
             custom_instructions: None,
             replace_instructions: false,
