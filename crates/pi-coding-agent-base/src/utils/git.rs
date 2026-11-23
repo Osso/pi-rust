@@ -130,7 +130,9 @@ fn lowercase_url_scheme(url: &JsString) -> JsString {
         return url.clone();
     }
 
-    JsString::from(scheme.to_lowercase()) + &url.slice(separator, url.len())
+    let normalized_scheme = scheme.to_lowercase();
+    let url_suffix = url.slice(separator, url.len());
+    normalized_scheme + &url_suffix
 }
 
 fn has_explicit_protocol(url: &JsString) -> bool {
