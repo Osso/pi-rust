@@ -152,6 +152,15 @@ async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
         .expect("automatic compaction after failure limit");
     assert!(!continued);
 
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("background compaction after failure limit");
+    for _ in 0..20 {
+        if summary_requests.load(Ordering::SeqCst) > 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     assert_eq!(summary_requests.load(Ordering::SeqCst), 3);
     let errors = compaction_errors.lock().expect("compaction errors").clone();
     assert_eq!(errors.len(), MAX_CONSECUTIVE_COMPACTION_FAILURES as usize);
