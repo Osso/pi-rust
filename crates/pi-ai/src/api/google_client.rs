@@ -50,6 +50,18 @@ pub struct GoogleChunk {
     pub candidates: Option<Vec<GoogleCandidate>>,
     #[serde(default)]
     pub usage_metadata: Option<GoogleUsageMetadata>,
+    /// Prompt-block feedback carried by this stream chunk.
+    #[serde(default)]
+    pub prompt_feedback: Option<GooglePromptFeedback>,
+}
+
+/// Prompt-level content blocking reported by a Google streaming response.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GooglePromptFeedback {
+    /// Nonempty values identify a blocked prompt.
+    #[serde(default)]
+    pub block_reason: Option<JsString>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -610,11 +622,19 @@ async fn read_body_text(mut body: Box<dyn HttpBody>) -> String {
 
 fn merge_headers(model: &Model, option_headers: Option<&ProviderHeaders>) -> Vec<(String, JsString)> {
     let mut merged: ProviderHeaders = IndexMap::new();
-    for (name, value) in model.headers.iter().flatten() {
-        merged.insert(name.clone(), Some(value.clone()));
-    }
-    for (name, value) in option_headers.into_iter().flatten() {
-        merged.insert(name.clone(), value.clone());
+    for source in [model.headers.as_ref(), option_headers].into_iter().flatten() {
+        for (name, value) in source {
+            let existing = merged
+                .keys()
+                .find(|existing| existing.eq_ignore_ascii_case(name))
+                .cloned();
+            if let Some(existing) = existing {
+                merged.shift_remove(&existing);
+            }
+            if let Some(value) = value {
+                merged.insert(name.clone(), Some(value.clone()));
+            }
+        }
     }
     provider_headers_to_record(Some(&merged))
         .map(|record| record.into_iter().collect())
@@ -1108,23 +1128,53 @@ pub(crate) async fn pump_stream(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
     model: &Model,
-) -> Result<(), GoogleRequestError> {
+) -> Result<bool, GoogleRequestError> {
     let mut current: Option<(BlockKind, usize)> = None;
+    let mut finished = false;
     while let Some(chunk) = google_stream.next_chunk().await {
-        let chunk = chunk?;
-        remember_response_id(output, &chunk);
-        if let Some(candidate) = first_candidate(&chunk) {
-            if let Some(parts) = candidate.content.as_ref().and_then(|content| content.parts.as_ref()) {
-                for part in parts {
-                    apply_part(sender, output, part, &mut current);
-                }
-            }
-            apply_finish_reason(output, candidate)?;
-        }
-        apply_usage(output, model, &chunk);
+        finished |= apply_chunk(sender, output, model, &chunk?, &mut current)?;
     }
     close_block(sender, output, current);
-    Ok(())
+    Ok(finished)
+}
+
+fn apply_chunk(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    model: &Model,
+    chunk: &GoogleChunk,
+    current: &mut Option<(BlockKind, usize)>,
+) -> Result<bool, GoogleRequestError> {
+    remember_response_id(output, chunk);
+    let finished = match first_candidate(chunk) {
+        Some(candidate) => apply_candidate(sender, output, candidate, current)?,
+        None => false,
+    };
+    apply_usage(output, model, chunk);
+    if let Some(block_reason) = chunk
+        .prompt_feedback
+        .as_ref()
+        .and_then(|feedback| feedback.block_reason.as_ref())
+        .filter(|reason| !reason.is_empty())
+    {
+        let message = JsString::join([JsString::from("Prompt blocked: "), block_reason.clone()], "");
+        return Err(GoogleRequestError::new(message, None));
+    }
+    Ok(finished)
+}
+
+fn apply_candidate(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    candidate: &GoogleCandidate,
+    current: &mut Option<(BlockKind, usize)>,
+) -> Result<bool, GoogleRequestError> {
+    if let Some(parts) = candidate.content.as_ref().and_then(|content| content.parts.as_ref()) {
+        for (part_index, part) in parts.iter().enumerate() {
+            apply_part(sender, output, part, current, part_index > 0);
+        }
+    }
+    apply_finish_reason(output, candidate)
 }
 
 fn first_candidate(chunk: &GoogleChunk) -> Option<&GoogleCandidate> {
@@ -1145,8 +1195,21 @@ fn apply_part(
     output: &mut AssistantMessage,
     part: &GooglePart,
     current: &mut Option<(BlockKind, usize)>,
+    starts_new_part: bool,
 ) {
-    if let Some(text) = &part.text {
+    let signature_only_text = JsString::default();
+    let has_signature = part
+        .thought_signature
+        .as_deref()
+        .is_some_and(|signature| !signature.is_empty());
+    let text = part
+        .text
+        .as_ref()
+        .or_else(|| (has_signature && part.function_call.is_none()).then_some(&signature_only_text));
+    if let Some(text) = text {
+        if starts_new_part {
+            close_block(sender, output, current.take());
+        }
         apply_text_part(sender, output, part, text, current);
     }
     if let Some(function_call) = &part.function_call {
@@ -1251,19 +1314,20 @@ fn emit_tool_call(sender: &AssistantMessageEventSender, output: &mut AssistantMe
     });
 }
 
-fn apply_finish_reason(output: &mut AssistantMessage, candidate: &GoogleCandidate) -> Result<(), GoogleRequestError> {
-    let Some(finish_reason) = &candidate.finish_reason else {
-        return Ok(());
+fn apply_finish_reason(output: &mut AssistantMessage, candidate: &GoogleCandidate) -> Result<bool, GoogleRequestError> {
+    let Some(finish_reason) = candidate.finish_reason.as_deref().filter(|reason| !reason.is_empty()) else {
+        return Ok(false);
     };
     output.stop_reason = map_stop_reason(finish_reason).map_err(|message| GoogleRequestError::new(message, None))?;
-    if output
-        .content
-        .iter()
-        .any(|block| matches!(block, AssistantContent::ToolCall(_)))
+    if output.stop_reason == StopReason::Stop
+        && output
+            .content
+            .iter()
+            .any(|block| matches!(block, AssistantContent::ToolCall(_)))
     {
         output.stop_reason = StopReason::ToolUse;
     }
-    Ok(())
+    Ok(true)
 }
 
 fn apply_usage(output: &mut AssistantMessage, model: &Model, chunk: &GoogleChunk) {
