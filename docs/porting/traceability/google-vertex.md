@@ -15,7 +15,7 @@ Frozen: `packages/ai/src/api/google-vertex.ts` at [source lock](../source-lock.j
 | `stream`: fixed output API, resolve client, replaceable payload, SDK request/start, shared text/thinking/function state machine, first response ID, finish/usage/cost, final close/abort/error/catch | Original 21 plus wire/config cases and shared callback matrix; new current-pin cases target same-chunk part boundaries, signature-only parts, finishReason truthiness/EOF, STOP-only toolUse promotion, and promptFeedback errors after usage. Post-commit proof pending. |
 | module toolCallCounter, absent function name, lazy factory | exact source/native isolated counter sequence1,1,2,2 across alternating Studio/Vertex calls; absent name prefix `undefined_` retained; native lazy-wrapper behavior |
 
-UNVERIFIED for this commit: the new current-source differential test covers 11 cases per adapter, including model/caller header override/null removal and prompt-block UTF-16 error text. The source's custom-budget non-null assertion change has no Rust runtime behavior.
+UNVERIFIED for this commit: the new current-source differential test covers 12 cases per adapter, including model/caller header override/null removal and prompt-block UTF-16 error text. The source's custom-budget non-null assertion change has no Rust runtime behavior.
 
 **DISCREPANCIES preserved:** Simple drops project/location passed as API-specific extras and requires env-derived values in ADC mode (original source cases111/112); absent function name yields `undefined_` in the generated ID while tool name is empty. Neither behavior is silently fixed.
 

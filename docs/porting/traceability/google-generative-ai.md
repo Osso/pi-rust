@@ -16,7 +16,7 @@ Frozen: `packages/ai/src/api/google-generative-ai.ts` at [source lock](../source
 | per-chunk finish reason/toolUse override, usage replacement/cost, final close/abort/unknown error/done/catch | full source stream matrices including partial/body/error/abort/usage cases; native push-time snapshots retain approved ownership semantics |
 | lazy factory | [shared lazy proof](api-lazy.md), native lazy-wrapper behavior |
 
-UNVERIFIED for this commit: the new current-source differential test covers 11 cases per adapter, including header override/null removal and prompt-block UTF-16 error text. The source's type-only `ThinkingConfig` cast and custom-budget non-null assertion changes have no Rust runtime behavior.
+UNVERIFIED for this commit: the new current-source differential test covers 12 cases per adapter, including header override/null removal and prompt-block UTF-16 error text. The source's type-only `ThinkingConfig` cast and custom-budget non-null assertion changes have no Rust runtime behavior.
 
 **DISCREPANCY preserved:** absent functionCall.name produces a generated ID prefixed `undefined_` while the emitted tool name is empty; the old native empty ID prefix was not frozen behavior.
 

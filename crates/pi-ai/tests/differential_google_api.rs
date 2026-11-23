@@ -1426,6 +1426,9 @@ async fn google_stream_repin_cases_match_frozen_for_both_adapters() {
         vec![
             json!({"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_length","name":"lookup","args":{"key":"value"}}}]},"finishReason":"MAX_TOKENS"}]}),
         ],
+        vec![
+            json!({"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_safety","name":"lookup","args":{}}}]},"finishReason":"SAFETY"}]}),
+        ],
         vec![json!({"candidates":[{"content":{"parts":[{"text":"partial"}]}}]})],
         vec![json!({"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":""}]})],
         vec![json!({
