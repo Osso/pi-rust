@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 358, `gap` 20, `partial` 0, `todo` 468.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 358, `gap` 21, `partial` 0, `todo` 467.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.
 
@@ -40,7 +40,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `agent-core/src/tool-result-cap.ts` | 77 | — | done | `crates/pi-agent-core/src/agent/tool_result_cap.rs` | Node-UTF8 text cap plus independent 1 MiB serialized-details cap; `isToolResultTextTooLarge` exported from crate root. Byte/line/UTF-16/details boundary tests pass. [Map](traceability/tool-result-cap.md). |
 | `agent-core/src/types.ts` | 473 | 4 | done | `crates/pi-agent-core/src/agent/types.rs` | Type-only re-pin: models use `Model<Api>`; tool generics/events use `unknown` and `AgentToolResult<unknown>`; `shouldInterruptAfterBlock` maps to the existing Rust callback. Public-index type assertions and eight native agent-type tests pass. [Map](traceability/agent-types.md). |
 | `agent-core/vitest.config.ts` | 19 | — | gap | — | Config-only JS-toolchain waiver (2026-10-20), explicitly revalidated2026-10-22; no runtime behavior. [Map](traceability/agent-core-vitest-config.md). |
-| `agent-core/vitest.harness.config.ts` | 27 | — | todo | — | re-pin 258073c32 delta; old status: gap; old Rust: —; Config-only JS-toolchain waiver (2026-10-20), explicitly revalidated2026-10-22; no runtime behavior. [Map](traceability/agent-core-vitest-harness-config.md). |
+| `agent-core/vitest.harness.config.ts` | 27 | — | gap | — | Re-pin 258073c32 removes only `coverage.all: true`; Node harness selection and alias config stay unchanged. No Rust runtime mapping; prior config-only waiver remains pending user review, not new-pin parity evidence. [Map](traceability/agent-core-vitest-harness-config.md). |
 
 ## ai (159 files, 40286 lines)
 
