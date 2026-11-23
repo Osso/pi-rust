@@ -134,7 +134,7 @@ async fn paired_streams_retry_lost_ack_without_resurrecting_deleted_mailbox() {
         .to_str()
         .expect("utf-8 test path")
         .to_owned();
-    let input:EnqueueStoredRuntimeMailboxMessageInput=serde_json::from_value(json!({"kind":"message","recipientHost":"peer","recipient":{"sessionId":"r","agentId":null},"sender":{"sessionId":"s","agentId":null},"storeRef":{"sessionPath":"/s","messageId":"m"},"message":{"id":"m","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main","body":"once"}})).unwrap();
+    let input:EnqueueStoredRuntimeMailboxMessageInput=serde_json::from_value(json!({"kind":"reply","recipientHost":"peer","recipient":{"sessionId":"r","agentId":null},"sender":{"sessionId":"s","agentId":null},"storeRef":{"sessionPath":"/s","messageId":"m"},"message":{"id":"m","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":"once"}})).unwrap();
     enqueue_stored_runtime_mailbox_message(&a, &input).unwrap();
     let (left, right) = tokio::io::duplex(65536);
     let (_read, mut write) = tokio::io::split(right);
@@ -183,7 +183,13 @@ async fn paired_streams_retry_lost_ack_without_resurrecting_deleted_mailbox() {
     let first = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
         .unwrap()
         .unwrap();
-    import_relay_mailbox(&JsString::from(&b), &JsString::from("origin"), &first).unwrap();
+    import_relay_mailbox(
+        &JsString::from(&b),
+        &JsString::from("origin"),
+        &first,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
     assert!(list_runtime_mailbox_messages(&b).unwrap().is_empty());
     ack_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), &first).unwrap();
     assert!(list_runtime_mailbox_messages(&a).unwrap().is_empty());

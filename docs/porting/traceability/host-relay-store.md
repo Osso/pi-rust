@@ -1,12 +1,12 @@
 # Host relay store
 
-Frozen: `packages/coding-agent/src/core/host-relay-store.ts`, common pin `4f9e6f8a4`. Rust: `core/host_relay_store.rs`. [Contract](../../specs/host-relay.md).
+Frozen: `packages/coding-agent/src/core/host-relay-store.ts` at re-pin `258073c32`. Rust: `core/host_relay_store.rs` and `core/session_inspection.rs`. [Contract](../../specs/host-relay.md).
 
 | Export / branch | Behavioral proof (`host_relay_store`) |
 |---|---|
-| RelayMailbox, nextRelayMailbox; persistent sequence, assigned-first ordering, retry | `ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay`: frozen TS creates three rows, TS/Rust alternate next, exact wire comparison including surrogate body/key and binary64 |
+| RelayMailbox, nextRelayMailbox; persistent sequence, assigned-first ordering, retry, invalid stored JSON/data errors | `ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay`: frozen TS creates three rows, TS/Rust alternate next, exact wire comparison including surrogate body/key and binary64; `invalid_stored_sequence_and_expired_rows_match_frozen` covers stored sequence errors. VERIFIED: the JSON/data error branches are not directly triggered by the selection query, which requires `json_valid(data)` and a matching `recipientHost`; the guards are ported, but that error text is not differentially exercised. |
 | ackRelayMailbox; exact payload/route/sequence CAS | same test: changed payload cannot delete; TS ACKs Rust-selected frame, Rust ACKs TS-visible frame |
-| importRelayMailbox; route stripping, sender host, atomic enqueue/cursor, notification | same test: Rust import read by TS and TS import read by Rust; replay after deletion; `inbound_collision_rolls_back_cursor_and_sequence_exhaustion_rolls_back_row` |
+| importRelayMailbox; route stripping, sender host, atomic enqueue/cursor, notification, expiry, inspection and not-running notice | `ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay` and `inbound_collision_rolls_back_cursor_and_sequence_exhaustion_rolls_back_row`; `inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state` compares expiry cursor-only behavior and expired inspection replies; `ordinary_remote_mail_queues_the_frozen_not_running_notice` compares the notice payload and relay route in both runtimes |
 | malformed sequence, exhausted counter, expired queue | `invalid_stored_sequence_and_expired_rows_match_frozen` compares exact frozen errors for null, zero, negative, fractional, unsafe and string sequences; exhausted counter leaves row unchanged; `newly_allocated_invalid_sequence_rolls_back_like_frozen` proves negative persisted counter cannot allocate sequence zero (RED reproduced before fix) |
 | RelayChannel, nextRelayChannel; new-peer tail, no echo, oldest local row | `channel_tail_origin_dedup_expiry_and_monotonic_cursors_match_frozen`: frozen/Rust same DB and exact wire |
 | ackRelayChannel; monotonic cursor | same test: TS ACK, Rust lower ACK cannot regress |
@@ -15,5 +15,7 @@ Frozen: `packages/coding-agent/src/core/host-relay-store.ts`, common pin `4f9e6f
 | Unchecked wire kind strings | `custom_kind_survives_frozen_queue_native_import_and_frozen_read`: TS queues `kind:"custom"`, Rust imports/persists it literally, the frozen SQLite API reads its literal canonical data unchanged (the frozen runtime-message projection intentionally normalizes unknown kinds) and ACKs the original queue; a higher inbound sequence validates the existing canonical row without rewriting its bytes. Global Rust enum unchanged. |
 | Surrogate peer and routing retry identity | Protocol regressions `surrogate_peer_canonical_sender_host_matches_frozen` and `surrogate_routing_higher_sequence_retry_matches_frozen`: original senderHost plus all four nullable/nonnullable address fields, exact canonical SQL bytes, sequence-2 ACK and cursor, no duplicate rows |
 | Unknown nested JSON data | `parser_preserves_lossless_nested_payload_wire` plus TS→Rust→TS bytes in first test; no serde projection for authoritative payload |
+| Supervisor session inspection | `inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state` proves stale inspection mail advances the cursor, skips the inspected runtime inbox, and queues the frozen reply |
+| Not-running notices | `ordinary_remote_mail_queues_the_frozen_not_running_notice` proves non-system/non-reply mail without a live listener returns the same system notice to the peer, including UTF-16 clipping at 120 units |
 
 Current proof: [relay proof ledger](../host-relay-proof.md), including focused differential/behavioral tests, six production mutants and zero-warning all-target workspace check. Source selection uses the unchanged common source lock. No live state/network.

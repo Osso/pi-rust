@@ -139,7 +139,7 @@ impl RelayState<'_> {
                 {
                     return Err(ControlDbError::new("Relay mailbox route/sequence mismatch"));
                 }
-                import_relay_mailbox(self.path, peer, &message)?;
+                import_relay_mailbox(self.path, peer, &message, self.host)?;
                 return Ok(vec![RelayFrame::Ack {
                     kind: "mailbox".into(),
                     id: message.seq,
