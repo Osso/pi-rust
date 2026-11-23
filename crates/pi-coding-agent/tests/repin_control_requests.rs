@@ -232,6 +232,137 @@ fn supervisor_recovery_expires_deadlines_and_requeues_unexpired_peer_claims() {
 }
 
 #[test]
+fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("control.sqlite");
+    let path = path.to_str().unwrap();
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let deadline =
+        pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000);
+    let route_wire = r#"{"sessionId":"asker-rust","agentId":null,"requestId":"route-rust","host":"asker-host","future":{"counter":3}}"#;
+    let route_value = js_json::parse_lossless(route_wire).unwrap();
+    let route: SupervisorReplyRoute = js_json::from_value(&route_value).unwrap();
+    let native_id = post_supervisor_request(
+        path,
+        &PostSupervisorRequestInput {
+            sender_session_id: route.session_id.clone(),
+            project_id: "project".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: js_json::parse_lossless(r#"{"questions":[{"question":"Which runner?"}]}"#)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone(),
+            reply_to: Some(route_value.clone()),
+            deadline_at: deadline.clone(),
+        },
+    )
+    .unwrap();
+    let native_row = read_supervisor_request(path, native_id).unwrap().unwrap();
+    assert_eq!(native_row.reply_to, Some(route_value.clone()));
+    let peer_wire = call(&mut source, "readSupervisorRequest", json!([path, native_id]));
+    assert_eq!(peer_wire["replyTo"], js_json::parse_lossless(route_wire).unwrap());
+    let native_public = js_json::stringify_lossless(&js_json::to_value(&native_row).unwrap());
+    let peer_public = source.request(&json!({"id":7,"steps":[
+        {"op":"callWire","args":["readSupervisorRequest",js_json::stringify_lossless(&json!([path,native_id]))]}
+    ]}));
+    assert_eq!(peer_public["output"][0]["value"].as_string().unwrap(), &native_public);
+    let raw_route = source.request(&json!({"id":8,"steps":[
+        {"op":"fixtureSql","args":[path,"SELECT reply_to_json FROM supervisor_requests WHERE id = ?",[native_id]]}
+    ]}));
+    assert_eq!(raw_route["output"][0]["value"][0]["reply_to_json"], json!(route_wire));
+    assert_eq!(
+        call(
+            &mut source,
+            "cancelSupervisorRequest",
+            json!([
+                path,
+                js_json::parse_lossless(route_wire).unwrap(),
+                "cancelled by source"
+            ]),
+        ),
+        json!(true)
+    );
+    assert_eq!(
+        read_supervisor_request(path, native_id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Cancelled
+    );
+    assert_eq!(
+        call(&mut source, "readSupervisorRequest", json!([path, native_id]))["response"],
+        json!({"kind":"error","reason":"cancelled by source"})
+    );
+
+    let source_route_wire = r#"{"sessionId":"asker-source","agentId":null,"requestId":"route-source","host":"peer-host","future":{"marker":"keep"}}"#;
+    let source_route = js_json::parse_lossless(source_route_wire).unwrap();
+    let source_id = call(
+        &mut source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"asker-source",
+            "projectId":"project",
+            "kind":"question",
+            "payload":{"questions":[{"question":"Which format?"}]},
+            "replyTo":source_route.clone(),
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let source_row = read_supervisor_request(path, source_id).unwrap().unwrap();
+    assert_eq!(source_row.reply_to, Some(source_route.clone()));
+    let source_public = js_json::stringify_lossless(&js_json::to_value(&source_row).unwrap());
+    let peer_public = source.request(&json!({"id":9,"steps":[
+        {"op":"callWire","args":["readSupervisorRequest",js_json::stringify_lossless(&json!([path,source_id]))]}
+    ]}));
+    assert_eq!(peer_public["output"][0]["value"].as_string().unwrap(), &source_public);
+    assert_eq!(
+        js_json::stringify_lossless(&js_json::to_value(source_row.reply_to.as_ref().unwrap()).unwrap()),
+        source_route_wire
+    );
+    let raw_route = source.request(&json!({"id":10,"steps":[
+        {"op":"fixtureSql","args":[path,"SELECT reply_to_json FROM supervisor_requests WHERE id = ?",[source_id]]}
+    ]}));
+    assert_eq!(
+        raw_route["output"][0]["value"][0]["reply_to_json"],
+        json!(source_route_wire)
+    );
+
+    let claim = claim_next_supervisor_request(path, &"question-claim".into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.id, source_id);
+    let response = js_json::parse_lossless(
+        r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,
+    )
+    .unwrap();
+    complete_supervisor_request(path, source_id, &"question-claim".into(), &response).unwrap();
+    let typed: SupervisorResponse = js_json::from_value(&response).unwrap();
+    assert_eq!(typed.kind_name(), "answer");
+    let source_route: SupervisorReplyRoute = js_json::from_value(&source_route).unwrap();
+    assert!(cancel_supervisor_request_by_route(path, &source_route, &"withdrawn after completion".into()).unwrap());
+    assert_eq!(
+        call(&mut source, "readSupervisorRequest", json!([path, source_id]))["status"],
+        json!("cancelled")
+    );
+    assert_eq!(
+        call(&mut source, "readSupervisorRequest", json!([path, source_id]))["response"],
+        json!({"kind":"error","reason":"withdrawn after completion"})
+    );
+
+    for response in [
+        r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,
+        r#"{"kind":"escalate","reason":"The user must choose."}"#,
+    ] {
+        let response = js_json::parse_lossless(response).unwrap();
+        let typed: SupervisorResponse = js_json::from_value(&response).unwrap();
+        assert_eq!(
+            js_json::stringify_lossless(&js_json::to_value(&typed).unwrap()),
+            js_json::stringify_lossless(&response)
+        );
+    }
+}
+
+#[test]
 fn cancelled_peer_request_stays_cancelled_and_rejects_completion() {
     let t = tempfile::tempdir().unwrap();
     let db = t

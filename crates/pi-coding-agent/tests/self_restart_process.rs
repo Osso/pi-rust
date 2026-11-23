@@ -85,6 +85,10 @@ fn env_wire(env: &RestartEnvironment) -> JsValue {
                 pid.clone()
             }),
         ),
+        (
+            "interruptedRun",
+            JsValue::String(env[ENV_SELF_RESTART_INTERRUPTED_RUN].clone()),
+        ),
     ])
 }
 fn failure(request: &JsValue) -> CallbackError {
@@ -664,7 +668,7 @@ fn native_validation_and_os_error_boundary_matches_frozen() {
 #[test]
 fn environment_order_boundary_matches_actual_frozen_builder_in_both_directions() {
     let mut source = oracle::TsOracle::spawn("self-restart-process-oracle.mts", "packages/coding-agent/src");
-    let mut request = fixture_request("environment-order", "native", 1);
+    let mut request = fixture_request("environment-order", "native", 0);
     request
         .as_object_mut()
         .unwrap()

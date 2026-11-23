@@ -786,6 +786,7 @@ fn supervisor_requests_prioritize_approvals_and_validate_responses() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::SupervisorAdvisory,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )
@@ -797,6 +798,7 @@ fn supervisor_requests_prioritize_approvals_and_validate_responses() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::ApprovalReview,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )
@@ -861,6 +863,7 @@ fn supervisor_recovery_completes_expired_requests() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::GoalCompletionReview,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2000-01-01T00:00:00.000Z".into(),
         },
     )
@@ -1874,6 +1877,7 @@ fn supervisor_advisory_claim_requires_matching_response_kind() {
             project_id: "project".into(),
             kind: SupervisorRequestKind::SupervisorAdvisory,
             payload: JsObject::new(),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".into(),
         },
     )

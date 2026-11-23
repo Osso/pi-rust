@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::detached_job_cleanup::{
@@ -15,6 +16,8 @@ use pi_js_compat::{
 use tempfile::TempDir;
 
 const EXPIRED_AT: &str = "2026-07-19T18:00:00.000Z";
+const TERMINAL_25_HOURS_AGO: &str = "2026-07-22T17:00:00.000Z";
+const TERMINAL_2_HOURS_AGO: &str = "2026-07-23T16:00:00.000Z";
 const RECENT_AT: &str = "2026-07-23T17:00:00.000Z";
 
 fn now_millis() -> f64 {
@@ -41,6 +44,37 @@ fn fixture() -> Fixture {
         root,
         control_db_path,
     }
+}
+
+fn fixture_system_now() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_784_829_600)
+}
+
+fn create_foreground_artifact(
+    jobs_parent: &std::path::Path,
+    job_id: &str,
+    completed_at: Option<SystemTime>,
+    output_size: Option<u64>,
+) -> std::path::PathBuf {
+    let directory = jobs_parent
+        .join("detached-jobs")
+        .join("2026-11-01T00-00-00-000Z_session")
+        .join(job_id);
+    fs::create_dir_all(&directory).expect("foreground artifact directory");
+    fs::write(directory.join("launch.json"), "{}").expect("launch manifest");
+    let output = fs::File::create(directory.join("output.log")).expect("output log");
+    if let Some(size) = output_size {
+        output.set_len(size).expect("sparse output size");
+    }
+    if let Some(completed_at) = completed_at {
+        let marker = directory.join("foreground-completed");
+        fs::write(&marker, "completed\n").expect("completion marker");
+        fs::File::open(marker)
+            .expect("completion marker file")
+            .set_times(fs::FileTimes::new().set_modified(completed_at))
+            .expect("completion timestamp");
+    }
+    directory
 }
 
 fn persist_artifact(
@@ -184,6 +218,7 @@ fn cleanup_accepts_both_agent_and_session_artifact_roots_like_frozen_source() {
     let actual = cleanup(&fixture);
     assert!(actual.skipped_reason.is_none());
     let actual = json!({
+        "deletedAgentRows": actual.deleted_agent_rows,
         "deletedBytes": actual.deleted_bytes,
         "deletedDirectories": actual.deleted_directories,
         "errors": actual.errors,
@@ -421,4 +456,291 @@ fn keeps_recent_terminal_artifacts_within_the_age_limit() {
     assert!(result.deleted_directories.is_empty());
     assert!(std::path::Path::new(&recent).exists());
     assert_eq!(result.deleted_bytes, 0);
+}
+
+#[test]
+fn repin_deletes_expired_terminal_artifacts_and_agent_rows_at_24_hours() {
+    let fixture = fixture();
+    let expired = persist_artifact(
+        &fixture,
+        "expired",
+        "bash_expired",
+        "completed",
+        TERMINAL_25_HOURS_AGO,
+        None,
+    );
+    let missing = persist_artifact(
+        &fixture,
+        "missing",
+        "bash_missing",
+        "failed",
+        TERMINAL_25_HOURS_AGO,
+        None,
+    );
+    fs::remove_dir_all(&missing).expect("remove expired artifact directory");
+    let recent = persist_artifact(
+        &fixture,
+        "recent",
+        "bash_recent",
+        "completed",
+        TERMINAL_2_HOURS_AGO,
+        None,
+    );
+
+    let result = cleanup(&fixture);
+
+    assert_eq!(result.deleted_agent_rows, 2);
+    assert_eq!(result.deleted_directories, vec![JsString::from(expired.clone())]);
+    assert!(!std::path::Path::new(&expired).exists());
+    assert!(std::path::Path::new(&recent).exists());
+    let rows = [
+        ("expired", "bash_expired"),
+        ("missing", "bash_missing"),
+        ("recent", "bash_recent"),
+    ];
+    for (session_name, agent_id) in rows {
+        let session_path = std::path::Path::new(&fixture.root)
+            .join("sessions/project")
+            .join(format!("{session_name}.jsonl"));
+        let row = pi_coding_agent::core::session_control_db::read_multi_agent_agent(
+            &fixture.control_db_path,
+            session_path.to_str().expect("UTF-8 session path"),
+            agent_id,
+        )
+        .expect("read agent row");
+        assert_eq!(row.is_some(), session_name == "recent");
+    }
+}
+
+#[test]
+fn repin_cleanup_matches_source_and_cross_reads_agent_row_deletions() {
+    let source_fixture = fixture();
+    let rust_fixture = fixture();
+    let source_paths = persist_cleanup_retention_rows(&source_fixture, "source");
+    let rust_paths = persist_cleanup_retention_rows(&rust_fixture, "rust");
+
+    let mut source_cleanup = oracle::TsOracle::spawn(
+        "detached-job-cleanup-oracle.ts",
+        "packages/coding-agent/src/core/detached-job-cleanup.ts",
+    );
+    let expected = source_cleanup.request(&json!({
+        "id": 1,
+        "mode": "direct",
+        "database": source_fixture.control_db_path,
+        "artifactRoot": source_fixture.root,
+        "now": now_millis(),
+        "paths": [],
+    }));
+    assert_eq!(expected["ok"], json!(true), "{expected:?}");
+    assert_eq!(expected["output"]["deletedAgentRows"], json!(2));
+    assert_eq!(expected["output"]["deletedDirectories"], json!([source_paths.0]));
+    assert_eq!(expected["output"]["errors"], json!([]));
+    for (session_name, agent_id) in [
+        ("source-expired", "source_expired"),
+        ("source-missing", "source_missing"),
+    ] {
+        let session_path = std::path::Path::new(&source_fixture.root)
+            .join("sessions/project")
+            .join(format!("{session_name}.jsonl"));
+        assert!(
+            pi_coding_agent::core::session_control_db::read_multi_agent_agent(
+                &source_fixture.control_db_path,
+                session_path.to_str().expect("UTF-8 session path"),
+                agent_id,
+            )
+            .expect("read source-cleaned agent")
+            .is_none()
+        );
+    }
+
+    let actual = cleanup(&rust_fixture);
+    assert_eq!(actual.deleted_agent_rows, 2);
+    assert_eq!(actual.deleted_directories, vec![JsString::from(rust_paths.0.clone())]);
+    assert_eq!(json!(actual.deleted_bytes), expected["output"]["deletedBytes"]);
+    assert_eq!(json!(actual.retained_bytes), expected["output"]["retainedBytes"]);
+    assert_eq!(json!(actual.errors), expected["output"]["errors"]);
+
+    let mut source_reader = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let read_back = source_reader.request(&json!({
+        "id": 2,
+        "steps": [
+            {"op": "call", "args": ["readMultiAgentAgent", [
+                rust_fixture.control_db_path,
+                rust_paths.1,
+                "rust_expired"
+            ]]},
+            {"op": "call", "args": ["readMultiAgentAgent", [
+                rust_fixture.control_db_path,
+                rust_paths.2,
+                "rust_missing"
+            ]]},
+            {"op": "call", "args": ["readMultiAgentAgent", [
+                rust_fixture.control_db_path,
+                rust_paths.3,
+                "rust_recent"
+            ]]}
+        ]
+    }));
+    assert_eq!(read_back["ok"], json!(true), "{read_back:?}");
+    assert_eq!(read_back["output"][0]["value"], json!(null));
+    assert_eq!(read_back["output"][1]["value"], json!(null));
+    assert_eq!(read_back["output"][2]["value"]["lifecycle"], json!("completed"));
+}
+
+#[test]
+fn repin_prunes_expired_foreground_jobs_in_agent_and_session_roots() {
+    let fixture = fixture();
+    let now = fixture_system_now();
+    let expired_bash = create_foreground_artifact(
+        std::path::Path::new(&fixture.root),
+        "bash_expired",
+        Some(now - Duration::from_secs(25 * 60 * 60)),
+        None,
+    );
+    let session_directory = std::path::Path::new(&fixture.root).join("sessions/--project--");
+    let expired_pyrun = create_foreground_artifact(
+        &session_directory,
+        "pyrun_expired",
+        Some(now - Duration::from_secs(25 * 60 * 60)),
+        None,
+    );
+    let recent_pyrun = create_foreground_artifact(
+        &session_directory,
+        "pyrun_recent",
+        Some(now - Duration::from_secs(2 * 60 * 60)),
+        None,
+    );
+    let running_bash = create_foreground_artifact(std::path::Path::new(&fixture.root), "bash_running", None, None);
+
+    let result = cleanup(&fixture);
+
+    let mut deleted = result.deleted_directories;
+    deleted.sort();
+    let mut expected = vec![expired_bash.clone(), expired_pyrun.clone()]
+        .into_iter()
+        .map(|path| JsString::from(path.to_string_lossy().into_owned()))
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(deleted, expected);
+    assert!(result.errors.is_empty());
+    assert_eq!(result.deleted_agent_rows, 0);
+    assert!(!expired_bash.exists());
+    assert!(!expired_pyrun.exists());
+    assert!(recent_pyrun.exists());
+    assert!(running_bash.exists());
+}
+
+#[test]
+fn repin_keeps_expired_foreground_job_with_a_live_file_reference() {
+    let fixture = fixture();
+    let directory = create_foreground_artifact(
+        std::path::Path::new(&fixture.root),
+        "bash_live",
+        Some(fixture_system_now() - Duration::from_secs(25 * 60 * 60)),
+        None,
+    );
+    let held_output = fs::File::open(directory.join("output.log")).expect("open live output");
+
+    let result = cleanup(&fixture);
+
+    assert!(result.deleted_directories.is_empty());
+    assert!(directory.exists());
+    drop(held_output);
+}
+
+#[test]
+fn repin_applies_the_two_gib_cap_to_recent_foreground_jobs_oldest_first() {
+    let fixture = fixture();
+    let now = fixture_system_now();
+    let parent = std::path::Path::new(&fixture.root);
+    let oldest = create_foreground_artifact(
+        parent,
+        "bash_oldest",
+        Some(now - Duration::from_secs(3 * 60 * 60)),
+        Some(1_181_116_007),
+    );
+    let newest = create_foreground_artifact(
+        parent,
+        "bash_newest",
+        Some(now - Duration::from_secs(2 * 60 * 60)),
+        Some(1_181_116_007),
+    );
+
+    let result = cleanup(&fixture);
+
+    assert_eq!(result.deleted_directories.len(), 1);
+    assert_eq!(
+        result.deleted_directories[0],
+        JsString::from(oldest.to_string_lossy().into_owned())
+    );
+    assert!(!oldest.exists());
+    assert!(newest.exists());
+}
+
+#[test]
+fn repin_prunes_thousands_of_expired_foreground_jobs_in_one_pass() {
+    let fixture = fixture();
+    let parent = std::path::Path::new(&fixture.root);
+    let completed_at = fixture_system_now() - Duration::from_secs(48 * 60 * 60);
+    let mut directories = Vec::with_capacity(3_000);
+    for index in 0..3_000 {
+        directories.push(create_foreground_artifact(
+            parent,
+            &format!("bash_backlog_{index}"),
+            Some(completed_at),
+            None,
+        ));
+    }
+    let started = std::time::Instant::now();
+
+    let result = cleanup(&fixture);
+
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(result.errors.is_empty());
+    assert_eq!(result.deleted_directories.len(), directories.len());
+    assert!(directories.iter().all(|directory| !directory.exists()));
+}
+
+fn persist_cleanup_retention_rows(fixture: &Fixture, prefix: &str) -> (String, String, String, String) {
+    let expired_id = format!("{prefix}_expired");
+    let missing_id = format!("{prefix}_missing");
+    let recent_id = format!("{prefix}_recent");
+    let expired = persist_artifact(
+        fixture,
+        &format!("{prefix}-expired"),
+        &expired_id,
+        "completed",
+        TERMINAL_25_HOURS_AGO,
+        None,
+    );
+    let missing = persist_artifact(
+        fixture,
+        &format!("{prefix}-missing"),
+        &missing_id,
+        "failed",
+        TERMINAL_25_HOURS_AGO,
+        None,
+    );
+    fs::remove_dir_all(missing).expect("remove stale artifact directory");
+    persist_artifact(
+        fixture,
+        &format!("{prefix}-recent"),
+        &recent_id,
+        "completed",
+        TERMINAL_2_HOURS_AGO,
+        None,
+    );
+    let session_path = |session_name: &str| {
+        std::path::Path::new(&fixture.root)
+            .join("sessions/project")
+            .join(format!("{prefix}-{session_name}.jsonl"))
+            .to_string_lossy()
+            .into_owned()
+    };
+    (
+        expired,
+        session_path("expired"),
+        session_path("missing"),
+        session_path("recent"),
+    )
 }

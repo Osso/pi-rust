@@ -144,6 +144,7 @@ async fn run_rust(dir: &str) -> Value {
             project_id: "pi".to_owned().into(),
             kind: SupervisorRequestKind::ApprovalReview,
             payload: Map::from_iter([(JsString::from("toolName"), Value::String("read".to_owned().into()))]),
+            reply_to: None,
             deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
         },
     )

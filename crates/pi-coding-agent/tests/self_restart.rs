@@ -212,12 +212,11 @@ fn restart_notice_reopen_matches_the_actual_frozen_module() {
         let source_reopened = SessionManager::open(&source_session_file, None, None).unwrap();
         let source_entries = source_reopened.get_entries();
         let source_notice = source_entries.iter().find_map(|entry| entry.as_custom_message());
+        let source_interrupted_run = source_notice
+            .as_ref()
+            .and_then(|entry| entry.details.as_ref()?.get("interruptedRun"))
+            .cloned();
         if prompt.is_some_and(|prompt| !prompt.is_empty()) {
-            let source_interrupted_run = source_notice
-                .as_ref()
-                .and_then(|entry| entry.details.as_ref())
-                .and_then(|details| details.get("interruptedRun"))
-                .cloned();
             assert_eq!(
                 source_interrupted_run,
                 Some(JsValue::Bool(interrupted_run)),
