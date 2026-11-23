@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 428, `gap` 22, `partial` 3, `todo` 393.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 429, `gap` 22, `partial` 2, `todo` 393.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -61,7 +61,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/api/github-copilot-headers.ts` | 37 | 1 | done | `crates/pi-ai/src/api/github_copilot_headers.rs` | Initiator/vision/header builders; differential 16 requests.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/api/google-generative-ai.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/google_generative_ai.rs` | `google_generative_ai_api()` lazy wrapper.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/api/google-generative-ai.ts` | 539 | 1 | done | `crates/pi-ai/src/api/google_generative_ai.rs`, `crates/pi-ai/src/api/google_client.rs` | VERIFIED — current-pin stream and two-source header deltas match. The `google_api::` differential target passed 17 tests (2 isolated children ignored); the new source matrix covers 24 scenarios across both adapters. `cargo check`, Clippy and fmt pass. Existing SDK/signal gaps remain in [trace](traceability/google-generative-ai.md). |
-| `ai/src/api/google-shared.ts` | 376 | 1 | partial | `crates/pi-ai/src/api/google_shared.rs` | Re-pin 258073c32 implementation covers the remaining JS-trim tool-result text check. New actual-source/native cases cover BOM-only text without images, whitespace text with image placeholder, and preservation of nonblank text; post-commit proof pending. Existing hash-ID, signed-empty, and removed-helper proofs remain. [Trace](traceability/google-shared.md). |
+| `ai/src/api/google-shared.ts` | 376 | 1 | done | `crates/pi-ai/src/api/google_shared.rs` | VERIFIED — frozen-source differential passed 6/6 and native shared tests passed 27/27. Coverage includes JavaScript-trim text presence, image placeholder selection, and preservation of nonblank text. `cargo check`, Clippy, fmt, and source inventory pass. Existing hash-ID, signed-empty, and removed-helper proofs remain. [Trace](traceability/google-shared.md). |
 | `ai/src/api/google-vertex.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/google_vertex.rs` | `google_vertex_api()` lazy wrapper.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/api/google-vertex.ts` | 614 | 1 | done | `crates/pi-ai/src/api/google_vertex.rs`, `crates/pi-ai/src/api/google_client.rs` | VERIFIED — current-pin stream and two-source header deltas match. The `google_api::` differential target passed 17 tests (2 isolated children ignored); the new source matrix covers 24 scenarios across both adapters. `cargo check`, Clippy and fmt pass. Existing ADC/SDK and approved signal gaps remain in [trace](traceability/google-vertex.md). |
 | `ai/src/api/lazy.ts` | 70 | 1 | done | `crates/pi-ai/src/api/lazy.rs` | Whole common-pin audit: acquisition catch, raw/simple lazy loads, events/terminal forwarding, EOF without inner result(), uncaught inner iteration failure. Genuine frozen-oracle REDs remove EOF hang and invented error event; bounded app-handler child proof. Import/runtime gap explicit. [Trace](traceability/api-lazy.md). |

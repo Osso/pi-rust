@@ -4,9 +4,9 @@ The shared Google API converter turns tool results into GenerateContent `functio
 
 ## What it must do
 
-- [ ] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. Preserve the original joined text when it is nonblank.
-- [ ] Treat whitespace-only text as absent. Use an empty response string when there are no images; use `(see attached image)` when images are present.
-- [ ] Keep image parts in the source-selected location: inside `functionResponse.parts` for supported Gemini models, or in a separate user turn otherwise.
+- [x] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. Preserve the original joined text when it is nonblank.
+- [x] Treat whitespace-only text as absent. Use an empty response string when there are no images; use `(see attached image)` when images are present.
+- [x] Keep image parts in the source-selected location: inside `functionResponse.parts` for supported Gemini models, or in a separate user turn otherwise.
 
 ## How it works
 
@@ -25,7 +25,7 @@ The shared Google API converter turns tool results into GenerateContent `functio
 
 ## Known gaps (current cycle)
 
-- [ ] Run the new current-source whitespace cases after the implementation commit, then check the contract bullets they prove.
+None in this scoped function-result contract.
 
 ## Out of scope
 
