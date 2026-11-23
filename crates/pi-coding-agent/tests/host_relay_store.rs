@@ -54,7 +54,7 @@ fn relay_mailbox(id: &str, data: Value) -> RelayMailbox {
         seq: 1,
         session_path: "/fixture/source".into(),
         message_id: id.into(),
-        data: js_json::from_value(&data).unwrap(),
+        data: js_json::parse_lossless(&data.to_string()).unwrap(),
     }
 }
 fn frozen_import(ts: &mut oracle::TsOracle, path: &str, peer: &str, host: &str, message: &RelayMailbox) {

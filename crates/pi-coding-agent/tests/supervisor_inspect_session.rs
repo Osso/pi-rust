@@ -231,7 +231,7 @@ async fn wait_for_mailbox(path: &JsString, peer: &JsString) -> RelayMailbox {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("timed out waiting for relay mailbox to {peer}");
+    panic!("timed out waiting for relay mailbox to {}", peer.to_utf8_lossy());
 }
 
 fn mailbox_frame(frames: &[Value], id_prefix: &str) -> String {
