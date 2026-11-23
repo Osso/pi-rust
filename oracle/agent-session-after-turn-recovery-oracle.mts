@@ -31,6 +31,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		const session = Object.create(AgentSession.prototype);
 		Object.defineProperty(session, "agent", { value: agent });
 		session._extensionRunner = runner;
+		session._codexRestrictionRecovery = { hasValidation: () => false };
 		session._installAgentTurnStop();
 		const runtime = Object.create(AgentSessionRuntime.prototype);
 		runtime._session = session;

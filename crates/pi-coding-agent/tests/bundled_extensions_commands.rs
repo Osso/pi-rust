@@ -414,35 +414,41 @@ async fn registers_all_small_extensions_under_source_ids() {
         },
     );
     // Registration order follows `main.ts` `createFirstPartyExtensionFactories`.
-    assert_eq!(
-        registry.ids(),
-        vec![
-            "<first-party:approval-controls>",
-            "<first-party:ask-secret>",
-            "<first-party:browser-cli>",
-            "<first-party:claude-bash-hook>",
-            "<first-party:claude-memory-enrich>",
-            "<first-party:claude-memory-session-end>",
-            "<first-party:codex-daybreak>",
-            "<first-party:codex-fast>",
-            "<first-party:codex-image-generation>",
-            "<first-party:codex-usage>",
-            "<first-party:codex-web-search>",
-            "<first-party:debug>",
-            "<first-party:docs-tree-context>",
-            "<first-party:default-footer>",
-            "<first-party:effort>",
-            "<first-party:loop>",
-            "<first-party:reminders>",
-            "<first-party:run-plan>",
-            "<first-party:safe>",
-            "<first-party:spec-validation>",
-            "<first-party:session-archive>",
-            "<first-party:session-autoname>",
-            "<first-party:self-restart>",
-            "<first-party:session-id>",
-        ]
-    );
+    let actual = registry
+        .ids()
+        .iter()
+        .map(|id| id.to_utf8().expect("UTF-8 extension id"))
+        .collect::<Vec<_>>();
+    let expected = vec![
+        "<first-party:approval-controls>",
+        "<first-party:ask-secret>",
+        "<first-party:browser-cli>",
+        "<first-party:claude-bash-hook>",
+        "<first-party:claude-memory-enrich>",
+        "<first-party:claude-memory-session-end>",
+        "<first-party:codex-daybreak>",
+        "<first-party:codex-fast>",
+        "<first-party:codex-image-generation>",
+        "<first-party:codex-usage>",
+        "<first-party:codex-web-search>",
+        "<first-party:debug>",
+        "<first-party:docs-tree-context>",
+        "<first-party:default-footer>",
+        "<first-party:effort>",
+        "<first-party:loop>",
+        "<first-party:reminders>",
+        "<first-party:run-plan>",
+        "<first-party:safe>",
+        "<first-party:spec-validation>",
+        "<first-party:session-archive>",
+        "<first-party:session-autoname>",
+        "<first-party:self-restart>",
+        "<first-party:session-id>",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
     let (extensions, errors) = registry
         .load_registered(
             &[],
