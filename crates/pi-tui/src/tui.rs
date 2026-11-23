@@ -2560,7 +2560,7 @@ fn full_render(
         buffer.push_str(delete_kitty_images(&state.previous_kitty_image_ids));
         buffer.push_str("\x1b[2J\x1b[H\x1b[3J");
     }
-    buffer.push_str(&render_rows_with_prefix(new_lines, "", height));
+    buffer.push_str(render_rows_with_prefix(new_lines, "", height));
     buffer.push_str("\x1b[?2026l");
     base.terminal().borrow_mut().write(&buffer);
     state.cursor_row = (new_lines.len() as i64 - 1).max(0);
