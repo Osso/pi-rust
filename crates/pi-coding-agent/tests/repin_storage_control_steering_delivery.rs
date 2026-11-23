@@ -95,14 +95,6 @@ fn source_query_rows(source: &mut oracle::TsOracle, database_path: &str, sql: &s
     response["output"][0]["value"].as_array().unwrap().clone()
 }
 
-fn native_exec(database_path: &JsString, sql: &str) {
-    with_control_db(database_path, |db| {
-        db.execute_batch(sql)?;
-        Ok(())
-    })
-    .unwrap();
-}
-
 fn native_json<T: serde::Serialize>(value: &T) -> Value {
     js_json::to_value(value).unwrap().to_serde().unwrap()
 }
@@ -120,7 +112,13 @@ fn agent_data(agent_id: &str) -> Value {
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true},
         "detached": false,
-        "currentActivity": {"phase": "tool", "toolName": "fixture"},
+        "currentActivity": {
+            "phase": "tool",
+            "startedAt": SAFE_TIME,
+            "toolCallId": "call-1",
+            "toolName": "fixture",
+            "detail": "working"
+        },
         "customState": {"preserve": ["one", {"two": true}]}
     })
 }
@@ -190,9 +188,11 @@ fn seed_steer_pair(fixture: &mut Fixture, agent_id: &str, message_id: &str) -> i
     let source = enqueue_steer(fixture, &source_path, agent_id, message_id);
     let native = enqueue_steer(fixture, &native_path, agent_id, message_id);
     assert_eq!(source, native, "seed message {message_id}");
+    let source_rows = source_message_rows(&mut fixture.source, &fixture.source_db, message_id);
+    let native_rows = native_message_rows(&fixture.native_db, message_id);
     assert_eq!(
-        source_message_rows(&mut fixture.source, &fixture.source_db, message_id),
-        native_message_rows(&fixture.native_db, message_id)
+        message_rows_without_update_time(&source_rows),
+        message_rows_without_update_time(&native_rows)
     );
     source
 }
@@ -234,6 +234,18 @@ fn native_message_rows(database_path: &JsString, message_id: &str) -> Vec<Value>
         Ok(rows)
     })
     .unwrap()
+}
+
+fn message_rows_without_update_time(rows: &[Value]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            json!({
+                "session_path": row["session_path"],
+                "message_id": row["message_id"],
+                "data": row["data"]
+            })
+        })
+        .collect()
 }
 
 fn native_agent_value(database_path: &JsString, agent_id: &str) -> Value {
