@@ -8,6 +8,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
 - [x] Child tools include ask_questions/contact_parent/send_agent_message/end_turn when a profile restricts tools. Browser profiles also include read. Children cannot use change_working_directory or supervisor-only tools.
+- [ ] The `spawn_agent` tool exposes the four current prompt guidelines in frozen order, with child-consultation limits and main-session-specific context/type defaults.
 - [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
 - [x] Attached factories restore archived transcripts, validate their session identity and cwd, bind extensions, and leave settings creation to SDK. They do not apply a separate permission override.
 

@@ -305,8 +305,9 @@ fn register_spawn_agent_tool(
         "Create a child agent record and optionally dispatch it through the multi-agent runtime.",
         Some(vec![
             "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\".".into(),
-            "Context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context.".into(),
-            "For scoped code changes, use agentType \"implement\"; for proof commands before completion, use agentType \"verifier\"; for final code review or second opinions, use agentType \"reviewer\".".into(),
+            "Child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox.".into(),
+            "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context.".into(),
+            "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions.".into(),
         ]),
         spawn_agent_schema(),
         Arc::new(move |tool_call_id, params, _signal, _on_update, ctx| {
