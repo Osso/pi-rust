@@ -185,7 +185,8 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
 - Background compaction: speculative cache generated during tool turns at 70% of the
   context window, reused by the next threshold compaction, invalidated on session/model/
   prompt/settings drift. The cache snapshots branch entries and the extension runner
-  and honors the `compaction` hook before the local summarizer.
+  and honors the `compaction` hook before the local summarizer. See the
+  [extracted-module trace](agent-session-background-compaction.md) for retry and branch proof.
 - Compaction extension boundary: `session_before_compact` preflight and the
   `compaction` provider event for manual and automatic compaction, cancel handling,
   extension-provided results when built-in compaction is disabled, and `fromHook` on

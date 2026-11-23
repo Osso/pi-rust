@@ -1101,6 +1101,7 @@ struct Inner {
     terminal_outbox_last_cleanup_at: Mutex<Option<i64>>,
     multi_agent_active_tools: Mutex<Vec<(String, ActiveTool)>>,
     background_compaction_cache: Mutex<Option<BackgroundCompactionCache>>,
+    background_compaction_retry_at_ms: Mutex<f64>,
     runtime_mailbox_drain_lock: tokio::sync::Mutex<()>,
     runtime_mailbox_steering_agent_ids: Mutex<Vec<JsString>>,
     runtime_mailbox_acceptance: Mutex<crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptance>,
@@ -1171,6 +1172,7 @@ struct BackgroundCompactionCache {
 }
 
 const BACKGROUND_COMPACTION_CONTEXT_RATIO: f64 = 0.7;
+const BACKGROUND_COMPACTION_RETRY_DELAY_MS: f64 = 60_000.0;
 
 enum CompactionExtensionDecision {
     None,
@@ -1534,6 +1536,7 @@ impl AgentSession {
             terminal_outbox_last_cleanup_at: Mutex::new(None),
             multi_agent_active_tools: Mutex::new(Vec::new()),
             background_compaction_cache: Mutex::new(None),
+            background_compaction_retry_at_ms: Mutex::new(0.0),
             runtime_mailbox_drain_lock: tokio::sync::Mutex::new(()),
             runtime_mailbox_steering_agent_ids: Mutex::new(Vec::new()),
             runtime_mailbox_acceptance: Mutex::new(Default::default()),
@@ -3890,7 +3893,15 @@ impl AgentSession {
 
     fn compaction_retry_cooldown_active(&self) -> bool {
         let now_ms = pi_js_compat::date::js_now_millis();
+        self.compaction_retry_cooldown_active_at(now_ms)
+    }
+
+    fn compaction_retry_cooldown_active_at(&self, now_ms: f64) -> bool {
         lock(&self.inner.compaction_retry).should_block_auto_compaction(now_ms)
+    }
+
+    fn background_compaction_retry_active(&self, now_ms: f64) -> bool {
+        now_ms < *lock(&self.inner.background_compaction_retry_at_ms)
     }
 
     fn record_compaction_failure(&self, error_message: &JsString) {
@@ -3903,7 +3914,8 @@ impl AgentSession {
     }
 
     fn start_background_compaction(&self, context_tokens: f64, context_window: f64) -> Result<(), AgentSessionError> {
-        if self.compaction_retry_cooldown_active() {
+        let now_ms = pi_js_compat::date::js_now_millis();
+        if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
             return Ok(());
         }
         if context_window <= 0.0 {
@@ -3921,7 +3933,13 @@ impl AgentSession {
         if context_tokens < start_tokens {
             return Ok(());
         }
-        if lock(&self.inner.background_compaction_cache).is_some()
+        let now_ms = pi_js_compat::date::js_now_millis();
+        let background_cache_or_retry_active = {
+            let cache = lock(&self.inner.background_compaction_cache);
+            let retry_at_ms = *lock(&self.inner.background_compaction_retry_at_ms);
+            cache.is_some() || now_ms < retry_at_ms
+        };
+        if background_cache_or_retry_active
             || lock(&self.inner.auto_compaction_abort_controller).is_some()
             || lock(&self.inner.compaction_abort_controller).is_some()
         {
@@ -4024,22 +4042,34 @@ impl AgentSession {
             return;
         }
         let mut cache_guard = lock(&self.inner.background_compaction_cache);
-        let Some(cache) = cache_guard.as_mut().filter(|cache| cache.token == token) else {
+        let Some(mut cache) = cache_guard.take() else {
             return;
         };
+        if cache.token != token {
+            *cache_guard = Some(cache);
+            return;
+        }
         match generated {
             Ok(compaction) => {
                 cache.compaction = Some(compaction);
                 cache.from_extension = from_extension;
                 cache.generation_duration_ms = Some(now_millis() - started_at);
                 cache.state = BackgroundCompactionState::Ready;
+                *cache_guard = Some(cache);
                 drop(cache_guard);
                 self.schedule_background_compaction_install(token);
             }
             Err(error) => {
                 self.record_compaction_failure(error.message());
-                cache.state = BackgroundCompactionState::Failed;
                 eprintln!("Background compaction cache generation failed: {error}");
+                let retryable = pi_ai::utils::retry::classify_provider_error_text(error.message(), None).retryable;
+                if retryable {
+                    let retry_at_ms = pi_js_compat::date::js_now_millis() + BACKGROUND_COMPACTION_RETRY_DELAY_MS;
+                    *lock(&self.inner.background_compaction_retry_at_ms) = retry_at_ms;
+                } else {
+                    cache.state = BackgroundCompactionState::Failed;
+                    *cache_guard = Some(cache);
+                }
             }
         }
     }

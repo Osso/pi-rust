@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 467, `gap` 23, `partial` 8, `todo` 348.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 467, `gap` 23, `partial` 9, `todo` 347.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -474,7 +474,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/config.ts` | 582 | 2 | todo | `crates/pi-coding-agent-base/src/config.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/config.rs`; Whole common-pin symbol/branch map; lossless metadata/getters and native error carriers; eight actual-frozen compiled-layout/default fixtures, 19-getter error matrix, configured-spawn rejection and 15 valid install-path controls. Typed build-manifest exclusion rejects wrong known types explicitly; compiled/embedded mapping and Windows-platform gaps explicit. [Traceability](traceability/config.md). |
 | `coding-agent/src/core/agent-activity-detail.ts` | 31 | — | done | `crates/pi-coding-agent-storage/src/core/agent_activity_detail.rs` | Whole module ported: ten-key priority, ECMAScript whitespace, 160-unit clipping with exact UTF-16. Frozen priority/whitespace/native UTF-16 differential GREEN at ccb73a6d2. [Traceability](traceability/agent-activity-detail.md). |
 | `coding-agent/src/core/agent-lifecycle-trace.ts` | 409 | — | todo | `crates/pi-coding-agent-storage/src/core/agent_lifecycle_trace.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-storage/src/core/agent_lifecycle_trace.rs`; Whole common-pin reader/formatter audit and existing seven same-DB/files frozen viewer cases PASS; snapshot/BFS descendants, ownership, parent/child transcripts and outbox ordering. Approved malformed/cycle/runtime gap recorded. [Traceability](traceability/agent-lifecycle-trace.md). |
-| `coding-agent/src/core/agent-session-background-compaction.ts` | 335 | — | todo | — | new on master |
+| `coding-agent/src/core/agent-session-background-compaction.ts` | 335 | — | partial | `crates/pi-coding-agent-core/src/core/agent_session.rs` | Whole-module audit found the retryable-failure path lacked the frozen 60-second local delay; implementation and behavior test are added, focused green proof pending. [Traceability](traceability/agent-session-background-compaction.md). |
 | `coding-agent/src/core/agent-session-capabilities.ts` | 66 | — | todo | — | new on master |
 | `coding-agent/src/core/agent-session-commands.ts` | 95 | — | todo | — | new on master |
 | `coding-agent/src/core/agent-session-compaction-summary.ts` | 77 | — | todo | — | new on master |

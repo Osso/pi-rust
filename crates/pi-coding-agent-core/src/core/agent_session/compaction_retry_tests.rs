@@ -231,10 +231,11 @@ async fn transient_background_failure_waits_before_restarting() {
     first_generation.await;
     assert_eq!(request_count.load(Ordering::SeqCst), 1);
 
-    session
+    let taken = session
         .take_background_compaction()
         .await
         .expect("take failed background cache");
+    assert!(taken.is_none());
     session
         .start_background_compaction(100_000.0, 100_000.0)
         .expect("attempt a background retry before the local deadline");
@@ -252,5 +253,20 @@ async fn transient_background_failure_waits_before_restarting() {
         1,
         "a retryable failure must block a new background request during its cooldown"
     );
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+
+    *lock(&session.inner.background_compaction_retry_at_ms) = pi_js_compat::date::js_now_millis() - 1.0;
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .expect("start background compaction after the local deadline");
+    let retry_generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .expect("background cache after the local deadline")
+        .generation
+        .clone();
+    stream_started.notified().await;
+    release_stream.add_permits(1);
+    retry_generation.await;
+    assert_eq!(request_count.load(Ordering::SeqCst), 2);
     session.dispose();
 }
