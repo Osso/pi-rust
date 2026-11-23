@@ -19,7 +19,7 @@ Differential proof: requests `27100`-`27106` (image pipeline oracle) decode and 
 
 ## Re-pin delta and proof
 
-- Pinned test `photon-wasm-unreadable-build-path.test.ts` exercises Bun mode with a readable WASM copy next to the executable and an `EACCES` error for the baked build path. It verifies successful image resize through the fallback.
+- Pinned `photon-wasm-unreadable-build-path.test.ts` passes1/1. It runs Bun mode with a readable WASM copy next to the executable and an `EACCES` error for the baked build path, then verifies successful image resize through the fallback.
 - Rust `photon-rs` is statically linked, so its image operations do not read the WASM file and cannot select a fallback path. This is the existing documented backend-loading gap; do not add a runtime WASM loader to imitate a Bun-only deployment mechanism.
 
 ## Gaps and discrepancies
@@ -32,4 +32,5 @@ Differential proof: requests `27100`-`27106` (image pipeline oracle) decode and 
 
 - Focused cases: 4 (`suite_core_4::photon`).
 - Differential: `suite_core_2::differential_image_pipeline` requests `27102`-`27106` (decode/encode through convert, resize, and process paths); it does not exercise the module loader.
-- Current-pin Bun loader regression: `test/photon-wasm-unreadable-build-path.test.ts` (pending).
+- Current-pin Bun loader regression: `test/photon-wasm-unreadable-build-path.test.ts` passes1/1.
+- Native focused Photon tests `suite_core_4::photon` pass4/4; current-pin image-pipeline differential `suite_core_2::differential_image_pipeline::image_pipeline_matches_the_pinned_typescript_source` passes1/1. The differential proves image operations, not the runtime WASM loader.
