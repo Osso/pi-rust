@@ -113,13 +113,6 @@ pub struct LaunchedDetachedBashJob {
     pub runner_pid: u32,
 }
 
-/// Durable contract implemented by detached runners.
-pub trait DetachedJobRunnerContract: Send + Sync {
-    fn artifacts(&self) -> &DetachedJobArtifacts;
-    fn identity(&self) -> &DetachedJobOwnershipIdentity;
-    fn cancel(&self, reason: Option<&JsString>);
-}
-
 /// Writes one launch manifest; injected by tests to force persistence failures.
 pub type WriteBashLaunchManifest =
     Arc<dyn Fn(&JsString, &DetachedBashLaunchManifestData) -> Result<(), JsString> + Send + Sync>;
