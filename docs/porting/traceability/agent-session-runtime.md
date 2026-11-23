@@ -12,7 +12,7 @@ Frozen commit `425174585` keeps the current session path stable while `change_wo
 
 ## Pinned fork results (2026-11-23)
 
-Frozen commit `1a2bc009c` returns selected text when an extension cancels a before-fork of a user message; commit `55d47e1f5` opens a persisted fork with the live runtime cwd instead of the stale transcript header. `cancelled_before_fork_returns_selected_user_text` reproduces the omitted text in `/tmp/pi-rust-repin2/session-runtime2/cancelled_before_fork_returns_selected_user_text-red.log`. `fork_keeps_the_live_cwd_after_relocation` reproduces the cwd reset in `/tmp/pi-rust-repin2/session-runtime2/fork_keeps_the_live_cwd_after_relocation-red.log`. Rust now returns text only for the frozen before/user-message case and passes the current cwd as the open override. GREEN verification is pending.
+Frozen commit `1a2bc009c` returns selected text when an extension cancels a before-fork of a user message; commit `55d47e1f5` opens a persisted fork with the live runtime cwd instead of the stale transcript header. `cancelled_before_fork_returns_selected_user_text` reproduces the omitted text and passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/cancelled_before_fork_returns_selected_user_text-{red,green}.log`. `fork_keeps_the_live_cwd_after_relocation` reproduces the cwd reset and passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/fork_keeps_the_live_cwd_after_relocation-{red,green}.log`. Rust returns text only for the frozen before/user-message case and passes the current cwd as the persisted-session open override.
 
 ## Pinned import collision (2026-11-23)
 
