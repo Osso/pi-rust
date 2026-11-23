@@ -13332,7 +13332,7 @@ mod ui_tests {
                 let file = temp.path().join("pi-clipboard-image.png");
                 std::fs::write(&file, "data").expect("clipboard file");
                 mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
-                faux.set_responses(vec![completed_fixture_response("Described")]);
+                faux.set_responses(vec![faux_assistant_message("Described", Default::default()).into()]);
 
                 let prompt = js_format!("describe {}", js_path(&file));
                 let submit_mode = Rc::clone(&mode);
@@ -13376,7 +13376,7 @@ mod ui_tests {
                             Ok(faux_assistant_message("Working", Default::default()))
                         })
                     })),
-                    completed_fixture_response("Described"),
+                    faux_assistant_message("Described", Default::default()).into(),
                 ]);
 
                 let session = mode.session();
