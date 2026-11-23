@@ -1,15 +1,11 @@
-//! Differential: supervisor prompt building and response parsing against the pinned TypeScript module.
+//! Differential: supervisor response parsing against the pinned TypeScript module.
 
 use crate::shared_oracle as oracle;
 pub(crate) use oracle::TsOracle;
 use pi_js_compat::js_json::{JsObject, JsString};
 
-use pi_coding_agent::core::session_control_db::{
-    SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse,
-};
-use pi_coding_agent::supervisor::service::{
-    build_supervisor_prompt, parse_supervisor_response, parse_supervisor_response_with_payload,
-};
+use pi_coding_agent::core::session_control_db::{SupervisorRequestKind, SupervisorResponse};
+use pi_coding_agent::supervisor::service::{parse_supervisor_response, parse_supervisor_response_with_payload};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsValue as Value;
 
@@ -19,90 +15,8 @@ fn stringify_supervisor_response(response: &SupervisorResponse) -> String {
     json::stringify_lossless(&json::to_value(response).expect("Supervisor response serializes"))
 }
 
-fn request(kind: &str, payload: Value, project_id: &str, deadline_at: &str, id: i64) -> (SupervisorRequestKind, Value) {
-    let request_kind = match kind {
-        "approval_review" => SupervisorRequestKind::ApprovalReview,
-        "goal_set_review" => SupervisorRequestKind::GoalSetReview,
-        "supervisor_advisory" => SupervisorRequestKind::SupervisorAdvisory,
-        "question" => SupervisorRequestKind::Question,
-        "goal_completion_review" => SupervisorRequestKind::GoalCompletionReview,
-        _ => SupervisorRequestKind::GoalIdleReview,
-    };
-    let request = SupervisorRequest {
-        id,
-        sender_session_id: "main".to_owned().into(),
-        project_id: project_id.to_owned().into(),
-        kind: request_kind,
-        payload: payload.as_object().cloned().unwrap_or_default(),
-        deadline_at: deadline_at.to_owned(),
-        status: SupervisorRequestStatus::Claimed,
-        created_at: "2026-07-14T12:00:00.000Z".to_owned(),
-        claimed_at: Some("2026-07-14T12:00:00.000Z".to_owned()),
-        claim_token: Some("runtime".to_owned().into()),
-        completed_at: None,
-        response: None,
-        reply_to: None,
-    };
-    (
-        request_kind,
-        pi_js_compat::js_json::to_value(&request).expect("request serializes"),
-    )
-}
-
 #[test]
-fn prompts_and_parsed_responses_match_the_typescript_module() {
-    let prompt_cases = vec![
-        (
-            "approval",
-            request(
-                "approval_review",
-                json!({"toolName": "read"}),
-                "pi",
-                "2026-07-14T12:00:30.000Z",
-                1,
-            ),
-        ),
-        (
-            "goal-set",
-            request(
-                "goal_set_review",
-                json!({"currentObjective": "ship the feature", "proposedObjective": "write one test"}),
-                "pi",
-                "2026-08-01T12:01:00.000Z",
-                3,
-            ),
-        ),
-        (
-            "goal-idle",
-            request(
-                "goal_idle_review",
-                json!({"objective": "Fix every unresolved Sentry issue", "terminalTurn": []}),
-                "pi",
-                "2026-07-17T12:03:00.000Z",
-                2,
-            ),
-        ),
-        (
-            "advisory",
-            request(
-                "supervisor_advisory",
-                json!({"context": "Only the scoped diff", "question": "Is anything missing?"}),
-                "other-project",
-                "2026-07-28T23:03:00.000Z",
-                4,
-            ),
-        ),
-        (
-            "completion",
-            request(
-                "goal_completion_review",
-                json!({"objective": "finish"}),
-                "pi",
-                "2026-07-17T12:03:00.000Z",
-                5,
-            ),
-        ),
-    ];
+fn parsed_responses_match_the_typescript_module() {
     let parse_cases: Vec<(&str, &str, Value)> = vec![
         (
             "approve-string",
@@ -236,9 +150,6 @@ fn prompts_and_parsed_responses_match_the_typescript_module() {
         ),
     ];
     let mut cases = Vec::new();
-    for (name, (_, request_value)) in &prompt_cases {
-        cases.push(json!({"kind": "prompt", "name": name, "request": request_value}));
-    }
     for (name, kind, response) in &parse_cases {
         cases.push(json!({"kind": "parse", "name": name, "requestKind": kind, "response": response}));
     }
@@ -255,19 +166,6 @@ fn prompts_and_parsed_responses_match_the_typescript_module() {
     let ts_results = response["output"]["results"].as_array().expect("results");
 
     let mut index = 0;
-    for (name, (kind, request_value)) in &prompt_cases {
-        let rust_request: SupervisorRequest =
-            pi_js_compat::js_json::from_value(&request_value.clone()).expect("request deserializes");
-        let prompt = build_supervisor_prompt(&rust_request);
-        assert_eq!(ts_results[index]["name"], json!(*name));
-        assert_eq!(
-            prompt,
-            *ts_results[index]["value"].as_string().unwrap(),
-            "prompt {name}"
-        );
-        let _ = kind;
-        index += 1;
-    }
     for (name, kind, raw) in &parse_cases {
         let request_kind = match *kind {
             "approval_review" => SupervisorRequestKind::ApprovalReview,

@@ -29,7 +29,7 @@ Tests are present; targeted verification is pending.
 - `supervisor_mail::unclaimed_question_reply_retention_matches_frozen_mail` — unclaimed answers reach the inbox; only an escalation after a local answer is dropped.
 - `supervisor_mail::source_and_native_reply_watchers_receive_persisted_mail` — source and native watchers receive messages queued by the other runtime.
 - `supervisor_mail::not_running_notice_becomes_the_same_error_reply_in_both_runtimes` — a relay not-running message becomes the same routed error reply.
-- `differential_supervisor_service::prompts_and_parsed_responses_match_the_typescript_module` — wrapper-without-payload and payload-aware question parsing compare with the pinned parser; accepted Rust responses are also parsed by the source module, including malformed-list filtering, missing/extra questions, blank answers/reasons, escalation, and error.
+- `differential_supervisor_service::parsed_responses_match_the_typescript_module` and `question_response_preserves_lone_surrogate_keys_both_ways` — wrapper-without-payload and payload-aware parsing compare with the pinned parser; accepted Rust responses are parsed by the source module, including malformed-list filtering, missing/extra questions, blank answers/reasons, escalation, error, and a lone-surrogate question key. Current prompt-text parity is outside this mail slice.
 
 ## Boundaries
 

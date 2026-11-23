@@ -1,4 +1,5 @@
 pub use pi_coding_agent_core::supervisor::{approval_reviewer, client, ensure_running, project_resolver, request_wake};
+pub use pi_coding_agent_tools::supervisor::mail;
 pub mod main;
 pub mod response_tool;
 pub mod service;
