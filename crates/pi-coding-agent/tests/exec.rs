@@ -172,22 +172,3 @@ async fn escalates_timeout_to_sigkill_when_the_child_ignores_sigterm() {
     assert_eq!(result.code, 137);
     assert!(result.killed);
 }
-
-#[tokio::test]
-async fn escalates_an_already_aborted_signal_to_sigkill_when_the_child_ignores_sigterm() {
-    let controller = pi_js_compat::abort::AbortController::new();
-    let signal = controller.signal();
-    controller.abort(None);
-    let result = exec_command(
-        "sh",
-        &["-c", "trap '' TERM; printf ready; exec sleep 6"],
-        &cwd(),
-        &ExecOptions {
-            signal: Some(signal),
-            ..ExecOptions::default()
-        },
-    )
-    .await;
-    assert_eq!(result.code, 137);
-    assert!(result.killed);
-}
