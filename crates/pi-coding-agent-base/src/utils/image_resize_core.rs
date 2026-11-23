@@ -156,7 +156,7 @@ fn target_dimensions(width: u32, height: u32, limits: Limits) -> (u32, u32) {
 /// `Math.round(value * factor / divisor)` for non-negative values.
 fn scale(value: u32, factor: u32, divisor: u32) -> u32 {
     let scaled = f64::from(value) * f64::from(factor) / f64::from(divisor);
-    (scaled + 0.5).floor() as u32
+    ((scaled + 0.5).floor() as u32).max(1)
 }
 
 /// `Math.max(1, Math.floor(value * 0.75))`.
@@ -180,9 +180,18 @@ fn quality_steps(jpeg_quality: u8) -> Vec<u8> {
 
 fn encode_candidates(image: &PhotonImage, width: u32, height: u32, qualities: &[u8]) -> Option<Vec<Candidate>> {
     let resized = photon_resize(image, width, height, RESIZE_FILTER);
+    let first_quality = *qualities.first()?;
+    let png = candidate(png_bytes(&resized).ok()?, "image/png");
+    let first_jpeg = candidate(jpeg_bytes(&resized, first_quality).ok()?, "image/jpeg");
     let mut candidates = Vec::with_capacity(qualities.len() + 1);
-    candidates.push(candidate(png_bytes(&resized).ok()?, "image/png"));
-    for &quality in qualities {
+    if first_jpeg.encoded_size < png.encoded_size {
+        candidates.push(first_jpeg);
+        candidates.push(png);
+    } else {
+        candidates.push(png);
+        candidates.push(first_jpeg);
+    }
+    for &quality in qualities.iter().skip(1) {
         candidates.push(candidate(jpeg_bytes(&resized, quality).ok()?, "image/jpeg"));
     }
     Some(candidates)

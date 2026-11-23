@@ -1,6 +1,6 @@
 # coding-agent image-resize traceability
 
-Pinned source: `packages/coding-agent/src/utils/image-resize.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/utils/image-resize.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 
 Differential proof: request `27104` runs the public `resizeImage` entry point on the same 15 fixtures as the in-process request and compares the records byte-for-byte. Focused tests: `crates/pi-coding-agent/tests/image_resize.rs`.
 
@@ -10,10 +10,14 @@ Differential proof: request `27104` runs the public `resizeImage` entry point on
 | `image-resize.ts:13-17` | Copy input bytes before handing them to the worker | `resize_image` clones the slice into the blocking task; focused `keeps_caller_input_bytes_intact` |
 | `image-resize.ts:19-21` | Worker response guard | Not ported: no message boundary (see gap) |
 | `image-resize.ts:23-25` | `createResizeWorker` | `tokio::task::spawn_blocking` (see `image-resize-worker` doc) |
-| `image-resize.ts:27-76` | Worker settle/fail/exit protocol | Not ported: `JoinError` panics are re-raised on the caller |
+| `image-resize.ts:27-76` | Worker settle/fail/exit protocol, with worker termination awaited before the call resolves | No separate worker teardown; `resize_image` awaits the full `spawn_blocking` task before returning |
 | `image-resize.ts:85-113` | Runtime worker specifier, Bun string path, fallback to in-process | `spawn_blocking` only; no load-failure branch (see gap) |
-| `image-resize.ts:119-128` | `formatDimensionNote`: `undefined` when not resized, otherwise `[Image: original WxH, displayed at wxh. Multiply coordinates by <scale> to map to original image.]` | `format_dimension_note`; focused note cases, differential `27105` |
+| `image-resize.ts:119-128` | `formatDimensionNote`: undefined when not resized; use one coordinate scale when equal, or separate x/y scales when they differ | `format_dimension_note`; exact asymmetric-axis behavioral test, differential `27105` |
 | `scale.toFixed(2)` | ECMAScript rounding: nearest hundredth, ties to the larger value | `scale_factor` (integer arithmetic); focused `rounds_dimension_scale_like_javascript_to_fixed` (9/8 → `1.13`), differential `format_dimension_note` |
+
+## Re-pin delta: teardown and axis notes
+
+The pinned source now awaits `worker.terminate()` and formats distinct horizontal/vertical coordinate scales. Rust creates no worker; its returned future already awaits the blocking resize job, so there is no later worker teardown step. A behavioral test asserts the exact asymmetric-axis note. Targeted test gate is pending.
 
 ## Gaps and discrepancies
 

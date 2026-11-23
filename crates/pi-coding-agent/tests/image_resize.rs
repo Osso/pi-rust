@@ -11,6 +11,25 @@ fn png_dimensions(base64: &str) -> (u32, u32) {
     )
 }
 
+fn noisy_photo_png(width: u32, height: u32) -> Vec<u8> {
+    let mut state = 1_u32;
+    let pixels = image::RgbaImage::from_fn(width, height, |x, y| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = (state >> 28) as u8;
+        image::Rgba([
+            (x * 200 / width) as u8 + noise,
+            (y * 200 / height) as u8 + noise,
+            (128 + (x * 13 + y * 7) % 100) as u8 + noise,
+            255,
+        ])
+    });
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(pixels)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageOutputFormat::Png)
+        .expect("photo-like PNG fixture must encode");
+    bytes
+}
+
 #[tokio::test]
 async fn keeps_caller_input_bytes_intact() {
     let input = image_fixtures::decode(image_fixtures::TINY_PNG);
@@ -79,6 +98,41 @@ async fn resizes_images_exceeding_the_dimension_limits() {
     if result.mime_type == "image/png" {
         assert_eq!(png_dimensions(&result.data), (result.width, result.height));
     }
+}
+
+#[test]
+fn keeps_one_pixel_when_dimension_rounding_would_make_a_thin_image_zero_pixels() {
+    let result = resize_image_in_process(
+        &image_fixtures::checker_png(5000, 1),
+        "image/png",
+        Some(ImageResizeOptions {
+            max_width: Some(2000),
+            max_height: Some(2000),
+            max_bytes: Some(1024 * 1024),
+            jpeg_quality: None,
+        }),
+    )
+    .expect("thin image resize");
+
+    assert_eq!((result.width, result.height), (2000, 1));
+}
+
+#[test]
+fn prefers_the_smaller_same_quality_jpeg_to_a_larger_png() {
+    let result = resize_image_in_process(
+        &noisy_photo_png(1200, 800),
+        "image/png",
+        Some(ImageResizeOptions {
+            max_width: Some(1000),
+            max_height: Some(1000),
+            max_bytes: Some(4_718_592),
+            jpeg_quality: None,
+        }),
+    )
+    .expect("photo-like image resize");
+
+    assert_eq!(result.mime_type, "image/jpeg");
+    assert_eq!((result.width, result.height), (1000, 667));
 }
 
 #[tokio::test]
@@ -240,6 +294,26 @@ fn formats_dimension_notes_for_resized_images_only() {
         "{note}"
     );
     assert!(note.contains("Multiply coordinates by 2.00"), "{note}");
+}
+
+#[test]
+fn formats_different_horizontal_and_vertical_scales() {
+    let resized = pi_coding_agent::utils::image_resize_core::ResizedImage {
+        data: String::new(),
+        mime_type: "image/png".to_owned(),
+        original_width: 100,
+        original_height: 12_000,
+        width: 17,
+        height: 2000,
+        was_resized: true,
+    };
+
+    assert_eq!(
+        format_dimension_note(&resized).as_deref(),
+        Some(
+            "[Image: original 100x12000, displayed at 17x2000. Multiply x by 5.88 and y by 6.00 to map to original image.]"
+        )
+    );
 }
 
 #[test]

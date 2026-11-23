@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 343, `gap` 20, `partial` 0, `todo` 483.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 343, `gap` 20, `partial` 2, `todo` 481.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -791,9 +791,9 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/utils/html.ts` | 51 | 0 | done | `crates/pi-coding-agent-base/src/utils/html.rs` | Differential 26002; focused tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/image-convert.ts` | 49 | 2 | done | `crates/pi-coding-agent-base/src/utils/image_convert.rs` | Differential 27101/27102; synchronous (no loadPhoton); re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/image-process.ts` | 119 | 4 | done | `crates/pi-coding-agent-base/src/utils/image_process.rs` | Differential 27106 (8 fixtures incl. BMP conversion and omission messages); re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/utils/image-resize-core.ts` | 168 | 2 | todo | `crates/pi-coding-agent-base/src/utils/image_resize_core.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/image_resize_core.rs`; Differential 27103 (15 fixtures: limits, quality steps, degenerate targets); re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/utils/image-resize-core.ts` | 168 | 2 | partial | `crates/pi-coding-agent-base/src/utils/image_resize_core.rs` | Re-pin delta: clamp scaled axes to one pixel; prefer smaller PNG/first-quality JPEG; thin-image and photo-like behavioral tests added. Targeted verification pending. [Traceability](traceability/image-resize-core.md). |
 | `coding-agent/src/utils/image-resize-worker.ts` | 42 | 3 | done | `crates/pi-coding-agent-base/src/utils/image_resize.rs` | Worker entrypoint maps to the spawn_blocking closure; no message protocol (gap); re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/utils/image-resize.ts` | 128 | 3 | todo | `crates/pi-coding-agent-base/src/utils/image_resize.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/image_resize.rs`; Differential 27104/27105; spawn_blocking replaces worker_threads; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/utils/image-resize.ts` | 128 | 3 | partial | `crates/pi-coding-agent-base/src/utils/image_resize.rs` | Re-pin delta: format x/y scales independently; Rust awaits its complete blocking resize task and has no worker teardown. Exact asymmetric note test added. Targeted verification pending. [Traceability](traceability/image-resize.md). |
 | `coding-agent/src/utils/json.ts` | 6 | 0 | done | `crates/pi-coding-agent-base/src/utils/json.rs` | Differential 26003; focused tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/mime.ts` | 116 | 0 | done | `crates/pi-coding-agent-base/src/utils/mime.rs` | Re-pin delta: accept only GIF87a/GIF89a; suite_core_4 9 tests + common-pin differential pass; targeted clippy clean. [Traceability](traceability/mime.md). |
 | `coding-agent/src/utils/open-browser.ts` | 24 | 0 | done | `crates/pi-coding-agent-base/src/utils/open_browser.rs` | Pure launcher mapping and failure tests; re-run vs 4f9e6f8a4 pending |
