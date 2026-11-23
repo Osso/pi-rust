@@ -264,11 +264,6 @@ fn default_process_restart_preserves_interrupted_run_state() {
     use std::process::Command;
 
     let root = tempfile::tempdir().unwrap();
-    let proof = json!({
-        "proof":"runtime-default",
-        "before":root.path().join("before.json"),
-        "after":root.path().join("after.json"),
-    });
     std::fs::write(
         root.path().join("before.json"),
         json!({"pid":std::process::id(),"cwd":root.path()}).to_string(),
