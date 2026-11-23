@@ -48,6 +48,13 @@ type ControlModule = {
 	withControlDb<T>(dbPath: string, callback: (db: ControlDatabase) => T): T;
 };
 
+type MailboxState = {
+	agents: unknown[];
+	mailbox: unknown[];
+	runtimeMessages: unknown[];
+	stored: unknown[];
+};
+
 const sourceRoot = process.argv[2];
 if (!sourceRoot) throw new Error("agents-core source directory is required");
 
@@ -93,7 +100,7 @@ function createContext(request: Request, agentId: string): unknown {
 	};
 }
 
-function readState(request: Request, store: AgentStore): unknown {
+function readState(request: Request, store: AgentStore): MailboxState {
 	const stored = control.withControlDb(request.db, (db) =>
 		db
 			.prepare(
