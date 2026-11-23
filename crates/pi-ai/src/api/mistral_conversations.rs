@@ -1049,7 +1049,7 @@ struct StreamState {
     current_block: Option<CurrentBlock>,
     tool_blocks: Vec<(String, usize)>,
     tool_blocks_by_index: BTreeMap<String, usize>,
-    /// The frozen SDK completed via a finish reason or the `[DONE]` sentinel.
+    /// A truthy `finish_reason` was observed in the SDK stream.
     has_completion: bool,
 }
 
@@ -1063,11 +1063,7 @@ fn process_mistral_event(
 ) -> Result<bool, MistralError> {
     let chunk = match parse_mistral_event(raw)? {
         ParsedEvent::Event(chunk) => chunk,
-        // The frozen SDK completes on `[DONE]`; raw EOF without it remains an error.
-        ParsedEvent::Done => {
-            state.has_completion = true;
-            return Ok(true);
-        }
+        ParsedEvent::Done => return Ok(true),
         ParsedEvent::Empty => return Ok(false),
     };
     crate::api::openai_sdk::validate_chat_metadata(&chunk).map_err(MistralError::message)?;

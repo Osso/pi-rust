@@ -4,7 +4,7 @@ The Mistral adapter converts streamed chat-completion chunks into assistant even
 
 ## What it must do
 
-- [ ] Treat a finish reason or the source SDK's `[DONE]` completion as terminal. If the body closes without completion, report `Mistral stream ended without finish_reason` and keep partial content.
+- [ ] Treat only a truthy `finish_reason` as terminal; `[DONE]` ends iteration but does not satisfy this requirement. If the body closes without a finish reason, report `Mistral stream ended without finish_reason` and keep partial content.
 - [ ] Merge a tool-call continuation into the open call at the same stream index when the continuation has no `id`.
 - [ ] Parse complete tool arguments as a JSON object. For malformed input, use empty arguments and retain an `argumentsError` that includes the received text; do not keep a partial parsed prefix.
 
