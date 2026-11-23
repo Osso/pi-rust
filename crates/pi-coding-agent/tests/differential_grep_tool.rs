@@ -30,7 +30,16 @@ fn sort_glob_result_lines(result: &Value) -> Value {
         normalized.push_str("\n\n[");
         normalized.push_str(notice);
     }
-    sorted["value"]["content"][0]["text"] = json!(normalized);
+    let Some(value) = sorted.get_mut("value") else {
+        return sorted;
+    };
+    let Some(content) = value.get_mut("content").and_then(Value::as_array_mut) else {
+        return sorted;
+    };
+    let Some(item) = content.first_mut().and_then(Value::as_object_mut) else {
+        return sorted;
+    };
+    item.insert("text".into(), json!(normalized));
     sorted
 }
 
