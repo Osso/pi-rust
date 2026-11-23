@@ -154,11 +154,8 @@ async fn in_process_restart_notice_uses_frozen_truthiness_and_utf16() {
         }
         let expected = source.request(&JsValue::Object(request));
         harness.runtime.restart(notice.as_ref(), false).await.unwrap();
-        let notices: Vec<_> = harness
-            .runtime
-            .session()
-            .session_manager()
-            .get_entries()
+        let entries = harness.runtime.session().session_manager().get_entries();
+        let notices: Vec<_> = entries
             .iter()
             .filter_map(|entry| {
                 entry
@@ -167,12 +164,27 @@ async fn in_process_restart_notice_uses_frozen_truthiness_and_utf16() {
                     .map(|entry| entry.content.clone())
             })
             .collect();
+        let details: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .as_custom_message()
+                    .filter(|entry| entry.custom_type == "self_restart")
+                    .map(|entry| entry.details.clone())
+            })
+            .collect();
         let actual = JsValue::Object(JsObject::from([
             ("results".into(), JsValue::Array(vec![])),
             ("timestampsValid".into(), JsValue::Bool(true)),
             ("notices".into(), pi_js_compat::js_json::to_value(&notices).unwrap()),
         ]));
         assert_eq!(actual, expected, "notice {notice:?}");
+        let expected_details = if notice.as_ref().is_some_and(|notice| !notice.is_empty()) {
+            vec![Some(JsValue::Bool(false))]
+        } else {
+            vec![]
+        };
+        assert_eq!(details, expected_details, "notice details {notice:?}");
     }
 }
 
