@@ -17,7 +17,7 @@ Differential proof: request `27104` runs the public `resizeImage` entry point on
 
 ## Re-pin delta: teardown and axis notes
 
-The pinned source now awaits `worker.terminate()` and formats distinct horizontal/vertical coordinate scales. Rust creates no worker; its returned future already awaits the blocking resize job, so there is no later worker teardown step. A behavioral test asserts the exact asymmetric-axis note. Targeted test gate is pending.
+The pinned source now awaits `worker.terminate()` and formats distinct horizontal/vertical coordinate scales. Rust creates no worker; its returned future already awaits the blocking resize job, so there is no later worker teardown step. A behavioral test asserts the exact asymmetric-axis note. The Rust future awaits its blocking task, with no separate worker to terminate. `suite_core_3 image_resize::` passes 16 tests; image-pipeline differential requests `27104` and `27105` pass. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Gaps and discrepancies
 
@@ -27,5 +27,5 @@ The pinned source now awaits `worker.terminate()` and formats distinct horizonta
 
 ## Proof inventory
 
-- Focused cases: 13 (shared with image-resize-core).
+- Focused cases: 16 shared image-resize tests.
 - Differential request: `27104` (15 fixtures), plus `27105` for dimension notes.

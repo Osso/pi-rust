@@ -21,7 +21,7 @@ Differential proof: request `27103` runs the in-process path on 15 fixtures (dim
 
 ## Re-pin delta: thin dimensions and candidate order
 
-The 258073c32 source clamps each rounded target axis to at least one pixel and checks the smaller of PNG and the configured-quality JPEG before lower JPEG qualities. Tests cover a 5000x1 image and a photo-like PNG whose resized JPEG is smaller. Targeted test gate is pending.
+The 258073c32 source clamps each rounded target axis to at least one pixel and checks the smaller of PNG and the configured-quality JPEG before lower JPEG qualities. Tests cover a 5000x1 image and a photo-like PNG whose resized JPEG is smaller. `suite_core_3 image_resize::` passes 16 tests; image-pipeline differential requests `27103`–`27105` pass. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
 ## Discrepancies
 
@@ -31,5 +31,5 @@ The 258073c32 source clamps each rounded target axis to at least one pixel and c
 
 ## Proof inventory
 
-- Focused cases: 13.
+- Focused cases: 16 shared image-resize tests.
 - Differential request: `27103` (15 fixtures).
