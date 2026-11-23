@@ -329,31 +329,33 @@ fn source_native_live_listener_snapshots_match_common_pin() {
     run_paired_actual_self_pids_cover_live_validation_without_impersonating_pi(oracle());
 }
 
+fn prepare_live_resident_alias_snapshot(oracle: &mut oracle::TsOracle, native: bool) -> Value {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().display().to_string();
+    let fixture = fixture(&root, "architect", "self-agent-dir-symlink");
+    if native {
+        seed_native(&fixture);
+    } else {
+        success(oracle, "seed", &fixture);
+    }
+    let prepared = if native {
+        prepare_native(&fixture)
+    } else {
+        request(oracle, "prepare", &fixture)
+    };
+    assert_eq!(prepared["ok"], true, "{prepared}");
+    let observed = success(oracle, "inspect", &fixture);
+    normalized(json!({"prepared": prepared, "observed": observed}), &root)
+}
+
 #[test]
 fn live_resident_is_kept_when_agent_directory_uses_a_symlink_alias() {
     let mut oracle = oracle();
-    let mut outputs = Vec::new();
-    for native in [false, true] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().display().to_string();
-        let f = fixture(&root, "architect", "self-agent-dir-symlink");
-        if native {
-            seed_native(&f);
-        } else {
-            success(&mut oracle, "seed", &f);
-        }
-        let prepared = if native {
-            prepare_native(&f)
-        } else {
-            request(&mut oracle, "prepare", &f)
-        };
-        assert_eq!(prepared["ok"], true, "{prepared}");
-        let observed = success(&mut oracle, "inspect", &f);
-        outputs.push(normalized(json!({"prepared": prepared, "observed": observed}), &root));
-    }
-    assert_eq!(outputs[0], outputs[1]);
+    let source = prepare_live_resident_alias_snapshot(&mut oracle, false);
+    let native = prepare_live_resident_alias_snapshot(&mut oracle, true);
+    assert_eq!(source, native);
     assert!(
-        outputs[0]["prepared"]["value"]["sessionPath"]
+        source["prepared"]["value"]["sessionPath"]
             .as_str()
             .unwrap()
             .ends_with("agent-alias/architect-sessions/100_architect.jsonl")
