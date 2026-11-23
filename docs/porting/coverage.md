@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 439, `gap` 23, `partial` 3, `todo` 381.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 439, `gap` 23, `partial` 4, `todo` 380.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -798,7 +798,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/utils/mime.ts` | 116 | 0 | done | `crates/pi-coding-agent-base/src/utils/mime.rs` | Re-pin delta: accept only GIF87a/GIF89a; suite_core_4 9 tests + common-pin differential pass; targeted clippy clean. [Traceability](traceability/mime.md). |
 | `coding-agent/src/utils/open-browser.ts` | 24 | 0 | done | `crates/pi-coding-agent-base/src/utils/open_browser.rs` | Pure launcher mapping and failure tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/paths.ts` | 108 | 1 | done | `crates/pi-coding-agent-base/src/utils/paths.rs` | Re-pin delta: protocol exclusions are case-insensitive; suite_core_4 11 tests + common-pin differential pass; targeted clippy clean. [Traceability](traceability/paths.md). |
-| `coding-agent/src/utils/photon.ts` | 155 | 0 | todo | `crates/pi-coding-agent-base/src/utils/photon.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/photon.rs`; photon-rs =0.3.3 pinned; differential 27102-27106; WASM loader/patch is an explicit gap; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/utils/photon.ts` | 155 | 0 | partial | `crates/pi-coding-agent-base/src/utils/photon.rs` | Re-pin 258073c32: Bun binaries prefer readable packaged WASM to the baked path; Rust's statically linked backend has no loader equivalent (existing gap). Current-pin loader and Rust conversion proofs pending; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/photon.rs`; photon-rs =0.3.3 pinned; differential 27102-27106 |
 | `coding-agent/src/utils/pi-user-agent.ts` | 4 | 0 | done | `crates/pi-coding-agent-base/src/utils/pi_user_agent.rs` | Differential 26005; runtime token is `rust`; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/shell.ts` | 236 | 3 | todo | `crates/pi-coding-agent-base/src/utils/shell.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-base/src/utils/shell.rs`; Shell resolution, PATH env, output sanitization, tracked process-group kill; behavioral tests; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/utils/sleep.ts` | 18 | 0 | done | `crates/pi-coding-agent-base/src/utils/sleep.rs` | Focused timing/abort tests; re-run vs 4f9e6f8a4 pending |
