@@ -204,7 +204,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
             source_path,
             "supervisor",
             js_json::to_value(&reply_route).unwrap(),
-            reply.clone()
+            JsValue::Object(reply.clone())
         ]),
     );
     send_supervisor_reply(
@@ -671,7 +671,7 @@ async fn source_and_native_reply_watchers_receive_persisted_mail() {
             native_path,
             "supervisor",
             js_json::to_value(&native_route).unwrap(),
-            source_reply
+            JsValue::Object(source_reply)
         ]),
     );
     let received = tokio::time::timeout(Duration::from_secs(3), native_watcher.recv())
