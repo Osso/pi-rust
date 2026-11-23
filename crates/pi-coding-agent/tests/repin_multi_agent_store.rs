@@ -235,6 +235,7 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
         sessions.parent_session_id.clone(),
     )
     .await;
+    assert_eq!(child_session_id, sessions.child_session_id);
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let mut source = oracle::TsOracle::spawn(
         "main-parent-mailbox-oracle.mts",
@@ -299,7 +300,10 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
         child_session_id.to_utf8().unwrap()
     );
     assert_eq!(source_runtime[0]["storeRef"]["messageId"], source_message["id"]);
-    assert_eq!(source_runtime[0]["storeRef"]["sessionPath"], parent_session_path_text);
+    assert_eq!(
+        source_runtime[0]["storeRef"]["sessionPath"].as_str().unwrap(),
+        parent_session_path_text.as_str()
+    );
     let native_runtime = pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages(db_path).unwrap();
     assert_eq!(native_runtime.len(), 1);
     assert!(native_runtime[0].recipient.agent_id.is_none());
@@ -312,7 +316,7 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
     assert_eq!(native_runtime[0].store_ref.message_id, loaded_messages[0].id);
     assert_eq!(
         native_runtime[0].store_ref.session_path.to_utf8().unwrap(),
-        parent_session_path_text
+        parent_session_path_text.as_str()
     );
 
     let params = SendAgentMessageParams {

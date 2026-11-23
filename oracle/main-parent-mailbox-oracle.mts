@@ -2,17 +2,18 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
-type Request = {
+type RequestBase = {
 	id: number;
-	op: "sourceSend" | "nestedSend" | "read";
 	db: string;
 	sessionPath: string;
 	parentSessionId: string;
 	senderSessionId: string;
 	now: string;
-	body?: string;
-	threadId?: string;
 };
+
+type Request =
+	| (RequestBase & { op: "sourceSend" | "nestedSend"; body: string; threadId?: string })
+	| (RequestBase & { op: "read" });
 
 type SessionManager = {
 	getMetadataControlDbPath(): string;
@@ -46,6 +47,13 @@ type ControlModule = {
 	bootstrapMultiAgentAgent(db: string, sessionPath: string, id: string, agent: unknown): void;
 	listRuntimeMailboxMessages(db: string): unknown[];
 	withControlDb<T>(dbPath: string, callback: (db: ControlDatabase) => T): T;
+};
+
+type MailboxState = {
+	agents: unknown[];
+	mailbox: unknown[];
+	runtimeMessages: unknown[];
+	stored: unknown[];
 };
 
 const sourceRoot = process.argv[2];
@@ -93,7 +101,7 @@ function createContext(request: Request, agentId: string): unknown {
 	};
 }
 
-function readState(request: Request, store: AgentStore): unknown {
+function readState(request: Request, store: AgentStore): MailboxState {
 	const stored = control.withControlDb(request.db, (db) =>
 		db
 			.prepare(

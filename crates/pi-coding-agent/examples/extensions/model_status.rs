@@ -32,7 +32,6 @@ pub fn model_status_with_output(pi: &ExtensionApi, output: impl Write + Send + '
                     ModelSelectSource::Set => "set",
                     ModelSelectSource::Cycle => "cycle",
                     ModelSelectSource::Restore => "restore",
-                    ModelSelectSource::Fallback => "fallback",
                 };
                 let line = format!("[model_select] {previous} → {next} ({source})\n");
                 output

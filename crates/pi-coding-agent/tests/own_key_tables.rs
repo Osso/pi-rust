@@ -9,10 +9,16 @@ use std::collections::HashSet;
 fn plain_object_tables_use_only_explicit_keys() {
     let oauth = HashSet::from(["constructor".to_owned()]);
     assert!(!is_api_key_login_provider("constructor", &oauth, &HashSet::new()));
-    for name in ["constructor", "__proto__", "tostring", "valueof"] {
+    for name in ["constructor", "__proto__", "toString", "valueOf"] {
         assert!(get_language_from_path(&JsString::from(format!("example.{name}"))).is_none());
-        let mut message = pi_ai::AssistantMessage::empty(name, "provider", "model", 0.0);
+    }
+}
+
+#[test]
+fn unknown_idle_compaction_api_uses_five_minute_default() {
+    for api in ["constructor", "__proto__", "toString", "valueOf"] {
+        let mut message = pi_ai::AssistantMessage::empty(api, "provider", "model", 0.0);
         message.usage.input = 100_000.0;
-        assert_eq!(compute_idle_compaction_due_at(&message), None);
+        assert_eq!(compute_idle_compaction_due_at(&message), Some(270_000.0));
     }
 }

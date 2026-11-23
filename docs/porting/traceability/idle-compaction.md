@@ -1,23 +1,21 @@
 # idle-compaction.ts
 
-Frozen common pin4f9e6f8a4, `packages/coding-agent/src/core/idle-compaction.ts`1–33. Native `core/idle_compaction.rs`; [spec](../../specs/idle-compaction.md).
+Locked source pin `258073c32`, `packages/coding-agent/src/core/idle-compaction.ts`1–33. Native `core/idle_compaction.rs`; [spec](../../specs/idle-compaction.md).
 
 | Source | Native | Proof |
 |---|---|---|
-| computeIdleCompactionDueAt, supported APIs/TTL/minimum/context sum | compute_idle_compaction_due_at | differential_idle_compaction:24 explicit API/token/timestamp actual-frozen cases |
-| Fractional/negative timestamps, token boundary99999/100000/100001; output/cache components, totalTokens ignored | binary64 calculation | same24-case matrix |
-| Plain-object inherited TTL lookup (:29–33) | Unsupported APIs return None | **gap**: approved runtime-oddity exclusion (2026-10-23); own_key_tables native regression |
-| AgentSession4736–4772 schedule/find/run | schedule_idle_compaction/find_idle_compaction_target/run_idle_compaction | agent_session idle tests4 GREEN, real auto-compaction |
-| AgentSession2693,5197,2269 finalization/start/reload/disposal | production lifecycle call sites/timer cancellation | finalization/disposal exercised; dedicated restart/reload proof pending |
+| `computeIdleCompactionDueAt`: Claude-prefixed model → 60 minutes; Codex Responses API → 12 hours; other APIs → 5 minutes; compact at 90% | `compute_idle_compaction_due_at` | Corrected actual-frozen differential uses API/model pairs and is 60 cases; GREEN pending |
+| Context tokens use truthy `totalTokens`, else input + output + cache-read + cache-write; preserve fractional and negative timestamps | Binary64 calculation and usage helper | Same 60-case differential, including component fallback, truthy-total, and branch-precedence cases; GREEN pending |
+| The locked source has no TTL object lookup; the prior 4f inherited-value behavior no longer applies | Explicit branches and default TTL | Historical gap retired; `own_key_tables.rs` updated to the default 5-minute TTL |
+| `AgentSession` delegates schedule/find/run to `BackgroundCompactionState` | `schedule_idle_compaction`, `find_idle_compaction_target`, `run_idle_compaction` | `agent_session` idle lifecycle tests and the [background-compaction trace](agent-session-background-compaction.md); re-pin deadline tests updated, GREEN pending |
+| `agent-session.ts` and `agent-session-background-compaction.ts` finalization/start/reload/disposal | production lifecycle call sites/timer cancellation | finalization/disposal exercised; dedicated restart/reload proof pending |
 | target.message reference guard and branch-order boundary | Agent token + SessionManager entry-token lookup; timestamp only when no shared reference exists | equal-valued replacement rejection, manual-boundary rejection; stored identity differentials in agent_identity_paths |
 
-## Current helper proof
+## Re-pin finding (258073c32)
 
-2026-10-25 whole 33-line common-pin helper comparison and surviving 24-case frozen differential GREEN at 2683e5cbc: `cargo test -j3 -p pi-coding-agent --test suite_session_1 differential_idle_compaction` (`/tmp/ext-api-suite_session_1-differential_idle_compaction.log`). This closes the helper row; AgentSession lifecycle proofs below remain a separate consumer scope.
+The earlier 24-case proof at `2683e5cbc` set `totalTokens` to1. Frozen `calculateContextTokens` uses a truthy `totalTokens` before component sums, so those cases all stayed below the minimum and did not test any TTL branch. The corrected 60-case differential sets zero to exercise the component sum and a positive total to test its precedence; it also checks that the Claude model-prefix rule takes precedence over the Codex API rule. RED on 2026-11-23 showed the actual source deadlines differ: model-prefix Claude, 12-hour Codex, and 5-minute default. Rust code and scheduler fixtures now match those values; GREEN proof remains pending.
 
-## Approved inherited-table gap
-
-Frozen TTL map leaks inherited Object.prototype values, yielding NaN deadlines. The 2026-10-23 runtime-oddity exclusion removes this emulation and its exclusive 1ms scheduler test. Native supports only explicit API keys. [Policy](../../specs/object-prototype-lookups.md). Historical 96-case proof below predates this removal; surviving 24-case differential covers all explicit API branches.
+The inherited-table gap applied only to source pin `4f9e6f8a4`. Locked source `258073c32` replaced the TTL object map with explicit conditions and a default, so idle compaction has no current prototype-lookup gap. See [object-prototype policy](../../specs/object-prototype-lookups.md).
 
 ## Proof scope
 
