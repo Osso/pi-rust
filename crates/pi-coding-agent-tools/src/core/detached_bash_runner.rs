@@ -427,9 +427,16 @@ async fn finalize_detached_bash_job(
         )
     })
     .await?;
+    runner_result_from_finalization(controlled.exit.exit_code, finalized)
+}
+
+fn runner_result_from_finalization(
+    exit_code: Option<i32>,
+    finalized: FinalizeDetachedJobResult,
+) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     match finalized {
         FinalizeDetachedJobResult::Ok { terminal_revision, .. } => Ok(DetachedBashRunnerResult {
-            exit_code: controlled.exit.exit_code,
+            exit_code,
             terminal_revision,
         }),
         FinalizeDetachedJobResult::Err { error } => Err(DetachedBashRunnerError::new(format!(
