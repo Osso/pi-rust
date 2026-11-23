@@ -2,11 +2,13 @@
 
 use crate::shared_tool_context as tool_context;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use pi_agent_core::AgentMessage;
+use pi_agent_core::{AgentMessage, AgentToolResult, ToolError};
 use pi_ai::types::{AssistantContent, AssistantMessage, TextContent};
 use pi_coding_agent::core::extensions::types::ContextTool;
+use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, SessionPersistence};
 use pi_coding_agent::core::session_manager::{CompactionAppendOptions, SessionManager, SharedSessionManager};
 use pi_coding_agent::core::tools::search_current_session_history::SearchCurrentSessionHistoryTool;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
@@ -41,26 +43,127 @@ fn assistant_message(text: &str, timestamp: i64) -> AgentMessage {
     AgentMessage::Assistant(Box::new(message))
 }
 
-async fn search(manager: &SharedSessionManager, params: Value) -> pi_agent_core::AgentToolResult {
+async fn search_result(manager: &SharedSessionManager, params: Value) -> Result<AgentToolResult, ToolError> {
     let context = tool_context::TestContextBuilder::new("/repo", Arc::clone(manager))
         .build()
         .await
         .1;
     SearchCurrentSessionHistoryTool::new()
-        .execute(
-            "search-history".to_owned(),
-            json!(params),
-            None,
-            None,
-            Some(context),
-            None,
-        )
+        .execute("search-history".to_owned(), params, None, None, Some(context), None)
         .await
-        .expect("search history")
 }
 
-fn details(result: &pi_agent_core::AgentToolResult) -> &Value {
+async fn search(manager: &SharedSessionManager, params: Value) -> AgentToolResult {
+    search_result(manager, params).await.expect("search history")
+}
+
+fn details(result: &AgentToolResult) -> &Value {
     result.details.as_ref().expect("details")
+}
+
+fn timestamp(minute: usize) -> String {
+    format!("2026-01-01T{:02}:{:02}:00.000Z", minute / 60, minute % 60)
+}
+
+fn timestamped_manager(path: &JsString, ids: &[JsString]) -> SharedSessionManager {
+    let path_text = path.to_utf8().expect("session path");
+    let timestamps: HashMap<String, String> = ids
+        .iter()
+        .enumerate()
+        .map(|(minute, id)| (id.to_utf8().expect("entry id"), timestamp(minute)))
+        .collect();
+    let mut entries: Vec<serde_json::Value> = std::fs::read_to_string(&path_text)
+        .expect("session transcript")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("session entry JSON"))
+        .collect();
+    for entry in &mut entries {
+        if let Some(id) = entry.get("id").and_then(serde_json::Value::as_str)
+            && let Some(timestamp) = timestamps.get(id)
+        {
+            entry["timestamp"] = serde_json::json!(timestamp);
+        }
+    }
+    let contents = entries
+        .iter()
+        .map(|entry| serde_json::to_string(entry).expect("session entry JSON"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&path_text, contents + "\n").expect("rewrite session timestamps");
+    Arc::new(Mutex::new(
+        SessionManager::open(path, None, None).expect("reopen timestamped session"),
+    ))
+}
+
+fn timestamped_fixture(count: usize) -> (TempDir, SharedSessionManager, JsString) {
+    let (temp_dir, mut manager) = manager_fixture();
+    let ids = (0..count)
+        .map(|index| {
+            manager
+                .append_message(user_message(&format!("needle {index}"), index as i64))
+                .expect("append match")
+        })
+        .collect::<Vec<_>>();
+    manager.persist_for_recovery().expect("persist session");
+    let path = manager.get_session_file().cloned().expect("session path");
+    drop(manager);
+    let manager = timestamped_manager(&path, &ids);
+    (temp_dir, manager, path)
+}
+
+struct ParentSessionTarget {
+    session_path: JsString,
+}
+
+impl SessionPersistence for ParentSessionTarget {
+    fn metadata_control_db_path(&self) -> Option<JsString> {
+        Some("parent-control.db".into())
+    }
+
+    fn session_file(&self) -> Option<JsString> {
+        Some(self.session_path.clone())
+    }
+}
+
+async fn parent_context(
+    session_path: Option<JsString>,
+    agent_id: Option<&str>,
+) -> pi_coding_agent::core::extensions::types::ExtensionContext {
+    let store = Arc::new(MultiAgentStore::new(Default::default()));
+    if let Some(session_path) = session_path {
+        store.set_persistence_session_manager(Some(&ParentSessionTarget { session_path }));
+    }
+    let mut builder =
+        tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "child-session"))
+            .multi_agent_store(store);
+    if let Some(agent_id) = agent_id {
+        builder = builder.agent_id(agent_id);
+    }
+    builder.build().await.1
+}
+
+async fn search_parent(
+    params: Value,
+    context: pi_coding_agent::core::extensions::types::ExtensionContext,
+) -> Result<AgentToolResult, ToolError> {
+    let tool = pi_coding_agent::core::tools::search_current_session_history::create_search_parent_session_history_tool_definition();
+    (tool.execute)("search-parent".to_owned(), params, None, None, Some(context)).await
+}
+
+fn matched_contents(result: &AgentToolResult) -> Vec<String> {
+    details(result)["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter(|entry| entry["matched"].as_bool() == Some(true))
+        .map(|entry| {
+            entry["content"]
+                .as_string()
+                .expect("text content")
+                .to_utf8()
+                .expect("UTF-8 content")
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -276,5 +379,299 @@ async fn rejects_an_invalid_cursor() {
     assert_eq!(
         error.to_string(),
         "search_current_session_history cursor must be a non-negative integer cursor"
+    );
+}
+
+#[tokio::test]
+async fn applies_inclusive_date_bounds_and_keeps_unbounded_results_chronological() {
+    let (_temp_dir, manager, _) = timestamped_fixture(6);
+    let cases = [
+        (json!({"query":"needle"}), vec![0, 1, 2, 3, 4, 5]),
+        (json!({"query":"needle", "since":timestamp(3)}), vec![5, 4, 3]),
+        (json!({"query":"needle", "until":timestamp(2)}), vec![2, 1, 0]),
+        (
+            json!({"query":"needle", "since":timestamp(2), "until":timestamp(4)}),
+            vec![4, 3, 2],
+        ),
+        (
+            json!({"query":"needle", "since":"2026-01-01T01:02:00+01:00", "until":"2025-12-31T19:04:00-05:00"}),
+            vec![4, 3, 2],
+        ),
+    ];
+    for (params, expected) in cases {
+        let result = search(&manager, params).await;
+        assert_eq!(details(&result)["totalMatches"], json!(expected.len()));
+        assert_eq!(
+            matched_contents(&result),
+            expected
+                .into_iter()
+                .map(|index| format!("needle {index}"))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[tokio::test]
+async fn caps_limits_and_scopes_newest_first_cursors_to_query_and_bounds() {
+    let (_temp_dir, manager, _) = timestamped_fixture(75);
+    let params = json!({"query":"needle", "since":timestamp(10), "until":timestamp(70)});
+    let first = search(&manager, params.clone()).await;
+    assert_eq!(details(&first)["totalMatches"], json!(61));
+    assert_eq!(details(&first)["returnedMatches"], json!(20));
+    assert_eq!(
+        matched_contents(&first),
+        (51..=70)
+            .rev()
+            .map(|index| format!("needle {index}"))
+            .collect::<Vec<_>>()
+    );
+
+    let large = search(
+        &manager,
+        json!({"query":"needle", "since":timestamp(10), "until":timestamp(70), "limit":50}),
+    )
+    .await;
+    let capped = search(
+        &manager,
+        json!({"query":"needle", "since":timestamp(10), "until":timestamp(70), "limit":100}),
+    )
+    .await;
+    assert_eq!(details(&large)["returnedMatches"], json!(50));
+    assert_eq!(details(&capped)["returnedMatches"], json!(50));
+    assert_eq!(matched_contents(&capped), matched_contents(&large));
+
+    let cursor = details(&large)["nextCursor"].clone();
+    let last = search(
+        &manager,
+        json!({"query":"needle", "since":timestamp(10), "until":timestamp(70), "limit":50, "cursor":cursor}),
+    )
+    .await;
+    assert_eq!(
+        matched_contents(&last),
+        (10..=20)
+            .rev()
+            .map(|index| format!("needle {index}"))
+            .collect::<Vec<_>>()
+    );
+    assert!(details(&last).get("nextCursor").is_none());
+
+    let equivalent = search(
+        &manager,
+        json!({"query":"needle", "since":"2026-01-01T01:10:00+01:00", "until":timestamp(70), "limit":50, "cursor":cursor}),
+    )
+    .await;
+    assert_eq!(matched_contents(&equivalent), matched_contents(&last));
+
+    let bounded_cursor = details(&large)["nextCursor"].clone();
+    let mismatched_query = search_result(
+        &manager,
+        json!({"query":"different", "since":timestamp(10), "until":timestamp(70), "cursor":bounded_cursor.clone()}),
+    )
+    .await
+    .expect_err("bounded cursor must reject a different query");
+    assert_eq!(
+        mismatched_query.to_string(),
+        "search_current_session_history cursor does not match this query and date bounds"
+    );
+    assert!(
+        search_result(&manager, json!({"query":"needle", "cursor":bounded_cursor.clone()}))
+            .await
+            .is_err()
+    );
+    assert!(
+        search_result(
+            &manager,
+            json!({"query":"needle", "since":timestamp(10), "until":timestamp(70), "cursor":"1"})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        search_result(
+            &manager,
+            json!({"query":"needle", "since":timestamp(11), "until":timestamp(70), "cursor":bounded_cursor})
+        )
+        .await
+        .is_err()
+    );
+
+    let old_page = search(&manager, json!({"query":"needle", "limit":2, "cursor":"1"})).await;
+    assert_eq!(matched_contents(&old_page), vec!["needle 1", "needle 2"]);
+    assert_eq!(details(&old_page)["nextCursor"], json!("3"));
+}
+
+#[tokio::test]
+async fn bounded_cursor_stays_on_the_next_older_matches_after_an_append() {
+    let (_temp_dir, manager, _) = timestamped_fixture(3);
+    let params = json!({"query":"needle", "since":timestamp(0), "limit":1});
+    let first = search(&manager, params.clone()).await;
+    assert_eq!(matched_contents(&first), vec!["needle 2"]);
+    let cursor = details(&first)["nextCursor"].clone();
+    manager
+        .lock()
+        .expect("session manager lock")
+        .append_message(user_message("Continue searching for needle", 10))
+        .expect("append new match");
+    let second = search(
+        &manager,
+        json!({"query":"needle", "since":timestamp(0), "limit":1, "cursor":cursor}),
+    )
+    .await;
+    assert_eq!(matched_contents(&second), vec!["needle 1"]);
+}
+
+#[tokio::test]
+async fn neighboring_context_stays_inside_date_bounds() {
+    let (_temp_dir, manager, _) = timestamped_fixture(6);
+    let result = search(
+        &manager,
+        json!({"query":"needle 2", "since":timestamp(2), "until":timestamp(3), "context_entries":2}),
+    )
+    .await;
+    assert_eq!(
+        details(&result)["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|entry| entry["content"].as_string().expect("content").to_utf8().expect("UTF-8"))
+            .collect::<Vec<_>>(),
+        vec!["needle 3", "needle 2"]
+    );
+}
+
+#[tokio::test]
+async fn rejects_invalid_date_bounds_and_reversed_ranges() {
+    let (_temp_dir, manager, _) = timestamped_fixture(3);
+    for invalid in [
+        "not-a-date",
+        "2026-01-01",
+        "2026-01-01T00:00:00",
+        "2026-02-30T00:00:00Z",
+        "2026-13-01T00:00:00Z",
+    ] {
+        assert!(
+            search_result(&manager, json!({"query":"needle", "since":invalid}))
+                .await
+                .is_err()
+        );
+        assert!(
+            search_result(&manager, json!({"query":"needle", "until":invalid}))
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        search_result(
+            &manager,
+            json!({"query":"needle", "since":timestamp(2), "until":timestamp(1)})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        search_result(&manager, json!({"query":"needle", "limit":0}))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn parent_search_reads_persisted_history_and_omits_unknown_compaction_state() {
+    let (_temp_dir, manager, path) = timestamped_fixture(6);
+    let context = parent_context(Some(path.clone()), Some("child")).await;
+    let bounded = search_parent(
+        json!({"query":"needle", "since":timestamp(2), "until":timestamp(4), "limit":1}),
+        context.clone(),
+    )
+    .await
+    .expect("bounded parent search");
+    assert_eq!(details(&bounded)["totalMatches"], json!(3));
+    assert_eq!(matched_contents(&bounded), vec!["needle 4"]);
+    assert!(details(&bounded)["entries"][0].get("compacted").is_none());
+    let no_match = search_parent(json!({"query":"absent"}), context.clone())
+        .await
+        .expect("parent no-match search");
+    let no_match_content = js_json::to_value(&no_match.content).expect("content");
+    assert_eq!(
+        no_match_content[0]["text"]
+            .as_string()
+            .expect("text")
+            .to_utf8()
+            .expect("UTF-8 text"),
+        "No matches found in parent session history."
+    );
+
+    let params = json!({"query":"needle", "since":timestamp(0), "limit":1});
+    let first = search_parent(params, context.clone()).await.expect("parent search");
+    assert_eq!(matched_contents(&first), vec!["needle 5"]);
+    let cursor = details(&first)["nextCursor"].clone();
+    manager
+        .lock()
+        .expect("session manager lock")
+        .append_message(user_message("Continue searching for needle", 10))
+        .expect("append parent match");
+    let second = search_parent(
+        json!({"query":"needle", "since":timestamp(0), "limit":1, "cursor":cursor}),
+        context,
+    )
+    .await
+    .expect("parent continuation");
+    assert_eq!(matched_contents(&second), vec!["needle 4"]);
+}
+
+#[tokio::test]
+async fn parent_search_omits_abandoned_branch_entries() {
+    let (_temp_dir, mut manager) = manager_fixture();
+    let root = manager
+        .append_message(user_message("needle root", 0))
+        .expect("append root");
+    manager
+        .append_message(user_message("needle active one", 1))
+        .expect("append active one");
+    let leaf = manager
+        .append_message(user_message("needle active two", 2))
+        .expect("append active two");
+    manager.branch(&root).expect("branch to root");
+    manager
+        .append_message(user_message("needle abandoned", 3))
+        .expect("append abandoned entry");
+    manager.branch(&leaf).expect("restore active leaf");
+    manager
+        .append_message(user_message("active branch end", 4))
+        .expect("append active leaf");
+    manager.persist_for_recovery().expect("persist parent");
+    let path = manager.get_session_file().cloned().expect("parent path");
+    let context = parent_context(Some(path), Some("child")).await;
+
+    let active = search_parent(json!({"query":"needle"}), context.clone())
+        .await
+        .expect("search active parent branch");
+    assert_eq!(details(&active)["totalMatches"], json!(3));
+    assert_eq!(
+        matched_contents(&active),
+        vec!["needle active two", "needle active one", "needle root"]
+    );
+    let abandoned = search_parent(json!({"query":"needle abandoned"}), context)
+        .await
+        .expect("search abandoned parent branch");
+    assert_eq!(details(&abandoned)["totalMatches"], json!(0));
+}
+
+#[tokio::test]
+async fn parent_search_requires_child_identity_and_a_persisted_parent() {
+    let (_temp_dir, _manager, path) = timestamped_fixture(2);
+    let tool_params = json!({"query":"needle", "since":timestamp(0)});
+    let no_child = parent_context(Some(path), None).await;
+    assert_eq!(
+        search_parent(tool_params.clone(), no_child)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "search_parent_session_history is only available to child agents"
+    );
+    let no_parent = parent_context(None, Some("child")).await;
+    assert_eq!(
+        search_parent(tool_params, no_parent).await.unwrap_err().to_string(),
+        "search_parent_session_history requires a persisted parent session"
     );
 }

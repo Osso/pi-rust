@@ -110,6 +110,7 @@ pub struct TestContextBuilder {
     agent_id: Option<JsString>,
     requires_agent_id: bool,
     no_supervisor: bool,
+    multi_agent_store: Option<Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>>,
     model_registry: Option<Arc<ModelRegistry>>,
     provider_actions: Option<ProviderActions>,
     model: Option<pi_ai::types::Model>,
@@ -126,6 +127,7 @@ impl TestContextBuilder {
             agent_id: None,
             requires_agent_id: false,
             no_supervisor: false,
+            multi_agent_store: None,
             model_registry: None,
             provider_actions: None,
             model: None,
@@ -159,6 +161,11 @@ impl TestContextBuilder {
 
     pub fn no_supervisor(mut self, no_supervisor: bool) -> Self {
         self.no_supervisor = no_supervisor;
+        self
+    }
+
+    pub fn multi_agent_store(mut self, store: Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>) -> Self {
+        self.multi_agent_store = Some(store);
         self
     }
 
@@ -205,6 +212,7 @@ impl TestContextBuilder {
                     self.requires_agent_id,
                     self.no_supervisor,
                     self.model,
+                    self.multi_agent_store,
                 ),
                 self.provider_actions,
             )
@@ -262,6 +270,7 @@ fn context_actions(
     requires_agent_id: bool,
     no_supervisor: bool,
     model: Option<pi_ai::types::Model>,
+    multi_agent_store: Option<Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>>,
 ) -> ExtensionContextActions {
     ExtensionContextActions {
         get_model: Arc::new(move || model.clone()),
@@ -284,7 +293,10 @@ fn context_actions(
         register_supervisor_review_cancellation: None,
         get_no_supervisor: Some(Arc::new(move || no_supervisor)),
         get_multi_agent_requires_agent_id: Some(Arc::new(move || requires_agent_id)),
-        get_multi_agent_store: None,
+        get_multi_agent_store: multi_agent_store.map(|store| {
+            Arc::new(move || Some(Arc::clone(&store)))
+                as Arc<dyn Fn() -> Option<Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>> + Send + Sync>
+        }),
         get_tool_detach_registry: None,
         compact: Arc::new(|_| {}),
         get_system_prompt: Arc::new(JsString::default),

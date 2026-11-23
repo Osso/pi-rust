@@ -21,25 +21,40 @@ use crate::core::extensions::types::{
     ExtensionContext, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, infallible_render_call,
     infallible_render_result,
 };
-use crate::core::session_manager::SessionEntry;
+use crate::core::readonly_session_manager::ReadonlySessionManager;
+use crate::core::session_manager::{SessionEntry, SessionManager};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 
 const DEFAULT_LIMIT: usize = 20;
+const MAX_LIMIT: usize = 50;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub const NAME: &str = "search_current_session_history";
 pub const LABEL: &str = "search_current_session_history";
 pub const DESCRIPTION: &str = "Search conversational content in the current persisted session's active branch, including full entries hidden from model context by compaction.";
 pub const PROMPT_SNIPPET: &str = "Search the current stored session history after compaction";
-pub const PROMPT_GUIDELINES: [&str; 2] = [
+pub const PARENT_NAME: &str = "search_parent_session_history";
+pub const PARENT_LABEL: &str = "search_parent_session_history";
+pub const PARENT_DESCRIPTION: &str = "Child agents only: read-only search of the direct parent session's persisted active branch, such as the parent's user messages, tool calls, and results.";
+pub const PARENT_PROMPT_SNIPPET: &str = "Search the parent session's stored history (child agents only)";
+pub const PROMPT_GUIDELINES: [&str; 3] = [
     "Use search_current_session_history to recover details from the current session that may have been omitted by compaction.",
-    "Matching includes user and assistant text, tool-call names and arguments, tool results, custom messages, and summaries; excludes thinking, signatures, and this tool's own calls and results.",
+    "Matching includes user and assistant text, tool-call names and arguments, tool results, custom messages, and summaries; excludes thinking, signatures, and history-search calls and results.",
+    "Use since and/or until ISO timestamps to restrict evidence by entry time and return newest matches first; reuse the same bounds with a returned cursor.",
+];
+pub const PARENT_PROMPT_GUIDELINES: [&str; 3] = [
+    "Use search_parent_session_history when a task needs evidence of what the parent session did or was asked; it cannot read other sessions.",
+    "Matching includes user and assistant text, tool-call names and arguments, tool results, custom messages, and summaries; excludes thinking, signatures, and history-search calls and results.",
+    "Use since and/or until ISO timestamps to restrict evidence by entry time and return newest matches first; reuse the same bounds with a returned cursor.",
 ];
 
 #[derive(Debug, Deserialize)]
 struct SearchCurrentSessionHistoryParams {
     query: JsString,
     context_entries: Option<i64>,
-    limit: Option<i64>,
+    limit: Option<f64>,
+    since: Option<JsString>,
+    until: Option<JsString>,
     cursor: Option<JsString>,
 }
 
@@ -60,7 +75,8 @@ struct SessionHistorySearchEntry {
     role: JsString,
     content: Value,
     matched: bool,
-    compacted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compacted: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,13 +90,72 @@ struct SearchCurrentSessionHistoryDetails {
     entries: Vec<SessionHistorySearchEntry>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchSourceKind {
+    CurrentSession,
+    ParentSession,
+}
+
+impl SearchSourceKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::CurrentSession => NAME,
+            Self::ParentSession => PARENT_NAME,
+        }
+    }
+
+    fn no_match_text(self) -> &'static str {
+        match self {
+            Self::CurrentSession => "No matches found in current session history.",
+            Self::ParentSession => "No matches found in parent session history.",
+        }
+    }
+}
+
+enum HistorySession {
+    Current(ReadonlySessionManager),
+    Parent(JsString),
+}
+
+struct HistorySearchSource {
+    kind: SearchSourceKind,
+    session: HistorySession,
+    context_entry_ids: Option<HashSet<JsString>>,
+}
+
+struct HistorySearchOptions {
+    normalized_query: JsString,
+    since: Option<f64>,
+    until: Option<f64>,
+    newest_first: bool,
+    limit: usize,
+    context_entries: i64,
+    cursor_offset: usize,
+}
+
 /// `createSearchCurrentSessionHistoryToolDefinition()`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SearchCurrentSessionHistoryTool;
+#[derive(Debug, Clone, Copy)]
+pub struct SearchCurrentSessionHistoryTool {
+    source: SearchSourceKind,
+}
+
+impl Default for SearchCurrentSessionHistoryTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SearchCurrentSessionHistoryTool {
     pub fn new() -> Self {
-        Self
+        Self {
+            source: SearchSourceKind::CurrentSession,
+        }
+    }
+
+    fn parent() -> Self {
+        Self {
+            source: SearchSourceKind::ParentSession,
+        }
     }
 }
 
@@ -104,11 +179,19 @@ pub fn parameters() -> &'static SchemaValue {
                     "type": "integer",
                     "description": "Maximum matching entries to return. Defaults to 20.",
                     "minimum": 1,
-                    "maximum": 50
+                    "maximum": MAX_LIMIT
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Inclusive ISO timestamp with timezone: return entries at or after this time."
+                },
+                "until": {
+                    "type": "string",
+                    "description": "Inclusive ISO timestamp with timezone: return entries at or before this time."
                 },
                 "cursor": {
                     "type": "string",
-                    "description": "Pagination cursor returned by a previous search."
+                    "description": "Pagination cursor returned by a previous search with the same bounds."
                 }
             },
             "required": ["query"]
@@ -131,6 +214,10 @@ fn collect_argument_texts(value: &Value, texts: &mut Vec<JsString>) {
     }
 }
 
+fn is_history_search_tool(name: Option<&JsString>) -> bool {
+    name == Some(&JsString::from(NAME)) || name == Some(&JsString::from(PARENT_NAME))
+}
+
 fn collect_search_texts(content: &Value) -> Vec<JsString> {
     if let Some(text) = content.as_string() {
         return vec![text.clone()];
@@ -140,9 +227,7 @@ fn collect_search_texts(content: &Value) -> Vec<JsString> {
         let kind = block["type"].as_string();
         if kind == Some(&JsString::from("text")) {
             texts.push(block["text"].as_string().cloned().unwrap_or_default());
-        } else if kind == Some(&JsString::from("toolCall"))
-            && block["name"].as_string() != Some(&JsString::from("search_current_session_history"))
-        {
+        } else if kind == Some(&JsString::from("toolCall")) && !is_history_search_tool(block["name"].as_string()) {
             texts.push(block["name"].as_string().cloned().unwrap_or_default());
             collect_argument_texts(&block["arguments"], &mut texts);
         }
@@ -152,9 +237,7 @@ fn collect_search_texts(content: &Value) -> Vec<JsString> {
 
 fn collect_message_search_texts(message: &Value, content: &Value) -> Vec<JsString> {
     let role = message["role"].as_string();
-    if role == Some(&JsString::from("toolResult"))
-        && message["toolName"].as_string() == Some(&JsString::from("search_current_session_history"))
-    {
+    if role == Some(&JsString::from("toolResult")) && is_history_search_tool(message["toolName"].as_string()) {
         return Vec::new();
     }
     if role == Some(&JsString::from("bashExecution")) {
@@ -206,21 +289,220 @@ fn searchable_entry(entry: &SessionEntry) -> Option<SearchableSessionEntry> {
     })
 }
 
-fn parse_cursor(cursor: Option<&JsString>) -> Result<usize, ToolError> {
+fn digits(bytes: &[u8], start: usize, count: usize) -> Option<u32> {
+    bytes
+        .get(start..start.checked_add(count)?)?
+        .iter()
+        .try_fold(0u32, |value, byte| {
+            byte.is_ascii_digit().then(|| value * 10 + u32::from(*byte - b'0'))
+        })
+}
+
+fn has_iso_timestamp_syntax(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20
+        || bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || bytes.get(10) != Some(&b'T')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return false;
+    }
+    let (Some(_year), Some(_month), Some(_day), Some(hour), Some(minute), Some(second)) = (
+        digits(bytes, 0, 4),
+        digits(bytes, 5, 2),
+        digits(bytes, 8, 2),
+        digits(bytes, 11, 2),
+        digits(bytes, 14, 2),
+        digits(bytes, 17, 2),
+    ) else {
+        return false;
+    };
+    if hour > 23 || minute > 59 || second > 59 {
+        return false;
+    }
+
+    let mut index = 19;
+    if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        let fraction_start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        if index == fraction_start {
+            return false;
+        }
+    }
+    match bytes.get(index) {
+        Some(b'Z') => index += 1,
+        Some(b'+') | Some(b'-') => {
+            let Some(offset_hour) = digits(bytes, index + 1, 2) else {
+                return false;
+            };
+            if bytes.get(index + 3) != Some(&b':') {
+                return false;
+            }
+            let Some(offset_minute) = digits(bytes, index + 4, 2) else {
+                return false;
+            };
+            if offset_hour > 23 || offset_minute > 59 {
+                return false;
+            }
+            index += 6;
+        }
+        _ => return false,
+    }
+    index == bytes.len()
+}
+
+fn parse_time_bound(tool_name: &str, name: &str, value: Option<&JsString>) -> Result<Option<f64>, ToolError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let invalid_format = || ToolError::new(format!("{tool_name} {name} must be an ISO timestamp with a timezone"));
+    let Ok(value_utf8) = value.to_utf8() else {
+        return Err(invalid_format());
+    };
+    if !has_iso_timestamp_syntax(&value_utf8) {
+        return Err(invalid_format());
+    }
+    let timestamp = pi_js_compat::date::date_parse_utf16(value.units());
+    if !timestamp.is_finite() {
+        return Err(invalid_format());
+    }
+    let day = &value_utf8[..10];
+    let midnight = pi_js_compat::date::date_parse(&format!("{day}T00:00:00Z"));
+    let Some(midnight) = pi_js_compat::date::time_clip_millis(midnight) else {
+        return Err(ToolError::new(format!(
+            "{tool_name} {name} must be a valid ISO timestamp"
+        )));
+    };
+    let Some(fields) = pi_js_compat::date::utc_date_fields(midnight) else {
+        return Err(ToolError::new(format!(
+            "{tool_name} {name} must be a valid ISO timestamp"
+        )));
+    };
+    let year = digits(value_utf8.as_bytes(), 0, 4).ok_or_else(invalid_format)? as i64;
+    let month = digits(value_utf8.as_bytes(), 5, 2).ok_or_else(invalid_format)? as i64;
+    let date = digits(value_utf8.as_bytes(), 8, 2).ok_or_else(invalid_format)? as i64;
+    if fields.year != year || fields.month + 1 != month || fields.day != date {
+        return Err(ToolError::new(format!(
+            "{tool_name} {name} must be a valid ISO timestamp"
+        )));
+    }
+    Ok(Some(timestamp))
+}
+
+fn cursor_scope(options: &HistorySearchOptions) -> String {
+    let value = Value::Array(vec![
+        Value::String(options.normalized_query.clone()),
+        options.since.map_or(Value::Null, Value::Number),
+        options.until.map_or(Value::Null, Value::Number),
+    ]);
+    pi_js_compat::js_json::stringify_lossless(&value)
+}
+
+fn parse_cursor(
+    tool_name: &str,
+    cursor: Option<&JsString>,
+    options: &HistorySearchOptions,
+) -> Result<usize, ToolError> {
     let Some(cursor) = cursor else {
         return Ok(0);
     };
-    if cursor.is_empty()
-        || !cursor
-            .units()
-            .iter()
-            .all(|unit| (u16::from(b'0')..=u16::from(b'9')).contains(unit))
-    {
-        return Err(ToolError::new(
-            "search_current_session_history cursor must be a non-negative integer cursor",
-        ));
+    if !options.newest_first {
+        if cursor.is_empty()
+            || !cursor
+                .units()
+                .iter()
+                .all(|unit| (u16::from(b'0')..=u16::from(b'9')).contains(unit))
+        {
+            return Err(ToolError::new(format!(
+                "{tool_name} cursor must be a non-negative integer cursor"
+            )));
+        }
+        let offset = cursor
+            .to_utf8()
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|offset| *offset <= MAX_SAFE_INTEGER)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .ok_or_else(|| ToolError::new(format!("{tool_name} cursor must be a non-negative integer cursor")))?;
+        return Ok(offset);
     }
-    Ok(pi_js_compat::number::parse_int(cursor.units(), 10) as usize)
+
+    let invalid = || ToolError::new(format!("{tool_name} cursor is invalid for this bounded search"));
+    let bytes = pi_js_compat::base64::buffer_from_base64(cursor.clone());
+    let decoded = String::from_utf8(bytes).map_err(|_| invalid())?;
+    let value = pi_js_compat::js_json::parse_lossless(decoded).map_err(|_| invalid())?;
+    let Some(items) = value.as_array().filter(|items| items.len() == 2) else {
+        return Err(invalid());
+    };
+    let Some(scope) = items[0].as_string() else {
+        return Err(invalid());
+    };
+    let offset = match &items[1] {
+        Value::Number(offset)
+            if offset.is_finite() && offset.fract() == 0.0 && *offset >= 0.0 && *offset <= MAX_SAFE_INTEGER as f64 =>
+        {
+            *offset as usize
+        }
+        _ => {
+            return Err(ToolError::new(format!(
+                "{tool_name} cursor does not match this query and date bounds"
+            )));
+        }
+    };
+    if scope.to_utf8().ok().as_deref() != Some(cursor_scope(options).as_str()) {
+        return Err(ToolError::new(format!(
+            "{tool_name} cursor does not match this query and date bounds"
+        )));
+    }
+    Ok(offset)
+}
+
+fn parse_search_options(
+    tool_name: &str,
+    params: &SearchCurrentSessionHistoryParams,
+) -> Result<HistorySearchOptions, ToolError> {
+    let since = parse_time_bound(tool_name, "since", params.since.as_ref())?;
+    let until = parse_time_bound(tool_name, "until", params.until.as_ref())?;
+    if since.zip(until).is_some_and(|(since, until)| since > until) {
+        return Err(ToolError::new(format!("{tool_name} since must be at or before until")));
+    }
+    let requested_limit = params.limit.unwrap_or(DEFAULT_LIMIT as f64);
+    if !requested_limit.is_finite()
+        || requested_limit.fract() != 0.0
+        || requested_limit < 1.0
+        || requested_limit > MAX_SAFE_INTEGER as f64
+    {
+        return Err(ToolError::new(format!("{tool_name} limit must be a positive integer")));
+    }
+    let mut options = HistorySearchOptions {
+        normalized_query: params.query.trim().to_lowercase(),
+        since,
+        until,
+        newest_first: since.is_some() || until.is_some(),
+        limit: (requested_limit as usize).min(MAX_LIMIT),
+        context_entries: params.context_entries.unwrap_or(0),
+        cursor_offset: 0,
+    };
+    options.cursor_offset = parse_cursor(tool_name, params.cursor.as_ref(), &options)?;
+    Ok(options)
+}
+
+fn is_within_bounds(entry: &SessionEntry, options: &HistorySearchOptions) -> bool {
+    if !options.newest_first {
+        return true;
+    }
+    let Some(timestamp) = entry.timestamp() else {
+        return false;
+    };
+    let timestamp = pi_js_compat::date::date_parse_utf16(timestamp.units());
+    timestamp.is_finite()
+        && options.since.is_none_or(|since| timestamp >= since)
+        && options.until.is_none_or(|until| timestamp <= until)
 }
 
 fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: usize) -> HashSet<usize> {
@@ -236,25 +518,194 @@ fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: 
     indexes
 }
 
-fn require_persisted_session(context: &ExtensionContext) -> Result<(), ToolError> {
-    let session = context
-        .session_manager()
-        .map_err(|error| ToolError::new(error.message))?;
-    if session.get_session_file().is_none() {
-        return Err(ToolError::new(
-            "search_current_session_history requires a persisted current session",
-        ));
+fn resolve_history_source(
+    kind: SearchSourceKind,
+    context: Option<&ExtensionContext>,
+) -> Result<HistorySearchSource, ToolError> {
+    let Some(context) = context else {
+        return Err(ToolError::new(match kind {
+            SearchSourceKind::CurrentSession => "search_current_session_history requires a persisted current session",
+            SearchSourceKind::ParentSession => "search_parent_session_history is only available to child agents",
+        }));
+    };
+    match kind {
+        SearchSourceKind::CurrentSession => {
+            let session = context
+                .session_manager()
+                .map_err(|error| ToolError::new(error.message))?;
+            if session.get_session_file().is_none_or(JsString::is_empty) {
+                return Err(ToolError::new(
+                    "search_current_session_history requires a persisted current session",
+                ));
+            }
+            let context_entry_ids = session
+                .build_context_entries()
+                .iter()
+                .filter_map(|entry| entry.id().cloned())
+                .collect();
+            Ok(HistorySearchSource {
+                kind,
+                session: HistorySession::Current(session),
+                context_entry_ids: Some(context_entry_ids),
+            })
+        }
+        SearchSourceKind::ParentSession => {
+            let agent_id = context
+                .multi_agent_agent_id()
+                .map_err(|error| ToolError::new(error.message))?;
+            if !agent_id.is_some_and(|agent_id| !agent_id.is_empty()) {
+                return Err(ToolError::new(
+                    "search_parent_session_history is only available to child agents",
+                ));
+            }
+            let parent_session_path = context
+                .multi_agent_store()
+                .map_err(|error| ToolError::new(error.message))?
+                .and_then(|store| store.get_persistence_target())
+                .map(|target| target.session_path)
+                .filter(|path| !path.is_empty())
+                .ok_or_else(|| ToolError::new("search_parent_session_history requires a persisted parent session"))?;
+            Ok(HistorySearchSource {
+                kind,
+                session: HistorySession::Parent(parent_session_path),
+                context_entry_ids: None,
+            })
+        }
     }
-    Ok(())
+}
+
+impl HistorySearchSource {
+    fn read_history_reverse(&self) -> Result<Vec<SessionEntry>, ToolError> {
+        match &self.session {
+            HistorySession::Current(manager) => crate::core::session_history::read_session_history_reverse(
+                manager.get_branch(None),
+                manager.get_session_file().cloned(),
+            )
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|cause| ToolError::new(cause.message())),
+            HistorySession::Parent(path) => {
+                let manager =
+                    SessionManager::open_read_only(path, None).map_err(|cause| ToolError::new(cause.message()))?;
+                crate::core::session_history::read_session_history_reverse(
+                    manager.get_branch(None),
+                    manager.get_session_file().cloned(),
+                )
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|cause| ToolError::new(cause.message()))
+            }
+        }
+    }
+}
+
+fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usize) -> JsString {
+    let value = Value::Array(vec![
+        Value::String(cursor_scope(options).into()),
+        Value::Number(remaining_matches as f64),
+    ]);
+    let encoded = pi_js_compat::base64::buffer_to_base64(pi_js_compat::js_json::stringify_lossless(&value).as_bytes());
+    encoded.replace('+', "-").replace('/', "_").trim_end_matches('=').into()
+}
+
+fn execute_search(
+    source: HistorySearchSource,
+    params: SearchCurrentSessionHistoryParams,
+) -> Result<AgentToolResult, ToolError> {
+    let query = params.query.trim();
+    if query.is_empty() {
+        return Err(ToolError::new(format!(
+            "{} query must not be empty",
+            source.kind.name()
+        )));
+    }
+    let options = parse_search_options(source.kind.name(), &params)?;
+    let history = source.read_history_reverse()?;
+    let mut searchable_entries: Vec<SearchableSessionEntry> = history
+        .iter()
+        .filter(|entry| is_within_bounds(entry, &options))
+        .filter_map(searchable_entry)
+        .collect();
+    if !options.newest_first {
+        searchable_entries.reverse();
+    }
+    let mut ordered_match_indexes: Vec<usize> = searchable_entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            entry
+                .search_texts
+                .iter()
+                .any(|text| text.to_lowercase().contains(&options.normalized_query))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let total_matches = ordered_match_indexes.len();
+    let offset = if options.newest_first && params.cursor.is_some() {
+        total_matches.saturating_sub(options.cursor_offset)
+    } else {
+        options.cursor_offset
+    };
+    let page_end = offset.saturating_add(options.limit).min(total_matches);
+    let page_match_indexes: Vec<usize> = ordered_match_indexes
+        .get(offset.min(total_matches)..page_end)
+        .unwrap_or_default()
+        .to_vec();
+    let included_indexes = selected_indexes(&page_match_indexes, options.context_entries, searchable_entries.len());
+    let match_index_set: HashSet<usize> = page_match_indexes.iter().copied().collect();
+    let entry_indexes: Vec<usize> = (0..searchable_entries.len()).collect();
+    let entries = entry_indexes
+        .into_iter()
+        .filter(|index| included_indexes.contains(index))
+        .map(|index| {
+            let searchable = &searchable_entries[index];
+            let entry_id = searchable.entry.id().cloned().unwrap_or_default();
+            SessionHistorySearchEntry {
+                id: entry_id.clone(),
+                timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
+                entry_type: searchable.entry.entry_type().to_owned(),
+                role: searchable.role.clone(),
+                content: searchable.content.clone(),
+                matched: match_index_set.contains(&index),
+                compacted: source
+                    .context_entry_ids
+                    .as_ref()
+                    .map(|context_entry_ids| !context_entry_ids.contains(&entry_id)),
+            }
+        })
+        .collect();
+    let next_offset = offset.saturating_add(page_match_indexes.len());
+    let next_cursor = (next_offset < total_matches).then(|| {
+        if options.newest_first {
+            encode_bounded_cursor(&options, total_matches - next_offset)
+        } else {
+            next_offset.to_string().into()
+        }
+    });
+    let details = SearchCurrentSessionHistoryDetails {
+        query,
+        total_matches,
+        returned_matches: page_match_indexes.len(),
+        next_cursor,
+        entries,
+    };
+    let details_value = pi_js_compat::js_json::to_value(&details).map_err(|error| ToolError::new(error.to_string()))?;
+    let text = if total_matches == 0 {
+        source.kind.no_match_text().to_owned()
+    } else {
+        pi_js_compat::js_json::stringify_lossless_pretty(&details_value)
+    };
+    Ok(text_result(text, details_value))
 }
 
 impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
     fn name(&self) -> &str {
-        NAME
+        self.source.name()
     }
 
     fn description(&self) -> pi_js_compat::js_json::JsString {
-        DESCRIPTION.into()
+        match self.source {
+            SearchSourceKind::CurrentSession => DESCRIPTION.into(),
+            SearchSourceKind::ParentSession => PARENT_DESCRIPTION.into(),
+        }
     }
 
     fn parameters(&self) -> &SchemaValue {
@@ -262,7 +713,10 @@ impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
     }
 
     fn label(&self) -> pi_js_compat::js_json::JsString {
-        LABEL.into()
+        match self.source {
+            SearchSourceKind::CurrentSession => LABEL.into(),
+            SearchSourceKind::ParentSession => PARENT_LABEL.into(),
+        }
     }
 
     fn execution_mode(&self) -> Option<ToolExecutionMode> {
@@ -278,94 +732,17 @@ impl ContextTool<Option<ExtensionContext>> for SearchCurrentSessionHistoryTool {
         context: Option<ExtensionContext>,
         _execution: Option<AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
+        let source_kind = self.source;
         Box::pin(async move {
-            let context = context
-                .ok_or_else(|| ToolError::new("search_current_session_history requires a persisted current session"))?;
-            require_persisted_session(&context)?;
-            let session = context
-                .session_manager()
-                .map_err(|error| ToolError::new(error.message))?;
-            let manager = session;
+            let source = resolve_history_source(source_kind, context.as_ref())?;
             let params: SearchCurrentSessionHistoryParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            let query = params.query.trim();
-            if query.is_empty() {
-                return Err(ToolError::new("search_current_session_history query must not be empty"));
-            }
-
-            let mut history = crate::core::session_history::read_session_history_reverse(
-                manager.get_branch(None),
-                manager.get_session_file(),
-            )
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|cause| ToolError::new(cause.message()))?;
-            history.reverse();
-            let searchable_entries: Vec<SearchableSessionEntry> = history.iter().filter_map(searchable_entry).collect();
-            let normalized_query = query.to_lowercase();
-            let all_match_indexes: Vec<usize> = searchable_entries
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| {
-                    entry
-                        .search_texts
-                        .iter()
-                        .any(|text| text.to_lowercase().contains(&normalized_query))
-                })
-                .map(|(index, _)| index)
-                .collect();
-            let cursor = parse_cursor(params.cursor.as_ref())?;
-            let limit = usize::try_from(params.limit.unwrap_or(DEFAULT_LIMIT as i64).max(0)).unwrap_or(0);
-            let page_end = cursor.saturating_add(limit).min(all_match_indexes.len());
-            let page_match_indexes: Vec<usize> = all_match_indexes
-                .get(cursor.min(all_match_indexes.len())..page_end)
-                .unwrap_or_default()
-                .to_vec();
-            let context_entries = params.context_entries.unwrap_or(0);
-            let included_indexes = selected_indexes(&page_match_indexes, context_entries, searchable_entries.len());
-            let match_index_set: HashSet<usize> = page_match_indexes.iter().copied().collect();
-            let context_entry_ids: HashSet<JsString> = manager
-                .build_context_entries()
-                .iter()
-                .filter_map(|entry| entry.id().cloned())
-                .collect();
-            let entries: Vec<SessionHistorySearchEntry> = searchable_entries
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| included_indexes.contains(index))
-                .map(|(index, searchable)| {
-                    let entry_id = searchable.entry.id().cloned().unwrap_or_default();
-                    SessionHistorySearchEntry {
-                        id: entry_id.clone(),
-                        timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
-                        entry_type: searchable.entry.entry_type().to_owned(),
-                        role: searchable.role.clone(),
-                        content: searchable.content.clone(),
-                        matched: match_index_set.contains(&index),
-                        compacted: !context_entry_ids.contains(&entry_id),
-                    }
-                })
-                .collect();
-            let next_offset = cursor.saturating_add(page_match_indexes.len());
-            let next_cursor = (next_offset < all_match_indexes.len()).then(|| next_offset.to_string().into());
-            let details = SearchCurrentSessionHistoryDetails {
-                query: query.to_owned(),
-                total_matches: all_match_indexes.len(),
-                returned_matches: page_match_indexes.len(),
-                next_cursor,
-                entries,
-            };
-            let details_value = pi_js_compat::js_json::to_value(&details).expect("search details must serialize");
-            let text = if all_match_indexes.is_empty() {
-                "No matches found in current session history.".to_owned()
-            } else {
-                pi_js_compat::js_json::stringify_lossless_pretty(&details_value)
-            };
-            Ok(text_result(text, details_value))
+            execute_search(source, params)
         })
     }
 }
 
-fn format_call(args: &JsValue, theme: &Theme) -> JsString {
+fn format_call(args: &JsValue, theme: &Theme, tool_name: &str) -> JsString {
     let query = match args.get("query") {
         None | Some(Value::Null) => Value::String(String::new().into()),
         Some(query) => query.clone(),
@@ -373,14 +750,18 @@ fn format_call(args: &JsValue, theme: &Theme) -> JsString {
     let query = pi_js_compat::js_json::stringify_lossless(&query);
     js_format!(
         "{} {}",
-        theme.fg(ThemeColor::ToolTitle, theme.bold("search_current_session_history")),
+        theme.fg(ThemeColor::ToolTitle, theme.bold(tool_name)),
         theme.fg(ThemeColor::Accent, &query)
     )
 }
 
 /// `renderCall` for the search_current_session_history tool.
 pub fn render_call(args: &JsValue, theme: &Theme, context: &ToolRenderContext) -> ComponentRef {
-    super::render_text_component(context, format_call(args, theme))
+    super::render_text_component(context, format_call(args, theme, NAME))
+}
+
+fn render_parent_call(args: &JsValue, theme: &Theme, context: &ToolRenderContext) -> ComponentRef {
+    super::render_text_component(context, format_call(args, theme, PARENT_NAME))
 }
 
 /// `renderResult` for the search_current_session_history tool.
@@ -393,15 +774,34 @@ pub fn render_result(
     super::render_text_component(context, super::render_tool_output(result, theme))
 }
 
-/// `createSearchCurrentSessionHistoryToolDefinition()`.
-pub fn create_search_current_session_history_tool_definition() -> ToolDefinition {
-    let mut definition =
-        crate::core::extensions::wrapper::context_tool_definition(Arc::new(SearchCurrentSessionHistoryTool::new()));
-    definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
-    definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
-    definition.render_call = Some(infallible_render_call(render_call));
+fn create_tool_definition(source: SearchSourceKind) -> ToolDefinition {
+    let tool = match source {
+        SearchSourceKind::CurrentSession => SearchCurrentSessionHistoryTool::new(),
+        SearchSourceKind::ParentSession => SearchCurrentSessionHistoryTool::parent(),
+    };
+    let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(tool));
+    let (prompt_snippet, prompt_guidelines) = match source {
+        SearchSourceKind::CurrentSession => (PROMPT_SNIPPET, &PROMPT_GUIDELINES[..]),
+        SearchSourceKind::ParentSession => (PARENT_PROMPT_SNIPPET, &PARENT_PROMPT_GUIDELINES[..]),
+    };
+    definition.prompt_snippet = Some(prompt_snippet.into());
+    definition.prompt_guidelines = Some(prompt_guidelines.iter().map(|line| (*line).into()).collect());
+    definition.render_call = Some(match source {
+        SearchSourceKind::CurrentSession => infallible_render_call(render_call),
+        SearchSourceKind::ParentSession => infallible_render_call(render_parent_call),
+    });
     definition.render_result = Some(infallible_render_result(render_result));
     definition
+}
+
+/// `createSearchCurrentSessionHistoryToolDefinition()`.
+pub fn create_search_current_session_history_tool_definition() -> ToolDefinition {
+    create_tool_definition(SearchSourceKind::CurrentSession)
+}
+
+/// `createSearchParentSessionHistoryToolDefinition()`.
+pub fn create_search_parent_session_history_tool_definition() -> ToolDefinition {
+    create_tool_definition(SearchSourceKind::ParentSession)
 }
 
 #[cfg(test)]
@@ -412,11 +812,40 @@ mod js_value_tests {
     fn raw_cursor_reaches_explicit_numeric_validation_without_json_narrowing() {
         let value = pi_js_compat::js_json::parse_lossless(r#"{"query":"needle","cursor":"offset-\ud800"}"#).unwrap();
         let params: SearchCurrentSessionHistoryParams = pi_js_compat::js_json::from_value(&value).unwrap();
-        let error = parse_cursor(params.cursor.as_ref()).unwrap_err();
+        let options = HistorySearchOptions {
+            normalized_query: "needle".into(),
+            since: None,
+            until: None,
+            newest_first: false,
+            limit: DEFAULT_LIMIT,
+            context_entries: 0,
+            cursor_offset: 0,
+        };
+        let error = parse_cursor(NAME, params.cursor.as_ref(), &options).unwrap_err();
         assert_eq!(
             error.message,
             "search_current_session_history cursor must be a non-negative integer cursor"
         );
+    }
+
+    #[test]
+    fn parent_definition_exposes_the_child_only_search_contract() {
+        let definition = create_search_parent_session_history_tool_definition();
+        assert_eq!(definition.name, PARENT_NAME);
+        assert_eq!(definition.label, PARENT_LABEL);
+        assert_eq!(definition.description, PARENT_DESCRIPTION);
+        assert_eq!(definition.prompt_snippet, Some(PARENT_PROMPT_SNIPPET.into()));
+        assert_eq!(
+            definition.prompt_guidelines,
+            Some(
+                PARENT_PROMPT_GUIDELINES
+                    .iter()
+                    .map(|line| JsString::from(*line))
+                    .collect()
+            )
+        );
+        assert_eq!(definition.parameters, parameters().clone());
+        assert_eq!(definition.execution_mode, Some(ToolExecutionMode::Parallel));
     }
 
     #[test]

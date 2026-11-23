@@ -22,6 +22,21 @@ Verifier corrections at `9bb38edf`: 30 reopened-session queries plus three live-
 
 Search-entry IDs/timestamps/type tags, context-ID sets and pagination cursor strings now use `JsString`. Cursor text deserializes losslessly, is explicitly rejected unless its UTF-16 units are ASCII digits, then crosses the numeric-offset boundary through the native number parser. Native history errors propagate through `SessionManagerError::message`; call rendering no longer formats native theme text with scalar `format!`.
 
-`js_value_tests::raw_cursor_reaches_explicit_numeric_validation_without_json_narrowing` is added but unexecuted pending coding-library compilation. Earlier source proof above does not cover this checkpoint yet.
+`js_value_tests::raw_cursor_reaches_explicit_numeric_validation_without_json_narrowing` is covered by the current tools-crate unit-test target; the re-pin verification below records whether it passed.
 
 Typed Rust input exclusions remain explicit in [compatibility spec](../../specs/compatibility.md). Lowercasing remains inherited Unicode default mapping; no new locale waiver is claimed. Native generic serde UTF-16 representation edges are not expanded by this lane.
+
+## Re-pin delta: `4f9e6f8a4` → `258073c32`
+
+The old proof above describes the `4f9e6f8a4` contract. It does not establish the new time-bound or parent-session behavior.
+
+| Pinned source delta | Rust mapping | Required proof |
+|---|---|---|
+| `since`/`until`, named `MAX_LIMIT`, revised cursor description | `SearchCurrentSessionHistoryParams`, `parameters`, `parse_search_options` | Current-pin differential for inclusive bounds, invalid dates/ranges, fractional and capped limits; native bounds tests. |
+| `parseTimeBound`, `isWithinBounds`, bounded ordering | `parse_time_bound`, `is_within_bounds`, `execute_search` | Current-pin differential and native tests for UTC offsets, inclusive bounds, newest-first bounded output, chronological unbounded output, and bounded neighbors. |
+| `cursorScope` and bounded cursor parsing/rebasing | `cursor_scope`, `parse_cursor`, `encode_bounded_cursor` | Current-pin cursor differential for scope mismatch, equivalent time-zone bounds, page continuation, and an appended match; native page tests. |
+| Both history-search tool names are excluded from calls/results | `is_history_search_tool`, both content collectors | Current-pin self-traffic query cases for current and parent tools. |
+| `HistorySource`, parent file traversal, optional `compacted` | `HistorySearchSource`, `HistorySession::Parent`, `SessionHistorySearchEntry.compacted` | Native parent-source tests and pinned `search-session-history-date-bounds.test.ts`; output must omit `compacted` for parent entries. |
+| `createSearchParentSessionHistoryToolDefinition` and child default registration | parent factory in this module; minimal registration in `session_factories.rs` | Exact metadata test and `agents_core_session_factories` current-pin registration differential. `child-tools.ts` remains partial: only parent-search registration is included; other additions stay with the extensions lane. |
+
+Current-cycle focused proof is pending. Do not treat earlier `4f9e6f8a4` history-search evidence as proof for this delta.

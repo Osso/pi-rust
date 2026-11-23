@@ -666,14 +666,13 @@ async fn browser_factory_reads_only_the_configured_root_like_frozen() {
                     .unwrap();
             }
             let options = captured.options.lock().unwrap().take().unwrap();
-            let result = (options.custom_tool_definitions[0].execute)(
-                "read".into(),
-                json!({"path":path.to_str().unwrap()}),
-                None,
-                None,
-                None,
-            )
-            .await;
+            let read_tool = options
+                .custom_tool_definitions
+                .iter()
+                .find(|tool| tool.name == "read")
+                .expect("browser read tool");
+            let result =
+                (read_tool.execute)("read".into(), json!({"path":path.to_str().unwrap()}), None, None, None).await;
             let native = match result {
                 Ok(result) => json!({"value":pi_js_compat::js_json::to_value(&result).unwrap()}),
                 Err(error) => json!({"error":error.message}),
