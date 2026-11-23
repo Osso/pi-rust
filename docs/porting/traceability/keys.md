@@ -59,6 +59,13 @@ Differential oracle: `oracle/tui-leaves-oracle.ts` (`keys_parse`, `keys_match`, 
 - `KeyEventType` values are exposed as an enum; the parsed event type is not returned by `parseKey` in either implementation. `isKeyRelease`/`isKeyRepeat` inspect the raw input as in the source.
 - Windows Terminal detection is environment-dependent. Differential tests run without `WT_SESSION`; the local-vs-SSH branch is covered by the pure helper unit test. JavaScript callers passing non-string data/key IDs are excluded by the typed API (decision 2026-08-12).
 
-## Discrepancies
+## Re-pin 258073c32 function-key delta (partial)
 
-None found. All differential parse/match/decode cases agree with the pinned source.
+The pin adds `function-key.ts` and integrates its F1–F12 names and Kitty CSI/tilde sequences into `keys.ts`. Rust implements the parser fallback, function-codepoint naming, modified F-key matching, and F1/F2/F4 repeat/release suffix checks in `keys.rs`. See [function-key traceability](function-key.md).
+
+| Behavior | Rust path | Test |
+|---|---|---|
+| Modified F1–F12 CSI, tilde, and Kitty codepoint forms parse and match | `parse_function_key_sequence`, `format_function_key_name`, `matches_ascii_key` | `parses_and_matches_modified_function_key_sequences` (pending proof) |
+| F1, F2, and F4 repeat/release flags | `is_key_repeat`, `is_key_release` | `recognizes_function_key_repeat_and_release_events` (pending proof) |
+
+The existing differential corpus still proves only its recorded legacy/key cases. Other `keys.ts` re-pin changes remain pending; this row is partial, not complete.
