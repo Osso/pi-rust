@@ -174,7 +174,7 @@ fn tool_call_ids_are_required_only_for_claude_and_gpt_oss() {
 }
 
 #[test]
-fn signed_empty_blocks_are_dropped_without_losing_a_following_tool_call() {
+fn signed_empty_blocks_are_retained_before_a_following_tool_call() {
     let model = model("google-generative-ai", "google", "gemini-3-pro-preview", false);
     let contents = contents(
         &model,
@@ -195,10 +195,14 @@ fn signed_empty_blocks_are_dropped_without_losing_a_following_tool_call() {
     let model_turn = contents.iter().find(|c| c["role"] == "model").unwrap();
     assert_eq!(
         model_turn["parts"],
-        json!([{
-            "functionCall":{"name":"bash","args":{"command":"ls"}},
-            "thoughtSignature":"skip_thought_signature_validator"
-        }])
+        json!([
+            {"thought":true,"text":"","thoughtSignature":VALID_SIG},
+            {"text":"","thoughtSignature":VALID_SIG},
+            {
+                "functionCall":{"name":"bash","args":{"command":"ls"}},
+                "thoughtSignature":"skip_thought_signature_validator"
+            }
+        ])
     );
 }
 
