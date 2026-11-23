@@ -9,20 +9,22 @@ use std::collections::BTreeMap;
 #[test]
 fn restart_consumption_matches_frozen_empty_numeric_and_environment_cleanup_branches() {
     let mut source = oracle::TsOracle::spawn("self-restart-state-oracle.mts", "packages/coding-agent/src");
-    for (session, old_pid, marker) in [
-        ("", "100", "1"),
-        ("/s", "", "1"),
-        ("/s", "100", "1"),
-        ("/s", "42", "1"),
-        ("/s", "0x64", "1"),
-        ("/s", "100.0", "1"),
-        ("/s", "100.5", "1"),
-        ("/s", "NaN", "1"),
-        ("/s", "Infinity", "1"),
-        ("/s", "9007199254740992", "1"),
-        ("/s", "-1", "1"),
-        ("/s", "999", "1"),
-        ("/s", "100", "0"),
+    for (session, old_pid, marker, interrupted_run) in [
+        ("", "100", "1", None),
+        ("/s", "", "1", None),
+        ("/s", "100", "1", Some("1")),
+        ("/s", "42", "1", None),
+        ("/s", "0x64", "1", None),
+        ("/s", "100.0", "1", None),
+        ("/s", "100.5", "1", None),
+        ("/s", "NaN", "1", None),
+        ("/s", "Infinity", "1", None),
+        ("/s", "9007199254740992", "1", None),
+        ("/s", "-1", "1", None),
+        ("/s", "999", "1", None),
+        ("/s", "100", "0", Some("1")),
+        ("/s", "100", "1", Some("true")),
+        ("/s", "100", "1", Some("")),
     ] {
         let mut env: BTreeMap<String, String> = [
             (ENV_SELF_RESTART_REQUEST, marker),
@@ -34,6 +36,9 @@ fn restart_consumption_matches_frozen_empty_numeric_and_environment_cleanup_bran
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
+        if let Some(interrupted_run) = interrupted_run {
+            env.insert(ENV_SELF_RESTART_INTERRUPTED_RUN.into(), interrupted_run.into());
+        }
         let expected = source.request(&json!({"op":"consume","env":env,"currentPid":100,"parentPid":42}));
         let handoff = consume_self_restart_request(&mut env, 100, 42).map(|handoff| {
             let mut value = json!({"sessionFile":handoff.session_file});
@@ -43,12 +48,15 @@ fn restart_consumption_matches_frozen_empty_numeric_and_environment_cleanup_bran
             if let Some(pid) = handoff.old_pid {
                 value["oldPid"] = json!(pid);
             }
+            if let Some(interrupted_run) = handoff.interrupted_run {
+                value["interruptedRun"] = json!(interrupted_run);
+            }
             value
         });
         assert_eq!(
             json!({"handoff":handoff,"env":env}),
             expected,
-            "session {session:?}, pid {old_pid}, marker {marker}"
+            "session {session:?}, pid {old_pid}, marker {marker}, interrupted_run {interrupted_run:?}"
         );
     }
 }
@@ -83,6 +91,7 @@ async fn restart_wait_matches_frozen_zero_current_absent_and_exited_pid_branches
             session_file: "/s".into(),
             prompt: None,
             old_pid: Some(pid),
+            interrupted_run: None,
         });
         if let Some(pid) = old_pid {
             request["handoff"] = json!({"sessionFile":"/s","oldPid":pid});
@@ -137,6 +146,7 @@ fn restart_handoff_clears_frozen_cli_model_overrides_only_when_consumed() {
             session_file: JsString::from("/s"),
             prompt: None,
             old_pid: None,
+            interrupted_run: None,
         };
         apply_self_restart_request(&mut args, consumed.then_some(&handoff));
         let actual = json!({"provider":args.provider,"model":args.model,"thinking":args.thinking.map(|level|format!("{level:?}").to_lowercase())});

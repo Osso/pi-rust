@@ -104,7 +104,6 @@ fn extension_result(
             r#type: CompactionSourceType::Local,
             provider: "faux".to_owned(),
             model: "faux-1".to_owned(),
-            endpoint: None,
         }),
         provider_native: None,
         details: Some(JsValue::from(json!({"origin": "extension"}))),
@@ -417,7 +416,7 @@ async fn run_compact_callback_history(mode: &str) -> JsValue {
     }
     let producer = events.clone();
     let env = env_with(
-        json!({"keepRecentTokens":1}),
+        json!({"keepRecentMessages":1}),
         None,
         Some(Arc::new(move |event| {
             producer
@@ -492,7 +491,7 @@ async fn run_compact_callback_history(mode: &str) -> JsValue {
 #[tokio::test]
 async fn manual_compaction_uses_the_compaction_hook_and_marks_from_hook() {
     let env = env_with(
-        json!({"keepRecentTokens": 1}),
+        json!({"keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event: &CompactionEvent| {
             Some(CompactionEventResult {
@@ -511,7 +510,6 @@ async fn manual_compaction_uses_the_compaction_hook_and_marks_from_hook() {
             r#type: CompactionSourceType::Local,
             provider: "faux".to_owned(),
             model: "faux-1".to_owned(),
-            endpoint: None,
         })
     );
     assert_eq!(
@@ -543,7 +541,7 @@ async fn manual_compaction_uses_the_compaction_hook_and_marks_from_hook() {
 #[tokio::test]
 async fn manual_compaction_preflight_only_cancels_and_forwards_custom_instructions() {
     let env = env_with(
-        json!({"enabled": false, "keepRecentTokens": 1}),
+        json!({"enabled": false, "keepRecentMessages": 1}),
         Some(Arc::new(|event: &SessionBeforeCompactEvent| {
             assert_eq!(
                 event.custom_instructions.as_ref(),
@@ -591,7 +589,7 @@ async fn manual_compaction_preflight_only_cancels_and_forwards_custom_instructio
 async fn resumed_manual_compaction_releases_turn_start_for_streaming_input() {
     use pi_coding_agent::core::agent_session::{PromptOptions, StreamingBehavior};
     let env = env_with(
-        json!({"keepRecentTokens": 1}),
+        json!({"keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -665,7 +663,7 @@ async fn resumed_manual_compaction_releases_turn_start_for_streaming_input() {
 async fn overflow_recovery_resets_when_the_next_user_request_starts_like_frozen() {
     use pi_coding_agent::core::agent_session::PromptOptions;
     let env = env_with(
-        json!({"enabled": false, "keepRecentTokens": 1}),
+        json!({"enabled": false, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -720,7 +718,7 @@ async fn overflow_recovery_resets_when_the_next_user_request_starts_like_frozen(
 async fn percentage_threshold_counts_messages_after_the_usage_anchor_like_frozen() {
     use pi_coding_agent::core::agent_session::PromptOptions;
     let env = env_with(
-        json!({"enabled": false, "thresholdPercent": 50, "reserveTokens": 0, "keepRecentTokens": 1}),
+        json!({"enabled": false, "thresholdTokens": 50, "reserveTokens": 0, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -809,7 +807,7 @@ async fn percentage_threshold_counts_messages_after_the_usage_anchor_like_frozen
 async fn next_turn_refresh_compacts_percentage_context_before_returning_snapshot_like_frozen() {
     use pi_agent_core::agent::types::{AgentContext, AgentMessage, PrepareNextTurnContext};
     let env = env_with(
-        json!({"enabled": false, "thresholdPercent": 50, "reserveTokens": 0, "keepRecentTokens": 1}),
+        json!({"enabled": false, "thresholdTokens": 50, "reserveTokens": 0, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -919,7 +917,7 @@ async fn background_compaction_handler_registration_and_dispatch_preserve_order(
 #[tokio::test]
 async fn manual_compaction_preflight_cancel_reports_cancelled() {
     let env = env_with(
-        json!({"keepRecentTokens": 1}),
+        json!({"keepRecentMessages": 1}),
         Some(Arc::new(|_: &SessionBeforeCompactEvent| {
             Some(SessionBeforeCompactResult { cancel: Some(true) })
         })),
@@ -945,7 +943,7 @@ async fn manual_compaction_preflight_cancel_reports_cancelled() {
 #[tokio::test]
 async fn disabled_builtin_compaction_uses_an_extension_result() {
     let env = env_with(
-        json!({"enabled": false, "keepRecentTokens": 1}),
+        json!({"enabled": false, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event: &CompactionEvent| {
             Some(CompactionEventResult {
@@ -965,7 +963,7 @@ async fn disabled_builtin_compaction_uses_an_extension_result() {
 
 #[tokio::test]
 async fn disabled_builtin_compaction_without_extension_result_fails_explicitly() {
-    let env = env_with(json!({"enabled": false, "keepRecentTokens": 1}), None, None).await;
+    let env = env_with(json!({"enabled": false, "keepRecentMessages": 1}), None, None).await;
 
     let error = env.session.compact(None).await.expect_err("disabled");
     assert_eq!(error.message(), DISABLED_MESSAGE);
@@ -973,7 +971,7 @@ async fn disabled_builtin_compaction_without_extension_result_fails_explicitly()
 
 #[tokio::test]
 async fn local_compaction_marks_the_entry_as_not_from_a_hook() {
-    let env = env_with(json!({"keepRecentTokens": 1}), None, None).await;
+    let env = env_with(json!({"keepRecentMessages": 1}), None, None).await;
     env.faux.set_responses(vec![
         faux_assistant_message("local summary", FauxAssistantMessageOptions::default()).into(),
         faux_assistant_message("local summary", FauxAssistantMessageOptions::default()).into(),
@@ -996,7 +994,7 @@ async fn local_compaction_marks_the_entry_as_not_from_a_hook() {
 #[tokio::test]
 async fn auto_compaction_runs_extension_handlers_when_builtin_is_disabled() {
     let env = env_with(
-        json!({"enabled": false, "keepRecentTokens": 1, "reserveTokens": 99_000}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_000}),
         None,
         Some(Arc::new(|event: &CompactionEvent| {
             Some(CompactionEventResult {
@@ -1029,7 +1027,7 @@ async fn auto_compaction_runs_extension_handlers_when_builtin_is_disabled() {
 #[tokio::test]
 async fn auto_compaction_reports_the_disabled_message_when_no_extension_result_exists() {
     let env = env_with(
-        json!({"enabled": false, "keepRecentTokens": 1, "reserveTokens": 99_000}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_000}),
         None,
         None,
     )
@@ -1063,7 +1061,7 @@ async fn auto_compaction_reports_the_disabled_message_when_no_extension_result_e
 #[tokio::test]
 async fn background_compaction_cache_uses_the_compaction_hook() {
     let env = env_with(
-        json!({"keepRecentTokens": 1, "reserveTokens": 0}),
+        json!({"keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|event: &CompactionEvent| {
             assert_eq!(event.reason, CompactionReason::Threshold);
@@ -1402,7 +1400,7 @@ async fn assert_auto_compaction_hook_matches_frozen(operation: &str) {
     let target: Arc<Mutex<Option<AgentSession>>> = Arc::new(Mutex::new(None));
     let hook_target = Arc::clone(&target);
     let env = env_with(
-        json!({"enabled": false, "thresholdPercent": 50, "reserveTokens": 0}),
+        json!({"enabled": false, "thresholdTokens": 50, "reserveTokens": 0}),
         None,
         Some(Arc::new(move |event| {
             if abort {

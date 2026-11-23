@@ -18,10 +18,12 @@ if (!source) throw new Error("coding-agent source root required");
 const {
 	restartCurrentProcess,
 	spawnSelfRestart,
+	consumeSelfRestartRequest,
 	ENV_SELF_RESTART_REQUEST,
 	ENV_SELF_RESTART_SESSION,
 	ENV_SELF_RESTART_PROMPT,
 	ENV_SELF_RESTART_OLD_PID,
+	ENV_SELF_RESTART_INTERRUPTED_RUN,
 } = await import(pathToFileURL(`${source}/core/self-restart.ts`).href);
 interface Request {
 	operation: string;
@@ -31,6 +33,7 @@ interface Request {
 	sessionFile: string;
 	prompt?: string;
 	oldPid?: number;
+	interruptedRun?: boolean;
 	argv: string[];
 	argv0: string;
 	execArgv: string[];
@@ -97,6 +100,7 @@ function envWire(env: NodeJS.ProcessEnv) {
 		session: env[ENV_SELF_RESTART_SESSION],
 		prompt: env[ENV_SELF_RESTART_PROMPT],
 		oldPid: pid === String(process.pid) ? "SELF" : pid,
+		interruptedRun: env[ENV_SELF_RESTART_INTERRUPTED_RUN],
 	};
 }
 for await (const line of createInterface({ input: process.stdin })) {
@@ -112,6 +116,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			const base = [
 				["PI_RESTART_ENV_Z", "z"],
 				[ENV_SELF_RESTART_PROMPT, "stale"],
+				[ENV_SELF_RESTART_INTERRUPTED_RUN, "stale"],
 				["PI_RESTART_ENV_A", "a"],
 				[ENV_SELF_RESTART_REQUEST, "stale"],
 				["10", "ten"],
@@ -121,23 +126,28 @@ for await (const line of createInterface({ input: process.stdin })) {
 				...base.map(([key]) => key),
 				ENV_SELF_RESTART_SESSION,
 				ENV_SELF_RESTART_OLD_PID,
+				ENV_SELF_RESTART_INTERRUPTED_RUN,
 			]);
 			for (const key of selected) delete process.env[key];
 			for (const [key, value] of base) process.env[key] = value;
 			let entries: [string, string | undefined][] = [];
+			let capturedEnvironment: NodeJS.ProcessEnv = {};
 			try {
 				await restartCurrentProcess(
 					{
 						sessionFile: request.sessionFile,
 						prompt: request.prompt,
 						oldPid: request.oldPid,
+						interruptedRun: request.interruptedRun,
 					},
 					{
+						managerEnvironment: () => ({}),
 						execve: (
 							_file: string,
 							_args: string[],
 							env: NodeJS.ProcessEnv,
 						) => {
+							capturedEnvironment = env;
 							entries = Object.entries(env)
 								.filter(([key]) => selected.has(key))
 								.map(([key, value]) => [
@@ -157,7 +167,24 @@ for await (const line of createInterface({ input: process.stdin })) {
 				)
 					throw error;
 			}
-			console.log(JSON.stringify(entries));
+			const rawEnvironment = Object.fromEntries(
+				[...selected].map((key) => [key, capturedEnvironment[key]]),
+			);
+			const remainingEnvironment = { ...rawEnvironment };
+			const handoff = consumeSelfRestartRequest(
+				remainingEnvironment,
+				process.pid,
+				process.ppid,
+			);
+			const response = {
+				entries,
+				pid: process.pid,
+				parentPid: process.ppid,
+				rawEnvironment,
+				handoff,
+				remainingEnvironment,
+			};
+			console.log(JSON.stringify(response));
 			continue;
 		}
 		if (request.operation.startsWith("real-")) {

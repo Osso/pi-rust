@@ -17,8 +17,9 @@ use pi_coding_agent::core::agent_session::{
     AgentSession, AgentSessionConfig, PromptOptions, ToolDefinition, WorkingDirectoryRecoveryHandlers,
 };
 use pi_coding_agent::core::agent_session_runtime::{
-    AgentSessionRuntime, AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionRuntimeOptions,
-    CreateAgentSessionRuntimeResult, ForkPosition, NewSessionOptions, create_agent_session_runtime,
+    AgentSessionRuntime, AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionRuntimeFactory,
+    CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult, ForkPosition, NewSessionOptions,
+    create_agent_session_runtime,
 };
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::types::{
@@ -32,6 +33,9 @@ use pi_coding_agent::core::session_control_db::{
 use pi_coding_agent::core::session_manager::{SessionManager, SetMetadataControlDbPathOptions, lock_session_manager};
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use serde_json::json;
+
+const RELOAD_OPERATION_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const RELOAD_GUARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 macro_rules! handler {
     ($ty:ty, [$($cap:ident),+], |$event:ident, $ctx:ident| $body:expr) => {{
@@ -96,6 +100,7 @@ struct Harness {
     runtime: AgentSessionRuntime,
     logs: Arc<Mutex<Vec<String>>>,
     extension_context: Arc<Mutex<Option<pi_coding_agent::core::extensions::ExtensionContext>>>,
+    shutdown_close_transcript_received: Arc<AtomicBool>,
     faux: Arc<pi_ai::providers::faux::FauxProviderHandle>,
     _temp: tempfile::TempDir,
 }
@@ -143,6 +148,8 @@ async fn build_harness_with_runtime_observer(
     let switch_logs = Arc::clone(&logs);
     let fork_logs = Arc::clone(&logs);
     let shutdown_logs = Arc::clone(&logs);
+    let shutdown_close_transcript_received = Arc::new(AtomicBool::new(false));
+    let shutdown_close_transcript_observer = Arc::clone(&shutdown_close_transcript_received);
     let extension_context: Arc<Mutex<Option<pi_coding_agent::core::extensions::ExtensionContext>>> =
         Arc::new(Mutex::new(None));
     let switch_context = Arc::clone(&extension_context);
@@ -228,9 +235,14 @@ async fn build_harness_with_runtime_observer(
             .unwrap();
             api.on_session_shutdown({
                 let shutdown_logs = Arc::clone(&shutdown_logs);
+                let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_observer);
                 move |event: SessionShutdownEvent, _ctx: pi_coding_agent::core::extensions::ExtensionContext| {
                     let shutdown_logs = Arc::clone(&shutdown_logs);
+                    let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
                     Box::pin(async move {
+                        if event.close_transcript.is_some() {
+                            shutdown_close_transcript_received.store(true, Ordering::SeqCst);
+                        }
                         shutdown_logs
                             .lock()
                             .unwrap()
@@ -371,6 +383,7 @@ async fn build_harness_with_runtime_observer(
         runtime,
         logs,
         extension_context,
+        shutdown_close_transcript_received,
         faux,
         _temp: temp,
     }
@@ -632,6 +645,113 @@ async fn streaming_skips_before_run_and_keeps_registered_commands_available() {
     );
     let expected = source.request(&json!({"operation":"streaming","cwd":harness.runtime.cwd()}));
     assert_eq!(json!({"message":error.message(),"commandCwd":command_cwd}), expected);
+}
+
+#[tokio::test]
+async fn reload_rejects_while_a_response_is_streaming() {
+    let harness = build_harness(false, false).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let signal_started = entered.clone();
+    let wait_for_release = release.clone();
+    harness
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+            move |_, _, _, _| {
+                let signal_started = signal_started.clone();
+                let wait_for_release = wait_for_release.clone();
+                Box::pin(async move {
+                    signal_started.notify_one();
+                    wait_for_release.notified().await;
+                    Ok(pi_ai::providers::faux::faux_assistant_message(
+                        "completed",
+                        Default::default(),
+                    ))
+                })
+            },
+        ))]);
+
+    let session = harness.runtime.session();
+    let agent = session.agent().clone();
+    let running = tokio::spawn(async move { agent.prompt("in flight").await });
+    tokio::time::timeout(RELOAD_OPERATION_START_TIMEOUT, entered.notified())
+        .await
+        .expect("provider response must start");
+
+    let reload = tokio::time::timeout(RELOAD_GUARD_TIMEOUT, harness.runtime.reload(None)).await;
+    let still_streaming = session.is_streaming();
+    release.notify_one();
+    let turn = running.await.expect("prompt task");
+
+    let reload = reload.expect("reload should reject without waiting for the response");
+    let error = reload.expect_err("runtime reload must reject while a response is streaming");
+    assert_eq!(
+        error.message,
+        JsString::from("Wait for the current response to finish before reloading.")
+    );
+    assert!(still_streaming);
+    assert!(turn.is_ok());
+}
+
+#[tokio::test]
+async fn reload_rejects_while_compaction_is_running() {
+    let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    let settings = pi_js_compat::js_json::parse_lossless(r#"{"compaction":{"keepRecentMessages":1}}"#).unwrap();
+    session
+        .settings_manager()
+        .apply_overrides(settings.as_object().expect("settings object"));
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("first", Default::default()).into(),
+        pi_ai::providers::faux::faux_assistant_message("second", Default::default()).into(),
+    ]);
+    session.prompt("first", PromptOptions::default()).await.unwrap();
+    session.prompt("second", PromptOptions::default()).await.unwrap();
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let signal_started = entered.clone();
+    let wait_for_release = release.clone();
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let signal_started = signal_started.clone();
+            let wait_for_release = wait_for_release.clone();
+            Box::pin(async move {
+                signal_started.notify_one();
+                wait_for_release.notified().await;
+                Ok(pi_ai::providers::faux::faux_assistant_message(
+                    "summary",
+                    Default::default(),
+                ))
+            })
+        })),
+        pi_ai::providers::faux::faux_assistant_message("prefix summary", Default::default()).into(),
+    ]);
+
+    let compacting_session = session.clone();
+    let compacting = tokio::spawn(async move { compacting_session.compact(None).await });
+    tokio::time::timeout(RELOAD_OPERATION_START_TIMEOUT, entered.notified())
+        .await
+        .expect("compaction summary request must start");
+    assert!(session.is_compacting());
+
+    let reload = tokio::time::timeout(RELOAD_GUARD_TIMEOUT, harness.runtime.reload(None)).await;
+    let still_compacting = session.is_compacting();
+    release.notify_one();
+    let result = compacting.await.expect("compaction task");
+
+    let reload = reload.expect("reload should reject without waiting for compaction");
+    let error = reload.expect_err("runtime reload must reject during compaction");
+    assert_eq!(
+        error.message,
+        JsString::from("Wait for compaction to finish before reloading.")
+    );
+    assert!(still_compacting);
+    assert!(
+        result.is_ok(),
+        "manual compaction failed: {:?}",
+        result.as_ref().err().map(|error| error.message())
+    );
 }
 
 #[tokio::test]
@@ -935,6 +1055,61 @@ async fn transition_teardown_does_not_abort_or_emit_extra_queue_updates_before_i
 }
 
 #[tokio::test]
+async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
+    let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist session before relocation");
+    let original_session_file = harness.runtime.session().session_file().expect("session file");
+    let original_path = encode_node_utf8(&original_session_file);
+    assert!(std::path::Path::new(&original_path).exists());
+    let original_cwd = harness.runtime.cwd().to_owned();
+    let target = harness._temp.path().join("relocated-after-batch");
+    std::fs::create_dir(&target).expect("target directory");
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+
+    harness
+        .runtime
+        .prepare_tool_result_relocation(&target_cwd)
+        .await
+        .expect("prepare relocation");
+
+    assert_eq!(harness.runtime.cwd(), original_cwd);
+    assert!(
+        std::path::Path::new(&original_path).exists(),
+        "the current transcript must stay at its original path until the tool batch completes"
+    );
+
+    harness
+        .runtime
+        .activate_tool_result_relocation()
+        .await
+        .expect("activate relocation");
+
+    assert_eq!(harness.runtime.cwd(), target_cwd);
+    let session = harness.runtime.session();
+    assert_eq!(*session.cwd(), target_cwd);
+    let (session_manager_cwd, has_cwd_note) = {
+        let session_manager = session.session_manager();
+        let has_cwd_note = session_manager.get_entries().iter().any(|entry| {
+            matches!(
+                entry,
+                pi_coding_agent::core::session_manager::SessionEntry::Known(
+                    pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(custom)
+                ) if custom.custom_type == "cwd_changed"
+            )
+        });
+        (session_manager.get_cwd().to_owned(), has_cwd_note)
+    };
+    assert_eq!(session_manager_cwd, target_cwd);
+    assert!(has_cwd_note, "activation appends a cwd_changed entry");
+    let active_session_file = session.session_file().expect("active session file");
+    assert!(std::path::Path::new(&encode_node_utf8(&active_session_file)).exists());
+}
+
+#[tokio::test]
 async fn prepared_relocation_holds_lifecycle_gate_until_activation() {
     mod oracle {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));
@@ -1056,6 +1231,79 @@ async fn new_session_cleans_up_the_outgoing_session_resources() {
         "outgoing {} not cleaned: {cleaned:?}",
         encode_node_utf8(&outgoing_session_id)
     );
+}
+
+#[tokio::test]
+async fn cancelled_before_fork_returns_selected_user_text() {
+    let harness = build_harness(false, true).await;
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("done", Default::default()).into(),
+    ]);
+    let session = harness.runtime.session();
+    session
+        .prompt("fork this user prompt", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let user_message = session
+        .get_user_messages_for_forking()
+        .into_iter()
+        .next()
+        .expect("user message");
+    let session_file = session.session_file();
+
+    let result = harness
+        .runtime
+        .fork(&user_message.entry_id, ForkPosition::Before, None)
+        .await
+        .expect("cancelled fork");
+
+    assert!(result.cancelled);
+    assert_eq!(result.selected_text, Some(user_message.text));
+    assert_eq!(harness.runtime.session().session_file(), session_file);
+}
+
+#[tokio::test]
+async fn fork_keeps_the_live_cwd_after_relocation() {
+    let harness = build_harness(false, false).await;
+    let original_cwd = harness.runtime.cwd().to_owned();
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist before relocation");
+    let target = harness._temp.path().join("fork-target");
+    std::fs::create_dir(&target).expect("target directory");
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+    harness.runtime.relocate(&target_cwd, None).await.expect("relocate");
+
+    let relocated_session = harness.runtime.session();
+    let session_file = relocated_session.session_file().expect("relocated session file");
+    let transcript = std::fs::read_to_string(encode_node_utf8(&session_file)).expect("transcript");
+    let header_line = transcript.lines().next().expect("session header");
+    let header: serde_json::Value = serde_json::from_str(header_line).expect("parse session header");
+    let original_cwd_string = encode_node_utf8(&original_cwd);
+    assert_eq!(header["cwd"].as_str(), Some(original_cwd_string.as_str()));
+
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("done", Default::default()).into(),
+    ]);
+    relocated_session
+        .prompt("Work in the changed directory", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let leaf_id = lock_session_manager(&relocated_session.session_manager_handle())
+        .get_leaf_id()
+        .expect("leaf")
+        .to_owned();
+
+    harness
+        .runtime
+        .fork(&leaf_id, ForkPosition::At, None)
+        .await
+        .expect("fork");
+
+    assert_eq!(harness.runtime.cwd(), target_cwd);
+    assert_eq!(*harness.runtime.session().cwd(), target_cwd);
 }
 
 #[tokio::test]
@@ -1237,6 +1485,55 @@ async fn import_does_not_inherit_stale_metadata_or_historical_jsonl_names() {
 }
 
 #[tokio::test]
+async fn importing_a_session_with_a_colliding_name_preserves_the_existing_session() {
+    let harness = build_harness(false, false).await;
+    let session_dir = lock_session_manager(&harness.runtime.session().session_manager_handle())
+        .get_session_dir()
+        .to_owned();
+    let session_dir = encode_node_utf8(&session_dir);
+    let session_dir = std::path::Path::new(&session_dir);
+    let import_dir = harness._temp.path().join("import");
+    let stored_path = session_dir.join("collision.jsonl");
+    let import_path = import_dir.join("collision.jsonl");
+    std::fs::create_dir_all(&import_dir).expect("import dir");
+    let header = |id: &str| {
+        json!({
+            "type": "session",
+            "version": 3,
+            "id": id,
+            "timestamp": "2026-08-23T00:00:00.000Z",
+            "cwd": harness._temp.path().display().to_string(),
+        })
+        .to_string()
+            + "\n"
+    };
+    let stored_session = header("stored");
+    std::fs::write(&stored_path, &stored_session).expect("stored session");
+    std::fs::write(&import_path, header("imported")).expect("import source");
+
+    harness
+        .runtime
+        .import_from_jsonl(&JsString::from(&import_path.display().to_string()), None)
+        .await
+        .expect("import");
+
+    assert_eq!(
+        std::fs::read_to_string(&stored_path).expect("stored transcript"),
+        stored_session
+    );
+    let imported_path = session_dir.join("collision-1.jsonl");
+    assert_eq!(
+        harness.runtime.session().session_file(),
+        Some(JsString::from(&imported_path.display().to_string()))
+    );
+    assert!(
+        std::fs::read_to_string(imported_path)
+            .expect("imported transcript")
+            .contains("\"id\":\"imported\"")
+    );
+}
+
+#[tokio::test]
 async fn fork_does_not_inherit_the_parent_session_name() {
     let harness = build_harness(false, false).await;
     let control_db_path = attach_control_db(&harness);
@@ -1370,6 +1667,7 @@ async fn bound_runtime_actions_relocate_through_the_extension_context() {
         extension_context: _,
         faux: _,
         _temp,
+        ..
     } = build_harness(false, false).await;
 
     let session = runtime.clone().session().clone();
@@ -1472,6 +1770,123 @@ async fn before_invalidate_error_skips_dispose_and_releases_gate_for_next_transi
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn dispose_waits_for_startup_archive_after_teardown_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    let session_dir = JsString::from(temp.path().join("sessions").to_str().unwrap());
+    let control_db = JsString::from(temp.path().join("control.db").to_str().unwrap());
+    let mut session_manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+    session_manager
+        .set_metadata_control_db_path(Some(&control_db), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    let auth_storage = AuthStorage::in_memory(std::iter::empty::<(String, JsValue)>());
+    let model_registry = ModelRegistry::in_memory(auth_storage.clone()).unwrap();
+    let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
+        Default::default(),
+        SettingsManagerCreateOptions::default(),
+    )));
+    let resource_loader: Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader> =
+        Arc::new(StaticResourceLoader::default());
+    let session = AgentSession::new(AgentSessionConfig {
+        agent: Agent::new(AgentOptions::default()).unwrap(),
+        session_manager: Arc::new(Mutex::new(session_manager.clone())),
+        settings_manager: Arc::clone(&settings_manager),
+        cwd: cwd.clone(),
+        scoped_models: Vec::new(),
+        resource_loader: Arc::clone(&resource_loader),
+        model_registry: model_registry.clone(),
+        initial_active_tool_names: Some(Vec::new()),
+        allowed_tool_names: None,
+        excluded_tool_names: None,
+        permission_prompt_tool: None,
+        agent_dir: Some(cwd.clone()),
+        control_db_path: Some(control_db.clone()),
+        base_tools: Vec::<Arc<dyn AgentTool>>::new(),
+        custom_tools: Vec::<ToolDefinition>::new(),
+        custom_tool_definitions: Vec::new(),
+        multi_agent_runtime_role: None,
+        multi_agent_execution_capability: None,
+        thinking_phase_timeout_ms: None,
+        no_supervisor: Some(false),
+        supervisor_decision_requester: None,
+        multi_agent_store: None,
+        multi_agent_agent_id: None,
+        multi_agent_parent_session_id: None,
+        multi_agent_requires_agent_id: false,
+        disable_runtime_coordination_inbound: true,
+        on_shared_channel_message_delivered: None,
+        extension_runner_ref: None,
+        session_start_event: None,
+    })
+    .unwrap();
+    let services = AgentSessionServices {
+        cwd: cwd.clone(),
+        agent_dir: cwd.clone(),
+        auth_storage,
+        model_registry,
+        settings_manager,
+        resource_loader,
+        diagnostics: Vec::new(),
+    };
+    let held_connection = Arc::new(Mutex::new(None));
+    let factory_lock = Arc::clone(&held_connection);
+    let factory_session = session.clone();
+    let factory_services = services.clone();
+    let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |request| {
+        let db_path = request
+            .session_manager
+            .get_metadata_control_db_path()
+            .expect("runtime has a control database")
+            .clone();
+        let connection = rusqlite::Connection::open(encode_node_utf8(&db_path)).unwrap();
+        connection.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
+        let journal_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
+        connection.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        *factory_lock.lock().unwrap() = Some(connection);
+        let session = factory_session.clone();
+        let services = factory_services.clone();
+        Box::pin(async move {
+            Ok(CreateAgentSessionRuntimeResult {
+                session,
+                services,
+                diagnostics: Vec::new(),
+                model_fallback_message: None,
+            })
+        })
+    });
+    let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
+        .await
+        .unwrap();
+    runtime.set_before_session_invalidate(Some(Arc::new(|| {
+        Err(pi_ai::request::CallbackError::new("fixture teardown failure"))
+    })));
+
+    let disposal = runtime.dispose();
+    tokio::pin!(disposal);
+    let early_result = tokio::time::timeout(std::time::Duration::from_millis(100), &mut disposal).await;
+    drop(held_connection.lock().unwrap().take().expect("archive lock is held"));
+    let completed_before_release = early_result.is_ok();
+    let result = match early_result {
+        Ok(result) => result,
+        Err(_) => tokio::time::timeout(std::time::Duration::from_secs(5), &mut disposal)
+            .await
+            .expect("disposal must finish after the archive can read the database"),
+    };
+    assert!(
+        !completed_before_release,
+        "dispose must wait for the startup archive even after teardown fails"
+    );
+    assert_eq!(
+        encode_node_utf8(&result.unwrap_err().message),
+        "fixture teardown failure"
+    );
+}
+
 #[tokio::test]
 async fn dispose_emits_session_shutdown_quit_before_invalidating_the_session() {
     let harness = build_harness(false, false).await;
@@ -1486,7 +1901,32 @@ async fn dispose_emits_session_shutdown_quit_before_invalidating_the_session() {
 
     let logs = harness.logs.lock().unwrap().clone();
     assert!(logs.contains(&"shutdown:quit".to_owned()), "logs: {logs:?}");
+    assert!(harness.shutdown_close_transcript_received.load(Ordering::SeqCst));
     assert!(invalidated.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn close_transcript_stops_inbound_work_and_session_persistence() {
+    let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist session");
+    let session_file = session
+        .session_manager()
+        .get_session_file()
+        .expect("session file")
+        .to_utf8()
+        .expect("UTF-8 session path");
+
+    assert!(!session.runtime_coordination_inbound_disabled());
+    assert!(session.session_manager().is_persisted());
+    session.close_transcript().await;
+
+    assert!(session.runtime_coordination_inbound_disabled());
+    assert!(!session.session_manager().is_persisted());
+    assert!(std::path::Path::new(&session_file).exists());
 }
 
 #[cfg(unix)]

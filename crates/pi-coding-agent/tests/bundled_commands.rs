@@ -254,6 +254,7 @@ async fn loop_shutdown_clears_timer() {
     let mut event = ExtensionEvent::SessionShutdown(SessionShutdownEvent {
         reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
         target_session_file: None,
+        close_transcript: None,
     });
     harness.runner.emit(&mut event).await;
     tokio::time::advance(std::time::Duration::from_millis(2_000)).await;

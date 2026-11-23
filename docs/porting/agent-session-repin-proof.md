@@ -47,7 +47,7 @@ Warning-mode `cargo clippy -j3 -p pi-coding-agent-core --lib --message-format=js
 ## Mechanical cross-lane fallout
 
 - Removed obsolete preflight `compaction` from `tools/core/extensions/types.rs` and its cancellation fixture, as explicitly approved by parent.
-- Removed `CompactionResult.usage` constructor fields in remote-compaction and interactive test fixtures; removed the old root usage-summary export.
+- Removed `CompactionResult.usage` constructor fields in interactive fixtures and the then-current remote-compaction fixture; the endpoint module and its fixtures were later deleted at re-pin 258073c32. Removed the old root usage-summary export.
 - Renamed summary options in lossless/acquisition fixtures; propagated the existing message identity into `agent_session/restriction.rs` without changing restriction decisions.
 
 Two regex_replace tool attempts failed before writing because this lane is outside the harness cwd. Exact literal edits were then applied through the edit tool with absolute paths. No source worktree was changed.

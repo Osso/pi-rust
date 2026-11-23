@@ -270,6 +270,7 @@ async fn session_archive_matches_typescript() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
     let archived = format!("{}.zst", session_file.to_utf8().expect("utf-8 test path"));
@@ -289,8 +290,71 @@ async fn session_archive_matches_typescript() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
+}
+
+#[tokio::test]
+async fn session_archive_delete_waits_for_transcript_close_before_deleting() {
+    use pi_coding_agent::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
+
+    let temp = TempDir::new().unwrap();
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    let cwd_text = cwd.to_utf8().unwrap();
+    let session_dir = JsString::from(temp.path().join("sessions").to_str().unwrap());
+    let db_path = temp.path().join("control.sqlite").to_str().unwrap().to_owned();
+    let db = JsString::from(&db_path);
+    let mut manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+    manager.persist_for_recovery().unwrap();
+    let session_file = manager.get_session_file().unwrap().clone();
+    manager
+        .set_metadata_control_db_path(Some(&db), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    let session_manager = Arc::new(Mutex::new(manager));
+    let ui = Arc::new(RecordingUi::default());
+    *ui.confirmed.lock().unwrap() = true;
+    let harness = Harness::load_full(
+        &cwd_text,
+        session_manager,
+        ui,
+        Some(db_path),
+        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
+    )
+    .await;
+    harness.run_command("delete", "").await.unwrap();
+
+    let close_started = Arc::new(tokio::sync::Notify::new());
+    let close_release = Arc::new(tokio::sync::Notify::new());
+    let callback_started = Arc::clone(&close_started);
+    let callback_release = Arc::clone(&close_release);
+    let close_transcript: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync> = Arc::new(move || {
+        let started = Arc::clone(&callback_started);
+        let release = Arc::clone(&callback_release);
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+        })
+    });
+    let mut event = ExtensionEvent::SessionShutdown(SessionShutdownEvent {
+        reason: SessionShutdownReason::Quit,
+        target_session_file: None,
+        close_transcript: Some(close_transcript),
+    });
+    let runner = harness.runner.clone();
+    let shutdown = tokio::spawn(async move { runner.emit(&mut event).await });
+    let close_started_before_timeout =
+        tokio::time::timeout(std::time::Duration::from_secs(2), close_started.notified())
+            .await
+            .is_ok();
+    let file_exists_while_closing = std::path::Path::new(&session_file.to_utf8().unwrap()).exists();
+    close_release.notify_one();
+    shutdown.await.unwrap();
+    let file_exists_after_shutdown = std::path::Path::new(&session_file.to_utf8().unwrap()).exists();
+
+    assert!(close_started_before_timeout, "delete must invoke closeTranscript");
+    assert!(file_exists_while_closing, "delete must wait for closeTranscript");
+    assert!(!file_exists_after_shutdown, "delete follows transcript closure");
 }
 
 #[tokio::test]
@@ -350,35 +414,40 @@ async fn registers_all_small_extensions_under_source_ids() {
         },
     );
     // Registration order follows `main.ts` `createFirstPartyExtensionFactories`.
-    assert_eq!(
-        registry.ids(),
-        vec![
-            "<first-party:approval-controls>",
-            "<first-party:ask-secret>",
-            "<first-party:browser-cli>",
-            "<first-party:claude-bash-hook>",
-            "<first-party:claude-memory-enrich>",
-            "<first-party:claude-memory-session-end>",
-            "<first-party:codex-daybreak>",
-            "<first-party:codex-fast>",
-            "<first-party:codex-image-generation>",
-            "<first-party:codex-usage>",
-            "<first-party:codex-web-search>",
-            "<first-party:debug>",
-            "<first-party:docs-tree-context>",
-            "<first-party:default-footer>",
-            "<first-party:effort>",
-            "<first-party:loop>",
-            "<first-party:openai-remote-compact>",
-            "<first-party:run-plan>",
-            "<first-party:safe>",
-            "<first-party:spec-validation>",
-            "<first-party:session-archive>",
-            "<first-party:session-autoname>",
-            "<first-party:self-restart>",
-            "<first-party:session-id>",
-        ]
-    );
+    let actual = registry
+        .ids()
+        .iter()
+        .map(|id| id.to_utf8().expect("UTF-8 extension id"))
+        .collect::<Vec<_>>();
+    let expected = vec![
+        "<first-party:approval-controls>",
+        "<first-party:ask-secret>",
+        "<first-party:browser-cli>",
+        "<first-party:claude-bash-hook>",
+        "<first-party:claude-memory-enrich>",
+        "<first-party:claude-memory-session-end>",
+        "<first-party:codex-daybreak>",
+        "<first-party:codex-fast>",
+        "<first-party:codex-image-generation>",
+        "<first-party:codex-usage>",
+        "<first-party:codex-web-search>",
+        "<first-party:debug>",
+        "<first-party:docs-tree-context>",
+        "<first-party:default-footer>",
+        "<first-party:effort>",
+        "<first-party:loop>",
+        "<first-party:run-plan>",
+        "<first-party:safe>",
+        "<first-party:spec-validation>",
+        "<first-party:session-archive>",
+        "<first-party:session-autoname>",
+        "<first-party:self-restart>",
+        "<first-party:session-id>",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
     let (extensions, errors) = registry
         .load_registered(
             &[],
@@ -388,7 +457,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         )
         .await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(extensions.len(), 24);
+    assert_eq!(extensions.len(), 23);
     let tool_names: Vec<String> = extensions
         .iter()
         .flat_map(|extension| extension.read().tools.keys().cloned().collect::<Vec<_>>())
@@ -540,6 +609,7 @@ async fn session_archive_command_branches_match_frozen() {
                     .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
                         reason: SessionShutdownReason::Reload,
                         target_session_file: None,
+                        close_transcript: None,
                     }))
                     .await;
                 harness
@@ -547,6 +617,7 @@ async fn session_archive_command_branches_match_frozen() {
                     .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
                         reason: SessionShutdownReason::Quit,
                         target_session_file: None,
+                        close_transcript: None,
                     }))
                     .await;
                 assert!(
@@ -639,6 +710,7 @@ async fn session_archive_command_branches_match_frozen() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: None,
         }))
         .await;
     assert!(!std::path::Path::new(&path.to_utf8().expect("utf-8 test path")).exists());
@@ -684,6 +756,10 @@ async fn session_archive_error_worker() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
+            close_transcript: (mode == "delete").then(|| {
+                Arc::new(|| Box::pin(async {}) as BoxFuture<'static, ()>)
+                    as pi_coding_agent::core::extensions::types::CloseTranscriptHandler
+            }),
         }))
         .await;
 }

@@ -336,11 +336,12 @@ pub struct SettingsManagerCreateOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionSettings {
-    pub threshold_percent: Option<f64>,
+    pub threshold_tokens: Option<f64>,
+    pub background_start_tokens: Option<f64>,
     pub idle: Option<bool>,
     pub enabled: Option<bool>,
     pub reserve_tokens: Option<f64>,
-    pub keep_recent_tokens: Option<f64>,
+    pub keep_recent_messages: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -468,6 +469,8 @@ pub struct AgentProfileSettings {
     pub thinking_level: Option<AgentProfileThinkingLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<JsString>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implement_as: Option<JsString>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -589,10 +592,10 @@ pub enum TreeFilterMode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompactionSettingsView {
-    pub threshold_percent: Option<f64>,
+    pub threshold_tokens: Option<f64>,
     pub enabled: bool,
     pub reserve_tokens: f64,
-    pub keep_recent_tokens: f64,
+    pub keep_recent_messages: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -630,6 +633,7 @@ pub struct SettingsManager {
     project_settings: Settings,
     session_sandbox_profile: Option<SandboxProfileName>,
     settings: Settings,
+    overrides: Settings,
     project_trusted: bool,
     modified_fields: Vec<String>,
     modified_nested_fields: Vec<(String, Vec<String>)>,
@@ -687,6 +691,14 @@ impl SettingsManager {
                 message: error.clone(),
             });
         }
+        for (scope, settings) in [
+            (SettingsScope::Global, &global_load.settings),
+            (SettingsScope::Project, &project_load.settings),
+        ] {
+            if let Some(error) = removed_compaction_setting_error(settings) {
+                errors.push(SettingsError { scope, message: error });
+            }
+        }
 
         let mut manager = Self {
             storage,
@@ -694,6 +706,7 @@ impl SettingsManager {
             project_settings: Settings::new(),
             session_sandbox_profile: None,
             settings: Settings::new(),
+            overrides: Settings::new(),
             project_trusted,
             modified_fields: Vec::new(),
             modified_nested_fields: Vec::new(),
@@ -707,7 +720,8 @@ impl SettingsManager {
         };
         manager.global_settings = global_load.settings;
         manager.project_settings = project_load.settings;
-        manager.settings = deep_merge_settings(&manager.global_settings, &manager.project_settings);
+        manager.settings =
+            merge_settings_layers(&manager.global_settings, &manager.project_settings, &manager.overrides);
         manager
     }
 
@@ -737,7 +751,7 @@ impl SettingsManager {
             None
         })?;
 
-        let Some(content) = content.filter(|content| !content.is_empty()) else {
+        let Some(content) = content else {
             return Ok(Settings::new());
         };
         let mut settings = parse_settings(&content)?;
@@ -800,21 +814,31 @@ impl SettingsManager {
         self.settings.get("permissionPromptTool").and_then(Value::as_string)
     }
 
+    pub fn get_supervisor_model(&self) -> Option<&JsString> {
+        self.settings.get("supervisorModel").and_then(Value::as_string)
+    }
+
     pub fn get_approval_policy(&self) -> ApprovalPolicy {
         normalize_approval_policy(enum_literal(self.settings.get("approvalPolicy")).as_deref())
     }
 
     pub fn get_approval_preset(&self) -> ApprovalPresetName {
-        if let Some(preset) = self
+        let policy = self.get_approval_policy();
+        let policy_is_set = self
+            .settings
+            .get("approvalPolicy")
+            .and_then(Value::as_string)
+            .is_some_and(|value| !value.is_empty());
+        let preset = self
             .settings
             .get("approvalPreset")
             .and_then(Value::as_string)
             .filter(|preset| is_approval_preset_name(preset))
-        {
-            return ApprovalPresetName::parse(&preset.to_utf8().expect("validated ASCII preset"))
-                .expect("validated approval preset");
+            .and_then(|preset| ApprovalPresetName::parse(&preset.to_utf8().ok()?));
+        match preset {
+            Some(preset) if !policy_is_set || find_approval_preset(preset).policy == policy => preset,
+            _ => approval_preset_for_policy(policy),
         }
-        approval_preset_for_policy(self.get_approval_policy())
     }
 
     pub fn set_approval_policy(&mut self, policy: ApprovalPolicy) {
@@ -864,19 +888,13 @@ impl SettingsManager {
     }
 
     fn get_explicit_configured_sandbox_profile(&self) -> Option<SandboxProfileName> {
-        if let Some(profile) = self
-            .project_settings
-            .get("sandboxProfile")
-            .and_then(Value::as_string)
-            .filter(|profile| is_sandbox_profile_name(profile))
-        {
-            return SandboxProfileName::parse(&profile.to_utf8().expect("validated ASCII profile"));
+        for layer in [&self.overrides, &self.project_settings, &self.global_settings] {
+            let profile = layer.get("sandboxProfile").and_then(Value::as_string);
+            if let Some(profile) = profile.filter(|profile| is_sandbox_profile_name(profile)) {
+                return SandboxProfileName::parse(&profile.to_utf8().ok()?);
+            }
         }
-        self.global_settings
-            .get("sandboxProfile")
-            .and_then(Value::as_string)
-            .filter(|profile| is_sandbox_profile_name(profile))
-            .and_then(|profile| SandboxProfileName::parse(&profile.to_utf8().expect("validated ASCII profile")))
+        None
     }
 
     pub fn get_explicit_sandbox_profile(&self) -> Option<SandboxProfileName> {
@@ -924,7 +942,7 @@ impl SettingsManager {
         if !trusted {
             self.project_settings = Settings::new();
             self.project_settings_load_error = None;
-            self.settings = deep_merge_settings(&self.global_settings, &self.project_settings);
+            self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
             return;
         }
 
@@ -934,7 +952,7 @@ impl SettingsManager {
         if let Some(error) = project_load.error {
             self.record_error(SettingsScope::Project, &error);
         }
-        self.settings = deep_merge_settings(&self.global_settings, &self.project_settings);
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
     }
 
     pub fn reload(&mut self) {
@@ -969,10 +987,11 @@ impl SettingsManager {
             }
         }
 
-        self.settings = deep_merge_settings(&self.global_settings, &self.project_settings);
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
     }
 
     pub fn apply_overrides(&mut self, overrides: &Settings) {
+        self.overrides = deep_merge_settings(&self.overrides, overrides);
         self.settings = deep_merge_settings(&self.settings, overrides);
     }
 
@@ -1089,7 +1108,7 @@ impl SettingsManager {
     }
 
     fn save(&mut self) {
-        self.settings = deep_merge_settings(&self.global_settings, &self.project_settings);
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
         if self.global_settings_load_error.is_some() {
             return;
         }
@@ -1105,7 +1124,7 @@ impl SettingsManager {
     fn save_project_settings(&mut self, settings: Settings) -> Result<(), SettingsFailure> {
         self.assert_project_trusted_for_write()?;
         self.project_settings = settings;
-        self.settings = deep_merge_settings(&self.global_settings, &self.project_settings);
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
         if self.project_settings_load_error.is_some() {
             return Ok(());
         }
@@ -1286,25 +1305,21 @@ impl SettingsManager {
         nested_number(&self.settings, "compaction", "reserveTokens").unwrap_or(16_384.0)
     }
 
-    pub fn get_compaction_keep_recent_tokens(&self) -> f64 {
-        nested_number(&self.settings, "compaction", "keepRecentTokens").unwrap_or(20_000.0)
-    }
-
     pub fn get_idle_compaction_enabled(&self) -> bool {
         nested_bool(&self.settings, "compaction", "idle").unwrap_or(true)
     }
 
     pub fn get_compaction_settings(&self) -> Result<CompactionSettingsView, SettingsFailure> {
-        let threshold_percent = crate::core::compaction_threshold::parse_compaction_threshold_percent(
+        let threshold_tokens = crate::core::compaction_threshold::parse_compaction_threshold_tokens(
             self.settings
                 .get("compaction")
-                .and_then(|settings| settings.get("thresholdPercent")),
+                .and_then(|settings| settings.get("thresholdTokens")),
         )?;
         Ok(CompactionSettingsView {
-            threshold_percent,
+            threshold_tokens,
             enabled: self.get_compaction_enabled(),
             reserve_tokens: self.get_compaction_reserve_tokens(),
-            keep_recent_tokens: self.get_compaction_keep_recent_tokens(),
+            keep_recent_messages: nested_number(&self.settings, "compaction", "keepRecentMessages").unwrap_or(20.0),
         })
     }
 
@@ -1966,8 +1981,21 @@ impl SettingsManager {
     }
 
     pub fn set_warnings(&mut self, warnings: &Settings) {
-        set_value(&mut self.global_settings, "warnings", Value::Object(warnings.clone()));
-        self.mark_modified("warnings", None);
+        let existing = self
+            .global_settings
+            .get("warnings")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut merged = existing;
+        for (key, value) in warnings {
+            merged.insert(key.clone(), value.clone());
+            match key.to_utf8() {
+                Ok(key) => self.mark_modified("warnings", Some(&key)),
+                Err(_) => self.mark_modified("warnings", None),
+            }
+        }
+        set_value(&mut self.global_settings, "warnings", Value::Object(merged));
         self.save();
     }
 }
@@ -1977,13 +2005,17 @@ struct SettingsLoad {
     error: Option<JsString>,
 }
 
+fn removed_compaction_setting_error(settings: &Settings) -> Option<JsString> {
+    let compaction = settings.get("compaction")?.as_object()?;
+    compaction
+        .contains_key("thresholdPercent")
+        .then(|| "compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens".into())
+}
+
 fn parse_settings(content: &str) -> Result<Settings, SettingsFailure> {
     match js_json::parse_lossless(content).map_err(|error| SettingsFailure::new(error.to_string()))? {
         Value::Object(settings) => Ok(settings),
-        other => Err(SettingsFailure::new(format!(
-            "Settings must be a JSON object, got {}",
-            js_json::stringify_lossless(&other)
-        ))),
+        _ => Err(SettingsFailure::new("Settings must be a JSON object")),
     }
 }
 
@@ -2055,20 +2087,12 @@ fn json_number(value: f64) -> Value {
     }
 }
 
-fn is_mergeable_object(value: &Value) -> bool {
-    value.is_object()
-}
-
-fn deep_merge_objects(base: &Settings, overrides: &Settings) -> Settings {
+fn deep_merge_settings(base: &Settings, overrides: &Settings) -> Settings {
     let mut result = base.clone();
     for (key, override_value) in overrides {
-        let merged = match base.get(key) {
-            Some(base_value) if is_mergeable_object(base_value) && is_mergeable_object(override_value) => {
-                let base_object = base_value.as_object().expect("checked object");
-                let override_object = override_value.as_object().expect("checked object");
-                let mut overlay = base_object.clone();
-                overlay.extend(override_object.clone());
-                Value::Object(overlay)
+        let merged = match (base.get(key), override_value) {
+            (Some(Value::Object(base_nested)), Value::Object(override_nested)) => {
+                Value::Object(deep_merge_settings(base_nested, override_nested))
             }
             _ => override_value.clone(),
         };
@@ -2077,8 +2101,9 @@ fn deep_merge_objects(base: &Settings, overrides: &Settings) -> Settings {
     result
 }
 
-fn deep_merge_settings(base: &Settings, overrides: &Settings) -> Settings {
-    deep_merge_objects(base, overrides)
+fn merge_settings_layers(global: &Settings, project: &Settings, overrides: &Settings) -> Settings {
+    let with_project = deep_merge_settings(global, project);
+    deep_merge_settings(&with_project, overrides)
 }
 
 fn default_agent_profile(name: &str) -> Option<AgentProfileSettings> {
@@ -2088,36 +2113,42 @@ fn default_agent_profile(name: &str) -> Option<AgentProfileSettings> {
             model: None,
             thinking_level: None,
             tools: Some(vec!["browser-cli".into()]),
+            implement_as: None,
         },
         "explore" => AgentProfileSettings {
             context: None,
             model: Some("openai/gpt-5-mini".into()),
             thinking_level: Some(AgentProfileThinkingLevel::Low),
             tools: None,
+            implement_as: None,
         },
         "implement" => AgentProfileSettings {
             context: None,
             model: Some("openai/gpt-5.5".into()),
             thinking_level: Some(AgentProfileThinkingLevel::Medium),
             tools: None,
+            implement_as: None,
         },
         "verifier" => AgentProfileSettings {
             context: None,
             model: Some("openai/gpt-5-mini".into()),
             thinking_level: Some(AgentProfileThinkingLevel::Low),
             tools: None,
+            implement_as: None,
         },
         "documentation-update" => AgentProfileSettings {
             context: None,
             model: Some("openai/gpt-5-mini".into()),
             thinking_level: Some(AgentProfileThinkingLevel::Low),
             tools: None,
+            implement_as: None,
         },
         "reviewer" => AgentProfileSettings {
             context: Some(AgentProfileContext::Fresh),
             model: Some("openai/gpt-5.5".into()),
             thinking_level: Some(AgentProfileThinkingLevel::Medium),
             tools: None,
+            implement_as: None,
         },
         _ => return None,
     };

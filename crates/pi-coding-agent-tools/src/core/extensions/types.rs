@@ -51,6 +51,9 @@ use super::extension_runtime::ExtensionRuntime;
 /// Boxed, sendable future used by every asynchronous extension callback.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Quit-time callback that stops transcript writers before deletion.
+pub type CloseTranscriptHandler = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
+
 pub use pi_coding_agent_tool_support::core::extensions::types::HandlerError;
 
 /// Typed handler for one event/result pair.
@@ -1929,13 +1932,34 @@ pub enum SessionShutdownReason {
     Restart,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionShutdownEvent {
     pub reason: SessionShutdownReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_session_file: Option<JsString>,
+    /// Stop transcript writes before quit-time deletion.
+    #[serde(skip)]
+    pub close_transcript: Option<CloseTranscriptHandler>,
 }
+
+impl std::fmt::Debug for SessionShutdownEvent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SessionShutdownEvent")
+            .field("reason", &self.reason)
+            .field("target_session_file", &self.target_session_file)
+            .finish()
+    }
+}
+
+impl PartialEq for SessionShutdownEvent {
+    fn eq(&self, other: &Self) -> bool {
+        self.reason == other.reason && self.target_session_file == other.target_session_file
+    }
+}
+
+impl Eq for SessionShutdownEvent {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

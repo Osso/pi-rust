@@ -17,7 +17,7 @@ All 38 assigned targets are recorded individually in [the baseline ledger](test-
 | main_process | pinned package bytes and frozen absent AI_AGENT expectation; `/tmp/triage2-suite_core_3-green.log` (19 tests passed) plus `/tmp/triage2-final-suite_core_3.log` (remaining repaired test passed) |
 | raw_editor | existing approved editor delta selected with HEAD/hash verification; `/tmp/triage2-final-suite_interactive.log` (2 tests) |
 
-Transferred, not fixed here: compaction cut-point (agent_267); supervisor request/service (agent_265); remote compaction/enrich shutdown handler (agent_278). Their integration evidence belongs to those owners.
+Transferred, not fixed here: compaction cut-point (agent_267); supervisor request/service (agent_265); enrich shutdown handler (agent_278). The remote endpoint integration was later removed upstream in `595c6c09e`; its old failure handoff is historical. Their remaining integration evidence belongs to those owners.
 
 ## Example-module coverage
 

@@ -5,6 +5,7 @@
 //! helpers but has a different session-entry model and cut-point algorithm.
 
 pub mod branch_summarization;
+pub mod summarization_retry;
 pub mod utils;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,8 +28,9 @@ use pi_js_compat::js_json::{JsString, JsValue as Value};
 use serde::{Deserialize, Serialize};
 
 pub use self::utils::{
-    FileLists, FileOperations, SUMMARIZATION_SYSTEM_PROMPT, compute_file_lists, create_file_ops,
-    extract_file_ops_from_message, format_file_operations, serialize_conversation,
+    FileLists, FileOperations, MAX_SUMMARY_FILE_LIST_ENTRIES, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops,
+    compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations, serialize_conversation,
+    strip_file_operations, summarization_failure_reason,
 };
 use crate::core::messages::is_cut_point_message;
 use crate::core::session_manager::{
@@ -48,8 +50,6 @@ pub struct CompactionDetails {
 pub enum CompactionSourceType {
     #[serde(rename = "local")]
     Local,
-    #[serde(rename = "openai_remote")]
-    OpenAiRemote,
 }
 
 /// Runtime source used for logging. Not persisted in session entries.
@@ -59,8 +59,6 @@ pub struct CompactionSourceInfo {
     pub r#type: CompactionSourceType,
     pub provider: String,
     pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endpoint: Option<JsString>,
 }
 
 /// Result from [`compact`] — the session manager adds uuid/parentUuid when saving.
@@ -131,32 +129,28 @@ impl std::fmt::Display for CompactionError {
 
 impl std::error::Error for CompactionError {}
 
-/// Compaction trigger settings.
-/// Coding-agent settings include the optional percentage absent from harness settings.
+/// Compaction trigger settings from `settings-manager.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub threshold_percent: Option<f64>,
+    pub threshold_tokens: Option<f64>,
     pub enabled: bool,
     pub reserve_tokens: f64,
-    pub keep_recent_tokens: f64,
+    pub keep_recent_messages: f64,
 }
 
 pub const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = CompactionSettings {
-    threshold_percent: None,
+    threshold_tokens: None,
     enabled: true,
     reserve_tokens: 16384.0,
-    keep_recent_tokens: 20000.0,
+    keep_recent_messages: 20.0,
 };
 
 const GOAL_REMINDER_PREFIXES: [&str; 2] = [
     "Work toward this objective until it is achieved:",
     "Continue working toward this objective until it is achieved:",
 ];
-
-const MAX_PROTECTED_RECENT_CONTEXT_MESSAGES: usize = 3;
-const MAX_PROTECTED_RECENT_CONTEXT_TOKENS: f64 = 10_000.0;
 
 pub fn now_millis() -> i64 {
     SystemTime::now()
@@ -166,33 +160,33 @@ pub fn now_millis() -> i64 {
 }
 
 fn extract_file_operations(
-    messages: &[AgentMessage],
     entries: &[SessionEntry],
-    prev_compaction_index: Option<usize>,
-) -> FileOperations {
+    boundary_start: usize,
+    first_kept_entry_index: usize,
+    previous_compaction_index: Option<usize>,
+) -> Result<FileOperations, CompactionError> {
     let mut file_ops = create_file_ops();
-    if let Some(index) = prev_compaction_index
-        && let Some(compaction) = entries[index].as_compaction()
-        && !compaction.from_hook.unwrap_or(false)
-        && let Some(details) = compaction.details.as_deref()
-    {
-        if let Some(read_files) = details.get("readFiles").and_then(Value::as_array) {
-            for path in read_files.iter().filter_map(Value::as_string) {
-                file_ops.read.insert(path.to_owned());
-            }
+    if let Some(index) = previous_compaction_index {
+        let compaction = entries
+            .get(index)
+            .and_then(SessionEntry::as_compaction)
+            .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
+        add_summary_file_ops(compaction.from_hook, compaction.details.as_deref(), &mut file_ops)?;
+    }
+    let entries_to_scan = entries
+        .get(boundary_start..first_kept_entry_index)
+        .ok_or_else(|| CompactionError::new("Invalid compaction entry range"))?;
+
+    for entry in entries_to_scan {
+        let known_entry = entry.known();
+        if let Some(KnownSessionEntry::BranchSummary(summary)) = known_entry.as_deref() {
+            add_summary_file_ops(summary.from_hook, summary.details.as_ref(), &mut file_ops)?;
         }
-        if let Some(modified_files) = details.get("modifiedFiles").and_then(Value::as_array) {
-            for path in modified_files.iter().filter_map(Value::as_string) {
-                file_ops.edited.insert(path.to_owned());
-            }
+        if let Some(message) = get_message_from_entry_for_compaction(entry) {
+            extract_file_ops_from_message(&message, &mut file_ops);
         }
     }
-
-    for message in messages {
-        extract_file_ops_from_message(message, &mut file_ops);
-    }
-
-    file_ops
+    Ok(file_ops)
 }
 
 /// Extract an [`AgentMessage`] from an entry if it produces one.
@@ -260,71 +254,28 @@ pub fn get_last_assistant_usage(entries: &[SessionEntry]) -> Option<Usage> {
     })
 }
 
-/// Return whether compaction should trigger based on context usage.
+/// Return whether compaction should trigger based on absolute token thresholds and reserve space.
 pub fn should_compact(
     context_tokens: f64,
     context_window: f64,
     settings: &CompactionSettings,
     auto_compaction_threshold: Option<f64>,
 ) -> Result<bool, CompactionError> {
-    let threshold_value = settings.threshold_percent.map(Value::Number);
-    let threshold_percent =
-        crate::core::compaction_threshold::parse_compaction_threshold_percent(threshold_value.as_ref())
+    let threshold_value = settings.threshold_tokens.map(Value::Number);
+    let threshold_tokens =
+        crate::core::compaction_threshold::parse_compaction_threshold_tokens(threshold_value.as_ref())
             .map_err(|failure| CompactionError::new(failure.message().clone()))?;
     if !settings.enabled {
         return Ok(false);
     }
-    if let Some(percent) = threshold_percent {
-        return Ok(context_tokens >= (context_window * percent) / 100.0);
+    let reserve_reached = context_tokens > context_window - settings.reserve_tokens;
+    if let Some(threshold) = threshold_tokens {
+        return Ok(context_tokens >= threshold.min(context_window * 0.9) || reserve_reached);
     }
     if let Some(threshold) = auto_compaction_threshold {
         return Ok(context_tokens >= threshold);
     }
-    Ok(context_tokens > context_window - settings.reserve_tokens)
-}
-
-fn estimate_entry_tokens(entry: &SessionEntry) -> Option<f64> {
-    get_message_from_entry(entry).map(|message| estimate_tokens(&message))
-}
-
-fn find_context_message_count_cut_index(entries: &[SessionEntry], start_index: usize, end_index: usize) -> usize {
-    let mut message_count = 0;
-    for index in (start_index..end_index).rev() {
-        if estimate_entry_tokens(&entries[index]).is_none() {
-            continue;
-        }
-        message_count += 1;
-        if message_count == MAX_PROTECTED_RECENT_CONTEXT_MESSAGES {
-            return index;
-        }
-    }
-    start_index
-}
-
-fn find_token_bounded_cut_index(entries: &[SessionEntry], start_index: usize, end_index: usize) -> usize {
-    let mut accumulated_tokens = 0.0;
-    let mut suffix_start_index = end_index;
-
-    for index in (start_index..end_index).rev() {
-        let Some(tokens) = estimate_entry_tokens(&entries[index]) else {
-            continue;
-        };
-        if accumulated_tokens + tokens > MAX_PROTECTED_RECENT_CONTEXT_TOKENS {
-            break;
-        }
-        accumulated_tokens += tokens;
-        suffix_start_index = index;
-    }
-
-    suffix_start_index
-}
-
-fn find_nearest_cut_point_at_or_after(cut_points: &[usize], index: usize) -> usize {
-    cut_points
-        .iter()
-        .copied()
-        .find(|cut_point| *cut_point >= index)
-        .unwrap_or(index)
+    Ok(reserve_reached)
 }
 
 fn find_protected_suffix_start_index(entries: &[SessionEntry], start_index: usize, end_index: usize) -> usize {
@@ -350,48 +301,51 @@ fn is_turn_start_entry(entry: &SessionEntry) -> bool {
     })
 }
 
-fn is_active_turn_continuation_entry(entry: &SessionEntry) -> bool {
-    entry.entry_type() == "message"
-        && entry
-            .as_message()
-            .is_some_and(|entry| entry.message.has_role("assistant") || entry.message.has_role("toolResult"))
+fn is_hidden_bash_execution(message: &AgentMessage) -> bool {
+    let AgentMessage::Custom(object) = message else {
+        return false;
+    };
+    object
+        .get("role")
+        .and_then(Value::as_string)
+        .is_some_and(|role| role == "bashExecution")
+        && object
+            .get("excludeFromContext")
+            .is_some_and(pi_js_compat::js_json::is_truthy)
 }
 
-fn find_active_turn_floor_index(entries: &[SessionEntry], start_index: usize, end_index: usize) -> Option<usize> {
-    let mut has_continuation = false;
-    for index in (start_index..end_index).rev() {
-        let entry = &entries[index];
-        if is_turn_start_entry(entry) {
-            return has_continuation.then_some(index);
-        }
-        if is_active_turn_continuation_entry(entry) {
-            has_continuation = true;
-        }
-    }
-    None
-}
-
-fn find_protected_suffix_cut_index(
+fn find_recent_messages_start_index(
     entries: &[SessionEntry],
     start_index: usize,
     end_index: usize,
-    cut_points: &[usize],
+    keep_recent_messages: f64,
 ) -> usize {
-    let protected_start_index = find_protected_suffix_start_index(entries, start_index, end_index);
-    let message_count_cut_index = find_context_message_count_cut_index(entries, protected_start_index, end_index);
-    let token_bounded_cut_index = find_token_bounded_cut_index(entries, protected_start_index, end_index);
-    let mut shorter_suffix_cut_index = message_count_cut_index.max(token_bounded_cut_index);
-    let active_turn_floor_index = find_active_turn_floor_index(entries, protected_start_index, end_index);
-    let first_cut_point_index = cut_points.first().copied();
-    let has_earlier_compactable_context = active_turn_floor_index
-        .zip(first_cut_point_index)
-        .is_some_and(|(floor, first)| first < floor);
-    if let Some(floor) = active_turn_floor_index
-        && has_earlier_compactable_context
-    {
-        shorter_suffix_cut_index = shorter_suffix_cut_index.min(floor);
+    let mut message_count = 0.0;
+    for index in (start_index..end_index).rev() {
+        let Some(message) = get_message_from_entry(&entries[index]) else {
+            continue;
+        };
+        if is_hidden_bash_execution(&message) {
+            continue;
+        }
+        message_count += 1.0;
+        if message_count >= keep_recent_messages {
+            return index;
+        }
     }
-    find_nearest_cut_point_at_or_after(cut_points, shorter_suffix_cut_index)
+    start_index
+}
+
+fn find_cut_point_at_or_before(cut_points: &[usize], index: usize) -> usize {
+    let Some(first_cut_point) = cut_points.first().copied() else {
+        return index;
+    };
+    cut_points
+        .iter()
+        .copied()
+        .take_while(|cut_point| *cut_point <= index)
+        .last()
+        .unwrap_or(first_cut_point)
 }
 
 fn find_valid_cut_points(entries: &[SessionEntry], start_index: usize, end_index: usize) -> Vec<usize> {
@@ -446,11 +400,13 @@ fn include_adjacent_metadata(entries: &[SessionEntry], cut_index: usize, start_i
     first_kept_entry_index
 }
 
-fn describe_cut_point(entries: &[SessionEntry], cut_index: usize, start_index: usize) -> CutPointResult {
-    let is_user_message = entries[cut_index]
-        .as_message()
-        .is_some_and(|entry| entry.message.has_role("user"));
-    let turn_start_index = if is_user_message {
+fn describe_cut_point(
+    entries: &[SessionEntry],
+    cut_index: usize,
+    start_index: usize,
+    cut_starts_turn: bool,
+) -> CutPointResult {
+    let turn_start_index = if cut_starts_turn {
         -1
     } else {
         find_turn_start_index(entries, cut_index, start_index)
@@ -458,18 +414,19 @@ fn describe_cut_point(entries: &[SessionEntry], cut_index: usize, start_index: u
     CutPointResult {
         first_kept_entry_index: cut_index,
         turn_start_index,
-        is_split_turn: !is_user_message && turn_start_index != -1,
+        is_split_turn: !cut_starts_turn && turn_start_index != -1,
     }
 }
 
-/// Find the protected-suffix cut point; frozen keeps the unused budget argument.
+/// Find the cut point that keeps the requested number of newest context messages.
 pub fn find_cut_point(
     entries: &[SessionEntry],
     start_index: usize,
     end_index: usize,
-    _keep_recent_tokens: f64,
+    keep_recent_messages: f64,
 ) -> CutPointResult {
-    let cut_points = find_valid_cut_points(entries, start_index, end_index);
+    let protected_start_index = find_protected_suffix_start_index(entries, start_index, end_index);
+    let cut_points = find_valid_cut_points(entries, protected_start_index, end_index);
     if cut_points.is_empty() {
         return CutPointResult {
             first_kept_entry_index: start_index,
@@ -478,7 +435,10 @@ pub fn find_cut_point(
         };
     }
 
-    let selected_cut_index = find_protected_suffix_cut_index(entries, start_index, end_index, &cut_points);
+    let recent_start_index =
+        find_recent_messages_start_index(entries, protected_start_index, end_index, keep_recent_messages);
+    let selected_cut_index = find_cut_point_at_or_before(&cut_points, recent_start_index);
+    let cut_starts_turn = is_turn_start_entry(&entries[selected_cut_index]);
     let cut_index = include_adjacent_metadata(entries, selected_cut_index, start_index);
     if cut_index >= end_index {
         return CutPointResult {
@@ -487,7 +447,7 @@ pub fn find_cut_point(
             is_split_turn: false,
         };
     }
-    describe_cut_point(entries, cut_index, start_index)
+    describe_cut_point(entries, cut_index, start_index, cut_starts_turn)
 }
 
 const SUMMARIZATION_PROMPT: &str = "The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
@@ -589,6 +549,7 @@ fn create_summarization_options(
     headers: Option<ProviderHeaders>,
     env: Option<pi_ai::types::ProviderEnv>,
     signal: Option<AbortSignal>,
+    session_id: Option<JsString>,
 ) -> SimpleStreamOptions {
     SimpleStreamOptions {
         stream: StreamOptions {
@@ -599,6 +560,7 @@ fn create_summarization_options(
                 env,
                 ..ProviderRequestOptions::default()
             },
+            session_id,
             max_tokens: Some(max_tokens),
             ..StreamOptions::default()
         },
@@ -614,15 +576,30 @@ pub(crate) async fn complete_summarization(
     stream_fn: Option<&StreamFn>,
 ) -> Result<AssistantMessage, pi_agent_core::AgentError> {
     options.stream.cache_retention = Some(CacheRetention::None);
-    let result = match stream_fn {
-        Some(stream_fn) => stream_fn(model.clone(), context, options)
-            .await?
-            .result()
-            .await
-            .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone())),
-        None => complete_simple(model.clone(), context, options).await,
-    };
-    result.map_err(pi_agent_core::AgentError::from)
+    let signal = options.stream.request.signal.clone();
+    let stream_fn = stream_fn.cloned();
+    let model = model.clone();
+    crate::core::compaction::summarization_retry::retry_transient_summarization(
+        move || {
+            let model = model.clone();
+            let context = context.clone();
+            let options = options.clone();
+            let stream_fn = stream_fn.clone();
+            async move {
+                let result = match stream_fn {
+                    Some(stream_fn) => stream_fn(model, context, options)
+                        .await?
+                        .result()
+                        .await
+                        .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone())),
+                    None => complete_simple(model, context, options).await,
+                };
+                result.map_err(pi_agent_core::AgentError::from)
+            }
+        },
+        signal.as_ref(),
+    )
+    .await
 }
 
 /// Options for generating or updating a conversation summary.
@@ -638,6 +615,7 @@ pub struct GenerateSummaryOptions<'a> {
     pub thinking_level: Option<pi_agent_core::harness::types::ThinkingLevel>,
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
+    pub session_id: Option<JsString>,
 }
 
 /// Result of materializing a provider-native compaction checkpoint into plaintext.
@@ -655,6 +633,7 @@ pub struct MaterializeCompactionSummaryOptions<'a> {
     pub env: Option<pi_ai::types::ProviderEnv>,
     pub signal: Option<AbortSignal>,
     pub stream_fn: Option<&'a StreamFn>,
+    pub session_id: Option<JsString>,
 }
 
 fn get_summarization_max_tokens(model: &Model, reserve_tokens: f64) -> f64 {
@@ -697,14 +676,9 @@ fn read_compaction_materialization_response(
     if response.stop_reason == StopReason::Aborted {
         return Ok(MaterializeCompactionSummaryResult::Aborted);
     }
-    if response.stop_reason == StopReason::Error {
-        let detail = response
-            .error_message
-            .clone()
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| "Unknown provider error".into());
+    if matches!(response.stop_reason, StopReason::Error | StopReason::Length) {
         return Err(CompactionError::new(
-            JsString::from("Compaction summary materialization failed: ") + detail,
+            JsString::from("Compaction summary materialization failed: ") + summarization_failure_reason(response),
         ));
     }
     let summary = JsString::join(
@@ -751,6 +725,7 @@ pub async fn materialize_compaction_summary(
             options.headers.clone(),
             options.env.clone(),
             options.signal.clone(),
+            options.session_id.clone(),
         ),
         options.stream_fn,
     )
@@ -830,6 +805,7 @@ fn build_summary_request(
             options.headers.clone(),
             options.env.clone(),
             options.signal.clone(),
+            options.session_id.clone(),
         ),
     ))
 }
@@ -839,14 +815,10 @@ fn read_summarization_text(
     failure_prefix: &str,
     empty_response_message: &str,
 ) -> Result<JsString, CompactionError> {
-    if response.stop_reason == StopReason::Error {
-        let detail = response
-            .error_message
-            .as_ref()
-            .filter(|message| !message.is_empty())
-            .cloned()
-            .unwrap_or_else(|| "Unknown error".into());
-        return Err(CompactionError::new(JsString::from(failure_prefix) + ": " + detail));
+    if matches!(response.stop_reason, StopReason::Error | StopReason::Length) {
+        return Err(CompactionError::new(
+            JsString::from(failure_prefix) + ": " + summarization_failure_reason(response),
+        ));
     }
     let summary = JsString::join(
         response.content.iter().filter_map(|content| match content {
@@ -899,12 +871,12 @@ pub struct CompactionPreparation {
 pub fn prepare_compaction(
     path_entries: &[SessionEntry],
     settings: CompactionSettings,
-) -> Option<CompactionPreparation> {
+) -> Result<Option<CompactionPreparation>, CompactionError> {
     if path_entries
         .last()
         .is_some_and(|entry| entry.entry_type() == "compaction")
     {
-        return None;
+        return Ok(None);
     }
 
     let prev_compaction_index = path_entries
@@ -914,39 +886,59 @@ pub fn prepare_compaction(
     let mut previous_summary = None;
     let mut boundary_start = 0;
     if let Some(index) = prev_compaction_index {
-        let prev_compaction = path_entries[index].as_compaction()?;
-        previous_summary = Some(prev_compaction.summary.clone());
+        let prev_compaction = path_entries
+            .get(index)
+            .and_then(SessionEntry::as_compaction)
+            .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
+        previous_summary = Some(strip_file_operations(&prev_compaction.summary));
         let first_kept_entry_index = path_entries
             .iter()
             .position(|entry| entry.id() == Some(&prev_compaction.first_kept_entry_id));
         boundary_start = first_kept_entry_index.unwrap_or(index + 1);
     }
     let boundary_end = path_entries.len();
+    let context_messages = build_session_context(path_entries, LeafSelection::Last).messages;
+    let has_fresh_usage = match prev_compaction_index {
+        Some(index) => {
+            let entries_after_compaction = path_entries
+                .get(index + 1..)
+                .ok_or_else(|| CompactionError::new("Invalid compaction entry range"))?;
+            get_last_assistant_usage(entries_after_compaction).is_some()
+        }
+        None => true,
+    };
+    let tokens_before = if has_fresh_usage {
+        estimate_context_tokens(&context_messages).tokens
+    } else {
+        context_messages.iter().map(estimate_tokens).sum()
+    };
 
-    let tokens_before =
-        estimate_context_tokens(&build_session_context(path_entries, LeafSelection::Last).messages).tokens;
-
-    let cut_point = find_cut_point(path_entries, boundary_start, boundary_end, settings.keep_recent_tokens);
-
+    let cut_point = find_cut_point(
+        path_entries,
+        boundary_start,
+        boundary_end,
+        settings.keep_recent_messages,
+    );
     let first_kept_entry = path_entries.get(cut_point.first_kept_entry_index);
     if cut_point.first_kept_entry_index < boundary_end && first_kept_entry.and_then(SessionEntry::id).is_none() {
-        return None;
+        return Ok(None);
     }
     let first_kept_entry_id = first_kept_entry.and_then(SessionEntry::id).cloned().unwrap_or_default();
-
     let history_end = if cut_point.is_split_turn {
         cut_point.turn_start_index as usize
     } else {
         cut_point.first_kept_entry_index
     };
-
-    let messages_to_summarize: Vec<AgentMessage> = path_entries[boundary_start..history_end]
+    let messages_to_summarize: Vec<AgentMessage> = path_entries
+        .get(boundary_start..history_end)
+        .ok_or_else(|| CompactionError::new("Invalid compaction history range"))?
         .iter()
         .filter_map(get_message_from_entry_for_compaction)
         .collect();
-
     let turn_prefix_messages: Vec<AgentMessage> = if cut_point.is_split_turn {
-        path_entries[cut_point.turn_start_index as usize..cut_point.first_kept_entry_index]
+        path_entries
+            .get(cut_point.turn_start_index as usize..cut_point.first_kept_entry_index)
+            .ok_or_else(|| CompactionError::new("Invalid compaction turn-prefix range"))?
             .iter()
             .filter_map(get_message_from_entry_for_compaction)
             .collect()
@@ -954,18 +946,23 @@ pub fn prepare_compaction(
         Vec::new()
     };
 
-    if messages_to_summarize.is_empty() && turn_prefix_messages.is_empty() {
-        return None;
+    let has_summarizable_messages = !convert_to_llm(&messages_to_summarize)
+        .map_err(|failure| CompactionError::new(failure.to_string()))?
+        .is_empty();
+    let has_summarizable_prefix = !convert_to_llm(&turn_prefix_messages)
+        .map_err(|failure| CompactionError::new(failure.to_string()))?
+        .is_empty();
+    if !has_summarizable_messages && !has_summarizable_prefix {
+        return Ok(None);
     }
 
-    let mut file_ops = extract_file_operations(&messages_to_summarize, path_entries, prev_compaction_index);
-    if cut_point.is_split_turn {
-        for message in &turn_prefix_messages {
-            extract_file_ops_from_message(message, &mut file_ops);
-        }
-    }
-
-    Some(CompactionPreparation {
+    let file_ops = extract_file_operations(
+        path_entries,
+        boundary_start,
+        cut_point.first_kept_entry_index,
+        prev_compaction_index,
+    )?;
+    Ok(Some(CompactionPreparation {
         first_kept_entry_id,
         messages_to_summarize,
         turn_prefix_messages,
@@ -974,7 +971,7 @@ pub fn prepare_compaction(
         previous_summary,
         file_ops,
         settings,
-    })
+    }))
 }
 
 /// Options shared by the summary calls inside [`compact`].
@@ -987,6 +984,7 @@ pub struct CompactionSummaryOptions<'a> {
     pub thinking_level: Option<pi_agent_core::harness::types::ThinkingLevel>,
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
+    pub session_id: Option<JsString>,
 }
 
 fn build_history_summary_options<'a>(
@@ -1005,6 +1003,7 @@ fn build_history_summary_options<'a>(
         thinking_level: options.thinking_level,
         stream_fn: options.stream_fn,
         env: options.env.clone(),
+        session_id: options.session_id.clone(),
     }
 }
 
@@ -1017,6 +1016,7 @@ struct TurnPrefixSummaryRequestOptions<'a> {
     env: Option<pi_ai::types::ProviderEnv>,
     signal: Option<AbortSignal>,
     custom_instructions: Option<&'a JsString>,
+    session_id: Option<JsString>,
 }
 
 fn build_turn_prefix_summary_request(
@@ -1055,6 +1055,7 @@ fn build_turn_prefix_summary_request(
             options.headers.clone(),
             options.env.clone(),
             options.signal.clone(),
+            options.session_id.clone(),
         ),
     ))
 }
@@ -1094,6 +1095,7 @@ async fn generate_split_turn_summary(
             env: options.env.clone(),
             signal: options.signal.clone(),
             custom_instructions: options.custom_instructions,
+            session_id: options.session_id.clone(),
         },
         options.stream_fn,
     )
@@ -1140,7 +1142,6 @@ pub async fn compact(
             r#type: CompactionSourceType::Local,
             provider: model.provider.clone(),
             model: model.id.clone(),
-            endpoint: None,
         }),
         provider_native: None,
         details: Some(

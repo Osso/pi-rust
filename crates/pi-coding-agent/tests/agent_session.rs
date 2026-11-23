@@ -418,7 +418,7 @@ async fn repin_settings_retry_delay_grows_with_attempt() {
 
 #[tokio::test]
 async fn repin_short_length_stop_below_threshold_does_not_force_overflow_compaction() {
-    let settings = serde_json::from_value(json!({"compaction": {"keepRecentTokens": 1}})).unwrap();
+    let settings = serde_json::from_value(json!({"compaction": {"keepRecentMessages": 1}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
     fixture.faux.set_responses(vec![retry_completion_response().into()]);
     fixture
@@ -451,7 +451,7 @@ async fn repin_short_length_stop_below_threshold_does_not_force_overflow_compact
 
 #[tokio::test]
 async fn repin_settings_invalid_compaction_threshold_rejects_before_next_request() {
-    let settings = serde_json::from_value(json!({"compaction": {"thresholdPercent": 101}})).unwrap();
+    let settings = serde_json::from_value(json!({"compaction": {"thresholdTokens": 101}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
     let first_answer = faux_assistant_message("first answer without end_turn", FauxAssistantMessageOptions::default());
     fixture
@@ -463,9 +463,7 @@ async fn repin_settings_invalid_compaction_threshold_rejects_before_next_request
         .await
         .expect_err("invalid compaction setting must fail before the next provider request");
     assert!(
-        error
-            .to_string()
-            .contains("Invalid compaction.thresholdPercent setting"),
+        error.to_string().contains("Invalid compaction.thresholdTokens setting"),
         "{error}"
     );
     assert_eq!(
@@ -4249,7 +4247,7 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
 async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error() {
     for scenario in ["startup", "reload", "observer", "error", "aborted"] {
         let fixture = fixture_with_multi_agent(
-            serde_json::from_value(json!({"compaction":{"keepRecentTokens":1}})).unwrap(),
+            serde_json::from_value(json!({"compaction":{"keepRecentMessages":1}})).unwrap(),
             Vec::new(),
             None,
             None,
@@ -4525,7 +4523,7 @@ async fn thinking_timeout_shares_one_allowance_with_post_run_compaction() {
     model.context_window = 8192.0;
     fixture.session.set_model(model).await.unwrap();
     fixture.session.settings_manager().apply_overrides(
-        &serde_json::from_value(json!({"compaction":{"enabled":true,"reserveTokens":100,"keepRecentTokens":1}}))
+        &serde_json::from_value(json!({"compaction":{"enabled":true,"reserveTokens":100,"keepRecentMessages":1}}))
             .unwrap(),
     );
     let compactions = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -4639,7 +4637,7 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         .to_string();
         let mut settings = json!({"retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1}});
         if scenario == "overflow" {
-            settings["compaction"] = json!({"keepRecentTokens":1,"reserveTokens":100});
+            settings["compaction"] = json!({"keepRecentMessages":1,"reserveTokens":100});
         }
         let fixture = fixture_with_multi_agent(
             serde_json::from_value(settings).unwrap(),
