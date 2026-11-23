@@ -141,21 +141,30 @@ async fn wait_for_termination(signal: Option<AbortSignal>, timeout: Option<u64>)
                 () = tokio::time::sleep(Duration::from_millis(timeout)) => {}
             }
         }
-        (Some(signal), None) => signal.wait().await,
+        (Some(signal), None) => {
+            signal.wait().await;
+        }
         (None, Some(timeout)) => tokio::time::sleep(Duration::from_millis(timeout)).await,
         (None, None) => {}
     }
 }
 
 async fn kill_after_grace_if_running(pid: u32, process_exited: Arc<AtomicBool>) {
+    let Some(pid) = rustix_process_pid(pid) else {
+        return;
+    };
     tokio::time::sleep(SIGKILL_DELAY).await;
     if !process_exited.load(Ordering::SeqCst) {
         let _ = kill_process(pid, Signal::KILL);
     }
 }
 
+fn rustix_process_pid(child_id: u32) -> Option<Pid> {
+    i32::try_from(child_id).ok().and_then(Pid::from_raw)
+}
+
 fn terminate(pid: u32, killed: &AtomicBool) {
-    let Ok(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or(()) else {
+    let Some(pid) = rustix_process_pid(pid) else {
         return;
     };
     if kill_process(pid, Signal::TERM).is_ok() {
