@@ -2,15 +2,20 @@
 //! production child and attached session factories.
 
 use crate::shared_oracle as oracle;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsObject, JsString};
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::types::AgentMessage;
-use pi_ai::providers::faux::{FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions, faux_provider};
+use pi_ai::providers::faux::{
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseFactory, FauxResponseStep,
+    RegisterFauxProviderOptions, faux_assistant_message, faux_provider, faux_tool_call,
+};
 use pi_ai::request::BoxFuture;
+use pi_ai::types::StopReason;
 use pi_coding_agent::bundled_extensions::agents_core::child_report::{
     CHILD_REPORT_GUIDELINE, MISSING_CHILD_REPORT_ERROR, create_child_end_turn_tool_definition,
 };
+use pi_coding_agent::bundled_extensions::agents_core::end_design_tool::create_end_design_tool_definition;
 use pi_coding_agent::bundled_extensions::agents_core::session_factories::{
     AgentSessionChildSession, ChildExtensionFactories, CreateChildSessionManager,
     ProductionAttachedSessionFactoryOptions, ProductionChildAgentSessionFactoryOptions, UnboundChildAgentSession,
@@ -33,28 +38,92 @@ use pi_coding_agent::core::session_manager::{SessionManager, SharedSessionManage
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsValue as Value;
 
+fn faux_model(id: &str, name: &str) -> FauxModelDefinition {
+    FauxModelDefinition {
+        id: id.to_owned(),
+        name: Some(name.into()),
+        reasoning: Some(true),
+        input: None,
+        cost: None,
+        context_window: Some(100_000.0),
+        max_tokens: Some(4096.0),
+    }
+}
+
 fn faux() -> FauxProviderHandle {
     faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".to_owned()),
-        models: Some(vec![FauxModelDefinition {
-            id: "faux-1".to_owned(),
-            name: Some("Faux Model".into()),
-            reasoning: Some(true),
-            input: None,
-            cost: None,
-            context_window: Some(100_000.0),
-            max_tokens: Some(4096.0),
-        }]),
+        models: Some(vec![faux_model("faux-1", "Faux Model")]),
+        ..Default::default()
+    })
+}
+
+fn faux_design() -> FauxProviderHandle {
+    faux_provider(RegisterFauxProviderOptions {
+        provider: Some("faux-design".to_owned()),
+        models: Some(vec![
+            faux_model("designer", "Designer"),
+            faux_model("implementer", "Implementer"),
+        ]),
         ..Default::default()
     })
 }
 
 async fn faux_runtime(faux: &FauxProviderHandle) -> ModelRegistry {
     let mut data = pi_js_compat::js_json::JsObject::new();
-    data.insert(JsString::from("faux"), json!({"type": "api_key", "key": "faux-key"}));
+    data.insert(
+        JsString::from(faux.provider.id()),
+        json!({"type": "api_key", "key": "faux-key"}),
+    );
     let runtime = ModelRegistry::in_memory(AuthStorage::in_memory(data)).unwrap();
     scripted_registry::register_scripted_provider(&runtime, Arc::clone(&faux.provider));
     runtime
+}
+
+type FauxRequestObservations = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+fn record_faux_request(
+    observed: &FauxRequestObservations,
+    options: Option<pi_ai::request::SimpleStreamOptions>,
+    model: pi_ai::types::Model,
+) {
+    let reasoning = options
+        .and_then(|options| options.reasoning)
+        .map(|level| level.as_str().to_owned());
+    observed
+        .lock()
+        .expect("observed faux requests")
+        .push((model.id, reasoning));
+}
+
+fn faux_end_design_response(observed: FauxRequestObservations, handoff: &'static str) -> FauxResponseStep {
+    let response: FauxResponseFactory = Arc::new(move |_context, options, _state, model| {
+        let observed = Arc::clone(&observed);
+        Box::pin(async move {
+            record_faux_request(&observed, options, model);
+            let mut arguments = JsObject::new();
+            arguments.insert("handoff".into(), json!(handoff));
+            Ok(faux_assistant_message(
+                faux_tool_call("end_design", arguments, None),
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(StopReason::ToolUse),
+                    ..Default::default()
+                },
+            ))
+        })
+    });
+    FauxResponseStep::Factory(response)
+}
+
+fn faux_text_response(observed: FauxRequestObservations, text: &'static str) -> FauxResponseStep {
+    let response: FauxResponseFactory = Arc::new(move |_context, options, _state, model| {
+        let observed = Arc::clone(&observed);
+        Box::pin(async move {
+            record_faux_request(&observed, options, model);
+            Ok(faux_assistant_message(text, FauxAssistantMessageOptions::default()))
+        })
+    });
+    FauxResponseStep::Factory(response)
 }
 
 struct TestEnv {
@@ -67,6 +136,10 @@ struct TestEnv {
 }
 
 async fn test_env_with_settings(settings: Option<Value>) -> TestEnv {
+    test_env_with_faux(faux(), settings).await.0
+}
+
+async fn test_env_with_faux(faux: FauxProviderHandle, settings: Option<Value>) -> (TestEnv, FauxProviderHandle) {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").display().to_string();
     std::fs::create_dir_all(&cwd).expect("cwd");
@@ -81,7 +154,6 @@ async fn test_env_with_settings(settings: Option<Value>) -> TestEnv {
     }
     let session_dir = dir.path().join("sessions").display().to_string();
     let control_db = dir.path().join("control.db").display().to_string();
-    let faux = faux();
     let runtime = faux_runtime(&faux).await;
     let model = faux.get_model(None).expect("model");
     let mut manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(session_dir)), None)
@@ -101,14 +173,17 @@ async fn test_env_with_settings(settings: Option<Value>) -> TestEnv {
     .await
     .expect("parent session");
     let session_manager = result.session.session_manager_handle();
-    TestEnv {
-        _dir: dir,
-        cwd,
-        agent_dir,
-        control_db,
-        session: result.session,
-        session_manager,
-    }
+    (
+        TestEnv {
+            _dir: dir,
+            cwd,
+            agent_dir,
+            control_db,
+            session: result.session,
+            session_manager,
+        },
+        faux,
+    )
 }
 
 async fn test_env() -> TestEnv {
@@ -1106,6 +1181,243 @@ async fn goal_extension_factory_is_filtered_from_child_sessions() {
         .map(InlineExtension::explicit_extension_path)
         .collect();
     assert_eq!(paths, vec![Some(&JsString::from("<first-party:probe>"))]);
+}
+
+#[tokio::test]
+async fn end_design_registration_is_conditional_and_matches_the_frozen_tool_contract() {
+    let env = test_env_with_settings(Some(json!({
+        "agents": {
+            "design-and-implement": {"implementAs": "implement"},
+            "browser": {"implementAs": "implement"},
+            "implement": {"model": "faux/faux-1"}
+        }
+    })))
+    .await;
+    let captured = Arc::new(Captured::default());
+    let mut options = child_options(&env, Arc::clone(&captured), None, None);
+    options.browser_agent_config_root = Some(env.agent_dir.clone().into());
+    let factory = create_production_child_agent_session_factory(options);
+
+    let mut designer = child_agent(&env, "agent_designer", "Designer");
+    designer.agent_type = "design-and-implement".into();
+    factory
+        .call(child_input(&env, designer, SpawnContext::Fresh, "Design"))
+        .await
+        .expect("designer child");
+    {
+        let captured_options = captured.options.lock().expect("options");
+        let definitions = &captured_options.as_ref().expect("options").custom_tool_definitions;
+        let end_design = definitions.last().expect("end_design is appended last");
+        assert_eq!(end_design.name, "end_design");
+        assert_eq!(end_design.label, JsString::from("End Design"));
+        assert_eq!(
+            end_design.description,
+            JsString::from(
+                "End the design phase and continue implementing in this session on the \"implement\" profile's model. Call it once, after the design is decided and its acceptance tests are committed."
+            )
+        );
+        assert_eq!(
+            end_design.prompt_guidelines,
+            Some(vec![JsString::from(
+                "Decide the design and commit failing acceptance tests first, then call end_design with the handoff and implement it."
+            )])
+        );
+        assert_eq!(end_design.approval_required, Some(false));
+        assert_eq!(end_design.parameters["type"].as_str(), Some("object"));
+        assert_eq!(end_design.parameters["additionalProperties"].as_bool(), Some(false));
+        let required = end_design.parameters["required"].as_array().expect("required");
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0].as_str(), Some("handoff"));
+        let handoff = &end_design.parameters["properties"]["handoff"];
+        assert_eq!(handoff["type"].as_str(), Some("string"));
+        assert_eq!(handoff["minLength"].as_u64(), Some(1));
+        assert_eq!(handoff["pattern"].as_str(), Some(r"\S"));
+        assert_eq!(
+            handoff["description"].as_str(),
+            Some("The design to implement: decided rules, edge cases, design note path, and acceptance-test commit.")
+        );
+    }
+
+    let mut browser = child_agent(&env, "agent_browser", "Browser");
+    browser.agent_type = "browser".into();
+    factory
+        .call(child_input(&env, browser, SpawnContext::Fresh, "Browse"))
+        .await
+        .expect("browser child");
+    {
+        let captured_options = captured.options.lock().expect("options");
+        let definitions = &captured_options.as_ref().expect("options").custom_tool_definitions;
+        let names: Vec<_> = definitions.iter().map(|definition| definition.name.as_str()).collect();
+        assert_eq!(names.first().copied(), Some("end_turn"));
+        let read_index = names.iter().position(|name| *name == "read").expect("browser read");
+        let end_design_index = names.iter().position(|name| *name == "end_design").expect("end_design");
+        assert!(read_index < end_design_index);
+        assert_eq!(names.last().copied(), Some("end_design"));
+    }
+
+    let mut implementer = child_agent(&env, "agent_implementer", "Implementer");
+    implementer.agent_type = "implement".into();
+    factory
+        .call(child_input(&env, implementer, SpawnContext::Fresh, "Implement"))
+        .await
+        .expect("implementer child");
+    let captured_options = captured.options.lock().expect("options");
+    let definitions = &captured_options.as_ref().expect("options").custom_tool_definitions;
+    assert!(!definitions.iter().any(|definition| definition.name == "end_design"));
+}
+
+#[tokio::test]
+async fn end_design_switches_to_the_implementation_model_for_next_requests_and_rejects_repeat() {
+    let settings = json!({
+        "agents": {
+            "design-and-implement": {"implementAs": "implement"},
+            "implement": {"model": "faux-design/implementer", "thinkingLevel": "low"}
+        }
+    });
+    let (env, faux) = test_env_with_faux(faux_design(), Some(settings)).await;
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    faux.set_responses(vec![
+        faux_end_design_response(Arc::clone(&observed), "Credit only on the final boss kill."),
+        faux_end_design_response(Arc::clone(&observed), "again"),
+        faux_text_response(Arc::clone(&observed), "implemented"),
+    ]);
+
+    let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+    options.create_session = Arc::new(|options| {
+        Box::pin(async move {
+            let result = create_agent_session(options)
+                .await
+                .map_err(|error| error.message().to_owned())?;
+            Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+        })
+    });
+    let factory = create_production_child_agent_session_factory(options);
+    let mut agent = child_agent(&env, "agent_designer", "Designer");
+    agent.agent_type = "design-and-implement".into();
+    agent.model = Some(AgentModel {
+        provider_id: "faux-design".to_owned(),
+        model_id: "designer".to_owned(),
+        thinking_level: Some("high".to_owned()),
+    });
+    let child = factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "Design then implement"))
+        .await
+        .expect("child session");
+    child
+        .prompt("Design then implement".into())
+        .await
+        .expect("child prompt");
+
+    assert_eq!(faux.get_pending_response_count(), 0);
+    assert_eq!(
+        *observed.lock().expect("observed faux requests"),
+        vec![
+            ("designer".to_owned(), Some("high".to_owned())),
+            ("implementer".to_owned(), Some("low".to_owned())),
+            ("implementer".to_owned(), Some("low".to_owned())),
+        ]
+    );
+    let tool_results: Vec<_> = child
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message.as_ref() {
+            AgentMessage::ToolResult(result) if result.tool_name == "end_design" => {
+                let serialized = json::to_value(result).expect("tool result JSON");
+                Some((
+                    result.is_error,
+                    json::stringify_lossless(&serialized)
+                        .to_utf8()
+                        .expect("tool result text"),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tool_results.len(), 2);
+    assert!(!tool_results[0].0);
+    assert!(
+        tool_results[0]
+            .1
+            .contains("Design ended. From your next request you run faux-design/implementer at effort low.")
+    );
+    assert!(tool_results[0].1.contains("Credit only on the final boss kill."));
+    assert!(tool_results[0].1.contains("\"thinkingLevel\":\"low\""));
+    assert!(tool_results[1].0);
+    assert!(
+        tool_results[1]
+            .1
+            .contains("Design already ended: this agent already runs faux-design/implementer")
+    );
+}
+
+#[tokio::test]
+async fn end_design_reports_missing_and_unknown_profile_models_exactly() {
+    let cases = [
+        (
+            json!({"agents": {"implement": {"thinkingLevel": "low"}}}),
+            "Agent profile \"implement\" has no model",
+        ),
+        (
+            json!({"agents": {"implement": {"model": "faux/missing"}}}),
+            "Model not found: faux/missing",
+        ),
+    ];
+    for (settings, expected_error) in cases {
+        let env = test_env_with_settings(Some(settings)).await;
+        let definition = create_end_design_tool_definition("implement".into());
+        let context = env.session.extension_runner().create_context();
+        let error = (definition.execute)(
+            "end-design-call".into(),
+            json!({"handoff": "Implement the design."}),
+            None,
+            None,
+            Some(context),
+        )
+        .await
+        .expect_err("invalid implementation profile");
+        assert_eq!(error.message.to_utf8().expect("error is scalar"), expected_error);
+    }
+}
+
+#[tokio::test]
+async fn end_design_reports_the_exact_missing_api_key_error() {
+    let env = test_env().await;
+    let context = env.session.extension_runner().create_context();
+    let registry = context.model_registry().expect("model registry");
+    let target = registry
+        .get_all()
+        .into_iter()
+        .find(|model| model.provider != "faux" && registry.has_configured_auth(model).is_ok_and(|has_auth| !has_auth))
+        .expect("a built-in model without configured auth");
+    let model_reference = format!("{}/{}", target.provider, target.id);
+    let settings = json!({"agents": {"implement": {"model": model_reference}}});
+    std::fs::write(
+        std::path::Path::new(&env.agent_dir).join("settings.json"),
+        serde_json::to_string(&settings).expect("settings JSON"),
+    )
+    .expect("settings file");
+    context
+        .settings_manager()
+        .expect("settings manager result")
+        .expect("settings manager")
+        .lock()
+        .expect("settings manager lock")
+        .reload();
+
+    let definition = create_end_design_tool_definition("implement".into());
+    let error = (definition.execute)(
+        "end-design-call".into(),
+        json!({"handoff": "Implement the design."}),
+        None,
+        None,
+        Some(context),
+    )
+    .await
+    .expect_err("target model without auth");
+    assert_eq!(
+        error.message.to_utf8().expect("error is scalar"),
+        format!("No API key for {model_reference}")
+    );
 }
 
 #[tokio::test]

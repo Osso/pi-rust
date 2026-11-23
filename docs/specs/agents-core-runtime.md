@@ -8,6 +8,8 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
 - [x] Child tools include ask_questions/contact_parent/send_agent_message/end_turn when a profile restricts tools. Browser profiles also include read. Children cannot use change_working_directory or supervisor-only tools.
+- [ ] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
+- [ ] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
 - [x] The `spawn_agent` tool exposes the four current prompt guidelines in frozen order, with child-consultation limits and main-session-specific context/type defaults.
 - [x] The `attach_session_agent` schema includes the frozen descriptions for its `name`, `path`, and `sessionId` parameters.
 - [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
@@ -44,20 +46,20 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ## How it works
 
 - [Frozen symbol/branch trace and proof ledger](../porting/traceability/agents-core.md).
-- [`rename_agent` trace](../porting/traceability/agent-name-tool.md) and [store persistence trace](../porting/traceability/multi-agent-store.md).
+- [`rename_agent` trace](../porting/traceability/agent-name-tool.md), [store persistence trace](../porting/traceability/multi-agent-store.md), and [`end_design` trace](../porting/traceability/end-design-tool.md).
 - [Wait slice](agent-wait-slice.md), [mailbox tools](agent-mailbox-tools.md), [runtime acceptance](../porting/traceability/runtime-mailbox-acceptance.md).
 
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — public request routing, runtime handles, formatting and artifact roots.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs` and `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — main-thread rename registration, validation and persisted display-name update.
-- `session_factories.rs`, `spawn_attach_runtime.rs` — child construction, profile admission, attachments and recovery.
+- `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` — child construction, conditional design handoff, profile admission, attachments and recovery.
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
 - `wait_runtime.rs`, `mailbox_runtime.rs`, `registration.rs`, `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory differential, archive/metadata, profile/model and browser-read boundaries.
+- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory differential, archive/metadata, profile/model and browser-read boundaries, plus conditional `end_design` registration, next-request model/effort switch, repeat rejection, and exact profile/model/API-key errors.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages and shutdown.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
@@ -67,7 +69,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Known gaps (current cycle)
 
-The 258073c32 child-tool set is partial: guarded `end_turn` is implemented, but `search_parent_session_history` awaits the tools3 merge and `end_design` remains unported. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
+The 258073c32 child-tool set is partial: guarded `end_turn`, conditional `end_design`, and browser read are implemented, but `search_parent_session_history` awaits the tools3 merge. Focused `end_design` proof is pending. See the [child-response trace](../porting/traceability/child-response.md). Other standing native-extension/runtime exclusions remain in the module trace.
 
 ## Out of scope
 

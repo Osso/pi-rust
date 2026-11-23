@@ -543,6 +543,7 @@ struct ChildAgentProfile {
     model: Option<pi_ai::types::Model>,
     thinking_level: Option<ThinkingLevel>,
     tools: Option<Vec<String>>,
+    implement_as: Option<JsString>,
 }
 
 fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) -> Result<ChildAgentProfile, JsString> {
@@ -568,11 +569,21 @@ fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) ->
         .filter(|value| pi_js_compat::js_json::is_truthy(value))
         .map(read_profile_tool_names)
         .transpose()?;
+    let implement_as = profile.as_ref().and_then(read_configured_implement_as);
     Ok(ChildAgentProfile {
         model: configured_model,
         thinking_level,
         tools,
+        implement_as,
     })
+}
+
+fn read_configured_implement_as(profile: &JsValue) -> Option<JsString> {
+    profile
+        .get("implementAs")
+        .and_then(JsValue::as_string)
+        .filter(|name| !name.is_empty())
+        .cloned()
 }
 
 fn read_profile_tool_names(value: &JsValue) -> Result<Vec<String>, JsString> {
@@ -635,6 +646,20 @@ fn create_child_tools(
     Ok(tools)
 }
 
+fn create_child_tool_definitions(
+    agent: &AgentSnapshot,
+    options: &SharedProductionSessionOptions,
+    implement_as: Option<&JsString>,
+) -> Result<Vec<crate::core::extensions::types::ToolDefinition>, JsString> {
+    let mut tools = create_child_tools(agent, options)?;
+    if let Some(implement_as) = implement_as {
+        tools.push(super::end_design_tool::create_end_design_tool_definition(
+            implement_as.clone(),
+        ));
+    }
+    Ok(tools)
+}
+
 fn create_session_start_event(
     reason: SessionStartReason,
     previous_session_file: Option<JsString>,
@@ -677,7 +702,11 @@ fn create_child_agent_session_options(
             None => input.ctx.model().map_err(|error| error.message)?,
         },
         model_registry: Some((*input.ctx.model_registry().map_err(|error| error.message)?).clone()),
-        custom_tool_definitions: create_child_tools(&input.agent, &input.options)?,
+        custom_tool_definitions: create_child_tool_definitions(
+            &input.agent,
+            &input.options,
+            profile.implement_as.as_ref(),
+        )?,
         tools: resolve_child_agent_tools(&input.agent.agent_type, profile.tools),
         multi_agent_agent_id: Some(input.agent.id.clone()),
         multi_agent_parent_session_id: Some(parent_session_id),
