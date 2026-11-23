@@ -40,9 +40,6 @@ use crate::utils::paths::{
 
 /// Current persisted session schema version.
 pub const CURRENT_SESSION_VERSION: f64 = 3.0;
-/// Maximum UTF-8 byte length kept from pre-compaction messages.
-pub const MAX_KEPT_PRE_COMPACTION_BYTES: usize = 20_000;
-
 const SESSION_READ_BUFFER_SIZE: usize = 1024 * 1024;
 const HEADER_READ_BUFFER_SIZE: usize = 4096;
 
@@ -1453,136 +1450,6 @@ pub fn session_entry_to_context_messages(entry: &SessionEntry) -> Vec<AgentMessa
     message_from_context_entry(entry).into_iter().collect()
 }
 
-fn json_bytes(messages: &[AgentMessage]) -> usize {
-    serde_json::to_vec(messages).map(|bytes| bytes.len()).unwrap_or(0)
-}
-
-fn first_text_block(content: &[TextOrImageContent]) -> Option<&JsString> {
-    content.iter().find_map(|block| match block {
-        TextOrImageContent::Text(text) => Some(&text.text),
-        TextOrImageContent::Image(_) => None,
-    })
-}
-
-fn get_message_text(message: &AgentMessage) -> Option<JsString> {
-    match message {
-        AgentMessage::User(user) => match &user.content {
-            UserContent::Text(text) => Some(text.clone()),
-            UserContent::Blocks(blocks) => first_text_block(blocks).cloned(),
-        },
-        AgentMessage::Assistant(assistant) => assistant.content.iter().find_map(|block| match block {
-            pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
-            _ => None,
-        }),
-        AgentMessage::ToolResult(result) => first_text_block(&result.content).cloned(),
-        AgentMessage::Custom(object) => custom_message_text(object),
-    }
-}
-
-fn custom_message_text(object: &pi_js_compat::js_json::JsObject) -> Option<JsString> {
-    match object.get("content")? {
-        JsValue::String(text) => Some(text.clone()),
-        JsValue::Array(items) => items.iter().find_map(|item| {
-            let object = item.as_object()?;
-            if object.get("type").and_then(JsValue::as_string) != Some(&JsString::from("text")) {
-                return None;
-            }
-            object.get("text").and_then(JsValue::as_string).cloned()
-        }),
-        _ => None,
-    }
-}
-
-fn utf16_len(text: &JsString) -> usize {
-    text.len()
-}
-
-/// JavaScript `text.slice(0, length)` retains exact UTF-16 units.
-fn utf16_prefix(text: &JsString, length: usize) -> JsString {
-    JsString::from_utf16(text.units()[..length.min(text.len())].to_vec())
-}
-
-fn clone_message_with_text(message: &AgentMessage, text: &JsString) -> Option<AgentMessage> {
-    match message {
-        AgentMessage::User(user) => {
-            let mut clone = user.clone();
-            match &mut clone.content {
-                UserContent::Text(content) => *content = text.to_owned(),
-                UserContent::Blocks(blocks) => {
-                    let block = blocks.iter_mut().find_map(|block| match block {
-                        TextOrImageContent::Text(text) => Some(text),
-                        TextOrImageContent::Image(_) => None,
-                    })?;
-                    block.text = text.to_owned();
-                }
-            }
-            Some(AgentMessage::User(clone))
-        }
-        AgentMessage::Assistant(assistant) => {
-            let mut clone = assistant.clone();
-            let block = clone.content.iter_mut().find_map(|block| match block {
-                pi_ai::types::AssistantContent::Text(text) => Some(text),
-                _ => None,
-            })?;
-            block.text = text.to_owned();
-            Some(AgentMessage::Assistant(clone))
-        }
-        AgentMessage::ToolResult(result) => {
-            let mut clone = result.clone();
-            let block = clone.content.iter_mut().find_map(|block| match block {
-                TextOrImageContent::Text(text) => Some(text),
-                TextOrImageContent::Image(_) => None,
-            })?;
-            block.text = text.to_owned();
-            Some(AgentMessage::ToolResult(clone))
-        }
-        AgentMessage::Custom(object) => {
-            let mut clone = object.clone();
-            let content = clone.get_mut("content")?;
-            match content {
-                JsValue::String(value) => *value = text.to_owned(),
-                JsValue::Array(items) => {
-                    let item = items.iter_mut().find_map(|item| {
-                        let object = item.as_object_mut()?;
-                        (object.get("type").and_then(JsValue::as_string) == Some(&JsString::from("text")))
-                            .then_some(object)
-                    })?;
-                    item.insert("text".into(), JsValue::String(text.to_owned()));
-                }
-                _ => return None,
-            }
-            Some(AgentMessage::Custom(clone))
-        }
-    }
-}
-
-fn truncate_message_to_fit(message: &AgentMessage, newer: &[AgentMessage]) -> Option<AgentMessage> {
-    let original_text = get_message_text(message)?;
-    let mut best = None;
-    let mut low = 0;
-    let mut high = utf16_len(&original_text);
-    while low <= high {
-        let middle = (low + high) / 2;
-        let candidate = clone_message_with_text(message, &utf16_prefix(&original_text, middle));
-        let fits = candidate.as_ref().is_some_and(|candidate| {
-            let mut messages = Vec::with_capacity(newer.len() + 1);
-            messages.push(candidate.clone());
-            messages.extend_from_slice(newer);
-            json_bytes(&messages) <= MAX_KEPT_PRE_COMPACTION_BYTES
-        });
-        if fits {
-            best = candidate;
-            low = middle + 1;
-        } else {
-            if middle == 0 {
-                break;
-            }
-            high = middle - 1;
-        }
-    }
-    best
-}
-
 #[derive(Clone)]
 struct ContextMessage {
     message: AgentMessage,
@@ -1594,45 +1461,6 @@ fn project_context_message(entry: &SessionEntry) -> Option<ContextMessage> {
         message: message_from_context_entry(entry)?,
         entry_id: (entry.entry_type() == "message").then(|| entry.id().cloned()).flatten(),
     })
-}
-
-fn remove_leading_tool_results(messages: Vec<ContextMessage>) -> Vec<ContextMessage> {
-    let Some(index) = messages
-        .iter()
-        .position(|message| message.message.role() != "toolResult")
-    else {
-        return Vec::new();
-    };
-    messages.into_iter().skip(index).collect()
-}
-
-fn build_capped_kept_messages(entries: &[&SessionEntry]) -> Vec<ContextMessage> {
-    let mut kept: Vec<ContextMessage> = Vec::new();
-    for entry in entries.iter().rev() {
-        let Some(message) = project_context_message(entry) else {
-            continue;
-        };
-        let newer: Vec<_> = kept.iter().map(|message| message.message.clone()).collect();
-        let mut candidate = Vec::with_capacity(kept.len() + 1);
-        candidate.push(message.message.clone());
-        candidate.extend(newer.iter().cloned());
-        if json_bytes(&candidate) <= MAX_KEPT_PRE_COMPACTION_BYTES {
-            kept.insert(0, message);
-            continue;
-        }
-        if let Some(truncated) = truncate_message_to_fit(&message.message, &newer) {
-            // Frozen truncation clones the message, so it is not the stored entry object.
-            kept.insert(
-                0,
-                ContextMessage {
-                    message: truncated,
-                    entry_id: None,
-                },
-            );
-        }
-        break;
-    }
-    remove_leading_tool_results(kept)
 }
 
 fn collect_kept_entries<'a>(
@@ -1658,7 +1486,7 @@ fn build_compacted_context_messages(path: &[&SessionEntry], compaction: &Session
     let compaction_index = path.iter().position(|entry| entry.id() == compaction.id()).unwrap_or(0);
     if let Some(first_kept) = compaction.object().get("firstKeptEntryId").and_then(JsValue::as_string) {
         let kept = collect_kept_entries(path, first_kept, compaction_index);
-        messages.extend(build_capped_kept_messages(&kept));
+        messages.extend(kept.iter().filter_map(|entry| project_context_message(entry)));
     }
     for entry in path.iter().skip(compaction_index + 1) {
         messages.extend(project_context_message(entry));

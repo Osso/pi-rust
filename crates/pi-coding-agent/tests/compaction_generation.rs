@@ -1,5 +1,6 @@
 //! Behavioral tests for compaction summary generation, materialization and `compact`.
 
+use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,8 @@ use pi_coding_agent::core::compaction::{
 };
 use pi_coding_agent::core::session_manager::CompactionEntry;
 use serde_json::{Value, json};
+
+const CONNECTION_RESET_MESSAGE: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch().";
 
 fn user(text: &str) -> AgentMessage {
     AgentMessage::User(UserMessage {
@@ -155,7 +158,7 @@ fn native_context() -> ProviderNativeContext {
 fn preparation() -> CompactionPreparation {
     let mut file_ops = pi_coding_agent::core::compaction::create_file_ops();
     file_ops.read.insert(JsString::from("read.ts"));
-    file_ops.edited.insert(JsString::from("edited.ts"));
+    file_ops.modified.insert(JsString::from("edited.ts"));
     CompactionPreparation {
         first_kept_entry_id: JsString::from("kept-1"),
         messages_to_summarize: vec![user("Summarize this.")],
@@ -197,6 +200,7 @@ async fn materializes_native_context_and_returns_the_summary() {
             env: None,
             signal: None,
             stream_fn: Some(&stream_fn),
+            session_id: Some(JsString::from("session-abc")),
         },
     )
     .await
@@ -213,7 +217,7 @@ async fn materializes_native_context_and_returns_the_summary() {
     assert_eq!(calls[0].api_key.as_ref(), Some(&JsString::from("test-key")));
     assert_eq!(calls[0].max_tokens, Some(8192.0));
     assert_eq!(calls[0].cache_retention, Some(pi_ai::types::CacheRetention::None));
-    assert!(!calls[0].session_id_is_set);
+    assert!(calls[0].session_id_is_set);
     assert!(calls[0].prompt.contains("complete plaintext continuation summary"));
     assert!(calls[0].prompt.contains("Return only the summary text"));
 }
@@ -235,6 +239,7 @@ async fn materialization_reports_aborted_responses() {
             env: None,
             signal: None,
             stream_fn: Some(&stream_fn),
+            session_id: None,
         },
     )
     .await
@@ -254,6 +259,7 @@ async fn materialization_requires_a_native_checkpoint() {
             env: None,
             signal: None,
             stream_fn: None,
+            session_id: None,
         },
     )
     .await
@@ -280,6 +286,7 @@ async fn materialization_fails_without_summary_text() {
             env: None,
             signal: None,
             stream_fn: Some(&stream_fn),
+            session_id: None,
         },
     )
     .await
@@ -313,6 +320,7 @@ async fn generates_a_summary_with_the_exact_request_shape() {
         thinking_level: None,
         stream_fn: Some(&stream_fn),
         env: None,
+        session_id: Some(JsString::from("session-abc")),
     })
     .await
     .expect("summary succeeds");
@@ -351,6 +359,7 @@ async fn uses_the_update_prompt_with_a_previous_summary_and_custom_focus() {
         thinking_level: None,
         stream_fn: Some(&stream_fn),
         env: None,
+        session_id: None,
     })
     .await
     .expect("summary succeeds");
@@ -368,20 +377,20 @@ async fn uses_the_update_prompt_with_a_previous_summary_and_custom_focus() {
     );
 }
 
-#[tokio::test]
-async fn returns_a_transient_summary_failure_without_retrying() {
+#[tokio::test(start_paused = true)]
+async fn retries_transient_summary_failures_and_returns_success() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let stream_fn = scripted_stream(
         Arc::clone(&log),
         vec![
-            response(StopReason::Error, "", Some("terminated")),
+            response(StopReason::Error, "", Some(CONNECTION_RESET_MESSAGE)),
             response(StopReason::Stop, "Recovered summary", None),
         ],
     );
     let model = model();
     let messages = vec![user("Summarize this.")];
 
-    let result = generate_summary(&GenerateSummaryOptions {
+    let summary = generate_summary(&GenerateSummaryOptions {
         current_messages: &messages,
         model: &model,
         reserve_tokens: 2000.0,
@@ -393,13 +402,118 @@ async fn returns_a_transient_summary_failure_without_retrying() {
         thinking_level: None,
         stream_fn: Some(&stream_fn),
         env: None,
+        session_id: None,
     })
     .await
-    .expect_err("frozen summary must not retry");
+    .expect("transient error is retried");
 
-    assert_eq!(result.message(), "Summarization failed: terminated");
-    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-    assert_eq!(calls.len(), 1);
+    assert_eq!(summary, "Recovered summary");
+    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stops_after_four_transient_summary_attempts() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        (0..4)
+            .map(|_| response(StopReason::Error, "", Some(CONNECTION_RESET_MESSAGE)))
+            .collect(),
+    );
+    let model = model();
+    let messages = vec![user("Summarize this.")];
+
+    let error = generate_summary(&GenerateSummaryOptions {
+        current_messages: &messages,
+        model: &model,
+        reserve_tokens: 2000.0,
+        api_key: Some(JsString::from("test-key")),
+        headers: None,
+        signal: None,
+        custom_instructions: None,
+        previous_summary: None,
+        thinking_level: None,
+        stream_fn: Some(&stream_fn),
+        env: None,
+        session_id: None,
+    })
+    .await
+    .expect_err("four transient failures remain an error");
+
+    assert_eq!(
+        error.message(),
+        &JsString::from(format!("Summarization failed: {CONNECTION_RESET_MESSAGE}"))
+    );
+    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn does_not_retry_rate_limits_or_deterministic_summary_errors() {
+    for message in [
+        "429 Too Many Requests: rate limit reached",
+        "400 invalid_request_error: unsupported parameter",
+    ] {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stream_fn = scripted_stream(Arc::clone(&log), vec![response(StopReason::Error, "", Some(message))]);
+        let model = model();
+        let messages = vec![user("Summarize this.")];
+
+        generate_summary(&GenerateSummaryOptions {
+            current_messages: &messages,
+            model: &model,
+            reserve_tokens: 2000.0,
+            api_key: Some(JsString::from("test-key")),
+            headers: None,
+            signal: None,
+            custom_instructions: None,
+            previous_summary: None,
+            thinking_level: None,
+            stream_fn: Some(&stream_fn),
+            env: None,
+            session_id: None,
+        })
+        .await
+        .expect_err("non-transient provider failure remains an error");
+
+        assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stops_retrying_when_summary_generation_is_cancelled() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![response(StopReason::Error, "", Some(CONNECTION_RESET_MESSAGE))],
+    );
+    let model = model();
+    let messages = vec![user("Summarize this.")];
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    let task = tokio::spawn(async move {
+        generate_summary(&GenerateSummaryOptions {
+            current_messages: &messages,
+            model: &model,
+            reserve_tokens: 2000.0,
+            api_key: Some(JsString::from("test-key")),
+            headers: None,
+            signal: Some(signal),
+            custom_instructions: None,
+            previous_summary: None,
+            thinking_level: None,
+            stream_fn: Some(&stream_fn),
+            env: None,
+            session_id: None,
+        })
+        .await
+    });
+    while log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty() {
+        tokio::task::yield_now().await;
+    }
+    controller.abort(None);
+
+    assert!(task.await.expect("summary task").is_err());
+    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
 }
 
 #[tokio::test]
@@ -421,6 +535,7 @@ async fn reports_summarization_failures_with_provider_detail() {
         thinking_level: None,
         stream_fn: Some(&stream_fn),
         env: None,
+        session_id: None,
     })
     .await
     .expect_err("error response must fail");
@@ -445,6 +560,7 @@ async fn compacts_with_file_operations_and_source_details() {
             thinking_level: None,
             stream_fn: Some(&stream_fn),
             env: None,
+            session_id: Some(JsString::from("session-abc")),
         },
     )
     .await
@@ -457,6 +573,7 @@ async fn compacts_with_file_operations_and_source_details() {
     assert_eq!(result.first_kept_entry_id, "kept-1");
     assert_eq!(result.tokens_before, 42_000.0);
     assert!(result.duration_ms.is_some());
+    assert!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[0].session_id_is_set);
     let source = result.source.as_ref().expect("source");
     assert_eq!(source.r#type, CompactionSourceType::Local);
     assert_eq!(source.provider, "anthropic");
@@ -488,6 +605,7 @@ async fn compact_rejects_an_empty_first_kept_entry_id() {
             thinking_level: None,
             stream_fn: Some(&stream_fn),
             env: None,
+            session_id: None,
         },
     )
     .await
@@ -525,6 +643,7 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
             thinking_level: None,
             stream_fn: Some(&stream_fn),
             env: None,
+            session_id: None,
         },
     )
     .await

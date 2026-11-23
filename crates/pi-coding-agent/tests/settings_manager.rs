@@ -215,7 +215,10 @@ fn repinned_settings_merge_recursively_and_keep_runtime_overrides() {
     assert_eq!(manager.get_configured_sandbox_profile(), SandboxProfileName::FullAccess);
     let compaction = manager.get_compaction_settings().unwrap();
     assert_eq!(compaction.threshold_tokens, Some(120000.0));
-    assert_eq!(merged["compaction"]["backgroundStartTokens"], JsValue::from(json!(50000)));
+    assert_eq!(
+        merged["compaction"]["backgroundStartTokens"],
+        JsValue::from(json!(50000))
+    );
     assert_eq!(compaction.keep_recent_messages, 7.0);
 
     manager.reload();
@@ -238,7 +241,10 @@ fn removed_compaction_percentage_is_reported_on_load() {
     let errors = manager.drain_errors();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].scope, SettingsScope::Global);
-    assert_eq!(errors[0].message, "compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens");
+    assert_eq!(
+        errors[0].message,
+        "compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens"
+    );
 }
 
 #[test]
@@ -687,15 +693,24 @@ fn analytics_generates_a_tracking_id_on_first_opt_in() {
 }
 
 #[test]
-fn nested_scope_overlay_replaces_grandchildren() {
+fn nested_scope_overlay_merges_grandchildren() {
     let workspace = Workspace::new();
     workspace.write_global(r#"{"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":10,"maxRetries":2}},"permissionRules":{"allow":{"read":["global"]}}}"#);
     workspace.write_project(r#"{"agents":{"implement":{"thinkingLevel":"low"}},"retry":{"provider":{"maxRetries":3}},"permissionRules":{"allow":{"write":["project"]}}}"#);
     let manager = workspace.manager();
     let merged = manager.get_merged_settings();
-    assert_eq!(merged["agents"]["implement"], json!({"thinkingLevel":"low"}).into());
-    assert_eq!(merged["retry"]["provider"], json!({"maxRetries":3}).into());
-    assert_eq!(merged["permissionRules"]["allow"], json!({"write":["project"]}).into());
+    assert_eq!(
+        merged["agents"]["implement"],
+        json!({"model":"global","tools":["read"],"thinkingLevel":"low"}).into()
+    );
+    assert_eq!(
+        merged["retry"]["provider"],
+        json!({"timeoutMs":10,"maxRetries":3}).into()
+    );
+    assert_eq!(
+        merged["permissionRules"]["allow"],
+        json!({"read":["global"],"write":["project"]}).into()
+    );
 }
 
 #[test]
@@ -786,7 +801,10 @@ fn compaction_token_settings_match_json_value_contract() {
     for tokens in [1.0, 50.0, 100_000.0] {
         let value = JsValue::from(&json!(tokens));
         assert_eq!(parse_compaction_threshold_tokens(Some(&value)).unwrap(), Some(tokens));
-        assert_eq!(parse_background_compaction_start_tokens(Some(&value)).unwrap(), Some(tokens));
+        assert_eq!(
+            parse_background_compaction_start_tokens(Some(&value)).unwrap(),
+            Some(tokens)
+        );
     }
     for (value, text) in [
         (json!(null), "null"),
@@ -857,5 +875,24 @@ fn retry_delay_validation_reports_exact_setting_and_range() {
     assert_eq!(
         manager.get_retry_settings().unwrap_err().message(),
         "retry.maxBackoffMs must be at least retry.baseDelayMs"
+    );
+}
+
+#[test]
+fn preserves_external_warning_siblings_when_toggling_one_warning() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"warnings":{"anthropicExtraUsage":true}}"#);
+    let mut manager = workspace.manager();
+
+    let mut external = workspace.global();
+    external["warnings"]["extensionNotice"] = json!(false);
+    fs::write(workspace.agent_dir.join("settings.json"), external.to_string()).unwrap();
+
+    manager.set_warnings(&settings(json!({"anthropicExtraUsage": false})));
+    manager.flush();
+
+    assert_eq!(
+        workspace.global()["warnings"],
+        json!({"anthropicExtraUsage": false, "extensionNotice": false})
     );
 }

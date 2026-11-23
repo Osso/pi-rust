@@ -3859,11 +3859,10 @@ impl AgentSession {
             .get("compaction")
             .and_then(JsValue::as_object)
             .and_then(|settings| settings.get("backgroundStartTokens"));
-        let start_tokens = crate::core::compaction_threshold::parse_background_compaction_start_tokens(
-            configured_start_tokens,
-        )
-        .map_err(|failure| error(failure.message().clone()))?
-        .unwrap_or(context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO);
+        let start_tokens =
+            crate::core::compaction_threshold::parse_background_compaction_start_tokens(configured_start_tokens)
+                .map_err(|failure| error(failure.message().clone()))?
+                .unwrap_or(context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO);
         if context_tokens < start_tokens {
             return Ok(());
         }
@@ -4033,6 +4032,7 @@ impl AgentSession {
             thinking_level: Some(self.thinking_level()),
             stream_fn: Some(&stream_fn),
             env: auth.env.clone(),
+            session_id: Some(self.session_id()),
         };
         crate::core::compaction::compact(preparation, &auth.model, &summary_options)
             .await
@@ -7165,6 +7165,7 @@ impl AgentSession {
                     env: auth.env,
                     signal: Some(abort),
                     stream_fn: Some(&stream_fn),
+                    session_id: Some(self.session_id()),
                 },
             )
             .await
@@ -7358,6 +7359,7 @@ impl AgentSession {
                     api_key: auth.api_key.clone(),
                     headers: auth.headers.clone(),
                     env: auth.env.clone(),
+                    session_id: Some(self.session_id()),
                     signal: Some(abort.clone()),
                     custom_instructions: custom_instructions.as_ref(),
                     replace_instructions: replace_instructions.unwrap_or(false),

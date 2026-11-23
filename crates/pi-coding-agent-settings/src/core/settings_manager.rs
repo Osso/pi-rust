@@ -720,11 +720,8 @@ impl SettingsManager {
         };
         manager.global_settings = global_load.settings;
         manager.project_settings = project_load.settings;
-        manager.settings = merge_settings_layers(
-            &manager.global_settings,
-            &manager.project_settings,
-            &manager.overrides,
-        );
+        manager.settings =
+            merge_settings_layers(&manager.global_settings, &manager.project_settings, &manager.overrides);
         manager
     }
 
@@ -945,11 +942,7 @@ impl SettingsManager {
         if !trusted {
             self.project_settings = Settings::new();
             self.project_settings_load_error = None;
-            self.settings = merge_settings_layers(
-                &self.global_settings,
-                &self.project_settings,
-                &self.overrides,
-            );
+            self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
             return;
         }
 
@@ -959,11 +952,7 @@ impl SettingsManager {
         if let Some(error) = project_load.error {
             self.record_error(SettingsScope::Project, &error);
         }
-        self.settings = merge_settings_layers(
-            &self.global_settings,
-            &self.project_settings,
-            &self.overrides,
-        );
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
     }
 
     pub fn reload(&mut self) {
@@ -998,11 +987,7 @@ impl SettingsManager {
             }
         }
 
-        self.settings = merge_settings_layers(
-            &self.global_settings,
-            &self.project_settings,
-            &self.overrides,
-        );
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
     }
 
     pub fn apply_overrides(&mut self, overrides: &Settings) {
@@ -1123,11 +1108,7 @@ impl SettingsManager {
     }
 
     fn save(&mut self) {
-        self.settings = merge_settings_layers(
-            &self.global_settings,
-            &self.project_settings,
-            &self.overrides,
-        );
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
         if self.global_settings_load_error.is_some() {
             return;
         }
@@ -1143,11 +1124,7 @@ impl SettingsManager {
     fn save_project_settings(&mut self, settings: Settings) -> Result<(), SettingsFailure> {
         self.assert_project_trusted_for_write()?;
         self.project_settings = settings;
-        self.settings = merge_settings_layers(
-            &self.global_settings,
-            &self.project_settings,
-            &self.overrides,
-        );
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
         if self.project_settings_load_error.is_some() {
             return Ok(());
         }
@@ -1350,8 +1327,7 @@ impl SettingsManager {
             threshold_tokens,
             enabled: self.get_compaction_enabled(),
             reserve_tokens: self.get_compaction_reserve_tokens(),
-            keep_recent_messages: nested_number(&self.settings, "compaction", "keepRecentMessages")
-                .unwrap_or(20.0),
+            keep_recent_messages: nested_number(&self.settings, "compaction", "keepRecentMessages").unwrap_or(20.0),
         })
     }
 

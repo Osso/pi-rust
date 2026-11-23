@@ -462,9 +462,7 @@ async fn repin_settings_invalid_compaction_threshold_rejects_before_next_request
         .await
         .expect_err("invalid compaction setting must fail before the next provider request");
     assert!(
-        error
-            .to_string()
-            .contains("Invalid compaction.thresholdTokens setting"),
+        error.to_string().contains("Invalid compaction.thresholdTokens setting"),
         "{error}"
     );
     assert_eq!(

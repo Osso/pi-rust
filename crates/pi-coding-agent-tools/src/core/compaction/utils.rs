@@ -135,8 +135,7 @@ fn retain_recent_paths(paths: Vec<JsString>) -> Vec<JsString> {
 pub fn strip_file_operations(summary: &JsString) -> JsString {
     let without_modified = strip_section_suffix(summary, "\n\n<modified-files>\n", "\n</modified-files>")
         .unwrap_or_else(|| summary.clone());
-    strip_section_suffix(&without_modified, "\n\n<read-files>\n", "\n</read-files>")
-        .unwrap_or(without_modified)
+    strip_section_suffix(&without_modified, "\n\n<read-files>\n", "\n</read-files>").unwrap_or(without_modified)
 }
 
 fn strip_section_suffix(text: &JsString, opening: &str, closing: &str) -> Option<JsString> {

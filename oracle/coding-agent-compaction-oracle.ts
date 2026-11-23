@@ -33,6 +33,7 @@ function captureGenerationRequest(
 		context: { ...context, messages },
 		options: {
 			apiKey: options.apiKey,
+			sessionId: options.sessionId,
 			headers: options.headers,
 			env: options.env,
 			maxTokens: options.maxTokens,
@@ -71,12 +72,13 @@ const handlers: Record<string, Handler> = {
 					reserveTokens: 1000,
 					customInstructions: request.customInstructions,
 					replaceInstructions: request.replaceInstructions,
+					sessionId: request.sessionId,
 				});
 			} else if (request.kind === "materialize") {
 				value = await api.materializeCompactionSummary(
 					request.entry,
 					request.model,
-					{ ...options, reserveTokens: 1000 },
+					{ ...options, reserveTokens: 1000, sessionId: request.sessionId },
 				);
 			} else if (request.kind === "summary") {
 				value = await api.generateSummary(
@@ -91,6 +93,7 @@ const handlers: Record<string, Handler> = {
 					undefined,
 					streamFn,
 					options.env,
+					request.sessionId,
 				);
 			} else {
 				const preparation = request.preparation as Record<string, unknown> & {
@@ -102,7 +105,6 @@ const handlers: Record<string, Handler> = {
 						fileOps: {
 							read: new Set(preparation.fileOps.read),
 							modified: new Set(preparation.fileOps.modified),
-							
 						},
 					},
 					request.model,
@@ -113,6 +115,7 @@ const handlers: Record<string, Handler> = {
 					undefined,
 					streamFn,
 					options.env,
+					request.sessionId,
 				);
 				(value as Record<string, unknown>).durationMs = 0;
 			}
@@ -242,8 +245,7 @@ const handlers: Record<string, Handler> = {
 		};
 		return {
 			read: [...fileOps.read],
-			
-			
+			modified: [...fileOps.modified],
 			readFiles,
 			modifiedFiles,
 			formatted: api.formatFileOperations(readFiles, modifiedFiles),

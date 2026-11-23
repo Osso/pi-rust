@@ -13,7 +13,7 @@ use pi_ai::types::{
     UserRole,
 };
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 use serde::{Deserialize, Serialize};
 
 use super::utils::{
@@ -174,7 +174,8 @@ pub fn prepare_branch_entries(
     let mut compactions_by_kept_id = BTreeMap::<JsString, Vec<usize>>::new();
 
     for (index, entry) in entries.iter().enumerate() {
-        let Some(KnownSessionEntry::Compaction(compaction)) = entry.known().as_deref() else {
+        let known_entry = entry.known();
+        let Some(KnownSessionEntry::Compaction(compaction)) = known_entry.as_deref() else {
             continue;
         };
         if ids.contains(&compaction.first_kept_entry_id) {

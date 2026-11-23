@@ -90,6 +90,7 @@ async fn branch_summary_propagates_acquisition_failure_instead_of_a_provider_err
             api_key: None,
             headers: None,
             env: None,
+            session_id: None,
             signal: None,
             custom_instructions: None,
             replace_instructions: false,

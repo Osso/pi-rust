@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize};
 
 pub use self::utils::{
     FileLists, FileOperations, MAX_SUMMARY_FILE_LIST_ENTRIES, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops,
-    compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-    serialize_conversation, strip_file_operations, summarization_failure_reason,
+    compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations, serialize_conversation,
+    strip_file_operations, summarization_failure_reason,
 };
 use crate::core::messages::is_cut_point_message;
 use crate::core::session_manager::{
@@ -175,18 +175,15 @@ fn extract_file_operations(
             .get(index)
             .and_then(SessionEntry::as_compaction)
             .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
-        add_summary_file_ops(
-            compaction.from_hook,
-            compaction.details.as_deref(),
-            &mut file_ops,
-        )?;
+        add_summary_file_ops(compaction.from_hook, compaction.details.as_deref(), &mut file_ops)?;
     }
     let entries_to_scan = entries
         .get(boundary_start..first_kept_entry_index)
         .ok_or_else(|| CompactionError::new("Invalid compaction entry range"))?;
 
     for entry in entries_to_scan {
-        if let Some(summary) = entry.as_branch_summary() {
+        let known_entry = entry.known();
+        if let Some(KnownSessionEntry::BranchSummary(summary)) = known_entry.as_deref() {
             add_summary_file_ops(summary.from_hook, summary.details.as_ref(), &mut file_ops)?;
         }
         if let Some(message) = get_message_from_entry_for_compaction(entry) {
@@ -407,9 +404,13 @@ fn include_adjacent_metadata(entries: &[SessionEntry], cut_index: usize, start_i
     first_kept_entry_index
 }
 
-fn describe_cut_point(entries: &[SessionEntry], cut_index: usize, start_index: usize) -> CutPointResult {
-    let is_turn_start = is_turn_start_entry(&entries[cut_index]);
-    let turn_start_index = if is_turn_start {
+fn describe_cut_point(
+    entries: &[SessionEntry],
+    cut_index: usize,
+    start_index: usize,
+    cut_starts_turn: bool,
+) -> CutPointResult {
+    let turn_start_index = if cut_starts_turn {
         -1
     } else {
         find_turn_start_index(entries, cut_index, start_index)
@@ -417,7 +418,7 @@ fn describe_cut_point(entries: &[SessionEntry], cut_index: usize, start_index: u
     CutPointResult {
         first_kept_entry_index: cut_index,
         turn_start_index,
-        is_split_turn: !is_turn_start && turn_start_index != -1,
+        is_split_turn: !cut_starts_turn && turn_start_index != -1,
     }
 }
 
@@ -441,6 +442,7 @@ pub fn find_cut_point(
     let recent_start_index =
         find_recent_messages_start_index(entries, protected_start_index, end_index, keep_recent_messages);
     let selected_cut_index = find_cut_point_at_or_before(&cut_points, recent_start_index);
+    let cut_starts_turn = is_turn_start_entry(&entries[selected_cut_index]);
     let cut_index = include_adjacent_metadata(entries, selected_cut_index, start_index);
     if cut_index >= end_index {
         return CutPointResult {
@@ -449,7 +451,7 @@ pub fn find_cut_point(
             is_split_turn: false,
         };
     }
-    describe_cut_point(entries, cut_index, start_index)
+    describe_cut_point(entries, cut_index, start_index, cut_starts_turn)
 }
 
 const SUMMARIZATION_PROMPT: &str = "The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
@@ -551,6 +553,7 @@ fn create_summarization_options(
     headers: Option<ProviderHeaders>,
     env: Option<pi_ai::types::ProviderEnv>,
     signal: Option<AbortSignal>,
+    session_id: Option<JsString>,
 ) -> SimpleStreamOptions {
     SimpleStreamOptions {
         stream: StreamOptions {
@@ -561,6 +564,7 @@ fn create_summarization_options(
                 env,
                 ..ProviderRequestOptions::default()
             },
+            session_id,
             max_tokens: Some(max_tokens),
             ..StreamOptions::default()
         },
@@ -615,6 +619,7 @@ pub struct GenerateSummaryOptions<'a> {
     pub thinking_level: Option<pi_agent_core::harness::types::ThinkingLevel>,
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
+    pub session_id: Option<JsString>,
 }
 
 /// Result of materializing a provider-native compaction checkpoint into plaintext.
@@ -632,6 +637,7 @@ pub struct MaterializeCompactionSummaryOptions<'a> {
     pub env: Option<pi_ai::types::ProviderEnv>,
     pub signal: Option<AbortSignal>,
     pub stream_fn: Option<&'a StreamFn>,
+    pub session_id: Option<JsString>,
 }
 
 fn get_summarization_max_tokens(model: &Model, reserve_tokens: f64) -> f64 {
@@ -676,8 +682,7 @@ fn read_compaction_materialization_response(
     }
     if matches!(response.stop_reason, StopReason::Error | StopReason::Length) {
         return Err(CompactionError::new(
-            JsString::from("Compaction summary materialization failed: ")
-                + summarization_failure_reason(response),
+            JsString::from("Compaction summary materialization failed: ") + summarization_failure_reason(response),
         ));
     }
     let summary = JsString::join(
@@ -724,6 +729,7 @@ pub async fn materialize_compaction_summary(
             options.headers.clone(),
             options.env.clone(),
             options.signal.clone(),
+            options.session_id.clone(),
         ),
         options.stream_fn,
     )
@@ -803,6 +809,7 @@ fn build_summary_request(
             options.headers.clone(),
             options.env.clone(),
             options.signal.clone(),
+            options.session_id.clone(),
         ),
     ))
 }
@@ -910,7 +917,12 @@ pub fn prepare_compaction(
         context_messages.iter().map(estimate_tokens).sum()
     };
 
-    let cut_point = find_cut_point(path_entries, boundary_start, boundary_end, settings.keep_recent_messages);
+    let cut_point = find_cut_point(
+        path_entries,
+        boundary_start,
+        boundary_end,
+        settings.keep_recent_messages,
+    );
     let first_kept_entry = path_entries.get(cut_point.first_kept_entry_index);
     if cut_point.first_kept_entry_index < boundary_end && first_kept_entry.and_then(SessionEntry::id).is_none() {
         return Ok(None);
@@ -976,6 +988,7 @@ pub struct CompactionSummaryOptions<'a> {
     pub thinking_level: Option<pi_agent_core::harness::types::ThinkingLevel>,
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
+    pub session_id: Option<JsString>,
 }
 
 fn build_history_summary_options<'a>(
@@ -994,6 +1007,7 @@ fn build_history_summary_options<'a>(
         thinking_level: options.thinking_level,
         stream_fn: options.stream_fn,
         env: options.env.clone(),
+        session_id: options.session_id.clone(),
     }
 }
 
@@ -1006,6 +1020,7 @@ struct TurnPrefixSummaryRequestOptions<'a> {
     env: Option<pi_ai::types::ProviderEnv>,
     signal: Option<AbortSignal>,
     custom_instructions: Option<&'a JsString>,
+    session_id: Option<JsString>,
 }
 
 fn build_turn_prefix_summary_request(
@@ -1044,6 +1059,7 @@ fn build_turn_prefix_summary_request(
             options.headers.clone(),
             options.env.clone(),
             options.signal.clone(),
+            options.session_id.clone(),
         ),
     ))
 }
@@ -1083,6 +1099,7 @@ async fn generate_split_turn_summary(
             env: options.env.clone(),
             signal: options.signal.clone(),
             custom_instructions: options.custom_instructions,
+            session_id: options.session_id.clone(),
         },
         options.stream_fn,
     )

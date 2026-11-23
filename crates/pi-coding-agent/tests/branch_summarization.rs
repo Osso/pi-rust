@@ -13,6 +13,7 @@ use pi_ai::types::{
 use pi_coding_agent::core::compaction::branch_summarization::{
     GenerateBranchSummaryOptions, collect_entries_for_branch_summary, generate_branch_summary, prepare_branch_entries,
 };
+use pi_coding_agent::core::compaction::utils::compute_file_lists;
 use pi_coding_agent::core::session_manager::{SessionEntry, SessionManager};
 use serde_json::{Value, json};
 
@@ -247,6 +248,7 @@ fn options<'a>(model: &'a Model, stream_fn: Option<&'a StreamFn>) -> GenerateBra
         api_key: None,
         headers: None,
         env: None,
+        session_id: None,
         signal: None,
         custom_instructions: None,
         replace_instructions: false,
@@ -454,7 +456,7 @@ async fn generates_a_preambled_summary_with_file_lists() {
 
     let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].max_tokens, Some(2048.0));
+    assert_eq!(calls[0].max_tokens, Some(4096.0));
     assert_eq!(calls[0].cache_retention, Some(pi_ai::types::CacheRetention::None));
     assert_eq!(
         calls[0].system_prompt.as_ref(),
@@ -529,4 +531,110 @@ async fn reports_provider_errors_with_a_fallback_message() {
         .await
         .expect("branch request");
     assert_eq!(result.error.as_ref(), Some(&JsString::from("Summarization failed")));
+}
+
+#[tokio::test]
+async fn rejects_branch_summaries_stopped_at_the_token_cap() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![factory.message(&user("explore"))];
+    let model = model(128_000.0);
+    let stream = stream_fn(Arc::new(Mutex::new(Vec::new())), failure(StopReason::Length, ""));
+
+    let result = generate_branch_summary(&entries, &options(&model, Some(&stream)))
+        .await
+        .expect("branch request");
+
+    assert_eq!(result.summary, None);
+    assert_eq!(
+        result.error,
+        Some(JsString::from(
+            "Branch summarization failed: generation hit the token cap and the summary is incomplete"
+        ))
+    );
+}
+
+#[tokio::test]
+async fn caps_branch_summary_output_at_the_model_limit() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![factory.message(&user("explore"))];
+    let mut model = model(128_000.0);
+    model.max_tokens = 1024.0;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let stream = stream_fn(Arc::clone(&calls), response("summary"));
+
+    generate_branch_summary(&entries, &options(&model, Some(&stream)))
+        .await
+        .expect("branch request");
+
+    assert_eq!(
+        calls.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[0].max_tokens,
+        Some(1024.0)
+    );
+}
+
+#[tokio::test]
+async fn preserves_file_lists_when_no_branch_message_fits_the_budget() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![
+        factory.message(&tool_call_message("read", "read-1", json!({"path": "package.json"}))),
+        factory.message(&user(&"x".repeat(16_000))),
+    ];
+    let model = model(2000.0);
+    let mut options = options(&model, None);
+    options.reserve_tokens = Some(1000.0);
+
+    let result = generate_branch_summary(&entries, &options)
+        .await
+        .expect("branch request");
+
+    assert_eq!(result.read_files, Some(vec![JsString::from("package.json")]));
+    assert_eq!(result.modified_files, Some(Vec::new()));
+    assert!(
+        result
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.contains("<read-files>\npackage.json\n</read-files>"))
+    );
+}
+
+#[test]
+fn keeps_only_the_one_hundred_most_recent_file_paths() {
+    let mut factory = EntryFactory::new();
+    let entries = (0..105)
+        .map(|index| {
+            factory.message(&tool_call_message(
+                "read",
+                &format!("read-{index}"),
+                json!({"path": format!("src/file-{index}.rs")}),
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
+    let file_lists = compute_file_lists(&preparation.file_ops);
+
+    assert_eq!(file_lists.read_files.len(), 100);
+    assert_eq!(file_lists.read_files.first(), Some(&JsString::from("src/file-5.rs")));
+    assert_eq!(file_lists.read_files.last(), Some(&JsString::from("src/file-104.rs")));
+}
+
+#[test]
+fn rereading_a_path_moves_it_to_the_most_recent_position() {
+    let mut factory = EntryFactory::new();
+    let entries = ["a.rs", "b.rs", "a.rs"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            factory.message(&tool_call_message(
+                "read",
+                &format!("read-{index}"),
+                json!({"path": path}),
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
+    let file_lists = compute_file_lists(&preparation.file_ops);
+
+    assert_eq!(file_lists.read_files, [JsString::from("b.rs"), JsString::from("a.rs")]);
 }

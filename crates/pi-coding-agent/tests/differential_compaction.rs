@@ -528,27 +528,26 @@ fn differential_prepare_compaction() {
             json!({ "entries": case["entries"], "settings": case["settings"] }),
         );
         let parsed = entries(&case["entries"]);
-        let actual = match prepare_compaction(&parsed, settings(&case["settings"]))
-            .expect("preparation fixture is valid")
-        {
-            Some(preparation) => {
-                let file_ops = preparation.file_ops;
-                json!({
-                    "firstKeptEntryId": preparation.first_kept_entry_id,
-                    "messagesToSummarize": preparation.messages_to_summarize,
-                    "turnPrefixMessages": preparation.turn_prefix_messages,
-                    "isSplitTurn": preparation.is_split_turn,
-                    "tokensBefore": js_num(preparation.tokens_before),
-                    "previousSummary": preparation.previous_summary,
-                    "fileOps": {
-                        "read": file_ops.read,
-                        "modified": file_ops.modified,
-                    },
-                    "settings": settings_value(&preparation.settings),
-                })
-            }
-            None => Value::Null,
-        };
+        let actual =
+            match prepare_compaction(&parsed, settings(&case["settings"])).expect("preparation fixture is valid") {
+                Some(preparation) => {
+                    let file_ops = preparation.file_ops;
+                    json!({
+                        "firstKeptEntryId": preparation.first_kept_entry_id,
+                        "messagesToSummarize": preparation.messages_to_summarize,
+                        "turnPrefixMessages": preparation.turn_prefix_messages,
+                        "isSplitTurn": preparation.is_split_turn,
+                        "tokensBefore": js_num(preparation.tokens_before),
+                        "previousSummary": preparation.previous_summary,
+                        "fileOps": {
+                            "read": file_ops.read,
+                            "modified": file_ops.modified,
+                        },
+                        "settings": settings_value(&preparation.settings),
+                    })
+                }
+                None => Value::Null,
+            };
         assert_eq!(actual, expected, "case {case}");
     }
 }

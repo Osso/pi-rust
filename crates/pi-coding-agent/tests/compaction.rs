@@ -72,6 +72,50 @@ fn default_assistant(text: &str) -> AgentMessage {
     assistant(text, usage(100.0, 50.0, 0.0, 0.0))
 }
 
+fn hidden_bash_execution(command: &str) -> AgentMessage {
+    let object = serde_json::from_value::<pi_js_compat::js_json::JsObject>(json!({
+        "role": "bashExecution",
+        "command": command,
+        "output": "/tmp",
+        "exitCode": 0,
+        "cancelled": false,
+        "truncated": false,
+        "excludeFromContext": true,
+        "timestamp": 0,
+    }))
+    .expect("hidden bash fixture must be an object");
+    AgentMessage::Custom(object)
+}
+
+fn tool_call_message(id: &str, name: &str, arguments: Value) -> AgentMessage {
+    let arguments = arguments
+        .as_object()
+        .expect("tool arguments must be an object")
+        .clone()
+        .into_iter()
+        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+        .collect::<pi_js_compat::js_json::JsObject>();
+    let AgentMessage::Assistant(mut message) = default_assistant("tool call") else {
+        unreachable!()
+    };
+    message.content = vec![AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+        id, name, arguments,
+    ))];
+    AgentMessage::Assistant(message)
+}
+
+fn tool_result_message(id: &str, name: &str, content: &str) -> AgentMessage {
+    AgentMessage::ToolResult(pi_ai::types::ToolResultMessage {
+        role: pi_ai::types::ToolResultRole::Tag,
+        tool_call_id: id.to_owned(),
+        tool_name: name.to_owned(),
+        content: vec![pi_ai::types::ToolResultContent::Text(TextContent::new(content))],
+        details: None,
+        is_error: false,
+        timestamp: 0.0,
+    })
+}
+
 struct EntryBuilder {
     counter: usize,
     last_id: Option<String>,
@@ -288,107 +332,145 @@ fn returns_start_index_without_valid_cut_points() {
 }
 
 #[test]
-fn retains_shorter_protected_suffix_when_all_messages_fit_budget() {
+fn keeps_every_message_when_the_session_is_shorter_than_the_retained_message_count() {
     let mut builder = EntryBuilder::new();
     let entries = vec![
         builder.message(&user("1")),
-        builder.message(&assistant("a", usage(0.0, 50.0, 500.0, 0.0))),
+        builder.message(&default_assistant("a")),
         builder.message(&user("2")),
-        builder.message(&assistant("b", usage(0.0, 50.0, 1000.0, 0.0))),
+        builder.message(&default_assistant("b")),
     ];
-    let result = find_cut_point(&entries, 0, entries.len(), 50_000.0);
+
+    assert_eq!(
+        find_cut_point(&entries, 0, entries.len(), 20.0).first_kept_entry_index,
+        0
+    );
+    assert!(
+        prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS)
+            .expect("compaction preparation succeeds")
+            .is_none()
+    );
+}
+
+#[test]
+fn hidden_bash_commands_do_not_count_as_retained_messages() {
+    let mut builder = EntryBuilder::new();
+    let entries = vec![
+        builder.message(&user("user-old")),
+        builder.message(&default_assistant("assistant-old")),
+        builder.message(&user("user-current")),
+        builder.message(&default_assistant("assistant-current")),
+        builder.message(&hidden_bash_execution("pwd")),
+        builder.message(&hidden_bash_execution("date")),
+    ];
+
+    assert_eq!(
+        find_cut_point(&entries, 0, entries.len(), 2.0).first_kept_entry_index,
+        2
+    );
+
+    let mut builder = EntryBuilder::new();
+    let one_turn = vec![
+        builder.message(&hidden_bash_execution("pwd")),
+        builder.message(&user("Say hello")),
+        builder.message(&default_assistant("Hello")),
+    ];
+    let settings = CompactionSettings {
+        keep_recent_messages: 2.0,
+        ..DEFAULT_COMPACTION_SETTINGS
+    };
+    assert!(
+        prepare_compaction(&one_turn, settings)
+            .expect("compaction preparation succeeds")
+            .is_none()
+    );
+}
+
+#[test]
+fn moves_the_cut_back_to_a_tool_call_when_the_oldest_kept_message_is_its_result() {
+    let mut builder = EntryBuilder::new();
+    let entries = vec![
+        builder.message(&user("old request")),
+        builder.message(&tool_call_message("tool-1", "read", json!({ "path": "a.txt" }))),
+        builder.message(&tool_result_message("tool-1", "read", "file contents")),
+        builder.message(&default_assistant("done")),
+    ];
+
+    let result = find_cut_point(&entries, 0, entries.len(), 2.0);
+
     assert_eq!(result.first_kept_entry_index, 1);
+    assert_eq!(result.turn_start_index, 0);
+    assert!(result.is_split_turn);
 }
 
 #[test]
-fn retains_latest_user_when_active_assistant_suffix_exceeds_token_cap() {
+fn keeps_the_latest_twenty_messages_untruncated_after_a_long_turn() {
     let mut builder = EntryBuilder::new();
-    let old_user = builder.message(&user("old user"));
-    let old_assistant = builder.message(&default_assistant("old assistant"));
-    let latest_user = builder.message(&user("latest user must stay verbatim"));
-    let huge = builder.message(&default_assistant(&"x".repeat(40_000)));
-    let entries = vec![old_user, old_assistant, latest_user.clone(), huge];
-
-    let result = find_cut_point(&entries, 0, entries.len(), 20_000.0);
-    assert_eq!(result.first_kept_entry_index, 2);
-    assert_eq!(
-        entry_id(&entries[result.first_kept_entry_index]),
-        entry_id(&latest_user)
-    );
-    assert!(!result.is_split_turn);
-}
-
-#[test]
-fn retains_latest_user_when_active_tool_suffix_exceeds_token_cap() {
-    let mut builder = EntryBuilder::new();
-    let old_user = builder.message(&user("old user"));
-    let old_assistant = builder.message(&default_assistant("old assistant"));
-    let latest_user = builder.message(&user("latest user before tool result"));
-    let tool_call = builder.message(&AgentMessage::Assistant(Box::new(AssistantMessage {
-        content: vec![AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
-            "tool-1",
-            "read",
-            (json!({ "path": "large.txt" }).as_object().expect("object").clone())
-                .into_iter()
-                .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
-                .collect::<pi_js_compat::js_json::JsObject>(),
-        ))],
-        ..match default_assistant("calling tool") {
-            AgentMessage::Assistant(message) => *message,
-            _ => unreachable!(),
-        }
-    })));
-    let tool_result = builder.message(&AgentMessage::ToolResult(pi_ai::types::ToolResultMessage {
-        role: pi_ai::types::ToolResultRole::Tag,
-        tool_call_id: "tool-1".to_owned(),
-        tool_name: "read".to_owned(),
-        content: vec![pi_ai::types::ToolResultContent::Text(TextContent::new(
-            "x".repeat(40_000),
-        ))],
-        details: None,
-        is_error: false,
-        timestamp: 0.0,
-    }));
-    let entries = vec![old_user, old_assistant, latest_user.clone(), tool_call, tool_result];
-
-    let result = find_cut_point(&entries, 0, entries.len(), 20_000.0);
-    assert_eq!(result.first_kept_entry_index, 2);
-    assert_eq!(
-        entry_id(&entries[result.first_kept_entry_index]),
-        entry_id(&latest_user)
-    );
-}
-
-#[test]
-fn prepares_compaction_without_summarizing_latest_active_user_turn_start() {
-    let mut builder = EntryBuilder::new();
-    let old_user = builder.message(&user("old user"));
-    let old_assistant = builder.message(&default_assistant("old assistant"));
-    let latest_user = builder.message(&user("latest user must stay verbatim"));
-    let huge = builder.message(&default_assistant(&"x".repeat(40_000)));
-    let entries = vec![old_user, old_assistant, latest_user.clone(), huge];
-
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
-    assert_eq!(&preparation.first_kept_entry_id, entry_id(&latest_user));
-    assert!(!message_text(&preparation.messages_to_summarize).contains("latest user must stay verbatim"));
-    assert!(preparation.turn_prefix_messages.is_empty());
-}
-
-#[test]
-fn splits_boundary_start_turn_when_only_non_context_entries_precede_it() {
-    let mut builder = EntryBuilder::new();
-    let model_change = builder.model_change("openai", "gpt-5.6-sol");
-    let active_user = builder.message(&user("one cumulative turn"));
-    let mut entries = vec![model_change, active_user];
-    for index in 0..4 {
-        entries.push(builder.message(&default_assistant(&format!(
-            "small result {index} {}",
-            "x".repeat(4_000)
-        ))));
+    let mut entries = vec![
+        builder.message(&user("old request")),
+        builder.message(&default_assistant(&format!("old answer {}", "x".repeat(100_000)))),
+        builder.message(&user("Yes, add SAE")),
+    ];
+    for step in 0..8 {
+        entries.push(builder.message(&tool_call_message(
+            &format!("tool-{step}"),
+            "edit",
+            json!({ "step": step }),
+        )));
+        entries.push(builder.message(&tool_result_message(
+            &format!("tool-{step}"),
+            "edit",
+            &format!("edited {step} {}", "z".repeat(30_000)),
+        )));
     }
+    entries.push(builder.message(&default_assistant("final report")));
+    entries.push(builder.custom_message("Continue working toward the active goal."));
+    entries.push(builder.message(&default_assistant("No active goal.")));
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
-    assert!(preparation.is_split_turn);
+    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS)
+        .expect("compaction preparation succeeds")
+        .expect("compaction prepared");
+    let first_kept_index = entries
+        .iter()
+        .position(|entry| entry.id() == Some(&preparation.first_kept_entry_id))
+        .expect("first kept entry exists");
+    assert_eq!(entries.len() - first_kept_index, 20);
+    assert!(message_text(&preparation.messages_to_summarize).contains("old request"));
+
+    let mut context_entries = entries.clone();
+    context_entries.push(builder.compaction("summary", &preparation.first_kept_entry_id));
+    let context = build_session_context(&context_entries, LeafSelection::Last);
+    let context_text = message_text(&context.messages);
+    assert_eq!(context.messages.len(), 21);
+    assert!(context_text.contains(&format!("edited 0 {}", "z".repeat(30_000))));
+    assert!(context_text.contains("Yes, add SAE"));
+    assert!(context_text.contains("final report"));
+}
+
+#[test]
+fn keeps_whole_turns_when_a_settings_change_precedes_the_kept_user_message() {
+    for change in ["model", "thinking level"] {
+        let mut builder = EntryBuilder::new();
+        let mut entries = vec![
+            builder.message(&user("Turn 1")),
+            builder.message(&default_assistant("A1")),
+            builder.message(&user("Turn 2")),
+            builder.message(&default_assistant("A2")),
+        ];
+        entries.push(if change == "model" {
+            builder.model_change("anthropic", "claude-sonnet-4-5")
+        } else {
+            builder.thinking_level("high")
+        });
+        entries.push(builder.message(&user("Turn 3")));
+        entries.push(builder.message(&default_assistant("A3")));
+
+        let result = find_cut_point(&entries, 0, entries.len(), 2.0);
+
+        assert_eq!(result.first_kept_entry_index, 4, "{change}");
+        assert_eq!(result.turn_start_index, -1, "{change}");
+        assert!(!result.is_split_turn, "{change}");
+    }
 }
 
 #[test]
@@ -398,7 +480,11 @@ fn does_not_compact_short_single_active_turn() {
         builder.message(&user("short request")),
         builder.message(&default_assistant("short response")),
     ];
-    assert!(prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").is_none());
+    assert!(
+        prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS)
+            .expect("compaction preparation succeeds")
+            .is_none()
+    );
 }
 
 #[test]
@@ -417,7 +503,13 @@ fn excludes_goal_reminders_but_preserves_other_extension_messages() {
         builder.message(&default_assistant(&"x".repeat(40_000))),
     ];
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
+    let settings = CompactionSettings {
+        keep_recent_messages: 1.0,
+        ..DEFAULT_COMPACTION_SETTINGS
+    };
+    let preparation = prepare_compaction(&entries, settings)
+        .expect("compaction preparation succeeds")
+        .expect("compaction prepared");
     let mut messages = preparation.messages_to_summarize.clone();
     messages.extend(preparation.turn_prefix_messages.clone());
     let text = message_text(&messages);
@@ -429,38 +521,35 @@ fn excludes_goal_reminders_but_preserves_other_extension_messages() {
 #[test]
 fn indicates_split_turn_when_cutting_at_assistant_message() {
     let mut builder = EntryBuilder::new();
-    let mut entries = Vec::new();
-    for index in 0..3 {
-        entries.push(builder.message(&user(&format!("Turn {index}"))));
-        entries.push(builder.message(&default_assistant(&format!("Response {index}"))));
-    }
-    let result = find_cut_point(&entries, 0, entries.len(), 1.0);
-    if result.first_kept_entry_index == 3 {
-        assert!(result.is_split_turn);
-        assert_eq!(result.turn_start_index, 2);
-    }
+    let entries = vec![
+        builder.message(&user("Turn 1")),
+        builder.message(&default_assistant("A1")),
+        builder.message(&user("Turn 2")),
+        builder.message(&default_assistant("A2-1")),
+        builder.message(&default_assistant("A2-2")),
+        builder.message(&default_assistant("A2-3")),
+    ];
+    let result = find_cut_point(&entries, 0, entries.len(), 2.0);
+    assert_eq!(result.first_kept_entry_index, 4);
+    assert_eq!(result.turn_start_index, 2);
+    assert!(result.is_split_turn);
 }
 
 #[test]
-fn protected_suffix_ignores_old_budget_for_context_visible_custom_message_entries() {
+fn does_not_report_a_split_turn_when_the_cut_is_at_a_custom_message() {
     let mut builder = EntryBuilder::new();
     let entries = vec![
-        builder.message(&user("hi")),
-        builder.message(&default_assistant("hello")),
-        builder.custom_message(&"x".repeat(4000)),
-        builder.message(&default_assistant("ok")),
+        builder.message(&user("Turn 1")),
+        builder.message(&default_assistant("A1")),
+        builder.custom_message("extension context"),
+        builder.message(&default_assistant("A2")),
     ];
 
-    let tiny = find_cut_point(&entries, 0, entries.len(), 1.0);
-    assert_eq!(tiny.first_kept_entry_index, 1);
-    assert!(tiny.is_split_turn);
-    assert_eq!(tiny.turn_start_index, 0);
+    let result = find_cut_point(&entries, 0, entries.len(), 2.0);
 
-    let fits = find_cut_point(&entries, 0, entries.len(), 2.0);
-    assert_eq!(fits.first_kept_entry_index, 1);
-    assert!(fits.is_split_turn);
-    assert_eq!(fits.turn_start_index, 0);
-    assert_eq!(tiny, fits);
+    assert_eq!(result.first_kept_entry_index, 2);
+    assert_eq!(result.turn_start_index, -1);
+    assert!(!result.is_split_turn);
 }
 
 #[test]
@@ -555,7 +644,7 @@ fn keeps_all_messages_when_first_kept_entry_is_first_entry() {
 }
 
 #[test]
-fn caps_kept_pre_compaction_context_to_20k_bytes() {
+fn preserves_kept_pre_compaction_context_without_a_byte_cap() {
     let mut builder = EntryBuilder::new();
     let older = builder.message(&default_assistant(&format!("older output {}", "x".repeat(80_000))));
     let latest = builder.message(&default_assistant(&format!("latest output {}", "y".repeat(80_000))));
@@ -564,12 +653,12 @@ fn caps_kept_pre_compaction_context_to_20k_bytes() {
     let entries = vec![older, latest, compaction, after];
 
     let loaded = build_session_context(&entries, LeafSelection::Last);
-    let kept = &loaded.messages[1..loaded.messages.len() - 1];
-    let bytes = serde_json::to_vec(kept).expect("kept messages serialize");
-    assert!(bytes.len() <= 20_000, "kept {} bytes", bytes.len());
-    let text = String::from_utf8(bytes).expect("json is utf-8");
+    let bytes = serde_json::to_vec(&loaded.messages).expect("context messages serialize");
+    let text = String::from_utf8(bytes.clone()).expect("JSON is UTF-8");
+    assert!(bytes.len() > 20_000);
+    assert_eq!(loaded.messages.len(), 4);
+    assert!(text.contains("older output"));
     assert!(text.contains("latest output"));
-    assert!(!text.contains("older output"));
 }
 
 #[test]
@@ -606,7 +695,9 @@ fn prepares_repeated_compactions_past_previously_kept_messages() {
     let a4 = builder.message(&assistant("assistant msg 4", usage(8000.0, 2000.0, 0.0, 0.0)));
     let entries = vec![u1, a1, u2, a2, u3, a3, compaction1, u4, a4];
 
-    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS).expect("compaction preparation succeeds").expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, DEFAULT_COMPACTION_SETTINGS)
+        .expect("compaction preparation succeeds")
+        .expect("compaction prepared");
     assert_eq!(
         preparation.previous_summary.as_ref(),
         Some(&JsString::from("First summary"))
@@ -638,7 +729,9 @@ fn re_summarizes_previously_kept_messages_when_recent_window_moves_past_them() {
         ..DEFAULT_COMPACTION_SETTINGS
     };
 
-    let preparation = prepare_compaction(&entries, settings).expect("compaction preparation succeeds").expect("compaction prepared");
+    let preparation = prepare_compaction(&entries, settings)
+        .expect("compaction preparation succeeds")
+        .expect("compaction prepared");
     let summarized = message_text(&preparation.messages_to_summarize);
     assert!(summarized.contains("user msg 2 - kept by compaction1"));
     assert!(summarized.contains("user msg 3 - kept by compaction1"));

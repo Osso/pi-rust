@@ -532,8 +532,12 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             name: "recursive-overrides-survive-reload-and-save",
-            global: Some(r#"{"nested":{"child":{"global":1,"shared":"global"}},"compaction":{"thresholdTokens":90000,"keepRecentMessages":7},"theme":"dark"}"#),
-            project: Some(r#"{"nested":{"child":{"project":2,"shared":"project"}},"compaction":{"backgroundStartTokens":50000}}"#),
+            global: Some(
+                r#"{"nested":{"child":{"global":1,"shared":"global"}},"compaction":{"thresholdTokens":90000,"keepRecentMessages":7},"theme":"dark"}"#,
+            ),
+            project: Some(
+                r#"{"nested":{"child":{"project":2,"shared":"project"}},"compaction":{"backgroundStartTokens":50000}}"#,
+            ),
             steps: vec![
                 json!({"op":"apply_overrides","value":{"nested":{"child":{"override":3}},"compaction":{"thresholdTokens":120000}}}),
                 json!({"op":"reload"}),
@@ -544,19 +548,19 @@ fn scenarios() -> Vec<Scenario> {
             name: "removed-compaction-percentage-remains-unknown-data",
             global: Some(r#"{"compaction":{"thresholdPercent":50,"enabled":true}}"#),
             project: None,
-            steps: vec![json!({"op":"flush"}),json!({"op":"set_theme","value":"light"})],
+            steps: vec![json!({"op":"flush"}), json!({"op":"set_theme","value":"light"})],
         },
         Scenario {
             name: "empty-settings-file-is-parsed",
             global: Some(""),
             project: None,
-            steps: vec![json!({"op":"flush"}),json!({"op":"set_theme","value":"light"})],
+            steps: vec![json!({"op":"flush"}), json!({"op":"set_theme","value":"light"})],
         },
         Scenario {
             name: "non-object-settings-file-is-rejected",
             global: Some("[]"),
             project: None,
-            steps: vec![json!({"op":"flush"}),json!({"op":"set_theme","value":"light"})],
+            steps: vec![json!({"op":"flush"}), json!({"op":"set_theme","value":"light"})],
         },
         Scenario {
             name: "recursive-overlay",
@@ -722,7 +726,9 @@ fn scenarios() -> Vec<Scenario> {
         },
         Scenario {
             name: "enabled-models-and-paths",
-            global: Some(r#"{"enabledModels":["global/model"],"extensions":["/before.ts"],"warnings":{"anthropicExtraUsage":true,"other":7}}"#),
+            global: Some(
+                r#"{"enabledModels":["global/model"],"extensions":["/before.ts"],"warnings":{"anthropicExtraUsage":true,"other":7}}"#,
+            ),
             project: Some(r#"{"enabledModels":[]}"#),
             steps: vec![
                 json!({"op": "set_enabled_models", "value": ["faux/faux-1", "faux/faux-2"], "scope": "project"}),
@@ -824,12 +830,12 @@ pub(crate) fn bidirectional() {
         vec![json!({"op":"roundtrip_packages"}), json!({"op":"reload"})],
     );
     assert_eq!(ts_roundtrip["globalFile"], ts["globalFile"]);
-    assert_eq!(rust.get_provider_retry_settings().timeout_ms, None);
+    assert_eq!(rust.get_provider_retry_settings().timeout_ms, Some(100.0));
     assert_eq!(rust.get_compaction_settings().unwrap().threshold_tokens, Some(70000.0));
     assert!(!rust.get_idle_compaction_enabled());
     assert_eq!(
         rust.get_merged_settings()["permissionRules"]["allow"],
-        json!({"write":["project"]}).into()
+        json!({"read":["global"],"write":["project"]}).into()
     );
 
     // Two stale product managers plus a fixture-only independent writer. None may lose siblings.
