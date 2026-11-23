@@ -71,7 +71,7 @@ fn native_agent_data(database_path: &JsString, agent_id: &str) -> String {
 
 fn native_agent(database_path: &JsString, agent_id: &str) -> Value {
     serde_json::to_value(
-        read_multi_agent_agent(database_path, SESSION_PATH, &JsString::from(agent_id))
+        read_multi_agent_agent(database_path, SESSION_PATH, JsString::from(agent_id))
             .unwrap()
             .unwrap(),
     )
@@ -104,7 +104,7 @@ fn bootstrap_persists_exact_agent_json_and_cross_reads_both_directions() {
         .is_ok()
     );
     let native_reads_source = JsValue::from(json!(
-        read_multi_agent_agent(source_path, SESSION_PATH, &JsString::from(agent_id))
+        read_multi_agent_agent(source_path, SESSION_PATH, JsString::from(agent_id))
             .unwrap()
             .unwrap()
     ));
@@ -130,7 +130,7 @@ fn bootstrap_persists_exact_agent_json_and_cross_reads_both_directions() {
     )
     .unwrap();
     let native_reads_native = JsValue::from(json!(
-        read_multi_agent_agent(&native_path, SESSION_PATH, &JsString::from(agent_id))
+        read_multi_agent_agent(&native_path, SESSION_PATH, JsString::from(agent_id))
             .unwrap()
             .unwrap()
     ));
