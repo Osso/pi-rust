@@ -521,6 +521,8 @@ impl AgentSessionRuntime {
             target_session_file.as_ref(),
         )?;
         session.dispose();
+        let auth_storage = self.services().auth_storage;
+        auth_storage.settled().await;
         Ok(())
     }
 

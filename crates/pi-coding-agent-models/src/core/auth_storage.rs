@@ -16,6 +16,7 @@ use crate::core::config_value::resolve_config_value;
 use crate::utils::lockfile::{LockErrorCode, LockOptions, acquire, acquire_sync};
 use crate::utils::paths::{node_dirname, normalize_path};
 use pi_js_compat::{js_format, js_json};
+use tokio::sync::{oneshot, watch};
 
 const AUTH_FILE_MODE: u32 = 0o600;
 const SYNC_LOCK_ATTEMPTS: usize = 10;
@@ -457,7 +458,25 @@ pub struct AuthStatus {
 pub struct AuthStorage {
     storage: Arc<dyn AuthStorageBackend>,
     source_state: Arc<Mutex<SourceAuthState>>,
+    pending_refreshes: watch::Sender<usize>,
 }
+
+struct PendingRefreshGuard {
+    pending_refreshes: watch::Sender<usize>,
+}
+
+impl Drop for PendingRefreshGuard {
+    fn drop(&mut self) {
+        self.pending_refreshes.send_modify(|count| {
+            debug_assert!(
+                *count > 0,
+                "OAuth refresh count must be positive while a refresh is active"
+            );
+            *count = (*count).saturating_sub(1);
+        });
+    }
+}
+
 impl AuthStorage {
     pub fn create(auth_path: Option<&JsString>) -> Result<Self, crate::config::ConfigError> {
         let path = match auth_path {
@@ -467,12 +486,42 @@ impl AuthStorage {
         Ok(Self::from_storage(Arc::new(FileAuthStorageBackend::new(&path)?)))
     }
     pub fn from_storage(storage: Arc<dyn AuthStorageBackend>) -> Self {
+        let (pending_refreshes, _) = watch::channel(0);
         let store = Self {
             storage,
             source_state: Arc::new(Mutex::new(SourceAuthState::default())),
+            pending_refreshes,
         };
         store.reload();
         store
+    }
+    /// Waits until each OAuth refresh started so far has finished its credential write.
+    pub async fn settled(&self) {
+        let mut pending_refreshes = self.pending_refreshes.subscribe();
+        while *pending_refreshes.borrow_and_update() > 0 {
+            if pending_refreshes.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+    fn spawn_expired_oauth_lookup(
+        &self,
+        provider_id: String,
+        provider: Arc<dyn pi_ai::oauth::OAuthProviderInterface>,
+        options: GetApiKeyOptions,
+    ) -> oneshot::Receiver<Result<Option<JsString>, StorageError>> {
+        let storage = self.clone();
+        let pending_refreshes = self.pending_refreshes.clone();
+        pending_refreshes.send_modify(|count| *count += 1);
+        let (sender, receiver) = oneshot::channel();
+        tokio::spawn(async move {
+            let _pending = PendingRefreshGuard { pending_refreshes };
+            let result = storage
+                .get_api_key_after_oauth_refresh(&provider_id, provider, options)
+                .await;
+            let _ = sender.send(result);
+        });
+        receiver
     }
     pub fn in_memory<K: Into<JsString>, V: Into<JsValue>>(data: impl IntoIterator<Item = (K, V)>) -> Self {
         let data = data
@@ -708,6 +757,68 @@ impl AuthStorage {
             }
         }
     }
+    async fn get_api_key_after_oauth_refresh(
+        &self,
+        provider_id: &str,
+        provider: Arc<dyn pi_ai::oauth::OAuthProviderInterface>,
+        options: GetApiKeyOptions,
+    ) -> Result<Option<JsString>, StorageError> {
+        match self.refresh_oauth_token_with_lock(provider_id).await {
+            Ok(Some(result)) => Ok(Some(result.api_key)),
+            Ok(None) => self.get_api_key_fallback(provider_id, options),
+            Err(error) => self.recover_oauth_refresh_failure(provider_id, provider, options, error),
+        }
+    }
+
+    fn recover_oauth_refresh_failure(
+        &self,
+        provider_id: &str,
+        provider: Arc<dyn pi_ai::oauth::OAuthProviderInterface>,
+        options: GetApiKeyOptions,
+        error: StorageError,
+    ) -> Result<Option<JsString>, StorageError> {
+        self.record_error(error.clone())?;
+        self.reload();
+        let reloaded = lock(&self.source_state).load_error.is_none();
+        if let Some(updated) = self.get(provider_id).filter(|_| reloaded)
+            && credential_type(&updated).is_some_and(|tag| tag == "oauth")
+        {
+            let updated = to_credential(&updated)?.into_oauth().expect("checked OAuth");
+            if source_now_millis() < updated.expires {
+                return provider
+                    .get_api_key(&updated)
+                    .map(Some)
+                    .map_err(StorageError::from_callback);
+            }
+        }
+        if options.throw_on_refresh_failure {
+            let reason = stringify_auth_rejection(error.callback()).map_err(StorageError::from_callback)?;
+            let wrapped = StorageError::Failure {
+                error: Box::new(pi_ai::request::CallbackError::new(js_format!(
+                    "Authentication failed for \"{}\": {}. Run '/login {}' to re-authenticate.",
+                    provider_id,
+                    reason,
+                    provider_id
+                ))),
+                cause: Some(Arc::new(error)),
+            };
+            return Err(wrapped);
+        }
+        Ok(None)
+    }
+
+    fn get_api_key_fallback(
+        &self,
+        provider_id: &str,
+        options: GetApiKeyOptions,
+    ) -> Result<Option<JsString>, StorageError> {
+        if !options.include_fallback {
+            return Ok(None);
+        }
+        pi_ai::env_api_keys::get_env_api_key(provider_id, None)
+            .map_err(|error| StorageError::from_callback(pi_ai::request::CallbackError::from_rejection(error.into())))
+    }
+
     /// Public key lookup preserves the provider's UTF-16 result unchanged.
     pub async fn get_api_key(
         &self,
@@ -740,50 +851,15 @@ impl AuthStorage {
                             .map(Some)
                             .map_err(StorageError::from_callback);
                     }
-                    match self.refresh_oauth_token_with_lock(provider_id).await {
-                        Ok(Some(result)) => return Ok(Some(result.api_key)),
-                        Ok(None) => {}
-                        Err(error) => {
-                            self.record_error(error.clone())?;
-                            self.reload();
-                            let reloaded = lock(&self.source_state).load_error.is_none();
-                            if let Some(updated) = self.get(provider_id).filter(|_| reloaded)
-                                && credential_type(&updated).is_some_and(|tag| tag == "oauth")
-                            {
-                                let updated = to_credential(&updated)?.into_oauth().expect("checked OAuth");
-                                if source_now_millis() < updated.expires {
-                                    return provider
-                                        .get_api_key(&updated)
-                                        .map(Some)
-                                        .map_err(StorageError::from_callback);
-                                }
-                            }
-                            if options.throw_on_refresh_failure {
-                                let reason =
-                                    stringify_auth_rejection(error.callback()).map_err(StorageError::from_callback)?;
-                                let wrapped = StorageError::Failure {
-                                    error: Box::new(pi_ai::request::CallbackError::new(js_format!(
-                                        "Authentication failed for \"{}\": {}. Run '/login {}' to re-authenticate.",
-                                        provider_id,
-                                        reason,
-                                        provider_id
-                                    ))),
-                                    cause: Some(Arc::new(error)),
-                                };
-                                return Err(wrapped);
-                            }
-                            return Ok(None);
-                        }
-                    }
+                    return self
+                        .spawn_expired_oauth_lookup(provider_id.to_owned(), provider, options)
+                        .await
+                        .map_err(|error| StorageError::new(error.to_string()))?;
                 }
                 _ => {}
             }
         }
-        if !options.include_fallback {
-            return Ok(None);
-        }
-        pi_ai::env_api_keys::get_env_api_key(provider_id, None)
-            .map_err(|error| StorageError::from_callback(pi_ai::request::CallbackError::from_rejection(error.into())))
+        self.get_api_key_fallback(provider_id, options)
     }
 }
 
