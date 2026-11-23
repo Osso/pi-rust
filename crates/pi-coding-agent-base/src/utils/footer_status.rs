@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
 
+const MISSION_STATUS_KEY: &str = "mission";
 const GOAL_STATUS_KEY: &str = "goal";
 
 /// Replace control whitespace with spaces, collapse spaces, then apply JS trim.
@@ -24,7 +25,7 @@ pub fn format_extension_status_text_lines(statuses: &IndexMap<JsString, JsString
     let mut lines = Vec::new();
     let mut other_statuses = statuses
         .iter()
-        .filter(|(key, _)| *key != GOAL_STATUS_KEY)
+        .filter(|(key, _)| *key != GOAL_STATUS_KEY && *key != MISSION_STATUS_KEY)
         .collect::<Vec<_>>();
     other_statuses
         .sort_by(|(left, _), (right, _)| pi_js_compat::collator::locale_compare_utf16(left.units(), right.units()));
@@ -35,6 +36,9 @@ pub fn format_extension_status_text_lines(statuses: &IndexMap<JsString, JsString
                 .map(|(_, text)| sanitize_footer_status_text(*text)),
             " ",
         ));
+    }
+    if let Some(mission) = statuses.get(MISSION_STATUS_KEY) {
+        lines.push(sanitize_footer_status_text(mission));
     }
     if let Some(goal) = statuses.get(GOAL_STATUS_KEY) {
         lines.push(sanitize_footer_status_text(goal));
