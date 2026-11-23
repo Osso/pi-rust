@@ -735,10 +735,14 @@ impl AgentSessionRuntime {
         &self,
         before_session_start: Option<Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
     ) -> Result<(), CallbackError> {
-        self.session()
-            .reload(before_session_start)
-            .await
-            .map_err(CallbackError::from)
+        let session = self.session();
+        if session.is_streaming() {
+            return Err("Wait for the current response to finish before reloading.".into());
+        }
+        if session.is_compacting() {
+            return Err("Wait for compaction to finish before reloading.".into());
+        }
+        session.reload(before_session_start).await.map_err(CallbackError::from)
     }
 
     fn persist_session_for_process_restart(&self) -> Result<(), CallbackError> {

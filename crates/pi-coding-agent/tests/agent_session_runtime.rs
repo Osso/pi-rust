@@ -33,6 +33,9 @@ use pi_coding_agent::core::session_manager::{SessionManager, SetMetadataControlD
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use serde_json::json;
 
+const RELOAD_OPERATION_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const RELOAD_GUARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 macro_rules! handler {
     ($ty:ty, [$($cap:ident),+], |$event:ident, $ctx:ident| $body:expr) => {{
         $(let $cap = Arc::clone(&$cap);)+
@@ -632,6 +635,110 @@ async fn streaming_skips_before_run_and_keeps_registered_commands_available() {
     );
     let expected = source.request(&json!({"operation":"streaming","cwd":harness.runtime.cwd()}));
     assert_eq!(json!({"message":error.message(),"commandCwd":command_cwd}), expected);
+}
+
+#[tokio::test]
+async fn reload_rejects_while_a_response_is_streaming() {
+    let harness = build_harness(false, false).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let signal_started = entered.clone();
+    let wait_for_release = release.clone();
+    harness
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+            move |_, _, _, _| {
+                let signal_started = signal_started.clone();
+                let wait_for_release = wait_for_release.clone();
+                Box::pin(async move {
+                    signal_started.notify_one();
+                    wait_for_release.notified().await;
+                    Ok(pi_ai::providers::faux::faux_assistant_message(
+                        "completed",
+                        Default::default(),
+                    ))
+                })
+            },
+        ))]);
+
+    let session = harness.runtime.session();
+    let agent = session.agent().clone();
+    let running = tokio::spawn(async move { agent.prompt("in flight").await });
+    tokio::time::timeout(RELOAD_OPERATION_START_TIMEOUT, entered.notified())
+        .await
+        .expect("provider response must start");
+
+    let reload = tokio::time::timeout(RELOAD_GUARD_TIMEOUT, harness.runtime.reload(None)).await;
+    let still_streaming = session.is_streaming();
+    release.notify_one();
+    let turn = running.await.expect("prompt task");
+
+    let reload = reload.expect("reload should reject without waiting for the response");
+    let error = reload.expect_err("runtime reload must reject while a response is streaming");
+    assert_eq!(
+        error.message,
+        JsString::from("Wait for the current response to finish before reloading.")
+    );
+    assert!(still_streaming);
+    assert!(turn.is_ok());
+}
+
+#[tokio::test]
+async fn reload_rejects_while_compaction_is_running() {
+    let harness = build_harness(false, false).await;
+    let session = harness.runtime.session();
+    let settings = pi_js_compat::js_json::parse_lossless(r#"{"compaction":{"keepRecentMessages":1}}"#).unwrap();
+    session
+        .settings_manager()
+        .apply_overrides(settings.as_object().expect("settings object"));
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("first", Default::default()).into(),
+        pi_ai::providers::faux::faux_assistant_message("second", Default::default()).into(),
+    ]);
+    session.prompt("first", PromptOptions::default()).await.unwrap();
+    session.prompt("second", PromptOptions::default()).await.unwrap();
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let signal_started = entered.clone();
+    let wait_for_release = release.clone();
+    harness
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+            move |_, _, _, _| {
+                let signal_started = signal_started.clone();
+                let wait_for_release = wait_for_release.clone();
+                Box::pin(async move {
+                    signal_started.notify_one();
+                    wait_for_release.notified().await;
+                    Ok(pi_ai::providers::faux::faux_assistant_message(
+                        "summary",
+                        Default::default(),
+                    ))
+                })
+            },
+        ))]);
+
+    let compacting_session = session.clone();
+    let compacting = tokio::spawn(async move { compacting_session.compact(None).await });
+    tokio::time::timeout(RELOAD_OPERATION_START_TIMEOUT, entered.notified())
+        .await
+        .expect("compaction summary request must start");
+    assert!(session.is_compacting());
+
+    let reload = tokio::time::timeout(RELOAD_GUARD_TIMEOUT, harness.runtime.reload(None)).await;
+    let still_compacting = session.is_compacting();
+    release.notify_one();
+    let result = compacting.await.expect("compaction task");
+
+    let reload = reload.expect("reload should reject without waiting for compaction");
+    let error = reload.expect_err("runtime reload must reject during compaction");
+    assert_eq!(
+        error.message,
+        JsString::from("Wait for compaction to finish before reloading.")
+    );
+    assert!(still_compacting);
+    assert!(result.is_ok());
 }
 
 #[tokio::test]
