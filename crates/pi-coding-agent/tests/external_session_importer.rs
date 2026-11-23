@@ -1,8 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-#[path = "support/oracle.rs"]
-mod oracle;
+use super::shared_oracle as oracle;
 use pi_coding_agent::core::external_session_importer::{
     ExternalSessionImportOptions, import_external_session_alias, is_external_session_alias,
 };
