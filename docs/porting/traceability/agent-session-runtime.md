@@ -4,7 +4,7 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`.
 
 ## Pinned reload guard (2026-11-23)
 
-Frozen commit `8ef833020` rejects direct runtime reload while a response or compaction runs; RPC and print-mode reload bypass the interactive `/reload` checks. Rust now checks `AgentSession::is_streaming()` and `is_compacting()` inside the serialized `reload_unlocked` transition and returns the exact source messages. RED is recorded by `reload_rejects_while_a_response_is_streaming` and `reload_rejects_while_compaction_is_running` (`reload-streaming-red2.log`, `reload-compaction-red.log`); GREEN is pending.
+Frozen commit `8ef833020` rejects direct runtime reload while a response or compaction runs; RPC and print-mode reload bypass the interactive `/reload` checks. Rust checks `AgentSession::is_streaming()` and `is_compacting()` inside the serialized `reload_unlocked` transition and returns the exact source messages. `reload_rejects_while_a_response_is_streaming` and `reload_rejects_while_compaction_is_running` reproduce RED before the guard, then pass 2/2 in `/tmp/pi-rust-repin2/session-runtime2/reload-guard-green-final.log`; both tests keep the active operation running until it completes.
 
 ## Whole-module audit closure (2026-10-25)
 

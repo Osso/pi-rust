@@ -702,22 +702,21 @@ async fn reload_rejects_while_compaction_is_running() {
     let release = Arc::new(tokio::sync::Notify::new());
     let signal_started = entered.clone();
     let wait_for_release = release.clone();
-    harness
-        .faux
-        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
-            move |_, _, _, _| {
-                let signal_started = signal_started.clone();
-                let wait_for_release = wait_for_release.clone();
-                Box::pin(async move {
-                    signal_started.notify_one();
-                    wait_for_release.notified().await;
-                    Ok(pi_ai::providers::faux::faux_assistant_message(
-                        "summary",
-                        Default::default(),
-                    ))
-                })
-            },
-        ))]);
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let signal_started = signal_started.clone();
+            let wait_for_release = wait_for_release.clone();
+            Box::pin(async move {
+                signal_started.notify_one();
+                wait_for_release.notified().await;
+                Ok(pi_ai::providers::faux::faux_assistant_message(
+                    "summary",
+                    Default::default(),
+                ))
+            })
+        })),
+        pi_ai::providers::faux::faux_assistant_message("prefix summary", Default::default()).into(),
+    ]);
 
     let compacting_session = session.clone();
     let compacting = tokio::spawn(async move { compacting_session.compact(None).await });
@@ -738,7 +737,11 @@ async fn reload_rejects_while_compaction_is_running() {
         JsString::from("Wait for compaction to finish before reloading.")
     );
     assert!(still_compacting);
-    assert!(result.is_ok());
+    assert!(
+        result.is_ok(),
+        "manual compaction failed: {:?}",
+        result.as_ref().err().map(|error| error.message())
+    );
 }
 
 #[tokio::test]
