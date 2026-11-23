@@ -568,6 +568,16 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
         .expect("local panel opened");
 
     let request = wait_for_question_request(&db).await;
+    assert_eq!(request.sender_session_id, session);
+    assert_eq!(
+        request.project_id,
+        std::path::Path::new(root).file_name().unwrap().to_str().unwrap()
+    );
+    let route = supervisor_question_route(&request);
+    assert_eq!(route.session_id, session);
+    assert!(route.agent_id.is_none());
+    assert_eq!(route.request_id, "supervisor-answer");
+    assert!(route.host.is_none());
     assert_eq!(request.kind, SupervisorRequestKind::Question);
     assert_eq!(request.status, SupervisorRequestStatus::Claimed);
     assert_eq!(request.deadline_at, "9999-12-31T23:59:59.999Z");
