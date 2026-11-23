@@ -85,7 +85,7 @@ fn repair_escape(characters: &[u16], index: usize, repaired: &mut JsString) -> u
         let is_hex = |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(|digit| digit.is_ascii_hexdigit());
         if digits.len() == 4 && digits.iter().all(is_hex) {
             repaired.push_str("\\u");
-            repaired.push_str(&JsString::from_utf16(digits));
+            repaired.push_str(JsString::from_utf16(digits));
             return index + 6;
         }
         if digits.len() < 4 && digits.iter().all(is_hex) && index + 6 > characters.len() {

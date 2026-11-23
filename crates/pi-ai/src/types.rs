@@ -430,8 +430,9 @@ pub struct ToolCall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_signature: Option<String>,
     /// Parse failure for complete provider tool arguments, including the received text.
+    /// Boxed to keep `AssistantContent`'s tool-call variant compact.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub arguments_error: Option<JsString>,
+    pub arguments_error: Option<Box<JsString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
     /// Provider block index while streaming; absent after finalization.
