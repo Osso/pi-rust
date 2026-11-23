@@ -523,7 +523,7 @@ fn artifact_agent(id: &str, lifecycle: &str, updated_at: &str, label: &str) -> V
     let Value::Object(fields) = &mut agent else {
         unreachable!("agent fixture is an object");
     };
-    fields.insert("updatedAt".into(), updated_at.into());
+    fields.insert("updatedAt".into(), Value::String(updated_at.into()));
     fields.insert(
         "result".into(),
         json!({"fileRefs":[{"label":label,"path":format!("/tmp/{id}.log")}] }),
