@@ -125,6 +125,7 @@ async fn run_detached_clipboard_writer(command: &str, arguments: &[&str], text: 
         return false;
     };
     let result = timeout(COPY_TIMEOUT, async {
+        // The source ignores stdin errors; process close status decides success.
         let _ = stdin.write_all(text.as_bytes()).await;
         drop(stdin);
         child.wait().await
