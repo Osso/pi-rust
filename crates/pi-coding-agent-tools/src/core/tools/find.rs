@@ -191,45 +191,79 @@ async fn execute_find(
     let effective_limit = normalize_find_limit(input.limit);
 
     if let Some(custom) = operations.as_deref().filter(|operations| operations.supports_glob()) {
-        if !custom
-            .exists(&search_path)
-            .await
-            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
-        {
-            return Err(ToolError::new(js_format!("Path not found: {}", search_path)));
-        }
-        check_aborted(signal.as_ref())?;
-        let results = custom
-            .glob(
-                &input.pattern,
-                &search_path,
-                &["**/node_modules/**".into(), "**/.git/**".into()],
-                effective_limit + 1.0,
-            )
-            .await
-            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
-        check_aborted(signal.as_ref())?;
-        if results.is_empty() {
-            return Ok(text_result("No files found matching pattern".to_owned(), None));
-        }
-        let result_limit_reached = results.len() as f64 > effective_limit;
-        let visible_count = find_result_prefix_len(effective_limit, results.len());
-        let relativized = results
-            .iter()
-            .take(visible_count)
-            .map(|path| relativize_custom_result_path(path, &search_path))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| ToolError::new(error.message().clone()))?;
-        let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, false);
-        return Ok(text_result(result_output, details));
+        return execute_custom_find(custom, &input.pattern, &search_path, effective_limit, signal.as_ref()).await;
+    }
+    execute_fd_find(&search_path, &input.pattern, effective_limit, signal.as_ref()).await
+}
+
+async fn execute_custom_find(
+    custom: &dyn FindOperations,
+    pattern: &JsString,
+    search_path: &JsString,
+    effective_limit: f64,
+    signal: Option<&AbortSignal>,
+) -> Result<AgentToolResult, ToolError> {
+    let exists = custom
+        .exists(search_path)
+        .await
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    if !exists {
+        return Err(ToolError::new(js_format!("Path not found: {}", search_path)));
+    }
+    check_aborted(signal)?;
+
+    let results = custom
+        .glob(
+            pattern,
+            search_path,
+            &["**/node_modules/**".into(), "**/.git/**".into()],
+            effective_limit + 1.0,
+        )
+        .await
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    check_aborted(signal)?;
+    if results.is_empty() {
+        return Ok(text_result("No files found matching pattern".to_owned(), None));
     }
 
+    let result_limit_reached = results.len() as f64 > effective_limit;
+    let visible_count = find_result_prefix_len(effective_limit, results.len());
+    let relativized = results
+        .iter()
+        .take(visible_count)
+        .map(|path| relativize_custom_result_path(path, search_path))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ToolError::new(error.message().clone()))?;
+    let (result_output, details) = relativize_output(relativized, effective_limit, result_limit_reached, false);
+    Ok(text_result(result_output, details))
+}
+
+async fn execute_fd_find(
+    search_path: &JsString,
+    pattern: &JsString,
+    effective_limit: f64,
+    signal: Option<&AbortSignal>,
+) -> Result<AgentToolResult, ToolError> {
     let fd_path = ensure_tool(Tool::Fd, true).await;
-    check_aborted(signal.as_ref())?;
+    check_aborted(signal)?;
     let Some(fd_path) = fd_path else {
         return Err(ToolError::new("fd is not available on PATH"));
     };
 
+    let inside_git_repo = inside_git_repo(search_path).await;
+    let args = build_fd_arguments(search_path, pattern, effective_limit, inside_git_repo);
+    check_aborted(signal)?;
+    let output = run_fd(&fd_path, &args, signal).await?;
+    check_aborted(signal)?;
+    format_fd_output(output, search_path, effective_limit)
+}
+
+fn build_fd_arguments(
+    search_path: &JsString,
+    pattern: &JsString,
+    effective_limit: f64,
+    inside_git_repo: bool,
+) -> Vec<JsString> {
     let mut args: Vec<JsString> = vec![
         "--glob".into(),
         "--color=never".into(),
@@ -237,20 +271,18 @@ async fn execute_find(
         "--exclude".into(),
         ".git".into(),
     ];
-    let inside_git_repo = inside_git_repo(&search_path).await;
     if !inside_git_repo {
         args.push("--no-require-git".into());
     }
-    check_aborted(signal.as_ref())?;
     args.push("--max-results".into());
     args.push(pi_js_compat::number::js_number_to_string(effective_limit + 1.0).into());
 
-    let root_pattern = strip_leading_dot_segments(&input.pattern);
+    let root_pattern = strip_leading_dot_segments(pattern);
     let mut effective_pattern = root_pattern.clone();
-    if input.pattern.contains('/') {
+    if pattern.contains('/') {
         args.push("--full-path".into());
         if !root_pattern.starts_with('/') {
-            let escaped_root = escape_fd_glob_root(&normalize_posix_path(&search_path));
+            let escaped_root = escape_fd_glob_root(&normalize_posix_path(search_path));
             let root = if escaped_root.ends_with('/') {
                 escaped_root.slice(0, escaped_root.len() - 1)
             } else {
@@ -265,9 +297,14 @@ async fn execute_find(
     args.push("--".into());
     args.push(effective_pattern);
     args.push(search_path.clone());
+    args
+}
 
-    let output = run_fd(&fd_path, &args, signal.as_ref()).await?;
-    check_aborted(signal.as_ref())?;
+fn format_fd_output(
+    output: FdOutput,
+    search_path: &JsString,
+    effective_limit: f64,
+) -> Result<AgentToolResult, ToolError> {
     let raw_output = output.lines.join("\n");
     if raw_output.is_empty() {
         if let Some(failure) = output.failure {
@@ -283,7 +320,7 @@ async fn execute_find(
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             (!line.is_empty()).then_some(line)
         })
-        .map(|line| relativize_fd_result_path(&JsString::from(line), &search_path))
+        .map(|line| relativize_fd_result_path(&JsString::from(line), search_path))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ToolError::new(error.message().clone()))?;
     let result_limit_reached = relativized.len() as f64 > effective_limit;
