@@ -460,9 +460,6 @@ impl ExtensionUiComponent for QuestionPanel {
         self.focused.set(value);
     }
     fn handle_input(&self, data: &JsString) {
-        if self.completion_sent.get() {
-            return;
-        }
         self.handle_key(&mut self.state.borrow_mut(), data);
         self.context.tui.request_render();
     }

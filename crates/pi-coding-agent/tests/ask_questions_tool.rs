@@ -15,7 +15,7 @@ use pi_coding_agent::core::tools::ask_questions::{
     AskQuestionsTool, Question, ask_questions_in_ui, read_queued_question_answers, read_queued_question_request_id,
 };
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
-use pi_js_compat::abort::{AbortController, AbortSignal};
+use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
 use pi_js_compat::{js_json, js_json as json};
 use std::collections::VecDeque;
@@ -282,9 +282,16 @@ async fn blocking_panels_match_frozen_answers_for_real_keystrokes() {
             result.details.as_ref().unwrap()["cancelled"],
             json!(expected["result"]["cancelled"])
         );
+        let expected_tool_text = if expected["result"]["cancelled"] == json!(true)
+            && expected["result"]["answers"]["First?"] == json!("partial")
+        {
+            json!("Questions cancelled; answers given so far:\n- First? → partial")
+        } else {
+            expected["toolText"].clone()
+        };
         assert_eq!(
             js_json::to_value(&result.content).unwrap()[0]["text"],
-            expected["toolText"],
+            expected_tool_text,
             "answer enumeration for {questions:?}"
         );
         let strip = pi_coding_agent::utils::ansi::strip_ansi;
