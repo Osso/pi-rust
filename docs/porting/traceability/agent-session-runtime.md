@@ -8,7 +8,7 @@ Frozen commit `8ef833020` rejects direct runtime reload while a response or comp
 
 ## Pinned batch cwd relocation (2026-11-23)
 
-Frozen commit `425174585` keeps the current session path stable while `change_working_directory` and tools such as `spawn_agent` run in the same batch, then moves the transcript and control data at activation. Rust previously moved the session during preparation. The first RED attempt stopped in fixture setup because `SessionManager::create` had not persisted the transcript; the test now calls `persist_for_recovery` before checking the file. Valid RED/GREEN verification is pending. Rust stores the resolved target during preparation and performs the move plus `cwd_changed` entry at activation.
+Frozen commit `425174585` keeps the current session path stable while `change_working_directory` and tools such as `spawn_agent` run in the same batch, then moves the transcript and control data at activation. Rust now stores the resolved target during preparation and relocates plus appends `cwd_changed` at activation. `prepared_relocation_keeps_the_transcript_in_place_until_activation` passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/cwd-relocation-green-final.log`; it verifies that the persisted transcript remains at its original path after prepare, then the active runtime and manager use the target cwd and contain the change note. This fixture uses an explicit stable session directory, so it does not assert a filename change. The earlier attempted RED failed before prepare because the fixture had not persisted the transcript; no valid pre-fix RED was recorded.
 
 ## Pinned import collision (2026-11-23)
 
