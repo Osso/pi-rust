@@ -112,6 +112,8 @@ pub mod repin_storage_control_read_contention;
 pub mod repin_storage_control_recovery;
 #[path = "repin_storage_control_reentrant.rs"]
 pub mod repin_storage_control_reentrant;
+#[path = "repin_storage_control_steering.rs"]
+pub mod repin_storage_control_steering;
 #[path = "repin_storage_control_steering_delivery.rs"]
 pub mod repin_storage_control_steering_delivery;
 #[path = "repin_storage_copy_validation.rs"]
