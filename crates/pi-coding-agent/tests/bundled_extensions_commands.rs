@@ -436,7 +436,6 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:default-footer>",
         "<first-party:effort>",
         "<first-party:loop>",
-        "<first-party:reminders>",
         "<first-party:run-plan>",
         "<first-party:safe>",
         "<first-party:spec-validation>",
