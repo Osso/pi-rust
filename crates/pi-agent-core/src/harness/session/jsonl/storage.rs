@@ -4,6 +4,7 @@ use pi_ai::request::BoxFuture;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, from_value, parse_lossless, stringify_lossless, to_value};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Mutex;
 
 use super::super::repo_utils::get_file_system_result_or_throw;
@@ -104,6 +105,7 @@ pub struct JsonlSessionStorage {
     path: JsString,
     metadata: JsonlSessionMetadata,
     state: Mutex<TreeState>,
+    missing_final_newline: AtomicBool,
     clock: Clock,
     ids: IdGenerator,
 }
@@ -121,6 +123,7 @@ impl JsonlSessionStorage {
             fs.read_text_file(&path, None).await,
             &js_format!("Failed to read session {}", path),
         )?;
+        let missing_final_newline = !content.ends_with("\n");
         let lines = JsString::from(content)
             .split('\n')
             .filter(|line| !line.trim().is_empty())
@@ -140,6 +143,7 @@ impl JsonlSessionStorage {
             fs,
             path,
             state: Mutex::new(TreeState::from_entries(entries)),
+            missing_final_newline: AtomicBool::new(missing_final_newline),
             clock,
             ids,
         })
@@ -176,12 +180,18 @@ impl JsonlSessionStorage {
             fs,
             path,
             state: Mutex::new(TreeState::default()),
+            missing_final_newline: AtomicBool::new(false),
             clock,
             ids,
         })
     }
     async fn persist_entry(&self, entry: SessionTreeEntry, leaf: bool) -> Result<(), SessionFailure> {
-        let text = JsString::from(stringify_lossless(&entry.value()) + "\n");
+        let prefix = if self.missing_final_newline.load(Ordering::SeqCst) {
+            "\n"
+        } else {
+            ""
+        };
+        let text = JsString::from(prefix) + stringify_lossless(&entry.value()) + "\n";
         let message = if leaf {
             js_format!("Failed to append session leaf {}", entry.id())
         } else {
@@ -191,6 +201,7 @@ impl JsonlSessionStorage {
             self.fs.append_file(&self.path, FileContent::Text(&text), None).await,
             &message,
         )?;
+        self.missing_final_newline.store(false, Ordering::SeqCst);
         self.state.lock().await.append(entry);
         Ok(())
     }
