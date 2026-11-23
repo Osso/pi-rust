@@ -38,4 +38,6 @@ Reference: `258073c32` (re-pinned from `4f9e6f8a4`), `packages/agent-core/src/{a
 - [x] Export `prefixIgnorePattern` through the package index. Rebase nested ignore rules without changing anchoring, negation, escaped markers, or literal prefix glob characters. Test: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning`, with root import in `public_entrypoints`.
 - [x] Export `sliceHead` through the package index. Return the requested UTF-16 prefix without splitting a valid surrogate pair. Tests: `truncate::root_slice_head_keeps_surrogate_pairs_whole`, `truncate::truncate_line_does_not_split_a_surrogate_pair`.
 
+- [x] Proxy SSE streams process the final unterminated event line, ignore `[DONE]`, and reject malformed or wrongly shaped payloads with frozen errors. Successful bodyless 204/205 responses report `Proxy response body is missing`; clean EOF without a `done` or `error` event fails. Tests: `proxy_eof_and_sse_framing_match_current_frozen`, `proxy_event_matrix_matches_frozen_module`.
+
 Scope excludes shared content/details losslessness. Other old-only harness/session/telemetry/tools/search exports await their owning slices. Proof status and remaining differences: [slice-1 traceability](../porting/traceability/agent-core-api-repin.md).

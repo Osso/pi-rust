@@ -796,6 +796,7 @@ async fn proxy_eof_and_sse_framing_match_current_frozen() {
             "data: {\"type\":\"start\"}\ndata: {bad-json\n".to_owned(),
         ),
         (200, false, "data: []\n".to_owned()),
+        (200, false, "data: {\"type\":5}\n".to_owned()),
         (200, false, valid_trailing_event),
         (204, true, String::new()),
         (205, true, String::new()),
