@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 /// Keep the process-global watcher registry inside one Tokio test runtime at a time.
-static REPLY_WATCHER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static REPLY_WATCHER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::{
@@ -536,15 +536,11 @@ fn unclaimed_question_reply_retention_matches_frozen_mail() {
     let route_key = route_key_text(&route);
     let answer = mailbox_message(
         &format!("supervisor_response:{route_key}:answer"),
-        &format!(
-            "{{\"type\":\"supervisor_response\",\"requestId\":\"question-stale\",\"requestKind\":\"question\",\"response\":{{\"kind\":\"answer\",\"answers\":{{}}}}}}"
-        ),
+        r#"{"type":"supervisor_response","requestId":"question-stale","requestKind":"question","response":{"kind":"answer","answers":{}}}"#,
     );
     let escalation = mailbox_message(
         &format!("supervisor_response:{route_key}:escalate"),
-        &format!(
-            "{{\"type\":\"supervisor_response\",\"requestId\":\"question-stale\",\"requestKind\":\"question\",\"response\":{{\"kind\":\"escalate\",\"reason\":\"Need user input.\"}}}}"
-        ),
+        r#"{"type":"supervisor_response","requestId":"question-stale","requestKind":"question","response":{"kind":"escalate","reason":"Need user input."}}"#,
     );
     let mut source = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
     for (message, expected) in [(&answer, false), (&escalation, false)] {
@@ -583,9 +579,7 @@ fn unclaimed_question_reply_retention_matches_frozen_mail() {
 
 #[tokio::test]
 async fn not_running_notice_becomes_the_same_error_reply_in_both_runtimes() {
-    let _watcher_test_guard = REPLY_WATCHER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _watcher_test_guard = REPLY_WATCHER_TEST_LOCK.lock().await;
     let temporary = tempfile::tempdir().unwrap();
     let native_path = database(&temporary, "native-not-running.sqlite");
     let route = route("asker", "not-running-7", None);
@@ -650,9 +644,7 @@ async fn not_running_notice_becomes_the_same_error_reply_in_both_runtimes() {
 
 #[tokio::test]
 async fn source_and_native_reply_watchers_receive_persisted_mail() {
-    let _watcher_test_guard = REPLY_WATCHER_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _watcher_test_guard = REPLY_WATCHER_TEST_LOCK.lock().await;
     let temporary = tempfile::tempdir().unwrap();
     let native_path = database(&temporary, "native-watcher.sqlite");
     let native_route = route("native-asker", "source-reply", None);
