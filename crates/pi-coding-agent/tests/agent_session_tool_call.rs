@@ -1,5 +1,7 @@
 use super::*;
 
+use std::sync::{Arc, Mutex};
+
 use pi_agent_core::ToolError;
 use pi_agent_core::agent::types::{AgentTool, AgentToolResult, AgentToolUpdateCallback};
 use pi_agent_core::harness::types::AgentToolExecutionContext;
@@ -11,9 +13,24 @@ use pi_coding_agent::core::extensions::types::{
 };
 use serde_json::Value;
 
+#[derive(Clone, Default)]
+struct Observations {
+    prepared: Arc<Mutex<Vec<JsString>>>,
+    gated: Arc<Mutex<Vec<JsString>>>,
+    executed: Arc<Mutex<Vec<JsString>>>,
+    after: Arc<Mutex<Vec<AfterObservation>>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct AfterObservation {
+    tool_call_id: String,
+    input: JsString,
+    is_error: bool,
+    original_result: JsString,
+}
+
 struct ProgrammaticTool {
-    prepared_inputs: Arc<std::sync::Mutex<Vec<JsString>>>,
-    executed_inputs: Arc<std::sync::Mutex<Vec<JsString>>>,
+    observations: Observations,
 }
 
 impl AgentTool for ProgrammaticTool {
@@ -50,7 +67,7 @@ impl AgentTool for ProgrammaticTool {
             .and_then(JsValue::as_string)
             .cloned()
             .unwrap_or_default();
-        self.prepared_inputs.lock().unwrap().push(input.clone());
+        self.observations.prepared.lock().unwrap().push(input.clone());
         args.insert("text".into(), JsValue::String(JsString::from("prepared:") + &input));
         Ok(JsValue::Object(args))
     }
@@ -68,9 +85,9 @@ impl AgentTool for ProgrammaticTool {
             .and_then(JsValue::as_string)
             .cloned()
             .unwrap_or_default();
-        self.executed_inputs.lock().unwrap().push(input.clone());
+        self.observations.executed.lock().unwrap().push(input.clone());
         Box::pin(async move {
-            if input == "prepared:fail" {
+            if input == "fail" || input == "prepared:fail" {
                 return Err(ToolError::new("boom"));
             }
             Ok(AgentToolResult::text("tool result"))
@@ -78,26 +95,21 @@ impl AgentTool for ProgrammaticTool {
     }
 }
 
-fn result_text(result: &AgentToolResult) -> JsString {
-    match result.content.first().expect("tool result content") {
-        TextOrImageContent::Text(content) => content.text.clone(),
-        TextOrImageContent::Image(_) => panic!("expected text tool result"),
-    }
+struct ProgrammaticCallFixture {
+    fixture: Fixture,
+    api: ExtensionApi,
+    observations: Observations,
 }
 
-#[tokio::test]
-async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
+async fn setup_programmatic_call_fixture() -> ProgrammaticCallFixture {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap().to_owned();
-    let prepared_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let executed_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let gate_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let result_events = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let api_handle = Arc::new(std::sync::Mutex::new(None));
+    let observations = Observations::default();
     let runtime = extension_support::runtime();
-    let gate_observations = Arc::clone(&gate_inputs);
-    let result_observations = Arc::clone(&result_events);
+    let api_handle = Arc::new(Mutex::new(None));
     let setup_api_handle = Arc::clone(&api_handle);
+    let gate_observations = Arc::clone(&observations.gated);
+    let result_observations = Arc::clone(&observations.after);
     let extension = extension_support::extension(
         &runtime,
         &cwd,
@@ -156,19 +168,20 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
                             TextOrImageContent::Image(_) => None,
                         })
                         .unwrap_or_default();
-                    result_observations.lock().unwrap().push((
-                        event.tool_call_id.clone(),
+                    let is_error = event.is_error;
+                    result_observations.lock().unwrap().push(AfterObservation {
+                        tool_call_id: event.tool_call_id.clone(),
                         input,
-                        event.is_error,
+                        is_error,
                         original_result,
-                    ));
-                    let outcome = if event.is_error { "error" } else { "success" };
-                    let content = JsString::from(if event.is_error { "after error" } else { "after success" });
+                    });
+                    let outcome = if is_error { "error" } else { "success" };
+                    let content = JsString::from(if is_error { "after error" } else { "after success" });
                     Box::pin(async move {
                         Ok(Some(ToolResultEventResult {
                             content: Some(vec![TextOrImageContent::Text(pi_ai::types::TextContent::new(content))]),
                             details: Some(JsValue::from(json!({"hook": outcome}))),
-                            is_error: Some(event.is_error),
+                            is_error: Some(is_error),
                             ..Default::default()
                         }))
                     })
@@ -183,8 +196,7 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
     let fixture = fixture_with_multi_agent(
         settings,
         vec![Arc::new(ProgrammaticTool {
-            prepared_inputs: Arc::clone(&prepared_inputs),
-            executed_inputs: Arc::clone(&executed_inputs),
+            observations: observations.clone(),
         })],
         Some(vec!["programmatic".to_owned()]),
         None,
@@ -204,86 +216,105 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
         .bind_extensions(ExtensionBindings::default())
         .await
         .expect("bind extensions");
-    let api: ExtensionApi = api_handle.lock().unwrap().as_ref().cloned().expect("extension API");
+    let api = api_handle.lock().unwrap().as_ref().cloned().expect("extension API");
+    ProgrammaticCallFixture {
+        fixture,
+        api,
+        observations,
+    }
+}
 
-    let success = api
-        .call_tool(
-            "programmatic".to_owned(),
-            JsValue::from(json!({"text": "input"})),
-            None,
-            Some("success-call".to_owned()),
-        )
-        .await;
-    let failure = api
-        .call_tool(
-            "programmatic".to_owned(),
-            JsValue::from(json!({"text": "fail"})),
-            None,
-            Some("failure-call".to_owned()),
-        )
-        .await;
-    let blocked = api
-        .call_tool(
-            "programmatic".to_owned(),
-            JsValue::from(json!({"text": "blocked"})),
-            None,
-            Some("blocked-call".to_owned()),
-        )
-        .await;
+async fn call_programmatic_tool(
+    api: &ExtensionApi,
+    text: &str,
+    tool_call_id: &str,
+) -> Result<AgentToolResult, HandlerError> {
+    api.call_tool(
+        "programmatic".to_owned(),
+        JsValue::from(json!({"text": text})),
+        None,
+        Some(tool_call_id.to_owned()),
+    )
+    .await
+}
 
-    let success = success.expect("successful call result");
-    let failure = failure.expect("execution failure must return an error result");
-    let blocked = blocked.expect("blocked call result");
-    let observed_prepared = prepared_inputs.lock().unwrap().clone();
-    let observed_gates = gate_inputs.lock().unwrap().clone();
-    let observed_executed = executed_inputs.lock().unwrap().clone();
-    let observed_results = result_events.lock().unwrap().clone();
+fn result_text(result: &AgentToolResult) -> JsString {
+    match result.content.first().expect("tool result content") {
+        TextOrImageContent::Text(content) => content.text.clone(),
+        TextOrImageContent::Image(_) => panic!("expected text tool result"),
+    }
+}
+
+#[tokio::test]
+async fn programmatic_call_prepares_arguments_and_returns_block_error_results() {
+    let test = setup_programmatic_call_fixture().await;
+    let success = call_programmatic_tool(&test.api, "input", "success-call")
+        .await
+        .expect("successful call result");
+    let blocked = call_programmatic_tool(&test.api, "blocked", "blocked-call")
+        .await
+        .expect("blocked call result");
+
     assert_eq!(
-        observed_prepared.as_slice(),
-        [
-            JsString::from("input"),
-            JsString::from("fail"),
-            JsString::from("blocked")
-        ],
-        "gate inputs {observed_gates:?}; executed inputs {observed_executed:?}; result events {observed_results:?}; success {success:?}; failure {failure:?}; blocked {blocked:?}"
+        test.observations.prepared.lock().unwrap().as_slice(),
+        [JsString::from("input"), JsString::from("blocked")]
     );
     assert_eq!(
-        observed_gates.as_slice(),
-        [
-            JsString::from("prepared:input"),
-            JsString::from("prepared:fail"),
-            JsString::from("prepared:blocked")
-        ]
+        test.observations.gated.lock().unwrap().as_slice(),
+        [JsString::from("prepared:input"), JsString::from("prepared:blocked")]
     );
     assert_eq!(
-        observed_executed.as_slice(),
-        [JsString::from("rewritten"), JsString::from("prepared:fail")]
+        test.observations.executed.lock().unwrap().as_slice(),
+        [JsString::from("rewritten")]
     );
     assert_eq!(result_text(&success), "after success");
     assert_eq!(success.details, Some(JsValue::from(json!({"hook": "success"}))));
     assert_eq!(success.is_error, Some(false));
-    assert_eq!(result_text(&failure), "after error");
-    assert_eq!(failure.details, Some(JsValue::from(json!({"hook": "error"}))));
-    assert_eq!(failure.is_error, Some(true));
     assert_eq!(result_text(&blocked), "blocked by hook");
     assert_eq!(blocked.details, None);
     assert_eq!(blocked.is_error, Some(true));
     assert_eq!(
-        result_events.lock().unwrap().as_slice(),
-        [
-            (
-                "success-call".to_owned(),
-                JsString::from("rewritten"),
-                false,
-                JsString::from("tool result")
-            ),
-            (
-                "failure-call".to_owned(),
-                JsString::from("prepared:fail"),
-                true,
-                JsString::from("boom")
-            )
-        ]
+        test.observations.after.lock().unwrap().as_slice(),
+        [AfterObservation {
+            tool_call_id: "success-call".to_owned(),
+            input: JsString::from("rewritten"),
+            is_error: false,
+            original_result: JsString::from("tool result")
+        }]
     );
-    fixture.session.dispose();
+    test.fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn programmatic_call_converts_execution_errors_and_runs_after_hook() {
+    let test = setup_programmatic_call_fixture().await;
+    let failure = call_programmatic_tool(&test.api, "fail", "failure-call")
+        .await
+        .expect("execution failure must return an error result");
+
+    assert_eq!(
+        test.observations.prepared.lock().unwrap().as_slice(),
+        [JsString::from("fail")]
+    );
+    assert_eq!(
+        test.observations.gated.lock().unwrap().as_slice(),
+        [JsString::from("prepared:fail")]
+    );
+    assert_eq!(
+        test.observations.executed.lock().unwrap().as_slice(),
+        [JsString::from("prepared:fail")]
+    );
+    assert_eq!(result_text(&failure), "after error");
+    assert_eq!(failure.details, Some(JsValue::from(json!({"hook": "error"}))));
+    assert_eq!(failure.is_error, Some(true));
+    assert_eq!(
+        test.observations.after.lock().unwrap().as_slice(),
+        [AfterObservation {
+            tool_call_id: "failure-call".to_owned(),
+            input: JsString::from("prepared:fail"),
+            is_error: true,
+            original_result: JsString::from("boom")
+        }]
+    );
+    test.fixture.session.dispose();
 }
