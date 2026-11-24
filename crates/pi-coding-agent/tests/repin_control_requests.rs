@@ -182,8 +182,10 @@ fn supervisor_question_priority_matches_frozen_request_order() {
     let deadline = "2099-01-01T00:00:00.000Z";
     let requests = [
         ("question", SupervisorRequestKind::Question),
+        ("question", SupervisorRequestKind::Question),
         ("supervisor_advisory", SupervisorRequestKind::SupervisorAdvisory),
         ("goal_completion_review", SupervisorRequestKind::GoalCompletionReview),
+        ("goal_idle_review", SupervisorRequestKind::GoalIdleReview),
         ("approval_review", SupervisorRequestKind::ApprovalReview),
     ];
     for (source_kind, native_kind) in requests {
@@ -216,8 +218,13 @@ fn supervisor_question_priority_matches_frozen_request_order() {
     let expected_claims = [
         ("approval_review", json!({"kind":"approve","reason":"approved"})),
         ("goal_completion_review", json!({"kind":"complete","reason":"complete"})),
+        (
+            "goal_idle_review",
+            json!({"kind":"continue","reason":"continue","instructions":"next"}),
+        ),
         ("supervisor_advisory", json!({"kind":"advisory","answer":"advice"})),
         ("question", json!({"kind":"answer","answers":{}})),
+        ("question", json!({"kind":"escalate","reason":"escalated"})),
     ];
     for (index, (expected_kind, response)) in expected_claims.iter().enumerate() {
         let token = JsString::from(format!("claim-{index}"));
