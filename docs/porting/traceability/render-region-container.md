@@ -17,6 +17,6 @@ Differential uses an unstarted-renderer boundary (no screen writes); actual succ
 
 The only source delta replaces `lines.push(...childLines)` with a loop to avoid JavaScript's argument-count limit. Rust already uses `lines.extend(child_lines)`, which has no spread-argument limit, so no runtime code change is required. A current-pin oracle case now renders 200,000 child lines and compares the output length, first line and last line. The scoped membership/clear, real repaint/neighbor isolation, and retired-timer tests also pass.
 
-Current proof: `/tmp/pi-rust-repin2/interactive/render-region-current-pin-green.log` — 4/4 tests, including the 200,000-line differential.
+Current proof: `/tmp/pi-rust-repin2/interactive/render-region-current-pin-green.log` — 4/4 tests, including the 200,000-line differential. `cargo clippy -p pi-coding-agent --all-targets -- -D warnings`, `cargo fmt --all -- --check`, and source inventory pass (846 rows; done 525 / gap 23 / partial 10 / todo 288).
 
 Chat alone uses this container (`interactive-mode.ts:488,678`); generic extension backend remains unchanged. Shared adapter preserves the typed chat container while mounting it in the compositor. Direct child-array replacement maps to `set_children` without disposal, matching frozen's mutable array behavior.
