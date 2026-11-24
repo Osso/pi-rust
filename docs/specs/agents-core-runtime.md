@@ -19,7 +19,9 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ### Admission and recovery
 
 - [x] Explicit unknown profiles fail with frozen guidance before persistence admission. Child model metadata uses the configured or parent model and model-clamped configured effort, defaulting to medium independently of parent effort.
-- [x] Attach-by-path restores archives and reads display names from control DB metadata. Parentless attachments use on-request permission.
+- [x] Attach-by-path restores archives, rejects missing transcripts without creating a file, and reads display names from control DB metadata. Parentless attachments use on-request permission.
+- [x] Session-ID attachment searches active metadata and default/configured session directories; exact IDs beat prefixes, and ambiguous prefixes are rejected.
+- [x] Attached agents use the session's stored model and thinking level when present, then fall back to the profile model and parent model.
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
 - [x] Child construction and transcript errors fail explicitly. Resume reservation errors propagate after attachment admission; they do not become successful undispatched results. Shutdown and disposal run in source order; a child shutdown does not invalidate shared parent dispatches.
 
@@ -54,14 +56,14 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — public request routing, runtime handles, formatting and artifact roots.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/agent_name_tool.rs` and `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — main-thread rename registration, validation and persisted display-name update.
-- `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` — child construction, conditional design handoff, profile admission, attachments and recovery.
+- `attach_session_lookup.rs`, `session_factories.rs`, `end_design_tool.rs`, `spawn_attach_runtime.rs` — session-ID discovery/model restoration, child construction, conditional design handoff, profile admission, attachments and recovery.
 - `dispatch_runtime.rs`, `control_runtime.rs`, `lifecycle_runtime.rs` — dispatch lifetime, cancellation, steering and terminal publication.
 - `wait_runtime.rs`, `mailbox_runtime.rs`, `registration.rs`, `viewer.rs` — wait/claim semantics, messaging, hooks, commands and listing.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, and exact profile/model/API-key errors.
-- `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages and shutdown.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, and saved model/thinking restoration.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.

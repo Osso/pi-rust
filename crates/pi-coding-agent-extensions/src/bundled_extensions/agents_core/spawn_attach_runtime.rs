@@ -20,8 +20,9 @@ use crate::core::multi_agent_store::{
 };
 use crate::core::runtime_process::is_process_identity_alive;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
-use crate::core::session_manager::{SessionInfo, SessionManager};
+use crate::core::session_manager::SessionManager;
 
+use super::attach_session_lookup::{AttachSessionInfo, find_attach_sessions_by_id, read_stored_session_model};
 use super::control_runtime::OwnedAgentRuntime;
 use super::dispatch_runtime::{
     ActiveAgentDispatches, BackgroundSessionHandles, StartToolDispatchInput, WaitingDesktopNotificationHandles,
@@ -635,8 +636,11 @@ fn create_attached_agent(
         .filter(|value| !value.is_empty())
         .or_else(|| target.name.clone())
         .unwrap_or_else(|| JsString::from("Session ") + &target.session_id);
-    let model = resolve_configured_agent_profile(&agent_type, ctx)?
-        .and_then(|profile| profile.model_metadata)
+    let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
+    let control_db_path = ctx.control_db_path()?;
+    let stored_model = read_stored_session_model(control_db_path.as_ref(), &target.path)?;
+    let model = stored_model
+        .or(profile_model)
         .or_else(|| parent.as_ref().and_then(|parent| parent.model.clone()));
     let attached = coordinator
         .create_attachment(&SpawnAgent {
@@ -731,6 +735,9 @@ fn load_attach_session_target(
                 .map_err(|error| HandlerError::new(error.message().clone()))?,
             None => path,
         };
+        if std::fs::metadata(pi_js_compat::js_json::encode_node_utf8(&restored_path)).is_err() {
+            return Ok(Err(js_format!("Could not attach session: no transcript at {}.", path)));
+        }
         let session = SessionManager::open(&restored_path, Some(&session_dir), None)
             .map_err(|error| HandlerError::new(error.message().clone()))?;
         let path = session.get_session_file().unwrap_or(&restored_path).clone();
@@ -750,13 +757,22 @@ fn load_attach_session_target(
         }));
     }
     let control_db_path = ctx.control_db_path()?;
-    let local_sessions = SessionManager::list(&ctx.cwd()?, Some(&session_dir), None, control_db_path.as_ref())
-        .map_err(|error| HandlerError::new(error.to_string()))?;
-    let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
-        .map_err(|error| HandlerError::new(error.to_string()))?;
-    let mut sessions = local_sessions;
-    sessions.extend(all_sessions);
-    let sessions = dedupe_sessions_by_path(sessions);
+    let control_db_path = ctx.control_db_path()?;
+    let sessions = if let Some(session_id) = selectors.2.as_ref() {
+        find_attach_sessions_by_id(session_id, Some(&session_dir), control_db_path.as_ref())?
+    } else {
+        let local_sessions = SessionManager::list(&ctx.cwd()?, Some(&session_dir), None, control_db_path.as_ref())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        dedupe_sessions_by_path(
+            local_sessions
+                .into_iter()
+                .chain(all_sessions)
+                .map(AttachSessionInfo::from)
+                .collect(),
+        )
+    };
     Ok(
         match find_matching_session(&sessions, selectors.0.as_ref(), selectors.2.as_ref()) {
             SessionMatch::Found(session) => Ok(session_info_to_target(session)),
@@ -769,13 +785,13 @@ fn load_attach_session_target(
 }
 
 enum SessionMatch<'a> {
-    Found(&'a SessionInfo),
+    Found(&'a AttachSessionInfo),
     Ambiguous(JsString),
     NotFound,
 }
 
-fn dedupe_sessions_by_path(sessions: Vec<SessionInfo>) -> Vec<SessionInfo> {
-    let mut deduped: indexmap::IndexMap<JsString, SessionInfo> = indexmap::IndexMap::new();
+fn dedupe_sessions_by_path(sessions: Vec<AttachSessionInfo>) -> Vec<AttachSessionInfo> {
+    let mut deduped: indexmap::IndexMap<JsString, AttachSessionInfo> = indexmap::IndexMap::new();
     for session in sessions {
         deduped.insert(session.path.clone(), session);
     }
@@ -783,16 +799,16 @@ fn dedupe_sessions_by_path(sessions: Vec<SessionInfo>) -> Vec<SessionInfo> {
 }
 
 fn find_matching_session<'a>(
-    sessions: &'a [SessionInfo],
+    sessions: &'a [AttachSessionInfo],
     name: Option<&JsString>,
     session_id: Option<&JsString>,
 ) -> SessionMatch<'a> {
     if let Some(session_id) = session_id {
         return find_matching_session_id(sessions, session_id);
     }
-    let matches: Vec<&SessionInfo> = sessions
+    let matches: Vec<&AttachSessionInfo> = sessions
         .iter()
-        .filter(|session| session.name.as_ref().map(JsString::from).as_ref() == name)
+        .filter(|session| session.name.as_ref() == name)
         .collect();
     if matches.len() > 1 {
         return SessionMatch::Ambiguous(name.cloned().unwrap_or_else(|| "name".into()));
@@ -803,15 +819,15 @@ fn find_matching_session<'a>(
     }
 }
 
-fn find_matching_session_id<'a>(sessions: &'a [SessionInfo], session_id: &JsString) -> SessionMatch<'a> {
-    let exact: Vec<&SessionInfo> = sessions.iter().filter(|session| session.id == *session_id).collect();
+fn find_matching_session_id<'a>(sessions: &'a [AttachSessionInfo], session_id: &JsString) -> SessionMatch<'a> {
+    let exact: Vec<&AttachSessionInfo> = sessions.iter().filter(|session| session.id == *session_id).collect();
     if exact.len() > 1 {
         return SessionMatch::Ambiguous(session_id.into());
     }
     if let Some(session) = exact.first() {
         return SessionMatch::Found(session);
     }
-    let prefix: Vec<&SessionInfo> = sessions
+    let prefix: Vec<&AttachSessionInfo> = sessions
         .iter()
         .filter(|session| session.id.starts_with(session_id))
         .collect();
@@ -824,7 +840,7 @@ fn find_matching_session_id<'a>(sessions: &'a [SessionInfo], session_id: &JsStri
     }
 }
 
-fn session_info_to_target(session: &SessionInfo) -> AttachSessionTarget {
+fn session_info_to_target(session: &AttachSessionInfo) -> AttachSessionTarget {
     AttachSessionTarget {
         cwd: session.cwd.clone(),
         name: session.name.clone(),

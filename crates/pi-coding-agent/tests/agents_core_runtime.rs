@@ -2880,6 +2880,160 @@ async fn attach_session_agent_attaches_a_saved_session() {
 }
 
 #[tokio::test]
+async fn attach_session_agent_rejects_a_missing_transcript_without_creating_it() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let missing_path = test._dir.path().join("missing-target.jsonl");
+    let missing_path_text = missing_path.display().to_string();
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+
+    let result = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(
+        &pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
+            create_attached_session: None,
+            ctx,
+            desktop_notifier: Arc::new(RecordingNotifier::default()),
+            dispatches: Arc::clone(&handles.dispatches),
+            handles: Some(Arc::clone(&handles.sessions)),
+            params: pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
+                path: Some(missing_path_text.clone().into()),
+                ..Default::default()
+            },
+            ownerships: Arc::clone(&handles.ownerships),
+            store: Arc::clone(&store),
+            waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
+        },
+    )
+    .await
+    .expect("attach result");
+
+    assert_eq!(
+        text(&result),
+        format!("Could not attach session: no transcript at {missing_path_text}.")
+    );
+    assert!(!missing_path.exists());
+    assert!(store.list_agents().is_empty());
+}
+
+#[tokio::test]
+async fn attach_session_agent_uses_the_saved_model_and_thinking_level() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let mut saved = SessionManager::create(&JsString::from(&test.cwd), None, None).expect("saved session");
+    saved.persist_for_recovery().expect("persist session");
+    saved
+        .set_metadata_control_db_path(Some(&JsString::from(&test.control_db_path)), Default::default())
+        .expect("index session metadata");
+    saved
+        .set_session_model(&"openai".into(), &"pool/deepseek-flash".into())
+        .expect("store model");
+    saved
+        .set_session_thinking_level(&"high".into())
+        .expect("store thinking level");
+    let saved_path = saved.get_session_file().expect("saved path").clone();
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+
+    let result = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(
+        &pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
+            create_attached_session: None,
+            ctx,
+            desktop_notifier: Arc::new(RecordingNotifier::default()),
+            dispatches: Arc::clone(&handles.dispatches),
+            handles: Some(Arc::clone(&handles.sessions)),
+            params: pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
+                path: Some(saved_path),
+                ..Default::default()
+            },
+            ownerships: Arc::clone(&handles.ownerships),
+            store: Arc::clone(&store),
+            waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
+        },
+    )
+    .await
+    .expect("attach");
+
+    assert_eq!(
+        result.details.expect("details")["agent"]["model"],
+        json!({"providerId":"openai","modelId":"pool/deepseek-flash","thinkingLevel":"high"})
+    );
+}
+
+#[tokio::test]
+async fn attach_session_agent_finds_ids_in_the_default_session_tree() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let sessions_root = pi_coding_agent::config::get_sessions_dir().expect("sessions directory");
+    let sessions_root_path = std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(&sessions_root));
+    std::fs::create_dir_all(&sessions_root_path).expect("create default sessions directory");
+    let global_dir = tempfile::tempdir_in(&sessions_root_path).expect("temporary global session directory");
+    let global_dir_text = JsString::from(global_dir.path().display().to_string());
+    for id in ["repin-lookup-one", "repin-lookup-one-extra"] {
+        let mut saved = SessionManager::create(
+            &JsString::from(&test.cwd),
+            Some(&global_dir_text),
+            Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+                id: Some(id.into()),
+                ..Default::default()
+            }),
+        )
+        .expect("saved global session");
+        saved.persist_for_recovery().expect("persist global session");
+    }
+    let local_session_dir = JsString::from(test._dir.path().join("sessions").display().to_string());
+    let local_session =
+        SessionManager::open(&test.session_path, Some(&local_session_dir), None).expect("open local session");
+    let (_runner, ctx) = test_context_with(&test, Arc::new(Mutex::new(local_session)), None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let attach = |session_id: &str| {
+        pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
+            create_attached_session: None,
+            ctx: ctx.clone(),
+            desktop_notifier: Arc::new(RecordingNotifier::default()),
+            dispatches: Arc::clone(&handles.dispatches),
+            handles: Some(Arc::clone(&handles.sessions)),
+            params: pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
+                session_id: Some(session_id.into()),
+                ..Default::default()
+            },
+            ownerships: Arc::clone(&handles.ownerships),
+            store: Arc::clone(&store),
+            waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
+        }
+    };
+
+    let exact = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(&attach(
+        "repin-lookup-one",
+    ))
+    .await
+    .expect("exact attach");
+    assert_eq!(
+        exact.details.expect("details")["agent"]["transcript"]["sessionId"],
+        json!("repin-lookup-one")
+    );
+
+    let prefix = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(&attach(
+        "repin-lookup-one-e",
+    ))
+    .await
+    .expect("prefix attach");
+    assert_eq!(
+        prefix.details.expect("details")["agent"]["transcript"]["sessionId"],
+        json!("repin-lookup-one-extra")
+    );
+
+    let ambiguous = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(
+        &attach("repin-lookup"),
+    )
+    .await
+    .expect("ambiguous attach");
+    assert_eq!(
+        text(&ambiguous),
+        "Could not attach session: repin-lookup matches multiple sessions."
+    );
+}
+
+#[tokio::test]
 async fn attach_resume_propagates_runtime_reservation_failure() {
     use pi_coding_agent::bundled_extensions::agents_core::shared::AttachedSessionFactory;
     use pi_coding_agent::core::session_control_db::{
