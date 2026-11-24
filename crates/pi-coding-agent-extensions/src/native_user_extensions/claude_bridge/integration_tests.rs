@@ -147,6 +147,61 @@ async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
 }
 
 #[tokio::test]
+async fn claude_bridge_named_profile_launches_from_its_profile_but_mirrors_history_in_parent_config() {
+    let (dir, config, _) = setup().await;
+    let home = dir.path().join("profile-home");
+    let original = home.join(".claude");
+    std::fs::create_dir_all(&original).unwrap();
+    std::fs::write(
+        original.join("work.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+    )
+    .unwrap();
+    std::fs::write(original.join(".active-profile"), "work").unwrap();
+    let parent_config = dir.path().join("parent-claude");
+    std::fs::create_dir_all(&parent_config).unwrap();
+    let cwd = dir.path().to_path_buf();
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        account_state::AccountManager::new(home.clone(), vec!["work".into()]).unwrap(),
+    ));
+    *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
+        parent_config.clone(),
+        dir.path().join("agent-transcripts"),
+    ));
+    let history: Context = js_json::from_value(
+        &js_json::parse_lossless(
+            r#"{"messages":[{"role":"user","content":"prior","timestamp":1},{"role":"assistant","api":"x","provider":"x","model":"x","content":[{"type":"text","text":"answer"}],"stopReason":"stop","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"timestamp":2},{"role":"user","content":"current","timestamp":3}]}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let launch = bridge
+        .launch_options(&model(&config), &history, &options(&dir), cwd.clone(), "provider")
+        .unwrap();
+    let selected_profile = launch.claude_dir.unwrap();
+    assert_eq!(selected_profile, home.join(".config/pi-claude-bridge/profiles/work"));
+    assert_eq!(
+        std::fs::read_link(selected_profile.join("projects")).unwrap(),
+        original.join("projects")
+    );
+
+    let session_id = bridge
+        .sessions
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .sync(&"profile-session".into(), &history, &cwd, "model")
+        .unwrap()
+        .unwrap();
+    let parent_path = session_records::session_path(&parent_config, &cwd, &session_id).unwrap();
+    let profile_path = session_records::session_path(&selected_profile, &cwd, &session_id).unwrap();
+    assert!(parent_path.is_file());
+    assert!(!profile_path.exists());
+}
+
+#[tokio::test]
 async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors() {
     let (dir, config, _) = setup().await;
     let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
