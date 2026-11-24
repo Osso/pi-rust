@@ -2889,7 +2889,9 @@ async fn registration_exposes_the_source_tools_and_commands() {
     .await
     .expect("extension");
 
-    let mut tool_names: Vec<String> = extension.read().tools.keys().cloned().collect();
+    let registration_order: Vec<String> = extension.read().tools.keys().cloned().collect();
+    assert_eq!(registration_order.last().map(String::as_str), Some("rename_agent"));
+    let mut tool_names = registration_order;
     tool_names.sort_unstable();
     assert_eq!(
         tool_names,
