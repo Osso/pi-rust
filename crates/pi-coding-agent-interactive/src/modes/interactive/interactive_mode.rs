@@ -3272,7 +3272,17 @@ impl InteractiveMode {
             let (respond, receiver) = tokio::sync::oneshot::channel();
             with_mode(id, |mode| {
                 tokio::task::spawn_local(async move {
-                    let _ = respond.send(mode.rebind_current_session(true).await);
+                    let result = mode.rebind_current_session(true).await;
+                    if result.is_ok() {
+                        for diagnostic in mode.runtime.take_unreported_diagnostics() {
+                            match diagnostic.diagnostic_type.as_str() {
+                                "error" => mode.show_error(diagnostic.message),
+                                "warning" => mode.show_warning(diagnostic.message),
+                                _ => mode.show_status(diagnostic.message),
+                            }
+                        }
+                    }
+                    let _ = respond.send(result);
                 });
             })
             .expect("runtime rebind requires its live UI owner");
@@ -13148,7 +13158,8 @@ mod ui_tests {
     use super::*;
     use crate::core::agent_session::{AgentSession, AgentSessionConfig};
     use crate::core::agent_session_runtime::{
-        CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult, create_agent_session_runtime,
+        AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult,
+        create_agent_session_runtime,
     };
     use crate::core::agent_session_services::AgentSessionServices;
     use crate::core::auth_storage::AuthStorage;
@@ -14136,6 +14147,7 @@ mod ui_tests {
         model_registry: Option<ModelRegistry>,
         cwd: Option<String>,
         runtime_factory_failure: Option<Arc<Mutex<Option<CallbackError>>>>,
+        runtime_diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
     }
 
     async fn build_mode_with_extra_providers(
@@ -14208,6 +14220,7 @@ mod ui_tests {
             let settings = Arc::new(Mutex::new(settings));
             let observer = setup.runtime_request_observer.clone();
             let failure = setup.runtime_factory_failure.clone();
+            let runtime_diagnostics = setup.runtime_diagnostics.clone();
             Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
                 if let Some(observer) = &observer {
                     observer(&request);
@@ -14218,6 +14231,7 @@ mod ui_tests {
                 let settings = Arc::clone(&settings);
                 let initial_active_tool_names = initial_active_tool_names.clone();
                 let failure = failure.clone();
+                let runtime_diagnostics = runtime_diagnostics.clone();
                 Box::pin(async move {
                     if let Some(failure) = failure.as_ref().and_then(|failure| failure.lock().unwrap().clone()) {
                         return Err(failure);
@@ -14284,9 +14298,9 @@ mod ui_tests {
                             model_registry,
                             settings_manager,
                             resource_loader: loader,
-                            diagnostics: Vec::new(),
+                            diagnostics: runtime_diagnostics.clone(),
                         },
-                        diagnostics: Vec::new(),
+                        diagnostics: runtime_diagnostics,
                         model_fallback_message: None,
                     })
                 })
@@ -14495,6 +14509,64 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn runtime_diagnostics_are_reported_once_after_session_rebind() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let diagnostics = vec![
+                    AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: "error".to_owned(),
+                        message: "runtime error".into(),
+                    },
+                    AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: "warning".to_owned(),
+                        message: "runtime warning".into(),
+                    },
+                    AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: "warning".to_owned(),
+                        message: "runtime warning".into(),
+                    },
+                    AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: "info".to_owned(),
+                        message: "runtime info".into(),
+                    },
+                ];
+                let setup = TestModeSetup {
+                    runtime_diagnostics: diagnostics,
+                    ..Default::default()
+                };
+                let (mode, terminal, _faux, _temp) = build_mode_with_extra_providers(
+                    StaticResourceLoader::new(),
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(),
+                    serde_json::Map::new(),
+                    false,
+                    setup,
+                )
+                .await;
+
+                mode.runtime.reload(None).await.unwrap();
+                let first_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
+                assert!(first_output.contains("Error: runtime error"), "{first_output}");
+                assert_eq!(
+                    first_output.matches("Warning: runtime warning").count(),
+                    1,
+                    "{first_output}"
+                );
+                assert!(first_output.contains("runtime info"), "{first_output}");
+
+                terminal.borrow_mut().writes.clear();
+                mode.runtime.reload(None).await.unwrap();
+                let second_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
+                assert!(!second_output.contains("runtime error"), "{second_output}");
+                assert!(!second_output.contains("runtime warning"), "{second_output}");
+                assert!(!second_output.contains("runtime info"), "{second_output}");
+                mode.ui.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
