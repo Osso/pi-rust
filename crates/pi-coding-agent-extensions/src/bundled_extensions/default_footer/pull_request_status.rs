@@ -426,9 +426,11 @@ mod tests {
         }
     }
 
+    type PendingPullRequestRead = oneshot::Receiver<Result<Option<PullRequest>, String>>;
+
     struct PendingReader {
         calls: AtomicUsize,
-        pending: Mutex<Option<oneshot::Receiver<Result<Option<PullRequest>, String>>>>,
+        pending: Mutex<Option<PendingPullRequestRead>>,
         branches: Mutex<Vec<JsString>>,
     }
 
