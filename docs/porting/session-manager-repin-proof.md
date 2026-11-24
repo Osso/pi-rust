@@ -1,8 +1,12 @@
-# Session-manager common-pin proof
+# Session-manager proof ledger
 
-Scope: full `packages/coding-agent/src/core/session-manager.ts`, frozen `4f9e6f8a4`; no live providers, deployment, push, outbound merges or child agents. Parent `de46a2789` was merged by the merge-train instruction. [Module trace](traceability/session-manager.md) · [contract](../specs/session-manager.md). The realistic-input row is closed; parent owns the final integration gate.
+**Historical scope:** full `packages/coding-agent/src/core/session-manager.ts` at frozen `4f9e6f8a4`; no live providers, deployment, push, outbound merges or child agents. Parent `de46a2789` was merged by the merge-train instruction. The old proof closes that baseline only. The `258073c32` coverage row is separate and remains open while its full re-pin delta is audited. [Current module trace](traceability/session-manager.md) · [contract](../specs/session-manager.md).
 
-## Proof ledger
+## Re-pin 258073c32 — storage5 status
+
+`5e44c5d3d` adds one-time per-root backfill and changes empty `listResumeSessionMetadata` results to `[]`. Commit `4084df93a` ports both behaviors. Current proof: `repin_session_storage` 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`) and `suite_core_4::repin_control_exports::resume_and_empty_candidate_queries_match_real_source_for_both_init_orders` 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill.ts` and `session-metadata.ts` coverage rows are done. The full `session-manager.ts` row remains todo; do not use the historical 77-test proof as whole current-pin acceptance.
+
+## Historical proof ledger (4f9e6f8a4)
 
 | Revision / scope | Command | Evidence / result | Invalidation |
 |---|---|---|---|
@@ -31,8 +35,8 @@ Final code at `16cc77743` (coverage summary corrected at `e40b3eb6a`): productio
 | `cargo check -j3 --workspace --all-targets`; storage lib and suite-session warning-mode Clippy with `--message-format=json`; `cargo fmt --all --check` | Final workspace check PASS at `e40b3eb6a`, `/tmp/session-manager-final-workspace-check.log`; final Clippy PASS `/tmp/session-manager-final-clippy.{jsonl,stderr}`; changed-line diagnostics `[]` in `/tmp/session-manager-changed-line-clippy.json`; format PASS | Parent API constructors and all external fixtures compile. Changed-line lint reviewed separately from inherited findings; no suppression added. |
 | Protected `buildSourceTsconfig` + frozen `typescript/bin/tsc --project <private config>` for `session-manager-repin-oracle.mts`, target/lib ES2024 per oracle-gate; frozen Biome `check` of that file; `python3 scripts/source-inventory.py` | Strict no-emit PASS `/tmp/session-manager-types-green.log`, Biome PASS `/tmp/session-manager-biome.log`; inventory PASS 686 rows /186679 lines (610 done,25 gap,29 partial,22 todo) | First typecheck exposed only the fixture's private-constructor `InstanceType` alias; the alias now directly names the exported source class. Source/compiler/config remain unmodified. |
 
-Final Clippy reports zero diagnostics on this lane's changed lines; 523 inherited dependency/suite diagnostic records remain outside those lines. The first closure inventory caught the stale status-summary total; the immediate summary-only follow-up restored exact counts without changing any locked source count. Final checkout is clean.
+Final Clippy reports zero diagnostics on that historical baseline's changed lines; 523 inherited dependency/suite diagnostic records remain outside those lines. The first closure inventory caught the stale status-summary total; the immediate summary-only follow-up restored exact counts without changing any locked source count. Final checkout was clean at that checkpoint.
 
 Manual changed-line Rust/TS readability audit completed; `rust-code-analysis-cli` is unavailable. New copy/path helpers are bounded, explicit operations; no warning suppression or new dependency. The test fixture uses the actual typed source API and named read/create/command/legacy/archive-goal helpers. Existing large native manager orchestration and inherited lint debt were not redesigned.
 
-Mechanical cross-lane fallout: success assertions/propagation for `find_most_recent_session` in `differential_session_manager.rs`, `session_manager.rs`, `session_manager_truthiness.rs`, `repin_session_storage.rs`; suite module registration and existing TsOracle reuse. No other lane's production algorithm changed. No open realistic-input module branch remains.
+Mechanical cross-lane fallout at the historical baseline: success assertions/propagation for `find_most_recent_session` in `differential_session_manager.rs`, `session_manager.rs`, `session_manager_truthiness.rs`, `repin_session_storage.rs`; suite module registration and existing TsOracle reuse. No other lane's production algorithm changed. No open realistic-input branch remained for the `4f9e6f8a4` baseline; current-pin work remains open as stated above.
