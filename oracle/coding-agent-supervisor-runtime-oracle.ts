@@ -4,13 +4,14 @@ import { runOracle } from "./coding-agent-utils-oracle-support.ts";
 void runOracle(async (api, request) => {
     const database = request.database as string;
     const scenario = request.scenario as string;
+    const isCancellationScenario = scenario.startsWith("cancel");
     const moduleUrl = pathToFileURL(process.argv[2]);
     const db = await import(new URL("../core/session-control-db.ts", moduleUrl).href);
     const kind = scenario.startsWith("preempt") ? "goal_idle_review" : "approval_review";
     const requestRoute = { sessionId: "main", agentId: null, requestId: "fixture-request" };
     const requestId = db.postSupervisorRequest(database, {
         senderSessionId: "main", projectId: "pi", kind, payload: {},
-        ...(scenario.startsWith("cancel") ? { replyTo: requestRoute } : {}),
+        ...(isCancellationScenario ? { replyTo: requestRoute } : {}),
         deadlineAt: "2099-01-01T00:00:00.000Z",
     });
     const claimed = db.claimNextSupervisorRequest(database, "runtime");
@@ -19,7 +20,7 @@ void runOracle(async (api, request) => {
     const evaluate = (_prompt: string, signal: AbortSignal) => {
         trace.push("evaluate");
         signal.addEventListener("abort", () => trace.push("abort"), { once: true });
-        if (scenario.startsWith("cancel")) {
+        if (isCancellationScenario) {
             if (!db.cancelSupervisorRequest(database, requestRoute, "fixture cancelled")) {
                 throw new Error("fixture cancellation did not match the request");
             }
