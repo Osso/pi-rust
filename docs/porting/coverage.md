@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 652, `gap` 24, `partial` 20, `todo` 150.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 657, `gap` 24, `partial` 19, `todo` 146.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -344,14 +344,14 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/bwrap/src/fs-worker.cjs` | 337 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/worker.rs` | Re-pin 258073c32: exact Node differential covers workspace names beginning `..`, internal/external symlinks, grep context deduplication and final newlines, and the `readOnlySkill` worker field; the Rust worker remains `--internal-bwrap-fs-worker`. 8 `differential_bwrap` tests pass. [Trace](traceability/bwrap-extension.md). |
 | `coding-agent/extensions/bwrap/src/index.ts` | 523 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/index.rs` | Re-pin 258073c32: only an exact registered user-scope skill file outside CWD is mapped to its real path and read-only mount; the sandbox prompt now states this. Exact worker JSON and `--ro-bind` arguments, skill-file read/neighbor and write refusal, and prompt output have targeted tests. Existing full-access lifecycle proof remains. [Trace](traceability/bwrap-extension.md). |
 | `coding-agent/extensions/claude-bash-hook/src/index.ts` | 198 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_bash_hook/mod.rs` | Re-pin 258073c32 audit: type/import-order-only TS delta; existing process and differential proofs remain applicable; Whole-module re-pin audit at 4f9e6f8a4; executable registration gate and exact timeout/SIGTERM restored. Ten behavioral tests and 12 frozen differential cases pass; [traceability](traceability/claude-bash-hook.md). |
-| `coding-agent/extensions/claude-bridge/src/account-profiles.ts` | 501 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/account-recheck.ts` | 39 | — | partial | `usage.rs::UsageService::recheck`, `provider.rs::prepare_account_launch` | Source cancellation checks and exhausted-error aggregation are implemented. Native still returns HTTP-429 profile names for a pending inference attempt; frozen `account-recheck.ts` records every failure and throws `ACCOUNTS_EXHAUSTED`. Remove that native-only path in the account/usage group. |
-| `coding-agent/extensions/claude-bridge/src/account-runtime.ts` | 238 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/account-profiles.ts` | 501 | — | done | `account_profiles.rs`, `account_state.rs` | Migration, canonical refresh writes, credential rejection, config sharing, recovery epochs and frozen bidirectional state-file proof cover the current pin. State `updatedAt` now uses integer milliseconds like `Date.now()`. |
+| `coding-agent/extensions/claude-bridge/src/account-recheck.ts` | 39 | — | done | `usage.rs::UsageService::recheck`, `provider.rs::prepare_account_launch` | Removed the native-only 429 pending-inference fallback. Recheck now checks cancellation around each probe, recovers only with fresh capacity evidence, aggregates every failure and throws the source `ACCOUNTS_EXHAUSTED` text. |
+| `coding-agent/extensions/claude-bridge/src/account-runtime.ts` | 238 | — | done | `provider.rs`, `usage.rs`, `account_state.rs` | Account selection, retry preparation, quota classification, usage listeners and served-context logging match the current pin. Fixed organization-disabled errors so they do not rotate accounts. |
 | `coding-agent/extensions/claude-bridge/src/agents-md.ts` | 14 | — | done | `prompt_capture.rs::project_context` | Exact ordered context-file projection, including UTF-16 path/content, is covered by the prompt inheritance test. |
 | `coding-agent/extensions/claude-bridge/src/attachments.ts` | 163 | — | done | `native_prefix.rs::tail_attachments` | Frozen bidirectional proof covers ignored attachment kinds, parent chains, queued steers, joined turns, changed/missing prompts, orphan/tool-result parents and exact UTF-16 file content. |
 | `coding-agent/extensions/claude-bridge/src/auth-trace.ts` | 203 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/bundled-runtime.ts` | 15 | — | gap | `provider.rs::executable_path` | Configured paths and installed SDK package discovery are implemented. The source's Bun-compiled-only `<executable-dir>/claude/claude[.exe]` asset layout has no evidenced Rust distribution equivalent and remains unported. |
-| `coding-agent/extensions/claude-bridge/src/claude-usage.ts` | 363 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/claude-usage.ts` | 363 | — | done | `usage.rs` | Frozen HTTP proof compares request headers, retry/Retry-After behavior, parsed windows and exact `/usage` reports in both directions. Offline fixtures cover refresh, cancellation and sanitized failures. |
 | `coding-agent/extensions/claude-bridge/src/config.ts` | 83 | — | done | `config.rs`, `startup_notice.rs` | Merge, malformed-file preservation, local-date notice persistence and first-TUI-query display are implemented. Frozen bidirectional file proof compares source-written and native-written bytes, then reads each through the other implementation. |
 | `coding-agent/extensions/claude-bridge/src/convert.ts` | 234 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/diagnostics.ts` | 77 | — | todo | — | new on master |
@@ -367,7 +367,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/prompt-capture.ts` | 435 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/prompt-stream.ts` | 117 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/query-lifecycle.ts` | 192 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/query-state.ts` | 288 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/query-state.ts` | 288 | — | done | `provider.rs::QueryActor`, `account_state.rs` | Per-query state, parked-call draining, account evidence, rate-limit state and session-scoped stale routing have behavioral tests; the account-state wire round-trips through frozen TypeScript. |
 | `coding-agent/extensions/claude-bridge/src/session-mirror.ts` | 585 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/session-verify.ts` | 50 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/skills.ts` | 16 | — | done | `prompt_capture.rs::render_skills` | Calls the coding-agent formatter, replaces only the first read-tool instruction with `mcp__custom-tools__read`, and omits empty/no-reader blocks. |

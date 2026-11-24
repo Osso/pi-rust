@@ -24,13 +24,14 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 
 | Source module | Native representation and evidence | Remaining work |
 |---|---|---|
-| `account-profiles.ts` | `account_profiles.rs`, `account_state.rs`; migration, canonical refresh writes, denial/recovery merge and frozen TS bidirectional state-file test | Authentication tracing; credential freshness tie cases need dedicated native proof |
-| `account-recheck.ts` | `usage.rs::UsageService::recheck`, `provider.rs::prepare_account_launch`; cancellation and failure aggregation tests | Native-only HTTP-429 pending-inference fallback still differs from the frozen exhausted-error path |
+| `account-profiles.ts` | `account_profiles.rs`, `account_state.rs`; migration, canonical refresh writes, denial/recovery merge and frozen TS bidirectional state-file test | None found in the current pin |
+| `account-recheck.ts` | `usage.rs::UsageService::recheck`, `provider.rs::prepare_account_launch`; cancellation, recovery and exact exhausted-error tests | None found |
 | `agents-md.ts` | `prompt_capture.rs::project_context`; exact ordered context/rules projection test | None found |
 | `attachments.ts` | `native_prefix.rs::tail_attachments`; frozen bidirectional attachment-chain, queued-steer, joined-turn, changed/missing/orphan proof | None found |
 | `auth-trace.ts` | No native trace writer | Full private trace format, metadata fingerprints, deduplication and stderr classification |
 | `bundled-runtime.ts` | `provider.rs::executable_path`; configured path and installed SDK package discovery | Source Bun-compiled `<executable-dir>/claude/claude[.exe]` layout has no evidenced Rust distribution equivalent |
-| `claude-usage.ts` | `usage.rs`; synchronous event claims, sequential accounts, bounded HTTP retry and idle-refresh fake-process tests | Request-context notification/sendMessage end-to-end proof and cancellation propagation |
+| `account-runtime.ts` | `provider.rs`, `usage.rs`, `account_state.rs`; selection/retry, quota classification, usage listener and context-window logging tests | None found |
+| `claude-usage.ts` | `usage.rs`; frozen bidirectional HTTP/report proof, bounded retry, refresh, cancellation and sanitized-error tests | None found |
 | `config.ts` | `config.rs`, `startup_notice.rs`; frozen bidirectional config/notice bytes, merge and malformed-file tests | None found |
 | `convert.ts` | `convert.rs`; frozen message conversion fixtures, parallel-result hoist and image tests | Dropped-content debug accounting |
 | `extract-tool-results.ts` | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content`; `claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs`; `claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_error` | Content normalization, empty `toolCallId` warning/ignore, and out-of-call-order response dispatch have behavior tests; the handshake proof is closed under `mcp-server.ts` above |
@@ -42,7 +43,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `pi-cwd-api.d.ts` | Native extension cwd and stream cwd fields | Declaration-only; no runtime code |
 | `prompt-capture.ts` | `prompt_capture.rs`; exact capture, inheritance, UTF-16, explicit unresolved error and approved user_rules tests | Diagnose/debug callback wiring; exhaustive rejection-error text fixture proof |
 | `prompt-stream.ts` | Native actor/channel and awaited process stdin writes; FIFO multi-steer test | Writes/control replies can block cancellation; failed-steer best-effort delivery/rebuild differs |
-| `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite and denial tests | Cross-instance serving ownership; rate-limit warning state; cancellation-safe settlement |
+| `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite, denial and frozen state-wire tests | None found |
 | `session-verify.ts` | No native post-write verification | Warning calculation, UI warning and diagnostic dump |
 | `shape-trace.ts` | No native shape trace writer | Private capped JSONL format, phases, ID filtering and I/O warnings |
 | `skills.ts` | `prompt_capture.rs::render_skills`; coding-agent formatter and MCP read-name projection test | None found |
@@ -56,7 +57,13 @@ The model audit found one missing re-pin row: `claude-fable-5-2` is a bridge cat
 
 The rebuild audit found three semantic gaps in native prefix selection: consecutive pi user messages must compare as one newline-joined Claude prompt; Claude-native tool calls and their result-only records must be hidden while the following assistant text continues the same unit; queued-command attachments count as prompts when assigning file attachments. `oracle/claude-bridge-native-prefix-oracle.ts` compares both implementations in both directions, including exact UTF-16 file content and source skip wording. Config notice and merge files also round-trip through the frozen module in both directions.
 
-**VERIFIED gap:** `bundled-runtime.ts` resolves a Claude executable beside a Bun-compiled Pi binary. Native has configured-path and installed SDK package discovery, but no evidenced equivalent Rust asset layout. This remains a gap rather than an invented fallback. **VERIFIED mismatch:** native account recheck still returns HTTP-429 profile names for one pending inference attempt; frozen `account-recheck.ts` aggregates the failure and throws `ACCOUNTS_EXHAUSTED`. That path is owned by the remaining account/usage audit.
+**VERIFIED gap:** `bundled-runtime.ts` resolves a Claude executable beside a Bun-compiled Pi binary. Native has configured-path and installed SDK package discovery, but no evidenced equivalent Rust asset layout. This remains a gap rather than an invented fallback.
+
+## Account and usage proof (2026-11-24)
+
+The account audit removed a native-only behavior: HTTP 429 during an exhausted-account recheck no longer queues a speculative inference attempt. Frozen `account-recheck.ts` records every failed probe and throws `ACCOUNTS_EXHAUSTED`; provider and isolated-summary launch now recheck once and select only from recovered evidence. Successful summary inference no longer rewrites recovery evidence. Organization-disabled subscription errors also no longer rotate accounts, matching `classifyAccountFailure`.
+
+`oracle/claude-bridge-usage-oracle.ts` compares native and frozen HTTP requests, retry delays, parsed quota windows and `/usage` report text. The account-state file now writes integer-millisecond `updatedAt`, matching `Date.now()`, and retains its existing frozen bidirectional read/write proof.
 
 ## Open requirements at baseline
 

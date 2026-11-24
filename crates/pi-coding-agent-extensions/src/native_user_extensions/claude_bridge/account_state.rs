@@ -193,7 +193,7 @@ pub fn update_state(
     let (state, merged) = read_merged_state(home)?;
     let process = ProcessState {
         state: change(state),
-        updated_at: now_seconds()? * 1000.0,
+        updated_at: pi_js_compat::date::js_now_millis(),
     };
     let dir = state_dir(home);
     let write = || -> Result<(), Box<dyn std::error::Error>> {
@@ -449,6 +449,7 @@ const fs = require('node:fs'), vm = require('node:vm');
         .unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(wire["updatedAt"].is_number());
+        assert_eq!(wire["updatedAt"].as_f64().unwrap().fract(), 0.0);
         assert_eq!(wire["current"], "a");
     }
 }

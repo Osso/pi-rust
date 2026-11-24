@@ -48,13 +48,7 @@ struct QueryState {
     primary_query: Option<u64>,
     primary_observations: Option<Arc<Mutex<QueryObservations>>>,
     queries: HashMap<u64, QueryHandle>,
-    throttled: HashMap<JsString, PendingProfiles>,
     quota_retry: HashSet<JsString>,
-}
-
-struct PendingProfiles {
-    prompt_key: JsValue,
-    profiles: std::collections::VecDeque<String>,
 }
 
 #[cfg(test)]
@@ -460,9 +454,6 @@ impl BridgeProvider {
             if actor.quota_failed {
                 state.quota_retry.insert(key.clone());
             }
-            if actor.decoder.output.stop_reason != StopReason::Error {
-                state.throttled.remove(&key);
-            }
             let owned = state.queries.remove(&id).is_some();
             if let Err(error) = actor.log_completion(
                 &result,
@@ -693,61 +684,21 @@ impl BridgeProvider {
         options: &SimpleStreamOptions,
         cwd: PathBuf,
     ) -> Result<LaunchOptions, CallbackError> {
-        let key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
-        let users = context
-            .messages
-            .iter()
-            .filter(|m| matches!(m, pi_ai::types::Message::User(_)))
-            .collect::<Vec<_>>();
-        let prompt_key = JsValue::Array(vec![
-            JsValue::Number(users.len() as f64),
-            js_json::to_value(&users.last()).map_err(|e| CallbackError::new(e.to_string()))?,
-        ]);
-        let pending = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state.throttled.get(&key).is_some_and(|p| p.prompt_key != prompt_key) {
-                state.throttled.remove(&key);
-            }
-            state.throttled.get_mut(&key).and_then(|p| p.profiles.pop_front())
-        };
-        let result =
-            self.launch_options_for_profile(model, context, options, cwd.clone(), pending.as_deref(), "provider");
-        let mut launch = match result {
-            Err(e) if e.message == super::account_state::ACCOUNTS_EXHAUSTED => {
+        match self.launch_options(model, context, options, cwd.clone(), "provider") {
+            Err(error) if error.message == super::account_state::ACCOUNTS_EXHAUSTED => {
                 let signal = options.stream.request.signal.clone().unwrap_or_default();
-                let profiles = self.recheck_accounts(&model.id, &signal).await?;
-                let mut profiles: std::collections::VecDeque<_> = profiles.into();
-                let first = profiles.pop_front();
-                self.state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .throttled
-                    .insert(key.clone(), PendingProfiles { prompt_key, profiles });
-                let mut launch =
-                    self.launch_options_for_profile(model, context, options, cwd, first.as_deref(), "provider")?;
-                launch.account_request_started_at = first.map(|_| (self.usage_runtime.now)() / 1000.0);
-                launch
+                self.recheck_accounts(&model.id, &signal).await?;
+                self.launch_options(model, context, options, cwd, "provider")
             }
-            other => other?,
-        };
-        if pending.is_some() {
-            launch.account_request_started_at = Some((self.usage_runtime.now)() / 1000.0);
+            other => other,
         }
-        launch.account_retries_remaining = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .throttled
-            .get(&key)
-            .is_some_and(|p| !p.profiles.is_empty());
-        Ok(launch)
     }
 
     pub(super) async fn recheck_accounts(
         &self,
         model: &str,
         signal: &pi_js_compat::abort::AbortSignal,
-    ) -> Result<Vec<String>, CallbackError> {
+    ) -> Result<(), CallbackError> {
         let home = {
             let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             accounts
@@ -766,6 +717,7 @@ impl BridgeProvider {
         }
         .recheck(model, signal)
         .await
+        .map(|_| ())
         .map_err(CallbackError::new)
     }
 
@@ -862,8 +814,6 @@ impl BridgeProvider {
             preserve_shared_session: false,
             claude_dir: account.as_ref().map(|(_, dir)| dir.clone()),
             account_profile: account.map(|(name, _)| name),
-            account_request_started_at: None,
-            account_retries_remaining: false,
             isolated: false,
         })
     }
@@ -1133,12 +1083,6 @@ impl QueryActor {
             return Ok(());
         };
         let Some(error) = result_error else {
-            if let Some(checked_at) = launch.account_request_started_at {
-                let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(manager) = accounts.as_mut().map_err(|e| e.clone())? {
-                    manager.recover(name, checked_at)?;
-                }
-            }
             return Ok(());
         };
         let Some(reset) = quota_rejection(&error, rejection.as_ref()) else {
@@ -1150,7 +1094,6 @@ impl QueryActor {
             && manager
                 .reject(name, reset, super::account_state::now_seconds()?)?
                 .is_none()
-            && !launch.account_retries_remaining
         {
             *frame = JsValue::object([
                 ("type", JsValue::String("result".into())),
@@ -1747,7 +1690,7 @@ pub(super) fn quota_rejection(error: &JsString, rejection: Option<&JsValue>) -> 
     if error
         == "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"
     {
-        return Some(None);
+        return None;
     }
     let info = rejection?;
     let window = string(info, "rateLimitType");
@@ -1837,6 +1780,31 @@ pub fn executable_path(settings: &JsValue, extension_path: &Path) -> Result<Path
 #[cfg(test)]
 mod teardown_tests {
     use super::*;
+
+    #[test]
+    fn claude_bridge_quota_rejection_classification_matches_source() {
+        let disabled: JsString = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access".into();
+        let rejection =
+            js_json::parse_lossless(r#"{"rateLimitType":"five_hour","resetsAt":123,"errorCode":"quota"}"#).unwrap();
+        assert_eq!(quota_rejection(&disabled, Some(&rejection)), None);
+        for window in [
+            "five_hour",
+            "seven_day",
+            "seven_day_opus",
+            "seven_day_sonnet",
+            "seven_day_overage_included",
+        ] {
+            let rejection =
+                js_json::parse_lossless(&format!(r#"{{"rateLimitType":"{window}","resetsAt":123}}"#)).unwrap();
+            assert_eq!(quota_rejection(&"quota".into(), Some(&rejection)), Some(Some(123.0)));
+        }
+        let credits =
+            js_json::parse_lossless(r#"{"rateLimitType":"five_hour","resetsAt":123,"errorCode":"credits_required"}"#)
+                .unwrap();
+        assert_eq!(quota_rejection(&"quota".into(), Some(&credits)), None);
+        assert_eq!(quota_rejection(&"quota".into(), None), None);
+    }
+
     #[test]
     fn claude_bridge_rewrite_events_fan_out_the_source_labels_and_mirror_branches() {
         let dir = tempfile::tempdir().unwrap();
