@@ -23,7 +23,7 @@ use crate::utils::paths::{
     resolve_path,
 };
 
-use super::extension_runtime::{ExtensionRuntime, create_extension_runtime};
+use super::extension_runtime::{ExtensionRuntime, FactoryRegistrationRollback, create_extension_runtime};
 use super::types::{
     BoxFuture, CommandHandler, Extension, ExtensionApi, ExtensionEventBus, ExtensionHandlers, ExtensionLoadError,
     ExtensionShortcut, ExtensionState, HandlerError, LoadExtensionsResult, RegisteredCommand, RegisteredTool,
@@ -194,10 +194,33 @@ pub async fn load_extension_from_factory(
     runtime: ExtensionRuntime,
     extension_path: &JsString,
 ) -> Result<Extension, HandlerError> {
-    let extension = create_extension(extension_path, extension_path);
+    load_extension_from_factory_resolved(
+        factory,
+        cwd,
+        event_bus,
+        runtime,
+        extension_path,
+        &extension_path.clone(),
+    )
+    .await
+}
+
+async fn load_extension_from_factory_resolved(
+    factory: ExtensionFactory,
+    cwd: &JsString,
+    event_bus: Arc<dyn EventBus>,
+    runtime: ExtensionRuntime,
+    extension_path: &JsString,
+    resolved_path: &JsString,
+) -> Result<Extension, HandlerError> {
+    let extension = create_extension(extension_path, resolved_path);
     let resolved_cwd = resolve_against_process_cwd(cwd, &default_path_options())?;
+    let rollback = FactoryRegistrationRollback::capture(runtime.clone());
     let api = ExtensionApi::new(extension.clone(), runtime, resolved_cwd, event_bus);
-    factory(&api).await?;
+    if let Err(error) = factory(&api).await {
+        rollback.rollback();
+        return Err(error);
+    }
     time(&js_format!("{} factory", extension_path), TimingLabel::Extensions);
     Ok(extension)
 }
@@ -448,14 +471,12 @@ impl ExtensionRegistry {
             });
         };
         time(&js_format!("{} module import", extension_path), TimingLabel::Extensions);
-        let extension = create_extension(extension_path, resolved_path);
-        let api = ExtensionApi::new(extension.clone(), runtime, cwd.clone(), event_bus);
-        factory(&api).await.map_err(|error| ExtensionLoadError {
-            path: extension_path.to_owned(),
-            error: pi_js_compat::js_json::JsString::from("Failed to load extension: ") + error.caught_message(),
-        })?;
-        time(&js_format!("{} factory", extension_path), TimingLabel::Extensions);
-        Ok(extension)
+        load_extension_from_factory_resolved(factory, cwd, event_bus, runtime, extension_path, resolved_path)
+            .await
+            .map_err(|error| ExtensionLoadError {
+                path: extension_path.to_owned(),
+                error: pi_js_compat::js_json::JsString::from("Failed to load extension: ") + error.caught_message(),
+            })
     }
 
     /// Load extensions from paths; load failures are collected, not thrown.

@@ -6,8 +6,8 @@ The event bus delivers channel events to matching listeners. Extension listeners
 
 - [x] Emit channel data to matching listeners in registration order.
 - [x] Keep dispatching after a listener fails and report the failure through the shared bus logger.
-- [ ] When an extension listener fails and a runtime reporter exists, report its extension path, `events:<channel>`, error message, and stack; do not send the handled error to the shared bus.
-- [ ] When no runtime reporter exists, return the original extension-listener error to the shared bus logger.
+- [x] When an extension listener fails and a runtime reporter exists, report its extension path, `events:<channel>`, error message, and stack; do not send the handled error to the shared bus.
+- [x] When no runtime reporter exists, return the original extension-listener error to the shared bus logger.
 - [x] Unsubscribe one listener without affecting others; clear all listeners when requested.
 
 ## How it works
@@ -24,11 +24,11 @@ The event bus delivers channel events to matching listeners. Extension listeners
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/event_bus.rs`: channel delivery, failure isolation, unsubscribe, clear, and request listeners.
-- `crates/pi-coding-agent/tests/extensions.rs`: per-extension reporting and shared-bus fallback tests (targeted verification pending).
+- `crates/pi-coding-agent/tests/extensions.rs`: per-extension reporting and shared-bus fallback tests; 32/32 pass.
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the new extension error-reporting tests.
+- [ ] The independent lane final gate remains open.
 
 ## Out of scope
 
