@@ -117,10 +117,15 @@ fn stream_fn_with_registry_pool_routing(
         Box::pin(async move {
             if model.provider == "pool" {
                 let member_provider = Arc::clone(&provider);
-                let member_stream = Arc::new(move |member, context, options, _auth| {
-                    let provider = Arc::clone(&member_provider);
-                    Box::pin(async move { provider.stream_simple(member, context, options.unwrap_or_default()) })
-                });
+                let member_stream = Arc::new(
+                    move |member: Model,
+                          context: Context,
+                          options: Option<SimpleStreamOptions>,
+                          _auth: pi_coding_agent::core::model_registry::ResolvedRequestAuth| {
+                        let provider = Arc::clone(&member_provider);
+                        Box::pin(async move { provider.stream_simple(member, context, options.unwrap_or_default()) })
+                    },
+                );
                 Ok(registry.stream_pool(model, context, Some(options), member_stream))
             } else {
                 provider
