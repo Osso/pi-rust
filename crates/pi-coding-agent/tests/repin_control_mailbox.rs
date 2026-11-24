@@ -571,3 +571,77 @@ fn raw_null_ref_recovery_obeys_some_short_circuit_order() {
         }
     }
 }
+
+#[test]
+fn runtime_mailbox_thread_id_roundtrips_and_wait_leaves_notices_pending() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t
+        .path()
+        .join("control.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    let mut source_notice = input("source-wait");
+    source_notice["message"]["kind"] = json!("system");
+    source_notice["message"]["threadId"] = json!("agent-waiting-for-input:child");
+    source_notice["message"]["body"] = json!("Worker is waiting for input.");
+    let source_id = call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([db, source_notice]),
+    )
+    .as_f64()
+    .expect("source row id") as i64;
+    let source_read = call(&mut ts, "readRuntimeMailboxMessage", json!([db, source_id]));
+    let native_read = read_runtime_mailbox_message(&db, source_id)
+        .unwrap()
+        .expect("native read of source row");
+    assert_eq!(js_json::to_value(&native_read).unwrap(), source_read);
+    assert_eq!(
+        call(
+            &mut ts,
+            "isRuntimeCoordinationMailboxMessage",
+            json!([source_read.clone()])
+        ),
+        json!(false)
+    );
+    assert!(!is_runtime_coordination_mailbox_message(&native_read));
+
+    let mut native_notice = input("native-wait");
+    native_notice["message"]["kind"] = json!("system");
+    native_notice["message"]["threadId"] = json!("agent-waiting-for-input:native-child");
+    native_notice["message"]["body"] = json!("Native worker is waiting for input.");
+    let native_id = enqueue_stored_runtime_mailbox_message(&db, &js_json::from_value(&native_notice).unwrap()).unwrap();
+    let source_read = call(&mut ts, "readRuntimeMailboxMessage", json!([db, native_id]));
+    let native_read = read_runtime_mailbox_message(&db, native_id)
+        .unwrap()
+        .expect("source read of native row");
+    assert_eq!(js_json::to_value(&native_read).unwrap(), source_read);
+    assert_eq!(source_read["threadId"], json!("agent-waiting-for-input:native-child"));
+
+    let mut coordination = input("coordination");
+    coordination["message"]["body"] = json!("Need parent review");
+    call(&mut ts, "enqueueStoredRuntimeMailboxMessage", json!([db, coordination]));
+    register(&db, None);
+    let delivered = take_runtime_mailbox_messages_for_delivery(
+        &db,
+        &address(),
+        |message| Ok(is_runtime_coordination_mailbox_message(message)),
+        20,
+    )
+    .unwrap();
+    assert_eq!(
+        delivered.iter().map(|message| message.body.clone()).collect::<Vec<_>>(),
+        vec![JsString::from("Need parent review")]
+    );
+    let rows = list_runtime_mailbox_messages(&db).unwrap();
+    for message_id in ["source-wait", "native-wait"] {
+        let notice = rows
+            .iter()
+            .find(|message| message.store_ref.message_id == message_id)
+            .expect("waiting notice remains in runtime mailbox");
+        assert_eq!(notice.status, RuntimeMailboxMessageStatus::Pending);
+    }
+}
