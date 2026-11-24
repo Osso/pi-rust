@@ -773,7 +773,10 @@ async fn terminal_child_cannot_start_explore_consultation() {
     let completed = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &requester, "completed");
     assert_eq!(completed.lifecycle, AgentLifecycle::Completed);
     store
-        .restore_from_session_manager(&test)
+        .restore_from_session_manager(&TestPersistence {
+            control_db_path: test.control_db_path.clone(),
+            session_path: test.session_path.clone(),
+        })
         .expect("restore completed requester");
 
     let (_runner, ctx) = test_context_with_store(
