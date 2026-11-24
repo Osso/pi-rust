@@ -10,6 +10,8 @@ mod differential_supervisor_cleanup;
 mod differential_supervisor_identity;
 #[path = "differential_supervisor_instruction_evaluator.rs"]
 mod differential_supervisor_instruction_evaluator;
+#[path = "differential_supervisor_instruction_veto.rs"]
+mod differential_supervisor_instruction_veto;
 #[path = "differential_supervisor_service_lifecycle.rs"]
 mod differential_supervisor_service_lifecycle;
 

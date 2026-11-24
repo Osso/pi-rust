@@ -1,6 +1,6 @@
 # Supervisor service
 
-Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `258073c32c31095f6c887f64585f3820893aa130`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. [Contract](../../specs/supervisor-service.md).
+Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `258073c32c31095f6c887f64585f3820893aa130`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. Model selection, veto evaluation, and reply dispatch are mapped separately in [request-evaluation traceability](supervisor-request-evaluation.md). [Contract](../../specs/supervisor-service.md).
 
 | Frozen export / branch | Rust / proof |
 | --- | --- |

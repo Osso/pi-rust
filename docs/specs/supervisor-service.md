@@ -1,6 +1,6 @@
 # Supervisor service
 
-This contract covers request policy, prompt construction, response parsing, and durable request evaluation in the pinned `supervisor/service.ts`. The session-bound server lifecycle is specified separately. See [Supervisor traceability](../porting/traceability/supervisor-service.md).
+This contract covers request policy, prompt construction, response parsing, and durable request evaluation in the pinned `supervisor/service.ts`. Stateless model selection, instruction veto, and final reply dispatch are covered by [Supervisor request evaluation](supervisor-request-evaluation.md). The session-bound server lifecycle is specified separately. See [Supervisor traceability](../porting/traceability/supervisor-service.md).
 
 ## What it must do
 
