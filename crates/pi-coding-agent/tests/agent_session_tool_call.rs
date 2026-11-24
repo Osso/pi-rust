@@ -62,11 +62,9 @@ impl AgentTool for ProgrammaticTool {
             .as_object()
             .cloned()
             .ok_or_else(|| ToolError::new("arguments must be an object"))?;
-        let input = args
-            .get("text")
-            .and_then(JsValue::as_string)
-            .cloned()
-            .unwrap_or_default();
+        let Some(input) = args.get("text").and_then(JsValue::as_string).cloned() else {
+            return Ok(JsValue::Object(args));
+        };
         self.observations.prepared.lock().unwrap().push(input.clone());
         args.insert("text".into(), JsValue::String(JsString::from("prepared:") + &input));
         Ok(JsValue::Object(args))
@@ -316,5 +314,44 @@ async fn programmatic_call_converts_execution_errors_and_runs_after_hook() {
             original_result: JsString::from("boom")
         }]
     );
+    test.fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn programmatic_tool_call_checks_active_state_before_argument_validation() {
+    let test = setup_programmatic_call_fixture().await;
+    let invalid = test
+        .api
+        .call_tool(
+            "programmatic".to_owned(),
+            JsValue::Object(JsObject::new()),
+            None,
+            Some("invalid-call".to_owned()),
+        )
+        .await
+        .expect_err("required tool arguments must be validated");
+    assert!(
+        invalid
+            .message
+            .to_utf8()
+            .unwrap()
+            .contains("Validation failed for tool"),
+        "error: {:?}",
+        invalid.message
+    );
+
+    test.api.set_active_tools(Vec::new()).expect("deactivate tool");
+    let inactive = test
+        .api
+        .call_tool(
+            "programmatic".to_owned(),
+            JsValue::Object(JsObject::new()),
+            None,
+            Some("inactive-call".to_owned()),
+        )
+        .await
+        .expect_err("inactive tool call must fail before validation");
+    assert_eq!(inactive.message, "Tool is not active: programmatic");
+    assert!(test.observations.executed.lock().unwrap().is_empty());
     test.fixture.session.dispose();
 }
