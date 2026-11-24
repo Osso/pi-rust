@@ -194,7 +194,9 @@ async function applyInstructionVeto(api: Record<string, unknown>, request: Oracl
         if (request.reviewError) throw new Error(request.reviewError as string);
         return request.decision;
     };
-    const createReviewer = api.createSupervisorInstructionReviewer as (evaluate: typeof evaluate) => unknown;
+    const createReviewer = api.createSupervisorInstructionReviewer as (
+        evaluate: (instructions: string, signal: AbortSignal) => Promise<unknown>,
+    ) => unknown;
     const reviewer = createReviewer(evaluate);
     const session = request.noFeedbackMethod ? {} : {
         sendCustomMessage: async (message: unknown) => {
