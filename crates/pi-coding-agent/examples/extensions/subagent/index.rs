@@ -500,6 +500,7 @@ async fn run_single(
                  signal_child_process(&child, rustix::process::Signal::KILL);
              }
              escalation_checked=true;
+             continue;
          },
          read=reader.read_until(b'\n',&mut bytes)=>read.map_err(|error|HandlerError::new(error.to_string()))?,
         };
