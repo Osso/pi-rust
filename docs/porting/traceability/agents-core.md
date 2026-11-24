@@ -1,8 +1,22 @@
-# Agents-core runtime — frozen 4f9e6f8a4
+# Agents-core runtime — re-pin 258073c32 (historical audit from 4f9e6f8a4)
 
-Source: `packages/coding-agent/extensions/agents-core/src/runtime.ts`, 3,326 lines at [the common pin](../source-lock.json). Native implementation: `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/`. Contract: [agents-core runtime](../../specs/agents-core-runtime.md).
+Historical source: `packages/coding-agent/extensions/agents-core/src/runtime.ts`, 3,326 lines at `4f9e6f8a4`. Current-pin source modules and native implementation: `packages/coding-agent/extensions/agents-core/src/` at [the common pin](../source-lock.json), and `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/`. Contract: [agents-core runtime](../../specs/agents-core-runtime.md).
 
-The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter-proof rule. The 258073c32 re-pin adds extraction rows and behavior changes; those rows remain open until the current-pin audit and focused proof are recorded below and in coverage. Non-persistence closure is source reading plus behavioral tests; the [control-DB reciprocal proof](session-control-db.md) and [runtime mailbox acceptance proof](runtime-mailbox-acceptance.md) remain separate authorities. This is not a workspace-wide acceptance claim.
+The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter-proof rule. The assigned `258073c32` extraction rows were audited against the current TypeScript modules and existing Rust behavior on 2026-11-24; the row-level symbol/branch and test map follows. Non-persistence closure uses whole-module source audit plus behavioral tests. The [control-DB reciprocal proof](session-control-db.md) and [runtime mailbox acceptance proof](runtime-mailbox-acceptance.md) remain separate authorities. This is not a workspace-wide acceptance claim.
+
+## Re-pin extracted-module audit (2026-11-24)
+
+| Current TypeScript module | Rust mapping | Behavioral proof |
+| --- | --- | --- |
+| `contracts.ts` | `shared.rs`, `registration.rs`, `runtime.rs`, `session_factories.rs`, `wait_runtime.rs` | `registration_metadata_matches_the_pinned_typescript_registration`; factory/runtime/wait tests below |
+| `dispatch-pipeline.ts` | `dispatch_runtime.rs`, `lifecycle_runtime.rs` | `parent_child_drains_runtime_coordination_after_a_consultation_finishes`; terminal-outbox, cancellation, dispatch and waiting-notification tests below |
+| `dispatch.ts` | `spawn_attach_runtime.rs`, `dispatch_runtime.rs` | `child_can_start_one_explore_consultation_and_retry_after_it_finishes`; completed/cancelling requester rejection; background/profile/spawn tests below |
+| `messaging.ts` | `mailbox_runtime.rs`, `session_message_route.rs` | `send_agent_message_rejects_completed_direct_child_without_queueing`; `main_route_rejects_attached_child_session_and_keeps_direct_child_delivery`; reciprocal store/IPC proofs linked above |
+| `runtime.ts` | `runtime.rs`, `registration.rs`, and split runtime modules | full registration differential; request-handler, recovery, attachment, listing, lifecycle-mirror and shutdown tests below |
+| `session-factories.ts` | `session_factories.rs`, `spawn_attach_runtime.rs` | factory suite; `explore_consultation_rejects_forced_write_and_process_tools`; fresh/attached prompt-template tests |
+| `wait.ts` | `wait_runtime.rs`, `dispatch_runtime.rs` | wait behavior suite; terminal-outbox projection, aborted notice, consultation isolation, thread-ID reciprocal/filter, performance and ordered-wake tests below |
+
+The source extraction itself adds no separate Rust boundary. The changed TypeScript behavior is represented in the mapped Rust modules; persistence and IPC claims continue to use their reciprocal proofs, not this lighter module audit.
 
 ## Re-pin delta: `control.ts` and close-all IPC (258073c32)
 
@@ -94,7 +108,7 @@ Proof: runtime canonical mailbox delivery/parent-contact/callback/route-error/em
 
 The 258073c32 messaging delta rejects a completed direct child before it can mutate either mailbox. The direct and explicit-session routes return the exact closed-agent error and leave both queues unchanged. `agents_core_runtime::send_agent_message_rejects_completed_direct_child_without_queueing` passes 1/1. Storage-side main-child addressing is assigned to the storage2 lane.
 
-`agents_core_runtime::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` passes 1/1. It proves queued offline main delivery, rejection of `main`/`supervisor` after a child-only listener appears, unchanged queues on rejection, and continued child-ID delivery.
+`agents_core_runtime::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` passes 1/1. It proves queued offline main delivery, rejection of `main`/`supervisor` after a child-only listener appears, unchanged queues on rejection, and continued child-ID delivery. This closes the current-pin `messaging.ts` module audit together with the completed-child no-mutation test; the shared persistence and IPC formats remain covered by their reciprocal traces.
 
 ### Wait notifications and coordination (2138–2524)
 
