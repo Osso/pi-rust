@@ -788,6 +788,36 @@ async fn mission_pause_resume_and_clear_keep_the_goal_and_status_in_sync() {
 }
 
 #[tokio::test]
+async fn supervisor_completion_keeps_a_mission_running_and_records_continuation() {
+    let harness = harness(
+        "mission-supervisor-complete",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "looks done".into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    let before = harness.stored_goal().expect("mission goal");
+    harness.run_agent_start().await;
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+
+    harness.run_agent_end(vec![assistant_message("done", "stop")]).await;
+
+    let after = harness.stored_goal().expect("mission remains active");
+    assert_eq!(after.created_at, before.created_at);
+    assert_eq!(after.continuation_turns, Some(1.0));
+    assert_eq!(after.completed_at, None);
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_messages.len(), 1);
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+}
+
+#[tokio::test]
 async fn mission_goals_reject_model_completion() {
     let harness = harness(
         "mission-completion",
