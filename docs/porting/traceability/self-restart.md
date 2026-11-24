@@ -146,6 +146,8 @@ VERIFIED: `parseSystemdEnvironment` splits at the first `=`, keeps empty values,
 
 VERIFIED: startup maps a consumed `SelfRestartHandoff` to `SessionStartReason::Restart` with the handoff session file, and maps no handoff to no restart event. `main.rs` passes this event to `create_agent_session_runtime`.
 
-Coverage: `self_restart` passes 25/25 (`/tmp/pi-rust-repin2/storage5/self-restart-systemd-and-handoff-tests.log`). The real systemctl command path is exercised through a private executable stub in `runtime_restart`; the event helper has a native unit test. Run both focused tests before closing this re-pin slice.
+VERIFIED: `self_restart` passes 25/25 (`/tmp/pi-rust-repin2/storage5/self-restart-self-restart.log`); the startup event helper passes 1/1 (`self-restart-main-event.log`); and the native default runtime reads the exact `--user show-environment` command through a private executable stub while preserving interrupted-run state (1/1, `self-restart-runtime-manager-env-stub.log`).
+
+UNVERIFIED: the source/native default exec-in-place comparison did not reach its assertions because the frozen oracle requires Node v26.11.1 and this host ran v26.13.0 (`self-restart-self-restart-process-env.log`). No behavior claim follows from that environment failure.
 
 GAP: the new pinned SIGHUP held-turn end-to-end regression is not mirrored as a native interactive-process test. Existing marker persistence, continuation predicates, RPC restored-session continuation and default process-restart tests do not prove that exact interactive signal path. Keep the `self-restart.ts` row partial until that path is audited or classified.

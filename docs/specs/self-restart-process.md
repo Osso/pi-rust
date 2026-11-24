@@ -20,8 +20,8 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Exit/return callbacks retain the full JS number domain, including fractions, negative zero, non-finite and out-of-i32 values. Default process exit validates integer/safe-integer bounds with Node-exact errors and applies V8 Int32Value semantics.
 - [x] Preserve arbitrary UTF-16 argument/environment values and native/raw callback rejections until the actual OS boundary.
 - [x] Preserve JavaScript environment key ordering, including overwritten keys and numeric keys.
-- [ ] On Linux, merge variables from `systemctl --user show-environment`, decode systemd C escapes, and preserve launch-owned `PATH`, `HOME`, `USER`, `LOGNAME`, and `SHELL`.
-- [ ] Start a consumed restart handoff with a `session_start` event whose reason is `restart` and whose `previous_session_file` is the handoff path; no handoff leaves the event unset.
+- [x] On Linux, merge variables from `systemctl --user show-environment`, decode systemd C escapes, and preserve launch-owned `PATH`, `HOME`, `USER`, `LOGNAME`, and `SHELL`.
+- [x] Start a consumed restart handoff with a `session_start` event whose reason is `restart` and whose `previous_session_file` is the handoff path; no handoff leaves the event unset.
 - [x] Real default exec/spawn validate NUL arguments/environment with exact native TypeError fields; oversized argv preserves each backend's exact errno/code/message/syscall/path/string.
 - [x] Real exec clears stdio FD_CLOEXEC before the syscall, restores saved flags on failure, and reports fcntl failures after restoring earlier streams.
 - [x] Spawn with current executable/cwd and inherited stdio; optional unref runs only for no-wait; waited null exits become zero. Preserve spawn/unref/awaited child errors.
@@ -55,8 +55,8 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 
 - [x] Whole-module realistic-branch audit is complete; current code reuses unchanged source/process evidence rather than rerunning the old numeric/fault matrices. [Audit and exact scope](../porting/traceability/self-restart.md#whole-module-audit-closure-2026-10-25).
 - [x] Historical common-pin acceptance: process16/16, legacy22/22+3/3, runtime44/44 plus parent-invoked isolated child, backend/outside-callers/abort regression; strict TS/Biome/fmt, workspace0 errors/0 warnings, owned-hunk clippy0 and locked inventory PASS. Full unrelated clippy debt remains explicit.
-- [ ] Current-pin systemd environment and restart lifecycle event tests must pass before these two re-pin requirements are checked.
 - [ ] The pinned Linux SIGHUP held-turn process regression has no matching native interactive-process test yet; keep this row partial until that scope is audited or classified.
+- [ ] The source/native default exec-in-place comparison requires the pinned Node v26.11.1 oracle; this host has v26.13.0, so that comparison remains unverified.
 
 ## Out of scope
 
