@@ -4,7 +4,7 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 ## Re-pin 258073c32: shared model selection
 
-`/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. A focused test checks both paths against the same fixture. [Helper trace](interactive-model-search.md).
+`/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. `model_completions_and_exact_lookup_share_selectable_models` passes 1/1 for completion and exact-lookup IDs; `viewed_child_candidates_preserve_target_errors_before_registry_catch` passes 1/1 after updating its fake registry for the new method. [Helper trace](interactive-model-search.md).
 
 ## Whole-module closure (2026-10-25)
 
