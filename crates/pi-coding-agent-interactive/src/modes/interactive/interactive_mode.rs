@@ -14538,7 +14538,7 @@ mod ui_tests {
                     runtime_diagnostics: diagnostics,
                     ..Default::default()
                 };
-                let (mode, terminal, _faux, _temp) = build_mode_with_extra_providers(
+                let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
                     StaticResourceLoader::new(),
                     None,
                     SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
@@ -14555,8 +14555,9 @@ mod ui_tests {
                     mode.runtime.take_unreported_diagnostics().is_empty(),
                     "the successful rebind should consume runtime diagnostics"
                 );
-                mode.ui.render_now().unwrap();
-                let first_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
+                let first_output = JsString::join(mode.chat_container.borrow_mut().render(80), "\n")
+                    .to_utf8()
+                    .expect("fixture output is UTF-8");
                 assert!(first_output.contains("Error: runtime error"), "{first_output}");
                 assert_eq!(
                     first_output.matches("Warning: runtime warning").count(),
@@ -14565,10 +14566,10 @@ mod ui_tests {
                 );
                 assert!(first_output.contains("runtime info"), "{first_output}");
 
-                terminal.borrow_mut().writes.clear();
                 mode.runtime.new_session(Default::default()).await.unwrap();
-                mode.ui.render_now().unwrap();
-                let second_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
+                let second_output = JsString::join(mode.chat_container.borrow_mut().render(80), "\n")
+                    .to_utf8()
+                    .expect("fixture output is UTF-8");
                 assert!(!second_output.contains("runtime error"), "{second_output}");
                 assert!(!second_output.contains("runtime warning"), "{second_output}");
                 assert!(!second_output.contains("runtime info"), "{second_output}");
