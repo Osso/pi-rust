@@ -171,11 +171,14 @@ fn is_agent_end_with_stop_reason(line: &str, stop_reason: &str) -> bool {
 }
 
 fn last_user_message_event(lines: &[String]) -> Value {
-    lines
+    let events = lines
         .iter()
         .map(|line| serde_json::from_str::<Value>(line).expect("RPC event must be valid JSON"))
-        .filter(|event| event["type"] == "message_start" && event["message"]["role"] == "user")
-        .last()
+        .collect::<Vec<_>>();
+    events
+        .into_iter()
+        .rev()
+        .find(|event| event["type"] == "message_start" && event["message"]["role"] == "user")
         .expect("replacement user message event")
 }
 
