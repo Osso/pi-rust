@@ -3,9 +3,8 @@ import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-const module = selectApprovedModule(process.argv[2], "packages/coding-agent/src/core/session-transcript.ts");
+const module = process.argv[2];
 const script = `
 import { createSessionTranscriptReadStream } from ${JSON.stringify(pathToFileURL(module).href)};
 try {
