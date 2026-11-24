@@ -395,7 +395,7 @@ async fn fast_ultra_adds_service_tier_until_disabled() {
     assert_eq!(
         harness
             .runner
-            .emit_before_provider_request(json!({"model": "test-model"}))
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
             .await,
         json!({"model": "test-model", "service_tier": "ultrafast"})
     );
@@ -406,7 +406,7 @@ async fn fast_ultra_adds_service_tier_until_disabled() {
     assert_eq!(
         harness
             .runner
-            .emit_before_provider_request(json!({"model": "test-model"}))
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
             .await,
         json!({"model": "test-model"})
     );
@@ -465,7 +465,10 @@ async fn fast_skips_non_object_payload_without_losing_mode() {
         .expect("on");
 
     assert_eq!(
-        harness.runner.emit_before_provider_request(json!("unexpected")).await,
+        harness
+            .runner
+            .emit_before_provider_request(json!("unexpected"), test_model(true))
+            .await,
         json!("unexpected")
     );
     assert_eq!(
@@ -505,7 +508,7 @@ async fn fast_shares_authority_and_blocks_child_commands() {
     assert_eq!(
         child
             .runner
-            .emit_before_provider_request(json!({"model": "test-model"}))
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
             .await,
         json!({"model": "test-model", "service_tier": "priority"})
     );

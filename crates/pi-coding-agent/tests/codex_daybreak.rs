@@ -46,6 +46,7 @@ async fn run_case(case: &Value) -> Value {
     .expect("extension");
     let mut options = HarnessOptions::new("/repo");
     options.model = model(&case["model"]);
+    let request_model = options.model.clone().unwrap_or_else(|| test_model(true));
     options.multi_agent_agent_id = case.get("child").and_then(Value::as_string).cloned();
     options.multi_agent_requires_agent_id = case["requiresId"].as_bool().unwrap_or(false);
     let mut manager = SessionManager::in_memory(Some(&JsString::from("/repo")), None).expect("session");
@@ -114,6 +115,7 @@ async fn run_case(case: &Value) -> Value {
                         .call(
                             BeforeProviderRequestEvent {
                                 payload: op["payload"].clone(),
+                                model: request_model.clone(),
                             },
                             harness.context(),
                         )

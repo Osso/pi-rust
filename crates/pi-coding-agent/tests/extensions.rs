@@ -1173,7 +1173,7 @@ async fn provider_request_scenario(temp_dir: &str) -> Value {
     let mut runner = support::runner_for(vec![a], temp_dir, runtime, support::model_registry().await);
     support::bind(&mut runner);
     let payload = runner
-        .emit_before_provider_request(JsValue::from(json!({"base": true})))
+        .emit_before_provider_request(JsValue::from(json!({"base": true})), test_model("test-model"))
         .await;
     json!({"steps": [{"payload": payload}, {"log": []}], "errors": []})
 }

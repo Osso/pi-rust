@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 549, `gap` 23, `partial` 11, `todo` 263.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 550, `gap` 23, `partial` 11, `todo` 262.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -386,7 +386,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/codex-usage/src/index.ts` | 68 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/mod.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/mod.rs`; Whole-module 4f9e6f8a4 audit; lossless human payload/report fields, missing percentages, truthiness, busy delivery and stored-token-only lookup restored. Five frozen differentials, 15 behavioral tests and isolated auth-fallback regression pass. Approved claim API retained; [traceability](traceability/codex-usage.md). |
 | `coding-agent/extensions/codex-usage/src/openai-platform-usage.ts` | 166 | — | todo | — | new on master |
 | `coding-agent/extensions/codex-usage/src/usage-shared.ts` | 68 | — | todo | — | new on master |
-| `coding-agent/extensions/codex-web-search/src/index.ts` | 263 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_web_search/mod.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_web_search/mod.rs`; Whole-module 4f9e6f8a4 audit; frozen helper/execute, behavioral, and abort-lifetime tests pass; team image model gate restored. [traceability](traceability/codex-web-search.md), [proof](bundled-ext-b-proof.md). |
+| `coding-agent/extensions/codex-web-search/src/index.ts` | 263 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_web_search/mod.rs` | Re-pin 258073c32: select from the actual serving request model; replace Anthropic client search with the hosted Messages tool or remove a duplicate. Rust tests cover pool-member OpenAI/Anthropic payloads and existing hosted tools; common-pin helper/execute/abort tests remain. [traceability](traceability/codex-web-search.md), [proof](bundled-ext-b-proof.md). |
 | `coding-agent/extensions/debug/src/index.ts` | 29 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/debug.rs` | /debug enable/off/usage branches over an injected DebugReplController; differential. debug-repl.ts remains the node:vm gap.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/default-footer/src/index.ts` | 366 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/mod.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/mod.rs`; Whole-module 4f9e6f8a4 audit; background-compaction start/end/shutdown/startup status+redraw sequence restored with exact frozen UI trace. 13 behavioral tests, full-render matrix and raw UTF-16 render oracle pass. [traceability](traceability/default-footer.md). |
 | `coding-agent/extensions/default-footer/src/pull-request-status.ts` | 127 | — | todo | — | new on master |

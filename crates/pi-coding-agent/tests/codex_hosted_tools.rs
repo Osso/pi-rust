@@ -14,8 +14,8 @@ use pi_coding_agent::bundled_extensions::codex_image_generation::{
     is_openai_hosted_image_generation_model,
 };
 use pi_coding_agent::bundled_extensions::codex_web_search::{
-    RunWebSearch, WebSearchRequest, WebSearchToolOptions, add_web_search_tool_to_payload,
-    is_openai_hosted_web_search_model,
+    RunWebSearch, WebSearchRequest, WebSearchToolOptions, add_anthropic_web_search_tool_to_payload,
+    add_web_search_tool_to_payload, is_openai_hosted_web_search_model,
 };
 use pi_coding_agent::core::extensions::ExtensionRuntime;
 use pi_coding_agent::core::extensions::{Extension, create_extension_runtime};
@@ -97,6 +97,12 @@ fn web_search_payload_injection_matches_source() {
         }))
     );
     assert_eq!(add_web_search_tool_to_payload(&json!("no")), None);
+    assert_eq!(
+        add_anthropic_web_search_tool_to_payload(&json!({
+            "tools": [{"type": "web_search_20250305", "name": "web_search"}]
+        })),
+        None
+    );
 }
 
 #[test]
@@ -188,11 +194,71 @@ async fn web_search_registers_tool_and_payload_handler() {
     assert_eq!(
         harness
             .runner
-            .emit_before_provider_request(json!({
-                "tools": [{"type": "function", "name": "web_search"}]
-            }))
+            .emit_before_provider_request(
+                json!({
+                    "tools": [{"type": "function", "name": "web_search"}]
+                }),
+                model_with("openai-responses", "openai"),
+            )
             .await,
         json!({"tools": [{"type": "web_search", "external_web_access": true}]})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn web_search_uses_the_serving_pool_member_for_openai_and_anthropic() {
+    let runtime = create_extension_runtime();
+    let extension = load_web_search(&runtime, WebSearchToolOptions::default()).await;
+    let mut pool = test_model(false);
+    pool.api = "pool".to_owned();
+    pool.provider = "pool".to_owned();
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(pool);
+    let harness = Harness::new(vec![extension], runtime, options).await;
+
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(
+                json!({
+                    "model": "gpt-6.1-terra",
+                    "tools": [
+                        {"type": "function", "name": "read"},
+                        {"type": "function", "name": "web_search"}
+                    ]
+                }),
+                model_with("openai-responses", "openai"),
+            )
+            .await,
+        json!({
+            "model": "gpt-6.1-terra",
+            "tools": [
+                {"type": "function", "name": "read"},
+                {"type": "web_search", "external_web_access": true}
+            ]
+        })
+    );
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(
+                json!({
+                    "model": "claude-opus-5-5",
+                    "tools": [
+                        {"name": "read", "input_schema": {}},
+                        {"type": "custom", "name": "web_search", "input_schema": {}}
+                    ]
+                }),
+                model_with("anthropic-messages", "anthropic"),
+            )
+            .await,
+        json!({
+            "model": "claude-opus-5-5",
+            "tools": [
+                {"name": "read", "input_schema": {}},
+                {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
+            ]
+        })
     );
 }
 

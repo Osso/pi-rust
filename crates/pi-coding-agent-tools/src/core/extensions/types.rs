@@ -2016,6 +2016,7 @@ pub struct ContextEvent {
 #[serde(rename_all = "camelCase")]
 pub struct BeforeProviderRequestEvent {
     pub payload: JsValue,
+    pub model: Model,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
