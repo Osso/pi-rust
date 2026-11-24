@@ -1,26 +1,27 @@
 # Loop extension traceability
 
-Source: `packages/coding-agent/extensions/loop/src/index.ts`, common pin `4f9e6f8a4`. Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/loop/mod.rs`.
+Source: `packages/coding-agent/extensions/loop/src/index.ts`, common pin `4f9e6f8a4`, re-pin `258073c32`. Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/loop/mod.rs`.
 
 | Frozen symbol / branch | Rust | Proof |
 |---|---|---|
 | default command/tool metadata/schema, validation and notifications | `loop_extension`, `loop_tool_definition`, `execute_loop_tool`, `handle_loop_command` | existing `differential_loop_handlers` (14 cases), `bundled_commands::loop_*` |
-| interval parse/default units/floor/minimum, format h/m/s/ms, command aliases | `parse_interval_ms`, `format_interval`, `parse_loop_command` | existing metadata/command differential |
+| interval parse/default units/floor/minimum/Node maximum, format h/m/s/ms, command aliases | `parse_interval_ms`, `format_interval`, `parse_loop_command` | `loop::lossless_tests::interval_is_limited_to_node_timer_range`; max timer differential/behavior tests |
 | start stops previous timer, generation increments, captures session id; start after shutdown throws | `LoopController::start`, `shutdown` | `suite_extensions::loop_runtime::loop_runtime_matches_frozen_deferral_generation_and_session_guards` replacement/shutdown cases |
 | stop/status, timer lifecycle | `stop`, `status`, `spawn_interval` | behavioral timer tests plus runtime differential |
 | interval current generation/session guard; ignore in-flight | `handle_interval` | runtime differential: repeated ticks, replaced loop, changed/restored session |
 | busy or pending interval defers rather than injecting | `handle_interval` | runtime differential: busy/pending cases |
-| agent-end continuation returns; current session and matching generation message required to clear in-flight | registered hook, `handle_agent_end`, `includes_loop_prompt` | runtime differential: relocation, stale-generation message and completion cases |
+| `message_end` marks a matching loop prompt as started; next non-continuation `agent_end` settles it even when abort omits it from `event.messages` | registered `message_end` hook, `handle_message_end`, `is_loop_prompt`, `handle_agent_end`, `ActiveLoop.started` | runtime differential: explicit message-end then aborted agent-end without messages |
 | deferred agent-end checks pending/in-flight, not idle | `handle_agent_end` | runtime differential: busy-end and pending-end cases |
 | custom loop message with generation/session details; visible, followUp, triggerTurn | `prepare_loop_prompt`, `send_loop_prompt` | full frozen message/options equality; existing native timer assertions updated to the frozen output contract |
 | raw UTF-16 prompt in custom messages | native JsString/JsValue | raw-unit runtime differential; existing unit test |
 
-The frozen runtime oracle calls the real default extension with controlled timers and explicit user-observable lifecycle events, without rewriting source. Native tests advance paused Tokio timers and use actual extension contexts/session managers. Eight scenarios compare output after every operation and all emitted messages/options.
+The frozen runtime oracle calls the real default extension with controlled timers and explicit user-observable lifecycle events, without rewriting source. Native tests advance paused Tokio timers and use actual extension contexts/session managers. Eleven scenarios compare output after every operation and all emitted messages/options; prompt cases include repeated spaces, leading newlines, indentation, trailing whitespace, and lone UTF-16 units.
 
 ## Proof ledger
 
 - RED `/tmp/bundled-loop-red.log`: prior Rust implementation emits repeated user messages, not the frozen guarded custom messages.
 - Timer callback failures use the shared uncaught authority, not an alternate stderr-and-stop behavior.
-- Gap: JS/libuv timer scheduling races and numeric timer extremes are outside the user-observable parity bar. Ordinary timer, deferral and shutdown behavior is mapped above.
-
-- GREEN at `770ac1955`: eight focused tests pass (`/tmp/bundled-loop-green.log`), including eight frozen runtime scenarios and 14 command/tool cases. The older registration oracle retained real timers after each case; it now calls the registered shutdown handler and exposes `sendMessage`, removing its post-response TypeError without changing asserted results. Strict no-emit for the runtime oracle passes (`/tmp/bundled-loop-oracle-types.log`). Extension clippy in warning mode passes with no warnings on changed lines (`/tmp/bundled-clippy-warnings.log`); unchanged pre-existing conversion warnings remain.
+- Re-pin at `6230c3990`: `suite_extensions::bundled_commands::loop_*` (9 tests), `suite_extensions::loop_runtime::loop_runtime_matches_frozen_deferral_generation_and_session_guards` (11 differential scenarios), and the interval-limit unit test pass; logs: `/tmp/pi-rust-repin2/ext-b/loop-*.log`.
+- The runtime differential dispatches actual Rust `message_end` through `ExtensionRunner` and then sends an `agent_end` with an empty message list, proving the aborted-turn boundary. The TS oracle simulates the same event order. It does not run a full headless process lifecycle.
+- Remaining gap: platform-specific timer scheduling races and extreme numeric conversions outside the tested maximum are not reproduced. Ordinary timer, deferral, shutdown, whitespace, and aborted-turn behavior is mapped above.
+- Common-pin GREEN at `770ac1955`: eight focused tests pass (`/tmp/bundled-loop-green.log`), including eight frozen runtime scenarios and 14 command/tool cases. The older registration oracle retained real timers after each case; it calls the registered shutdown handler and exposes `sendMessage`, removing its post-response TypeError without changing asserted results. Strict no-emit for the runtime oracle passed (`/tmp/bundled-loop-oracle-types.log`).
