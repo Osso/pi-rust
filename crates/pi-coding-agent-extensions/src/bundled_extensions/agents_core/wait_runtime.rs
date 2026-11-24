@@ -599,8 +599,14 @@ mod tracked_read_failure_tests {
         let session_path: JsString = "/fixture/session".into();
         read_multi_agent_state(&db_path, &session_path).unwrap();
         let db = crate::core::sqlite::create_sqlite_database(&db_path.to_utf8().unwrap()).unwrap();
+        let now = crate::utils::iso_time::now_iso_string();
         let mut agents = (0..32)
-            .map(|id| super::super::shared::empty_agent(format!("agent_{id}")))
+            .map(|id| {
+                let mut agent = super::super::shared::empty_agent(format!("agent_{id}"));
+                agent.created_at = now.clone().into();
+                agent.updated_at = now.clone().into();
+                agent
+            })
             .collect::<Vec<_>>();
         for agent in &agents {
             db.execute(
@@ -609,7 +615,7 @@ mod tracked_read_failure_tests {
                     session_path.to_utf8().unwrap(),
                     agent.id.to_utf8().unwrap(),
                     pi_js_compat::js_json::stringify_lossless(&json!(agent)),
-                    "1970-01-01T00:00:00.000Z".to_owned(),
+                    now.clone(),
                 ],
             )
             .unwrap();
