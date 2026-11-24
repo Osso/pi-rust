@@ -282,7 +282,8 @@ fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
     let source_runtime_id = call(&mut ts, "getRuntimeProcessInstanceId", json!([]))
         .as_string()
         .expect("source runtime identity")
-        .to_string();
+        .to_utf8()
+        .expect("source runtime identity is valid UTF-16");
     let source_identity: ProcessIdentity = serde_json::from_str(&source_runtime_id).unwrap();
     let native_runtime_id = get_runtime_process_instance_id().unwrap().to_owned();
     let native_pid = std::process::id();
