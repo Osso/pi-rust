@@ -295,8 +295,14 @@ async function main(): Promise<void> {
 		assertNoWaitAgentsParams: Api["assertNoWaitAgentsParams"];
 		default: Api["registerAllTools"];
 	}>(`${sourceRoot}/runtime.ts`, ["isInFlightLifecycle", "listAgents", "assertNoWaitAgentsParams"]);
-	const messaging = loadFrozenModule<Pick<Api, "emptyAgent" | "toolResult">>(`${sourceRoot}/messaging.ts`, []);
-	const dispatch = loadFrozenModule<Pick<Api, "backgroundPromptValidationMessage" | "emptyToolResult">>(
+	const messaging = loadFrozenModule<{
+		emptyAgent: Api["emptyAgent"];
+		result: Api["toolResult"];
+	}>(`${sourceRoot}/messaging.ts`, []);
+	const dispatch = loadFrozenModule<{
+		backgroundPromptValidationMessage: Api["backgroundPromptValidationMessage"];
+		emptyResult: Api["emptyToolResult"];
+	}>(
 		`${sourceRoot}/dispatch.ts`,
 		[],
 	);
@@ -316,8 +322,8 @@ async function main(): Promise<void> {
 		validateGoalObjective: sessionFactories.validateGoalObjective,
 		spawnPromptValidationMessage: sessionFactories.spawnPromptValidationMessage,
 		backgroundPromptValidationMessage: dispatch.backgroundPromptValidationMessage,
-		toolResult: messaging.toolResult,
-		emptyToolResult: dispatch.emptyToolResult,
+		toolResult: messaging.result,
+		emptyToolResult: dispatch.emptyResult,
 		listAgents: runtime.listAgents,
 		agentViewer: viewer.agentViewer,
 		registerAgentsCoreTools: runtime.registerAgentsCoreTools,
