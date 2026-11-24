@@ -17,13 +17,12 @@ use tempfile::TempDir;
 
 #[path = "support/extensions.rs"]
 mod shared_extensions;
-#[path = "support/bundled_extensions.rs"]
+#[path = "support/bundled.rs"]
 mod support;
 
 struct PeriodicHarness {
     extension: Extension,
     runner: ExtensionRunner,
-    store: Option<Arc<MultiAgentStore>>,
     ui: Arc<support::RecordingUi>,
     tool_calls: Arc<Mutex<Vec<JsValue>>>,
 }
@@ -76,7 +75,6 @@ impl PeriodicHarness {
         Self {
             extension,
             runner,
-            store,
             ui,
             tool_calls,
         }
@@ -120,11 +118,7 @@ impl PeriodicHarness {
 
     fn last_notice(&self) -> String {
         self.ui
-            .calls
-            .lock()
-            .unwrap()
-            .notify
-            .last()
+            .last_notification()
             .expect("notification")
             .0
             .to_utf8()
