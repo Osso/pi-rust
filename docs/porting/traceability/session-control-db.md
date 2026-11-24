@@ -197,6 +197,19 @@ The 206-line current child module was extracted from the old parent in `6ccf3ad3
 
 The new eligibility test passes 1/1 (`/tmp/pi-rust-repin2/storage3/pending-mailbox-check-green.log`); the current source zero-limit case and reciprocal claim/delete tests remain the persistence proof. The separate AgentSession caller that uses the pending query to detach running tools is outside this storage row and is tracked by the session-runtime lane.
 
+## Runtime mailbox listeners
+
+Source commits `eb78b0939` and `0f28fd4a1` extract the listener read/list/retire functions from `session-control-db.ts` and move `readLiveRuntimeMailboxSessionAgentIds` into this module. The extracted SQL and behavior match the prior source; these commits do not change tests. Rust maps the public functions to `mailbox.rs`, with the row conversion inline.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Read one listener and expose a session path only when its assertion timestamp matches the row update time | `read_runtime_mailbox_listener`, `trusted_runtime_mailbox_session_path` | `repin_control_exports::runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways` cross-reads source-written and Rust-written listeners. |
+| List listener rows with nullable main agent IDs and trusted session paths | `list_runtime_mailbox_listeners` | The same reciprocal test compares source and Rust list projections and insertion of one session row. Both queries have no explicit ordering contract. |
+| Retire only the matching session/agent/PID; update session health only for a successfully retired main listener owned by that PID | `retire_runtime_mailbox_listener`, `retire_session_health_for_listener` | The reciprocal test checks wrong-PID no-op, Rust retirement of a source row, source retirement of a Rust row, row removal, and the main health transition to dead. |
+| Return live agent IDs only for listeners with a current runtime identity and live owner process; map the empty key to `null` | `read_live_runtime_mailbox_session_agent_ids`, `runtime_mailbox_claimant_is_live` | `repin_control_exports::live_agent_ids_track_owned_peer_process_lifetime` checks source registration, Rust lookup, and process exit. `legacy_live_identity_without_incarnation_is_not_superseded_by_current_nonce` checks Rust registration and source lookup, including a `null` main listener. |
+
+The focused reciprocal test passes 1/1 (`/tmp/pi-rust-repin2/storage3/mailbox-listeners-focused-tests.log`); touched storage/coding-agent Clippy passes with `-D warnings`.
+
 ## Runtime mailbox status and types
 
 `9b2d3e951` extracts the 157-line status/list/read/update module without a behavior change. `a47cd475b` adds optional `threadId` to the TypeScript `RuntimeMailboxMessage` type and to the canonical-row projection; the waiting-for-input notice must remain pending when coordination delivery filters ordinary mail. Rust represents the field as `Option<JsString>` and includes it in the serialized runtime message.
