@@ -1,4 +1,4 @@
-//! Test-only KB namespace, resident identity, and durable advisory responder.
+//! Test-only private KB namespace and durable advisory responder.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -145,6 +145,16 @@ fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as f64
 }
 
+fn read_supervisor_request_statuses(path: &JsString) -> String {
+    let db = rusqlite::Connection::open(js_json::encode_node_utf8(path)).unwrap();
+    db.query_row(
+        "SELECT COALESCE(group_concat(id || ':' || status || ':' || kind, ','), '') FROM supervisor_requests",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
 async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
     let started = Instant::now();
     let token = JsString::from("private-responder");
@@ -154,8 +164,8 @@ async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
         }
         assert!(
             started.elapsed() < Duration::from_secs(5),
-            "advisory request was never posted; first row: {:?}",
-            read_supervisor_request(path.clone(), 1).unwrap()
+            "advisory request was not claimable; rows: {}",
+            read_supervisor_request_statuses(&path)
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
