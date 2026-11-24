@@ -28,7 +28,7 @@ The source adds explicit errors for missing top pixels, color channels and image
 
 The delayed-poll test waits three seconds after the first deadline, verifies that one `poll` advances one tick, then models subsequent due callbacks individually. It asserts that tick 25 stops the animation and later polls do not advance it.
 
-Proof: `/tmp/pi-rust-repin2/interactive/daxnuts-timer-green.log` (2/2 animation tests) and `/tmp/pi-rust-repin2/interactive/daxnuts-cache-green.log` (1/1 cache test); UI/agent Clippy and `cargo fmt --all -- --check` pass.
+Proof: `/tmp/pi-rust-repin2/interactive/daxnuts-timer-green.log` (2/2 animation tests) and `/tmp/pi-rust-repin2/interactive/daxnuts-cache-green.log` (1/1 cache test); UI/agent Clippy and `cargo fmt --all -- --check` pass. Source inventory passes with 846 rows, done 528 / gap 23 / partial 10 / todo 285.
 
 ## Q18 native UTF-16
 
