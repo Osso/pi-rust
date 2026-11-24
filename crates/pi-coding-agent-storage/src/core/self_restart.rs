@@ -561,18 +561,27 @@ pub fn build_self_restart_env(
     manager_environment: &RestartEnvironment,
     current_pid: u32,
 ) -> RestartEnvironment {
-    let mut env = merge_manager_environment_overrides(base.clone(), manager_environment);
-    env.insert(ENV_SELF_RESTART_REQUEST.into(), "1".into());
-    env.insert(ENV_SELF_RESTART_SESSION.into(), request.session_file.clone());
-    env.insert(
+    let environment = merge_manager_environment_overrides(base.clone(), manager_environment);
+    let environment = insert_self_restart_request_environment(environment, request, current_pid);
+    order_environment_like_javascript(environment)
+}
+
+fn insert_self_restart_request_environment(
+    mut environment: RestartEnvironment,
+    request: &SelfRestartRequest,
+    current_pid: u32,
+) -> RestartEnvironment {
+    environment.insert(ENV_SELF_RESTART_REQUEST.into(), "1".into());
+    environment.insert(ENV_SELF_RESTART_SESSION.into(), request.session_file.clone());
+    environment.insert(
         ENV_SELF_RESTART_PROMPT.into(),
         request.prompt.clone().unwrap_or_default(),
     );
-    env.insert(
+    environment.insert(
         ENV_SELF_RESTART_OLD_PID.into(),
         request.old_pid.unwrap_or(current_pid).to_string().into(),
     );
-    env.insert(
+    environment.insert(
         ENV_SELF_RESTART_INTERRUPTED_RUN.into(),
         if request.interrupted_run == Some(true) {
             "1".into()
@@ -580,12 +589,16 @@ pub fn build_self_restart_env(
             "".into()
         },
     );
+    environment
+}
+
+fn order_environment_like_javascript(environment: RestartEnvironment) -> RestartEnvironment {
     // Object spread/entries puts array-index keys first and retains all other
     // insertion positions, including overwritten restart variables.
-    let keys: JsObject = env.keys().map(|key| (key.clone(), JsValue::Null)).collect();
+    let keys: JsObject = environment.keys().map(|key| (key.clone(), JsValue::Null)).collect();
     pi_js_compat::js_json::object_entries_lossless(&keys)
         .into_iter()
-        .map(|(key, _)| (key.clone(), env[key].clone()))
+        .map(|(key, _)| (key.clone(), environment[key].clone()))
         .collect()
 }
 
