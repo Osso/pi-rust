@@ -3271,7 +3271,7 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
 async fn fixture_with_tool_approval_extensions(
     settings: pi_coding_agent::core::settings_manager::Settings,
     overrides: FixtureOverrides,
-    executed: Arc<std::sync::Mutex<Vec<String>>>,
+    executed: Arc<std::sync::Mutex<Vec<JsString>>>,
 ) -> Fixture {
     fixture_with_multi_agent(
         settings,
@@ -3297,7 +3297,7 @@ fn set_tool_approval_responses(fixture: &Fixture, input: &str) {
     ]);
 }
 
-fn latest_tool_approval_error(session: &AgentSession) -> JsString {
+fn latest_tool_approval_error(session: &AgentSession) -> String {
     session
         .messages()
         .into_iter()
@@ -3310,7 +3310,9 @@ fn latest_tool_approval_error(session: &AgentSession) -> JsString {
                 return None;
             }
             result.content.into_iter().find_map(|content| match content {
-                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text),
+                pi_ai::types::TextOrImageContent::Text(text) => {
+                    Some(text.text.to_utf8().expect("tool approval error text is UTF-8"))
+                }
                 pi_ai::types::TextOrImageContent::Image(_) => None,
             })
         })
@@ -3553,7 +3555,7 @@ async fn tool_approval_authority_fails_closed_under_auto_approve() {
             .await
             .expect("prompt");
 
-        let error = latest_tool_approval_error(&fixture.session).to_string();
+        let error = latest_tool_approval_error(&fixture.session);
         let expected = match scenario {
             "conflicting-paths" | "conflicting-registrations" => {
                 "Invalid or conflicting tool approval authority registrations"
@@ -3642,11 +3644,7 @@ async fn tool_approval_authority_denies_auto_approve_and_stops_later_handlers() 
 
     assert!(executed.lock().unwrap().is_empty());
     assert!(!later_called.load(Ordering::SeqCst));
-    assert!(
-        latest_tool_approval_error(&fixture.session)
-            .to_string()
-            .contains("authority denied")
-    );
+    assert!(latest_tool_approval_error(&fixture.session).contains("authority denied"));
     fixture.session.dispose();
 }
 
@@ -3728,11 +3726,7 @@ async fn blocking_tool_gate_prevents_delegated_authority_dispatch() {
 
     assert!(executed.lock().unwrap().is_empty());
     assert!(!authority_called.load(Ordering::SeqCst));
-    assert!(
-        latest_tool_approval_error(&fixture.session)
-            .to_string()
-            .contains("gate denied")
-    );
+    assert!(latest_tool_approval_error(&fixture.session).contains("gate denied"));
     fixture.session.dispose();
 }
 
@@ -3773,7 +3767,7 @@ async fn no_approval_authority_preserves_never_and_auto_approve_policies() {
 
         assert_eq!(
             *executed.lock().unwrap(),
-            expected_text.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            expected_text.into_iter().map(JsString::from).collect::<Vec<_>>(),
             "policy={policy}"
         );
         fixture.session.dispose();
