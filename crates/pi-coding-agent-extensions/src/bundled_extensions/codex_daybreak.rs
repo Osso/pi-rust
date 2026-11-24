@@ -51,7 +51,7 @@ fn update_status(ctx: &ExtensionContext, enabled: bool, model: Option<&Model>) -
 
 fn read_persisted_program(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     let manager = ctx.session_manager()?;
-    let history = read_session_history_reverse(manager.get_branch(None), manager.get_session_file().cloned());
+    let history = read_session_history_reverse(manager.get_branch(None), manager.get_session_file());
     for entry in history {
         let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();

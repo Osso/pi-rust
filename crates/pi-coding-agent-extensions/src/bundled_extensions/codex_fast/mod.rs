@@ -164,10 +164,7 @@ fn parse_persisted_service_tier(data: &JsValue) -> Option<PersistedServiceTier> 
 
 pub fn read_persisted_fast_mode(ctx: &ExtensionContext) -> Result<Option<PersistedServiceTier>, HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let history = read_session_history_reverse(
-        session_manager.get_branch(None),
-        session_manager.get_session_file().cloned(),
-    );
+    let history = read_session_history_reverse(session_manager.get_branch(None), session_manager.get_session_file());
     for entry in history {
         let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();

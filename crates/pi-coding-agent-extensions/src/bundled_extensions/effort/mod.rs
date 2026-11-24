@@ -127,10 +127,7 @@ fn clear_editor(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
 
 fn restore_delegation_mode(state: &DelegationState, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let history = read_session_history_reverse(
-        session_manager.get_branch(None),
-        session_manager.get_session_file().cloned(),
-    );
+    let history = read_session_history_reverse(session_manager.get_branch(None), session_manager.get_session_file());
     for entry in history {
         let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();
