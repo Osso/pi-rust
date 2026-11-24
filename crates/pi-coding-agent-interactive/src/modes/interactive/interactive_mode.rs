@@ -8408,8 +8408,9 @@ impl InteractiveMode {
         let session = self.resolve_viewed_session_target()?;
         let scoped = session.scoped_models();
         // Frozen5965 is outside the getter-only catch at5966–5969.
-        session.model_registry().refresh()?;
-        Ok(list_selectable_models(session.model_registry(), &scoped).unwrap_or_default()) // Frozen registry-only catch.
+        let model_registry = session.model_registry();
+        model_registry.refresh()?;
+        Ok(list_selectable_models(&model_registry, &scoped).unwrap_or_default()) // Frozen registry-only catch.
     }
 
     fn show_model_selector(&self, initial_search: Option<&JsString>) -> Result<(), CallbackError> {
