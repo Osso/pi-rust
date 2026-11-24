@@ -315,7 +315,7 @@ mod lossless_tests {
             + "/"
             + JsString::from_utf16(vec![0xd800]);
         std::fs::create_dir_all(encode_node_utf8(&cwd)).unwrap();
-        let plan = resolve_plan_file(&cwd, &"PLAN.md".into());
+        let plan = resolve_plan_file(&cwd, &"PLAN.md".into()).unwrap();
         std::fs::write(encode_node_utf8(&plan.path), "- [ ] 🛠 native item\n").unwrap();
         assert_eq!(find_next_plan_item(&plan.path).unwrap(), Some("🛠 native item".into()));
         let missing = cwd + "/missing.md";
@@ -327,7 +327,7 @@ mod lossless_tests {
     #[test]
     fn plan_metadata_keeps_raw_filename_before_filesystem_encoding() {
         let name = JsString::from("plan-") + JsString::from_utf16(vec![0xd800]) + ".md";
-        let plan = resolve_plan_file(&"/repo".into(), &name);
+        let plan = resolve_plan_file(&"/repo".into(), &name).unwrap();
         assert_eq!(plan.file, name);
         assert_eq!(plan.path, JsString::from("/repo/") + &name);
         assert_eq!(basename(&plan.path), name);
