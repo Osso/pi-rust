@@ -435,7 +435,7 @@ fn child_transcript(control_db: &str, parent: &Path) -> PathBuf {
     PathBuf::from(children[0].session_path.to_utf8().expect("child session path is UTF-8"))
 }
 
-async fn spawn_worker_and_wait_for_child(
+async fn spawn_worker_with_pending_child(
     process: &mut RpcProcess,
     provider_events: &mut UnboundedReceiver<ProviderEvent>,
     process_identity: &pi_coding_agent::core::runtime_process::ProcessIdentity,
@@ -446,6 +446,9 @@ async fn spawn_worker_and_wait_for_child(
     wait_for_provider_event(provider_events, ProviderEvent::ChildPending).await;
     let response = process.wait_for_response("spawn").await;
     assert_eq!(response["success"], true);
+    process
+        .wait_for("parent agent end", |value| value["type"] == "agent_end")
+        .await;
     assert!(is_process_identity_alive(process_identity));
     assert_no_early_provider_event(provider_events);
 }
@@ -526,7 +529,7 @@ async fn rpc_delete_closes_pending_child_deletes_transcripts_and_exits_process()
     let mut process = RpcProcess::start(&paths);
     let process_identity = read_process_identity(process.pid()).expect("parent runtime identity");
 
-    spawn_worker_and_wait_for_child(&mut process, &mut provider_events, &process_identity).await;
+    spawn_worker_with_pending_child(&mut process, &mut provider_events, &process_identity).await;
     let (parent_file, child_file) = read_session_transcripts(&mut process, &mut provider_events, &control_db).await;
     delete_session_and_close_child(&mut process, &mut provider_events).await;
 
