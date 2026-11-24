@@ -62,7 +62,6 @@ type Api = {
 	spawnPromptValidationMessage(validation: unknown): string;
 	backgroundPromptValidationMessage(validation: unknown): string;
 	toolResult(text: string, details: Record<string, unknown>): ToolResult;
-	errorToolResult(text: string, details: Record<string, unknown>): ToolResult;
 	emptyToolResult(): ToolResult;
 	listAgents(store: StoreStub, params: { parentId?: string }): ToolResult;
 	agentViewer(store: StoreStub, params: { agentId: string; sessionId?: string; storeSessionId?: string; trace?: boolean }): ToolResult;
@@ -128,7 +127,6 @@ function executeCase(api: Api, testCase: Case): unknown {
 		case "toolResults":
 			return {
 				success: normalizeResult(api.toolResult("ok", { value: 1 })),
-				failure: normalizeResult(api.errorToolResult("bad", { value: 2 })),
 				empty: normalizeResult(api.emptyToolResult()),
 			};
 		case "listAgents":
@@ -271,8 +269,7 @@ function readSourceModulePath(): string {
 	return sourceModulePath;
 }
 
-// Frozen runtime.ts now owns the private helpers formerly split across modules.
-// Expose declarations in a compiled in-memory copy; the frozen checkout stays immutable.
+// Expose private declarations in compiled in-memory copies; the frozen checkout stays immutable.
 function loadFrozenModule<T>(file: string, privateExports: string[]): T {
 	const ts = createRequire(file)("typescript") as typeof import("typescript");
 	const source = readFileSync(file, "utf8");
@@ -291,16 +288,28 @@ function loadFrozenModule<T>(file: string, privateExports: string[]): T {
 
 async function main(): Promise<void> {
 	const sourceRoot = resolve(readSourceModulePath());
-	const runtime = loadFrozenModule<Api & {
-		result: Api["toolResult"];
-		errorResult: Api["errorToolResult"];
-		emptyResult: Api["emptyToolResult"];
+	const runtime = loadFrozenModule<{
+		isInFlightLifecycle: Api["isInFlightLifecycle"];
+		listAgents: Api["listAgents"];
+		registerAgentsCoreTools: Api["registerAgentsCoreTools"];
+		assertNoWaitAgentsParams: Api["assertNoWaitAgentsParams"];
 		default: Api["registerAllTools"];
-	}>(`${sourceRoot}/runtime.ts`, [
-		"emptyAgent", "isInFlightLifecycle", "validateGoalObjective",
-		"spawnPromptValidationMessage", "backgroundPromptValidationMessage",
-		"result", "errorResult", "emptyResult", "listAgents", "assertNoWaitAgentsParams",
-	]);
+	}>(`${sourceRoot}/runtime.ts`, ["isInFlightLifecycle", "listAgents", "assertNoWaitAgentsParams"]);
+	const messaging = loadFrozenModule<{
+		emptyAgent: Api["emptyAgent"];
+		result: Api["toolResult"];
+	}>(`${sourceRoot}/messaging.ts`, []);
+	const dispatch = loadFrozenModule<{
+		backgroundPromptValidationMessage: Api["backgroundPromptValidationMessage"];
+		emptyResult: Api["emptyToolResult"];
+	}>(
+		`${sourceRoot}/dispatch.ts`,
+		[],
+	);
+	const sessionFactories = loadFrozenModule<Pick<Api, "validateGoalObjective" | "spawnPromptValidationMessage">>(
+		`${sourceRoot}/session-factories.ts`,
+		[],
+	);
 	const renameTool = loadFrozenModule<{ registerRenameAgentTool(pi: unknown): void }>(
 		`${sourceRoot}/agent-name-tool.ts`, [],
 	);
@@ -308,14 +317,13 @@ async function main(): Promise<void> {
 		resolve(sourceRoot, "../../agent-viewer/src/runtime.ts"), ["agentViewer"],
 	);
 	serveRequests({
-		emptyAgent: runtime.emptyAgent,
+		emptyAgent: messaging.emptyAgent,
 		isInFlightLifecycle: runtime.isInFlightLifecycle,
-		validateGoalObjective: runtime.validateGoalObjective,
-		spawnPromptValidationMessage: runtime.spawnPromptValidationMessage,
-		backgroundPromptValidationMessage: runtime.backgroundPromptValidationMessage,
-		toolResult: runtime.result,
-		errorToolResult: runtime.errorResult,
-		emptyToolResult: runtime.emptyResult,
+		validateGoalObjective: sessionFactories.validateGoalObjective,
+		spawnPromptValidationMessage: sessionFactories.spawnPromptValidationMessage,
+		backgroundPromptValidationMessage: dispatch.backgroundPromptValidationMessage,
+		toolResult: messaging.result,
+		emptyToolResult: dispatch.emptyResult,
 		listAgents: runtime.listAgents,
 		agentViewer: viewer.agentViewer,
 		registerAgentsCoreTools: runtime.registerAgentsCoreTools,

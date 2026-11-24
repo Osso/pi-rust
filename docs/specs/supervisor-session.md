@@ -8,10 +8,10 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
 - [x] Map each escalated-question answer to the original requester.
-- [ ] Verify the full question UI path, including display in the TUI and suppression of replies after cancellation.
+- [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
 - [x] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
 - [x] Register `inspect_session` for local read-only session inspection.
-- [ ] Verify extension-level dispatch to relayed read-only session inspection.
+- [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).
 - [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
 - [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles.
 
@@ -32,7 +32,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/supervisor_session.rs`
+- `crates/pi-coding-agent/tests/supervisor_session.rs`, including the TUI cancellation and remote inspection dispatch tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests
@@ -40,8 +40,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Known gaps (current cycle)
 
-- [ ] The escalated-question UI panel is not exercised end to end because the shared panel sends a desktop notification; answer mapping has unit coverage.
-- [ ] The extension tool's remote-host dispatch is not covered end to end; shared relay inspection passes in `supervisor_inspect_session.rs`.
+- None for the ported session-extension rows.
 
 ## Out of scope
 
