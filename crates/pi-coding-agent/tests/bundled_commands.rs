@@ -81,7 +81,7 @@ async fn exit_command_requests_one_graceful_shutdown() {
     context_actions.shutdown = Arc::new(move || {
         shutdown_calls.fetch_add(1, Ordering::SeqCst);
     });
-    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let mut harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
     harness
         .runner
         .bind_core(support::actions(), context_actions, None)
