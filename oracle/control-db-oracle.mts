@@ -113,6 +113,10 @@ async function main(): Promise<void> {
 				(message) => message.kind === "steer" && message.targetCheckpoint !== "when_waiting",
 			);
 		}
+		if (step.op === "recoverUnaccepted") {
+			const [path, recipient] = step.args as [string, unknown];
+			return api.recoverDeadRuntimeMailboxClaims(path, recipient, () => false);
+		}
 		if (step.op === "registerSelf") {
 			const [path, recipient, sessionPath] = step.args as [string, unknown, string | null];
 			api.registerRuntimeMailboxListener(path, recipient, process.pid, sessionPath ?? undefined);

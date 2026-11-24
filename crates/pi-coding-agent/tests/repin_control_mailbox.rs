@@ -520,6 +520,101 @@ fn foreign_claimant_fences_release_fail_and_delivery() {
 }
 
 #[test]
+fn rejected_recovery_callback_requeues_dead_claim_in_both_runtimes() {
+    use std::sync::Arc;
+
+    let t = tempfile::tempdir().unwrap();
+    let source_db = t
+        .path()
+        .join("source.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_db = t
+        .path()
+        .join("native.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut owner = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let source_id = call(
+        &mut owner,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([source_db.clone(), input("source-recovery")]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let native_id = call(
+        &mut owner,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([native_db.clone(), input("native-recovery")]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let owner_identity: pi_coding_agent::core::runtime_process::ProcessIdentity = js_json::from_value(
+        &js_json::parse_lossless(
+            step(&mut owner, "registerSelf", json!([source_db.clone(), address(), null]))
+                .as_string()
+                .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    step(&mut owner, "registerSelf", json!([native_db.clone(), address(), null]));
+    call(
+        &mut owner,
+        "claimRuntimeMailboxMessages",
+        json!([source_db.clone(), address(), 1]),
+    );
+    call(
+        &mut owner,
+        "claimRuntimeMailboxMessages",
+        json!([native_db.clone(), address(), 1]),
+    );
+    drop(owner);
+    fixture_process::wait_for_owned_fixture_exit(&owner_identity);
+
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    step(&mut source, "registerSelf", json!([source_db.clone(), address(), null]));
+    assert_eq!(
+        step(&mut source, "recoverUnaccepted", json!([source_db.clone(), address()])),
+        json!(1)
+    );
+
+    register_runtime_mailbox_listener(
+        &native_db,
+        &address(),
+        std::process::id(),
+        None,
+        RuntimeMailboxRegistrationOptions::default(),
+    )
+    .unwrap();
+    let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> = Arc::new(|_| Ok(false));
+    assert_eq!(
+        recover_dead_runtime_mailbox_claims(&native_db, &address(), is_accepted.as_ref()).unwrap(),
+        1
+    );
+
+    let source_after_source_recovery = call(
+        &mut source,
+        "readRuntimeMailboxMessage",
+        json!([source_db.clone(), source_id]),
+    );
+    let source_after_native_recovery = call(
+        &mut source,
+        "readRuntimeMailboxMessage",
+        json!([native_db.clone(), native_id]),
+    );
+    assert_eq!(source_after_source_recovery["status"], json!("pending"));
+    assert_eq!(source_after_native_recovery["status"], json!("pending"));
+    for (db, id) in [(&source_db, source_id), (&native_db, native_id)] {
+        let message = read_runtime_mailbox_message(db, id).unwrap().unwrap();
+        assert_eq!(message.status, RuntimeMailboxMessageStatus::Pending);
+        assert!(message.claimed_at.is_none());
+    }
+}
+
+#[test]
 fn loaded_receipt_survives_later_transcript_corruption_during_recovery() {
     use std::io::Write;
     use std::sync::Arc;
