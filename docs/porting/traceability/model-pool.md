@@ -15,8 +15,8 @@ Frozen source: `packages/coding-agent/src/core/model-pool.ts` at pin `258073c32`
 
 | Behavior | Test | Proof |
 |---|---|---|
-| Pool identity, conservative context/output limits, one-member auth, and member-message attribution | `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth` | Native behavioral test; current assertion changes await post-commit rerun |
-| Quota rotation before output and per-member auth | `model_registry::pool_stream_rotates_on_quota_before_output_and_uses_member_auth` | VERIFIED: 15 `model_registry` tests passed before the final metadata-assertion edit |
+| Pool identity, conservative context/output limits, one-member auth, and member-message attribution | `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth` | VERIFIED: 15 `model_registry` tests passed after the final assertions |
+| Quota rotation before output and per-member auth | `model_registry::pool_stream_rotates_on_quota_before_output_and_uses_member_auth` | VERIFIED: 15 `model_registry` tests passed |
 | SDK auth, headers, environment, session ID, and member request routing | `sdk::pool_members_use_the_sdk_auth_headers_and_session_path` | VERIFIED: targeted SDK test passed |
 
 The pool module is not yet complete by the accepted whole-module audit standard. Rate-limit and retry-cap classification, cooldown expiry/reuse, abort boundaries, partial output, missing final events, all-members-unavailable behavior, malformed/unresolved config, and remaining synthetic metadata fields need direct behavioral coverage. Do not mark this module `done` until these gaps close or are recorded as an approved gap.

@@ -11,7 +11,7 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 - [x] Use available models for normal scope resolution and allow callers to include unauthenticated models.
 - [x] Return not-found for explicitly disabled model references.
 - [x] Apply frozen CLI and initial-model selection, including continuation and configured default rules.
-- [ ] Verify the CLI `--api-key` path selects a scoped model that has no stored authentication.
+- [x] Verify the CLI `--api-key` path selects a scoped model that has no stored authentication.
 
 ## How it works
 
@@ -27,11 +27,12 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/model_resolver.rs`, included by `tests/suite_modes.rs`.
+- `crates/pi-coding-agent/tests/main.rs` — isolated `create_runtime_factory` probe with empty stored auth and `--api-key`.
 - `crates/pi-coding-agent/tests/differential_model_resolver.rs` and `tests/differential_model_resolver/mod.rs`, using `oracle/model-resolver-oracle.ts`.
 
 ## Known gaps (current cycle)
 
-- [ ] Add the `--api-key` scoped-model integration test listed above.
+No known gaps in the current resolver slice.
 
 ## Out of scope
 

@@ -19,9 +19,6 @@ Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073
 
 - `cargo test -p pi-coding-agent --test suite_modes model_resolver::` — VERIFIED: 46 passed, 0 failed, 177 filtered.
 - `cargo test -p pi-coding-agent --test differential_model_resolver` — VERIFIED: 11 passed, 1 ignored child-process probe.
+- `cargo test -p pi-coding-agent --test main runtime_factory_api_key_scope_runs_in_an_isolated_process` — VERIFIED: the real runtime factory selects `anthropic/claude-opus-4-8` from scope with empty stored auth, applies `fixture-key`, and makes no provider request.
 
-The frozen oracle imports the pinned resolver, registry, and AuthStorage. It uses in-memory fixture models and does not call live providers. The separate native list-model color probe remains a process test.
-
-## Recorded gap
-
-The resolver option's behavior is tested directly. A dedicated CLI integration test for the nonempty `--api-key` wiring to scoped unauthenticated models remains open. Adversarial runtime/type shapes remain outside the accepted parity bar.
+The frozen oracle imports the pinned resolver, registry, and AuthStorage. It uses in-memory fixture models and does not call live providers. The native list-model color and runtime API-key probes run in isolated child processes. Adversarial runtime/type shapes remain outside the accepted parity bar.

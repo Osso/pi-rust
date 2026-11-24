@@ -6,9 +6,9 @@ Model pools expose an ordered set of configured provider models as one selectabl
 
 ### Configuration and model identity
 - [x] Resolve pool member references by provider and model ID, then expose a named synthetic model.
-- [ ] Expose the configured name and provider/API identity, and derive the context-window and output-token limits from the smallest member limits.
+- [x] Expose the configured name and provider/API identity, and derive the context-window and output-token limits from the smallest member limits.
 - [ ] Intersect the members' input modalities, reasoning support, and thinking levels; copy the first member's cost rates.
-- [ ] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool.
+- [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool.
 
 ### Streaming and authentication
 - [x] Resolve each attempted member's credentials through the registry and stream through the normal SDK path. Member credentials must not be replaced by credentials attached to the synthetic pool.
