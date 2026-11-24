@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{AssistantMessageEvent, Context, Message, Model, StopReason, Tool};
+use pi_ai::types::{AssistantMessageEvent, Context, Model, StopReason, Tool};
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventSender, create_assistant_message_event_stream};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -1534,33 +1534,26 @@ impl QueryActor {
             &self.pending_calls,
             &self.pending_results,
         )?;
-        let tail = context
-            .messages
-            .iter()
-            .rev()
-            .take_while(|message| !matches!(message, Message::Assistant(_)));
-        let results = tail
-            .filter_map(|message| match message {
-                Message::ToolResult(result) => Some(result),
-                _ => None,
-            })
-            .map(|result| {
-                let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
-                Ok((
-                    result.tool_call_id.clone(),
-                    JsValue::object([
-                        ("content", super::convert::tool_result_to_mcp_content(&content)),
-                        ("isError", JsValue::Bool(result.is_error)),
-                    ]),
-                ))
-            })
-            .collect::<Result<Vec<_>, CallbackError>>()?;
-        for (id, result) in results.into_iter().rev() {
-            if let Some(request) = self.pending_calls.shift_remove(&id) {
+        let (results, _) = super::logging_tools::tail_results(context);
+        for result in results {
+            let id = &result.tool_call_id;
+            if id.is_empty() {
+                self.logs
+                    .as_ref()
+                    .map_err(|e| e.clone())?
+                    .debug("WARNING: tool result without toolCallId, cannot match")?;
+                continue;
+            }
+            let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
+            let mcp_result = JsValue::object([
+                ("content", super::convert::tool_result_to_mcp_content(&content)),
+                ("isError", JsValue::Bool(result.is_error)),
+            ]);
+            if let Some(request) = self.pending_calls.shift_remove(id) {
                 self.publish_pending_count();
-                self.send_mcp_response(&request, Ok(result), process).await?;
+                self.send_mcp_response(&request, Ok(mcp_result), process).await?;
             } else {
-                self.pending_results.insert(id, result);
+                self.pending_results.insert(id.clone(), mcp_result);
             }
         }
         Ok(())

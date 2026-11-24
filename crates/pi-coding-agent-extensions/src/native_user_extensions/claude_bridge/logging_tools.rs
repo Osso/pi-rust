@@ -8,7 +8,7 @@ use pi_js_compat::{
 };
 use std::collections::{HashMap, HashSet};
 
-fn tail_results(context: &Context) -> (Vec<&ToolResultMessage>, Option<usize>) {
+pub(super) fn tail_results(context: &Context) -> (Vec<&ToolResultMessage>, Option<usize>) {
     let stop = context
         .messages
         .iter()
@@ -96,8 +96,6 @@ impl Logs {
             } else if !id.is_empty() {
                 queued.insert(id.clone());
                 self.debug(format!("provider: queued result [{id}] ({} pending)", queued.len()))?;
-            } else {
-                self.debug("WARNING: tool result without toolCallId, cannot match")?;
             }
             if !pending.is_empty() && !queued.is_empty() {
                 self.debug(format!(
