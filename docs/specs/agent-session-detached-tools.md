@@ -4,11 +4,11 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 
 ## What it must do
 
-- [ ] Accept no auto-detach override when `PI_HEADLESS_TOOL_AUTO_DETACH_MS` is absent. Accept only positive safe integers when it is set, and use the frozen error text for invalid values.
-- [ ] Provide a detached-job lifecycle controller only when a multi-agent store, its persistence target, and a control database path are available.
-- [ ] Build a completion entry only for a terminal agent with an originating tool-call ID. Prefer the worker ID, then use the persisted result ID; include summary and error only when present.
-- [ ] Record the completion after an accepted runtime-mailbox message from that agent. Do not record a duplicate with the same agent and tool-call IDs.
-- [ ] Preserve the frozen custom-entry type, property order, optional fields, and JSONL data in both TypeScript-to-Rust and Rust-to-TypeScript reads.
+- [x] Accept no auto-detach override when `PI_HEADLESS_TOOL_AUTO_DETACH_MS` is absent. Accept only positive safe integers when it is set, and use the frozen error text for invalid values.
+- [x] Provide a detached-job lifecycle controller only when a multi-agent store, its persistence target, and a control database path are available.
+- [x] Build a completion entry only for a terminal agent with an originating tool-call ID. Prefer the worker ID, then use the persisted result ID; include summary and error only when present.
+- [x] Record the completion after an accepted runtime-mailbox message from that agent. Do not record a duplicate with the same agent and tool-call IDs.
+- [x] Preserve the frozen custom-entry type, property order, optional fields, and JSONL data in both TypeScript-to-Rust and Rust-to-TypeScript reads.
 
 ## How it works
 
@@ -32,7 +32,7 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 
 ## Known gaps (current cycle)
 
-- [ ] Run the focused Rust tests and confirm both JSONL directions before closing this row.
+None identified for realistic typed inputs.
 
 ## Out of scope
 
