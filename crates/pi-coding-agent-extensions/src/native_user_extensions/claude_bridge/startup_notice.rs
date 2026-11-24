@@ -17,13 +17,11 @@ impl StartupNotice {
             .get("startupNoticeShown")
             .and_then(JsValue::as_string)
             .is_some_and(|s| !s.is_empty());
-        if !shown {
-            if config.get("provider").and_then(|p| p.get("plan")).is_none() {
-                pending.push(
-                    "Are you using a Max plan? You need to set provider.plan to \"max\" to unlock 1M context in Opus."
-                        .into(),
-                );
-            }
+        if !shown && config.get("provider").and_then(|p| p.get("plan")).is_none() {
+            pending.push(
+                "Are you using a Max plan? You need to set provider.plan to \"max\" to unlock 1M context in Opus."
+                    .into(),
+            );
         }
         Self { pending, agent_dir }
     }
