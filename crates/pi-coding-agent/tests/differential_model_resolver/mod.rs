@@ -1,5 +1,5 @@
-#[path = "../support/env_probe.rs"]
-mod env_probe;
+const PROBE_ENV: &str = "PI_RUST_ENV_PROBE";
+
 use crate::shared_oracle as oracle;
 
 use pi_agent_core::harness::ThinkingLevel;
@@ -491,7 +491,7 @@ pub(crate) fn list_models_stdout_color_probe() {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("TERM", "xterm-256color")
-        .env(env_probe::PROBE_ENV, "1")
+        .env(PROBE_ENV, "1")
         .env("PI_LIST_MODEL_COLOR_PROBE", "1")
         .stdin(Stdio::null())
         .output()

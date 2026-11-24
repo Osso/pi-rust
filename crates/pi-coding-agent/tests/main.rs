@@ -1,5 +1,8 @@
 //! Behavioral tests for the `main.ts` startup helpers.
 
+#[path = "support/env_probe.rs"]
+mod env_probe;
+
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 use std::path::Path;
@@ -895,6 +898,90 @@ async fn runtime_factory_keeps_runtime_credentials_across_recreation() {
         }
         result.session.dispose();
     }
+}
+
+#[test]
+fn runtime_factory_api_key_scope_runs_in_an_isolated_process() {
+    let root = tempfile::tempdir().expect("temporary agent root");
+    let agent_dir = root.path().join("agent");
+    let state_dir = root.path().join("state");
+    let _output = env_probe::run_probe(
+        "runtime_factory_api_key_scope_child",
+        &[
+            ("PI_CODING_AGENT_DIR", agent_dir.as_os_str().to_os_string()),
+            ("PI_CODING_AGENT_STATE_DIR", state_dir.as_os_str().to_os_string()),
+        ],
+    );
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn runtime_factory_api_key_scope_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let agent_dir = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").expect("agent directory"));
+    std::fs::create_dir_all(&agent_dir).expect("agent directory");
+    std::fs::write(agent_dir.join("auth.json"), "{}").expect("empty auth storage");
+
+    let root = tempfile::tempdir().expect("temporary project root");
+    let cwd = root.path().join("project");
+    std::fs::create_dir_all(cwd.join(".pi")).expect("project settings directory");
+    std::fs::write(cwd.join(".pi/settings.json"), "{}").expect("project settings");
+    let cwd_string = cwd.display().to_string();
+    let agent_dir_string = agent_dir.display().to_string();
+    let parsed = parse_args(&args(&[
+        "--no-session",
+        "--no-supervisor",
+        "--models",
+        "anthropic/claude-opus-4-8",
+        "--api-key",
+        "fixture-key",
+    ]));
+    let session_manager = SessionManager::in_memory(Some(&JsString::from(&cwd_string)), None).expect("session manager");
+    let trust_store = Arc::new(ProjectTrustStore::new(&JsString::from(&agent_dir_string)).expect("trust store"));
+    let factory = create_runtime_factory(RuntimeFactoryOptions {
+        parsed,
+        agent_dir: JsString::from(agent_dir_string.clone()),
+        startup_default_project_trust: DefaultProjectTrust::Never,
+        startup_ui: None,
+        trust_store,
+        trust_prompt_mode: AppMode::Print,
+        app_mode: AppMode::Print,
+        project_trust_by_cwd: Arc::new(Mutex::new(HashMap::new())),
+        additional_extension_paths: Vec::new(),
+        additional_skill_paths: Vec::new(),
+        additional_prompt_template_paths: Vec::new(),
+        additional_theme_paths: Vec::new(),
+        extension_factories: Vec::new(),
+        orchestration: None,
+    });
+    let result = factory(CreateAgentSessionRuntimeOptions {
+        project_trust_context: None,
+        no_supervisor: Some(true),
+        cwd: JsString::from(cwd_string),
+        agent_dir: JsString::from(agent_dir_string),
+        session_manager,
+        session_start_event: None,
+    })
+    .await
+    .expect("runtime");
+
+    let model = result.session.model();
+    assert_eq!(model.provider, "anthropic");
+    assert_eq!(model.id, "claude-opus-4-8");
+    assert!(result.model_fallback_message.is_none());
+    let auth = result
+        .session
+        .model_registry()
+        .get_api_key_and_headers(&model)
+        .await
+        .expect("runtime API key");
+    assert!(matches!(
+        auth,
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { api_key: Some(key), .. }
+            if key == "fixture-key"
+    ));
 }
 
 #[test]
