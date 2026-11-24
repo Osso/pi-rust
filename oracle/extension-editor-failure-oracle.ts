@@ -27,14 +27,20 @@ async function main(): Promise<void> {
 		),
 	);
 	const events: string[] = [];
+	const submissions: number[][] = [];
+	let finish!: () => void;
+	const hintUpdated = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	let inputReturned = false;
 	const record = (event: string): void => {
 		events.push(event);
-		writeFileSync(trace!, JSON.stringify(events));
 	};
 	const host = {
 		terminal: { rows: 24 },
 		requestRender(force?: boolean) {
 			if (force) record("render");
+			else if (inputReturned) finish();
 		},
 		createFixedCell() {
 			return {
@@ -59,19 +65,38 @@ async function main(): Promise<void> {
 		host,
 		new KeybindingsManager(),
 		"Compose",
-		"original",
-		() => {},
+		String.fromCharCode(65, 0xd800, 0xd83d, 0xde00),
+		(value: string) => submissions.push(Array.from({ length: value.length }, (_, index) => value.charCodeAt(index))),
 		() => {},
 		undefined,
 		request.command,
 	);
 	if (request.tmpdir !== undefined) process.env.TMPDIR = request.tmpdir;
+	editor.focused = true;
+	const units = (text: string): number[] =>
+		Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
+	const snapshot = (): number[][] =>
+		editor
+			.render(40)
+			.map((line: string) => units(line.replace(/\x1b\[[0-9;]*m/g, "")));
+	const before = snapshot();
 	editor.handleInput("\x07");
-	record("input-returned");
-	setTimeout(() => {
-		throw new Error(
-			"uncaught external editor error did not reach process boundary",
-		);
-	}, 4000).unref();
+	events.push("input-returned");
+	inputReturned = true;
+	let timeout: ReturnType<typeof setTimeout> | undefined;
+	const timedOut = new Promise<never>((_, reject) => {
+		timeout = setTimeout(() => reject(new Error("external editor timeout")), 3000);
+	});
+	try {
+		await Promise.race([hintUpdated, timedOut]);
+	} finally {
+		if (timeout !== undefined) clearTimeout(timeout);
+	}
+	const after = snapshot();
+	editor.handleInput("\r");
+	writeFileSync(
+		trace!,
+		JSON.stringify({ events, submissions, report: null, focused: editor.focused, before, after }),
+	);
 }
 void main();

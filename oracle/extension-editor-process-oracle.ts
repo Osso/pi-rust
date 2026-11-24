@@ -12,6 +12,7 @@ type Request = {
 	bindings: Record<string, string[]>;
 	input: number[];
 	skipWait: boolean;
+	paste?: string;
 };
 
 async function main(): Promise<void> {
@@ -57,7 +58,7 @@ async function main(): Promise<void> {
 			requestRender(force?: boolean) {
 				if (force) {
 					events.push("render");
-					finish();
+					setImmediate(finish);
 				}
 			},
 			createFixedCell() {
@@ -89,6 +90,8 @@ async function main(): Promise<void> {
 			undefined,
 			request.explicit ? request.command : undefined,
 		);
+		if (request.paste !== undefined)
+			editor.handleInput(`\x1b[200~${request.paste}\x1b[201~`);
 		editor.focused = true;
 		const snapshot = (): number[][] =>
 			editor
