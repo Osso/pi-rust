@@ -7,13 +7,13 @@ Model pools expose an ordered set of configured provider models as one selectabl
 ### Configuration and model identity
 - [x] Resolve pool member references by provider and model ID, then expose a named synthetic model.
 - [x] Expose the configured name and provider/API identity, and derive the context-window and output-token limits from the smallest member limits.
-- [ ] Intersect the members' input modalities, reasoning support, and thinking levels; copy the first member's cost rates.
+- [x] Intersect the members' input modalities, reasoning support, and thinking levels; copy the first member's cost rates.
 - [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool.
 
 ### Streaming and authentication
 - [x] Resolve each attempted member's credentials through the registry and stream through the normal SDK path. Member credentials must not be replaced by credentials attached to the synthetic pool.
 - [x] If a member returns a quota error before visible output, try the next eligible member in configured order.
-- [ ] Verify rate-limit and retry-delay rotation, member cooldowns, aborts, partial-output handling, missing final events, and the all-members-unavailable result.
+- [x] Rotate on rate limits and over-cap retry delays; retain per-member cooldowns across refresh, expire timed cooldowns, preserve abort identity, forward partial output without retry, report streams without a final event, and return an error when no member is eligible.
 
 ## How it works
 
@@ -30,13 +30,12 @@ Model pools expose an ordered set of configured provider models as one selectabl
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/model_registry.rs`
-- `crates/pi-coding-agent/tests/sdk.rs`
+- `crates/pi-coding-agent/tests/model_registry.rs` — pool config, metadata, auth, cooldown, abort, and stream-failure behavior.
+- `crates/pi-coding-agent/tests/sdk.rs` — per-member SDK request path and options.
 
 ## Known gaps (current cycle)
 
-- [ ] Add behavioral tests for the remaining streaming and cooldown cases listed above.
-- [ ] Verify malformed, empty, and unresolved pool configurations against the pinned registry behavior.
+No known gaps in the current pool slice.
 
 ## Out of scope
 

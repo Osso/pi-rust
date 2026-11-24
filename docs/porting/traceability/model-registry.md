@@ -108,8 +108,8 @@ Frozen-absent behavior now remains only unknown ordered metadata: completions su
 ## Re-pin: disabled providers and model pools (258073c32)
 
 - `providers.<id>.disabled: true` hides provider models from lookup/availability, makes auth unavailable, and returns a request-auth error. The schema permits a disabled-only provider record. Behavioral test: `model_registry::disabled_provider_is_hidden_and_rejects_request_auth`.
-- Top-level `pools` maps names to ordered provider/model references. Registry refresh builds synthetic pool models from the enabled catalog and retains the pool diagnostic. Pool construction and member auth/attribution are covered by `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth`; quota failover is covered by `model_registry::pool_stream_rotates_on_quota_before_output_and_uses_member_auth`; SDK member auth/headers/env/session routing is covered by `sdk::pool_members_use_the_sdk_auth_headers_and_session_path`.
-- The pool stream failure matrix is incomplete. Track cooldown, rate-limit, abort, post-output errors, stream termination, and all-members-unavailable behavior in [model-pool traceability](model-pool.md) and [the model-pool spec](../../specs/model-pools.md).
+- Top-level `pools` maps names to ordered provider/model references. Registry refresh builds synthetic pool models from the enabled catalog and retains the pool diagnostic. Pool construction and member auth/attribution are covered by `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth`; stream and SDK request behavior is tracked in [pool traceability](model-pool.md).
+- VERIFIED: `cargo test -p pi-coding-agent --test model_registry` passes 17 tests; `pool_stream_cases_run_in_isolated_processes` runs 11 child probes for rotation, cooldowns, abort, partial output, terminal errors, unavailable members, and registry ownership. The SDK member-path test passes separately. Child isolation is required because registry refresh mutates the process-global provider API registry.
 
 ## Acceptance isolation (2026-10-25)
 

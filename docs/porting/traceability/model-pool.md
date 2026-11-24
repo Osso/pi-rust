@@ -2,21 +2,30 @@
 
 Frozen source: `packages/coding-agent/src/core/model-pool.ts` at pin `258073c32` (331 lines). The pool is configured by the top-level `models.json` `pools` map and uses the model registry for membership/auth and the SDK for member requests.
 
-## Implemented behavior
+## Behavior and native mapping
 
-- `ModelPools::configure` resolves exact `provider/model` references from the filtered registry catalog, excludes nested pool models, preserves member order, and omits pools with no resolved members while returning a diagnostic.
-- Synthetic models use provider/API `pool`, configured IDs/names, minimum member context/output limits, intersected modalities/reasoning/thinking support, and the first member's cost rates.
-- Pool auth is true when any configured member has usable auth. Each stream attempt resolves that member's auth and passes the member model and request through the normal SDK path.
-- Before visible output, quota/rate-limit/over-cap retry errors can rotate to the next eligible member. Start events are buffered until the first non-start event. Other events are forwarded; a stream without a final event becomes an error.
-- Per-member cooldowns distinguish short rate-limit waits from longer exhaustion waits. When all members are rate-limited, the pool returns a retryable error with the earliest wait.
-- Abort errors identify the member currently being tried. Pool members are included in model-message attribution and AgentSession model-equivalence checks.
+- `ModelPools::configure` resolves exact `provider/model` references from the filtered registry catalog, excludes nested pool models, preserves member order, omits pools with no resolved members, and returns diagnostics.
+- Synthetic models use provider/API `pool`, configured IDs/names, minimum member context/output limits, intersected input/reasoning/thinking support, and the first member's cost rates.
+- Pool auth is true when any configured member has usable auth. Each attempt resolves that member's auth and passes the member model and request through the normal SDK path.
+- Before visible output, quota/rate-limit/over-cap retry errors rotate to the next eligible member. Start events are buffered until the first non-start event. Later events are forwarded; streams without a final event become errors.
+- Cooldowns are per member. Rate limits use the requested delay or the 60-second default; quota and over-cap waits use the exhaustion cooldown. Refresh rebuilds membership without clearing cooldowns. When all members are rate-limited, the pool returns a retryable error with the earliest wait.
+- Abort errors identify the member currently being tried. Pool members count as model matches for AgentSession message/usage handling.
 
 ## Evidence
 
 | Behavior | Test | Proof |
 |---|---|---|
-| Pool identity, conservative context/output limits, one-member auth, and member-message attribution | `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth` | VERIFIED: 15 `model_registry` tests passed after the final assertions |
-| Quota rotation before output and per-member auth | `model_registry::pool_stream_rotates_on_quota_before_output_and_uses_member_auth` | VERIFIED: 15 `model_registry` tests passed |
-| SDK auth, headers, environment, session ID, and member request routing | `sdk::pool_members_use_the_sdk_auth_headers_and_session_path` | VERIFIED: targeted SDK test passed |
+| Synthetic identity, minimum limits, capability intersections, first-member cost, one-member auth, and member-message attribution | `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth` | VERIFIED: the post-merge registry target passes |
+| Quota/rate-limit rotation, member-specific auth, cooldown skip/expiry, and cooldown retention across registry refresh | `model_registry::pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members` | VERIFIED: child probe passes |
+| Earliest retry time when all members are rate-limited | `model_registry::pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited` | VERIFIED: child probe passes |
+| Retry-delay cap rotation and exhaustion cooldown | `model_registry::pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap` | VERIFIED: child probe passes |
+| No rotation after partial output; missing-final-event error | `pool_stream_does_not_rotate_after_partial_output`; `pool_stream_reports_a_member_that_ends_without_a_final_event` | VERIFIED: both child probes pass |
+| Active-member abort; callback and iterator failures; unowned model; no runtime; no authenticated members | `pool_stream_abort_reports_the_active_member_and_stops_fallback`; `pool_stream_callback_failure_keeps_active_member_identity`; `pool_stream_event_failure_keeps_member_identity`; `pool_stream_rejects_models_not_owned_by_registry`; `pool_stream_without_runtime_returns_a_clear_error`; `pool_without_authenticated_members_returns_a_clear_error` | VERIFIED: all parent-driven probes pass |
+| Empty/unresolved/nested pool references and invalid config shapes | `model_registry::pool_configuration_*` | VERIFIED: both config tests pass |
+| Member auth, headers, environment, session ID, and SDK request routing | `sdk::pool_members_use_the_sdk_auth_headers_and_session_path` | VERIFIED: targeted SDK test passes |
 
-The pool module is not yet complete by the accepted whole-module audit standard. Rate-limit and retry-cap classification, cooldown expiry/reuse, abort boundaries, partial output, missing final events, all-members-unavailable behavior, malformed/unresolved config, and remaining synthetic metadata fields need direct behavioral coverage. Do not mark this module `done` until these gaps close or are recorded as an approved gap.
+`cargo test -p pi-coding-agent --test model_registry` passes 17 tests; its parent probe runs 11 isolated child tests. The ignored child entries are not missing coverage. Isolation is required because registry refresh changes the process-global provider API registry. The target Clippy and `cargo check -p pi-coding-agent` pass.
+
+## Scope note
+
+No live provider requests are used. Exotic input/runtime faults outside the accepted parity bar are not tested.
