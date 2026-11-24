@@ -6,7 +6,7 @@
 
 use pi_agent_core::agent::AgentMessageIdentity;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -26,10 +26,10 @@ use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::resident_session::is_resident_session;
 use crate::core::session_control_db::{
     ResumeSessionMetadataOptions, SessionMetadata, SessionNameWriteResult, WritableSessionMetadata,
-    clear_session_sandbox_profile, list_resume_session_metadata, list_session_metadata, normalize_session_name,
-    read_session_goal, read_session_metadata, read_session_name_state, read_session_sandbox_profile,
-    write_session_goal, write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
-    write_session_thinking_level,
+    clear_session_sandbox_profile, is_session_root_indexed, list_resume_session_metadata, list_session_metadata,
+    mark_session_root_indexed, normalize_session_name, read_session_goal, read_session_metadata,
+    read_session_name_state, read_session_sandbox_profile, write_session_goal, write_session_metadata,
+    write_session_model, write_session_name, write_session_sandbox_profile, write_session_thinking_level,
 };
 use crate::core::session_tool_output::serialize_session_entry_for_persistence;
 use crate::core::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
@@ -3809,27 +3809,35 @@ impl SessionManager {
         progress: Option<&mut dyn FnMut(usize, usize)>,
         control_db_path: Option<&JsString>,
     ) -> Result<Vec<SessionInfo>, SessionManagerError> {
-        let dir = match session_dir.filter(|dir| !dir.is_empty()) {
+        let custom_session_dir = session_dir.filter(|dir| !dir.is_empty());
+        let dir = match custom_session_dir {
             Some(dir) => normalize(dir)?,
             None => get_default_session_dir_path(cwd, &get_agent_dir()?)?,
         };
-        if let Some(sessions) = list_metadata_sessions(
-            control_db_path,
-            MetadataScope {
-                cwd: Some(cwd),
-                dir: Some(&dir),
-                archived: false,
-            },
-        )? {
-            return Ok(sessions);
+        if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
+            if custom_session_dir.is_some() {
+                backfill_session_index(control_db_path, &dir, || {
+                    Ok(list_sessions_from_dir(&dir, progress, 0, None))
+                })?;
+            } else {
+                let root = get_sessions_dir()?;
+                backfill_session_index(control_db_path, &root, || list_default_session_root(progress))?;
+            }
+            return list_metadata_sessions(
+                control_db_path,
+                MetadataScope {
+                    cwd: Some(cwd),
+                    dir: Some(&dir),
+                    archived: false,
+                },
+            );
         }
-        let filter_cwd = session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
+        let filter_cwd = custom_session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
         let resolved_cwd = resolve(cwd)?;
         let mut sessions = list_sessions_from_dir(&dir, progress, 0, None);
         if filter_cwd {
             sessions.retain(|session| session_cwd_matches(Some(&session.cwd), &resolved_cwd));
         }
-        cache_session_metadata(control_db_path, &sessions)?;
         let mut sessions = exclude_known_subagent_sessions(control_db_path, sessions)?;
         sort_session_infos(&mut sessions);
         Ok(sessions)
@@ -3840,19 +3848,18 @@ impl SessionManager {
         session_dir: Option<&JsString>,
         control_db_path: Option<&JsString>,
     ) -> Result<Vec<SessionInfo>, SessionManagerError> {
-        if control_db_path.is_none_or(JsString::is_empty) {
+        let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
             return Ok(Vec::new());
-        }
+        };
         let dir = session_dir.filter(|dir| !dir.is_empty()).map(normalize).transpose()?;
-        Ok(list_metadata_sessions(
+        list_metadata_sessions(
             control_db_path,
             MetadataScope {
                 cwd: None,
                 dir: dir.as_ref(),
                 archived: true,
             },
-        )?
-        .unwrap_or_default())
+        )
     }
 
     /// List sessions across all project directories (or one custom directory).
@@ -3862,34 +3869,37 @@ impl SessionManager {
         control_db_path: Option<&JsString>,
     ) -> Result<Vec<SessionInfo>, SessionManagerError> {
         if let Some(dir) = session_dir.map(normalize).transpose()?.filter(|dir| !dir.is_empty()) {
-            if let Some(sessions) = list_metadata_sessions(
-                control_db_path,
-                MetadataScope {
-                    cwd: None,
-                    dir: Some(&dir),
-                    archived: false,
-                },
-            )? {
-                return Ok(sessions);
+            if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
+                backfill_session_index(control_db_path, &dir, || {
+                    Ok(list_sessions_from_dir(&dir, progress, 0, None))
+                })?;
+                return list_metadata_sessions(
+                    control_db_path,
+                    MetadataScope {
+                        cwd: None,
+                        dir: Some(&dir),
+                        archived: false,
+                    },
+                );
             }
             let sessions = list_sessions_from_dir(&dir, progress, 0, None);
-            cache_session_metadata(control_db_path, &sessions)?;
             let mut sessions = exclude_known_subagent_sessions(control_db_path, sessions)?;
             sort_session_infos(&mut sessions);
             return Ok(sessions);
         }
-        if let Some(sessions) = list_metadata_sessions(
-            control_db_path,
-            MetadataScope {
-                cwd: None,
-                dir: None,
-                archived: false,
-            },
-        )? {
-            return Ok(sessions);
+        if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
+            let root = get_sessions_dir()?;
+            backfill_session_index(control_db_path, &root, || list_default_session_root(progress))?;
+            return list_metadata_sessions(
+                control_db_path,
+                MetadataScope {
+                    cwd: None,
+                    dir: None,
+                    archived: false,
+                },
+            );
         }
         let sessions = list_default_session_root(progress)?;
-        cache_session_metadata(control_db_path, &sessions)?;
         exclude_known_subagent_sessions(control_db_path, sessions)
     }
 }
@@ -3917,12 +3927,9 @@ fn session_info_from_metadata(metadata: &SessionMetadata) -> SessionInfo {
 }
 
 fn list_metadata_sessions(
-    control_db_path: Option<&JsString>,
+    control_db_path: &JsString,
     scope: MetadataScope<'_>,
-) -> Result<Option<Vec<SessionInfo>>, SessionManagerError> {
-    let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
-        return Ok(None);
-    };
+) -> Result<Vec<SessionInfo>, SessionManagerError> {
     let cwd = scope.cwd.filter(|cwd| !cwd.is_empty()).map(resolve).transpose()?;
     let session_path_prefix = scope
         .dir
@@ -3937,18 +3944,44 @@ fn list_metadata_sessions(
         .transpose()?;
     let options = ResumeSessionMetadataOptions {
         archived: scope.archived,
-        cwd: cwd.clone(),
-        session_path_prefix: session_path_prefix.clone(),
+        cwd,
+        session_path_prefix,
     };
     Ok(list_resume_session_metadata(control_db_path, &options)
         .map_err(control_db_error)?
-        .map(|metadata| {
-            metadata
-                .iter()
-                .map(session_info_from_metadata)
-                .filter(|session| !is_resident_session(session))
-                .collect()
-        }))
+        .into_iter()
+        .map(|metadata| session_info_from_metadata(&metadata))
+        .filter(|session| !is_resident_session(session))
+        .collect())
+}
+
+fn backfill_session_index(
+    control_db_path: &JsString,
+    root: &JsString,
+    scan: impl FnOnce() -> Result<Vec<SessionInfo>, SessionManagerError>,
+) -> Result<(), SessionManagerError> {
+    if is_session_root_indexed(control_db_path, root).map_err(control_db_error)? {
+        return Ok(());
+    }
+    let sessions = scan()?;
+    let indexed_paths = list_session_metadata(control_db_path)
+        .map_err(control_db_error)?
+        .into_iter()
+        .map(|metadata| normalize(metadata.session_path))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let normalized_sessions = sessions
+        .into_iter()
+        .map(|session| {
+            let path = normalize(&session.path)?;
+            Ok((session, path))
+        })
+        .collect::<Result<Vec<_>, SessionManagerError>>()?;
+    let unindexed_sessions = normalized_sessions
+        .into_iter()
+        .filter_map(|(session, path)| (!indexed_paths.contains(&path)).then_some(session))
+        .collect::<Vec<_>>();
+    cache_session_metadata(Some(control_db_path), &unindexed_sessions)?;
+    mark_session_root_indexed(control_db_path, root).map_err(control_db_error)
 }
 
 fn exclude_known_subagent_sessions(

@@ -9,6 +9,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] Preserve branch, label, compaction and context semantics. Extracted branches rechain entries after removing label records and recreate resolved labels. Fork all, none or a selected path; keep the source parent path.
 - [x] Migrate legacy files in frozen mutation/write order; read-only inspection does not rewrite them. Retain the approved v1 generated-ID collision-set fix.
 - [x] Match open/continue/list/session-info behavior, plain-only resume discovery, progress counts, rounded filesystem mtime dates, metadata-authoritative names and settings, archive-aware cross-session goals, and source-visible errors. Relocation preserves bytes and file mode; errors retain their original path/destination fields.
+- [ ] With a control DB, backfill each unindexed non-archived root once before listing. Write only normalized transcript paths absent from metadata, preserve indexed and metadata-only rows, exclude subagents, then mark the root. Return an empty list for no matches; do not rescan a root after it is indexed.
 
 ## How it works
 
@@ -23,14 +24,14 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors and relocation.
+- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors and relocation; `repin_session_storage::listing_backfills_native_unindexed_custom_root_before_scoped_query` and `listing_backfills_root_when_metadata_has_no_matching_rows` exercise index backfill.
 - `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries.
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
 
 ## Known gaps (current cycle)
 
-No open realistic-input module item. Final merge-train integration acceptance belongs to the parent.
+The 258073c32 session-index-backfill and session-manager deltas remain under audit; the unchecked backfill requirement is not yet accepted. Final merge-train integration acceptance belongs to the parent.
 
 ## Out of scope
 

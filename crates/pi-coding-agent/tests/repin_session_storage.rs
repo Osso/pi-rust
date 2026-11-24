@@ -1,5 +1,10 @@
 use crate::shared_oracle as oracle;
-use pi_coding_agent::core::session_manager::{SessionManager, load_entries_from_file, read_session_header};
+use pi_coding_agent::core::session_control_db::{
+    WritableSessionMetadata, read_session_metadata, write_session_metadata,
+};
+use pi_coding_agent::core::session_manager::{
+    SessionInfo, SessionManager, load_entries_from_file, read_session_header,
+};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
@@ -10,6 +15,21 @@ fn call(ts: &mut oracle::TsOracle, mut request: Value) -> Value {
     let response = ts.request(&request);
     assert_eq!(response["ok"], true, "{response}");
     response["output"].clone()
+}
+
+fn session_info_values(sessions: Vec<SessionInfo>) -> Vec<Value> {
+    sessions
+        .into_iter()
+        .map(|session| {
+            json!({
+                "path":session.path,
+                "id":session.id,
+                "cwd":session.cwd,
+                "messageCount":session.message_count,
+                "firstMessage":session.first_message,
+            })
+        })
+        .collect()
 }
 #[test]
 fn frozen_archive_stale_path_never_allocates_identity_or_masks_history() {
@@ -904,42 +924,144 @@ fn frozen_storage_suffix_noops_missing_and_metadata_surviving_plain_branches() {
 }
 
 #[test]
-fn listing_backfills_an_unindexed_custom_root_before_scoped_query() {
+fn listing_backfills_native_unindexed_custom_root_before_scoped_query() {
     let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("control.sqlite").display().to_string();
+    let source_db = tmp.path().join("source.sqlite").display().to_string();
+    let native_db = tmp.path().join("native.sqlite").display().to_string();
     let known = tmp.path().join("known").display().to_string();
     let other = tmp.path().join("other").display().to_string();
     let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
-    call(&mut ts, json!({"op":"create","dir":known,"cwd":known,"db":db}));
+    call(&mut ts, json!({"op":"create","dir":known,"cwd":known,"db":source_db}));
+    let existing = call(&mut ts, json!({"op":"create","dir":other,"cwd":other,"db":source_db}));
+    let missing = call(&mut ts, json!({"op":"create","dir":other,"cwd":other,"db":source_db}));
+    let subagent = call(
+        &mut ts,
+        json!({"op":"create","dir":other,"cwd":other,"db":source_db,"options":{"isSubagent":true,"subagentName":"researcher"}}),
+    );
+    let existing_path = JsString::from(existing["path"].as_str().unwrap());
+    let missing_path = JsString::from(missing["path"].as_str().unwrap());
+    let subagent_path = JsString::from(subagent["path"].as_str().unwrap());
+    for session in [&existing, &missing, &subagent] {
+        let source_metadata = call(&mut ts, json!({"op":"metadata","db":source_db,"path":session["path"]}));
+        let native_metadata: WritableSessionMetadata = serde_json::from_value(source_metadata).unwrap();
+        write_session_metadata(&native_db, &native_metadata).unwrap();
+    }
+    std::fs::remove_file(missing["path"].as_str().unwrap()).unwrap();
+
     let unindexed = call(&mut ts, json!({"op":"create","dir":other,"cwd":other}));
-    let source_list = call(&mut ts, json!({"op":"list","dir":other,"cwd":other,"db":db}));
-    assert_eq!(source_list.as_array().unwrap().len(), 1);
-    assert_eq!(source_list[0]["path"], unindexed["path"]);
+    let existing_updated_at = read_session_metadata(&native_db, &existing_path)
+        .unwrap()
+        .unwrap()
+        .updated_at;
+    let source_list = call(&mut ts, json!({"op":"list","dir":other,"cwd":other,"db":source_db}));
+    assert_eq!(source_list.as_array().unwrap().len(), 3);
+    assert!(
+        source_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == missing["path"])
+    );
+    assert!(
+        source_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == unindexed["path"])
+    );
+    assert!(
+        !source_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == subagent["path"])
+    );
+
     let listed = SessionManager::list(
         &JsString::from(&other),
         Some(&JsString::from(&other)),
         None,
-        Some(&JsString::from(&db)),
+        Some(&JsString::from(&native_db)),
     )
     .unwrap();
-    let native_list = listed
-        .into_iter()
-        .map(|session| {
-            json!({
-                "path":session.path,
-                "id":session.id,
-                "cwd":session.cwd,
-                "messageCount":session.message_count,
-                "firstMessage":session.first_message,
-            })
-        })
-        .collect::<Vec<_>>();
+    let native_list = session_info_values(listed);
     assert_eq!(json!(native_list), source_list);
     assert_eq!(
-        call(&mut ts, json!({"op":"metadata","db":db,"path":unindexed["path"]}))["sessionPath"],
+        read_session_metadata(&native_db, &existing_path)
+            .unwrap()
+            .unwrap()
+            .updated_at,
+        existing_updated_at,
+    );
+    assert!(read_session_metadata(&native_db, &missing_path).unwrap().is_some());
+    assert_eq!(
+        read_session_metadata(&native_db, &subagent_path)
+            .unwrap()
+            .unwrap()
+            .is_subagent,
+        Some(true),
+    );
+    assert_eq!(
+        read_session_metadata(&native_db, &JsString::from(unindexed["path"].as_str().unwrap()))
+            .unwrap()
+            .unwrap()
+            .session_path,
+        JsString::from(unindexed["path"].as_str().unwrap()),
+    );
+    assert_eq!(
+        call(
+            &mut ts,
+            json!({"op":"metadata","db":source_db,"path":unindexed["path"]})
+        )["sessionPath"],
         unindexed["path"]
     );
+
+    let written_after_backfill = call(&mut ts, json!({"op":"create","dir":other,"cwd":other}));
+    let source_all = call(&mut ts, json!({"op":"listAll","dir":other,"db":source_db}));
+    assert!(
+        !source_all
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == written_after_backfill["path"])
+    );
+    let native_all =
+        SessionManager::list_all(Some(&JsString::from(&other)), None, Some(&JsString::from(&native_db))).unwrap();
+    assert_eq!(json!(session_info_values(native_all)), source_all);
 }
+
+#[test]
+fn listing_backfills_root_when_metadata_has_no_matching_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source_db = tmp.path().join("source.sqlite").display().to_string();
+    let native_db = tmp.path().join("native.sqlite").display().to_string();
+    let known = tmp.path().join("known").display().to_string();
+    let other = tmp.path().join("other").display().to_string();
+    let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
+    let indexed = call(&mut ts, json!({"op":"create","dir":known,"cwd":known,"db":source_db}));
+    let indexed_metadata = call(&mut ts, json!({"op":"metadata","db":source_db,"path":indexed["path"]}));
+    let native_metadata: WritableSessionMetadata = serde_json::from_value(indexed_metadata).unwrap();
+    write_session_metadata(&native_db, &native_metadata).unwrap();
+    let unindexed = call(&mut ts, json!({"op":"create","dir":other,"cwd":other}));
+    let source_list = call(&mut ts, json!({"op":"list","dir":other,"cwd":other,"db":source_db}));
+    assert_eq!(source_list.as_array().unwrap().len(), 1);
+    assert_eq!(source_list[0]["path"], unindexed["path"]);
+
+    let native_list = SessionManager::list(
+        &JsString::from(&other),
+        Some(&JsString::from(&other)),
+        None,
+        Some(&JsString::from(&native_db)),
+    )
+    .unwrap();
+    assert_eq!(json!(session_info_values(native_list)), source_list);
+    assert!(
+        read_session_metadata(&native_db, &JsString::from(unindexed["path"].as_str().unwrap()))
+            .unwrap()
+            .is_some()
+    );
+}
+
 #[test]
 fn resident_sessions_are_excluded_from_ordinary_filesystem_listing() {
     let tmp = tempfile::tempdir().unwrap();
