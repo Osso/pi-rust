@@ -102,6 +102,40 @@ async fn claude_bridge_rejects_duplicate_account_profiles_before_launch() {
 }
 
 #[tokio::test]
+async fn claude_bridge_mcp_schema_validation_matches_source_for_null_and_whitespace_types() {
+    let (dir, config, _) = setup().await;
+    for (parameters, expected) in [
+        (
+            serde_json::Value::Null,
+            "read: MCP tool parameters must be an object schema, got null",
+        ),
+        (
+            serde_json::json!({"type":" object "}),
+            "read: MCP tool parameters must be an object schema, got {\"type\":\" object \"}",
+        ),
+    ] {
+        let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+        let mut context = context("schema");
+        context.tools = Some(vec![Tool {
+            name: "read".into(),
+            description: "Read text".into(),
+            parameters,
+            label: None,
+            execution_mode: None,
+            typebox_kind: false,
+        }]);
+        let output = bridge
+            .stream(model(&config), context, Some(options(&dir)))
+            .unwrap()
+            .result()
+            .await
+            .unwrap();
+        assert_eq!(output.stop_reason, StopReason::Error);
+        assert_eq!(output.error_message.as_deref(), Some(expected));
+    }
+}
+
+#[tokio::test]
 async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("home");
