@@ -670,10 +670,25 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
-    let response: pi_ai::providers::faux::FauxResponseFactory =
-        Arc::new(|_, _, _, _| Box::pin(async { Err(pi_ai::request::CallbackError::new("provider failed")) }));
-    fixture.faux.set_responses(vec![response.into()]);
+    fixture
+        .session
+        .agent()
+        .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                ..Default::default()
+            },
+        ))));
+    fixture.session.agent().set_stream_fn(Arc::new(|_, _, _| {
+        Box::pin(async {
+            Err(pi_agent_core::agent::types::AgentError::new(
+                "stream acquisition failed",
+            ))
+        })
+    }));
 
+    let event_names = record_events(&fixture.session);
     let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
     let captured_events = Arc::clone(&events);
     let public_order = Arc::clone(&event_order);
@@ -691,9 +706,9 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
         .session
         .prompt("fail", PromptOptions::default())
         .await
-        .expect_err("accepted provider failure must return an error");
+        .expect_err("accepted stream-acquisition failure must return an error");
     assert!(
-        error.message().to_utf8().unwrap().contains("provider failed"),
+        error.message().to_utf8().unwrap().contains("stream acquisition failed"),
         "error: {:?}",
         error.message()
     );
@@ -710,12 +725,25 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": false})]);
-    assert_eq!(
-        events
-            .last()
-            .and_then(|event| event.get("type"))
-            .and_then(serde_json::Value::as_str),
-        Some("agent_settled")
+    let event_types = event_types(&event_names);
+    let start = event_types
+        .iter()
+        .position(|event_type| *event_type == "agent_start")
+        .expect("dispatch was accepted");
+    let settled = event_types
+        .iter()
+        .position(|event_type| *event_type == "agent_settled")
+        .expect("accepted dispatch must settle");
+    assert!(start < settled);
+    assert_eq!(settled, event_types.len() - 1);
+    assert!(
+        fixture
+            .session
+            .messages()
+            .iter()
+            .rev()
+            .find_map(AgentMessage::as_assistant)
+            .is_some_and(|message| message.stop_reason == pi_ai::types::StopReason::Aborted)
     );
     drop(events);
     fixture.session.dispose();
