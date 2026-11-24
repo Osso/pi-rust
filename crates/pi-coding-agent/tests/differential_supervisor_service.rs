@@ -61,7 +61,7 @@ fn request_policy_and_prompts_match_the_pinned_typescript_module() {
             id: 7,
             sender_session_id: "session-7".into(),
             project_id: "pi".into(),
-            kind: kind.clone(),
+            kind,
             payload: payload.clone(),
             deadline_at: "2026-11-15T01:20:00.000Z".into(),
             status: SupervisorRequestStatus::Claimed,
