@@ -4,7 +4,7 @@
 
 Port `packages/coding-agent/extensions/claude-bridge/src/` from frozen source pin `258073c32c31095f6c887f64585f3820893aa130`. Implement only its Claude Agent SDK, MCP and cc-session-io behavior. Do not execute TypeScript or the SDK at runtime.
 
-**VERIFIED:** Upstream commit `58f4991657c0b5143f0fcea7925a442500838c34`, an ancestor of the frozen pin, removed the native-only AskClaude tool, its config, tests and documentation; the Rust port omits that deleted feature.
+**VERIFIED:** Upstream commit `58f4991657c0b5143f0fcea7925a442500838c34`, an ancestor of the frozen pin, removed the native-only AskClaude tool, its config, tests and documentation; the Rust port omits that deleted feature. Commit `43fec9bc7` also removed the opt-in Claude shape trace; the Rust port must not write a shape-trace file.
 
 ## Requirements
 

@@ -28,7 +28,6 @@ mod sdk_launch_tests;
 mod session_records;
 mod session_verify;
 mod sessions;
-mod shape_trace;
 mod startup_notice;
 pub mod stream;
 mod summaries;

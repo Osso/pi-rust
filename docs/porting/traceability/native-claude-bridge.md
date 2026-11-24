@@ -7,6 +7,8 @@ Audit baseline: `c4bc63836`. This is an implementation/proof inventory, **not cu
 
 **VERIFIED:** Upstream commit `58f4991657c0b5143f0fcea7925a442500838c34` removed AskClaude before the active pin; the native-only implementation, config, tests and feature documentation are omitted.
 
+**VERIFIED:** Frozen commit `43fec9bc7` removed `shape-trace.ts`, the `shapeTrace` config check, and its stream, registration, and query-state call sites. Older shape-trace rows in the historical logging map below do not describe current-pin behavior; the native writer and opt-in setting are removed.
+
 ## MCP wire proof (2026-11-24)
 
 The pinned `mcp-server.ts` runs through the installed MCP SDK in `oracle/claude-bridge-mcp-oracle.ts`. The native test compares the SDK-written initialize, tools/list, tools/call and error values with `provider.rs` output, then replays native JSON-RPC responses through the SDK client parser. This covers both directions without a live Claude process or credentials. The source SDK augments the requested `{tools:{}}` capability with `listChanged:true`; native initialize output now matches that frozen value. Object-schema failures, unknown tools, missing `claudecode/toolUseId`, content/isError projection and exact UTF-16 error text are asserted. Cancellation still attempts source-worded replies before close without waiting for transport acknowledgment, matching the source close boundary.
@@ -47,7 +49,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite, denial and frozen state-wire tests | None found |
 | `session-mirror.ts` | `sessions.rs`, `provider.rs`, `ownership.rs`; reuse/rebuild, per-session isolation, association, rewrite, cleanup and bidirectional JSONL tests | None found |
 | `session-verify.ts` | `session_verify.rs`, `sessions.rs`; current-pin frozen warning cases and debug/UI/diagnostic fan-out tests | None found |
-| `shape-trace.ts` | No native shape trace writer | Private capped JSONL format, phases, ID filtering and I/O warnings |
+| `shape-trace.ts` | Not present in frozen pin; removed by `43fec9bc7` | No active module or logging behavior to port |
 | `skills.ts` | `prompt_capture.rs::render_skills`; coding-agent formatter and MCP read-name projection test | None found |
 | Historical `transcript.ts` (not in frozen 258073c32 bridge source or ext-a lane) | No current extension module; provider accepts the host's typed `Context` directly | No separate transcript parser/ingress delta in the active pin; see proof below |
 | `usage.ts` | `stream.rs::update_usage`; partial-frame, reasoning and caller-supplied nonzero-cost model behavior tested | None identified in cost accounting |
@@ -80,7 +82,7 @@ These are missing behavior or proof, not approved deviations.
 1. **Provider ownership across extension instances.** Source `index.ts:508–562, 3103–3150` keeps the first serving stream, skips registration when the child registry already has the provider, registers into an independent child registry and forwards rewrite marks to every serving instance. Native `mod.rs::activate` always registers a newly allocated `BridgeProvider`; only prompt captures are process-shared.
 2. **Rate-limit notifications and error labels.** Source `index.ts:790–794, 1880–1925` emits rejection/warning notifications (5% deduplication, threshold change, allowed rearm) and labels failed output. Native `provider.rs::settle_account_frame` only changes selection/exhaustion. It updates account evidence before noncancelled settlement, unlike source `settleQueryAccount`. Source retry-permission clearing on nonretryable/context-overflow errors is not yet matched.
 3. **First TUI query notice and post-write checks.** Source `index.ts:1359–1371` defers the notice and config date to the first TUI bridge call; native `config.rs::write_startup_notice` has no production caller. Source `session-verify.ts` and `index.ts:1038–1056` warn about saved-file integrity; native `sessions.rs::sync` writes without that check.
-4. **Auth, shape, debug and diagnostic logs.** Source `auth-trace.ts`, `shape-trace.ts`, `log-paths.ts`, and `index.ts:74–125, 1849–1857` write private traces, optional full debug/CLI stderr logs, unconditional diagnostics and optional raw stream capture. Native has no corresponding writers. Source post-write failures warn and continue; native does not expose the warning.
+4. **Auth, debug and diagnostic logs.** Current source `auth-trace.ts`, `log-paths.ts`, and `index.ts:74–125, 1849–1857` write private auth traces, optional debug/CLI stderr logs, unconditional diagnostics and optional raw stream capture. Native has `auth_trace.rs` and `logging.rs`; whole-module audits remain open. The shape-trace feature was removed before this pin and is not a requirement.
 
 Additional implementation/proof issues found during the same audit:
 
@@ -110,7 +112,7 @@ The approved image-prompt behavior fix replaces recursive prompt conversion with
 
 ## Logging call sites
 
-Snapshot: `pi-claude-bridge@38d84cb549cce66dd76d45a5020d132f74780393`. The historical source listed **141 direct sites**. **INFERRED from that count and the seven Ask-only rows removed after upstream commit `58f499165`:** 134 historical mappings remain in this filtered table; it is not current-pin log coverage; the four compaction-takeover rows landed after the 2026-10-26 user decision. Definitions are not counted. The source argument expressions below retain argument/field order; semicolons separate arguments. One native hook can implement multiple source branches without merging their source rows.
+**Historical scope only:** This mapping records `pi-claude-bridge@38d84cb549cce66dd76d45a5020d132f74780393`. Its shape-trace (`S`) rows are superseded by frozen commit `43fec9bc7`; the current pin has no shape-trace option or file. The historical source listed **141 direct sites**. **INFERRED from that count and the seven Ask-only rows removed after upstream commit `58f499165`:** 134 historical mappings remain in this filtered table; it is not current-pin log coverage; the four compaction-takeover rows landed after the 2026-10-26 user decision. Definitions are not counted. The source argument expressions below retain argument/field order; semicolons separate arguments. One native hook can implement multiple source branches without merging their source rows.
 
 Sink keys and paths (all paths are the source paths, not a new log destination):
 
@@ -277,7 +279,7 @@ The four compaction rows (`index.ts:1022,3013,3031,3035`) use the approved host 
 
 The ledger below records historical lane tests and checks on their named commits. The current native feature removal changes the tree; these results do not prove the updated code.
 
-Primary shape traces use a shared writer and immutable output/SDK-ID snapshots as logging-only state. Fresh queries append `turn_reset` to the prior trace after capture resolution; stale parked replacements freeze the active snapshot before stopping the old actor. Actor settlement cannot mutate the retained snapshot. The shared writer retains the source cap/I/O-warning state. Two fake-process tests first failed on the absent previous-trace reset, then assert the complete ordered reset record for completed and streamed parked primaries. No query algorithm or transport contract changed for this retention.
+The preceding shape-trace proof is historical only. Frozen commit `43fec9bc7` removed that source feature before pin `258073c32`; this re-pin deletes the corresponding native writer, configuration branch, query snapshots, and tests. No trace file or replacement logging behavior remains.
 
 Final verification source scope is `5ea18c8cc` (the merge of `37cfc6e87` with this logging lane) plus `/tmp/bridge-diag-final-source.patch`. The final ledger below records the bounded module suite and requested workspace/fmt/strict-crate checks. No network, live credentials, stash, push or spawned agents were used.
 

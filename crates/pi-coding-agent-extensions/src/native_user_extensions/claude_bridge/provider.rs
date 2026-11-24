@@ -29,7 +29,6 @@ struct QueryObservations {
     active: bool,
     pending_tool_calls: usize,
     prompt_stream: bool,
-    shape_snapshot: Option<super::shape_trace::ShapeSnapshot>,
 }
 
 struct QueryHandle {
@@ -46,7 +45,6 @@ struct QueryHandle {
 struct QueryState {
     next_id: u64,
     primary_query: Option<u64>,
-    primary_observations: Option<Arc<Mutex<QueryObservations>>>,
     queries: HashMap<u64, QueryHandle>,
     quota_retry: HashSet<JsString>,
 }
@@ -203,13 +201,6 @@ impl BridgeProvider {
                 .map_err(|e| e.clone())?
                 .debug_extract_results(&context)?;
         }
-        let previous_primary_shape = state.primary_observations.as_ref().and_then(|observation| {
-            observation
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .shape_snapshot
-                .clone()
-        });
         let stale_ids = state
             .queries
             .iter()
@@ -335,17 +326,7 @@ impl BridgeProvider {
             state.primary_query = Some(id);
         }
         let (commands, receive) = mpsc::unbounded_channel();
-        let observations = Arc::new(Mutex::new(QueryObservations {
-            shape_snapshot: if is_reentrant {
-                None
-            } else {
-                previous_primary_shape.clone()
-            },
-            ..Default::default()
-        }));
-        if !is_reentrant {
-            state.primary_observations = Some(observations.clone());
-        }
+        let observations = Arc::new(Mutex::new(QueryObservations::default()));
         let (settled, completion) = tokio::sync::watch::channel(false);
         let tool_ids = Arc::new(Mutex::new(HashSet::new()));
         let stop = pi_js_compat::abort::AbortController::new();
@@ -377,15 +358,7 @@ impl BridgeProvider {
             let key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
             actor.session_key = key.clone();
             actor.is_reentrant = is_reentrant;
-            let launch = bridge
-                .prepare_launch(
-                    &model,
-                    &context,
-                    &options,
-                    cwd.clone(),
-                    previous_primary_shape.filter(|_| !is_reentrant),
-                )
-                .await;
+            let launch = bridge.prepare_launch(&model, &context, &options, cwd.clone()).await;
             let auth_profile = launch
                 .as_ref()
                 .ok()
@@ -643,14 +616,10 @@ impl BridgeProvider {
         context: &Context,
         options: &SimpleStreamOptions,
         cwd: PathBuf,
-        previous_primary_shape: Option<super::shape_trace::ShapeSnapshot>,
     ) -> Result<LaunchOptions, CallbackError> {
         let mut launch = self
             .prepare_account_launch(model, context, options, cwd.clone())
             .await?;
-        if let Some(previous) = previous_primary_shape {
-            previous.record_reset()?;
-        }
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = sessions.as_mut().map_err(|e| e.clone())?;
         let key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
@@ -839,7 +808,6 @@ struct QueryActor {
     ui: SharedUi,
     warnings: super::rate_limit::WarningState,
     logs: Result<super::logging::Logs, CallbackError>,
-    shape: Option<super::shape_trace::SharedShapeTrace>,
     sessions: Arc<Mutex<Result<super::sessions::SessionStore, CallbackError>>>,
     session_key: JsString,
     missed_steer: bool,
@@ -879,7 +847,6 @@ impl QueryActor {
             ui: bridge.ui.clone(),
             warnings: Default::default(),
             logs: bridge.logs.clone(),
-            shape: None,
             sessions: bridge.sessions.clone(),
             session_key: "(none)".into(),
             missed_steer: false,
@@ -896,18 +863,6 @@ impl QueryActor {
         options: &SimpleStreamOptions,
     ) -> Result<(), CallbackError> {
         validate_tools(&self.tools)?;
-        self.observations
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .shape_snapshot = None;
-        if launch.provider.get("shapeTrace").and_then(JsValue::as_bool) == Some(true) {
-            self.shape = Some(Arc::new(Mutex::new(super::shape_trace::ShapeTrace::new(
-                super::logging::agent_dir()?.join("claude-bridge-shapes.jsonl"),
-                4 * 1024 * 1024,
-                options.stream.session_id.as_ref(),
-            )?)));
-            self.publish_shape_snapshot(&self.decoder.output);
-        }
         let signal = options.stream.request.signal.clone().unwrap_or_default();
         if signal.aborted() {
             self.mark_aborted();
@@ -976,7 +931,6 @@ impl QueryActor {
                         // The SDK consumes these frames itself (sdk.mjs readMessages); only yielded messages are recorded (index.ts:1858).
                         let sdk_internal = ["control_request", "control_response", "control_cancel_request", "keep_alive", "transcript_mirror"].iter().any(|kind| string(&frame,"type") == *kind);
                         if !sdk_internal && let Some(path)=std::env::var_os("CLAUDE_BRIDGE_RECORD_STREAM").filter(|s|!s.is_empty()) {super::logging::append_line(Path::new(&path),&frame)?;}
-                        if let Some(shape)=&self.shape {shape.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record_sdk(&frame)?;}
                         self.settle_account_frame(&mut frame, launch)?;
                         if string(&frame,"type") == "system" && string(&frame,"subtype") == "init" {
                             self.native_session = Some(string(&frame,"session_id").to_utf8().map_err(|e| CallbackError::new(e.to_string()))?);
@@ -1004,17 +958,6 @@ impl QueryActor {
         self.release_pending_calls(&"Query ended".into(), process).await?;
 
         process.close().await?;
-        if self.current.is_some()
-            && let Some(shape) = &mut self.shape
-        {
-            shape
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .record_pi(
-                    "pi_final",
-                    &js_json::to_value(&self.decoder.output).map_err(|e| CallbackError::new(e.to_string()))?,
-                )?;
-        }
         Ok(())
     }
 
@@ -1163,34 +1106,11 @@ impl QueryActor {
         if self.current.is_none() {
             return Ok(());
         }
-        let restream = string(frame, "type") == "stream_event"
-            && frame
-                .get("event")
-                .is_some_and(|event| string(event, "type") == "message_start");
-        let replacement = string(frame, "type") == "assistant"
-            && frame.get("message").is_some_and(|message| {
-                string(message, "model") == "<synthetic>"
-                    || (!string(message, "id").is_empty() && string(message, "id") != self.decoder.message_id)
-            });
-        if self.decoder.stream_open
-            && (restream || replacement)
-            && let Some(shape) = &mut self.shape
-        {
-            let discarded = &self.decoder.output.content[self.decoder.block_start..];
-            shape
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .record_discarded(
-                    &js_json::to_value(discarded).map_err(|e| CallbackError::new(e.to_string()))?,
-                    &self.decoder.message_id,
-                )?;
-        }
         self.logs
             .as_ref()
             .map_err(|e| e.clone())?
             .before_frame(frame, &self.decoder)?;
         let events = self.decoder.decode(frame)?;
-        self.publish_shape_snapshot(&self.decoder.output);
         self.logs
             .as_ref()
             .map_err(|e| e.clone())?
@@ -1215,39 +1135,11 @@ impl QueryActor {
             }
         }
         if self.decoder.parked {
-            if let Some(shape) = &mut self.shape {
-                shape
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .record_pi_with_id(
-                        "pi_tool_boundary",
-                        &js_json::to_value(&self.decoder.output).map_err(|e| CallbackError::new(e.to_string()))?,
-                        &if string(frame, "type") == "assistant" {
-                            string(frame.get("message").unwrap_or(&JsValue::Null), "id")
-                        } else {
-                            self.decoder.message_id.clone()
-                        },
-                    )?;
-            }
             self.current.take();
         }
         Ok(())
     }
 
-    fn publish_shape_snapshot(&self, output: &pi_ai::types::AssistantMessage) {
-        if !self.is_reentrant
-            && let Some(shape) = &self.shape
-        {
-            self.observations
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .shape_snapshot = Some(super::shape_trace::ShapeSnapshot::new(
-                shape,
-                output,
-                &self.decoder.message_id,
-            ));
-        }
-    }
     fn log_completion(
         &self,
         result: &Result<(), CallbackError>,
@@ -1255,20 +1147,6 @@ impl QueryActor {
         aborted: bool,
         model: &str,
     ) -> Result<(), CallbackError> {
-        if !self.is_reentrant && self.shape.is_some() {
-            if let Err(error) = result {
-                let mut output = self.decoder.output.clone();
-                output.stop_reason = if aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(error.message.clone());
-                self.publish_shape_snapshot(&output);
-            } else {
-                self.publish_shape_snapshot(&self.decoder.output);
-            }
-        }
         if result.is_err()
             && !self
                 .observations
@@ -1368,19 +1246,8 @@ impl QueryActor {
                 if self.current.is_some() {
                     self.logs.as_ref().map_err(|e| e.clone())?.debug(format!("WARNING: currentPiStream overwritten before terminal event (tool-result); activeQuery={} pendingHandlers={}", self.observations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active, self.pending_calls.len()))?;
                 }
-                if let Some(shape) = &mut self.shape {
-                    shape
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .record_pi_with_id(
-                            "turn_reset",
-                            &js_json::to_value(&self.decoder.output).map_err(|e| CallbackError::new(e.to_string()))?,
-                            &self.decoder.message_id,
-                        )?;
-                }
                 self.current = Some(sender);
                 self.decoder = StreamDecoder::with_tools(&self.model, self.tools.iter().map(|t| t.name.clone()));
-                self.publish_shape_snapshot(&self.decoder.output);
                 if matches!(context.messages.last(), Some(pi_ai::types::Message::User(_))) {
                     self.logs
                         .as_ref()
