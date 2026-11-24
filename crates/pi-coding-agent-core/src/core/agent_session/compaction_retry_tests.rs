@@ -154,6 +154,7 @@ async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
 
     session
         .start_background_compaction(100_000.0, 100_000.0)
+        .await
         .expect("background compaction after failure limit");
     for _ in 0..20 {
         if summary_requests.load(Ordering::SeqCst) > 3 {
@@ -193,6 +194,57 @@ async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
 }
 
 #[tokio::test]
+async fn compaction_start_listener_can_cancel_auto_compaction_before_provider_request() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let request_count = Arc::new(AtomicUsize::new(0));
+    let request_count_for_stream = Arc::clone(&request_count);
+    session.agent().set_stream_fn(Arc::new(move |_, _, _| {
+        let request_count = Arc::clone(&request_count_for_stream);
+        Box::pin(async move {
+            request_count.fetch_add(1, Ordering::SeqCst);
+            Err(AgentError::new("unexpected provider request"))
+        })
+    }));
+
+    let compacting_at_start = Arc::new(Mutex::new(Vec::new()));
+    let compacting_capture = Arc::clone(&compacting_at_start);
+    let end_events = Arc::new(Mutex::new(Vec::new()));
+    let end_capture = Arc::clone(&end_events);
+    let abort_session = session.clone();
+    session.subscribe(Arc::new(move |event| match event {
+        AgentSessionEvent::CompactionStart(start) if start.reason == "threshold" => {
+            compacting_capture
+                .lock()
+                .expect("compaction start states")
+                .push(abort_session.is_compacting());
+            abort_session.abort_compaction();
+        }
+        AgentSessionEvent::CompactionEnd(end) if end.reason == "threshold" => end_capture
+            .lock()
+            .expect("compaction end events")
+            .push((end.aborted, end.error_message.clone())),
+        _ => {}
+    }));
+
+    let continued = session
+        .run_auto_compaction("threshold", false, false)
+        .await
+        .expect("automatic compaction cancellation");
+
+    assert!(!continued);
+    assert_eq!(*compacting_at_start.lock().expect("start states"), [true]);
+    assert_eq!(request_count.load(Ordering::SeqCst), 0);
+    assert_eq!(*end_events.lock().expect("end events"), [(true, None)]);
+    assert!(
+        !lock(&session.inner.session_manager)
+            .get_entries()
+            .iter()
+            .any(|entry| entry.entry_type() == "compaction")
+    );
+    session.dispose();
+}
+
+#[tokio::test]
 async fn aborted_auto_compaction_does_not_count_toward_rate_limit_cap() {
     let (session, _directory) = create_compaction_retry_session().await;
     let request_count = Arc::new(AtomicUsize::new(0));
@@ -223,11 +275,16 @@ async fn aborted_auto_compaction_does_not_count_toward_rate_limit_cap() {
     session.agent().set_stream_fn(stream_fn);
     let aborted_results = Arc::new(Mutex::new(Vec::new()));
     let results = Arc::clone(&aborted_results);
+    let aborted_error_message = Arc::new(Mutex::new(None));
+    let error_capture = Arc::clone(&aborted_error_message);
     session.subscribe(Arc::new(move |event| {
         if let AgentSessionEvent::CompactionEnd(end) = event
             && end.reason == "threshold"
         {
             results.lock().expect("compaction results").push(end.aborted);
+            if end.aborted {
+                *error_capture.lock().expect("aborted compaction error") = end.error_message.clone();
+            }
         }
     }));
 
@@ -244,6 +301,7 @@ async fn aborted_auto_compaction_does_not_count_toward_rate_limit_cap() {
     );
     assert_eq!(request_count.load(Ordering::SeqCst), 1);
     assert_eq!(*aborted_results.lock().expect("compaction results"), [true]);
+    assert!(aborted_error_message.lock().expect("aborted error").is_none());
 
     tokio::time::sleep(RETRY_EXPIRY_WAIT).await;
     for expected_requests in 2_usize..=4 {
@@ -293,6 +351,7 @@ async fn transient_background_failure_waits_before_restarting() {
 
     session
         .start_background_compaction(100_000.0, 100_000.0)
+        .await
         .expect("start first background compaction");
     let first_generation = lock(&session.inner.background_compaction_cache)
         .as_ref()
@@ -311,6 +370,7 @@ async fn transient_background_failure_waits_before_restarting() {
     assert!(taken.is_none());
     session
         .start_background_compaction(100_000.0, 100_000.0)
+        .await
         .expect("attempt a background retry before the local deadline");
     let retry_generation = lock(&session.inner.background_compaction_cache)
         .as_ref()
@@ -331,6 +391,7 @@ async fn transient_background_failure_waits_before_restarting() {
     *lock(&session.inner.background_compaction_retry_at_ms) = pi_js_compat::date::js_now_millis() - 1.0;
     session
         .start_background_compaction(100_000.0, 100_000.0)
+        .await
         .expect("start background compaction after the local deadline");
     let retry_generation = lock(&session.inner.background_compaction_cache)
         .as_ref()

@@ -6,9 +6,9 @@ use pi_ai::types::{
     UserContent, UserMessage, UserRole,
 };
 use pi_coding_agent::core::compaction::{
-    CompactionSettings, DEFAULT_COMPACTION_SETTINGS, calculate_context_tokens, estimate_context_tokens,
-    estimate_tokens, find_cut_point, find_turn_start_index, get_last_assistant_usage, prepare_compaction,
-    should_compact,
+    CompactionSettings, DEFAULT_COMPACTION_SETTINGS, calculate_context_tokens, compute_file_lists,
+    estimate_context_tokens, estimate_tokens, find_cut_point, find_turn_start_index, get_last_assistant_usage,
+    prepare_compaction, should_compact,
 };
 use pi_coding_agent::core::session_manager::{
     LeafSelection, SessionEntry, build_session_context, migrate_session_entries, parse_session_entries,
@@ -680,6 +680,94 @@ fn tracks_model_and_thinking_level_changes() {
         })
     );
     assert_eq!(loaded.thinking_level, "high");
+}
+
+#[test]
+fn carries_branch_summary_files_into_compaction_and_keeps_a_newer_read_under_the_cap() {
+    let mut builder = EntryBuilder::new();
+    let start = builder.message(&user("start"));
+    let branch_summary = builder.entry(json!({
+        "type": "branch_summary",
+        "fromId": entry_id(&start),
+        "summary": "Explored the old code",
+        "details": {
+            "readFiles": (0..100).map(|index| format!("old/read-{index}.ts")).collect::<Vec<_>>(),
+            "modifiedFiles": [],
+        },
+    }));
+    let current_read = builder.message(&tool_call_message("read-current", "read", json!({"path":"current.ts"})));
+    let current = builder.message(&user("current"));
+    let current_answer = builder.message(&default_assistant("current answer"));
+    let entries = vec![start, branch_summary, current_read, current, current_answer];
+    let settings = CompactionSettings {
+        keep_recent_messages: 2.0,
+        ..DEFAULT_COMPACTION_SETTINGS
+    };
+
+    let preparation = prepare_compaction(&entries, settings)
+        .expect("compaction preparation succeeds")
+        .expect("compaction is needed");
+    let lists = compute_file_lists(&preparation.file_ops);
+
+    assert_eq!(lists.read_files.len(), 100);
+    assert_eq!(lists.read_files.first(), Some(&JsString::from("old/read-1.ts")));
+    assert_eq!(lists.read_files.last(), Some(&JsString::from("current.ts")));
+    assert!(preparation.file_ops.modified.is_empty());
+}
+
+#[test]
+fn retains_recent_file_operations_carried_from_a_compaction() {
+    let mut builder = EntryBuilder::new();
+    let old_user = builder.message(&user("old user"));
+    let old_answer = builder.message(&default_assistant("old answer"));
+    let first_kept = builder.message(&user("kept user"));
+    let kept_answer = builder.message(&default_assistant("kept answer"));
+    let previous_compaction = builder.entry(json!({
+        "type": "compaction",
+        "summary": "Earlier work",
+        "firstKeptEntryId": entry_id(&first_kept),
+        "tokensBefore": 100_000,
+        "details": {
+            "readFiles": (0..5_000).map(|index| format!("old/read-{index}.ts")).collect::<Vec<_>>(),
+            "modifiedFiles": (0..1_000).map(|index| format!("old/edit-{index}.ts")).collect::<Vec<_>>(),
+        },
+    }));
+    let continued = builder.message(&user("continue"));
+    let reread = builder.message(&tool_call_message("reread", "read", json!({"path":"old/read-0.ts"})));
+    let new_read = builder.message(&tool_call_message("new-read", "read", json!({"path":"new.ts"})));
+    let new_edit = builder.message(&tool_call_message("new-edit", "edit", json!({"path":"new-edit.ts"})));
+    let current = builder.message(&user("current"));
+    let current_answer = builder.message(&default_assistant("current answer"));
+    let entries = vec![
+        old_user,
+        old_answer,
+        first_kept,
+        kept_answer,
+        previous_compaction,
+        continued,
+        reread,
+        new_read,
+        new_edit,
+        current,
+        current_answer,
+    ];
+    let settings = CompactionSettings {
+        keep_recent_messages: 2.0,
+        ..DEFAULT_COMPACTION_SETTINGS
+    };
+
+    let preparation = prepare_compaction(&entries, settings)
+        .expect("compaction preparation succeeds")
+        .expect("compaction is needed");
+    let lists = compute_file_lists(&preparation.file_ops);
+
+    assert_eq!(lists.read_files.len(), 100);
+    assert_eq!(
+        &lists.read_files[lists.read_files.len() - 3..],
+        ["old/read-4999.ts", "old/read-0.ts", "new.ts"]
+    );
+    assert_eq!(lists.modified_files.len(), 100);
+    assert_eq!(lists.modified_files.last(), Some(&JsString::from("new-edit.ts")));
 }
 
 #[test]

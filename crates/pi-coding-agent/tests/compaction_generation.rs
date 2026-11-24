@@ -664,6 +664,52 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
     );
 }
 
+#[tokio::test]
+async fn carries_previous_summary_when_split_turn_has_no_history() {
+    let mut preparation = preparation();
+    preparation.messages_to_summarize.clear();
+    preparation.turn_prefix_messages = vec![user("retained suffix")];
+    preparation.is_split_turn = true;
+    preparation.previous_summary = Some(JsString::from(
+        "FIRST SUMMARY: user wants the parser refactored; deadline Friday.\n\n<read-files>\nold/read-0.ts\nstep-1.txt\n</read-files>",
+    ));
+    preparation.file_ops.read.clear();
+    preparation.file_ops.read.insert(JsString::from("old/read-0.ts"));
+    preparation.file_ops.read.insert(JsString::from("step-1.txt"));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![response(StopReason::Stop, "Prefix summary", None)],
+    );
+    let model = model();
+
+    let result = compact(
+        &preparation,
+        &model,
+        &CompactionSummaryOptions {
+            model: &model,
+            api_key: None,
+            headers: None,
+            custom_instructions: None,
+            signal: None,
+            thinking_level: None,
+            stream_fn: Some(&stream_fn),
+            env: None,
+            session_id: None,
+        },
+    )
+    .await
+    .expect("split compaction succeeds");
+
+    let summary = result.summary.to_utf8().expect("summary is UTF-8");
+    assert!(summary.contains("FIRST SUMMARY: user wants the parser refactored; deadline Friday."));
+    assert!(summary.contains("**Turn Context (split turn):**\n\nPrefix summary"));
+    assert!(!summary.contains("No prior history."));
+    assert_eq!(summary.matches("<read-files>").count(), 1);
+    assert_eq!(summary.matches("step-1.txt").count(), 1);
+    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+}
+
 #[test]
 fn value_round_trips_through_serde() {
     let value: Value = serde_json::to_value(CompactionSourceType::Local).expect("serialize");
