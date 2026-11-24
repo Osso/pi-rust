@@ -13513,6 +13513,54 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn coordination_question_reply_is_visible_and_compacted_when_hidden() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_hide_coordination_messages(true));
+                let message: AgentMessage = pi_js_compat::js_json::from_value(&pi_js_compat::js_json!({
+                    "role":"user",
+                    "content":"From:\n- session: abc\n- agent: main\n\nMessage:\nUser answered questions (request request-123):\n- Preferred model? → Kimi",
+                    "inputSource":"extension",
+                    "timestamp":0,
+                }))
+                .unwrap();
+
+                mode.add_message_to_chat(&message, false);
+                let frame = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
+                assert!(frame.contains("User answered questions:"), "{frame:?}");
+                assert!(frame.contains("Preferred model? → Kimi"), "{frame:?}");
+                assert!(!frame.contains("From:"), "{frame:?}");
+                assert!(!frame.contains("request-123"), "{frame:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn periodic_coordination_message_shows_only_the_audit_tag() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_hide_coordination_messages(false));
+                let message: AgentMessage = pi_js_compat::js_json::from_value(&pi_js_compat::js_json!({
+                    "role":"user",
+                    "content":"From:\n- agent: main\n\nMessage:\n[periodic-checks: complete]\nFull audit report follows",
+                    "inputSource":"extension",
+                    "timestamp":0,
+                }))
+                .unwrap();
+
+                mode.add_message_to_chat(&message, false);
+                let frame = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
+                assert!(frame.contains("[periodic-checks: complete]"), "{frame:?}");
+                assert!(!frame.contains("Full audit report follows"), "{frame:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn extension_dialog_restores_previous_editor_children_and_focus() {
         let local = tokio::task::LocalSet::new();
         local
