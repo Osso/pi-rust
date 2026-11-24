@@ -4,14 +4,16 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## What it must do
 
-- [ ] Start request serving only when the current session ID matches `supervisor.sessionId`; leave other sessions unrestricted.
-- [ ] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
-- [ ] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
-- [ ] When a question request needs user input, show the questions in the TUI and send each answer to the original requester; do not reply after the request is cancelled.
-- [ ] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
-- [ ] Register `inspect_session` for local and relayed read-only session inspection.
-- [ ] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
-- [ ] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles.
+- [x] Start request serving only when the current session ID matches `supervisor.sessionId`; leave other sessions unrestricted.
+- [x] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
+- [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
+- [x] Map each escalated-question answer to the original requester.
+- [ ] Verify the full question UI path, including display in the TUI and suppression of replies after cancellation.
+- [x] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
+- [x] Register `inspect_session` for local read-only session inspection.
+- [ ] Verify extension-level dispatch to relayed read-only session inspection.
+- [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
+- [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles.
 
 ## How it works
 
@@ -38,8 +40,8 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Known gaps (current cycle)
 
-- [ ] The escalated-question UI panel is not exercised end to end. Its current path sends a desktop notification; tests cover the reply mapping without invoking that user-visible side effect.
-- [ ] The extension tool's remote-host dispatch is not covered end to end; the underlying relay inspection is tested in `supervisor_inspect_session.rs`.
+- [ ] The escalated-question UI panel is not exercised end to end because the shared panel sends a desktop notification; answer mapping has unit coverage.
+- [ ] The extension tool's remote-host dispatch is not covered end to end; shared relay inspection passes in `supervisor_inspect_session.rs`.
 
 ## Out of scope
 
