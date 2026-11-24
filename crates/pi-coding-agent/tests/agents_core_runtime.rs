@@ -3835,6 +3835,130 @@ async fn wait_agent_excludes_explore_consultations_before_and_after_completion()
     );
 }
 
+fn finalize_test_child_without_projecting_terminal_outbox(
+    test: &TestDir,
+    store: &Arc<MultiAgentStore>,
+    agent: &AgentSnapshot,
+    terminal_lifecycle: &str,
+) -> AgentSnapshot {
+    use pi_coding_agent::core::lifecycle_coordinator::{FinalizeChildCommandInput, LifecycleCommandResult};
+
+    let ownership = pi_coding_agent::core::session_control_db::read_multi_agent_runtime_ownership(
+        &test.control_db_path,
+        &test.session_path,
+        &agent.id,
+    )
+    .expect("read runtime ownership")
+    .expect("runtime ownership");
+    let coordinator =
+        pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(store)
+            .expect("coordinator");
+    let finalized = coordinator
+        .finalize_child(&FinalizeChildCommandInput {
+            agent: agent.clone(),
+            ownership,
+            error: None,
+            result: Some(AgentResult {
+                summary: Some("external done".into()),
+                file_refs: None,
+                duration_ms: None,
+                tool_call_id: None,
+            }),
+            terminal_lifecycle: terminal_lifecycle.into(),
+        })
+        .expect("finalize child");
+    let LifecycleCommandResult::Ok { agent } = finalized else {
+        panic!("expected terminal child snapshot: {finalized:?}");
+    };
+    *agent
+}
+
+#[tokio::test]
+async fn wait_agent_projects_terminal_outbox_committed_before_wait_starts() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let child = seed_child(&store, &test, "external-child", "external-session");
+    let completed = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "completed");
+
+    assert_eq!(completed.lifecycle, AgentLifecycle::Completed);
+    assert_eq!(
+        store.get_agent(&child.id).expect("local child").lifecycle,
+        AgentLifecycle::Running
+    );
+
+    let waited = wait_agents(&store, &handles, None, Some(&ctx)).await.expect("wait");
+    let details = waited.details.expect("terminal details");
+    assert_eq!(details["agent"]["id"], json!(child.id));
+    assert_eq!(details["agent"]["lifecycle"], json!("completed"));
+    assert!(text(&waited).contains("external done"));
+    assert!(
+        store
+            .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Completed)
+            .expect("pending completions")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn consume_agent_wake_projects_terminal_outbox_before_consumption() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let child = seed_child(&store, &test, "external-child", "external-session");
+    let completed = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "completed");
+    let wake = pi_coding_agent::bundled_extensions::agents_core::wait_runtime::WaitNotificationsWake::Agent {
+        agent: Box::new(completed),
+    };
+
+    let consumed =
+        pi_coding_agent::bundled_extensions::agents_core::runtime::consume_notifications(&store, &wake, Some(&ctx))
+            .expect("consume terminal wake");
+    let details = consumed.details.expect("terminal details");
+    assert_eq!(details["message"]["fromAgentId"], json!(child.id));
+    assert_eq!(details["message"]["status"], json!("pending"));
+    assert!(text(&consumed).contains("external done"));
+    assert!(
+        store
+            .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Completed)
+            .expect("pending completions")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn wait_agent_matches_aborted_agent_to_its_failed_notification() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let child = seed_child(&store, &test, "aborted-child", "aborted-session");
+    let aborted = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "aborted");
+    store
+        .publish_terminal_outbox_snapshot(&aborted)
+        .expect("publish aborted terminal notice");
+    assert_eq!(aborted.lifecycle, AgentLifecycle::Aborted);
+    assert_eq!(
+        store
+            .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Failed)
+            .expect("pending failed notices")
+            .len(),
+        1
+    );
+
+    let waited = wait_agents(&store, &handles, None, Some(&ctx)).await.expect("wait");
+    let details = waited.details.expect("terminal details");
+    assert_eq!(details["agent"]["id"], json!(child.id));
+    assert_eq!(details["agent"]["lifecycle"], json!("aborted"));
+    assert!(
+        store
+            .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Failed)
+            .expect("pending failed notices")
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn wait_agent_consumes_pending_terminal_notification() {
     let test = test_dir();
