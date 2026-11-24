@@ -498,6 +498,7 @@ async fn registers_all_small_extensions_under_source_ids() {
             "debug",
             "multi-agent",
             "effort",
+            "exit",
             "loop",
             "run-plan",
             "safe",
