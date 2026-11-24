@@ -184,19 +184,24 @@ pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolR
     record_runtime_ownership(&valid, &committed);
     let (result, dispatched_agent_id) = dispatch_spawned_agent(&valid, committed)?;
     drop(valid.consultation_reservation.take());
-
-    if valid.consultation_parent.is_some() {
-        let dispatch = valid
-            .dispatches
-            .lock()
-            .map_err(|_| HandlerError::new("Explore consultation dispatch state is unavailable"))?
-            .get(&dispatched_agent_id)
-            .cloned();
-        if let Some(dispatch) = dispatch {
-            dispatch.await.map_err(HandlerError::new)?;
-        }
-    }
+    wait_for_consultation_dispatch(&valid, &dispatched_agent_id).await?;
     Ok(result)
+}
+
+async fn wait_for_consultation_dispatch(input: &ValidSpawnInput, agent_id: &JsString) -> Result<(), HandlerError> {
+    if input.consultation_parent.is_none() {
+        return Ok(());
+    }
+    let dispatch = input
+        .dispatches
+        .lock()
+        .map_err(|_| HandlerError::new("Explore consultation dispatch state is unavailable"))?
+        .get(agent_id)
+        .cloned();
+    if let Some(dispatch) = dispatch {
+        dispatch.await.map_err(HandlerError::new)?;
+    }
+    Ok(())
 }
 
 enum SpawnValidation {
