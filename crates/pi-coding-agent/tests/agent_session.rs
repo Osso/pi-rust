@@ -92,7 +92,7 @@ async fn model_registry(faux: &FauxProviderHandle) -> ModelRegistry {
 }
 
 fn model_registry_with_pool_config(faux: &FauxProviderHandle, models_path: JsString) -> ModelRegistry {
-    let runtime = ModelRegistry::create(AuthStorage::in_memory(auth_data()).unwrap(), Some(models_path)).unwrap();
+    let runtime = ModelRegistry::create(AuthStorage::in_memory(auth_data()), Some(models_path)).unwrap();
     scripted_registry::register_scripted_provider(&runtime, Arc::clone(&faux.provider));
     runtime
 }
