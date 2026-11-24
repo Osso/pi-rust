@@ -1544,23 +1544,26 @@ impl QueryActor {
                 Message::ToolResult(result) => Some(result),
                 _ => None,
             })
-            .map(|result| {
-                let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
-                Ok((
-                    result.tool_call_id.clone(),
-                    JsValue::object([
-                        ("content", super::convert::tool_result_to_mcp_content(&content)),
-                        ("isError", JsValue::Bool(result.is_error)),
-                    ]),
-                ))
-            })
-            .collect::<Result<Vec<_>, CallbackError>>()?;
-        for (id, result) in results.into_iter().rev() {
-            if let Some(request) = self.pending_calls.shift_remove(&id) {
+            .collect::<Vec<_>>();
+        for result in results.into_iter().rev() {
+            let id = &result.tool_call_id;
+            if id.is_empty() {
+                self.logs
+                    .as_ref()
+                    .map_err(|e| e.clone())?
+                    .debug("WARNING: tool result without toolCallId, cannot match")?;
+                continue;
+            }
+            let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
+            let mcp_result = JsValue::object([
+                ("content", super::convert::tool_result_to_mcp_content(&content)),
+                ("isError", JsValue::Bool(result.is_error)),
+            ]);
+            if let Some(request) = self.pending_calls.shift_remove(id) {
                 self.publish_pending_count();
-                self.send_mcp_response(&request, Ok(result), process).await?;
+                self.send_mcp_response(&request, Ok(mcp_result), process).await?;
             } else {
-                self.pending_results.insert(id, result);
+                self.pending_results.insert(id.clone(), mcp_result);
             }
         }
         Ok(())

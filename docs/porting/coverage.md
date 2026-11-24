@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 506, `gap` 23, `partial` 10, `todo` 307.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 508, `gap` 23, `partial` 11, `todo` 304.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -356,12 +356,12 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/convert.ts` | 234 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/diagnostics.ts` | 77 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/extension-registration.ts` | 326 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/extract-tool-results.ts` | 54 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/extract-tool-results.ts` | 54 | — | done | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content` | Empty-content normalization, empty toolCallId warning/ignore, context-order dispatch and tool-use-ID pairing tests pass. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/fresh-query.ts` | 355 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/index.ts` | 699 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/isolated-summary.ts` | 400 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/log-paths.ts` | 20 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/mcp-server.ts` | 88 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/mcp-server.ts` | 88 | — | partial | `provider.rs::control`, `mcp_result`, `send_mcp_response` | Valid handshake, null/whitespace schemas, tool-use-ID pairing and cancellation replies have offline coverage; full handshake error/notification matrix remains open. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/models.ts` | 174 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/native-prefix.ts` | 312 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/prompt-capture.ts` | 435 | — | todo | — | new on master |
@@ -374,7 +374,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/stream-dispatch.ts` | 119 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/stream-events.ts` | 595 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/ui-state.ts` | 8 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/usage.ts` | 56 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/usage.ts` | 56 | — | done | `stream.rs::update_usage`, `logging_stream.rs::debug_usage` | Partial counters, reasoning, cache percentage and supplied-model cost are covered by stream/debug tests. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-memory-enrich/src/index.ts` | 303 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_enrich.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_enrich.rs`; Re-pin whole-module audit at 4f9e6f8a4; per-extension serial queue, shutdown wait, 75s deadline, SIGTERM/1s SIGKILL grace and exact abort errors. Frozen registration/result differential and real-child queue/shutdown tests pass; [traceability](traceability/claude-memory-enrich.md). |
 | `coding-agent/extensions/claude-memory-session-end/src/index.ts` | 64 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_session_end.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_session_end.rs`; Detached index-file launch, pi-index.log messages, spawn-failure logging, unpersisted-session skip; unit + integration tests.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/codex-daybreak/src/index.ts` | 136 | — | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_daybreak.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_daybreak.rs`; Whole frozen module port; 13 differential command/restore/provider/model/payload cases, exact entries/status/output and UTF-16 values; [map](traceability/codex-daybreak.md). |

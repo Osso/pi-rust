@@ -538,7 +538,11 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     .expect("both MCP calls must be parked before Pi returns their results");
 
     context.messages.push(Message::Assistant(Box::new(first)));
-    for (tool_call_id, tool_name, text) in [("tool-b", "write", "result-b"), ("tool-a", "read", "result-a")] {
+    for (tool_call_id, tool_name, text) in [
+        ("", "read", "orphan-result"),
+        ("tool-b", "write", "result-b"),
+        ("tool-a", "read", "result-a"),
+    ] {
         context.messages.push(Message::ToolResult(ToolResultMessage {
             role: ToolResultRole::Tag,
             tool_call_id: tool_call_id.into(),
@@ -567,6 +571,9 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
             vec![String::from("rpc-a"), String::from("result-a")]
         ]
     );
+    let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
+    let warning = format!("[{module}] WARNING: tool result without toolCallId, cannot match\n");
+    assert_eq!(log.matches(&warning).count(), 1);
 }
 
 #[tokio::test]
