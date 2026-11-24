@@ -13,7 +13,7 @@ Current authority: pinned 52-line `coding-agent/src/modes/interactive/coordinati
 
 `compactCoordinationText` first recognizes the current session's answered/cancelled/failed `ask_questions` replies and removes the mailbox envelope and request ID. `isCoordinationMessage` keeps those replies outside the hidden coordination wrapper. For other coordination messages, exactly one `From:` line plus a first body line matching `[periodic-checks: …]` compacts display to that tag; all other text stays unchanged. Rust uses `JsString`/`JsRegex` and applies the helper before user-message/skill rendering. Editor history still receives the original text.
 
-Current proof: `suite_core_1 coordination_visibility::` passes 3/3 (existing classifier differential, raw-envelope test, and the new two-case compaction test). Interactive UI tests pass 3/3: question reply visible with hiding enabled, periodic audit tag-only, and existing hide/reveal. UI/agent Clippy, `cargo check`, formatting, and source inventory pass. No frozen differential corpus was added for this non-persistence row.
+Current proof: `suite_core_1 coordination_visibility::` passes 3/3 (existing classifier differential, raw-envelope test, and the new two-case compaction test). Interactive UI tests pass 3/3: question reply visible with hiding enabled, periodic audit tag-only, and existing hide/reveal. UI/agent Clippy, `cargo check`, and formatting pass. Source inventory passes with 846 rows, done 533 / gap 23 / partial 10 / todo 280. No frozen differential corpus was added for this non-persistence row.
 
 ## Source queue boundary
 
