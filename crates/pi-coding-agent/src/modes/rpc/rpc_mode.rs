@@ -162,19 +162,21 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
             resume_interrupted_session(&state);
             loop {
                 tokio::select! {
-                    line = receiver.recv() => {
-                        let Some(line) = line else {
+                    line = receiver.recv() => match line {
+                        Some(line) => {
+                            let state = Arc::clone(&state);
+                            tokio::task::spawn_local(async move {
+                                handle_input_line(&state, line).await;
+                            });
+                        }
+                        None => {
                             // Frozen detachInput removes onInputEnd. Detaching our reader also closes
                             // this channel; only an attached input subscription can report real EOF.
                             if lock(&state.input).is_some() {
                                 shutdown(&state, 0, None).await;
                             }
                             std::future::pending::<()>().await;
-                        };
-                        let state = Arc::clone(&state);
-                        tokio::task::spawn_local(async move {
-                            handle_input_line(&state, line).await;
-                        });
+                        }
                     }
                     _ = state.shutdown_wake.notified() => {
                         check_shutdown_requested(&state).await;
