@@ -121,6 +121,11 @@ class SandboxTests(unittest.TestCase):
         self.run_guard(command)
         self.run_guard(["/usr/bin/python3", str(GUARD), "--", *command])
 
+    def test_installed_pyrun_launcher_starts_inside_guard(self):
+        executable = shutil.which("pyrun-jsonl")
+        self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")
+        self.run_guard([executable, "--help"])
+
     def test_installed_standalone_python_starts_with_hash_randomization(self):
         executable = shutil.which("pyrun-jsonl")
         self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")

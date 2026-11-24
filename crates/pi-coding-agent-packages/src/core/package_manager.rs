@@ -1241,10 +1241,11 @@ impl DefaultPackageManager {
             let mut next_packages = current_packages.clone();
             next_packages[index] = match existing {
                 PackageSource::Name(_) => PackageSource::Name(normalized_source),
-                PackageSource::Filter(filter) => PackageSource::Filter(PackageFilter {
-                    source: normalized_source,
-                    ..filter.clone()
-                }),
+                PackageSource::Filter(filter) => {
+                    let mut filter = filter.as_ref().clone();
+                    filter.source = normalized_source;
+                    PackageSource::Filter(Box::new(filter))
+                }
             };
             self.set_packages_for_scope(scope, next_packages);
             return Ok(true);

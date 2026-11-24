@@ -103,6 +103,11 @@ async fn round_trips_a_durable_request_and_exact_identity_response() {
         invalid.body = js_json::stringify_lossless(&body).into();
         assert_eq!(parse_detached_pyrun_bridge_request(&invalid), None);
     }
+    for body in ["null", "[]", "true", "1", "\"request\"", "{}"] {
+        let mut invalid = message.clone();
+        invalid.body = body.into();
+        assert_eq!(parse_detached_pyrun_bridge_request(&invalid), None, "body: {body}");
+    }
 
     enqueue_detached_pyrun_bridge_response(EnqueueDetachedPyrunBridgeResponseInput {
         control_db_path: control_db_path.clone().into(),
