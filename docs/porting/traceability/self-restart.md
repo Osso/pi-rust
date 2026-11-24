@@ -150,4 +150,12 @@ VERIFIED: `self_restart` passes 25/25 (`/tmp/pi-rust-repin2/storage5/self-restar
 
 UNVERIFIED: the source/native default exec-in-place comparison did not reach its assertions because the frozen oracle requires Node v26.11.1 and this host ran v26.13.0 (`self-restart-self-restart-process-env.log`). No behavior claim follows from that environment failure.
 
-GAP: the new pinned SIGHUP held-turn end-to-end regression is not mirrored as a native interactive-process test. Existing marker persistence, continuation predicates, RPC restored-session continuation and default process-restart tests do not prove that exact interactive signal path. Keep the `self-restart.ts` row partial until that path is audited or classified.
+
+
+## Linux SIGHUP held-turn continuation (2026-11-24)
+
+VERIFIED: pinned `interactive-mode.ts` calls `restartProcess({ fromSignal: true, notice: "Pi restarted on SIGHUP. Continue the session." })` for SIGHUP; `restartProcess` forwards the notice to the runtime. The new native process test uses only a local provider and private `systemctl` stub.
+
+RED: the process test observed the initial held request, sent SIGHUP, observed the provider connection close, then timed out without a continuation request. The PTY output showed the restarted interactive session returned to its prompt. Log: `/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-test-diagnostic.log`.
+
+Root cause: native `restart_from_signal` passed `None` as the notice, unlike the pinned source. The handler now passes the exact notice literal. The targeted process test must pass before this slice closes. `UNVERIFIED-host`: the Node v26.11.1 source/native exec-in-place oracle still cannot run on host Node v26.13.0.

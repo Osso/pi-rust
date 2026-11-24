@@ -11467,7 +11467,8 @@ impl InteractiveMode {
 
     async fn restart_from_signal(&self) {
         self.theme_controller.borrow_mut().disable_auto_sync();
-        let result = self.runtime.clone().restart(None, true).await;
+        let notice = JsString::from("Pi restarted on SIGHUP. Continue the session.");
+        let result = self.runtime.clone().restart(Some(&notice), true).await;
         // `void this.restartProcess(...)`: a rejection is an uncaught exception.
         if let Err(error) = result {
             crate::utils::uncaught::throw_callback_uncaught(error);
