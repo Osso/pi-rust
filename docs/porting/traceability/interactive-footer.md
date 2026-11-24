@@ -54,4 +54,4 @@ Final typed crash-policy16-case actual-source/private-process matrix GREEN: stat
 
 ## Re-pin 258073c32
 
-The complete source audit found no new realistic user-visible difference. The `dispose()` method difference remains API shape only: it is a source no-op, the Rust cleanup path acts on the footer instance, and provider cleanup owns watcher disposal. Current checkout proof: `footer_usage_override_truthiness_and_lifecycle_match_frozen` passes 1/1 across 31 full-render source sequences. The existing focused raw-path, status, and native proofs above remain in the trace.
+The complete source audit found no new realistic user-visible difference. The `dispose()` method difference remains API shape only: it is a source no-op, the Rust cleanup path acts on the footer instance, and provider cleanup owns watcher disposal. Current checkout proof: `footer_usage_override_truthiness_and_lifecycle_match_frozen` passes 1/1 across 31 full-render source sequences. The existing focused raw-path, status, and native proofs above remain in the trace. Source inventory passes with 846 rows, done 531 / gap 23 / partial 10 / todo 282.
