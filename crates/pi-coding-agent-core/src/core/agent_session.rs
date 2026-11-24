@@ -1666,31 +1666,26 @@ impl AgentSession {
         )));
     }
 
-    fn configured_compaction_threshold_reached(&self) -> Result<bool, AgentSessionError> {
-        let settings = compaction_settings(&self.inner.settings_manager)?;
-        if settings.threshold_tokens.is_none() {
-            return Ok(false);
-        }
-        let Some(usage) = self.get_context_usage() else {
-            return Ok(false);
-        };
-        crate::core::compaction::should_compact(
-            usage.tokens,
-            usage.context_window,
-            &crate::core::compaction::CompactionSettings {
-                enabled: true,
-                ..settings
-            },
-            self.model().auto_compaction_threshold,
-        )
-        .map_err(|failure| error(failure.message().clone()))
-    }
-
     async fn compact_for_next_turn(
         &self,
         mut turn: PrepareNextTurnContext,
     ) -> Result<PrepareNextTurnContext, AgentSessionError> {
-        if self.configured_compaction_threshold_reached()? {
+        let settings = compaction_settings(&self.inner.settings_manager)?;
+        let usage = self.get_context_usage();
+        let threshold_reached = match usage.as_ref() {
+            Some(usage) if settings.threshold_tokens.is_some() => crate::core::compaction::should_compact(
+                usage.tokens,
+                usage.context_window,
+                &crate::core::compaction::CompactionSettings {
+                    enabled: true,
+                    ..settings
+                },
+                self.model().auto_compaction_threshold,
+            )
+            .map_err(|failure| error(failure.message().clone()))?,
+            _ => false,
+        };
+        if threshold_reached {
             let identity = self
                 .find_last_assistant_message_with_identity()
                 .map(|(_, identity)| identity);
@@ -1698,6 +1693,10 @@ impl AgentSession {
         } else if self.has_ready_background_compaction()? {
             self.run_auto_compaction("threshold", false, false).await?;
         } else {
+            if let Some(usage) = usage.filter(|usage| usage.tokens != 0.0) {
+                self.start_background_compaction(usage.tokens, usage.context_window)
+                    .await?;
+            }
             return Ok(turn);
         }
         turn.context.messages = self.messages();
@@ -3755,6 +3754,7 @@ impl AgentSession {
             }
             if let AgentMessage::Assistant(assistant) = message {
                 self.start_background_compaction_during_tool_turn(assistant)
+                    .await
                     .map_err(|failure| AgentError::new(failure.message()))?;
             }
         }
@@ -3942,7 +3942,7 @@ impl AgentSession {
             .map_err(|error| AgentError::new(error.message))
     }
 
-    fn start_background_compaction_during_tool_turn(
+    async fn start_background_compaction_during_tool_turn(
         &self,
         message: &AssistantMessage,
     ) -> Result<(), AgentSessionError> {
@@ -3950,7 +3950,7 @@ impl AgentSession {
             return Ok(());
         }
         let model = self.inner.agent.model();
-        if message.provider != model.provider || message.model != model.id {
+        if !self.inner.model_registry.is_message_from_model(message, &model) {
             return Ok(());
         }
         let context_window = model.context_window;
@@ -3972,7 +3972,7 @@ impl AgentSession {
         {
             return Ok(());
         }
-        self.start_background_compaction(context_tokens, context_window)
+        self.start_background_compaction(context_tokens, context_window).await
     }
 
     fn compaction_retry_cooldown_active(&self) -> bool {
@@ -3997,7 +3997,11 @@ impl AgentSession {
         lock(&self.inner.compaction_retry).clear();
     }
 
-    fn start_background_compaction(&self, context_tokens: f64, context_window: f64) -> Result<(), AgentSessionError> {
+    async fn start_background_compaction(
+        &self,
+        context_tokens: f64,
+        context_window: f64,
+    ) -> Result<(), AgentSessionError> {
         let now_ms = pi_js_compat::date::js_now_millis();
         if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
             return Ok(());
@@ -4046,11 +4050,15 @@ impl AgentSession {
         static NEXT_BACKGROUND_COMPACTION_TOKEN: AtomicU64 = AtomicU64::new(1);
         let token = NEXT_BACKGROUND_COMPACTION_TOKEN.fetch_add(1, Ordering::SeqCst);
         let weak = Arc::downgrade(&self.inner);
+        let (start_dispatched, start_dispatched_receiver) = tokio::sync::oneshot::channel();
         let generation = async move {
             let Some(inner) = weak.upgrade() else {
+                let _ = start_dispatched.send(());
                 return;
             };
-            AgentSession { inner }.generate_background_compaction(token).await;
+            AgentSession { inner }
+                .generate_background_compaction(token, start_dispatched)
+                .await;
         }
         .boxed()
         .shared();
@@ -4076,27 +4084,51 @@ impl AgentSession {
         };
         *lock(&self.inner.background_compaction_cache) = Some(cache);
         tokio::spawn(generation);
+        start_dispatched_receiver
+            .await
+            .map_err(|_| error("Background compaction stopped before startup"))?;
         Ok(())
     }
 
-    async fn generate_background_compaction(&self, token: u64) {
+    async fn generate_background_compaction(&self, token: u64, start_dispatched: tokio::sync::oneshot::Sender<()>) {
         let Some(cache) = lock(&self.inner.background_compaction_cache)
             .as_ref()
             .filter(|cache| cache.token == token)
             .cloned()
         else {
+            let _ = start_dispatched.send(());
             return;
         };
         let model = self.inner.agent.model();
         let runner = cache.runner.clone();
-        let mut start = ExtensionEvent::BackgroundCompactionStart(
-            crate::core::extensions::types::BackgroundCompactionStartEvent {},
-        );
-        runner.emit(&mut start).await;
+        Self::emit_background_compaction_start(&runner, start_dispatched).await;
         self.generate_background_compaction_inner(cache, model).await;
         let mut end =
             ExtensionEvent::BackgroundCompactionEnd(crate::core::extensions::types::BackgroundCompactionEndEvent {});
         runner.emit(&mut end).await;
+    }
+
+    /// Poll the start handlers before the next provider request, without waiting for a pending handler to finish.
+    async fn emit_background_compaction_start(
+        runner: &crate::core::extensions::ExtensionRunner,
+        start_dispatched: tokio::sync::oneshot::Sender<()>,
+    ) {
+        let mut event = ExtensionEvent::BackgroundCompactionStart(
+            crate::core::extensions::types::BackgroundCompactionStartEvent {},
+        );
+        let mut emission = Box::pin(runner.emit(&mut event));
+        let mut start_dispatched = Some(start_dispatched);
+        let first_poll = futures_util::future::poll_fn(|context| {
+            let poll = std::future::Future::poll(emission.as_mut(), context);
+            if let Some(start_dispatched) = start_dispatched.take() {
+                let _ = start_dispatched.send(());
+            }
+            std::task::Poll::Ready(poll)
+        })
+        .await;
+        if first_poll.is_pending() {
+            emission.await;
+        }
     }
 
     async fn generate_background_compaction_inner(&self, cache: BackgroundCompactionCache, model: Model) {
@@ -4379,7 +4411,9 @@ impl AgentSession {
         self.write_last_assistant_control_message(message);
         let mut message = message.clone();
         self.track_duplicate_assistant_turn(&mut message);
-        if message.stop_reason != StopReason::Error {
+        let context_window = self.inner.agent.model().context_window;
+        let is_context_overflow = pi_ai::utils::overflow::is_context_overflow(&message, Some(context_window));
+        if message.stop_reason != StopReason::Error && !is_context_overflow {
             self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
         }
         if message.stop_reason != StopReason::Length {
@@ -5465,7 +5499,7 @@ impl AgentSession {
         let Some(enabled_models) = enabled_models.filter(|models| !models.is_empty()) else {
             return Ok(Vec::new());
         };
-        let resolved = resolve_model_scope(&enabled_models, &self.inner.model_registry).await?;
+        let resolved = resolve_model_scope(&enabled_models, &self.inner.model_registry, None).await?;
         self.filter_narrow_model_scope(resolved).await
     }
 
@@ -6307,6 +6341,7 @@ impl AgentSession {
             .compact_with_settings(
                 custom_instructions,
                 &abort,
+                &controller_abort,
                 was_running_agent_turn,
                 started_at,
                 "manual",
@@ -6382,12 +6417,16 @@ impl AgentSession {
         custom_instructions: Option<&JsString>,
         reason: &str,
         abort: &AbortSignal,
+        controller_abort: &AbortController,
     ) -> Result<Option<crate::core::compaction::CompactionResult>, AgentSessionError> {
         let mut extension_compaction = match self
             .emit_session_before_compact_event(preparation, path_entries, custom_instructions, reason, false, abort)
             .await
         {
-            CompactionExtensionDecision::Cancel => return Err(error("Compaction cancelled")),
+            CompactionExtensionDecision::Cancel => {
+                controller_abort.abort(None);
+                return Err(error("Compaction cancelled"));
+            }
             CompactionExtensionDecision::None => None,
             CompactionExtensionDecision::Compaction(compaction) => Some(*compaction),
         };
@@ -6402,7 +6441,10 @@ impl AgentSession {
         )
         .await
         {
-            CompactionExtensionDecision::Cancel => return Err(error("Compaction cancelled")),
+            CompactionExtensionDecision::Cancel => {
+                controller_abort.abort(None);
+                return Err(error("Compaction cancelled"));
+            }
             CompactionExtensionDecision::None => {}
             CompactionExtensionDecision::Compaction(compaction) => extension_compaction = Some(*compaction),
         }
@@ -6413,6 +6455,7 @@ impl AgentSession {
         &self,
         custom_instructions: Option<&JsString>,
         abort: &AbortSignal,
+        controller_abort: &AbortController,
         was_running_agent_turn: bool,
         started_at: i64,
         reason: &str,
@@ -6437,7 +6480,14 @@ impl AgentSession {
             return Err(error("Nothing to compact (session too small)"));
         };
         let extension_compaction = self
-            .resolve_extension_compaction(&preparation, &path_entries, custom_instructions, reason, abort)
+            .resolve_extension_compaction(
+                &preparation,
+                &path_entries,
+                custom_instructions,
+                reason,
+                abort,
+                controller_abort,
+            )
             .await?;
         let from_extension = extension_compaction.is_some();
         let compact_result = match extension_compaction {
@@ -6690,7 +6740,7 @@ impl AgentSession {
             return None;
         }
         let model = self.inner.agent.model();
-        if message.provider != model.provider || message.model != model.id {
+        if !self.inner.model_registry.is_message_from_model(&message, &model) {
             return None;
         }
         if self.idle_message_precedes_compaction(&message, &identity) {
@@ -6767,7 +6817,10 @@ impl AgentSession {
         }
         let model = self.inner.agent.model();
         let context_window = model.context_window;
-        let same_model = assistant_message.provider == model.provider && assistant_message.model == model.id;
+        let same_model = self
+            .inner
+            .model_registry
+            .is_message_from_model(assistant_message, &model);
         let branch = lock(&self.inner.session_manager).get_branch(None);
         let compaction_entry = get_latest_compaction_entry(&branch).cloned();
         let assistant_entry_id =
@@ -6863,7 +6916,7 @@ impl AgentSession {
         if self.has_ready_background_compaction()? {
             return self.run_auto_compaction("threshold", false, false).await;
         }
-        self.start_background_compaction(context_tokens, context_window)?;
+        self.start_background_compaction(context_tokens, context_window).await?;
         Ok(false)
     }
 
@@ -6917,14 +6970,26 @@ impl AgentSession {
             return Ok(false);
         };
         let source_hint = self.get_compaction_source_hint(reason, will_retry).await;
+        let controller_abort = AbortController::new();
+        let abort = controller_abort.signal();
+        *lock(&self.inner.auto_compaction_abort_controller) = Some(controller_abort.clone());
         self.emit(AgentSessionEvent::CompactionStart(CompactionStartEvent {
             event_type: "compaction_start",
             reason: reason.to_owned(),
             source_hint,
         }));
-        let controller_abort = AbortController::new();
-        let abort = controller_abort.signal();
-        *lock(&self.inner.auto_compaction_abort_controller) = Some(controller_abort.clone());
+        if abort.aborted() {
+            self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+                event_type: "compaction_end",
+                reason: reason.to_owned(),
+                result: None,
+                aborted: true,
+                will_retry: false,
+                error_message: None,
+            })));
+            self.clear_auto_compaction_controller(&controller_abort);
+            return Ok(false);
+        }
         let started_at = now_millis();
         let mut extension_compaction = cached.as_ref().and_then(|cache| cache.compaction.clone());
         let mut from_extension = cached.as_ref().is_some_and(|cache| cache.from_extension);
@@ -7401,6 +7466,12 @@ impl AgentSession {
         target_id: &JsString,
         options: NavigateTreeOptions,
     ) -> Result<NavigateTreeResult, AgentSessionError> {
+        if self.is_compacting() {
+            return Err(error(
+                "Wait for the current compaction or tree navigation to finish before navigating the session tree.",
+            ));
+        }
+        let turn_start_guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
             return Err(error(
                 "Wait for the current response to finish before navigating the session tree.",
@@ -7597,6 +7668,8 @@ impl AgentSession {
         self.inner
             .agent
             .set_messages_with_identities(session_context.messages, identities)?;
+        self.schedule_idle_compaction();
+        drop(turn_start_guard);
         let mut event = crate::core::extensions::types::ExtensionEvent::SessionTree(
             crate::core::extensions::types::SessionTreeEvent {
                 new_leaf_id: lock(&self.inner.session_manager).get_leaf_id().cloned(),

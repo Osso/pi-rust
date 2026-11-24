@@ -180,6 +180,7 @@ pub use crate::core::messages::convert_to_llm;
 pub use crate::core::model_registry::ModelRegistry;
 pub use crate::core::model_resolver::ModelScopeDiagnostic;
 pub use crate::core::model_resolver::ResolveCliModelResult;
+pub use crate::core::model_resolver::ResolveModelScopeOptions;
 pub use crate::core::model_resolver::ResolveModelScopeResult;
 pub use crate::core::model_resolver::ScopedModel;
 pub use crate::core::model_resolver::resolve_cli_model;

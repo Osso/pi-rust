@@ -1,0 +1,677 @@
+//! Registry-owned model pools and pre-output provider failover.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::Duration;
+
+use indexmap::IndexMap;
+use pi_ai::compat::{self, ApiProvider};
+use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions, StreamOptions};
+use pi_ai::types::{
+    AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, ModelCost, ModelThinkingLevel, ProviderEnv,
+    ProviderHeaders, StopReason, ThinkingLevelMap,
+};
+use pi_ai::utils::event_stream::{
+    AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
+};
+use pi_ai::utils::provider_retry::DEFAULT_MAX_RETRY_DELAY_MS;
+use pi_ai::utils::retry::{is_quota_exhaustion_error, is_rate_limit_error};
+use pi_js_compat::abort::{AbortSignal, AbortSubscription};
+use pi_js_compat::js_format;
+use pi_js_compat::js_json::JsString;
+use tokio::time::Instant;
+
+use super::{ModelRegistry, RegistryState, ResolvedRequestAuth};
+
+pub const POOL_EXHAUSTION_COOLDOWN_MS: u64 = 15 * 60 * 1000;
+pub const POOL_RATE_LIMIT_COOLDOWN_MS: u64 = 60 * 1000;
+
+pub(super) type PoolConfigs = IndexMap<String, Vec<String>>;
+
+pub type PoolMemberStream = Arc<
+    dyn Fn(
+            Model,
+            Context,
+            Option<SimpleStreamOptions>,
+            ResolvedRequestAuth,
+        ) -> BoxFuture<'static, Result<AssistantMessageEventStream, CallbackError>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
+pub(super) struct ModelPools {
+    owner: Arc<PoolOwner>,
+}
+
+struct PoolOwner {
+    id: u64,
+    members: Mutex<HashMap<String, Vec<Model>>>,
+    cooldowns: Mutex<HashMap<String, MemberCooldown>>,
+    auth_storage: crate::core::auth_storage::AuthStorage,
+    registry_state: Weak<Mutex<RegistryState>>,
+}
+
+#[derive(Clone, Copy)]
+struct MemberCooldown {
+    until: Option<Instant>,
+    rate_limited: bool,
+}
+
+struct PoolRequest {
+    model: Model,
+    context: Context,
+    options: Option<SimpleStreamOptions>,
+    stream_member: PoolMemberStream,
+    sender: AssistantMessageEventSender,
+    active: Arc<Mutex<Model>>,
+}
+
+struct FirstMemberOutput {
+    starts: Vec<AssistantMessageEvent>,
+    event: Option<AssistantMessageEvent>,
+}
+
+static NEXT_POOL_OWNER_ID: AtomicU64 = AtomicU64::new(1);
+static POOL_OWNERS: OnceLock<Mutex<HashMap<u64, Weak<PoolOwner>>>> = OnceLock::new();
+
+fn owners() -> &'static Mutex<HashMap<u64, Weak<PoolOwner>>> {
+    POOL_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl ModelPools {
+    pub(super) fn new(
+        auth_storage: crate::core::auth_storage::AuthStorage,
+        registry_state: &Arc<Mutex<RegistryState>>,
+    ) -> Self {
+        let id = NEXT_POOL_OWNER_ID.fetch_add(1, Ordering::Relaxed);
+        let owner = Arc::new(PoolOwner {
+            id,
+            members: Mutex::new(HashMap::new()),
+            cooldowns: Mutex::new(HashMap::new()),
+            auth_storage,
+            registry_state: Arc::downgrade(registry_state),
+        });
+        let mut owners = lock(owners());
+        owners.retain(|_, owner| owner.strong_count() > 0);
+        owners.insert(id, Arc::downgrade(&owner));
+        Self { owner }
+    }
+
+    pub(super) fn configure(&self, pools: &PoolConfigs, models: &[Model]) -> (Vec<Model>, Vec<JsString>) {
+        let mut members_by_pool = HashMap::new();
+        let mut pool_models = Vec::new();
+        let mut errors = Vec::new();
+
+        for (name, references) in pools {
+            let members: Vec<Model> = references
+                .iter()
+                .filter_map(|reference| resolve_member(reference, models))
+                .collect();
+            if members.is_empty() {
+                errors.push(js_format!(
+                    "Pool \"{}\": no members resolve in the model registry.",
+                    name
+                ));
+                continue;
+            }
+            let mut pool_model = create_pool_model(name, &members);
+            pool_model.properties.set_runtime_pool_owner_id(self.owner.id);
+            members_by_pool.insert(name.clone(), members);
+            pool_models.push(pool_model);
+        }
+
+        *lock(&self.owner.members) = members_by_pool;
+        register_pool_api();
+        (pool_models, errors)
+    }
+
+    pub(super) fn get_members(&self, model: &Model) -> Vec<Model> {
+        if model.provider != "pool" {
+            return Vec::new();
+        }
+        lock(&self.owner.members).get(&model.id).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn has_configured_auth(&self, model: &Model) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
+        for member in self.get_members(model) {
+            let state = self.owner.registry_state.upgrade().ok_or_else(|| {
+                pi_js_compat::node_error::NativeNodeError::new("Error", "Model registry is no longer available")
+            })?;
+            if ModelRegistry::has_configured_auth_from_state(&self.owner.auth_storage, &state, &member)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn stream(
+        &self,
+        model: Model,
+        context: Context,
+        options: Option<SimpleStreamOptions>,
+        stream_member: Option<PoolMemberStream>,
+    ) -> AssistantMessageEventStream {
+        let (sender, stream) = create_assistant_message_event_stream();
+        let active = Arc::new(Mutex::new(model.clone()));
+        let signal = options
+            .as_ref()
+            .and_then(|options| options.stream.request.signal.clone());
+        let subscription = match signal.as_ref() {
+            Some(signal) => match subscribe_abort(signal, &active, &sender) {
+                Ok(Some(subscription)) => Some(subscription),
+                Ok(None) => return stream,
+                Err(()) => {
+                    sender.push(create_error_event(
+                        &model,
+                        "Request aborted".into(),
+                        ErrorReason::Aborted,
+                    ));
+                    return stream;
+                }
+            },
+            None => None,
+        };
+        let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
+            sender.push(create_error_event(
+                &model,
+                format!("Pool \"{}\": no async runtime available.", model.id).into(),
+                ErrorReason::Error,
+            ));
+            return stream;
+        };
+        let request = PoolRequest {
+            model,
+            context,
+            options,
+            stream_member: stream_member.unwrap_or_else(default_member_stream),
+            sender: sender.clone(),
+            active: Arc::clone(&active),
+        };
+        let pools = self.clone();
+        handle.spawn(async move {
+            if let Err(error) = pools.route_members(request).await {
+                let active = lock(&active).clone();
+                sender.push(create_error_event(&active, error, ErrorReason::Error));
+            }
+            sender.end(None);
+            drop(subscription);
+        });
+        stream
+    }
+
+    async fn route_members(&self, request: PoolRequest) -> Result<(), JsString> {
+        let max_retry_delay_ms = request
+            .options
+            .as_ref()
+            .and_then(|options| options.stream.request.max_retry_delay_ms)
+            .unwrap_or(DEFAULT_MAX_RETRY_DELAY_MS);
+        let mut last_error = None;
+        let mut last_rate_limit_error = None;
+
+        for member in self.get_members(&request.model) {
+            let auth = self.resolve_available_member(&member).await?;
+            if is_aborted(request.options.as_ref()) {
+                return Ok(());
+            }
+            let Some(auth) = auth else {
+                continue;
+            };
+            *lock(&request.active) = member.clone();
+            let input = (request.stream_member)(member.clone(), request.context.clone(), request.options.clone(), auth)
+                .await
+                .map_err(|error| error.message)?;
+            let Some(rotation_error) = forward_member(
+                &member,
+                input,
+                &request.sender,
+                request
+                    .options
+                    .as_ref()
+                    .and_then(|options| options.stream.request.signal.as_ref()),
+                max_retry_delay_ms,
+            )
+            .await?
+            else {
+                return Ok(());
+            };
+            let cooldown = match &rotation_error {
+                AssistantMessageEvent::Error { error, .. } => member_cooldown(error, max_retry_delay_ms),
+                _ => return Err("pool rotation requires an error event".into()),
+            };
+            last_error = Some(rotation_error.clone());
+            if cooldown.rate_limited {
+                last_rate_limit_error = last_error.clone();
+            }
+            lock(&self.owner.cooldowns).insert(member_key(&member), cooldown);
+        }
+
+        let event = self
+            .rate_limited_pool_error(&request.model, last_rate_limit_error.as_ref())
+            .or(last_error)
+            .unwrap_or_else(|| {
+                create_error_event(
+                    &request.model,
+                    format!("Pool \"{}\": no eligible members available.", request.model.id).into(),
+                    ErrorReason::Error,
+                )
+            });
+        request.sender.push(event);
+        Ok(())
+    }
+
+    async fn resolve_available_member(&self, member: &Model) -> Result<Option<ResolvedRequestAuth>, JsString> {
+        let now = Instant::now();
+        if lock(&self.owner.cooldowns)
+            .get(&member_key(member))
+            .is_some_and(|cooldown| is_cooling_down(*cooldown, now))
+        {
+            return Ok(None);
+        }
+        let state = self
+            .owner
+            .registry_state
+            .upgrade()
+            .ok_or_else(|| JsString::from("Model registry is no longer available"))?;
+        let configured = ModelRegistry::has_configured_auth_from_state(&self.owner.auth_storage, &state, member)
+            .map_err(|error| error.message.clone())?;
+        if !configured {
+            return Ok(None);
+        }
+        let auth = ModelRegistry::resolve_request_auth_from_state(&self.owner.auth_storage, &state, member)
+            .await
+            .map_err(|error| error.message)?;
+        Ok(matches!(auth, ResolvedRequestAuth::Ok { .. }).then_some(auth))
+    }
+
+    fn rate_limited_pool_error(
+        &self,
+        model: &Model,
+        last_rate_limit_error: Option<&AssistantMessageEvent>,
+    ) -> Option<AssistantMessageEvent> {
+        let now = Instant::now();
+        let mut earliest_wait = None;
+        for member in self.get_members(model) {
+            let cooldown = lock(&self.owner.cooldowns).get(&member_key(&member)).copied();
+            let Some(cooldown) = cooldown.filter(|cooldown| cooldown.rate_limited) else {
+                continue;
+            };
+            let wait = remaining_cooldown(cooldown, now)?;
+            if wait.is_zero() {
+                continue;
+            }
+            earliest_wait = Some(earliest_wait.map_or(wait, |earliest: Duration| earliest.min(wait)));
+        }
+        let retry_after = earliest_wait?;
+        let retry_after_ms = retry_after.as_secs_f64() * 1000.0;
+        let last_message = last_rate_limit_error.and_then(error_message_from_event);
+        let suffix = last_message
+            .filter(|message| !message.is_empty())
+            .map(|message| js_format!(" Last error: {}", message))
+            .unwrap_or_default();
+        let seconds = (retry_after_ms / 1000.0).ceil();
+        let mut event = create_error_event(
+            model,
+            js_format!(
+                "Pool \"{}\": every member is rate limited or out of quota; the next frees in {}s.{}",
+                model.id,
+                pi_js_compat::number::js_number_to_string(seconds),
+                suffix
+            ),
+            ErrorReason::Error,
+        );
+        if let AssistantMessageEvent::Error { error, .. } = &mut event {
+            error.retry_after_ms = Some(retry_after_ms);
+        }
+        Some(event)
+    }
+}
+
+fn resolve_member(reference: &str, models: &[Model]) -> Option<Model> {
+    let (provider, id) = reference.split_once('/')?;
+    if provider.is_empty() {
+        return None;
+    }
+    models
+        .iter()
+        .find(|model| model.provider == provider && model.id == id && model.provider != "pool" && model.api != "pool")
+        .cloned()
+}
+
+fn create_pool_model(name: &str, members: &[Model]) -> Model {
+    let first = &members[0];
+    let mut thinking_level_map = ThinkingLevelMap::new();
+    let levels = [
+        (ModelThinkingLevel::Off, "off"),
+        (ModelThinkingLevel::Minimal, "minimal"),
+        (ModelThinkingLevel::Low, "low"),
+        (ModelThinkingLevel::Medium, "medium"),
+        (ModelThinkingLevel::High, "high"),
+        (ModelThinkingLevel::Xhigh, "xhigh"),
+        (ModelThinkingLevel::Max, "max"),
+        (ModelThinkingLevel::Ultra, "ultra"),
+    ];
+    let member_levels: Vec<_> = members
+        .iter()
+        .map(pi_ai::models::get_supported_thinking_levels)
+        .collect();
+    for (level, name) in levels {
+        let value = member_levels
+            .iter()
+            .all(|supported| supported.contains(&level))
+            .then(|| JsString::from(name));
+        thinking_level_map.insert(level, value);
+    }
+    let input = first
+        .input
+        .iter()
+        .copied()
+        .filter(|modality| members.iter().all(|member| member.input.contains(modality)))
+        .collect();
+    Model {
+        id: name.to_owned(),
+        name: format!("Pool {name}").into(),
+        api: "pool".to_owned(),
+        provider: "pool".to_owned(),
+        base_url: "".into(),
+        reasoning: members.iter().all(|member| member.reasoning),
+        thinking_level_map: Some(thinking_level_map),
+        input,
+        cost: ModelCost {
+            rates: first.cost.rates.clone(),
+            properties: first.cost.properties.clone(),
+        },
+        context_window: members
+            .iter()
+            .map(|member| member.context_window)
+            .fold(f64::INFINITY, f64::min),
+        auto_compaction_threshold: None,
+        max_tokens: members
+            .iter()
+            .map(|member| member.max_tokens)
+            .fold(f64::INFINITY, f64::min),
+        headers: None,
+        compat: None,
+        properties: Default::default(),
+    }
+}
+
+fn register_pool_api() {
+    compat::register_api_provider(
+        ApiProvider::new(
+            "pool",
+            |model, context, options: StreamOptions| {
+                Ok(stream_owned_pool(
+                    model,
+                    context,
+                    Some(SimpleStreamOptions {
+                        stream: options,
+                        ..Default::default()
+                    }),
+                ))
+            },
+            |model, context, options| Ok(stream_owned_pool(model, context, Some(options))),
+        ),
+        Some("provider:pool".to_owned()),
+    );
+}
+
+fn stream_owned_pool(
+    model: Model,
+    context: Context,
+    options: Option<SimpleStreamOptions>,
+) -> AssistantMessageEventStream {
+    let owner_id = model.properties.runtime_pool_owner_id();
+    let owner = owner_id.and_then(|id| lock(owners()).get(&id).and_then(Weak::upgrade));
+    let Some(owner) = owner else {
+        let (sender, stream) = create_assistant_message_event_stream();
+        sender.push(create_error_event(
+            &model,
+            format!("Pool \"{}\" was not loaded by a model registry.", model.id).into(),
+            ErrorReason::Error,
+        ));
+        return stream;
+    };
+    ModelPools { owner }.stream(model, context, options, None)
+}
+
+fn default_member_stream() -> PoolMemberStream {
+    Arc::new(|model, context, options, auth| {
+        Box::pin(async move {
+            let mut options = options.unwrap_or_default();
+            let ResolvedRequestAuth::Ok { api_key, headers, env } = auth else {
+                return Err(CallbackError::new("Pool member auth was not resolved"));
+            };
+            options.stream.request.api_key = api_key;
+            options.stream.request.headers = merge_headers(headers, options.stream.request.headers.take());
+            options.stream.request.env = merge_env(env, options.stream.request.env.take());
+            compat::stream_simple(model, context, options)
+        })
+    })
+}
+
+fn merge_headers(member: Option<ProviderHeaders>, caller: Option<ProviderHeaders>) -> Option<ProviderHeaders> {
+    let mut merged = member.unwrap_or_default();
+    if let Some(caller) = caller {
+        for (name, value) in caller {
+            merged.insert(name, value);
+        }
+    }
+    (!merged.is_empty()).then_some(merged)
+}
+
+fn merge_env(member: Option<ProviderEnv>, caller: Option<ProviderEnv>) -> Option<ProviderEnv> {
+    let mut merged = member.unwrap_or_default();
+    if let Some(caller) = caller {
+        for (name, value) in caller {
+            merged.insert(name, value);
+        }
+    }
+    (!merged.is_empty()).then_some(merged)
+}
+
+fn subscribe_abort(
+    signal: &AbortSignal,
+    active: &Arc<Mutex<Model>>,
+    sender: &AssistantMessageEventSender,
+) -> Result<Option<AbortSubscription>, ()> {
+    let active = Arc::clone(active);
+    let sender = sender.clone();
+    match signal.subscribe(move |_| {
+        let active = lock(&active).clone();
+        sender.push(create_error_event(
+            &active,
+            "Request aborted".into(),
+            ErrorReason::Aborted,
+        ));
+    }) {
+        Ok(subscription) => Ok(Some(subscription)),
+        Err(_) => Err(()),
+    }
+}
+
+fn is_aborted(options: Option<&SimpleStreamOptions>) -> bool {
+    options
+        .and_then(|options| options.stream.request.signal.as_ref())
+        .is_some_and(AbortSignal::aborted)
+}
+
+async fn forward_member(
+    member: &Model,
+    mut input: AssistantMessageEventStream,
+    sender: &AssistantMessageEventSender,
+    signal: Option<&AbortSignal>,
+    max_retry_delay_ms: f64,
+) -> Result<Option<AssistantMessageEvent>, JsString> {
+    let first = match read_until_output(&mut input, signal).await {
+        Ok(Some(first)) => first,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            sender.push(create_error_event(member, error, ErrorReason::Error));
+            return Ok(None);
+        }
+    };
+    if let Some(AssistantMessageEvent::Error { error, .. }) = &first.event
+        && rotates_before_output(error, max_retry_delay_ms)
+    {
+        return Ok(first.event);
+    }
+    let mut last = first.event.clone();
+    for event in first.starts.into_iter().chain(first.event) {
+        sender.push(event);
+    }
+    loop {
+        let next = match next_member_event(&mut input, signal).await {
+            Ok(Some(event)) => event,
+            Ok(None) => break,
+            Err(error) => {
+                sender.push(create_error_event(member, error, ErrorReason::Error));
+                return Ok(None);
+            }
+        };
+        last = Some(next.clone());
+        sender.push(next);
+    }
+    let finished = matches!(
+        last,
+        Some(AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. })
+    );
+    if !finished && !signal.is_some_and(AbortSignal::aborted) {
+        sender.push(create_error_event(
+            member,
+            format!(
+                "{}/{}: provider stream ended without a final event.",
+                member.provider, member.id
+            )
+            .into(),
+            ErrorReason::Error,
+        ));
+    }
+    Ok(None)
+}
+
+async fn read_until_output(
+    input: &mut AssistantMessageEventStream,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<FirstMemberOutput>, JsString> {
+    let mut starts = Vec::new();
+    loop {
+        match next_member_event(input, signal).await? {
+            Some(AssistantMessageEvent::Start { partial }) => {
+                starts.push(AssistantMessageEvent::Start { partial });
+            }
+            Some(event) => {
+                return Ok(Some(FirstMemberOutput {
+                    starts,
+                    event: Some(event),
+                }));
+            }
+            None if signal.is_some_and(AbortSignal::aborted) => return Ok(None),
+            None => return Ok(Some(FirstMemberOutput { starts, event: None })),
+        }
+    }
+}
+
+async fn next_member_event(
+    input: &mut AssistantMessageEventStream,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<AssistantMessageEvent>, JsString> {
+    let next = match signal {
+        Some(signal) => {
+            tokio::select! {
+                result = input.next() => result,
+                _ = signal.wait() => return Ok(None),
+            }
+        }
+        None => input.next().await,
+    };
+    match next {
+        Some(Ok(event)) => Ok(Some(event)),
+        Some(Err(error)) => Err(error.message().clone()),
+        None => Ok(None),
+    }
+}
+
+fn rotates_before_output(message: &AssistantMessage, max_retry_delay_ms: f64) -> bool {
+    is_quota_exhaustion_error(message) || is_rate_limit_error(message) || exceeds_retry_cap(message, max_retry_delay_ms)
+}
+
+fn exceeds_retry_cap(message: &AssistantMessage, max_retry_delay_ms: f64) -> bool {
+    message
+        .retry_after_ms
+        .is_some_and(|delay| max_retry_delay_ms > 0.0 && delay > max_retry_delay_ms)
+}
+
+fn member_cooldown(message: &AssistantMessage, max_retry_delay_ms: f64) -> MemberCooldown {
+    let now = Instant::now();
+    let rate_limited = is_rate_limit_error(message) && !exceeds_retry_cap(message, max_retry_delay_ms);
+    let delay_ms = if rate_limited {
+        message.retry_after_ms.unwrap_or(POOL_RATE_LIMIT_COOLDOWN_MS as f64)
+    } else {
+        POOL_EXHAUSTION_COOLDOWN_MS as f64
+    };
+    MemberCooldown {
+        until: cooldown_expiry(now, delay_ms),
+        rate_limited,
+    }
+}
+
+fn cooldown_expiry(now: Instant, delay_ms: f64) -> Option<Instant> {
+    if !delay_ms.is_finite() {
+        return None;
+    }
+    if delay_ms <= 0.0 {
+        return Some(now);
+    }
+    let duration = Duration::try_from_secs_f64(delay_ms / 1000.0).ok()?;
+    now.checked_add(duration)
+}
+
+fn is_cooling_down(cooldown: MemberCooldown, now: Instant) -> bool {
+    cooldown.until.is_none_or(|until| until > now)
+}
+
+fn remaining_cooldown(cooldown: MemberCooldown, now: Instant) -> Option<Duration> {
+    match cooldown.until {
+        Some(until) if until > now => Some(until.duration_since(now)),
+        None => Some(Duration::MAX),
+        _ => None,
+    }
+}
+
+fn member_key(member: &Model) -> String {
+    format!("{}/{}", member.provider, member.id)
+}
+
+fn error_message_from_event(event: &AssistantMessageEvent) -> Option<&JsString> {
+    match event {
+        AssistantMessageEvent::Error { error, .. } => error.error_message.as_ref(),
+        _ => None,
+    }
+}
+
+fn create_error_event(model: &Model, message: JsString, reason: ErrorReason) -> AssistantMessageEvent {
+    let mut error = AssistantMessage::empty(
+        model.api.clone(),
+        model.provider.clone(),
+        model.id.clone(),
+        now_millis(),
+    );
+    error.stop_reason = match reason {
+        ErrorReason::Aborted => StopReason::Aborted,
+        ErrorReason::Error => StopReason::Error,
+    };
+    error.error_message = Some(message);
+    AssistantMessageEvent::Error { reason, error }
+}
+
+fn now_millis() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |duration| duration.as_secs_f64() * 1000.0)
+}
