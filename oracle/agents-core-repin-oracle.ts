@@ -445,12 +445,17 @@ async function readExploreConsultationMarker(request: Request): Promise<unknown>
 	return readMultiAgentAgent(request.db, request.sessionPath, request.agentId) ?? null;
 }
 
-async function writeExploreConsultationMarker(request: Request): Promise<unknown> {
-	if (
-		typeof request.db !== "string" ||
-		typeof request.sessionPath !== "string" ||
-		typeof request.ownerSessionId !== "string"
-	) {
+type ExploreConsultationWriteInput = {
+	agent: Record<string, unknown>;
+	agentId: string;
+	db: string;
+	ownerSessionId: string;
+	sessionPath: string;
+};
+
+function requireExploreConsultationWriteInput(request: Request): ExploreConsultationWriteInput {
+	const { db, ownerSessionId, sessionPath } = request;
+	if (typeof db !== "string" || typeof ownerSessionId !== "string" || typeof sessionPath !== "string") {
 		throw new Error("explore marker write requires database, session, and owner IDs");
 	}
 	if (!request.agent || typeof request.agent !== "object") {
@@ -460,6 +465,10 @@ async function writeExploreConsultationMarker(request: Request): Promise<unknown
 	if (typeof agent.id !== "string") {
 		throw new Error("explore marker write requires an agent ID");
 	}
+	return { agent, agentId: agent.id, db, ownerSessionId, sessionPath };
+}
+
+async function persistSourceExploreConsultation(input: ExploreConsultationWriteInput): Promise<void> {
 	const { createMultiAgentChildWithRuntimeOwnership } = await load<{
 		createMultiAgentChildWithRuntimeOwnership(
 			db: string,
@@ -476,16 +485,21 @@ async function writeExploreConsultationMarker(request: Request): Promise<unknown
 	const { readProcessIdentity } = await load<{
 		readProcessIdentity(pid: number): { pid: number; startTimeTicks: number };
 	}>("../../../src/core/runtime-process.ts");
-	const result = createMultiAgentChildWithRuntimeOwnership(request.db, {
-		agent,
-		agentId: agent.id,
+	const result = createMultiAgentChildWithRuntimeOwnership(input.db, {
+		agent: input.agent,
+		agentId: input.agentId,
 		nowIso: new Date().toISOString(),
-		owner: { sessionId: request.ownerSessionId, agentId: null },
+		owner: { sessionId: input.ownerSessionId, agentId: null },
 		processIdentity: readProcessIdentity(process.pid),
-		sessionPath: request.sessionPath,
+		sessionPath: input.sessionPath,
 	});
 	if (!result.ok) throw new Error(`Source consultation creation failed: ${result.error}`);
-	return readExploreConsultationMarker({ ...request, agentId: agent.id });
+}
+
+async function writeExploreConsultationMarker(request: Request): Promise<unknown> {
+	const input = requireExploreConsultationWriteInput(request);
+	await persistSourceExploreConsultation(input);
+	return readExploreConsultationMarker({ ...request, agentId: input.agentId });
 }
 
 async function runExploreConsultationMarker(request: Request): Promise<unknown> {

@@ -41,6 +41,9 @@ use super::shared::{
 use super::tool_results::tool_result;
 
 const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from where it left off without asking the user any further questions. Resume directly from the saved session context.";
+const ACTIVE_EXPLORE_CONSULTATION_ERROR: &str = "This child already has an active explore consultation.";
+const EXPLORE_CONSULTATION_TYPE_ERROR: &str = "Child agents can only spawn explore consultations.";
+const EXPLORE_CONSULTATION_PARENT_ERROR: &str = "Explore consultations must belong to the requesting child.";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +114,11 @@ pub struct SpawnAgentRuntimeInput<'a> {
     pub store: Arc<MultiAgentStore>,
     pub waiting_desktop_notifications: WaitingDesktopNotificationHandles,
     pub _marker: std::marker::PhantomData<&'a ()>,
+}
+
+struct ConsultationAdmission {
+    parent_id: Option<JsString>,
+    reservation: Option<ExploreConsultationReservation>,
 }
 
 struct ValidSpawnInput {
@@ -198,28 +206,10 @@ enum SpawnValidation {
 
 fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValidation, HandlerError> {
     let params = require_spawn_agent_params(&input.params)?;
-    let consultation_parent = require_consultation_parent(&input.store, &input.ctx, &params)?;
-    let consultation_reservation = if let Some(parent_id) = consultation_parent.as_ref() {
-        let active = input
-            .store
-            .list_active_agents()
-            .into_iter()
-            .any(|agent| agent.parent_id.as_ref() == Some(parent_id) && is_explore_consultation(&agent));
-        if active {
-            return Err(HandlerError::new(
-                "This child already has an active explore consultation.",
-            ));
-        }
-        Some(
-            input
-                .store
-                .reserve_explore_consultation(parent_id)
-                .map_err(|error| HandlerError::new(error.message))?
-                .ok_or_else(|| HandlerError::new("This child already has an active explore consultation."))?,
-        )
-    } else {
-        None
-    };
+    let ConsultationAdmission {
+        parent_id: consultation_parent,
+        reservation: consultation_reservation,
+    } = reserve_consultation_admission(&input.store, &input.ctx, &params)?;
     if let Some(unavailable) = validate_spawn_availability(&input, &params) {
         return Ok(SpawnValidation::Error(Box::new(unavailable)));
     }
@@ -265,11 +255,50 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))
 }
 
+fn reserve_consultation_admission(
+    store: &Arc<MultiAgentStore>,
+    ctx: &ExtensionContext,
+    params: &SpawnAgentParams,
+) -> Result<ConsultationAdmission, HandlerError> {
+    let Some(parent_id) = require_consultation_parent(store, ctx, params)? else {
+        return Ok(ConsultationAdmission {
+            parent_id: None,
+            reservation: None,
+        });
+    };
+    let active = store
+        .list_active_agents()
+        .into_iter()
+        .any(|agent| agent.parent_id.as_ref() == Some(&parent_id) && is_explore_consultation(&agent));
+    if active {
+        return Err(HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR));
+    }
+    let reservation = store
+        .reserve_explore_consultation(&parent_id)
+        .map_err(|error| HandlerError::new(error.message))?
+        .ok_or_else(|| HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR))?;
+    Ok(ConsultationAdmission {
+        parent_id: Some(parent_id),
+        reservation: Some(reservation),
+    })
+}
+
 fn require_consultation_parent(
     store: &MultiAgentStore,
     ctx: &ExtensionContext,
     params: &SpawnAgentParams,
 ) -> Result<Option<JsString>, HandlerError> {
+    let Some(parent) = require_active_consultation_parent(store, ctx)? else {
+        return Ok(None);
+    };
+    validate_consultation_request(params, &parent)?;
+    Ok(Some(parent.id))
+}
+
+fn require_active_consultation_parent(
+    store: &MultiAgentStore,
+    ctx: &ExtensionContext,
+) -> Result<Option<AgentSnapshot>, HandlerError> {
     if !is_child_agent_runtime(ctx)? {
         return Ok(None);
     }
@@ -279,29 +308,31 @@ fn require_consultation_parent(
     let Some(parent) = store.get_agent(&parent_id) else {
         return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
     };
-    if is_explore_consultation(&parent)
+    let requester_is_unavailable = is_explore_consultation(&parent)
         || !is_active_lifecycle(parent.lifecycle)
-        || parent.lifecycle == AgentLifecycle::Cancelling
-    {
+        || parent.lifecycle == AgentLifecycle::Cancelling;
+    if requester_is_unavailable {
         return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
     }
+    Ok(Some(parent))
+}
+
+fn validate_consultation_request(params: &SpawnAgentParams, parent: &AgentSnapshot) -> Result<(), HandlerError> {
     if !params
         .agent_type
         .as_ref()
         .is_some_and(|agent_type| agent_type.trim() == "explore")
     {
-        return Err(HandlerError::new("Child agents can only spawn explore consultations."));
+        return Err(HandlerError::new(EXPLORE_CONSULTATION_TYPE_ERROR));
     }
     if params
         .parent_id
         .as_ref()
         .is_some_and(|requested_parent| requested_parent != &parent.id)
     {
-        return Err(HandlerError::new(
-            "Explore consultations must belong to the requesting child.",
-        ));
+        return Err(HandlerError::new(EXPLORE_CONSULTATION_PARENT_ERROR));
     }
-    Ok(Some(parent.id))
+    Ok(())
 }
 
 fn validate_spawn_availability(
