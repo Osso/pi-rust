@@ -3045,6 +3045,47 @@ async fn human_allow_always_spawns_the_permission_config_agent() {
     );
 }
 
+#[tokio::test]
+async fn human_denial_blocks_tool_execution() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ui = Arc::new(ScriptedApprovalUi::with_selection("Deny"));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("ask-me")));
+    let fixture = fixture_with(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+    )
+    .await;
+    fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui as Arc<dyn ExtensionUiContext>),
+            mode: Some(ExtensionMode::Tui),
+            ..Default::default()
+        })
+        .await
+        .expect("bind approval UI");
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("hi", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(executed.lock().unwrap().is_empty(), "denied tool must not run");
+    assert_eq!(
+        latest_tool_approval_error(&fixture.session),
+        "Tool call rejected by user"
+    );
+    fixture.session.dispose();
+}
+
 #[tokio::test(start_paused = true)]
 async fn pending_human_approval_does_not_count_against_thinking_phase_timeout() {
     let started = Arc::new(tokio::sync::Notify::new());
@@ -3335,6 +3376,123 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
         !payload.contains_key(&JsString::from("activeGoal")),
         "an absent session goal must stay absent from the Supervisor wire payload"
     );
+    assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn llm_reviewer_skips_self_review_for_supervisor_session() {
+    let session_id = JsString::from("self-review-session");
+    let cwd_temp = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(cwd_temp.path().display().to_string());
+    let session_manager = SessionManager::in_memory(
+        Some(&cwd),
+        Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+            id: Some(session_id.clone()),
+            ..Default::default()
+        }),
+    )
+    .expect("session manager");
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let supervisor_calls = Arc::new(AtomicUsize::new(0));
+    let call_count = Arc::clone(&supervisor_calls);
+    let requester: SupervisorDecisionRequester = Arc::new(move |_| {
+        call_count.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Approve {
+                reason: JsString::from("approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    settings.insert(
+        JsString::from("supervisor"),
+        JsValue::from(json!({"sessionId": "self-review-session"})),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            session_manager: Some(session_manager),
+            cwd: Some(cwd),
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(fixture.session.session_id(), session_id);
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("ask to echo", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(
+        supervisor_calls.load(Ordering::SeqCst),
+        0,
+        "Supervisor must not review its own tool call"
+    );
+    assert_eq!(executed.lock().unwrap().as_slice(), ["hello".to_owned()]);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn llm_approval_preserves_empty_current_user_request_in_supervisor_payload() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let request_sink = Arc::clone(&requests);
+    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
+        request_sink
+            .lock()
+            .unwrap()
+            .push(JsValue::Object(input.payload.clone()));
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+                reason: JsString::from("not approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["currentUserRequest"], JsValue::String(JsString::default()));
     assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
     fixture.session.dispose();
 }
