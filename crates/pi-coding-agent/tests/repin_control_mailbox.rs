@@ -348,6 +348,70 @@ fn lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_ta
     assert_eq!(native_ordinary.status, RuntimeMailboxMessageStatus::Claimed);
 }
 #[test]
+fn store_ref_message_id_filters_terminal_lifecycle_notices() {
+    let t = tempfile::tempdir().unwrap();
+    let source_db = t
+        .path()
+        .join("source.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_db = t
+        .path()
+        .join("native.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let mut terminal = input("terminal:child");
+    terminal["message"]["id"] = json!("ordinary-payload-id");
+    terminal["message"]["kind"] = json!("system");
+    terminal["message"]["body"] = json!("Child completed.");
+
+    call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([source_db.clone(), terminal.clone()]),
+    );
+    let rust_source_notice = list_runtime_mailbox_messages(&source_db)
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("source lifecycle message");
+    let source_id = rust_source_notice.id;
+    let native_id =
+        enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(&terminal).unwrap()).unwrap();
+
+    let source_notice = call(
+        &mut ts,
+        "readRuntimeMailboxMessage",
+        json!([source_db.clone(), source_id]),
+    );
+    assert_eq!(source_notice["storeRef"]["messageId"], json!("terminal:child"));
+    assert!(!is_runtime_coordination_mailbox_message(&rust_source_notice));
+    assert_eq!(
+        call(&mut ts, "isRuntimeCoordinationMailboxMessage", json!([source_notice]),),
+        json!(false)
+    );
+
+    let native_notice = read_runtime_mailbox_message(&native_db, native_id).unwrap().unwrap();
+    let ts_native_notice = call(
+        &mut ts,
+        "readRuntimeMailboxMessage",
+        json!([native_db.clone(), native_id]),
+    );
+    assert!(!is_runtime_coordination_mailbox_message(&native_notice));
+    assert_eq!(
+        call(
+            &mut ts,
+            "isRuntimeCoordinationMailboxMessage",
+            json!([ts_native_notice]),
+        ),
+        json!(false)
+    );
+}
+
+#[test]
 fn session_scoped_mailbox_listing_matches_frozen_both_ways() {
     let t = tempfile::tempdir().unwrap();
     let source_db = t

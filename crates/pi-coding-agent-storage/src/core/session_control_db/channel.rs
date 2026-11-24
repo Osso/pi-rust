@@ -1,6 +1,7 @@
 //! Shared channel messages and cursors.
 
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -139,7 +140,10 @@ pub fn has_pending_runtime_coordination_message(
 pub fn is_runtime_coordination_mailbox_message(message: &super::RuntimeMailboxMessage) -> bool {
     let value = pi_js_compat::js_json::to_value(message).expect("runtime mailbox message must serialize");
     match value {
-        pi_js_compat::js_json::JsValue::Object(object) => !is_lifecycle_notification_payload(&object),
+        JsValue::Object(mut object) => {
+            object.insert("id".into(), JsValue::String(message.store_ref.message_id.clone()));
+            !is_lifecycle_notification_payload(&object)
+        }
         _ => true,
     }
 }
