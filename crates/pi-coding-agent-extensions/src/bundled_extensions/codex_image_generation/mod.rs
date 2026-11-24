@@ -104,22 +104,24 @@ fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, Handl
 
     let configured = configured_image_model_references(ctx)?;
     let available = ctx.model_registry()?.get_available().map_err(HandlerError::from)?;
-    configured
-        .iter()
-        .find_map(|reference| {
-            available
-                .iter()
-                .find(|model| {
-                    is_openai_hosted_image_generation_model(Some(model))
-                        && format_available_model_reference(model) == *reference
-                })
-                .cloned()
-        })
-        .ok_or_else(|| {
-            HandlerError::new(
-                "image_gen needs a logged-in Codex model as defaultModel or in enabledModels (pi login openai-codex)",
-            )
-        })
+    find_configured_image_model(&configured, &available).ok_or_else(|| {
+        HandlerError::new(
+            "image_gen needs a logged-in Codex model as defaultModel or in enabledModels (pi login openai-codex)",
+        )
+    })
+}
+
+fn find_configured_image_model(configured: &[JsString], available: &[Model]) -> Option<Model> {
+    for reference in configured {
+        let Some(model) = available.iter().find(|model| {
+            is_openai_hosted_image_generation_model(Some(model))
+                && format_available_model_reference(model) == *reference
+        }) else {
+            continue;
+        };
+        return Some(model.clone());
+    }
+    None
 }
 
 fn configured_image_model_references(ctx: &ExtensionContext) -> Result<Vec<JsString>, HandlerError> {
