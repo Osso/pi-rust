@@ -186,7 +186,11 @@ for line in sys.stdin:
     request = json.loads(line)
     session = request.get("session_id") or "unnamed"
     ctx["calls"] = ctx.get("calls", 0) + 1
-    print(json.dumps({"type":"completed","value":{"calls":ctx["calls"],"cwd":os.getcwd(),"pid":os.getpid(),"session":session}}), flush=True)
+    value = {"calls":ctx["calls"],"cwd":os.getcwd(),"pid":os.getpid(),"session":session}
+    if request["code"].startswith("bridge"):
+        print(json.dumps({"type":"pi_request","method":"echo","params":{"ok":True}}), flush=True)
+        value["bridge"] = json.loads(sys.stdin.readline())
+    print(json.dumps({"type":"completed","value":value}), flush=True)
 "#,
     )
     .unwrap();
@@ -205,6 +209,7 @@ for line in sys.stdin:
         ("pyrun_1", Some("work"), 1),
         ("pyrun_2", None, 1),
         ("pyrun_3", Some("work"), 2),
+        ("pyrun_4", Some("work"), 3),
     ] {
         let mut ctx = harness.context();
         ctx.tool_execution_started_at = Some(pi_js_compat::date::js_now_millis());
@@ -212,10 +217,15 @@ for line in sys.stdin:
             agent_id: Some(agent_id.into()),
             ctx,
             detach_registry: registry.clone(),
-            dispatch_pi_request: Arc::new(|_, _, _, _| Box::pin(async { Ok(None) })),
+            dispatch_pi_request: Arc::new(|_, _, _, _| Box::pin(async { Ok(Some(json!({"ok": true}))) })),
             on_update: None,
             params: PyrunEvalParams {
-                code: format!("probe {agent_id}").into(),
+                code: if agent_id == "pyrun_4" {
+                    format!("bridge {agent_id}")
+                } else {
+                    format!("probe {agent_id}")
+                }
+                .into(),
                 session_id: session_id.map(JsString::from),
             },
             pi_bridge_enabled: false,
@@ -230,6 +240,9 @@ for line in sys.stdin:
         assert_eq!(value["calls"], json!(expected_calls));
         assert_eq!(value["cwd"], json!(cwd));
         assert_eq!(value["session"], json!(session_id.unwrap_or("unnamed")));
+        if agent_id == "pyrun_4" {
+            assert_eq!(value["bridge"], json!({"result": {"ok": true}}));
+        }
         let manifest_path = directory
             .path()
             .join("detached-jobs")

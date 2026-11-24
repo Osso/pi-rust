@@ -142,6 +142,7 @@ by a real connection before the socket path is returned.
 | --- | --- |
 | named `ctx` reuse, name isolation, Python PID stability and cwd | `named_sessions_reuse_context_and_isolate_other_names` |
 | unnamed calls stay fresh and use another Python PID | named/unnamed sequence in `pyrun_detached_lifecycle` |
+| detached named evaluation relays a Pi bridge request and reply | final named call in `pyrun_detached_lifecycle` |
 | busy rejection and socket-disconnect cancellation | `busy_named_session_rejects_immediately_and_disconnect_cancels_python` |
 | progress and Pi bridge relay, including null/undefined replies | `named_session_relays_progress_and_pi_bridge_replies`; runner wire tests |
 | idle cleanup and empty-context restart | `idle_named_session_exits_and_restarts_with_empty_context` |
