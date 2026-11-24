@@ -3195,6 +3195,70 @@ async fn llm_reviewer_does_not_auto_approve_extension_tools_reusing_a_read_only_
     assert_eq!(supervisor_calls.lock().unwrap().as_slice(), ["grep".to_owned()]);
 }
 
+#[tokio::test]
+async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let request_sink = requests.clone();
+    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
+        request_sink
+            .lock()
+            .unwrap()
+            .push((input.timeout_ms, JsValue::Object(input.payload.clone())));
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+                reason: JsString::from("not approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            permission_tool_call("hello"),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("ask to echo", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, 300_000.0);
+    assert_eq!(
+        requests[0].1["currentUserRequest"],
+        JsValue::String("ask to echo".into())
+    );
+    assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
+    fixture.session.dispose();
+}
+
 // ---------------------------------------------------------------------------
 // Thinking-phase deadline
 // ---------------------------------------------------------------------------
