@@ -8,8 +8,7 @@ use std::path::Path;
 
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, archive_session, get_control_db_path,
-    list_pending_architect_requests, list_runtime_mailbox_listeners, list_runtime_mailbox_messages,
-    list_session_health, list_shared_channel_messages_after, read_shared_channel_cursor,
+    list_pending_architect_requests, list_shared_channel_messages_after, read_shared_channel_cursor,
     register_runtime_mailbox_listener, write_session_goal, write_session_health, write_session_metadata,
 };
 use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions};
@@ -202,56 +201,6 @@ fn stable_sessions(sessions: &[pi_coding_agent::core::session_health::SessionDir
                     "agentGeneration": session.agent_generation,
                     "checkedGeneration": session.checked_generation,
                     "eligibleToReceive": session.eligible_to_receive,
-                })
-            })
-            .collect(),
-    )
-}
-
-fn listener_state(control_db_path: &str) -> Value {
-    Value::Array(
-        list_runtime_mailbox_listeners(control_db_path)
-            .expect("listeners")
-            .into_iter()
-            .map(|listener| {
-                let mut entry = js_json::JsObject::new();
-                entry.insert("sessionId".into(), Value::String(listener.session_id));
-                entry.insert(
-                    "agentId".into(),
-                    listener.agent_id.map(Value::String).unwrap_or(Value::Null),
-                );
-                entry.insert("pid".into(), json!(listener.pid));
-                if let Some(session_path) = listener.session_path {
-                    entry.insert("sessionPath".into(), Value::String(session_path.into()));
-                }
-                entry.insert("updatedAt".into(), Value::String(listener.updated_at.into()));
-                Value::Object(entry)
-            })
-            .collect(),
-    )
-}
-
-fn health_state(control_db_path: &str) -> Value {
-    Value::Array(
-        list_session_health(control_db_path)
-            .expect("health")
-            .into_iter()
-            .map(|health| js_json::to_value(&health).expect("health serializes"))
-            .collect(),
-    )
-}
-
-fn mailbox_state(control_db_path: &str) -> Value {
-    Value::Array(
-        list_runtime_mailbox_messages(control_db_path)
-            .expect("messages")
-            .into_iter()
-            .map(|message| {
-                json!({
-                    "recipient": message.recipient,
-                    "sender": message.sender,
-                    "kind": message.kind,
-                    "body": message.body,
                 })
             })
             .collect(),
