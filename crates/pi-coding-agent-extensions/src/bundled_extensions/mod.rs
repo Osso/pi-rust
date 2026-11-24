@@ -133,7 +133,10 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
     registry.register("<first-party:codex-usage>", {
         let fetch = options.fetch.clone();
         Arc::new(move |pi| {
-            let options = codex_usage::CodexUsageOptions { fetch: fetch.clone() };
+            let options = codex_usage::CodexUsageOptions {
+                fetch: fetch.clone(),
+                agent_dir: None,
+            };
             let result = codex_usage::codex_usage_extension(pi, &options);
             Box::pin(async move { result })
         })

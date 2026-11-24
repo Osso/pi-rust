@@ -79,4 +79,27 @@ Re-pin corrections: HTTP JSON, plan names, rate labels and credit balances stay 
 
 Proof: [lane ledger](../bundled-ext-b-proof.md). Auth lookup now calls `authStorage.getApiKey(..., includeFallback:false)` exactly, instead of the registry fallback accessor. The isolated environment-key regression fails before this fix and passes after it. Gap: adversarial wrong-type JSON, runtime-only crypto absence, OS faults and numeric extremes use the approved parity exclusions.
 
+## Re-pin `258073c32` usage scopes and provider reports
+
+| Pinned source | Rust item | Behavioral proof |
+|---|---|---|
+| `account-usage.ts::isUsageScope` and `handleUsageAccounts` | `bridge::UsageScope`, `bridge::handle_usage_accounts` | `usage_claude_scope_sends_the_scoped_account_report_without_provider_reads`, `usage_all_orders_fenced_account_platform_and_deepseek_sections` |
+| `account-usage.ts::readAccountRows` / Claude request and row validation | `bridge::read_claude_account_rows`, `format_claude_account_row`, `parse_claude_window`, `dispatch_claude_usage_request` | existing frozen Claude bridge cases and scoped report tests |
+| `account-usage.ts::formatAccountReport` / `sendUsageReport` | `bridge::format_account_report`, `send_usage_sections_report`, `send_usage_report` | exact fenced section order, busy notification and next-turn delivery in `usage_all_orders_fenced_account_platform_and_deepseek_sections` |
+| `deepseek-usage.ts` payload mappers | `deepseek::{map_opencode_go_usage,map_open_grove_usage,map_openrouter_usage,map_deepseek_balance,map_command_code_usage}` | four module tests for windows, reset columns, monthly allowance, balances, and missing values |
+| `deepseek-usage.ts::readDeepseekRows` / report | `deepseek::{read_deepseek_rows,format_deepseek_usage}` | `usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors`, `usage_deepseek_marks_missing_credentials_without_fetching` |
+| `openai-platform-usage.ts::readOpenAiPlatformRows` / `sumOpenAiSpend` | `openai_platform::{read_openai_platform_rows,sum_openai_spend}` | `usage_openai_scope_reads_account_and_admin_keys_for_platform_spend`, missing-admin and costs-failure tests, UTC bucket unit test |
+| `usage-shared.ts` scope labels, reset/percent formatting, error sanitization | `bridge` report helpers, `format_percent`, `deepseek` and `openai_platform` formatters | complete 22-test `codex_usage_extension` filter and module mapper tests |
+| `index.ts` command registration and routing | `codex_usage_extension`, `handle_usage_command`, `argument_completions` | usage completions, scope routes, bridge routing, reset and unknown-argument tests |
+
+The Rust tests use stored fixture credentials, temporary model/admin-key files,
+and mock fetch responses. They assert URLs, headers, rows, error isolation and
+report order without live providers. Strict Clippy passes for
+`pi-coding-agent-extensions` and `pi-coding-agent`.
+
+Frozen Node-oracle checks that need Node 26.11.1 are `UNVERIFIED-host` on this
+Node 26.13.0 host. The existing `differential_codex_usage` test and new-provider
+wire comparison were not run here; do not treat the request fixtures as a
+bidirectional frozen proof.
+
 `usage_human_fields_match_frozen_utf16_in_both_directions` compares native mapping to TS output, deserializes the TS value, then sends the native serialized DTO to TS formatting and compares exact raw-unit text. Five current frozen differentials pass.

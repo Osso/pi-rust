@@ -1,0 +1,55 @@
+# Codex usage reports
+
+The `codex-usage` extension implements `/usage` reports for Codex accounts, Claude bridge accounts, OpenAI API spend, and supported DeepSeek-pool providers. The frozen source is `packages/coding-agent/extensions/codex-usage/src/`; the current Rust map is in [traceability](../porting/traceability/codex-usage.md).
+
+## What it must do
+
+### Command routing
+
+- [x] Offer `all`, `claude`, `openai`, `deepseek`, and `reset` as argument completions.
+- [x] Keep no-argument Codex usage and reset behavior.
+- [x] Route `all`, `claude`, and `openai` to their scoped reports before Claude-bridge fallback routing.
+- [x] Route `deepseek` to the pool report and preserve the original arguments for other Claude-bridge requests.
+- [x] Warn on unknown arguments without reading credentials or sending a report.
+
+### Account reports
+
+- [x] `all` reports Claude and all three Codex accounts, followed by available OpenAI platform spend and the DeepSeek pool table.
+- [x] `claude` reports only Claude accounts. `openai` reports the Codex accounts and available OpenAI platform rows.
+- [x] Fence each Markdown table. Busy sessions receive the full notification and queue the same message for the next turn.
+- [x] Preserve the Codex usage display below 100% when one-decimal rounding would otherwise show 100.0%.
+
+### Provider usage
+
+- [x] Read DeepSeek-pool credentials from stored auth only. Report each provider's usage, balance, login state, or sanitized error without dropping other rows.
+- [x] Map OpenCode Go, Open Grove, OpenRouter, DeepSeek, and Command Code windows and balances. Place OpenRouter limits in the reported reset-period column.
+- [x] Read OpenAI platform account identity with the stored provider key and organization costs with `<agent-dir>/<provider>-admin.key`.
+- [x] Split OpenAI cost buckets into UTC today and month totals from one clock reading. Preserve the account label if the costs request fails.
+
+## How it works
+
+- [Usage implementation and proof map](../porting/traceability/codex-usage.md)
+- [Native architecture notes](../wiki/systems/codex-usage.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/mod.rs` — command routing, Codex reporting, and shared report formatting.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/bridge.rs` — Claude bridge and account-scope reports.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/deepseek.rs` — DeepSeek-pool readers, mapping, and table formatting.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/openai_platform.rs` — OpenAI platform account and cost readers.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/codex_usage_extension.rs` — command routing, scope reports, mocked provider requests, partial errors, admin-key behavior, and busy delivery.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/deepseek.rs` — provider payload mapping and formatted pool table.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/openai_platform.rs` — UTC bucket boundaries and platform table formatting.
+- `crates/pi-coding-agent/tests/differential_codex_usage.rs` — existing Codex request and report oracle.
+
+## Known gaps (current cycle)
+
+- [ ] Frozen Node-oracle checks that require Node 26.11.1 are `UNVERIFIED-host`; this host has Node 26.13.0. Rust behavioral tests pass, but this host did not prove the new provider request shapes against the frozen runtime.
+
+## Out of scope
+
+- Live calls to provider APIs. Tests use stored fixture credentials and mock fetch responses.
+- Admin-key setup or management. The report reads a key file but does not create or edit it.

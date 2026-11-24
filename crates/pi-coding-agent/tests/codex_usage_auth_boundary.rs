@@ -12,6 +12,7 @@ async fn usage_does_not_use_environment_api_key_fallback() {
     let runtime = create_extension_runtime();
     let options = CodexUsageOptions {
         fetch: Some(fetch.clone()),
+        agent_dir: None,
     };
     let extension = support::extension(&runtime, "/repo", "<usage>", move |api| {
         codex_usage_extension(api, &options).unwrap()

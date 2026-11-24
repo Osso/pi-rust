@@ -10,11 +10,41 @@ use crate::core::event_bus::EventRequest;
 use crate::core::extensions::types::{MessageDelivery, SendMessageOptions};
 
 const CODEX_PROVIDERS: [&str; 3] = ["openai-codex", "openai-codex-gc", "openai-codex-team"];
-const ALL_TITLE: &str = "Account usage (all accounts); Resets = available reset credits; - = not reported";
+const RESET_CREDITS_LEGEND: &str = "Resets = available reset credits; - = not reported";
 
-struct UsageCell {
-    percent: f64,
-    resets_at: Option<f64>,
+pub(super) struct UsageCell {
+    pub(super) percent: f64,
+    pub(super) resets_at: Option<f64>,
+}
+
+pub(super) struct UsageSection {
+    pub(super) title: JsString,
+    pub(super) table: JsString,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UsageScope {
+    All,
+    Claude,
+    OpenAi,
+}
+
+impl UsageScope {
+    fn title(self) -> &'static str {
+        match self {
+            Self::All => "Account usage (all accounts)",
+            Self::Claude => "Claude account usage",
+            Self::OpenAi => "OpenAI account usage",
+        }
+    }
+
+    fn custom_type(self) -> &'static str {
+        match self {
+            Self::All => "usage-all",
+            Self::Claude => "usage-claude",
+            Self::OpenAi => "usage-openai",
+        }
+    }
 }
 
 struct AccountUsageRow {
@@ -48,7 +78,7 @@ fn claude_status_row(status: JsString) -> AccountUsageRow {
     AccountUsageRow::new("Claude", JsString::default()).with_status(status)
 }
 
-fn sanitize_usage_text(text: &JsString) -> JsString {
+pub(super) fn sanitize_usage_text(text: &JsString) -> JsString {
     static PATTERNS: LazyLock<[(JsRegex, &str); 4]> = LazyLock::new(|| {
         [
             (
@@ -256,7 +286,7 @@ fn format_usage_percent(cell: Option<&UsageCell>) -> String {
         .unwrap_or_else(|| "-".to_owned())
 }
 
-fn format_usage_reset(cell: Option<&UsageCell>) -> String {
+pub(super) fn format_usage_reset(cell: Option<&UsageCell>) -> String {
     let Some(seconds) = cell.and_then(|cell| cell.resets_at) else {
         return "-".to_owned();
     };
@@ -315,22 +345,93 @@ fn format_account_row(row: &AccountUsageRow, account_width: usize) -> JsString {
     )
 }
 
-pub(super) async fn handle_usage_all(
+async fn read_scoped_account_rows(
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
     fetch: &dyn Fetch,
+    scope: UsageScope,
+) -> Vec<AccountUsageRow> {
+    let claude_rows = async {
+        if scope == UsageScope::OpenAi {
+            Vec::new()
+        } else {
+            read_claude_account_rows(pi).await
+        }
+    };
+    let codex_rows = async {
+        if scope == UsageScope::Claude {
+            Vec::new()
+        } else {
+            futures_util::future::join_all(
+                CODEX_PROVIDERS
+                    .iter()
+                    .map(|provider| read_codex_account_row(ctx, fetch, provider)),
+            )
+            .await
+        }
+    };
+    let (claude_rows, codex_rows) = futures_util::join!(claude_rows, codex_rows);
+    claude_rows.into_iter().chain(codex_rows).collect()
+}
+
+async fn read_scoped_platform_rows(
+    ctx: &ExtensionCommandContext,
+    fetch: &dyn Fetch,
+    scope: UsageScope,
+    agent_dir: Option<&JsString>,
+) -> Result<Vec<super::openai_platform::OpenAiPlatformRow>, HandlerError> {
+    if scope == UsageScope::Claude {
+        Ok(Vec::new())
+    } else {
+        super::openai_platform::read_openai_platform_rows(ctx, fetch, agent_dir).await
+    }
+}
+
+async fn read_scoped_deepseek_rows(
+    ctx: &ExtensionCommandContext,
+    fetch: &dyn Fetch,
+    scope: UsageScope,
+) -> Vec<super::deepseek::DeepseekRow> {
+    if scope == UsageScope::All {
+        super::deepseek::read_deepseek_rows(ctx, fetch).await
+    } else {
+        Vec::new()
+    }
+}
+
+pub(super) async fn handle_usage_accounts(
+    ctx: &ExtensionCommandContext,
+    pi: &ExtensionApi,
+    fetch: &dyn Fetch,
+    scope: UsageScope,
+    agent_dir: Option<&JsString>,
 ) -> Result<(), HandlerError> {
-    let (mut rows, codex_rows) = futures_util::join!(
-        read_claude_account_rows(pi),
-        futures_util::future::join_all(
-            CODEX_PROVIDERS
-                .iter()
-                .map(|provider| read_codex_account_row(ctx, fetch, provider))
-        ),
+    let (rows, platform_rows, deepseek_rows) = futures_util::join!(
+        read_scoped_account_rows(ctx, pi, fetch, scope),
+        read_scoped_platform_rows(ctx, fetch, scope, agent_dir),
+        read_scoped_deepseek_rows(ctx, fetch, scope),
     );
-    rows.extend(codex_rows);
-    let table = format_account_table(&rows);
-    send_usage_all_report(ctx, pi, table)
+    let platform_rows = platform_rows?;
+    let mut sections = vec![format_account_report(scope, &rows)];
+    if !platform_rows.is_empty() {
+        sections.push(super::openai_platform::format_openai_platform_report(&platform_rows));
+    }
+    if !deepseek_rows.is_empty() {
+        sections.push(super::deepseek::format_deepseek_report(&deepseek_rows));
+    }
+    send_usage_sections_report(ctx, pi, scope.custom_type(), &sections)
+}
+
+fn format_account_report(scope: UsageScope, rows: &[AccountUsageRow]) -> UsageSection {
+    let legend = if scope == UsageScope::Claude {
+        "- = not reported"
+    } else {
+        RESET_CREDITS_LEGEND
+    };
+    UsageSection {
+        title: js_format!("{}; {}", scope.title(), legend),
+        table: format_account_table(rows),
+    }
 }
 
 fn format_account_table(rows: &[AccountUsageRow]) -> JsString {
@@ -354,13 +455,25 @@ fn format_account_table(rows: &[AccountUsageRow]) -> JsString {
     JsString::join(lines, "\n")
 }
 
-fn send_usage_all_report(
+fn send_usage_sections_report(
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
-    table: JsString,
+    custom_type: &str,
+    sections: &[UsageSection],
 ) -> Result<(), HandlerError> {
-    let content = js_format!("{}\n\n```\n{}\n```", ALL_TITLE, table);
-    send_usage_report(ctx, pi, "usage-all", content, js_format!("{}\n{}", ALL_TITLE, table))
+    let content = JsString::join(
+        sections
+            .iter()
+            .map(|section| js_format!("{}\n\n```\n{}\n```", section.title, section.table)),
+        "\n\n",
+    );
+    let notification = JsString::join(
+        sections
+            .iter()
+            .map(|section| js_format!("{}\n{}", section.title, section.table)),
+        "\n\n",
+    );
+    send_usage_report(ctx, pi, custom_type, content, notification)
 }
 
 pub(super) fn send_usage_report(
