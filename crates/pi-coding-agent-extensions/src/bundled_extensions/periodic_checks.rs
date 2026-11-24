@@ -896,7 +896,7 @@ mod tests {
 
         let directory = tempfile::tempdir().expect("temporary directory");
         let program = directory.path().join("git");
-        std::fs::write(&program, "#!/bin/sh\\nexec sleep 10\\n").expect("timeout script");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 10\n").expect("timeout script");
         let mut permissions = std::fs::metadata(&program).expect("script metadata").permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(&program, permissions).expect("executable script");
