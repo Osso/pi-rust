@@ -223,6 +223,8 @@ impl AssistantMessageComponent {
     }
 
     fn reconcile_hidden_thinking_slot(&self, mut existing: Option<ContentSlot>, text: JsString) -> ContentSlot {
+        let has_thinking = !text.is_empty();
+        let has_label = !self.hidden_thinking_label.is_empty();
         let label = with_theme(|theme| theme.italic(theme.fg(ThemeColor::ThinkingText, &self.hidden_thinking_label)));
         let same_label = existing.as_ref().is_some_and(|slot| slot.component_text == label);
         let trailing_spacer = take_thinking_spacer(&mut existing, ContentType::Thinking);
@@ -247,7 +249,7 @@ impl AssistantMessageComponent {
             component: hidden_text.map(SlotComponent::Text),
             trailing_spacer,
             component_text: label,
-            visible: !text.is_empty() && !self.hidden_thinking_label.is_empty(),
+            visible: has_thinking && has_label,
             hidden_thinking: true,
         }
     }
