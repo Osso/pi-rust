@@ -21,6 +21,7 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 enum ProviderEvent {
     ChildPending,
     ChildDisconnected,
+    ParentFinished,
     Unexpected(String),
 }
 
@@ -214,6 +215,7 @@ async fn serve_provider_connection(stream: TcpStream, events: UnboundedSender<Pr
         }
         ProviderRoute::FinishParent => {
             send_tool_response(&mut stream, "end_turn", json!({"reason":"Spawned"}), "call-end").await;
+            let _ = events.send(ProviderEvent::ParentFinished);
         }
         ProviderRoute::Unexpected => {
             let _ = events.send(ProviderEvent::Unexpected(request.to_string()));
@@ -446,6 +448,7 @@ async fn spawn_worker_with_pending_child(
     wait_for_provider_event(provider_events, ProviderEvent::ChildPending).await;
     let response = process.wait_for_response("spawn").await;
     assert_eq!(response["success"], true);
+    wait_for_provider_event(provider_events, ProviderEvent::ParentFinished).await;
     process
         .wait_for("parent agent end", |value| value["type"] == "agent_end")
         .await;
