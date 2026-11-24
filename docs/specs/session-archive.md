@@ -1,6 +1,6 @@
 # Session archive and deletion
 
-Frozen contract: `4f9e6f8a4`, `session-delete.ts` and `extensions/session-archive/src/index.ts`.
+Frozen contract: `4f9e6f8a4` plus deleted-control-data delta `04c240459`, `session-delete.ts` and `extensions/session-archive/src/index.ts`.
 
 - `/archive`, `/delete`, `/unarchive` accept no arguments; require a control DB and persisted current session, with source notification strings.
 - Unarchive changes metadata immediately, reporting already-unarchived sessions.

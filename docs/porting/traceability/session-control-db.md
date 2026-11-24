@@ -2,15 +2,15 @@
 
 ## Current-pin parent barrel audit (`258073c32`)
 
-The 220-line parent file contains only re-export declarations; it has no database initialization or runtime branches. It names 173 unique values and types. The baseline name-level comparison found 167 direct identifier mappings and 6 unresolved exports; this lane maps `hasPendingRuntimeMailboxMessage`, leaving the 5 unresolved exports listed below. The baseline symbol list is `/tmp/pi-rust-repin2/storage/session-control-db-barrel-audit-final.log`. Name comparison is not behavioral proof for child modules; their rows remain open until audited.
+The 220-line parent file contains only re-export declarations; it has no database initialization or runtime branches. It names 173 unique values and types. The baseline name-level comparison found 167 direct identifier mappings and 6 unresolved exports. This lane maps `hasPendingRuntimeMailboxMessage` and the five formerly unresolved child exports below. The baseline symbol list is `/tmp/pi-rust-repin2/storage/session-control-db-barrel-audit-final.log`. Name comparison is not behavioral proof for child modules; their rows carry the behavior evidence.
 
-| Unresolved TypeScript export | Child source row | Current Rust evidence |
+| Previously unresolved TypeScript export | Child source row | Current Rust mapping / proof |
 |---|---|---|
-| `isSessionRootIndexed`, `markSessionRootIndexed` | `session-metadata.ts` | Rust creates `session_metadata_indexed_roots`, but no corresponding read/insert operations were found. |
-| `removeDeletedSessionsControlData` | `session-relocation.ts` | No matching transactional cleanup operation was found. |
-| `SupervisorQuestionAnswer`, `SupervisorReplyRoute` | `types.ts` | The names are absent. The supervisor response payload and reply-route shape still need an explicit type/behavior audit. |
+| `isSessionRootIndexed`, `markSessionRootIndexed` | `session-metadata.ts` | `sessions.rs`; `repin_control_exports::session_root_index_markers_cross_read_between_frozen_and_native` |
+| `removeDeletedSessionsControlData` | `session-relocation.ts` | `sessions.rs::remove_deleted_sessions_control_data`, called by `session_delete.rs`; atomic seven-table and reciprocal deletion tests in the session-relocation section below |
+| `SupervisorQuestionAnswer`, `SupervisorReplyRoute` | `types.ts` | `requests.rs`; `repin_control_requests::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways` and the reply-route section below |
 
-These are unresolved child exports, not approved gaps. Keep the parent barrel and affected child rows open; do not count a nearby name or schema table as behavioral parity. The Rust parent is `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`; it re-exports the mapped storage APIs and runs writable-database schema initialization through `with_control_db`.
+These names were unresolved at baseline; all five now have Rust mappings and row-specific behavior evidence. The Rust parent is `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`; it re-exports the mapped storage APIs and runs writable-database schema initialization through `with_control_db`.
 
 ## Multi-agent agent updates (`multi-agent-agent-updates.ts`)
 
@@ -287,7 +287,21 @@ The source's `runtime-mailbox.test.ts` also asserts that a waiting-for-input not
 
 `session_metadata.name_revision` defaults to 0 and is added to existing v15 tables. A metadata snapshot with `name` omitted preserves both the stored name and its revision; a snapshot with a name changes the stored value and increments the revision. `writeSessionName(name, expectedRevision?)` writes unconditionally when the revision is omitted, compares against `name IS NULL` for explicit `null`, and compares the numeric revision otherwise. It returns `{name, hasStoredValue, written, revision}`; a stale write returns current stored state without updating the row. A missing metadata row retains the frozen error.
 
-Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares actual frozen TypeScript and Rust database behavior for snapshot preservation, stale and accepted writes, and clear. `repin_control_schema::name_revision_is_added_to_existing_v15_databases_in_both_runtimes` checks existing-v15 migration/default behavior in both runtimes. Both pass after commit at `/tmp/pi-rust-repin2/storage/test-session-name-postcommit.log` and `/tmp/pi-rust-repin2/storage/test-name-revision-migration.log`. The operation-script differential also passes at `/tmp/pi-rust-repin2/storage/test-control-db-operation-scripts-postcommit.log`.
+Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares frozen TypeScript and Rust results for snapshot preservation, stale and accepted writes, and clear. `repin_control_schema::name_revision_is_added_to_existing_v15_databases_in_both_runtimes` checks existing-v15 migration/default behavior. The new `repin_control_sessions::revision_checked_session_names_cross_read_one_persisted_row_both_ways` test also has TypeScript write/Rust read and Rust write/TypeScript read on one database. The session test module passes 7/7 at `/tmp/pi-rust-repin2/storage3/repin-control-sessions-postcommit.log`; the older migration and operation-script proofs remain at their recorded paths.
+
+## Session relocation and deleted-session cleanup
+
+VERIFIED: `020655358` moved the existing relocation helpers from `session-control-db.ts` into `session-relocation.ts` without changing their behavior or tests. `91f3a0265` added revision-checked session-name writes; its changed tests add three live-session regressions for a distinct external name, an external clear, and a same-title external write, with headless/extension harness changes. `04c240459` added `removeDeletedSessionsControlData` and changed session deletion to clear all control data for removed transcripts; its new regression checks a deleted session's running child and preserves an unrelated session.
+
+| Source export / flow | Rust mapping | Proof |
+|---|---|---|
+| `writeSessionName`, `readSessionNameState`, `SessionNameState`, `SessionNameWriteResult` | `sessions.rs` name-state APIs and records | `session_name_revisions_preserve_external_writes_and_reject_stale_updates`; `revision_checked_session_names_cross_read_one_persisted_row_both_ways` |
+| `listSubagentSessionPaths`, `listDescendantSessionPaths` | `list_subagent_session_paths`, `list_descendant_session_paths` | `descendants_and_atomic_archive_relocation_match_peer`; source fixtures cover plain/`.zst` aliases and descendants |
+| `removeSessionMetadata`, `removeSessionsMetadata` | `remove_session_metadata`, `remove_sessions_metadata` | native removal/source read in `sandbox_profile_identity_relocation_and_metadata_delete_match_peer`; shared deletion helper is checked by `session_control_db::deleted_session_cleanup_removes_every_control_table_atomically` |
+| `relocateSessionControlData`, `relocateAndArchiveSession`, `relocateAndUnarchiveSession`, and path-row helpers | `relocate_session_control_data`, `relocate_and_archive_session`, `relocate_and_unarchive_session`, private path/counter/owner/listener helpers in `sessions.rs` | `source_relocation_archive_unarchive_and_delete_are_visible_to_native_readers` checks TypeScript relocation/archive/unarchive/removal against Rust readers; `descendants_and_atomic_archive_relocation_match_peer` checks native archive/unarchive against frozen TypeScript readers |
+| `removeDeletedSessionsControlData` | `remove_deleted_sessions_control_data`; `delete_session_tree` invokes it after file removal | The seven-table test checks cleanup, transaction rollback and unrelated-path preservation. `session_delete::deleted_session_cleanup_removes_running_agents_across_runtimes` checks frozen deletion of Rust-created rows and native deletion of TypeScript-created rows. |
+
+The two new `repin_control_sessions` tests and seven-test module pass; the seven-table cleanup test passes 1/1. The new session-delete cross-runtime regression passes within the session-delete target. The full target has a separate current-runtime failure in `trash_without_shebang_matches_node_execution`; details are recorded in [session-delete traceability](session-delete.md). The three `session-autoname-external-name.test.ts` live extension cases are source integration tests; this row proves their revision-checked persistence primitive, not a Rust live extension-runner equivalent.
 
 ## Architect request queue extraction (`architect.ts`)
 
