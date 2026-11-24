@@ -5,18 +5,19 @@ Authority: common-pin331-line `coding-agent/src/modes/interactive/components/mod
 | Frozen surface | Native representation / behavior | Proof |
 |---|---|---|
 | constructor :58–142 | real inherited Container with typed Input/list/text handles; actual ModelRegistry.refresh/get_error/get_available execute synchronously, publication/requestRender deferred | nine actual frozen-class/native-registry scenarios in `differential_model_selector`; initial snapshots have no model rows/render request |
-| loadModels :145–184 | available snapshot, current-first stable provider sort, scoped find refresh or retained original, min-clamped current/index selection | file mutated after registry construction, before selector construction; refreshed scoped name, malformed models.json, no configured models |
+| loadModels :145–184 | available snapshot, current-first stable provider sort, scoped entries included only when refreshed and not disabled, min-clamped current/index selection | file mutated after registry construction, before selector construction; refreshed scoped name, malformed models.json, no configured models; re-pin disabled/stale scoped cases pending |
+
 | getAvailable catch :157–169 | Vertex ADC homedir → get_env_api_key → has_auth → has_configured_auth → get_available propagate NativeNodeError as Result; selector consumes the error after deferred publication | `differential_model_selector_nss`: forced getpwuid_r EIO in isolated source/native children, exact one-render error row |
 | sortModels :187–199 | current-first, provider localeCompare, stable source order within provider |14 refreshed models and current zeta model before alpha |
-| scope/filter :202–239 | source initial scope, retained search child, current reset on scope change, min-clamp (not reset) when filtering | all/scoped/tab, multi-character query retains index2, empty/no-match/raw-surrogate query |
+| scope/filter :202–239 | source initial scope, retained search child, current reset on scope change, changed non-empty query selects the first match, clearing clamps the prior selection | all/scoped/tab, multi-character query, empty/no-match/raw-surrogate query; re-pin search-reset case pending |
 | updateList :242–297 | ten-row window/scroll count, source selected/checkmark/provider/name/error/no-results rows | >10 models; narrow/zero widths; raw refreshed human model.name; scoped rows retained on load error |
-| handleInput/select :300–326 | shared keybindings, empty-list guards, wrapping arrows, callback only; cancel callback only | source/native arrows/tab/confirm/cancel, direct actual Input.submit, no results/no callback |
+| handleInput/select :300–326 | shared keybindings; refilter only when input changes the query; scope tab remains active when scoped entries are filtered out; empty-list guards, wrapping arrows, callback only | source/native arrows/tab/confirm/cancel, direct actual Input.submit, no results/no callback; re-pin disabled-scope and unchanged-query cases pending |
 | getSearchInput/focus | live Rc Input; shared filtered/index state feeds onSubmit without reborrowing parent | direct setter does not silently filter; direct submit reads selected model; raw units/focus retained |
 | inherited Container | add/remove/clear, render and invalidation operate on mounted children | extra child removal, clear before deferred publication, detached live Input still submits after clear |
 
 ## Removed pre-repin contracts
 
-Deleted old-only SettingsManager/theme constructor parameters, refresh-status row/fields, default-model persistence in handleSelect, dispose calls, separate mutable-input getter, hand-assembled render/invalidate paths and reset-to-zero filtering. Source has none. `tests/model_selector.rs` was replaced by the actual frozen class differential: its valid sort/scope/confirm/cancel/no-match/wrap/raw contracts remain covered; old save-default/reset-selection assertions contradicted frozen behavior.
+Deleted old-only SettingsManager/theme constructor parameters, refresh-status row/fields, default-model persistence in handleSelect, dispose calls, separate mutable-input getter and hand-assembled render/invalidate paths. Source has none. `tests/model_selector.rs` was replaced by the actual frozen class differential: its valid sort/scope/confirm/cancel/no-match/wrap/raw contracts remain covered; old save-default assertions contradicted frozen behavior.
 
 ## Source ordering discrepancy retained
 

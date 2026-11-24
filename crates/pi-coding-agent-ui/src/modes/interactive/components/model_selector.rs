@@ -187,16 +187,19 @@ impl ModelSelectorComponent {
 
     fn publish_models(&mut self, models: Vec<Model>) {
         self.all_models = self.sort_models(models.into_iter().map(ModelItem::from).collect());
-        for scoped in &mut self.scoped_models {
-            if let Some(model) = self.model_registry.find(&scoped.model.provider, &scoped.model.id) {
-                scoped.model = model;
+        let mut scoped_model_items = Vec::new();
+        for scoped in &self.scoped_models {
+            let provider = scoped.model.provider.as_str();
+            let id = scoped.model.id.as_str();
+            if self.model_registry.is_model_disabled(provider, id) {
+                continue;
             }
+            let Some(model) = self.model_registry.find(provider, id) else {
+                continue;
+            };
+            scoped_model_items.push(ModelItem::from(model));
         }
-        self.scoped_model_items = self
-            .scoped_models
-            .iter()
-            .map(|scoped| ModelItem::from(scoped.model.clone()))
-            .collect();
+        self.scoped_model_items = scoped_model_items;
         self.active_models = if self.scope == ModelScope::Scoped {
             self.scoped_model_items.clone()
         } else {
@@ -287,7 +290,11 @@ impl ModelSelectorComponent {
         {
             let mut selection = self.selection.borrow_mut();
             selection.models = filtered;
-            selection.index = selection.index.min(selection.models.len().saturating_sub(1));
+            selection.index = if query.is_empty() {
+                selection.index.min(selection.models.len().saturating_sub(1))
+            } else {
+                0
+            };
         }
         self.update_list();
     }
@@ -411,7 +418,7 @@ impl Component for ModelSelectorComponent {
     fn handle_input(&mut self, data: &JsString) {
         let kb = pi_tui::get_keybindings();
         if kb.matches(data, "tui.input.tab") {
-            if !self.scoped_model_items.is_empty() {
+            if self.scope_text.is_some() {
                 self.set_scope(if self.scope == ModelScope::All {
                     ModelScope::Scoped
                 } else {
@@ -453,9 +460,12 @@ impl Component for ModelSelectorComponent {
         } else if kb.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
         } else {
+            let previous_query = self.search_input.borrow().get_value().clone();
             self.search_input.borrow_mut().handle_input(data);
             let query = self.search_input.borrow().get_value().clone();
-            self.filter_models(&query);
+            if query != previous_query {
+                self.filter_models(&query);
+            }
         }
     }
     fn invalidate(&mut self) {
