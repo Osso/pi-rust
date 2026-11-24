@@ -14,7 +14,13 @@ use pi_coding_agent::{
 use pi_js_compat::js_json::JsString;
 use pi_tui::Component;
 use serde_json::{Value, json};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
+
+static NATIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn units(value: &Value) -> JsString {
     JsString::from_utf16(
@@ -99,6 +105,7 @@ impl Component for InvalidatingChild {
     }
 }
 fn native(request: &Value, uncaught: bool) -> Value {
+    let _lock = NATIVE_TEST_LOCK.lock().unwrap();
     initialize(request);
     let events = Rc::new(RefCell::new(Vec::<Value>::new()));
     let change = events.clone();
