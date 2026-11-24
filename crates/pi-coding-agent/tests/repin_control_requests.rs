@@ -174,6 +174,75 @@ fn supervisor_priority_exclusive_claim_requeue_and_response_kind_match_peer() {
 }
 
 #[test]
+fn supervisor_question_priority_matches_frozen_request_order() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source_path = temporary.path().join("source.sqlite").display().to_string();
+    let native_path = temporary.path().join("native.sqlite").display().to_string();
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let deadline = "2099-01-01T00:00:00.000Z";
+    let requests = [
+        ("question", SupervisorRequestKind::Question),
+        ("supervisor_advisory", SupervisorRequestKind::SupervisorAdvisory),
+        ("goal_completion_review", SupervisorRequestKind::GoalCompletionReview),
+        ("approval_review", SupervisorRequestKind::ApprovalReview),
+    ];
+    for (source_kind, native_kind) in requests {
+        let source_id = call(
+            &mut source,
+            "postSupervisorRequest",
+            json!([source_path.clone(), {
+                "senderSessionId": "sender",
+                "projectId": "project",
+                "kind": source_kind,
+                "payload": {},
+                "deadlineAt": deadline
+            }]),
+        );
+        let native_id = post_supervisor_request(
+            &native_path,
+            &PostSupervisorRequestInput {
+                sender_session_id: "sender".into(),
+                project_id: "project".into(),
+                kind: native_kind,
+                payload: pi_js_compat::js_json::JsObject::new(),
+                reply_to: None,
+                deadline_at: deadline.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(source_id, json!(native_id));
+    }
+
+    let expected_claims = [
+        ("approval_review", json!({"kind":"approve","reason":"approved"})),
+        ("goal_completion_review", json!({"kind":"complete","reason":"complete"})),
+        ("supervisor_advisory", json!({"kind":"advisory","answer":"advice"})),
+        ("question", json!({"kind":"answer","answers":{}})),
+    ];
+    for (index, (expected_kind, response)) in expected_claims.iter().enumerate() {
+        let token = JsString::from(format!("claim-{index}"));
+        let source_claim = call(
+            &mut source,
+            "claimNextSupervisorRequest",
+            json!([source_path.clone(), token.clone()]),
+        );
+        let native_claim = claim_next_supervisor_request(&native_path, &token).unwrap().unwrap();
+        assert_eq!(source_claim["id"], json!(native_claim.id));
+        assert_eq!(source_claim["kind"], json!(expected_kind));
+        assert_eq!(js_json::to_value(&native_claim.kind).unwrap(), json!(expected_kind));
+        assert_eq!(source_claim["claimToken"], json!(token));
+        assert_eq!(native_claim.claim_token, Some(token.clone()));
+
+        call(
+            &mut source,
+            "completeSupervisorRequest",
+            json!([source_path.clone(), native_claim.id, token.clone(), response.clone()]),
+        );
+        complete_supervisor_request(&native_path, native_claim.id, &token, response).unwrap();
+    }
+}
+
+#[test]
 fn supervisor_recovery_expires_deadlines_and_requeues_unexpired_peer_claims() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary
@@ -229,6 +298,66 @@ fn supervisor_recovery_expires_deadlines_and_requeues_unexpired_peer_claims() {
         call(&mut source, "readSupervisorRequest", json!([path, future_id]))["response"],
         json!({"kind":"error","reason":"explicit failure"})
     );
+}
+
+#[test]
+fn malformed_supervisor_request_json_errors_match_frozen_source() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("control.sqlite").display().to_string();
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let id = post_supervisor_request(
+        &path,
+        &PostSupervisorRequestInput {
+            sender_session_id: "sender".into(),
+            project_id: "project".into(),
+            kind: SupervisorRequestKind::SupervisorAdvisory,
+            payload: pi_js_compat::js_json::JsObject::new(),
+            reply_to: None,
+            deadline_at: "2099-01-01T00:00:00.000Z".into(),
+        },
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE supervisor_requests SET payload_json = ? WHERE id = ?",
+        rusqlite::params!["{bad", id],
+    )
+    .unwrap();
+    drop(db);
+
+    let expected_payload_error = format!("Invalid persisted JSON at supervisor_requests:{id}.payload_json");
+    let source_payload_error = response_error(&mut source, "readSupervisorRequest", json!([path, id]));
+    let native_payload_error = read_supervisor_request(&path, id).unwrap_err();
+    assert_eq!(source_payload_error.to_utf8().unwrap(), expected_payload_error);
+    assert_eq!(native_payload_error.message(), expected_payload_error);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE supervisor_requests SET payload_json = ?, response_json = ? WHERE id = ?",
+        rusqlite::params!["{}", "{}", id],
+    )
+    .unwrap();
+    drop(db);
+
+    let expected_response_error =
+        format!("Invalid persisted kind at supervisor_requests:{id}.response_json: expected a string");
+    let source_response_error = response_error(&mut source, "readSupervisorRequest", json!([path, id]));
+    let native_response_error = read_supervisor_request(&path, id).unwrap_err();
+    assert_eq!(source_response_error.to_utf8().unwrap(), expected_response_error);
+    assert_eq!(native_response_error.message(), expected_response_error);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE supervisor_requests SET payload_json = ?, response_json = ?, reply_to_json = ? WHERE id = ?",
+        rusqlite::params!["{}", "", "", id],
+    )
+    .unwrap();
+    drop(db);
+    let source_row = call(&mut source, "readSupervisorRequest", json!([path, id]));
+    let native_row = read_supervisor_request(&path, id).unwrap().unwrap();
+    assert!(source_row.get("response").is_none());
+    assert!(source_row.get("replyTo").is_none());
+    assert_eq!(js_json::to_value(&native_row).unwrap(), source_row);
 }
 
 #[test]

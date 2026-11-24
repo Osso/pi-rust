@@ -33,6 +33,8 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Expire old channel messages during DB initialization.
 - [x] Exclude expired shared-channel rows from list and pending checks before the cleanup timer removes them.
 - [x] Preserve supervisor response JSON key order and unknown fields through public reads and completion writes; validate response kind without normalizing the stored object. Typed consumers may project fields without changing the persisted value.
+- [ ] Reject malformed persisted supervisor payload/response objects with source context; require a string response kind and treat empty response/route JSON as absent.
+- [ ] Claim supervisor requests by approval, goal-review, advisory, then question priority; preserve ID order within each priority and allow only one active claim.
 - [x] Preserve cancelled supervisor status; cancel only matching sender's pending/claimed requests, clear claim token and reject late completion.
 - [x] Retry missing-birth enqueues idempotently without accepting changed message identity.
 - [x] Claim before delivery; reject stale payload deletion; CAS-delete after explicit delivery and never consume foreign-host rows locally.
