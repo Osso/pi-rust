@@ -224,6 +224,18 @@ Source commit `ab81ea03b` moves the registration and session-health helper block
 
 The source extraction adds no tests. Focused Rust proof passes: listener path 1/1, runtime-probe rejection 1/1, health/generation 1/1, live-agent lookup 1/1, legacy identity 1/1, live-owner refusal 1/1, same-PID generation replacement 1/1, and `repin_control_mailbox` 18/18. Touched storage/coding-agent Clippy passes with `-D warnings` (`/tmp/pi-rust-repin2/storage3/clippy-mailbox-registration.log`). Snapshot-race retry/exhaustion and several process-identity variants are not separately exercised; the source commit itself changes no behavior.
 
+## Session-health database operations
+
+**VERIFIED:** `13047c320` extracts `readSessionHealth`, `listSessionHealth`, and `writeSessionHealth` from the parent without adding or changing tests. The source row contains only database operations. Pure record helpers in `core/session-health.ts` and listener-registration health transitions remain separate.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Read one persisted health row; return no record for a missing session | `read_session_health` in `health.rs` | `repin_control_reciprocal::session_health_rows_cross_read_and_upsert_in_both_directions` checks missing-row parity, source-written status rows read by Rust, and Rust-written rows read by TypeScript. Pending execution. |
+| List all health rows by `updated_at DESC` | `list_session_health` in `health.rs` | The same reciprocal test compares both lists and asserts order across distinct timestamps. Pending execution. |
+| Upsert a complete session-health record | `write_session_health` in `health.rs` | The same reciprocal test checks source and Rust updates to existing rows, then reads each update from the other runtime. It covers `never`, `ok`, `dead`, and `timeout`. Pending execution. |
+
+**UNVERIFIED:** SQL does not specify a secondary order for rows with equal `updated_at`; the test uses distinct timestamps. The adjacent [runtime mailbox registration](#runtime-mailbox-registration) row covers health-generation changes caused by listener registration.
+
 ## Session archive metadata
 
 **VERIFIED:** `4fa285cca` moves archive metadata updates and candidate selection from the parent into `session-archive.ts`; it changes no Rust mapping. **VERIFIED:** the source archive tests were not added by this extraction. Later test edits replace repeated metadata defaults with `writeTestSessionMetadata` and the inline lock worker with a shared harness; the archive/selector assertions remain. **VERIFIED:** the internal `compareArchivedSessionRows` export is not re-exported from the parent barrel; Rust performs its comparison inline in `archive_sessions_older_than`.
