@@ -1179,6 +1179,7 @@ impl DefaultResourceLoader {
             }
         }
         ordered_extensions.extend(inline_extensions);
+        crate::core::extensions::apply_flag_defaults_in_order(&ordered_extensions, &pre_trust.runtime);
 
         let mut errors = pre_trust.errors.clone();
         errors.extend(remaining_extensions.errors.clone());

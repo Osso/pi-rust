@@ -8754,14 +8754,18 @@ impl InteractiveMode {
         use crate::core::extensions::types::UserBashEvent;
         let session = self.session();
         let cwd = session.session_manager().get_cwd().clone();
-        let interception = session
+        let interception = match session
             .extension_runner()
             .emit_user_bash(&UserBashEvent {
                 command: command.clone(),
                 exclude_from_context,
                 cwd,
             })
-            .await;
+            .await
+        {
+            Ok(interception) => interception,
+            Err(_) => return,
+        };
         let complete = interception
             .as_ref()
             .and_then(|event| event.result.as_ref())

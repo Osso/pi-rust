@@ -166,7 +166,8 @@ async fn native(request: &Value) -> Value {
             exclude_from_context: false,
             cwd: cwd.into(),
         })
-        .await;
+        .await
+        .expect("SSH example user_bash handler succeeds");
     let user = run_user_operations(ops, cwd).await;
     json!({"metadata":metadata,"before":before,"trace":trace,"startError":errors.lock().unwrap().first(),"prompt":changed.and_then(|r|r.system_prompt),"results":results,"user":user})
 }

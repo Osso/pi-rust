@@ -46,8 +46,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::core::event_bus::create_event_bus;
-use pi_coding_agent::core::extensions::loader::ExtensionFactory;
-use pi_coding_agent::core::extensions::types::{ExtensionApi, FlagType, ToolDefinition};
+use pi_coding_agent::core::extensions::loader::{ExtensionFactory, ExtensionRegistry};
+use pi_coding_agent::core::extensions::types::{ExtensionApi, FlagType, FlagValue, ToolDefinition};
 use pi_coding_agent::core::resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, ExtendedResourcePath, InlineExtension, ResourceExtensionPaths,
     ResourceLoader, RulesScope, load_project_context_files,
@@ -787,6 +787,78 @@ async fn missing_additional_extension_path_is_reported() {
             .iter()
             .any(|error| error.error == format!("Extension path does not exist: {}", missing.to_string_lossy()))
     );
+}
+
+#[tokio::test]
+async fn final_extension_order_reapplies_project_flag_defaults_after_pre_trust_load() {
+    let temp = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let agent_dir = root.join("agent");
+    let cwd = root.join("project");
+    let project_dir = cwd.join(".pi/extensions");
+    let user_dir = agent_dir.join("extensions");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::create_dir_all(&user_dir).unwrap();
+    let project_path = project_dir.join("project.ts");
+    let user_path = user_dir.join("user.ts");
+    std::fs::write(&project_path, "").unwrap();
+    std::fs::write(&user_path, "").unwrap();
+
+    let mut registry = ExtensionRegistry::new();
+    registry.register(
+        JsString::from(project_path.to_str().unwrap()),
+        Arc::new(|api| {
+            api.register_flag("plan", None, FlagType::Boolean, Some(FlagValue::Boolean(false)))
+                .unwrap();
+            api.register_flag("empty-plan", None, FlagType::Boolean, None).unwrap();
+            Box::pin(async { Ok(()) })
+        }),
+    );
+    registry.register(
+        JsString::from(user_path.to_str().unwrap()),
+        Arc::new(|api| {
+            api.register_flag("plan", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))
+                .unwrap();
+            api.register_flag("empty-plan", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))
+                .unwrap();
+            Box::pin(async { Ok(()) })
+        }),
+    );
+    let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: cwd.to_string_lossy().into_owned().into(),
+        agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+        settings_manager: Some(settings(&cwd, &agent_dir, false)),
+        extension_registry: Some(Arc::new(registry)),
+        ..Default::default()
+    })
+    .unwrap();
+
+    resource_loader
+        .reload_with(Some(Arc::new(|_| Box::pin(async { Ok(true) }))))
+        .await
+        .unwrap();
+
+    let extensions = resource_loader.get_extensions();
+    assert_eq!(extensions.errors.len(), 2, "expected flag conflict diagnostics");
+    assert!(
+        extensions
+            .errors
+            .iter()
+            .all(|error| error.error.to_utf8().unwrap().contains("conflicts"))
+    );
+    assert_eq!(
+        extensions
+            .extensions
+            .iter()
+            .map(|extension| extension.read().path.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            JsString::from(project_path.to_str().unwrap()),
+            JsString::from(user_path.to_str().unwrap())
+        ]
+    );
+    assert_eq!(extensions.runtime.flag_value("plan"), Some(FlagValue::Boolean(false)));
+    assert_eq!(extensions.runtime.flag_value("empty-plan"), None);
 }
 
 #[test]

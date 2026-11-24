@@ -139,7 +139,8 @@ async fn native(request: &Value) -> Value {
                 exclude_from_context: false,
                 cwd: "/fixture".into(),
             })
-            .await;
+            .await
+            .expect("interactive shell example handler succeeds");
         results.push(json!({"result":result.and_then(|r|r.result),"trace":trace.lock().unwrap().clone()}));
     }
     json!(results)

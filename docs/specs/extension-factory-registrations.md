@@ -4,8 +4,8 @@ An extension factory can register flags, providers, and event listeners. A facto
 
 ## What it must do
 
-- [x] Capture flag values, pending provider registrations, and event-bus subscriptions before invoking a factory.
-- [x] On factory failure, remove listeners added by that factory and restore the previous flag values and pending provider registrations.
+- [x] Capture registered flag names, flag values, pending provider registrations, and event-bus subscriptions before invoking a factory.
+- [x] On factory failure, remove listeners added by that factory and restore the previous flag-name ownership, flag values, and pending provider registrations.
 - [x] Preserve registrations that existed before the factory and propagate the original factory error.
 - [x] Keep flag, provider, and listener registrations when the factory succeeds.
 
@@ -20,7 +20,7 @@ An extension factory can register flags, providers, and event listeners. A facto
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/extensions.rs`: inline and path factory rollback tests plus the success control; the full target passes 35/35.
+- `crates/pi-coding-agent/tests/extensions.rs`: inline and path factory rollback tests, flag-name ownership rollback, and the success control; the full target passes 38/38.
 
 ## Known gaps (current cycle)
 
@@ -28,5 +28,5 @@ An extension factory can register flags, providers, and event listeners. A facto
 
 ## Out of scope
 
-- Final flag-default ordering is owned by `extensions/flag-defaults.ts` and remains a separate coverage row.
+- Final flag-default ordering is owned by `extensions/flag-defaults.ts`; registration-time name ownership is included here because factory rollback must restore it.
 - Providers registered after runtime binding are immediate provider actions, not pending factory registrations; the source rollback does not undo them either.
