@@ -94,10 +94,7 @@ fn scoped_model_pattern_helpers_match_frozen_source() {
 
     let no_scope_inputs = vec![None, Some(Vec::new()), Some(vec![high_id.clone()])];
     let no_scope_mapper = create_scoped_model_pattern_mapper(None);
-    let no_scope_output = no_scope_inputs
-        .into_iter()
-        .map(|ids| no_scope_mapper(ids))
-        .collect::<Vec<_>>();
+    let no_scope_output = no_scope_inputs.into_iter().map(no_scope_mapper).collect::<Vec<_>>();
     let scoped_inputs = vec![
         None,
         Some(Vec::new()),
@@ -110,10 +107,7 @@ fn scoped_model_pattern_helpers_match_frozen_source() {
         ]),
     ];
     let scoped_mapper = create_scoped_model_pattern_mapper(Some(&scope));
-    let scoped_output = scoped_inputs
-        .into_iter()
-        .map(|ids| scoped_mapper(ids))
-        .collect::<Vec<_>>();
+    let scoped_output = scoped_inputs.into_iter().map(scoped_mapper).collect::<Vec<_>>();
     let actual = json!([
         {"scopedIds": null, "mapped": no_scope_output},
         {
