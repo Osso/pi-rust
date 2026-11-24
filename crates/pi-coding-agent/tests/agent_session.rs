@@ -5272,7 +5272,17 @@ async fn restriction_context_entries_are_readable_across_frozen_and_native_sessi
         restriction_allowed_validation().into(),
         faux_assistant_message("Source names listed", Default::default()).into(),
     ]);
-    fixture.session.agent().prompt(RESTRICTION_ORIGINAL).await.unwrap();
+    fixture
+        .session
+        .prompt(
+            RESTRICTION_ORIGINAL,
+            PromptOptions {
+                source: Some(pi_ai::InputSource::Extension),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(*rust_reads.lock().unwrap(), vec![frozen_request]);
     fixture.session.dispose();
 

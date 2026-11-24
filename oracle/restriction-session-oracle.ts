@@ -109,7 +109,7 @@ async function main(): Promise<void> {
 				return message;
 			}));
 			if (request.scenario === "preloadedContext") {
-				await harness.session.agent.prompt(ORIGINAL);
+				await harness.session.prompt(ORIGINAL, { source: "extension" });
 			} else {
 				await harness.session.prompt(ORIGINAL);
 			}
