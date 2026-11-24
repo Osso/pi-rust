@@ -223,7 +223,7 @@ fn unavailable_scoped_models_are_pruned_before_reorder_and_persist() {
         .unwrap();
     assert!(frame.contains("2/3 enabled"), "{frame:?}");
 
-    let persisted_ids = snapshots.last().unwrap()["events"]
+    let persisted_ids = snapshots.as_array().unwrap().last().unwrap()["events"]
         .as_array()
         .unwrap()
         .iter()
