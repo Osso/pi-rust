@@ -4,10 +4,10 @@ The frozen `interruptSession` module aborts the current run and submits the queu
 
 ## What it must do
 
-- [ ] Capture steering and follow-up messages before abort; preserve queued user text and image order, and exclude converted assistant or tool-result messages.
-- [ ] Join nonblank queued text followed by the explicit message with `\n\n`, then trim the result.
-- [ ] Submit image-only queued input even when text is empty. If no text or images remain, abort without a replacement prompt.
-- [ ] Reserve external input before abort, pass the original input source and steering behavior to the replacement prompt, and release the reservation on accepted preflight and on every exit.
+- [x] Capture steering and follow-up messages before abort; preserve queued user text and image order, and exclude converted assistant or tool-result messages.
+- [x] Join nonblank queued text followed by the explicit message with `\n\n`, then trim the result.
+- [x] Submit image-only queued input even when text is empty. If no text or images remain, abort without a replacement prompt.
+- [x] Reserve external input before abort, pass the original input source and steering behavior to the replacement prompt, and release the reservation on accepted preflight and on every exit.
 
 ## How it works
 
@@ -26,7 +26,7 @@ The frozen `interruptSession` module aborts the current run and submits the queu
 
 ## Known gaps (current cycle)
 
-- [ ] Run the focused direct-session and frozen-source RPC tests after the current implementation change.
+None.
 
 ## Out of scope
 

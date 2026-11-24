@@ -9,7 +9,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Execute RPC `bash` directly, without the old-only `user_bash` extension hook.
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
-- [ ] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
+- [x] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
