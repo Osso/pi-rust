@@ -1,6 +1,6 @@
 # Coding-agent write tool traceability
 
-Pinned source: `packages/coding-agent/src/core/tools/write.ts` at immutable `4f9e6f8a4`. The 258073c32 source mapping is complete; the interactive result-boundary differential awaits the interactive lane's ToolExecution padding re-pin (1→0).
+Pinned source: `packages/coding-agent/src/core/tools/write.ts` at immutable `258073c32`. The current source mapping is complete, including UTF-8 byte-count parity and the interactive result boundary.
 
 Rust: `pi_coding_agent::core::tools::write`. [Contract](../../specs/write-tool.md).
 
@@ -34,7 +34,7 @@ Artifacts under `/tmp/pi-rust-repin-core-tools/`:
 
 ## Current re-pin proof
 
-`write_reports_utf8_byte_length`, `differential_edit_write_tools`, `differential_write_filesystem`, and `differential_write_queue` pass against 258073c32. `differential_write_result_boundary` currently fails before reaching write-result behavior: Rust's shared `ToolExecutionComponent` uses vertical padding 1, while 258073c32 `tool-execution.ts` uses 0. The interactive lane owns this delta.
+`write_reports_utf8_byte_length`, `differential_edit_write_tools`, `differential_write_filesystem`, `differential_write_queue`, and `differential_write_result_boundary::write_result_kind_changes_reach_frozen_interactive_catch_and_reset` pass against 258073c32. The boundary test passes after the shared ToolExecution inner vertical padding changed from 1 to 0.
 
 ## Boundaries
 
