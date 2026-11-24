@@ -1,14 +1,71 @@
 //! Native real-filesystem/control-DB boundary proofs for frozen :167-183 and :225-240.
 use super::*;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 const SESSION: &str = "{\"type\":\"session\",\"version\":3,\"id\":\"boundary\",\"cwd\":\"/fixture\",\"timestamp\":\"2020-01-01T00:00:00.000Z\"}\n";
 
 fn create_fixture(root: &Path) -> (JsString, JsString) {
     let path = JsString::from(root.join("case.jsonl").to_str().unwrap());
     let db = JsString::from(root.join("control.db").to_str().unwrap());
     fs::write(encode_node_utf8(&path), SESSION).unwrap();
-    assert!(index_transcript(&db, &path).unwrap());
+    assert!(index_transcript(&db, &path, &|| Ok(())).unwrap());
     (db, path)
+}
+
+#[test]
+fn compromised_claim_stops_after_compression_without_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = root.path().join("agent");
+    let directory = agent.join("sessions/project");
+    fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("case.jsonl");
+    fs::write(&file, SESSION).unwrap();
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    File::open(&file)
+        .unwrap()
+        .set_times(FileTimes::new().set_accessed(old).set_modified(old))
+        .unwrap();
+    let path = JsString::from(file.to_str().unwrap());
+    let db = JsString::from(root.path().join("control.db").to_str().unwrap());
+    assert!(index_transcript(&db, &path, &|| Ok(())).unwrap());
+    let sessions = JsString::from(agent.join("sessions").to_str().unwrap());
+    let options = IdleSessionArchiveOptions {
+        agent_dir: Some(JsString::from(agent.to_str().unwrap())),
+        now: Some(1_800_000_000_000.0),
+        current_session_path: None,
+    };
+    let checks = Arc::new(AtomicUsize::new(0));
+    let check_state = Arc::clone(&checks);
+    let check = move || {
+        if check_state.fetch_add(1, Ordering::SeqCst) >= 1 {
+            return Err(compromised_claim_error(
+                "Unable to update lock within the stale threshold",
+                Some(root.path().join("sessions.lock")),
+            ));
+        }
+        Ok(())
+    };
+
+    let error = archive_pass(&db, &sessions, &options, &check).unwrap_err();
+    let value = error.thrown_value().value().to_serde().unwrap();
+    assert_eq!(value["code"], "ECOMPROMISED");
+    assert_eq!(value["message"], "Unable to update lock within the stale threshold");
+    assert!(checks.load(Ordering::SeqCst) >= 2);
+    assert_eq!(fs::read(&file).unwrap(), SESSION.as_bytes());
+    assert!(!directory.join("case.jsonl.zst").exists());
+    assert!(
+        fs::read_dir(&directory).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".archive-temp-"))
+    );
+    assert_eq!(
+        read_session_metadata(&db, &path).unwrap().unwrap().is_archived,
+        Some(false)
+    );
 }
 
 #[test]

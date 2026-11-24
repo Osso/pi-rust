@@ -1,25 +1,31 @@
 # idle-session-archive.ts
 
-Whole-module realistic-input correspondence renewed by storage-3 literal audit2026-10-25 of both public exports and all private branches below; existing focused proof remains applicable because this module is unchanged. Global integration acceptance is separate.
+Whole-module realistic-input correspondence renewed by storage-3 literal audit2026-10-25 and storage-6 re-pin `258073c32` on 2026-11-24. The re-pin adds a shared proper-lockfile claim around the complete pass, compromised-claim checks, a Promise-returning fire-and-forget wrapper, and vanished-root handling. Global integration acceptance remains separate.
 
-Common source [lock](../source-lock.json); [contract](../../specs/idle-session-archive.md). Native `core/session_archive_storage/idle.rs`, reexported by existing archive storage; no parallel storage authority. Frozen source stays unchanged.
+Common source [lock](../source-lock.json); [contract](../../specs/idle-session-archive.md). Native `core/session_archive_storage/idle.rs`, reexported by existing archive storage; no parallel storage authority. The existing `utils::lockfile` implementation is reused, so native and frozen passes coordinate through the same on-disk protocol.
 
 ## Capability/proof matrix
 
 | Frozen symbol/branch | Native behavior | Proof level |
 |---|---|---|
-| `archiveIdleSessionTranscripts` :48-69 | age/current/protected guards, per-file errors, ordered archived paths | real frozen differential:14 pass/layout cases,19 live-DB/rollback cases,7 comparison/error cases |
-| `runIdleSessionArchive` :71-78 | detached task; exact per-file/top-level console prefixes | literal branch audit; actual runtime startup differential below proves detached invocation, not every console failure |
+| `archiveIdleSessionTranscripts` :48-69 | acquire `<agentDir>/sessions.lock`; ELOCKED/vanished root return empty; age/current/protected guards, per-file errors, ordered archived paths; compromised claim aborts before publication | real frozen differential:14 pass/layout cases,19 live-DB/rollback cases,7 comparison/error cases; bidirectional Rust/TS lock exclusion; native compromised-boundary test |
+| `runIdleSessionArchive` :71-78 | detached task; exact per-file/top-level console prefixes; native JoinHandle is awaited by runtime disposal | literal branch audit; actual runtime startup differential below proves detached invocation, not every console failure |
 | `listProjectTranscripts` :80-89 | one project level; regular `.jsonl` only; native filename-byte ordering before Node UTF-8 decoding | real differential preserves root-level files, nested sessions, uppercase suffix, symlink project/file and `.jsonl` directory |
 | `isProcessPresent` / `readProtectedTranscriptPaths` :91-120 | signal0; asserted listener path, live/dead health PID; active stores, child paths, owner identity |19-case differential: current actual PID, absent PID2147483647, null/empty/unasserted paths, missing/malformed lifecycle, completed/failed/aborted, separate active child, null/empty/nonempty owner identity, SQL-trigger rollback |
-| `archiveIdleTranscript` / `indexTranscript` :122-146,185-199 | cutoff inclusive; resident metadata/header; streaming compression; exact bytes/EOF; optional index; temp cleanup; mode/Date times | differential: old/fresh/cutoff/cutoff-minus1, fractional time, metadata/header supervisor, live open descriptor, large valid transcript, invalid header; compressed bytes, decoded bytes, metadata, mode, mtime and no temps asserted |
-| `recoverPublishedArchive` :149-165 | matching archive completes relocation/unlink before age guard; changed surviving plain supersedes snapshot/unarchives | real differential: unindexed matching pair, indexed fresh pair, original-longer/archive-longer/equal-length mismatch, large multi-buffer matching/mismatch |
+| `archiveIdleTranscript` / `indexTranscript` :122-146,185-199 | cutoff inclusive; resident metadata/header; streaming compression; exact bytes/EOF; optional index; temp cleanup; mode/Date times; claim checks after compression/comparison/index | differential: old/fresh/cutoff/cutoff-minus1, fractional time, metadata/header supervisor, live open descriptor, large valid transcript, invalid header; compressed bytes, decoded bytes, metadata, mode, mtime and no temps asserted |
+| `recoverPublishedArchive` :149-165 | matching archive completes relocation/unlink before age guard; changed surviving plain supersedes snapshot/unarchives; claim checks around comparison/index/relocation | real differential: unindexed matching pair, indexed fresh pair, original-longer/archive-longer/equal-length mismatch, large multi-buffer matching/mismatch |
 | `canPublishArchivedTranscript` :167-183 | reread references/DB and compare dev/ino/size/mtime/ctime | real native filesystem/SQLite boundary tests:7 file mutations and4 late DB guards; source branch audit. Tests call publication recheck after snapshot mutation, not a timing-dependent whole-pass race |
 | `readArchiveMatchesOriginal` :202-223 | bounded streaming, partial-read loop, byte comparison and original EOF | source differential above; archive directory EISDIR/read; malformed frame; late truncated frame process proof below |
 | `publishArchivedTranscript` :225-240 | no-overwrite hard link; archive DB relocation then source unlink; cleanup/unarchive on failure | full-pass real frozen/native SQL-trigger relocation failure; native real-filesystem EEXIST collision and EISDIR unlink rollback, checking surviving files and metadata. Rare syscall races are branch-level, not whole-pass scheduling proof |
 | runtime creation :710-715; disposal :678-683 | start after detached cleanup and before factory await; retain the task, then await it after teardown in `finally` | factory-rejection RED→GREEN remains; `dispose_waits_for_startup_archive_after_teardown_fails` proves disposal waits despite teardown failure (`startup-archive-dispose-green.log`) |
 
 No old-only test deleted in this slice. No timing emulation or added dependencies. Final integration gates belong to main; this module evidence does not imply whole runtime acceptance.
+
+## Re-pin claim proof (2026-11-24)
+
+`idle_session_archive` passes 8/8 (`/tmp/pi-rust-repin2/storage6/idle-archive-lock-green.log`). `frozen_claim_blocks_native_pass_until_release` and `native_claim_blocks_frozen_pass_until_release` use actual TypeScript proper-lockfile and the shared native authority in both directions: the blocked pass returns empty without touching files, then the same pass succeeds after release. `failed_pass_releases_claim_and_vanished_root_returns_empty` covers lock release after a database failure and the disappearing-root case.
+
+`core::session_archive_storage::idle::tests` passes 5/5 (`idle-archive-unit-green.log`). `compromised_claim_stops_after_compression_without_publication` fails the claim at the post-compression boundary and proves `ECOMPROMISED`, unchanged source bytes, no archive/temp publication and unarchived metadata. The production check also inspects the guard's released state, closing the callback/released-state scheduling window. Storage all-targets Clippy passes (`clippy-idle-storage.log`).
 
 ## Discrepancies and approved gaps
 
