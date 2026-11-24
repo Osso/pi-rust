@@ -319,6 +319,40 @@ fn source_relocation_archive_unarchive_and_delete_are_visible_to_native_readers(
 }
 
 #[test]
+fn frozen_sandbox_profile_writes_are_readable_by_rust() {
+    use pi_coding_agent::core::permissions::presets::SandboxProfileName;
+
+    let (_directory, db) = temp();
+    let path = "/fixture/sandbox.jsonl";
+    let session_id = "sandbox-session";
+    let now = "2026-10-21T00:00:00.000Z";
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    call(
+        &mut ts,
+        "writeSessionMetadata",
+        json!([db, {
+            "sessionPath": path,
+            "id": session_id,
+            "cwd": "/fixture",
+            "createdAt": now,
+            "modifiedAt": now,
+            "messageCount": 1,
+            "firstMessage": "body"
+        }]),
+    );
+    call(
+        &mut ts,
+        "writeSessionSandboxProfile",
+        json!([db, path, session_id, "workspace-write"]),
+    );
+
+    assert_eq!(
+        read_session_sandbox_profile(&db, path, session_id).unwrap(),
+        Some(SandboxProfileName::WorkspaceWrite)
+    );
+}
+
+#[test]
 fn selecting_archive_candidates_does_not_mark_rows_archived() {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp

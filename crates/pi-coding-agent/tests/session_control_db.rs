@@ -1928,6 +1928,56 @@ fn session_metadata_identity_is_enforced_for_sandbox_profiles() {
 }
 
 #[test]
+fn sandbox_profile_read_rejects_mismatched_invalid_and_orphaned_rows() {
+    let (_dir, db) = temp_db();
+    let session_path = "/sessions/profile.jsonl";
+    let session_id = "profile-session";
+    write_session_metadata(&db, &metadata(session_path, session_id, None)).expect("metadata");
+
+    let connection = rusqlite::Connection::open(&db).expect("open database");
+    connection
+        .execute(
+            "INSERT INTO session_sandbox_profiles (session_path, session_id, profile, updated_at) VALUES (?, ?, ?, ?)",
+            rusqlite::params![session_path, "other-session", "read-only", "2026-10-21T00:00:00.000Z"],
+        )
+        .expect("mismatched profile row");
+    drop(connection);
+
+    let error = read_session_sandbox_profile(&db, session_path, session_id).expect_err("stored ID mismatch");
+    assert_eq!(
+        error.message(),
+        "Session identity mismatch for /sessions/profile.jsonl: stored other-session, received profile-session"
+    );
+
+    let connection = rusqlite::Connection::open(&db).expect("open database");
+    connection
+        .execute(
+            "UPDATE session_sandbox_profiles SET session_id = ?, profile = ? WHERE session_path = ?",
+            rusqlite::params![session_id, "invalid-profile", session_path],
+        )
+        .expect("invalid profile row");
+    drop(connection);
+
+    let error = read_session_sandbox_profile(&db, session_path, session_id).expect_err("invalid profile");
+    assert_eq!(
+        error.message(),
+        "Invalid sandbox profile 'invalid-profile' for session profile-session"
+    );
+
+    let connection = rusqlite::Connection::open(&db).expect("open database");
+    connection
+        .execute("DELETE FROM session_metadata WHERE session_path = ?", [session_path])
+        .expect("orphan profile row");
+    drop(connection);
+
+    let error = read_session_sandbox_profile(&db, session_path, session_id).expect_err("orphaned profile");
+    assert_eq!(
+        error.message(),
+        "Session metadata is missing for /sessions/profile.jsonl"
+    );
+}
+
+#[test]
 fn health_record_round_trips_all_statuses() {
     let (_dir, db) = temp_db();
     let mut health = empty_session_health("session", "2026-06-21T00:00:00.000Z");
