@@ -383,7 +383,11 @@ fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
     call(
         &mut ts,
         "registerRuntimeMailboxListener",
-        json!([source_unasserted_db.clone(), {"sessionId":"source-unasserted","agentId":null}]),
+        json!([
+            source_unasserted_db.clone(),
+            {"sessionId":"source-unasserted","agentId":null},
+            source_identity.pid
+        ]),
     );
     assert!(
         call(
