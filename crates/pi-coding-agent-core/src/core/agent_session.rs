@@ -2745,6 +2745,31 @@ impl AgentSession {
         }
     }
 
+    fn detach_running_tools_for_pending_steer(&self) -> Result<(), AgentSessionError> {
+        if !self.has_detachable_tool() {
+            return Ok(());
+        }
+        let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
+            return Ok(());
+        };
+        let recipient = self.runtime_mailbox_recipient();
+        let steer_pending = crate::core::session_control_db::has_pending_runtime_mailbox_message(
+            control_db_path,
+            &recipient,
+            |message| {
+                Ok(
+                    message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::Steer
+                        && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting),
+                )
+            },
+        )
+        .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        if steer_pending {
+            self.detach_all_running_tools()?;
+        }
+        Ok(())
+    }
+
     async fn drain_runtime_mailbox_messages(
         &self,
         options: DrainCoordinationOptions,
@@ -2752,6 +2777,7 @@ impl AgentSession {
         let can_steer_active_turn = self.is_streaming() && options.checkpoint.is_some();
         if self.is_streaming() {
             if !can_steer_active_turn {
+                self.detach_running_tools_for_pending_steer()?;
                 return Ok(false);
             }
         } else if !options.trigger_if_idle {
