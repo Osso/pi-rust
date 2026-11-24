@@ -346,7 +346,8 @@ impl MissionController {
         ctx.ui()?.notify(
             &"Use /mission set <objective> to set a mission".into(),
             Some(NotifyType::Error),
-        )
+        )?;
+        Ok(())
     }
 
     fn dispatch_lifecycle_action(
@@ -361,23 +362,28 @@ impl MissionController {
             return if mission.is_some() {
                 self.clear_mission(ctx, pi)
             } else {
-                ctx.ui()?.notify(&"No mission".into(), Some(NotifyType::Info))
+                ctx.ui()?.notify(&"No mission".into(), Some(NotifyType::Info))?;
+                Ok(())
             };
         }
         if action == "pause" {
             return match mission {
                 Some(mission) if !mission_is_paused(&mission) => self.pause_mission(mission, ctx, pi),
-                _ => ctx
-                    .ui()?
-                    .notify(&"No running mission to pause".into(), Some(NotifyType::Info)),
+                _ => {
+                    ctx.ui()?
+                        .notify(&"No running mission to pause".into(), Some(NotifyType::Info))?;
+                    Ok(())
+                }
             };
         }
         if action == "resume" {
             return match mission {
                 Some(mission) if mission_is_paused(&mission) => self.resume_mission(mission, ctx, pi, goal_work),
-                _ => ctx
-                    .ui()?
-                    .notify(&"No paused mission to resume".into(), Some(NotifyType::Info)),
+                _ => {
+                    ctx.ui()?
+                        .notify(&"No paused mission to resume".into(), Some(NotifyType::Info))?;
+                    Ok(())
+                }
             };
         }
         self.notify_command_usage(ctx)
