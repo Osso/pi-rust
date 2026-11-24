@@ -303,6 +303,17 @@ VERIFIED: `020655358` moved the existing relocation helpers from `session-contro
 
 The two new `repin_control_sessions` tests and seven-test module pass; the seven-table cleanup test passes 1/1. The new session-delete cross-runtime regression passes within the session-delete target. The full target has a separate current-runtime failure in `trash_without_shebang_matches_node_execution`; details are recorded in [session-delete traceability](session-delete.md). The three `session-autoname-external-name.test.ts` live extension cases are source integration tests; this row proves their revision-checked persistence primitive, not a Rust live extension-runner equivalent.
 
+## Session sandbox-profile extraction (`session-sandbox-profile.ts`)
+
+VERIFIED: source commit `5b22362cd` moves the existing `readSessionSandboxProfile` query and `SessionSandboxProfileRow` type out of the parent barrel; it changes no query behavior and changes no tests in the pinned range. Rust maps the read to `read_session_sandbox_profile` in `sessions.rs`; the two selected columns use a private tuple rather than a public Rust row type.
+
+| Frozen behavior | Rust mapping / proof |
+|---|---|
+| Missing row returns no profile; a valid stored profile is returned only for matching metadata and stored session identity | `read_session_sandbox_profile`; `repin_control_sessions::frozen_sandbox_profile_writes_are_readable_by_rust` proves a TypeScript-written row is read by Rust, while `repin_control_reciprocal::sandbox_profile_identity_relocation_and_metadata_delete_match_peer` covers native write/read by TypeScript, relocation, and cleanup |
+| Reject a stored session-ID mismatch, an invalid persisted profile, and an orphaned profile row | `sandbox_profile_read_rejects_mismatched_invalid_and_orphaned_rows`; `session_metadata_identity_is_enforced_for_sandbox_profiles` covers write-side mismatch and missing metadata |
+
+The new focused tests pass 1/1 each at `/tmp/pi-rust-repin2/storage3/{frozen-sandbox-profile-read,sandbox-profile-row-errors}-postcommit.log`. The unchanged source `session-sandbox-profile.test.ts` also covers replace/clear, runner/selector status display, and runtime restore/fork/new-session behavior; those are adjacent source integration tests, not changes in the extracted read module.
+
 ## Architect request queue extraction (`architect.ts`)
 
 The extracted module's request bodies match the corresponding `4f9e6f8a4` functions in the former monolith. The Rust mapping is `requests.rs`:

@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 485, `gap` 23, `partial` 8, `todo` 330.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 486, `gap` 23, `partial` 8, `todo` 329.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -620,7 +620,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/session-control-db/session-health.ts` | 40 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/health.rs` | VERIFIED: `13047c320` extracts the three database operations without changing their behavior. Reciprocal frozen/Rust proof passes for missing rows, upserts, all stored status values, and updated-time listing. [Trace](traceability/session-control-db.md#session-health-database-operations). |
 | `coding-agent/src/core/session-control-db/session-metadata.ts` | 424 | — | partial | `crates/pi-coding-agent-storage/src/core/session_control_db/sessions.rs` | VERIFIED: extraction `1548654da`, root-marker delta `5e44c5d3d`, and `name_revision` delta `91f3a0265` are audited. Rust name-revision and marker-API proofs pass. INFERRED: empty-resume/backfill integration remains with storage4 per the user's lane-boundary decision. [Trace](traceability/session-control-db.md#session-metadata-storage). |
 | `coding-agent/src/core/session-control-db/session-relocation.ts` | 295 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/sessions.rs`, `crates/pi-coding-agent-tools/src/core/session_delete.rs` | VERIFIED: `020655358` is a pure extraction; `91f3a0265` adds revision-checked name writes and `04c240459` adds seven-table deleted-session cleanup. All exports map to Rust. Frozen/Rust proof covers shared-row name CAS, source/native relocation plus archive/unarchive, and reciprocal deleted-agent cleanup; the all-table test checks rollback and unrelated-row preservation. [Trace](traceability/session-control-db.md#session-relocation-and-deleted-session-cleanup). |
-| `coding-agent/src/core/session-control-db/session-sandbox-profile.ts` | 32 | — | todo | — | new on master |
+| `coding-agent/src/core/session-control-db/session-sandbox-profile.ts` | 32 | — | done | `crates/pi-coding-agent-storage/src/core/session_control_db/sessions.rs` | VERIFIED: `5b22362cd` is a pure extraction of the read and row type. Reciprocal source-written/native-read proof plus mismatch, invalid-row, and orphaned-row tests pass. The source integration tests are unchanged. [Trace](traceability/session-control-db.md#session-sandbox-profile-extraction-session-sandbox-profilets).
 | `coding-agent/src/core/session-control-db/shared-channel.ts` | 243 | — | todo | — | new on master |
 | `coding-agent/src/core/session-control-db/supervisor.ts` | 250 | — | partial | `crates/pi-coding-agent-storage/src/core/session_control_db/requests.rs` | Reply-route persistence, question response kinds, and route-fenced cancellation are implemented; reciprocal public JSON/SQL and cancellation tests pass. Other supervisor request behavior remains with the row owner. [Trace](traceability/session-control-db.md). |
 | `coding-agent/src/core/session-control-db/terminal-outbox.ts` | 205 | — | todo | — | new on master |
