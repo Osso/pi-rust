@@ -7,7 +7,7 @@ use pi_coding_agent::core::session_control_db::{
     read_multi_agent_runtime_ownership, read_multi_agent_state,
 };
 use pi_coding_agent::core::session_delete::delete_session_tree;
-use pi_js_compat::js_json::{self, JsString};
+use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -108,7 +108,7 @@ fn call_control_db(oracle: &mut TsOracle, name: &str, args: Value) -> Value {
 
 fn write_running_child(db: &str, session_path: &str, agent_id: &str) {
     let now = "2026-10-21T00:00:00.000Z".to_owned();
-    let agent = js_json::from_value(&json!({
+    let agent = serde_json::from_value(json!({
         "id": agent_id,
         "parentId": "main",
         "displayName": agent_id,
