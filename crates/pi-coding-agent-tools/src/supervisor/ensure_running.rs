@@ -62,7 +62,8 @@ fn ensure_remote_relay(
     let relay_running = is_relay_running(&path).map_err(availability_error)?;
     if !relay_running {
         return Err(availability_error(js_format!(
-            "the relay to the Supervisor on host {remote_host} is not running"
+            "the relay to the Supervisor on host {} is not running",
+            remote_host
         )));
     }
     Ok(())

@@ -79,10 +79,8 @@ fn supervisor_not_running_reason(address: &SupervisorAddress) -> JsString {
 
 fn request_deadline(milliseconds: f64) -> Result<String, NativeNodeError> {
     let deadline = now_millis() as f64 + milliseconds;
-    let iso = pi_js_compat::date::to_iso_string_value(deadline)
-        .map_err(|_| NativeNodeError::from_constructor(NativeErrorClass::RangeError, "Invalid time value"))?;
-    iso.to_utf8()
-        .map_err(|error| NativeNodeError::new("Error", error.to_string()))
+    pi_js_compat::date::to_iso_string_value(deadline)
+        .map_err(|_| NativeNodeError::from_constructor(NativeErrorClass::RangeError, "Invalid time value"))
 }
 
 fn failed_reply(message: impl Into<JsString>) -> SupervisorResponse {
@@ -176,7 +174,9 @@ async fn wait_for_request_reply(
     let mut overall_timeout = Box::pin(tokio::time::sleep_until(overall_deadline));
     let cancellation = async {
         match input.signal.as_ref() {
-            Some(signal) => signal.wait().await,
+            Some(signal) => {
+                signal.wait().await;
+            }
             None => pending::<()>().await,
         }
     };
@@ -247,7 +247,7 @@ pub async fn request_supervisor_decision_with_dependencies(
     }
 
     let deadline_at = request_deadline(input.timeout_ms)?;
-    let request_id = pi_ai::utils::random_uuid::random_uuid().map_err(|error| NativeNodeError::new("Error", error))?;
+    let request_id = pi_ai::utils::random_uuid::random_uuid()?;
     let route = SupervisorReplyRoute {
         session_id: input.sender_session_id.clone(),
         agent_id: input.sender_agent_id.clone(),
