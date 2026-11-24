@@ -11,8 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-#[path = "support/pty.rs"]
-mod pty;
+use crate::shared_pty as pty;
 
 const PROMPT: &str = "Hold this turn open";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -359,7 +358,7 @@ async fn sighup_during_a_held_turn_restarts_and_continues_the_interrupted_prompt
         &fixture.environment(),
         &fixture.work,
     );
-    child.wait_for("to show full startup help and loaded resources.", EVENT_TIMEOUT);
+    child.wait_for("fixture-model", EVENT_TIMEOUT);
     child.write_input(&format!("{PROMPT}\r"));
 
     let first_request = next_provider_request(&mut provider.events).await;

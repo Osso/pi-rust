@@ -943,10 +943,6 @@ name = "self_restart_process"
 path = "tests/self_restart_process.rs"
 
 [[test]]
-name = "self_restart_sighup_process"
-path = "tests/self_restart_sighup_process.rs"
-
-[[test]]
 name = "session_delete"
 path = "tests/session_delete.rs"
 

@@ -88,6 +88,8 @@ pub mod raw_theme_error;
 pub mod raw_theme_native;
 #[path = "render_region_container.rs"]
 pub mod render_region_container;
+#[path = "self_restart_sighup_process.rs"]
+pub mod self_restart_sighup_process;
 #[path = "syntax_highlight.rs"]
 pub mod syntax_highlight;
 #[path = "tool_execution_renderer_errors.rs"]
