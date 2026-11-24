@@ -354,6 +354,14 @@ impl Harness {
         .unwrap()
     }
 
+    async fn run_session_start(&self) {
+        let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+            reason: SessionStartReason::Resume,
+            previous_session_file: None,
+        });
+        self.runner.emit(&mut event).await;
+    }
+
     async fn run_agent_end(&self, messages: Vec<pi_agent_core::agent::AgentMessage>) {
         let mut event = ExtensionEvent::AgentEnd(AgentEndEvent {
             messages,
@@ -647,6 +655,37 @@ async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
     assert_eq!(
         records.notifications.last().unwrap(),
         &("Mission set: maintain the compiler".into(), Some(NotifyType::Info))
+    );
+}
+
+#[tokio::test]
+async fn session_start_restores_the_latest_mission_history_entry() {
+    let harness = harness(
+        "mission-restore",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    lock_session_manager(&harness.session)
+        .append_custom_entry(&"mission".into(), Some(json!({"objective": "maintain the compiler"})))
+        .unwrap();
+
+    harness.run_session_start().await;
+
+    assert_eq!(
+        harness.stored_goal().expect("mission restored into goal").objective,
+        "maintain the compiler"
+    );
+    assert!(
+        harness
+            .records
+            .lock()
+            .unwrap()
+            .statuses
+            .contains(&("mission".into(), Some("mission: maintain the compiler".into())))
     );
 }
 
