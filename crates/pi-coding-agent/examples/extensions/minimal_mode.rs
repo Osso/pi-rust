@@ -121,15 +121,11 @@ fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
     };
     let mut output = js_format!("{} {}", title, path_display);
     match name {
-        "read" if args.get("offset").is_some() || args.get("limit").is_some() => {
-            let start = args["offset"].as_f64().unwrap_or(1.0);
-            let end = args["limit"]
-                .as_f64()
-                .map(|limit| start + limit - 1.0)
-                .filter(|n| *n != 0.0)
-                .map(|n| js_format!("-{}", js_number_to_string(n)))
-                .unwrap_or_default();
-            output.push_str(theme.fg(Warning, &js_format!(":{}{}", js_number_to_string(start), end)));
+        "read" => {
+            let line_range = tools::render_utils::format_read_line_range(args.get("offset"), args.get("limit"));
+            if !line_range.is_empty() {
+                output.push_str(theme.fg(Warning, &line_range));
+            }
         }
         "write" => {
             let count = args["content"]
@@ -176,6 +172,25 @@ fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
         _ => {}
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_call;
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
+    use pi_js_compat::js_json::{JsString, parse_lossless};
+
+    #[test]
+    fn read_line_range_uses_shared_formatter_for_numeric_strings() {
+        let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+        let theme_path = theme_path.to_str().expect("fixture theme path must be UTF-8");
+        let theme = load_theme_from_path(&JsString::from(theme_path), Some(ColorMode::Truecolor)).unwrap();
+        let args = parse_lossless(r#"{"path":"fixture.txt","offset":"2","limit":"3"}"#).unwrap();
+
+        let rendered = render_call("read", &args, &theme).to_utf8().unwrap();
+
+        assert!(rendered.contains(":2-4"), "{rendered}");
+    }
 }
 fn render_result(name: &str, text: Option<&JsString>, expanded: bool, theme: &Theme) -> JsString {
     let Some(text) = text else {

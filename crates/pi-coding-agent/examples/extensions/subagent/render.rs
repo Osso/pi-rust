@@ -1,7 +1,10 @@
 use super::{failed, output, text};
 use pi_agent_core::AgentToolResult;
 use pi_coding_agent::{
-    core::extensions::{ToolRenderContext, ToolRenderResultOptions},
+    core::{
+        extensions::{ToolRenderContext, ToolRenderResultOptions},
+        tools::render_utils::format_read_line_range,
+    },
     modes::interactive::theme::{Theme, ThemeColor as C, get_markdown_theme},
 };
 use pi_js_compat::js_format;
@@ -165,18 +168,9 @@ fn tool(p: &Value, th: &Theme) -> JsString {
         }
         name if name == "read" => {
             let mut s = th.fg(C::Muted, "read ") + &th.fg(C::Accent, &path);
-            if a.get("offset").is_some() || a.get("limit").is_some() {
-                let start = a["offset"].as_f64().unwrap_or(1.0);
-                let end = a["limit"]
-                    .as_f64()
-                    .map(|n| start + n - 1.0)
-                    .filter(|n| *n != 0.0)
-                    .map(|n| js_format!("-{}", pi_js_compat::number::js_number_to_string(n)))
-                    .unwrap_or_default();
-                s.push_str(th.fg(
-                    C::Warning,
-                    &js_format!(":{}{}", pi_js_compat::number::js_number_to_string(start), end),
-                ));
+            let line_range = format_read_line_range(a.get("offset"), a.get("limit"));
+            if !line_range.is_empty() {
+                s.push_str(th.fg(C::Warning, &line_range));
             }
             s
         }
@@ -217,6 +211,26 @@ fn tool(p: &Value, th: &Theme) -> JsString {
         }
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::tool;
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
+    use pi_js_compat::js_json::{JsString, parse_lossless};
+
+    #[test]
+    fn read_line_range_uses_shared_formatter_for_numeric_strings() {
+        let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+        let theme_path = theme_path.to_str().expect("fixture theme path must be UTF-8");
+        let theme = load_theme_from_path(&JsString::from(theme_path), Some(ColorMode::Truecolor)).unwrap();
+        let call =
+            parse_lossless(r#"{"name":"read","arguments":{"path":"fixture.txt","offset":"2","limit":"3"}}"#).unwrap();
+
+        let rendered = tool(&call, &theme).to_utf8().unwrap();
+
+        assert!(rendered.contains(":2-4"), "{rendered}");
+    }
+}
+
 fn display(items: &[Value], limit: usize, expanded: bool, th: &Theme) -> JsString {
     let skip = items.len().saturating_sub(limit);
     let mut s = JsString::default();

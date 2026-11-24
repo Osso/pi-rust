@@ -140,8 +140,8 @@ async fn drive(
                 update_usage(model, output, &event["usage"]);
             }
             Some(tag) if tag == "content_block_start" => begin_block(sender, output, &event, context, oauth),
-            Some(tag) if tag == "content_block_delta" => delta_block(sender, output, &event)?,
-            Some(tag) if tag == "content_block_stop" => end_block(sender, output, &event)?,
+            Some(tag) if tag == "content_block_delta" => delta_block(sender, output, &event),
+            Some(tag) if tag == "content_block_stop" => end_block(sender, output, &event),
             _ => {}
         }
     }
@@ -182,18 +182,19 @@ fn block_index(output: &Value, event: &JsValue) -> Option<usize> {
         .iter()
         .position(|b| b.get("index") == event.get("index"))
 }
-fn parse_arguments(block: &mut Value) -> Result<(), JsString> {
-    if let Ok(value) = pi_js_compat::js_json::parse_lossless(block["partialJson"].as_string().expect("JSON buffer")) {
-        if !value.is_object() {
-            return Err("Tool arguments must be a JSON object".into());
-        }
+fn parse_arguments(block: &mut Value) {
+    let Some(partial_json) = block.get("partialJson").and_then(Value::as_string) else {
+        return;
+    };
+    if let Ok(value) = pi_js_compat::js_json::parse_lossless(partial_json)
+        && value.is_object()
+    {
         block["arguments"] = value;
     }
-    Ok(())
 }
-fn delta_block(sender: &AssistantMessageEventSender, output: &mut Value, event: &JsValue) -> Result<(), JsString> {
+fn delta_block(sender: &AssistantMessageEventSender, output: &mut Value, event: &JsValue) {
     let Some(index) = block_index(output, event) else {
-        return Ok(());
+        return;
     };
     let block = &mut output["content"].as_array_mut().expect("content array")[index];
     let delta = &event["delta"];
@@ -219,9 +220,9 @@ fn delta_block(sender: &AssistantMessageEventSender, output: &mut Value, event: 
                     .cloned()
                     .unwrap_or_else(JsString::default)
             ));
-            return Ok(());
+            return;
         }
-        _ => return Ok(()),
+        _ => return,
     };
     block[field] = json!(js_format!(
         "{}{}",
@@ -229,17 +230,16 @@ fn delta_block(sender: &AssistantMessageEventSender, output: &mut Value, event: 
         delta[delta_field].as_string().expect("SDK delta string")
     ));
     if field == "partialJson" {
-        parse_arguments(block)?;
+        parse_arguments(block);
     }
     push(
         sender,
         json!({"type":kind,"contentIndex":index,"delta":delta[delta_field],"partial":output}),
     );
-    Ok(())
 }
-fn end_block(sender: &AssistantMessageEventSender, output: &mut Value, event: &JsValue) -> Result<(), JsString> {
+fn end_block(sender: &AssistantMessageEventSender, output: &mut Value, event: &JsValue) {
     let Some(index) = block_index(output, event) else {
-        return Ok(());
+        return;
     };
     let block = &mut output["content"].as_array_mut().expect("content array")[index];
     block.as_object_mut().expect("block").shift_remove("index");
@@ -249,14 +249,13 @@ fn end_block(sender: &AssistantMessageEventSender, output: &mut Value, event: &J
             json!({"type":"thinking_end","contentIndex":index,"content":block["thinking"]})
         }
         Some(tag) if tag == "toolCall" => {
-            parse_arguments(block)?;
+            parse_arguments(block);
             block.as_object_mut().expect("tool").shift_remove("partialJson");
             json!({"type":"toolcall_end","contentIndex":index,"toolCall":block})
         }
-        _ => return Ok(()),
+        _ => return,
     };
     let mut emitted = emitted;
     emitted["partial"] = output.clone();
     push(sender, emitted);
-    Ok(())
 }

@@ -15,10 +15,11 @@ use pi_js_compat::js_json::encode_node_utf8;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::Command,
+    process::{Child, Command},
 };
 
 #[derive(Clone)]
@@ -481,11 +482,26 @@ async fn run_single(
     let mut bytes = Vec::new();
     let cancel = signal.unwrap_or_default();
     let mut aborted = false;
+    let mut escalation_checked = false;
+    let mut kill_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(kill_deadline);
     loop {
         bytes.clear();
         let read = tokio::select! {biased;
-         _=cancel.wait(),if !aborted=>{aborted=true;if let Some(pid)=child.id().and_then(|p|rustix::process::Pid::from_raw(p as i32)){let _=rustix::process::kill_process(pid,rustix::process::Signal::TERM);}continue;},
-         read=reader.read_until(b'\n',&mut bytes)=>read.map_err(|e|HandlerError::new(e.to_string()))?,
+         _=cancel.wait(),if !aborted=>{
+             aborted=true;
+             signal_child_process(&child, rustix::process::Signal::TERM);
+             kill_deadline.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(5));
+             continue;
+         },
+         _=&mut kill_deadline,if aborted&&!escalation_checked=>{
+             let child_is_running = child.try_wait().map_err(|error|HandlerError::new(error.to_string()))?.is_none();
+             if child_is_running {
+                 signal_child_process(&child, rustix::process::Signal::KILL);
+             }
+             escalation_checked=true;
+         },
+         read=reader.read_until(b'\n',&mut bytes)=>read.map_err(|error|HandlerError::new(error.to_string()))?,
         };
         if read == 0 {
             break;
@@ -508,6 +524,16 @@ async fn run_single(
     }
     Ok(r)
 }
+fn signal_child_process(child: &Child, signal: rustix::process::Signal) {
+    let child_pid = child
+        .id()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(rustix::process::Pid::from_raw);
+    if let Some(child_pid) = child_pid {
+        let _ = rustix::process::kill_process(child_pid, signal);
+    }
+}
+
 fn write_prompt(agent: &AgentConfig) -> Result<(tempfile::TempDir, PathBuf), HandlerError> {
     let dir = tempfile::Builder::new()
         .prefix("pi-subagent-")
