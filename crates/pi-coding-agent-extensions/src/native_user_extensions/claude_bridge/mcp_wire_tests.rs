@@ -1,71 +1,10 @@
 //! Bidirectional MCP wire proof against the pinned TypeScript server.
 
-use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-
 use pi_ai::types::Tool;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
+use super::oracle_test_support::Oracle;
 use super::provider::{mcp_response_frame, mcp_result};
-
-struct Oracle {
-    child: Child,
-    stdin: BufWriter<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
-}
-
-impl Oracle {
-    fn spawn() -> Self {
-        let lock: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../../docs/porting/source-lock.json")).unwrap();
-        let source = PathBuf::from(lock["worktree"].as_str().unwrap());
-        let module = source.join("packages/coding-agent/extensions/claude-bridge/src");
-        let oracle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../oracle/claude-bridge-mcp-oracle.ts");
-        let mut child = Command::new(source.join("node_modules/.bin/tsx"))
-            .arg("--tsconfig")
-            .arg(source.join("tsconfig.json"))
-            .arg(oracle)
-            .arg(module)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .process_group(0)
-            .spawn()
-            .expect("pinned tsx starts the MCP oracle");
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        Self {
-            child,
-            stdin: BufWriter::new(stdin),
-            stdout: BufReader::new(stdout),
-        }
-    }
-
-    fn request(&mut self, request: &JsValue) -> JsValue {
-        let wire = js_json::stringify_lossless(request)
-            .replace('\u{2028}', "\\u2028")
-            .replace('\u{2029}', "\\u2029");
-        self.stdin.write_all(wire.as_bytes()).unwrap();
-        self.stdin.write_all(b"\n").unwrap();
-        self.stdin.flush().unwrap();
-        let mut line = String::new();
-        assert_ne!(self.stdout.read_line(&mut line).unwrap(), 0, "MCP oracle closes");
-        js_json::parse_lossless(&line).unwrap()
-    }
-}
-
-impl Drop for Oracle {
-    fn drop(&mut self) {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        if let Some(pid) = Pid::from_raw(self.child.id() as i32) {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
 
 fn tool() -> Tool {
     Tool {
@@ -147,7 +86,10 @@ fn assert_same_wire(actual: &JsValue, expected: &JsValue) {
 
 #[test]
 fn claude_bridge_mcp_wire_round_trips_with_frozen_typescript() {
-    let mut oracle = Oracle::spawn();
+    let mut oracle = Oracle::spawn(
+        "claude-bridge-mcp-oracle.ts",
+        "packages/coding-agent/extensions/claude-bridge/src",
+    );
     let tools = [tool()];
     let init_message = rpc_message("initialize", 0.0, None);
     let init_request = control_request("native-init", init_message.clone());

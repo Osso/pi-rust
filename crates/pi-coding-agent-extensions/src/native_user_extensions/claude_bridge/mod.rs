@@ -12,6 +12,10 @@ mod logging_tools;
 mod mcp_wire_tests;
 pub mod models;
 mod native_prefix;
+#[cfg(test)]
+mod native_prefix_wire_tests;
+#[cfg(test)]
+mod oracle_test_support;
 mod ownership;
 mod process;
 mod prompt;

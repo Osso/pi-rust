@@ -1,10 +1,11 @@
-use pi_ai::types::{Model, ModelCost, ModelThinkingLevel, ThinkingLevel};
+use pi_ai::types::{Modality, Model, ModelCost, ModelThinkingLevel, ThinkingLevel, ThinkingLevelMap};
 use pi_js_compat::js_json::JsValue;
 
 const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
-const MEASURED_ONE_M: [&str; 9] = [
+const MEASURED_ONE_M: [&str; 10] = [
     "claude-fable-5",
     "claude-fable-5-1",
+    "claude-fable-5-2",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -56,20 +57,64 @@ pub fn cli_model_id(id: &str, settings: &JsValue) -> String {
     }
 }
 
+fn catalog_addition() -> Model {
+    Model {
+        id: "claude-fable-5-2".into(),
+        name: "Claude Fable 5.2".into(),
+        api: "anthropic-messages".into(),
+        provider: "anthropic".into(),
+        base_url: "https://api.anthropic.com".into(),
+        reasoning: true,
+        thinking_level_map: Some(
+            [(ModelThinkingLevel::Off, None)]
+                .into_iter()
+                .collect::<ThinkingLevelMap>(),
+        ),
+        input: vec![Modality::Text, Modality::Image],
+        cost: ModelCost::default(),
+        context_window: 1_000_000.0,
+        auto_compaction_threshold: None,
+        max_tokens: 128_000.0,
+        headers: None,
+        compat: None,
+        properties: Default::default(),
+    }
+}
+
+fn is_one_m_word(name: &pi_js_compat::js_json::JsString) -> bool {
+    let units = name.units();
+    let word = |unit: u16| u8::try_from(unit).is_ok_and(|unit| unit.is_ascii_alphanumeric()) || unit == b'_' as u16;
+    units.windows(2).enumerate().any(|(index, pair)| {
+        pair[0] == b'1' as u16
+            && (pair[1] == b'm' as u16 || pair[1] == b'M' as u16)
+            && units.get(index.wrapping_sub(1)).is_none_or(|previous| !word(*previous))
+            && units.get(index + 2).is_none_or(|next| !word(*next))
+    })
+}
+
 pub fn project_models(models: Vec<Model>, settings: &JsValue) -> Vec<Model> {
-    let mut models: Vec<_> = models
+    let mut catalog = vec![catalog_addition()];
+    for model in models {
+        match catalog.iter().position(|existing| existing.id == model.id) {
+            Some(index) => catalog[index] = model,
+            None => catalog.push(model),
+        }
+    }
+    let mut models: Vec<_> = catalog
         .into_iter()
         .filter(|m| m.id != "claude-haiku-4-5" && !is_dated_alias(&m.id))
         .collect();
     models.sort_by(|a, b| {
         let (fa, ma, na) = version_rank(&a.id);
         let (fb, mb, nb) = version_rank(&b.id);
-        fa.cmp(&fb).then(mb.cmp(&ma)).then(nb.cmp(&na)).then(a.id.cmp(&b.id))
+        fa.cmp(&fb)
+            .then(mb.cmp(&ma))
+            .then(nb.cmp(&na))
+            .then_with(|| pi_js_compat::collator::locale_compare(&a.id, &b.id))
     });
     for model in &mut models {
         model.context_window = context_window(&model.id, settings);
-        let has_one_m_word = model.name.to_lowercase().split(' ').any(|part| part == "1m");
-        if model.context_window > 200_000.0 && !has_one_m_word {
+        if model.context_window > 200_000.0 && !is_one_m_word(&model.name) {
             model.name.push_str(" 1M");
         }
         model.cost = ModelCost::default();
@@ -101,6 +146,49 @@ pub fn effort(model: &Model, reasoning: Option<ThinkingLevel>) -> Option<&'stati
 mod tests {
     use super::*;
     use pi_js_compat::js_json;
+
+    #[test]
+    fn claude_bridge_catalog_adds_fable_5_2_and_keeps_upstream_metadata() {
+        let settings = JsValue::Object(Default::default());
+        let added = project_models(Vec::new(), &settings);
+        assert_eq!(added.len(), 1);
+        let model = &added[0];
+        assert_eq!(model.id, "claude-fable-5-2");
+        assert_eq!(model.context_window, 1_000_000.0);
+        assert_eq!(model.name, "Claude Fable 5.2 1M");
+        assert_eq!(model.max_tokens, 128_000.0);
+        assert!(model.reasoning);
+        assert_eq!(model.input, vec![Modality::Text, Modality::Image]);
+        assert_eq!(cli_model_id(&model.id, &settings), "claude-fable-5-2[1m]");
+        assert_eq!(
+            model.thinking_level_map.as_ref().unwrap().get(&ModelThinkingLevel::Off),
+            Some(&None)
+        );
+
+        let mut upstream = catalog_addition();
+        upstream.name = "Upstream Fable metadata 1M".into();
+        upstream.max_tokens = 64_000.0;
+        let projected = project_models(vec![upstream], &settings);
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].name, "Upstream Fable metadata 1M");
+        assert_eq!(projected[0].max_tokens, 64_000.0);
+    }
+
+    #[test]
+    fn claude_bridge_catalog_preserves_existing_one_m_word_boundaries() {
+        for name in ["1M Fable", "Fable 1M", "Fable (1m)", "Fable-1M-y"] {
+            let mut model = catalog_addition();
+            model.name = name.into();
+            let projected = project_models(vec![model], &JsValue::Object(Default::default()));
+            assert_eq!(projected[0].name, name);
+        }
+        for name in ["Fable x1M", "Fable_x1M-y", "Fable1M"] {
+            let mut model = catalog_addition();
+            model.name = name.into();
+            let projected = project_models(vec![model], &JsValue::Object(Default::default()));
+            assert_eq!(projected[0].name, pi_js_compat::js_format!("{} 1M", name));
+        }
+    }
 
     #[test]
     fn claude_bridge_catalog_has_user_models_measured_context_and_zero_cost() {
