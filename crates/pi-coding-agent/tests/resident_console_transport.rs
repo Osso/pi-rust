@@ -127,7 +127,7 @@ async fn sends_snapshot_before_events_emitted_during_subscription() {
     server.start().await.unwrap();
     let mut stream = UnixStream::connect(&path).await.unwrap();
     stream
-        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"supervisor\"}\n")
+        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n")
         .await
         .unwrap();
     let mut lines = BufReader::new(stream).lines();

@@ -103,7 +103,7 @@ async fn probe_returns_a_snapshot_without_replacing_the_attached_owner() {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     write
-        .write_all(b"{\"type\":\"probe\",\"version\":1,\"service\":\"supervisor\"}\n")
+        .write_all(b"{\"type\":\"probe\",\"version\":1,\"service\":\"architect\"}\n")
         .await
         .unwrap();
     let response = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
