@@ -63,8 +63,10 @@ fn model_with(api: &str, provider: &str) -> pi_ai::types::Model {
     model
 }
 
+type SelectedImageModelCapture = Arc<Mutex<Option<(String, String, Option<JsString>)>>>;
+
 async fn selected_image_model(settings: json::JsValue) -> (String, String, Option<JsString>) {
-    let selected: Arc<Mutex<Option<(String, String, Option<JsString>)>>> = Arc::new(Mutex::new(None));
+    let selected: SelectedImageModelCapture = Arc::new(Mutex::new(None));
     let capture = Arc::clone(&selected);
     let run_generation: RunImageGeneration = Arc::new(move |request: ImageGenerationRequest, _ctx| {
         *capture.lock().unwrap() = Some((request.model.provider, request.model.id, request.api_key));
