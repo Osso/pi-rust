@@ -9,6 +9,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Execute RPC `bash` directly, without the old-only `user_bash` extension hook.
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
+- [ ] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
@@ -33,7 +34,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - `crates/pi-coding-agent-base/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: dialog behavior tests.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 

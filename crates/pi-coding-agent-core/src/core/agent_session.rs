@@ -176,6 +176,41 @@ fn error(message: impl Into<JsString>) -> AgentSessionError {
     AgentSessionError::new(message)
 }
 
+fn collect_interrupted_user_input(
+    queued_messages: &[AgentMessage],
+    message: &JsString,
+) -> Result<(JsString, Vec<ImageContent>), AgentSessionError> {
+    let queued_content = pi_agent_core::harness::messages::convert_to_llm(queued_messages)?
+        .into_iter()
+        .filter_map(|message| match message {
+            pi_ai::types::Message::User(user) => Some(user.content),
+            _ => None,
+        })
+        .flat_map(|content| match content {
+            UserContent::Text(text) => vec![TextOrImageContent::Text(TextContent::new(text))],
+            UserContent::Blocks(blocks) => blocks,
+        })
+        .collect::<Vec<_>>();
+    let text_parts = queued_content
+        .iter()
+        .filter_map(|content| match content {
+            TextOrImageContent::Text(text) => Some(&text.text),
+            TextOrImageContent::Image(_) => None,
+        })
+        .cloned()
+        .chain(std::iter::once(message.clone()))
+        .filter(|part| !part.trim().is_empty());
+    let text = JsString::join(text_parts, "\n\n").trim();
+    let images = queued_content
+        .into_iter()
+        .filter_map(|content| match content {
+            TextOrImageContent::Text(_) => None,
+            TextOrImageContent::Image(image) => Some(image),
+        })
+        .collect();
+    Ok((text, images))
+}
+
 fn handler_error_to_agent_error(error: crate::core::extensions::types::HandlerError) -> AgentError {
     let callback = pi_ai::request::CallbackError::from(error);
     match callback.error_or_string_message() {
@@ -5297,8 +5332,9 @@ impl AgentSession {
 
     /// Aborts the current operation, then submits preserved user input.
     pub async fn interrupt(&self, message: &JsString, source: InputSource) -> Result<(), AgentSessionError> {
-        let trimmed = message.trim();
-        if trimmed.is_empty() {
+        let queued_messages = self.inner.agent.clear_all_queues();
+        let (text, images) = collect_interrupted_user_input(&queued_messages, message)?;
+        if text.is_empty() && images.is_empty() {
             return self.abort().await;
         }
         let release = self.reserve_external_user_input();
@@ -5306,10 +5342,10 @@ impl AgentSession {
             self.abort().await?;
             let release_for_preflight = release.clone();
             self.prompt(
-                trimmed,
+                &text,
                 PromptOptions {
                     expand_prompt_templates: None,
-                    images: None,
+                    images: Some(images.clone()),
                     streaming_behavior: Some(StreamingBehavior::Steer),
                     source: Some(source),
                     preflight_result: Some(Arc::new(move |accepted| {
