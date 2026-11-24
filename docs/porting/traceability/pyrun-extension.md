@@ -194,7 +194,11 @@ status failures continue through the shared CallbackError carrier.
 | 23 core-1 + 5 core-2 + 20 extension Pyrun tests | `/tmp/bundled3-pyrun-integration2.log` |
 | named-session lifecycle, FIFO/cwd and JSON wire behavior after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-focused-final.log` |
 | real named/unnamed detached launch after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-named-lifecycle.log` |
-| bidirectional version-4 manifest, runner wire and socket key | `/tmp/pi-rust-repin2/ext-b/pyrun-differential-wire.log` |
+| bidirectional version-4 manifest, runner wire and socket key | `/tmp/pi-rust-repin2/ext-b/pyrun-final-differential.log` |
+| real `pyrun-jsonl` differential | `/tmp/pi-rust-repin2/ext-b/pyrun-final-real-runner-differential.log` |
+| installed Pyrun launcher starts inside the test sandbox | `/tmp/pi-rust-repin2/ext-b/pyrun-sandbox-launcher-test.log` |
+| strict Clippy for touched crates | `/tmp/pi-rust-repin2/ext-b/pyrun-final-clippy-no-deps.log` |
+| frozen oracle TypeScript check | `/tmp/pi-rust-repin2/ext-b/pyrun-oracle-typecheck.log` |
 | real runner, canonical runtime and registration integration | `/tmp/bundled3-pyrun-process-integration2.log` |
 | final eight runner cases and fresh foreground/detached launch | `/tmp/bundled3-runner-final.log` |
 | exact SQLite bridge request and three responses | `/tmp/bundled3-pyrun-bridge-both.log` |
