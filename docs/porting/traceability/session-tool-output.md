@@ -1,6 +1,6 @@
 # coding-agent session-tool-output traceability
 
-Frozen source: `packages/coding-agent/src/core/session-tool-output.ts` at `4f9e6f8a4`; whole-module renewal2026-10-25 is bounded by the explicit approved gap and platform exclusions below.
+Frozen source: `packages/coding-agent/src/core/session-tool-output.ts` at `258073c32`; re-pin delta `85183a193` is included in the whole-module renewal below.
 
 Rust module: `crates/pi-coding-agent-storage/src/core/session_tool_output.rs`.
 Focused tests: `crates/pi-coding-agent/tests/session_tool_output.rs` (6).
@@ -15,7 +15,13 @@ Differential: `crates/pi-coding-agent/tests/differential_session_manager.rs` (`t
 | `serializeSessionEntryForPersistence` | serializes headers/entries with persistence-only truncation | `serialize_session_entry_for_persistence` / `serialize_session_entry`; differential `41000` |
 | `migrateToolResultSessionFiles` | recursive `.jsonl` scan, malformed/non-session/error counters, backup + atomic rewrite, mode preservation, idempotence, changed-file detection | `migrate_tool_result_session_files`; `migrates_oversized_sessions_atomically_and_idempotently`, `skips_a_session_that_changes_during_migration` |
 | `utf8Prefix` | UTF-8 byte prefix without replacement characters | `utf8_prefix`; multibyte tests |
-| `capTextContent`/`capSerializedContent`/`capToolResultContent`/`capToolResultEntry` | text-byte cap, serialized-content cap, entry-byte cap, minimal fallback | same-named private helpers; exercised by the focused and differential cases |
+| `capTextContent`/`capSerializedContent`/`capToolResultContent`/`capToolResultEntry` | text-byte cap, serialized-content cap, entry-byte cap, minimal fallback; oversized entries drop `details` before reducing otherwise-fitting text | same-named private helpers; focused and differential cases, including `drops_large_details_before_truncating_text_that_fits_after_resume` |
+
+## Re-pin details-first truncation (2026-11-24)
+
+After the initial capped-content entry exceeds 1 MiB, frozen first removes `details` while keeping the capped content. If that fits, it returns without cutting text. Only then does it truncate text, and it no longer retries the details-preserving variant. Rust follows that order and preserves the runtime entry.
+
+`cargo test -p pi-coding-agent --test suite_session_1 session_tool_output::drops_large_details_before_truncating_text_that_fits_after_resume -- --exact` passes; RED is recorded at `/tmp/pi-rust-repin2/storage6/tool-output-red.log`, GREEN at `tool-output-green.log`. `truncation_candidates_match_frozen_wire_and_changed_detection` adds the 1.04 MB details/10 KB text boundary and passes against the pinned source at `/tmp/pi-rust-repin2/storage6/tool-output-oracle.log`.
 
 ## Frozen lossless migration boundary
 
