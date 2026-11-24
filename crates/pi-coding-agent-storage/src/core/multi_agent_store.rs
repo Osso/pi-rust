@@ -765,9 +765,6 @@ pub enum ParentContactResult {
     NotFound {
         agent_id: JsString,
     },
-    ParentNotFound {
-        current: Box<AgentSnapshot>,
-    },
     StaleRevision {
         current: Box<AgentSnapshot>,
     },
@@ -923,13 +920,6 @@ impl Serialize for ParentContactResult {
                 state.serialize_field("ok", &false)?;
                 state.serialize_field("error", "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
-                state.end()
-            }
-            Self::ParentNotFound { current } => {
-                let mut state = serializer.serialize_struct("ParentContactResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "parent_not_found")?;
-                state.serialize_field("current", current)?;
                 state.end()
             }
             Self::StaleRevision { current } => {
@@ -1138,11 +1128,20 @@ const FAILED_NOTIFICATION_THREAD_PREFIX: &str = "agent-failed";
 const WAITING_FOR_INPUT_NOTIFICATION_THREAD_PREFIX: &str = "agent-waiting-for-input";
 const MAIN_THREAD_AGENT_ID: &str = "main";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LifecycleNotificationLifecycle {
     Completed,
     Failed,
     WaitingForInput,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingLifecycleNotification {
+    pub agent_id: JsString,
+    pub lifecycle: LifecycleNotificationLifecycle,
+    pub message: AgentMailboxMessage,
 }
 
 #[derive(Default)]
@@ -1558,20 +1557,21 @@ impl MultiAgentStore {
                 state.persistence.clone(),
             )
         };
-        for message in messages {
-            let expired = crate::core::session_control_db::is_mailbox_message_expired(Some(&message.created_at), now);
-            let vanished = if expired {
-                false
-            } else if let Some(target) = &persistence {
-                crate::core::session_control_db::get_multi_agent_mailbox_message_status(
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let live_ids = persistence
+            .as_ref()
+            .map(|target| {
+                crate::core::session_control_db::list_live_multi_agent_mailbox_message_ids(
                     &target.control_db_path,
                     &target.session_path,
-                    &message.id,
-                )?
-                .is_none()
-            } else {
-                false
-            };
+                )
+            })
+            .transpose()?;
+        for message in messages {
+            let expired = crate::core::session_control_db::is_mailbox_message_expired(Some(&message.created_at), now);
+            let vanished = live_ids.as_ref().is_some_and(|ids| !ids.contains(&message.id));
             if expired || vanished {
                 self.remove_mailbox_message(&message.id);
             }
@@ -1705,6 +1705,28 @@ impl MultiAgentStore {
             .list_mailbox_messages()?
             .into_iter()
             .filter(|message| is_pending_lifecycle_notification(message, agent_id, lifecycle))
+            .collect())
+    }
+    pub fn list_pending_lifecycle_notifications(
+        &self,
+    ) -> Result<Vec<PendingLifecycleNotification>, MultiAgentStoreError> {
+        Ok(self
+            .list_mailbox_messages()?
+            .into_iter()
+            .filter_map(|message| {
+                let lifecycle = [
+                    LifecycleNotificationLifecycle::Completed,
+                    LifecycleNotificationLifecycle::Failed,
+                    LifecycleNotificationLifecycle::WaitingForInput,
+                ]
+                .into_iter()
+                .find(|lifecycle| is_pending_lifecycle_notification(&message, &message.from_agent_id, *lifecycle))?;
+                Some(PendingLifecycleNotification {
+                    agent_id: message.from_agent_id.clone(),
+                    lifecycle,
+                    message,
+                })
+            })
             .collect())
     }
     pub fn get_projection_snapshot(&self) -> Result<MultiAgentProjectionSnapshot, MultiAgentStoreError> {
@@ -1945,11 +1967,7 @@ impl MultiAgentStore {
             });
         };
         let file_refs = validate_mailbox_file_refs(input.file_refs.as_ref(), "contact_parent")?;
-        let Some(parent_id) = current.parent_id.clone().filter(|parent| !parent.is_empty()) else {
-            return Ok(ParentContactResult::ParentNotFound {
-                current: Box::new(copy_agent(&current)),
-            });
-        };
+        let parent_id = current.parent_id.clone().unwrap_or_else(|| MAIN_THREAD_AGENT_ID.into());
         let timestamp = self.now()?;
         let message = AgentMailboxMessage {
             extra: JsObject::new(),

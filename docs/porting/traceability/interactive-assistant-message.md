@@ -12,11 +12,11 @@ The source's per-index `ContentSlot` becomes a private struct with text/thinking
 | `invalidate`, hide/label/padding setters | invalidate children then reconcile cached message; setters reconcile immediately | full transition sequences, raw label/padding, repeated no-op setters and explicit invalidation |
 | text slot, empty text and same Markdown reuse | `reconcile_markdown_slot` with text tag | text/empty/type transitions and observable highlighter-cache differential |
 | thinking signature identifies public prose | shared `is_server_narration_signature`; same text-slot path | Base64/protobuf corpus against actual frozen component; hide-thinking never hides public narration |
-| private hidden thinking | per-slot retained Text and styled native label | multiple nonempty thoughts separated by empty thought; two labels, not one coalesced run; raw labels |
+| private hidden thinking | per-slot retained Text and styled native label; collapse consecutive visible hidden-thinking slots | adjacent nonempty thoughts render one label; an empty configured label adds no blank row; differential covers both |
 | private visible thinking | retained Markdown with thinking color/italic style | hide/unhide/type transitions, default-theme source variants |
 | thinking spacer iff later visible content | reverse slot scan; retained Spacer while needed | thinking/empty/tool/text sequences and whole rendered UTF-16 output |
-| length / aborted / error / ordinary status | `status_message` plus retained `TrailingStatusSlot` | exact maximum-token notice, tool-call precedence, missing/empty/default-abort/raw errors; transitions remove obsolete status |
-| source error-message truthiness | empty strings use Operation aborted / Unknown error; whitespace/raw text retained | status matrix compares actual source frames |
+| length / aborted / error / ordinary status | `status_message` plus retained `TrailingStatusSlot` | exact maximum-token notice, tool-call precedence, missing/empty/default-abort errors; aborted/error display text is sanitized; transitions remove obsolete status |
+| source error-message truthiness and display sanitization | empty strings use Operation aborted / Unknown error; whitespace is retained while terminal/binary controls are removed | status cases compare actual frozen source frames with ANSI-bearing errors |
 | leading spacer / children ordering | retained leading Spacer, rebuilt list of retained child handles | complete initial/update/setter frames, including invisible/empty/tool-only states |
 | OSC133 A/B/C markers | native render wraps nonempty output only without tool calls | existing native marker tests and all differential frames |
 | `updateContent(message)` API | no old `isStreaming` argument/field; no ignored transformer API | all native UI/resident-console/test callers migrated; source oracle uses frozen five-argument constructor and one-argument update |
@@ -33,15 +33,16 @@ A separate whole-mode consumer issue is explicitly retained in PLAN: agent-loop.
 
 ## Assertion and API reconciliation
 
-Old tests expecting adjacent thoughts to coalesce into one hidden label and the old short truncation sentence were pre-repin contracts. Actual frozen RED proves the new per-slot count and exact maximum-output-token wording; assertions now require those literal outputs. Old ignored transformer/streaming parameters and the private mode getter were deleted, not retained as alternate paths. Existing rendering cases moved unchanged to a dedicated assistant test; the former ignored-transformer fixture remains the same mixed-case prose input without an obsolete API field.
+Earlier assertions for adjacent hidden-thinking blocks and the old short truncation sentence reflected pre-pin behavior. The current source collapses consecutive visible hidden-thinking slots, suppresses empty-label rows, sanitizes displayed aborted/error text, and uses the exact maximum-output-token wording. Old ignored transformer/streaming parameters and the private mode getter were deleted, not retained as alternate paths. Existing rendering cases moved unchanged to a dedicated assistant test; the former ignored-transformer fixture remains the same mixed-case prose input without an obsolete API field.
 
 ## Proof ledger
 
-Artifacts `/tmp/pi-rust-repin-lossless-interactive/`:
+Artifacts `/tmp/pi-rust-repin-lossless-interactive/`; current re-pin proof `/tmp/pi-rust-repin2/interactive/assistant-message-differential-green.log`:
 
 - `test-assistant-message-red-1.log` → `test-assistant-message-green-1.log`: 4 full frozen differentials (status/raw values, transition sequences, observable cache and signature corpus).
 - `test-assistant-message-existing-diff-green.log`: 1/1 across 8 existing default-theme source variants.
 - `test-assistant-message-native-green.log`: 5/5 marker/length/per-slot/padding tests.
+- `assistant-message-differential-green.log`: 1/1 frozen component test; all 9 assistant-message frames match, including adjacent hidden thoughts, an empty label, and ANSI-bearing aborted/error messages.
 - `test-assistant-message-raw-green.log`: 1/1 raw text/thinking/label/error.
 - `test-assistant-narration-mode-green-1.log`: 1/1 actual hidden-thinking-end consumer ordering.
 - `test-assistant-narration-print-green-1.log`: 1/1, two actual print-mode scenarios, real frozen/native stdout and provider replay types.

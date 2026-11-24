@@ -84,14 +84,14 @@ pub use mailbox::{
     RuntimeMailboxDeliveryRead, RuntimeMailboxListenerRecord, assert_main_session_runtime_available,
     claim_runtime_mailbox_messages, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
     enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
-    enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message, is_known_local_session,
-    list_runtime_mailbox_listeners, list_runtime_mailbox_messages, list_runtime_mailbox_messages_for_session,
-    mark_runtime_mailbox_message_delivered, mark_runtime_mailbox_signal_keepalive_installed,
-    notify_runtime_mailbox_recipient, read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener,
-    read_runtime_mailbox_message, read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims,
-    register_runtime_mailbox_listener, release_runtime_mailbox_message_claim,
-    resolve_own_main_runtime_coordination_recipient, retire_runtime_mailbox_listener,
-    take_runtime_mailbox_messages_for_delivery,
+    enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message,
+    has_pending_runtime_mailbox_message, is_known_local_session, list_runtime_mailbox_listeners,
+    list_runtime_mailbox_messages, list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered,
+    mark_runtime_mailbox_signal_keepalive_installed, notify_runtime_mailbox_recipient,
+    read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener, read_runtime_mailbox_message,
+    read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims, register_runtime_mailbox_listener,
+    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
+    retire_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
 };
 pub use requests::{
     ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput,
@@ -106,14 +106,15 @@ pub use sessions::{
     EmptyMainSessionCandidate, LastControlMessage, ResumeSessionMetadataOptions, SessionMetadata, SessionNameState,
     SessionNameWriteResult, WritableSessionMetadata, archive_session, archive_sessions_older_than,
     clear_session_sandbox_profile, find_active_session_metadata_by_id, find_active_session_metadata_by_name,
-    list_active_session_metadata, list_archived_session_metadata, list_descendant_session_paths,
-    list_empty_main_session_candidates, list_resume_session_metadata, list_session_metadata,
-    list_subagent_session_paths, normalize_session_name, read_last_message, read_or_migrate_prompt_history,
-    read_prompt_history, read_session_goal, read_session_metadata, read_session_name_state,
-    read_session_sandbox_profile, record_prompt_history_entry, relocate_and_archive_session,
-    relocate_and_unarchive_session, relocate_session_control_data, remove_session_metadata, remove_sessions_metadata,
-    unarchive_session, write_last_message, write_session_goal, write_session_metadata, write_session_model,
-    write_session_name, write_session_sandbox_profile, write_session_thinking_level,
+    is_session_root_indexed, list_active_session_metadata, list_archived_session_metadata,
+    list_descendant_session_paths, list_empty_main_session_candidates, list_resume_session_metadata,
+    list_session_metadata, list_subagent_session_paths, mark_session_root_indexed, normalize_session_name,
+    read_last_message, read_or_migrate_prompt_history, read_prompt_history, read_session_goal, read_session_metadata,
+    read_session_name_state, read_session_sandbox_profile, record_prompt_history_entry, relocate_and_archive_session,
+    relocate_and_unarchive_session, relocate_session_control_data, remove_deleted_sessions_control_data,
+    remove_session_metadata, remove_sessions_metadata, unarchive_session, write_last_message, write_session_goal,
+    write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
+    write_session_thinking_level,
 };
 
 pub use crate::core::sqlite::ControlDbError;
@@ -167,6 +168,9 @@ pub struct RuntimeMailboxMessage {
     pub sender_host: Option<JsString>,
     pub kind: RuntimeMailboxMessageKind,
     pub body: JsString,
+    /// Stored thread identity; lifecycle notices use `agent-completed:`, `agent-failed:` and `agent-waiting-for-input:`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_refs: Option<JsValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1136,6 +1140,15 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
     let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
     let text = |key: &str| require_native_string_field(message, key, &context);
     let optional_text = |key: &str| message.get(key).and_then(JsValue::as_string).cloned();
+    let thread_id = match message.get("threadId") {
+        Some(value) => {
+            let Some(thread_id) = value.as_string() else {
+                return Err(ControlDbError::new(js_format!("Invalid threadId at {}", context)));
+            };
+            Some(thread_id.clone())
+        }
+        None => None,
+    };
     Ok(RuntimeMailboxMessage {
         id: row.id,
         recipient: RuntimeMailboxAddress {
@@ -1149,6 +1162,7 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
         sender_host: optional_text("senderHost"),
         kind: to_runtime_mailbox_message_kind(&require_native_string_field(message, "kind", &context)?),
         body: text("body")?,
+        thread_id,
         file_refs: parse_file_refs(message.get("fileRefs"), &context)?
             .map(|refs| js_json::to_value(&refs))
             .transpose()

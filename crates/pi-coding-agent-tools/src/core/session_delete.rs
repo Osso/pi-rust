@@ -1,4 +1,4 @@
-//! Frozen `session-delete.ts`: batch trash, unlink remaining files, clean only removed metadata.
+//! Frozen `session-delete.ts`: batch trash, unlink remaining files, clean removed control data.
 use std::path::Path;
 use std::process::Stdio;
 
@@ -7,7 +7,7 @@ use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossl
 use serde::{Serialize, Serializer};
 use tokio::io::AsyncReadExt;
 
-use super::session_control_db::{list_descendant_session_paths, remove_sessions_metadata};
+use super::session_control_db::{list_descendant_session_paths, remove_deleted_sessions_control_data};
 use super::tools::node_fs::node_fs_error;
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -39,7 +39,7 @@ pub async fn delete_session_tree(path: &JsString, db: Option<&JsString>) -> Sess
     let mut deleted = Vec::new();
     let mut result = delete_tree_files(path, db, &mut deleted).await;
     if let Some(db) = db.filter(|_| !deleted.is_empty())
-        && let Err(error) = remove_sessions_metadata(db, &deleted)
+        && let Err(error) = remove_deleted_sessions_control_data(db, &deleted)
     {
         result = failure(js_format!(
             "Cannot clean metadata for {} deleted transcripts under {}: Error: {}",

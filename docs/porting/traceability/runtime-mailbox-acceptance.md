@@ -24,6 +24,8 @@ All runtime exports/type aliases and realistic branches of the82-line frozen acc
 
 No whole-agent-session parity or crash-recovery acceptance claim. Sender store persistence already precedes enqueue (`multi-agent-store.ts:939-945`); historical sender fixture clocks caused missing-row errors through DB expiry, not absent sender JSONL append.
 
-## Current-pin dependency change (258073c32)
+## Re-pin 258073c32 delta
 
-`releaseUnacceptedRuntimeMailboxMessages` now checks `sessionManager.getEntries()` through `isMailboxStoreRefAccepted`; the old JSONL scanner is not part of the current API. Rust release uses the same loaded-entry predicate. `AgentSession` also passes a loaded-entry callback to control-database listener registration for dead-claim recovery. This records the acceptance/transcript dependency and call-site integration only; the full acceptance-module re-pin audit remains open.
+Source commit `253c264f8` replaces the JSONL reread in `releaseUnacceptedRuntimeMailboxMessages` with one loaded `sessionManager.getEntries()` snapshot checked by `isMailboxStoreRefAccepted`. The obsolete disk scanner is removed. AgentSession also passes the loaded-entry predicate into control-database listener registration for dead-claim recovery; Rust uses the same `SessionManager::get_entries()` snapshot and predicate, with no disk-read fallback.
+
+The changed TypeScript control-DB fixtures now pass an explicit rejection callback when they test claim recovery. Native proof maps the current helper and caller behavior through `repin_storage_mailbox_acceptance::release_keeps_claims_accepted_by_loaded_in_memory_entries`, `repin_control_mailbox::loaded_receipt_survives_later_transcript_corruption_during_recovery`, `repin_runtime_mailbox_transcript::loaded_message_and_custom_entries_match_current_source_acceptance_check`, plus the reciprocal acceptance and AgentSession integration cases above.

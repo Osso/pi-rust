@@ -401,6 +401,8 @@ fn diff_cases() -> Vec<(Value, Value)> {
         "-2 a  b  c\n+2 a b c",
         "-2 日本語 テスト\n+2 日本語 テスト2",
         " 1 same\n-2\n+2\n 3 end",
+        "-2 line\u{2028}old\n+2 line\u{2028}new",
+        "-2 line\u{2029}old\n+2 line\u{2029}new",
         "",
     ];
     let output: Vec<JsString> = cases.iter().map(|value| render_diff(&JsString::from(*value))).collect();
@@ -742,12 +744,12 @@ fn assistant_message_cases() -> Vec<(Value, Value)> {
         vec![AssistantContent::Text(TextContent::new("partial"))],
         StopReason::Aborted,
     );
-    aborted.error_message = Some(JsString::from("Request was aborted"));
+    aborted.error_message = Some(JsString::from("interrupted\u{1b}[31m!\u{1b}[0m"));
     let mut error = assistant_fixture(
         vec![AssistantContent::Text(TextContent::new("partial"))],
         StopReason::Error,
     );
-    error.error_message = Some(JsString::from("boom"));
+    error.error_message = Some(JsString::from("boom\u{1b}[31m!\u{1b}[0m"));
 
     let mut cases = Vec::new();
     let variants = vec![
@@ -780,12 +782,33 @@ fn assistant_message_cases() -> Vec<(Value, Value)> {
         cases.push((request, json!(component.render(width))));
     }
 
+    let empty_label = assistant_fixture(
+        vec![
+            AssistantContent::Thinking(ThinkingContent::new("first thought")),
+            AssistantContent::Thinking(ThinkingContent::new("second thought")),
+            AssistantContent::Text(TextContent::new("answer")),
+        ],
+        StopReason::Stop,
+    );
+    let request = json!({
+        "id": 50,
+        "module": "modes/interactive/components/assistant-message.ts",
+        "operation": "assistantMessage",
+        "message": serde_json::to_value(&empty_label).expect("message serializes"),
+        "hideThinkingBlock": true,
+        "hiddenThinkingLabel": "",
+        "outputPad": 1,
+        "width": 80,
+    });
+    let mut component = AssistantMessageComponent::new(Some(empty_label), true, None, Some(JsString::default()), 1);
+    cases.push((request, json!(component.render(80))));
+
     let transformed = assistant_fixture(
         vec![AssistantContent::Text(TextContent::new("mixed Case"))],
         StopReason::Stop,
     );
     let request = json!({
-        "id": 50,
+        "id": 51,
         "module": "modes/interactive/components/assistant-message.ts",
         "operation": "assistantMessage",
         "message": serde_json::to_value(&transformed).expect("message serializes"),
@@ -1245,6 +1268,15 @@ fn bash_execution_cases() -> Vec<(Value, Value)> {
             Some(3.0),
             false,
             false,
+            60,
+        ),
+        (
+            false,
+            vec!["before\u{0000}\u{0007}\u{007f}\u{0085}\u{009f}after"],
+            true,
+            Some(0.0),
+            false,
+            true,
             60,
         ),
         (false, vec!["partial"], true, None, true, false, 60),

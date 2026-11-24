@@ -24,6 +24,13 @@ impl Component for Line {
         self.disposed.set(self.disposed.get() + 1);
     }
 }
+struct ManyLines(usize);
+impl Component for ManyLines {
+    fn render(&mut self, _: usize) -> Vec<JsString> {
+        (0..self.0).map(|index| format!("line {index}").into()).collect()
+    }
+}
+
 struct Retired {
     id: usize,
     retired: Rc<RefCell<Vec<usize>>>,
@@ -90,6 +97,33 @@ impl Component for Shared {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         self.0.borrow_mut().render(width)
     }
+}
+
+#[test]
+fn large_child_render_matches_the_pinned_source_without_spread_limit() {
+    use serde_json::json;
+
+    const LINE_COUNT: usize = 200_000;
+    let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
+    let request = json!({
+        "id": 2,
+        "module": "modes/interactive/components/render-region-container.ts",
+        "operation": "renderRegionContainer",
+        "width": 20,
+        "lineCount": LINE_COUNT,
+    });
+    let expected = oracle.request(&request);
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let (_, handle) = virtual_terminal::concrete(20, 8);
+    let tui = TuiRenderer::new(handle);
+    let mut container = RenderRegionContainer::new(Rc::new(move |child| tui.create_render_region(child)));
+    container.add_child(component(ManyLines(LINE_COUNT)));
+    let rendered = container.render(20);
+    assert_eq!(
+        json!({"length": rendered.len(), "first": rendered.first(), "last": rendered.last()}),
+        expected["output"]
+    );
 }
 
 #[test]

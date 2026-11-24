@@ -293,7 +293,7 @@ impl LoginDialogComponent {
             js_format!(
                 "({} {})",
                 key_hint("tui.select.cancel", "to cancel,"),
-                key_hint("tui.select.confirm", "to submit")
+                key_hint("tui.input.submit", "to submit")
             ),
             1,
             0,

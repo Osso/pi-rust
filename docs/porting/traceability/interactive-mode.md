@@ -2,6 +2,14 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Re-pin 258073c32: shared model selection
+
+`/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. `model_completions_and_exact_lookup_share_selectable_models` passes 1/1 for completion and exact-lookup IDs; `viewed_child_candidates_preserve_target_errors_before_registry_catch` passes 1/1 after updating its fake registry for the new method. [Helper trace](interactive-model-search.md).
+
+## Re-pin 258073c32: coordination text
+
+`add_message_to_chat` now applies the pinned compaction helper before user-message and skill rendering, while retaining original text for editor history. Own question replies remain visible when coordination hiding is enabled and omit the mailbox envelope/request ID. Coordination messages with a leading periodic-checks tag render only that tag. Actual chat tests cover both outputs; see [coordination visibility trace](coordination-visibility.md).
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
@@ -309,7 +317,7 @@ notify-based child transcript reloads are implemented and behavior-tested.
 | `custom()` non-overlay saved editor text (`interactive-mode.ts:3471–3479`) | `show_extension_custom`: capture before factory, restore only on non-overlay Done | `ui_tests::extension_ui_custom_restores_text_saved_before_construction_only_without_overlay`: factory-time mutation, open-component `set_editor_text`, actual Enter completion; overlay retains changed text. Synchronous failure retains `extension_ui_factory_error_rejects_custom_without_changing_focus_or_overlay` proof. |
 | `ExtensionUIContext` implementation | `InteractiveUiContext` | `ui_tests::extension_select_dialog_resolves_and_restores_editor` (select); confirm/input/editor share the same broker |
 | `showSettingsSelector` | `show_settings_selector` | `ui_tests::settings_selector_updates_http_timeout_and_writes_settings_file`, `ui_tests::settings_selector_switches_tui_mode_and_reports_status`, `ui_tests::settings_selector_updates_session_auto_compact_and_thinking_level` |
-| `showModelsSelector` / `persistEnabledModelsForSelector` | `show_models_selector` / `persist_enabled_models_for_selector` | `ui_tests::scoped_models_selector_updates_session_scope_and_persists_selection` |
+| `showModelsSelector` / `persistEnabledModelsForSelector` | `show_models_selector` / `persist_enabled_models_for_selector` | `ui_tests::scoped_models_selector_updates_session_scope_and_persists_selection`; level suffix preservation in `ui_tests::scoped_models_selector_preserves_thinking_levels_when_toggling_and_saving` ([trace](interactive-scoped-model-patterns.md)) |
 | `showTrustSelector` | `show_trust_selector` | `ui_tests::trust_selector_saves_decision_and_reports_status` |
 | `showSandboxSelector` / `updateBwrapStatusForSandboxProfile` | `show_sandbox_selector` / `update_bwrap_status_for_sandbox_profile` | `ui_tests::sandbox_selector_saves_profile_and_updates_bwrap_status` |
 | `showApprovalSelector` | `show_approval_selector` | `ui_tests::approval_selector_saves_preset_and_reports_status` |
@@ -659,6 +667,8 @@ Frozen `setupKeyHandlers` :3765 binds `app.model.select` to the real model selec
 [Contract](../../specs/interactive-hotkeys.md). `handleHotkeysCommand` :7540–7661 now builds the complete frozen tables and actual Markdown UI rather than the former status placeholder. Effective key displays, shortcut resolution/order, missing-versus-empty descriptions, borders, heading and padding follow frozen consumers. Shortcut descriptions now carry `JsString` through registration and loading. Windows newline-hint execution is a gap; POSIX is the proof scope.
 
 Development RED: `rank5-hotkeys-red.log` showed the placeholder versus the full frozen page; `rank5-hotkeys-utf16-red.log` showed 2 native rows versus 104 frozen rows with lone-surrogate, empty and missing registered descriptions. GREEN at `52e951b5`: `rank5_hotkeys` 2/2; complete exact frames at widths 40/60/100 plus the 104-row raw-description fixture (`rank5-hotkeys-width-matrix.log`). Final unchanged-output refactor/borrow-fix proof at `c0f58a89`: 2/2 (`rank5-hotkeys-checkpoint.log`). [Checkpoint gates](#rank5-checkpoint). Logs: `/tmp/pi-rust-repin-lossless-interactive/`.
+
+At pin `258073c32`, the Markdown body moved into the standalone `hotkeys-help.ts`; Rust already implements the same body in `read_hotkeys_markdown`, so no code change is required. Current-pin `rank5_hotkeys` passes 2/2 (`/tmp/pi-rust-repin2/interactive/hotkeys-help-current.log`), including exact rendered pages at widths 40/60/100 and extension descriptions. Source inventory passes with 846 rows, done 534 / gap 23 / partial 10 / todo 279.
 
 ## Rank5 checkpoint
 

@@ -12,6 +12,8 @@ type Request = {
 	bindings: Record<string, string[]>;
 	input: number[];
 	skipWait: boolean;
+	paste?: string;
+	renderWidth?: number;
 };
 
 async function main(): Promise<void> {
@@ -28,7 +30,7 @@ async function main(): Promise<void> {
 	);
 	themes.setThemeInstance(
 		new themes.Theme(
-			{ accent: 0, text: 0, muted: 0, dim: 0, border: 0, borderMuted: 0 },
+			{ accent: 0, text: 0, muted: 0, dim: 0, error: 0, border: 0, borderMuted: 0 },
 			{},
 			"256color",
 		),
@@ -57,7 +59,7 @@ async function main(): Promise<void> {
 			requestRender(force?: boolean) {
 				if (force) {
 					events.push("render");
-					finish();
+					setImmediate(finish);
 				}
 			},
 			createFixedCell() {
@@ -89,10 +91,12 @@ async function main(): Promise<void> {
 			undefined,
 			request.explicit ? request.command : undefined,
 		);
+		if (request.paste !== undefined)
+			editor.handleInput(`\x1b[200~${request.paste}\x1b[201~`);
 		editor.focused = true;
 		const snapshot = (): number[][] =>
 			editor
-				.render(40)
+				.render(request.renderWidth ?? 40)
 				.map((line: string) => units(line.replace(/\x1b\[[0-9;]*m/g, "")));
 		const before = snapshot();
 		if (request.nextCommand !== undefined)

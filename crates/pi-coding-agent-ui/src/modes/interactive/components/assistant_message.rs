@@ -11,6 +11,7 @@ use pi_tui::{Component, Container, Markdown, MarkdownOptions, MarkdownTheme, Spa
 
 use crate::core::assistant_narration::is_server_narration_signature;
 use crate::core::settings_manager::MermaidRenderingMode;
+use crate::core::tools::render_utils::sanitize_tool_display_text;
 use crate::modes::interactive::theme::{ThemeColor, get_markdown_theme, with_theme};
 
 const OSC133_ZONE_START: &str = "\x1b]133;A\x07";
@@ -133,6 +134,7 @@ impl AssistantMessageComponent {
             .iter()
             .map(|content| self.reconcile_content_slot(previous.next(), content))
             .collect();
+        self.collapse_consecutive_hidden_thinking();
         self.update_thinking_spacers();
         self.has_tool_calls = message
             .content
@@ -221,6 +223,8 @@ impl AssistantMessageComponent {
     }
 
     fn reconcile_hidden_thinking_slot(&self, mut existing: Option<ContentSlot>, text: JsString) -> ContentSlot {
+        let has_thinking = !text.is_empty();
+        let has_label = !self.hidden_thinking_label.is_empty();
         let label = with_theme(|theme| theme.italic(theme.fg(ThemeColor::ThinkingText, &self.hidden_thinking_label)));
         let same_label = existing.as_ref().is_some_and(|slot| slot.component_text == label);
         let trailing_spacer = take_thinking_spacer(&mut existing, ContentType::Thinking);
@@ -245,8 +249,22 @@ impl AssistantMessageComponent {
             component: hidden_text.map(SlotComponent::Text),
             trailing_spacer,
             component_text: label,
-            visible: !text.is_empty(),
+            visible: has_thinking && has_label,
             hidden_thinking: true,
+        }
+    }
+
+    fn collapse_consecutive_hidden_thinking(&mut self) {
+        let mut previous_visible_was_hidden_thinking = false;
+        for slot in &mut self.content_slots {
+            if !slot.visible {
+                continue;
+            }
+            if slot.hidden_thinking && previous_visible_was_hidden_thinking {
+                slot.visible = false;
+            } else {
+                previous_visible_was_hidden_thinking = slot.hidden_thinking;
+            }
         }
     }
 
@@ -300,12 +318,10 @@ impl AssistantMessageComponent {
                 let error = message
                     .error_message
                     .as_ref()
-                    .filter(|error| !error.is_empty() && *error != "Request was aborted");
+                    .filter(|error| !error.is_empty() && *error != "Request was aborted")
+                    .map(sanitize_tool_display_text);
                 Some(with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::Error,
-                        error.cloned().unwrap_or_else(|| "Operation aborted".into()),
-                    )
+                    theme.fg(ThemeColor::Error, error.unwrap_or_else(|| "Operation aborted".into()))
                 }))
             }
             StopReason::Error => {
@@ -313,7 +329,7 @@ impl AssistantMessageComponent {
                     .error_message
                     .as_ref()
                     .filter(|error| !error.is_empty())
-                    .cloned()
+                    .map(sanitize_tool_display_text)
                     .unwrap_or_else(|| "Unknown error".into());
                 Some(with_theme(|theme| {
                     theme.fg(ThemeColor::Error, js_format!("Error: {}", error))

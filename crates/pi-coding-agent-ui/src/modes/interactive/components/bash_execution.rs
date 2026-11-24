@@ -13,11 +13,11 @@ use pi_tui::tui::{Component, ComponentRef, Container, component};
 use super::elapsed_time::{MIN_VISIBLE_ELAPSED_MS, format_elapsed_duration};
 use super::keybinding_hints::{key_hint, key_text};
 use super::visual_truncate::truncate_to_visual_lines;
+use crate::core::tools::render_utils::sanitize_tool_display_text;
 use crate::core::tools::truncate::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncationOptions, TruncationResult, truncate_tail,
 };
 use crate::modes::interactive::theme::{ThemeColor, with_theme};
-use crate::utils::ansi::strip_ansi;
 use pi_js_compat::{js_format, js_json::JsString};
 
 const BASH_TIMER_INTERVAL_MS: u64 = 1000;
@@ -125,7 +125,9 @@ impl BashExecutionComponent {
 
     pub fn append_output(&mut self, chunk: impl Into<JsString>) {
         let chunk = chunk.into();
-        let clean = strip_ansi(&chunk).replace("\r\n", "\n").replace("\r", "\n");
+        let clean = sanitize_tool_display_text(&chunk)
+            .replace("\r\n", "\n")
+            .replace("\r", "\n");
         let new_lines: Vec<JsString> = clean.split('\n').collect();
         if self.output_lines.is_empty() {
             self.output_lines.extend(new_lines);

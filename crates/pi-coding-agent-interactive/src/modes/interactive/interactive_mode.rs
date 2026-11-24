@@ -114,7 +114,8 @@ use crate::modes::interactive::interactive_root_compositor::{
 };
 use crate::modes::interactive::login_options::get_login_provider_options;
 use crate::modes::interactive::login_options::get_logout_provider_options;
-use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates};
+use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates, list_selectable_models};
+use crate::modes::interactive::scoped_model_patterns::{create_scoped_model_pattern_mapper, scoped_model_id};
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with_error_handler};
 use crate::utils::git::parse_git_url;
@@ -4773,10 +4774,14 @@ impl InteractiveMode {
         let previous_child_count = self.chat_container.borrow().children().len();
         match message {
             AgentMessage::User(user) => {
-                let text = Self::get_user_message_text(message);
-                if text.is_empty() {
+                let message_text = Self::get_user_message_text(message);
+                if message_text.is_empty() {
                     return;
                 }
+                let text = crate::modes::interactive::coordination_visibility::compact_coordination_text(
+                    &message_text,
+                    coordination,
+                );
                 if !self.chat_container.borrow().children().is_empty() {
                     self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
                 }
@@ -4806,7 +4811,7 @@ impl InteractiveMode {
                     && user.input_source != Some(pi_ai::types::InputSource::Extension)
                     && !is_skill_block
                 {
-                    self.add_rendered_message_to_editor_history(&text)
+                    self.add_rendered_message_to_editor_history(&message_text)
                         .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
                 }
             }
@@ -5712,14 +5717,8 @@ impl InteractiveMode {
                 let session = self.session();
                 slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
                     let scoped = session.scoped_models();
-                    let models: Vec<Model> = if scoped.is_empty() {
-                        session
-                            .model_registry()
-                            .get_available()
-                            .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error))
-                    } else {
-                        scoped.into_iter().map(|scoped| scoped.model).collect()
-                    };
+                    let models = list_selectable_models(session.model_registry(), &scoped)
+                        .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
                     model_argument_completions(&models, prefix)
                 }));
             }
@@ -8323,32 +8322,28 @@ impl InteractiveMode {
         }
 
         let session_scoped_models = session.scoped_models();
-        let current_enabled_ids = if !session_scoped_models.is_empty() {
-            Some(
-                session_scoped_models
-                    .iter()
-                    .map(|scoped| js_format!("{}/{}", scoped.model.provider, scoped.model.id))
-                    .collect(),
-            )
+        let current_scope = if !session_scoped_models.is_empty() {
+            Some(session_scoped_models)
         } else {
             self.settings(|settings| settings.get_enabled_models())
                 .filter(|patterns| !patterns.is_empty())
-                .map(|patterns| {
-                    resolve_model_scope_from_models(&patterns, &available_models)
-                        .scoped_models
-                        .iter()
-                        .map(|scoped| js_format!("{}/{}", scoped.model.provider, scoped.model.id))
-                        .collect()
-                })
+                .map(|patterns| resolve_model_scope_from_models(&patterns, &available_models).scoped_models)
         };
+        let current_enabled_ids = current_scope
+            .as_ref()
+            .map(|scope| scope.iter().map(scoped_model_id).collect());
+        let pattern_mapper = Rc::new(create_scoped_model_pattern_mapper(current_scope.as_deref()));
         let mode_id = self.ui_id.get();
         let available_model_count = available_models.len();
         let callback_models = available_models.clone();
+        let change_pattern_mapper = Rc::clone(&pattern_mapper);
+        let persist_pattern_mapper = Rc::clone(&pattern_mapper);
         let callbacks = ModelsCallbacks {
             on_change: Rc::new(move |enabled_ids: EnabledIds| {
-                let scoped_models = match enabled_ids {
-                    Some(ids) if !ids.is_empty() && ids.len() < available_model_count => {
-                        resolve_model_scope_from_models(&ids, &callback_models).scoped_models
+                let enabled_patterns = change_pattern_mapper(enabled_ids);
+                let scoped_models = match enabled_patterns {
+                    Some(patterns) if !patterns.is_empty() && patterns.len() < available_model_count => {
+                        resolve_model_scope_from_models(&patterns, &callback_models).scoped_models
                     }
                     _ => Vec::new(),
                 };
@@ -8360,8 +8355,9 @@ impl InteractiveMode {
                 });
             }),
             on_persist: Rc::new(move |enabled_ids| {
+                let enabled_patterns = persist_pattern_mapper(enabled_ids);
                 with_mode(mode_id, |mode| {
-                    mode.persist_enabled_models_for_selector(enabled_ids, available_model_count);
+                    mode.persist_enabled_models_for_selector(enabled_patterns, available_model_count);
                 });
             }),
             on_cancel: Rc::new(move || {
@@ -8413,12 +8409,10 @@ impl InteractiveMode {
     fn get_model_candidates(&self) -> Result<Vec<Model>, CallbackError> {
         let session = self.resolve_viewed_session_target()?;
         let scoped = session.scoped_models();
-        if !scoped.is_empty() {
-            return Ok(scoped.into_iter().map(|scoped| scoped.model).collect());
-        }
         // Frozen5965 is outside the getter-only catch at5966–5969.
-        session.model_registry().refresh()?;
-        Ok(session.model_registry().get_available().unwrap_or_default()) // Frozen registry-only catch.
+        let model_registry = session.model_registry();
+        model_registry.refresh()?;
+        Ok(list_selectable_models(&model_registry, &scoped).unwrap_or_default()) // Frozen registry-only catch.
     }
 
     fn show_model_selector(&self, initial_search: Option<&JsString>) -> Result<(), CallbackError> {
@@ -13517,6 +13511,54 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn coordination_question_reply_is_visible_and_compacted_when_hidden() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_hide_coordination_messages(true));
+                let message: AgentMessage = pi_js_compat::js_json::from_value(&pi_js_compat::js_json!({
+                    "role":"user",
+                    "content":"From:\n- session: abc\n- agent: main\n\nMessage:\nUser answered questions (request request-123):\n- Preferred model? → Kimi",
+                    "inputSource":"extension",
+                    "timestamp":0,
+                }))
+                .unwrap();
+
+                mode.add_message_to_chat(&message, false);
+                let frame = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
+                assert!(frame.contains("User answered questions:"), "{frame:?}");
+                assert!(frame.contains("Preferred model? → Kimi"), "{frame:?}");
+                assert!(!frame.contains("From:"), "{frame:?}");
+                assert!(!frame.contains("request-123"), "{frame:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn periodic_coordination_message_shows_only_the_audit_tag() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_hide_coordination_messages(false));
+                let message: AgentMessage = pi_js_compat::js_json::from_value(&pi_js_compat::js_json!({
+                    "role":"user",
+                    "content":"From:\n- agent: main\n\nMessage:\n[periodic-checks: complete]\nFull audit report follows",
+                    "inputSource":"extension",
+                    "timestamp":0,
+                }))
+                .unwrap();
+
+                mode.add_message_to_chat(&message, false);
+                let frame = JsString::join(mode.chat_container.borrow_mut().render(100), "\n");
+                assert!(frame.contains("[periodic-checks: complete]"), "{frame:?}");
+                assert!(!frame.contains("Full audit report follows"), "{frame:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn extension_dialog_restores_previous_editor_children_and_focus() {
         let local = tokio::task::LocalSet::new();
         local
@@ -15239,6 +15281,144 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn model_completions_and_exact_lookup_share_selectable_models() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let temp = tempfile::tempdir().unwrap();
+                let models_path = temp.path().join("models.json");
+                let models_config = |disabled: &[&str]| {
+                    serde_json::json!({
+                        "providers": {
+                            "faux": {
+                                "api": "openai-completions",
+                                "baseUrl": "https://fixture.invalid/v1",
+                                "apiKey": "fixture-key",
+                                "disabledModels": disabled,
+                                "models": [
+                                    {
+                                        "id": "faux-1",
+                                        "name": "Faux Model",
+                                        "reasoning": true,
+                                        "input": ["text"],
+                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                                        "contextWindow": 4096,
+                                        "maxTokens": 1024
+                                    },
+                                    {
+                                        "id": "faux-2",
+                                        "name": "Blocked Model",
+                                        "reasoning": false,
+                                        "input": ["text"],
+                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                                        "contextWindow": 4096,
+                                        "maxTokens": 1024
+                                    }
+                                ]
+                            }
+                        }
+                    })
+                };
+                std::fs::write(&models_path, models_config(&[]).to_string()).unwrap();
+                let registry = ModelRegistry::create(
+                    AuthStorage::in_memory([] as [(&str, Value); 0]),
+                    Some(models_path.display().to_string().into()),
+                )
+                .unwrap();
+                let blocked_model = registry.find("faux", "faux-2").unwrap();
+                let enabled_model = registry.find("faux", "faux-1").unwrap();
+                std::fs::write(&models_path, models_config(&["faux-2"]).to_string()).unwrap();
+                registry.refresh().unwrap();
+
+                let setup = TestModeSetup {
+                    model_registry: Some(registry),
+                    ..Default::default()
+                };
+                let (mode, _terminal, _faux, _mode_temp) = build_mode_with_extra_providers(
+                    StaticResourceLoader::new(),
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(),
+                    serde_json::Map::new(),
+                    false,
+                    setup,
+                )
+                .await;
+                let provider = mode.create_base_autocomplete_provider();
+                let read_completions = |provider: Rc<dyn AutocompleteProvider>| async move {
+                    let line = JsString::from("/model faux/");
+                    provider
+                        .get_suggestions(
+                            vec![line.clone()],
+                            0,
+                            line.len(),
+                            pi_tui::autocomplete::AutocompleteOptions {
+                                signal: Default::default(),
+                                force: true,
+                            },
+                        )
+                        .await
+                        .unwrap()
+                        .items
+                        .into_iter()
+                        .map(|item| item.label.to_utf8().unwrap())
+                        .collect::<Vec<_>>()
+                };
+
+                let available_candidates = mode.get_model_candidates().unwrap();
+                assert_eq!(
+                    available_candidates
+                        .iter()
+                        .map(|model| model.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["faux-1"]
+                );
+                assert_eq!(read_completions(provider.clone()).await, ["faux-1"]);
+
+                let mut stale_model = enabled_model.clone();
+                stale_model.id = "stale-model".into();
+                stale_model.name = "Stale scoped value".into();
+                mode.session().set_scoped_models(vec![
+                    crate::core::model_resolver::ScopedModel {
+                        model: blocked_model,
+                        thinking_level: None,
+                    },
+                    crate::core::model_resolver::ScopedModel {
+                        model: enabled_model,
+                        thinking_level: None,
+                    },
+                    crate::core::model_resolver::ScopedModel {
+                        model: stale_model,
+                        thinking_level: None,
+                    },
+                ]);
+                let scoped_candidates = mode.get_model_candidates().unwrap();
+                let scoped_ids = scoped_candidates
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>();
+                assert_eq!(scoped_ids, ["faux-1", "stale-model"]);
+                assert_eq!(read_completions(provider).await, ["faux-1", "stale-model"]);
+                assert!(
+                    crate::core::model_resolver::find_exact_model_reference_match(
+                        &JsString::from("faux/faux-2"),
+                        &scoped_candidates
+                    )
+                    .is_none()
+                );
+                assert_eq!(
+                    crate::core::model_resolver::find_exact_model_reference_match(
+                        &JsString::from("faux/stale-model"),
+                        &scoped_candidates
+                    )
+                    .map(|model| model.name),
+                    Some(JsString::from("Stale scoped value"))
+                );
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -17225,6 +17405,78 @@ mod ui_tests {
                         .expect("editor mounted"),
                     &mode.editor_handle.borrow()
                 ));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn scoped_models_selector_preserves_thinking_levels_when_toggling_and_saving() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions::default(),
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let first_model = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-1")
+                    .expect("first model");
+                mode.session()
+                    .set_scoped_models(vec![crate::core::model_resolver::ScopedModel {
+                        model: first_model,
+                        thinking_level: Some(ThinkingLevel::High),
+                    }]);
+
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                terminal.borrow_mut().send_input("/scoped-models");
+                mode.ui.process_events();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Model Configuration")
+                })
+                .await;
+                assert!(output.contains("Model Configuration"));
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                assert!(mode.session().scoped_models().is_empty());
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let scoped = mode.session().scoped_models();
+                assert_eq!(scoped.len(), 1);
+                assert_eq!(scoped[0].model.id, "faux-1");
+                assert_eq!(scoped[0].thinking_level, Some(ThinkingLevel::High));
+
+                terminal.borrow_mut().send_input("\x13");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Model selection saved to settings")
+                })
+                .await;
+                assert!(output.contains("Model selection saved to settings"));
+                assert_eq!(
+                    settings_file(agent_dir.path()).get("enabledModels"),
+                    Some(&serde_json::json!(["faux/faux-1:high"])),
+                );
+
+                terminal.borrow_mut().send_input("\u{1b}");
+                mode.ui.process_events();
+                pump(&mode, &mut events, &terminal, |_| true).await;
             })
             .await;
     }
