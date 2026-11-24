@@ -473,7 +473,7 @@ async fn check_shutdown_requested(state: &Arc<RpcState>) {
 
 async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if state.shutting_down.swap(true, Ordering::SeqCst) {
-        std::process::exit(exit_code);
+        return;
     }
     state.clear_subscriptions();
     state
