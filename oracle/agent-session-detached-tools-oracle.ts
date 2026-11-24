@@ -10,8 +10,10 @@ type SessionEntry = {
 };
 
 type SessionManagerLike = {
+	appendMessage(message: { role: "user"; content: string; timestamp: number }): string;
 	getEntries(): SessionEntry[];
 	getSessionFile(): string | undefined;
+	persistForRecovery(): void;
 };
 
 type SessionManagerModule = {
@@ -57,6 +59,8 @@ async function writeFrozenSessionEntry(
 		throw new Error("session directory and agent fixture are required");
 	}
 	const sessionManager = SessionManager.create(request.dir, join(request.dir, "sessions"));
+	sessionManager.appendMessage({ role: "user", content: "Existing session turn", timestamp: 1 });
+	sessionManager.persistForRecovery();
 	const message = { sender: { agentId: agent.id } };
 	const store = { getAgent: (agentId: string) => (agentId === agent.id ? agent : undefined) };
 	const completion = { message, store, sessionManager };
