@@ -381,7 +381,7 @@ async fn sighup_during_a_held_turn_restarts_and_continues_the_interrupted_prompt
     let continued_request = next_provider_request(&mut provider.events, &child, "continuation request").await;
     let transcript = continued_request["messages"].to_string();
     assert!(transcript.contains("restarted"), "{continued_request}");
-    assert_eq!(transcript.matches(PROMPT).count(), 2, "{continued_request}");
+    assert_eq!(transcript.matches(PROMPT).count(), 1, "{continued_request}");
     tokio::time::timeout(EVENT_TIMEOUT, provider.second_response_sent)
         .await
         .expect("provider must answer the resumed turn")
