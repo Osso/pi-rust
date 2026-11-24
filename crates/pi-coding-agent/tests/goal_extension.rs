@@ -26,7 +26,7 @@ use pi_coding_agent::bundled_extensions::goal::install_goal_extension;
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
     AgentEndEvent, AgentStartEvent, CustomMessagePayload, ExtensionEvent, ExtensionStatus, ExtensionUiContext,
-    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
+    HandlerError, InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
     UserMessageDelivery,
 };
 use pi_coding_agent::core::extensions::{
@@ -181,6 +181,15 @@ fn temp_dir(name: &str) -> String {
 
 async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harness {
     let cwd = temp_dir(name);
+    let session = SessionManager::in_memory(Some(&JsString::from(&cwd)), None).unwrap();
+    harness_with_session(cwd, default_decision, session).await
+}
+
+async fn harness_with_session(
+    cwd: String,
+    default_decision: GoalSupervisorResponse,
+    session_manager: SessionManager,
+) -> Harness {
     let records = Arc::new(Mutex::new(Records::default()));
     let review_payloads = Arc::new(Mutex::new(Vec::new()));
     let idle = Arc::new(AtomicBool::new(true));
@@ -226,9 +235,7 @@ async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harnes
     )
     .await
     .unwrap();
-    let session = Arc::new(Mutex::new(
-        SessionManager::in_memory(Some(&JsString::from(&cwd)), None).unwrap(),
-    ));
+    let session = Arc::new(Mutex::new(session_manager));
     let registry = model_registry().await;
     let mut runner = ExtensionRunner::new(
         vec![extension],
@@ -261,12 +268,16 @@ async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harnes
         Ok(())
     });
     let records_for_entries = Arc::clone(&records);
+    let session_for_entries = Arc::clone(&session);
     actions.append_entry = Arc::new(move |custom_type, data| {
         records_for_entries
             .lock()
             .unwrap()
             .entries
-            .push((custom_type.to_owned(), data));
+            .push((custom_type.to_owned(), data.clone()));
+        lock_session_manager(&session_for_entries)
+            .append_custom_entry(custom_type, data)
+            .map_err(|error| HandlerError::new(error.message().clone()))?;
         Ok(())
     });
     let records_for_tools = Arc::clone(&records);
@@ -809,6 +820,53 @@ async fn goal_work_sends_one_pending_prompt_until_agent_start() {
     harness.run_command("pause needs review").await;
     harness.run_command("resume").await;
     assert_eq!(harness.records.lock().unwrap().user_messages.len(), 2);
+}
+
+#[tokio::test]
+async fn mission_history_restores_from_a_compacted_reopened_transcript() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let session_dir = JsString::from(directory.path().join("sessions").display().to_string());
+    std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
+    let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
+    manager.append_message(assistant_message("start", "stop")).unwrap();
+    manager.persist_for_recovery().unwrap();
+    let decision = GoalSupervisorResponse::Continue {
+        display_id: None,
+        instructions: "continue".to_owned().into(),
+        reason: "work remains".to_owned().into(),
+    };
+    let harness = harness_with_session(cwd.clone(), decision.clone(), manager).await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    lock_session_manager(&harness.session)
+        .clear_session_goal_json()
+        .unwrap();
+    let kept_message = serde_json::from_value(serde_json::json!({
+        "role": "user",
+        "content": "kept after compaction",
+        "timestamp": 2,
+    }))
+    .unwrap();
+    let kept_id = lock_session_manager(&harness.session)
+        .append_message(kept_message)
+        .unwrap();
+    lock_session_manager(&harness.session)
+        .append_compaction(&"summary".into(), &kept_id, 100.0, Default::default())
+        .unwrap();
+    lock_session_manager(&harness.session).persist_for_recovery().unwrap();
+    let session_file = lock_session_manager(&harness.session)
+        .get_session_file()
+        .cloned()
+        .expect("persisted session path");
+    let reopened = SessionManager::open(&session_file, Some(&session_dir), None).unwrap();
+    let restarted = harness_with_session(cwd, decision, reopened).await;
+
+    restarted.run_session_start().await;
+
+    assert_eq!(
+        restarted.stored_goal().expect("mission restored into goal").objective,
+        "maintain the compiler"
+    );
 }
 
 #[tokio::test]
