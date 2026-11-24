@@ -1,7 +1,6 @@
 //! Differential: supervisor response parsing against the pinned TypeScript module.
 
 use crate::shared_oracle as oracle;
-pub(crate) use oracle::TsOracle;
 use pi_js_compat::js_json::{JsObject, JsString};
 
 use pi_coding_agent::core::session_control_db::{
