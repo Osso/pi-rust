@@ -210,10 +210,11 @@ fn session_usage(session: &FooterSessionOverride, cache: &mut SessionUsageCache)
     let session_id = session_manager.get_session_id();
     let leaf_id = session_manager.get_leaf_id();
     let same_session = cache.session_id.as_ref() == Some(&session_id);
-    if same_session && cache.leaf_id == leaf_id {
-        if let Some(usage) = cache.usage {
-            return usage;
-        }
+    if same_session
+        && cache.leaf_id == leaf_id
+        && let Some(usage) = cache.usage
+    {
+        return usage;
     }
     let incremental = same_session
         .then(|| {
