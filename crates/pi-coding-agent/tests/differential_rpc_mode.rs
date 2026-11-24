@@ -249,6 +249,9 @@ fn rpc_interrupt_preserves_queued_images_like_frozen() {
         .wait_for(|line| is_agent_end_with_stop_reason(line, "stop"));
     assert_eq!(source_requests.len(), 2);
     assert_eq!(native_requests.len(), 2);
+    for (source_request, native_request) in source_requests.iter().zip(&native_requests) {
+        assert_eq!(source_request["context"], native_request["context"]);
+    }
     assert_eq!(
         normalized_value(&source_replacement),
         normalized_value(&native_replacement)
@@ -266,13 +269,6 @@ fn rpc_interrupt_preserves_queued_images_like_frozen() {
         assert_eq!(event["message"]["inputSource"], "rpc");
         assert_eq!(event["message"]["content"], expected_content);
     }
-    let source_context = std::fs::read_to_string(&session.context_logs[0]).unwrap();
-    let native_context = std::fs::read_to_string(&session.context_logs[1]).unwrap();
-    assert_eq!(
-        session.normalizer.normalize(&source_context),
-        session.normalizer.normalize(&native_context),
-    );
-
     let normalizer = session.normalizer.clone();
     let (_, source_code, source_error) = session.ts.finish();
     let (_, native_code, native_error) = session.rust.finish();
