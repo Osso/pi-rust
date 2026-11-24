@@ -3889,7 +3889,7 @@ async fn wait_agent_projects_terminal_outbox_committed_before_wait_starts() {
     );
 
     let waited = wait_agents(&store, &handles, None, Some(&ctx)).await.expect("wait");
-    let details = waited.details.expect("terminal details");
+    let details = waited.details.as_ref().expect("terminal details");
     assert_eq!(details["agent"]["id"], json!(child.id));
     assert_eq!(details["agent"]["lifecycle"], json!("completed"));
     assert!(text(&waited).contains("external done"));
@@ -3915,7 +3915,7 @@ async fn consume_agent_wake_projects_terminal_outbox_before_consumption() {
     let consumed =
         pi_coding_agent::bundled_extensions::agents_core::runtime::consume_notifications(&store, &wake, Some(&ctx))
             .expect("consume terminal wake");
-    let details = consumed.details.expect("terminal details");
+    let details = consumed.details.as_ref().expect("terminal details");
     assert_eq!(details["message"]["fromAgentId"], json!(child.id));
     assert_eq!(details["message"]["status"], json!("pending"));
     assert!(text(&consumed).contains("external done"));
@@ -3948,7 +3948,7 @@ async fn wait_agent_matches_aborted_agent_to_its_failed_notification() {
     );
 
     let waited = wait_agents(&store, &handles, None, Some(&ctx)).await.expect("wait");
-    let details = waited.details.expect("terminal details");
+    let details = waited.details.as_ref().expect("terminal details");
     assert_eq!(details["agent"]["id"], json!(child.id));
     assert_eq!(details["agent"]["lifecycle"], json!("aborted"));
     assert!(
