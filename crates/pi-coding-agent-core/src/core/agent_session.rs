@@ -5113,7 +5113,7 @@ impl AgentSession {
                 self.runner()
                     .emit_error(crate::core::extensions::types::ExtensionError {
                         extension_path: skill.file_path.clone(),
-                        event: "skill_expansion".to_owned(),
+                        event: "skill_expansion".into(),
                         error,
                         stack: None,
                     });
@@ -8437,7 +8437,7 @@ impl AgentSession {
         if let Err(error) = (command.handler)(args, context).await {
             runner.emit_error(crate::core::extensions::types::ExtensionError {
                 extension_path: pi_js_compat::js_format!("command:{}", command.invocation_name),
-                event: "command".to_owned(),
+                event: "command".into(),
                 error: error.message,
                 stack: None,
             });
@@ -8547,7 +8547,7 @@ fn start_extension_send(
         if let Err(cause) = send.await {
             runner.emit_error(crate::core::extensions::types::ExtensionError {
                 extension_path: "<runtime>".into(),
-                event: event.to_owned(),
+                event: event.into(),
                 error: crate::core::extensions::types::HandlerError::from(cause).caught_message(),
                 stack: None,
             });

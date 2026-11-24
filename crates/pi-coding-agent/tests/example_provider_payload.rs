@@ -49,7 +49,7 @@ async fn run_native(request: &Value) -> Value {
     runner
         .bind_core(support::actions(), support::context_actions(), None)
         .unwrap();
-    let errors = Arc::new(Mutex::new(Vec::<String>::new()));
+    let errors = Arc::new(Mutex::new(Vec::<JsString>::new()));
     let error_log = errors.clone();
     let _subscription = runner.on_error(Arc::new(move |error| {
         error_log.lock().unwrap().push(error.event.clone());

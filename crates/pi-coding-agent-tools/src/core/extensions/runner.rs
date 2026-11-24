@@ -143,6 +143,18 @@ fn build_builtin_keybindings(resolved: &KeybindingsConfig) -> IndexMap<KeyId, Bu
 
 pub type ExtensionErrorListener = Arc<dyn Fn(&ExtensionError) + Send + Sync>;
 
+fn notify_error_listeners(listeners: &Arc<Mutex<Vec<(u64, ExtensionErrorListener)>>>, error: &ExtensionError) {
+    let snapshot = listeners
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|(_, listener)| Arc::clone(listener))
+        .collect::<Vec<_>>();
+    for listener in snapshot {
+        listener(error);
+    }
+}
+
 /// Unsubscribe handle for [`ExtensionRunner::on_error`].
 pub struct ErrorSubscription {
     listeners: Arc<Mutex<Vec<(u64, ExtensionErrorListener)>>>,
@@ -269,7 +281,7 @@ pub async fn emit_project_trust_event(
                 Ok(result) => return (Some(result), errors),
                 Err(error) => errors.push(ExtensionError {
                     extension_path: extension.read().path.clone(),
-                    event: event_type_name("project_trust"),
+                    event: "project_trust".into(),
                     error: error.caught_message(),
                     stack: error.stack,
                 }),
@@ -277,10 +289,6 @@ pub async fn emit_project_trust_event(
         }
     }
     (None, errors)
-}
-
-fn event_type_name(name: &str) -> String {
-    name.to_owned()
 }
 
 /// Executes extensions and manages their lifecycle.
@@ -313,6 +321,11 @@ impl ExtensionRunner {
         settings_manager: Option<Arc<Mutex<SettingsManager>>>,
     ) -> Self {
         let cwd = cwd.into();
+        let error_listeners = Arc::new(Mutex::new(Vec::new()));
+        let reporter_listeners = Arc::clone(&error_listeners);
+        runtime.set_error_reporter(Arc::new(move |error| {
+            notify_error_listeners(&reporter_listeners, &error);
+        }));
         Self {
             identity: Arc::new(()),
             extensions,
@@ -323,7 +336,7 @@ impl ExtensionRunner {
                 model_registry,
                 settings_manager,
             ))),
-            error_listeners: Arc::new(Mutex::new(Vec::new())),
+            error_listeners,
             error_listener_id: Arc::new(AtomicU64::new(0)),
             is_tool_result_relocation_prepared: Arc::new(AtomicBool::new(false)),
             shortcut_diagnostics: Arc::new(Mutex::new(Vec::new())),
@@ -466,7 +479,7 @@ impl ExtensionRunner {
     fn report_provider_registration_error(&self, extension_path: &JsString, error: &JsString) {
         self.emit_error(ExtensionError {
             extension_path: extension_path.to_owned(),
-            event: "register_provider".to_owned(),
+            event: "register_provider".into(),
             error: error.into(),
             stack: None,
         });
@@ -747,16 +760,7 @@ impl ExtensionRunner {
     }
 
     pub fn emit_error(&self, error: ExtensionError) {
-        let listeners: Vec<ExtensionErrorListener> = self
-            .error_listeners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .map(|(_, listener)| Arc::clone(listener))
-            .collect();
-        for listener in listeners {
-            listener(&error);
-        }
+        notify_error_listeners(&self.error_listeners, &error);
     }
 
     pub fn has_handlers(&self, event_type: &str) -> bool {
@@ -1110,7 +1114,7 @@ impl ExtensionRunner {
         let extension_path = extension.read().path.clone();
         self.emit_error(ExtensionError {
             extension_path,
-            event: event.to_owned(),
+            event: event.into(),
             error: error.caught_message(),
             stack: error.stack,
         });
@@ -1328,7 +1332,7 @@ impl ExtensionRunner {
         let _ = event;
         self.emit_error(ExtensionError {
             extension_path: extension_path.to_owned(),
-            event: "runtime_mailbox".to_owned(),
+            event: "runtime_mailbox".into(),
             error: error.caught_message(),
             stack: error.stack.clone(),
         });
@@ -1358,7 +1362,7 @@ impl ExtensionRunner {
                             let extension_path = extension.read().path.clone();
                             self.emit_error(ExtensionError {
                                 extension_path,
-                                event: "message_end".to_owned(),
+                                event: "message_end".into(),
                                 error: "message_end handlers must return a message with the same role".into(),
                                 stack: None,
                             });

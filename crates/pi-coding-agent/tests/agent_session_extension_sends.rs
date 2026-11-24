@@ -84,7 +84,7 @@ async fn extension_user_send_failures_reach_the_runtime_error_listener() {
         *errors.lock().unwrap(),
         vec![(
             JsString::from("<runtime>"),
-            "send_user_message".to_owned(),
+            JsString::from("send_user_message"),
             JsString::from("fixture recovery failure")
         )]
     );

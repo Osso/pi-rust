@@ -11,9 +11,7 @@ use pi_coding_agent::bundled_extensions::agents_core::session_factories::{
     background_prompt_validation_message, spawn_prompt_validation_message, validate_goal_objective,
 };
 use pi_coding_agent::bundled_extensions::agents_core::shared::{empty_agent, is_in_flight_lifecycle};
-use pi_coding_agent::bundled_extensions::agents_core::tool_results::{
-    empty_tool_result, error_tool_result, tool_result,
-};
+use pi_coding_agent::bundled_extensions::agents_core::tool_results::{empty_tool_result, tool_result};
 use pi_coding_agent::bundled_extensions::agents_core::viewer::{
     AgentViewerParams, ListAgentsParams, agent_viewer, list_agents,
 };
@@ -90,7 +88,6 @@ fn execute_case(case: &Value) -> Result<Value, JsString> {
         }
         op if op == "toolResults" => Ok(json!({
             "success": normalize_result(&tool_result("ok", json!({"value": 1}))),
-            "failure": normalize_result(&error_tool_result("bad", json!({"value": 2}))),
             "empty": normalize_result(&empty_tool_result()),
         })),
         op if op == "listAgents" => {

@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use crate::core::event_bus::Subscription;
 
 use super::types::{
-    ExtensionActions, ExtensionFlag, FlagValue, HandlerError, ProviderConfig, RegisterProviderHandler,
+    ExtensionActions, ExtensionError, ExtensionFlag, FlagValue, HandlerError, ProviderConfig, RegisterProviderHandler,
     UnregisterProviderRuntimeCallback,
 };
 use pi_ai::request::CallbackError;
@@ -38,6 +38,7 @@ pub struct RuntimeInner {
     pending_provider_registrations: Mutex<Vec<PendingProviderRegistration>>,
     actions: RwLock<ExtensionActions>,
     provider_handlers: RwLock<Option<ProviderHandlers>>,
+    error_reporter: RwLock<Option<Arc<dyn Fn(ExtensionError) + Send + Sync>>>,
     event_bus_unsubscribers: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -90,6 +91,7 @@ impl ExtensionRuntime {
                 pending_provider_registrations: Mutex::new(Vec::new()),
                 actions: RwLock::new(uninitialized_actions()),
                 provider_handlers: RwLock::new(None),
+                error_reporter: RwLock::new(None),
                 event_bus_unsubscribers: Mutex::new(Vec::new()),
             }),
         }
@@ -99,6 +101,23 @@ impl ExtensionRuntime {
         match lock(&self.inner.stale_message).as_ref() {
             Some(message) => Err(message.clone()),
             None => Ok(()),
+        }
+    }
+
+    pub(crate) fn set_error_reporter(&self, reporter: Arc<dyn Fn(ExtensionError) + Send + Sync>) {
+        *write(&self.inner.error_reporter) = Some(reporter);
+    }
+
+    pub(crate) fn has_error_reporter(&self) -> bool {
+        read(&self.inner.error_reporter).is_some()
+    }
+
+    pub(crate) fn report_error(&self, error: ExtensionError) {
+        let reporter = read(&self.inner.error_reporter).clone();
+        if self.assert_active().is_ok()
+            && let Some(reporter) = reporter
+        {
+            reporter(error);
         }
     }
 

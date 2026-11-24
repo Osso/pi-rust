@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason};
-use pi_ai::utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream};
+use pi_ai::utils::event_stream::{AssistantMessageEventStream, StreamFailure, create_assistant_message_event_stream};
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ProviderConfigInput;
 use pi_coding_agent::core::model_registry::{ModelRegistry, ResolvedRequestAuth};
@@ -410,6 +410,10 @@ fn pool_stream_cases_run_in_isolated_processes() {
         "pool_stream_does_not_rotate_after_partial_output",
         "pool_stream_reports_a_member_that_ends_without_a_final_event",
         "pool_stream_abort_reports_the_active_member_and_stops_fallback",
+        "pool_stream_callback_failure_keeps_active_member_identity",
+        "pool_stream_event_failure_keeps_member_identity",
+        "pool_stream_rejects_models_not_owned_by_registry",
+        "pool_stream_without_runtime_returns_a_clear_error",
         "pool_without_authenticated_members_returns_a_clear_error",
     ] {
         let _output = env_probe::run_probe(test_name, &[]);
@@ -465,7 +469,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
                         "pool-second" => {
                             message.stop_reason = StopReason::Error;
                             message.error_message = Some("rate limit exceeded".into());
-                            message.retry_after_ms = Some(5.0);
+                            message.retry_after_ms = Some(2_000.0);
                             sender.push(AssistantMessageEvent::Error {
                                 reason: ErrorReason::Error,
                                 error: message,
@@ -512,7 +516,15 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     .unwrap();
     let next_result = next_stream.result().await.unwrap();
     assert_eq!(next_result.provider, "pool-third");
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    registry.refresh().unwrap();
+    let refreshed_result = stream_pool(pool.clone(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(refreshed_result.provider, "pool-third");
+
+    tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
     let expired_result = stream_pool(pool, SimpleStreamOptions::default())
         .result()
         .await
@@ -523,6 +535,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
         vec![
             ("pool-first".to_owned(), Some("first-member-key".into())),
             ("pool-second".to_owned(), Some("second-member-key".into())),
+            ("pool-third".to_owned(), Some("third-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
             ("pool-second".to_owned(), Some("second-member-key".into())),
@@ -881,6 +894,184 @@ async fn pool_stream_abort_reports_the_active_member_and_stops_fallback() {
     assert_eq!(result.stop_reason, StopReason::Aborted);
     assert_eq!(result.error_message.as_ref(), Some(&JsString::from("Request aborted")));
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_callback_failure_keeps_active_member_identity() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-callback-failure-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-callback-failure",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-callback-failure-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    if model.provider == "pool-first" {
+                        return Err(pi_ai::request::CallbackError::new("fixture callback failure"));
+                    }
+                    let message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Done {
+                        reason: DoneReason::Stop,
+                        message,
+                    });
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let result = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "pool-first");
+    assert_eq!(
+        result.error_message.as_ref(),
+        Some(&JsString::from("fixture callback failure"))
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_event_failure_keeps_member_identity() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-event-failure-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-event-failure",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-event-failure-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if model.provider == "pool-first" {
+                        sender.fail(StreamFailure::new("fixture stream failure"));
+                    } else {
+                        let message =
+                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let result = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "pool-first");
+    assert_eq!(
+        result.error_message.as_ref(),
+        Some(&JsString::from("fixture stream failure"))
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_rejects_models_not_owned_by_registry() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-unowned-model-api";
+    let (dir, registry) =
+        registry_with_pool_members("pool-unowned-model", API, &[("pool-first", "first-model", "first-key")]).await;
+    let mut pool = registry.find("pool", "flash").unwrap();
+    pool.properties = Default::default();
+
+    let result = stream_pool(pool, SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "pool");
+    assert!(
+        result
+            .error_message
+            .as_ref()
+            .unwrap()
+            .to_utf8()
+            .unwrap()
+            .contains("was not loaded by a model registry")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn pool_stream_without_runtime_returns_a_clear_error() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-no-runtime-api";
+    let setup_runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (dir, registry) = setup_runtime.block_on(registry_with_pool_members(
+        "pool-no-runtime",
+        API,
+        &[("pool-first", "first-model", "first-key")],
+    ));
+    let pool = registry.find("pool", "flash").unwrap();
+    drop(setup_runtime);
+
+    let stream = pi_ai::compat::stream_simple(pool, pool_context(), SimpleStreamOptions::default()).unwrap();
+    let result_runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = result_runtime.block_on(stream.result()).unwrap();
+    assert_eq!(result.provider, "pool");
+    assert!(
+        result
+            .error_message
+            .as_ref()
+            .unwrap()
+            .to_utf8()
+            .unwrap()
+            .contains("no async runtime available")
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
