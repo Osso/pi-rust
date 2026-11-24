@@ -113,7 +113,7 @@ impl SupervisorSessionServer {
         self.register_session_tools()?;
         self.restrict_session_tools()?;
 
-        let wake_server = Arc::new(SupervisorRequestWakeServer::new(control_db_path.clone()));
+        let wake_server = Arc::new(SupervisorRequestWakeServer::new(&control_db_path));
         wake_server.start().await.map_err(HandlerError::new)?;
         let controller = AbortController::new();
         let signal = controller.signal();
@@ -123,7 +123,10 @@ impl SupervisorSessionServer {
         let task_wake = Arc::clone(&wake_server);
         let serve_task = tokio::spawn(async move {
             if let Err(error) = server.serve(task_context.clone(), task_path, task_wake, signal).await {
-                server.notify_error(&task_context, js_format!("Supervisor request loop stopped: {}", error));
+                server.notify_error(
+                    &task_context,
+                    js_format!("Supervisor request loop stopped: {}", error.message),
+                );
             }
         });
         let mut state = lock(&self.state);

@@ -74,7 +74,7 @@ pub fn format_supervisor_request_prompt(prompt: &JsString) -> SupervisorRequestD
         .unwrap_or_default();
     let visible_payload = payload
         .iter()
-        .filter(|(key, _)| key != "userMessages" && key != "objective")
+        .filter(|(key, _)| *key != "userMessages" && *key != "objective")
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<JsObject>();
 

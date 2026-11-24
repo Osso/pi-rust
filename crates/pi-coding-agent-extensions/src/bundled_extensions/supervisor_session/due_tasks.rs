@@ -180,7 +180,7 @@ impl DueTaskDelivery {
             if lock(&self.state).pending.contains_key(&task.id) {
                 continue;
             }
-            let token = pi_ai::utils::random_uuid::random_uuid()
+            let token: JsString = pi_ai::utils::random_uuid::random_uuid()
                 .map_err(|error| JsString::from(error.to_string()))?
                 .into();
             lock(&self.state).pending.insert(
@@ -307,8 +307,8 @@ pub fn read_llm_tasks_token() -> Result<JsString, JsString> {
     let home = pi_js_compat::node_os::homedir().map_err(|error| JsString::from(error.to_string()))?;
     let home = home.to_utf8().map_err(|error| JsString::from(error.to_string()))?;
     let token_path = PathBuf::from(home).join(".config").join("llm-tasks").join("token");
-    let token_file =
-        std::fs::read_to_string(&token_path).map_err(|error| js_format!("{}: {}", token_path.display(), error))?;
+    let token_file = std::fs::read_to_string(&token_path)
+        .map_err(|error| js_format!("{}: {}", token_path.display().to_string(), error.to_string()))?;
     let token = token_file
         .split('\n')
         .next()
@@ -358,7 +358,7 @@ fn required_task_string(value: &JsValue, name: &str) -> Result<JsString, JsStrin
         .get(name)
         .and_then(JsValue::as_string)
         .cloned()
-        .ok_or_else(|| js_format!("Due task field {name} must be a string"))
+        .ok_or_else(|| js_format!("Due task field {} must be a string", name))
 }
 
 fn reminder_payload(task: &DueTask, delivery_token: JsString) -> CustomMessagePayload {
