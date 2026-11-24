@@ -234,7 +234,10 @@ fn unavailable_scoped_models_are_pruned_before_reorder_and_persist() {
         .iter()
         .map(units)
         .collect::<Vec<_>>();
-    assert_eq!(persisted_ids, vec!["provider/b".into(), "provider/a".into()]);
+    assert_eq!(
+        persisted_ids,
+        vec![JsString::from("provider/b"), JsString::from("provider/a")]
+    );
 }
 
 #[test]
