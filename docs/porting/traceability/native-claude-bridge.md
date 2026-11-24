@@ -45,7 +45,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `models.ts` | `models.rs`; Fable 5.2 addition/upstream override, context gates, zero cost, locale ordering and `1M` word-boundary tests | None found |
 | `native-prefix.ts` | `native_prefix.rs`, `session_records.rs`, `sessions.rs`; frozen bidirectional prefix/attachment proof, torn-file and atomic-association tests | None found |
 | `pi-cwd-api.d.ts` | Native extension cwd and stream cwd fields | Declaration-only; no runtime code |
-| `prompt-capture.ts` | `prompt_capture.rs`, `provider.rs`, `mod.rs`; exact capture/inheritance, UTF-16, explicit error, diagnostic callback, preamble/billing-trigger rejection, LRU revival and inherited-skill dedup tests | Focused tests pending |
+| `prompt-capture.ts` | `prompt_capture.rs`, `provider.rs`, `mod.rs`; exact capture/inheritance, UTF-16, explicit error, diagnostic callback, preamble/billing-trigger rejection, LRU revival and inherited-skill dedup tests | None found in the current pin |
 | `prompt-stream.ts` | `provider.rs::QueryActor::{deliver_steer, write_steer}`, `process.rs::ClaudeProcess::write`; FIFO ordering, missing/rejected stream, abort and shutdown tests | None found in the current pin |
 | `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite, denial and frozen state-wire tests | None found |
 | `session-mirror.ts` | `sessions.rs`, `provider.rs`, `ownership.rs`; reuse/rebuild, per-session isolation, association, rewrite, cleanup and bidirectional JSONL tests | None found |

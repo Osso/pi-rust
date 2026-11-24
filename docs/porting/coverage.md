@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 687, `gap` 24, `partial` 19, `todo` 116.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 688, `gap` 24, `partial` 18, `todo` 116.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -364,7 +364,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/mcp-server.ts` | 88 | — | done | `provider.rs::control`, `mcp_result`, `send_mcp_response` | Current-pin object-schema validation, initialize/list/call responses, unknown-tool and missing-tool-use-ID errors, and cancellation replies have offline proof. The new frozen MCP oracle proves TypeScript-written and Rust-written JSON-RPC values in both directions; initialize now advertises `tools.listChanged: true` like the installed SDK. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/models.ts` | 174 | — | done | `models.rs` | Added the missing Fable 5.2 catalog row and measured 1M policy; upstream metadata still wins by ID. Context gates, zero cost, locale ordering and JS `\b1M\b` name matching have focused tests. |
 | `coding-agent/extensions/claude-bridge/src/native-prefix.ts` | 312 | — | done | `native_prefix.rs`, `sessions.rs` | Ported joined user turns, native-tool hiding/continuation and queued-steer ordinals. Frozen bidirectional proof covers prefix records, carried attachments, torn prior files, atomic associations and exact UTF-16. |
-| `coding-agent/extensions/claude-bridge/src/prompt-capture.ts` | 435 | — | partial | `prompt_capture.rs`, `provider.rs`, `mod.rs` | Added tests for exact unresolved/truncated errors, callback diagnostics, prompt safety checks, LRU recency, retained inherited captures, skill deduplication; focused proof pending. [Trace](traceability/native-claude-bridge.md).
+| `coding-agent/extensions/claude-bridge/src/prompt-capture.ts` | 435 | — | done | `prompt_capture.rs`, `provider.rs`, `mod.rs` | Exact unresolved/truncated errors, callback diagnostics, preamble/billing-trigger rejection, LRU recency, retained inherited captures, and inherited-skill deduplication have focused tests. [Trace](traceability/native-claude-bridge.md).
 | `coding-agent/extensions/claude-bridge/src/prompt-stream.ts` | 117 | — | done | `provider.rs::QueryActor::deliver_steer`, `process.rs::ClaudeProcess::write` | Awaited stdin writes preserve steer-before-result order; missing/rejected writes mark rebuild while results continue. Fake-process tests cover ordered steering, failed delivery, cancellation, shutdown and child reaping. [Trace](traceability/native-claude-bridge.md).
 | `coding-agent/extensions/claude-bridge/src/query-lifecycle.ts` | 192 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/query-state.ts` | 288 | — | done | `provider.rs::QueryActor`, `account_state.rs` | Per-query state, parked-call draining, account evidence, rate-limit state and session-scoped stale routing have behavioral tests; the account-state wire round-trips through frozen TypeScript. |
