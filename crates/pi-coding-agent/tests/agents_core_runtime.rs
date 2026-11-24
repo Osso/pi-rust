@@ -3049,17 +3049,15 @@ async fn child_spawn_does_not_mirror_lifecycle_notifications_into_the_child_mail
         "child calls without explore type must fail"
     );
 
-    let mut terminal_notice = empty_agent("consultation-notice");
-    terminal_notice.parent_id = Some(requester.id.clone());
-    terminal_notice.agent_type = "explore".into();
+    let mut terminal_notice = seed_explore_consultation_under_parent(
+        &store,
+        &requester.id,
+        "consultation-notice",
+        &child_session_id,
+        &test.cwd,
+    );
     terminal_notice.lifecycle = AgentLifecycle::Completed;
-    terminal_notice.revision = 1;
-    terminal_notice.result = Some(AgentResult {
-        summary: Some("consultation result".into()),
-        file_refs: None,
-        duration_ms: None,
-        tool_call_id: None,
-    });
+    terminal_notice.revision += 1;
     store
         .publish_terminal_outbox_snapshot(&terminal_notice)
         .expect("publish terminal notice");
