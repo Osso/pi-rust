@@ -985,6 +985,30 @@ fn detached_memory_selection_and_cleanup_failures_match_frozen() {
     }
 }
 
+#[test]
+fn detached_cancellation_treats_absent_persisted_state_as_empty() {
+    use pi_coding_agent::bundled_extensions::agents_core::control_runtime::{
+        read_detached_runtime_agent_ids, request_direct_detached_runtime_cancellations,
+    };
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    assert!(
+        pi_coding_agent::core::session_control_db::read_multi_agent_state(&test.control_db_path, &test.session_path)
+            .unwrap()
+            .is_none()
+    );
+
+    let detached_ids = read_detached_runtime_agent_ids(&store, &["detached".into()]).unwrap();
+    assert!(detached_ids.is_empty());
+    assert!(request_direct_detached_runtime_cancellations(&store, &"parent".into(), &"cleanup".into()).is_ok());
+    assert!(
+        pi_coding_agent::core::session_control_db::read_multi_agent_state(&test.control_db_path, &test.session_path)
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn frozen_settlement_abort_and_detached_predicate_match() {
     use pi_coding_agent::bundled_extensions::agents_core::control_runtime::is_detached_runtime_agent;

@@ -605,14 +605,11 @@ fn read_authoritative_agent_snapshots(store: &MultiAgentStore) -> Result<Vec<Age
     let Some(persistence) = store.get_persistence_target() else {
         return Ok(store.list_agents());
     };
-    let state = read_multi_agent_state(&persistence.control_db_path, &persistence.session_path)
+    let Some(state) = read_multi_agent_state(&persistence.control_db_path, &persistence.session_path)
         .map_err(|error| HandlerError::new(error.message()))?
-        .ok_or_else(|| {
-            HandlerError::new(js_format!(
-                "Could not read persisted multi-agent state for {}",
-                persistence.session_path
-            ))
-        })?;
+    else {
+        return Ok(Vec::new());
+    };
     state
         .agents
         .iter()
