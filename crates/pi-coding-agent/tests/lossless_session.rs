@@ -268,7 +268,7 @@ fn restart_notice_stays_raw_before_process_environment_encoding() {
     };
     let handoff = SelfRestartHandoff::from_request(&request);
     assert_eq!(handoff.prompt.as_ref().unwrap().units(), &[0xd800, 0x78]);
-    let environment = build_self_restart_env(&request, &RestartEnvironment::new(), 8);
+    let environment = build_self_restart_env(&request, &RestartEnvironment::new(), &RestartEnvironment::new(), 8);
     let notice = environment.get(ENV_SELF_RESTART_PROMPT).unwrap();
     assert_eq!(notice.units(), &[0xd800, 0x78]);
     assert_eq!(encode_node_utf8(notice), "\u{fffd}x");

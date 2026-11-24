@@ -48,7 +48,7 @@ dialog broker.
 | `handleInputLine` parse failure | `Failed to parse command: <V8 message>` | `js_json::parse`; differential malformed line |
 | `handleInputLine` unknown command | Echo the raw JSON tag/id and JS String error subject; ToPrimitive throws enter the command catch | `input::handle_command` and raw wire response; `rpc_external_unknown_command_echoes_original_json_values`, raw UTF16 and raw id tests |
 | `extension_ui_response` routing | Resolve the pending request and emit nothing | `route_extension_ui_response`; unit test |
-| `shutdown` | Cleanup, dispose, detach input, flush unless SIGTERM, `process.exit` | `shutdown` |
+| `shutdownHandler`, `checkShutdownRequested`, `shutdown` | Schedule checks; defer while commands are in flight or the session is streaming; repeated requests do not interrupt active disposal | `shutdown_wake`, `commands_in_flight`, `check_shutdown_requested`, `shutdown`; `rpc_extension_shutdown_request_exits_after_prompt_finishes` proves prompt-completion exit, and `session_delete_process::rpc_delete_closes_pending_child_deletes_transcripts_and_exits_process` proves /delete cleanup before exit |
 | Input end | `shutdown(0)` | channel close → `shutdown`; differential exit code |
 | `consumeResumeContinuationRequest` / `shouldContinueInterruptedSession` | Continue a restored session, logging failures to stderr | `resume_interrupted_session`; differential scenario `rpc_mode_continues_an_interrupted_restored_session`, plus 6 predicate tests in `tests/session_continuation.rs` |
 
