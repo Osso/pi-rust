@@ -40,6 +40,16 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** Rust implements these lifecycle behaviors in `session_manager.rs`; all six focused persistence tests pass. The full `session-manager.ts` coverage row remains `todo` because other current-pin deltas remain under audit.
 
+## Re-pin delta: branch and fork ancestry (2026-11-24)
+
+**VERIFIED:** Source commits `c4415cc52` and `7b1b276a0` restore missing branch ancestry; `17f9a5b47`, `c0ecb1330`, and `f646af8a5` load selected fork history only when its path leaves the active slice and keep post-compaction forks on that slice; `8a6292acc` migrates legacy entries before fork writes; `c0cfb2ac6` preserves the compaction boundary; `b2769e540` records the prior leaf in branch summaries; and `c5eee051a` rejects transcript-like IDs. Commit `17f9a5b47` also makes fork destination mkdir unconditional and recursive. Extraction remaps `firstKeptEntryId` when it points to a removed label.
+
+**VERIFIED:** Changed pinned tests include `active-slice-load.test.ts` cases “loads the summarized ancestors when branching to an entry kept by compaction,” “forks the path to an entry before the compaction cutoff,” and “forks the full path to a retained entry whose ancestors precede the compaction cutoff”; `migration.test.ts` “migrates v1 entries so every message stays in the fork”; `tree-traversal.test.ts` “inserts branch summary with the source and destination and advances leaf”; and `custom-session-id.test.ts` “rejects invalid custom session ids” with `.jsonl` and `.jsonl.zst` suffixes.
+
+**VERIFIED:** Rust implements these cases in `session_manager.rs`. Source-backed tests cover ancestry reload for branch and extraction, selected fork paths before/after compaction, legacy migration, compaction-boundary remapping, previous-leaf branch summaries, filename suffix rejection, and the recursive-mkdir error boundary. Exact commands and logs are in the [current-pin proof ledger](../session-manager-repin-proof.md).
+
+**VERIFIED:** The full `session-manager.ts` coverage row remains `todo`; other current-pin deltas still need audit.
+
 Frozen discrepancies retained: leading blank header probe retains process cwd; missing/empty explicit files regenerate identity; frozen v1 collision Set omission is replaced only by the locked approved fix. Native-created AssistantMessages retain the approved fixed key order; imported records retain their original order. User-approved owned-return semantics remain; no built-in consumer was found to depend on manager getter mutation.
 
 Gap: adversarial/wrong-typed records, exceptional OS/fd/runtime faults, numeric extremes, cyclic/duplicate pathological trees and independent async/progress scheduling follow the current parity exclusions; no new carrier, fallback or fault-hunting was added.

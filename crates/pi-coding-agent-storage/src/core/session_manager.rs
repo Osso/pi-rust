@@ -1205,22 +1205,42 @@ fn is_ascii_id_unit(unit: u16) -> bool {
     unit <= 127 && (unit as u8).is_ascii_alphanumeric()
 }
 
+fn has_ascii_suffix(units: &[u16], suffix: &[u8]) -> bool {
+    units.len() >= suffix.len()
+        && units[units.len() - suffix.len()..]
+            .iter()
+            .zip(suffix)
+            .all(|(unit, byte)| *unit == u16::from(*byte))
+}
+
+fn invalid_session_id_error() -> SessionManagerError {
+    error(
+        "Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', start and end with an alphanumeric character, and not end in '.jsonl' or '.jsonl.zst' (those name transcript files)",
+    )
+}
+
 /// Validate a caller-provided session id.
 pub fn assert_valid_session_id(id: &JsString) -> Result<(), SessionManagerError> {
-    let bytes = id.units();
-    let valid = !bytes.is_empty()
-        && is_ascii_id_unit(bytes[0])
-        && is_ascii_id_unit(bytes[bytes.len() - 1])
-        && bytes
-            .iter()
-            .all(|byte| is_ascii_id_unit(*byte) || matches!(*byte, 45 | 95 | 46));
-    if valid {
-        Ok(())
-    } else {
-        Err(error(
-            "Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character",
-        ))
+    let units = id.units();
+    let Some(first) = units.first() else {
+        return Err(invalid_session_id_error());
+    };
+    let Some(last) = units.last() else {
+        return Err(invalid_session_id_error());
+    };
+    if !is_ascii_id_unit(*first) || !is_ascii_id_unit(*last) {
+        return Err(invalid_session_id_error());
     }
+    if units
+        .iter()
+        .any(|unit| !is_ascii_id_unit(*unit) && !matches!(*unit, 45 | 95 | 46))
+    {
+        return Err(invalid_session_id_error());
+    }
+    if has_ascii_suffix(units, b".jsonl") || has_ascii_suffix(units, b".jsonl.zst") {
+        return Err(invalid_session_id_error());
+    }
+    Ok(())
 }
 
 fn migrate_v1_to_v2(entries: &mut [FileEntry]) -> Result<(), SessionManagerError> {
@@ -1335,50 +1355,50 @@ pub fn get_latest_compaction_entry(entries: &[SessionEntry]) -> Option<&SessionE
     entries.iter().rev().find(|entry| entry.entry_type() == "compaction")
 }
 
-fn build_entry_index(entries: &[SessionEntry]) -> HashMap<JsString, usize> {
-    let mut index = HashMap::new();
-    for (position, entry) in entries.iter().enumerate() {
-        if let Some(id) = entry.id() {
-            index.insert(id.to_owned(), position);
+fn build_entry_index<'a>(entries: impl IntoIterator<Item = &'a SessionEntry>) -> HashMap<JsString, &'a SessionEntry> {
+    entries
+        .into_iter()
+        .filter_map(|entry| entry.id().map(|id| (id.to_owned(), entry)))
+        .collect()
+}
+
+fn build_session_path_from_index<'a>(
+    current: Option<&'a SessionEntry>,
+    index: &HashMap<JsString, &'a SessionEntry>,
+) -> Vec<&'a SessionEntry> {
+    let Some(mut current_entry) = current else {
+        return Vec::new();
+    };
+    let mut path = Vec::new();
+    let mut seen = HashMap::new();
+    loop {
+        path.push(current_entry);
+        let Some(parent_id) = current_entry.parent_id().filter(|id| !id.is_empty()) else {
+            break;
+        };
+        let Some(parent) = index.get(parent_id).copied() else {
+            break;
+        };
+        if seen.insert(parent_id.to_owned(), ()).is_some() {
+            break;
         }
+        current_entry = parent;
     }
-    index
+    path.reverse();
+    path
 }
 
 fn build_session_path<'a>(entries: &'a [SessionEntry], leaf: LeafSelection<'_>) -> Vec<&'a SessionEntry> {
     if leaf == LeafSelection::None {
         return Vec::new();
     }
-    let index = build_entry_index(entries);
+    let index = build_entry_index(entries.iter());
     let leaf_entry = match leaf {
-        LeafSelection::Id(id) if !id.is_empty() => index.get(id).and_then(|position| entries.get(*position)),
+        LeafSelection::Id(id) if !id.is_empty() => index.get(id).copied(),
         _ => None,
     }
     .or_else(|| entries.last());
-    let Some(mut current) = leaf_entry else {
-        return Vec::new();
-    };
-
-    let mut path = Vec::new();
-    let mut seen = HashMap::new();
-    loop {
-        path.push(current);
-        let Some(parent_id) = current.parent_id().filter(|id| !id.is_empty()) else {
-            break;
-        };
-        let Some(position) = index.get(parent_id) else {
-            break;
-        };
-        let Some(parent) = entries.get(*position) else {
-            break;
-        };
-        if seen.insert(parent_id.to_owned(), ()).is_some() {
-            break;
-        }
-        current = parent;
-    }
-    path.reverse();
-    path
+    build_session_path_from_index(leaf_entry, &index)
 }
 
 fn context_settings(path: &[&SessionEntry]) -> (JsString, Option<SessionModel>) {
@@ -1880,11 +1900,13 @@ struct ReverseSessionScan {
 struct LoadedSessionEntries {
     entries: Vec<SessionEntry>,
     preceding_cwd: Option<JsString>,
+    has_active_slice: bool,
 }
 
 struct LoadedCurrentVersionSession {
     file_entries: Vec<FileEntry>,
     preceding_cwd: Option<JsString>,
+    has_active_slice: bool,
 }
 
 impl ReverseSessionScan {
@@ -1907,6 +1929,7 @@ impl ReverseSessionScan {
         LoadedSessionEntries {
             entries,
             preceding_cwd: self.preceding_cwd.clone(),
+            has_active_slice: self.found_first_kept_entry,
         }
     }
 }
@@ -2086,6 +2109,7 @@ fn load_current_version_entries_from_file(
             return Ok(LoadedCurrentVersionSession {
                 file_entries: load_entries_from_file(plain)?,
                 preceding_cwd: None,
+                has_active_slice: false,
             });
         };
         let mut file_entries = vec![FileEntry::Header(header)];
@@ -2093,6 +2117,7 @@ fn load_current_version_entries_from_file(
         Ok(LoadedCurrentVersionSession {
             file_entries,
             preceding_cwd: loaded.preceding_cwd,
+            has_active_slice: loaded.has_active_slice,
         })
     })
     .map_err(SessionManagerError::from)
@@ -2110,6 +2135,7 @@ fn load_session_file_entries(file_path: &JsString) -> Result<LoadedCurrentVersio
         Ok(LoadedCurrentVersionSession {
             file_entries: load_entries_from_file(plain)?,
             preceding_cwd: None,
+            has_active_slice: false,
         })
     })
     .map_err(SessionManagerError::from)
@@ -2408,8 +2434,26 @@ fn list_default_session_root(
     Ok(sessions)
 }
 
-fn load_fork_source_entries(source_path: &JsString) -> Result<Vec<FileEntry>, SessionManagerError> {
-    let entries = load_session_file_entries(source_path)?.file_entries;
+fn fork_path_requires_full_history(entries: &[FileEntry], selected_id: &JsString) -> bool {
+    let session_entries: Vec<&SessionEntry> = entries.iter().filter_map(FileEntry::entry).collect();
+    let index = build_entry_index(session_entries.iter().copied());
+    let selected_entry = index
+        .get(selected_id)
+        .copied()
+        .or_else(|| session_entries.last().copied());
+    let selected_path = build_session_path_from_index(selected_entry, &index);
+    let selected_entry_found = selected_path.last().and_then(|entry| entry.id()) == Some(selected_id);
+    let path_starts_at_root = selected_path.first().is_some_and(|entry| {
+        entry
+            .object()
+            .get("parentId")
+            .is_some_and(|parent_id| matches!(parent_id, JsValue::Null))
+    });
+    let path_has_compaction = selected_path.iter().any(|entry| entry.entry_type() == "compaction");
+    !selected_entry_found || !(path_starts_at_root || path_has_compaction)
+}
+
+fn validate_fork_source_entries(entries: &[FileEntry], source_path: &JsString) -> Result<(), SessionManagerError> {
     if entries.is_empty() {
         return Err(error(
             JsString::from("Cannot fork: source session file is empty or invalid: ") + source_path,
@@ -2420,6 +2464,23 @@ fn load_fork_source_entries(source_path: &JsString) -> Result<Vec<FileEntry>, Se
             JsString::from("Cannot fork: source session has no header: ") + source_path,
         ));
     }
+    Ok(())
+}
+
+fn load_fork_source_entries(
+    source_path: &JsString,
+    selection: Option<&ForkEntrySelection>,
+) -> Result<Vec<FileEntry>, SessionManagerError> {
+    let mut entries = load_session_file_entries(source_path)?.file_entries;
+    let selected_id = selection.and_then(|selection| match selection {
+        ForkEntrySelection::From(entry_id) if !entry_id.is_empty() => Some(entry_id),
+        ForkEntrySelection::All | ForkEntrySelection::None | ForkEntrySelection::From(_) => None,
+    });
+    if selected_id.is_some_and(|entry_id| fork_path_requires_full_history(&entries, entry_id)) {
+        entries = load_entries_from_file(source_path)?;
+    }
+    validate_fork_source_entries(&entries, source_path)?;
+    migrate_to_current_version(&mut entries)?;
     Ok(entries)
 }
 
@@ -2561,19 +2622,45 @@ fn attach_children_in_bottom_up_order(
     }
 }
 
+fn remap_removed_label_boundary(entry: &mut SessionEntry, replacement_ids: &HashMap<JsString, JsString>) {
+    if entry.entry_type() != "compaction" {
+        return;
+    }
+    let Some(first_kept_id) = entry
+        .as_compaction()
+        .map(|compaction| compaction.first_kept_entry_id.clone())
+    else {
+        return;
+    };
+    let Some(replacement_id) = replacement_ids.get(&first_kept_id) else {
+        return;
+    };
+    entry
+        .object_mut()
+        .insert("firstKeptEntryId".into(), JsValue::String(replacement_id.clone()));
+}
+
 fn rechain_path_without_labels(path: &[SessionEntry]) -> Vec<SessionEntry> {
-    let mut rechain: Vec<SessionEntry> = Vec::new();
-    let mut parent_id: Option<JsString> = None;
-    for entry in path {
-        if entry.as_label().is_some() {
+    let mut rechain = Vec::new();
+    let mut parent_id = None;
+    let mut labels_to_next_entry = Vec::new();
+    let mut replacement_ids = HashMap::new();
+    for source_entry in path {
+        if source_entry.as_label().is_some() {
+            if let Some(label_id) = source_entry.id() {
+                labels_to_next_entry.push(label_id.clone());
+            }
             continue;
         }
-        let mut entry = entry.clone();
-        entry.set_id_parent(
-            entry.id().unwrap_or_else(|| empty_js_string()).to_owned(),
-            parent_id.clone(),
-        );
-        parent_id = entry.id().cloned();
+
+        let entry_id = source_entry.id().unwrap_or_else(|| empty_js_string()).to_owned();
+        for label_id in labels_to_next_entry.drain(..) {
+            replacement_ids.insert(label_id, entry_id.clone());
+        }
+        let mut entry = source_entry.clone();
+        remap_removed_label_boundary(&mut entry, &replacement_ids);
+        entry.set_id_parent(entry_id.clone(), parent_id.clone());
+        parent_id = Some(entry_id);
         rechain.push(entry);
     }
     rechain
@@ -2667,6 +2754,7 @@ pub struct SessionManager {
     persist: bool,
     flushed: bool,
     unterminated_session_file: Option<JsString>,
+    has_active_slice: bool,
     file_entries: Vec<FileEntry>,
     by_id: HashMap<JsString, usize>,
     message_identities: HashMap<JsString, AgentMessageIdentity>,
@@ -2708,6 +2796,7 @@ impl SessionManager {
             persist,
             flushed: false,
             unterminated_session_file: None,
+            has_active_slice: false,
             file_entries: Vec::new(),
             by_id: HashMap::new(),
             message_identities: HashMap::new(),
@@ -2798,6 +2887,7 @@ impl SessionManager {
         manager.file_entries = loaded.file_entries;
         migrate_to_current_version(&mut manager.file_entries)?;
         manager.build_index();
+        manager.has_active_slice = loaded.has_active_slice;
         Ok(manager)
     }
 
@@ -2836,14 +2926,12 @@ impl SessionManager {
     ) -> Result<Self, SessionManagerError> {
         let resolved_source = resolve(source_path)?;
         let resolved_target_cwd = resolve(target_cwd)?;
-        let source_entries = load_fork_source_entries(&resolved_source)?;
+        let source_entries = load_fork_source_entries(&resolved_source, from_entry.as_ref())?;
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
             Some(dir) => normalize(dir)?,
             None => get_default_session_dir(&resolved_target_cwd, None)?,
         };
-        if !Path::new(&encode_node_utf8(&dir)).exists() {
-            fs::create_dir_all(encode_node_utf8(&dir)).map_err(|cause| filesystem_error(cause, "mkdir", &dir))?;
-        }
+        fs::create_dir_all(encode_node_utf8(&dir)).map_err(|cause| filesystem_error(cause, "mkdir", &dir))?;
 
         let options = options.unwrap_or_default();
         if let Some(id) = options.id.as_ref() {
@@ -2909,6 +2997,7 @@ impl SessionManager {
             self.rewrite_file()?;
         }
         self.build_index();
+        self.has_active_slice = loaded.has_active_slice;
         self.restore_persisted_metadata()?;
         self.flushed = true;
         self.unterminated_session_file = Some(path.clone());
@@ -2957,6 +3046,7 @@ impl SessionManager {
         self.leaf_id = None;
         self.flushed = false;
         self.unterminated_session_file = None;
+        self.has_active_slice = false;
 
         if self.persist {
             let file_timestamp = timestamp.replace(":", "-").replace(".", "-");
@@ -2969,6 +3059,7 @@ impl SessionManager {
     }
 
     fn build_index(&mut self) {
+        self.has_active_slice = false;
         self.by_id.clear();
         self.labels_by_id.clear();
         self.label_timestamps_by_id.clear();
@@ -3801,7 +3892,43 @@ impl SessionManager {
         build_session_tree(&self.get_entries(), &self.labels_by_id, &self.label_timestamps_by_id)
     }
 
+    fn has_context_ancestry(&self, entry_id: &JsString) -> bool {
+        let mut current = self.get_entry(entry_id);
+        while let Some(entry) = current {
+            if entry.entry_type() == "compaction"
+                || entry
+                    .object()
+                    .get("parentId")
+                    .is_some_and(|parent_id| matches!(parent_id, JsValue::Null))
+            {
+                return true;
+            }
+            let Some(parent_id) = entry.parent_id() else {
+                return false;
+            };
+            current = self.get_entry(parent_id);
+        }
+        false
+    }
+
+    fn load_full_history_for_entry(&mut self, entry_id: &JsString) -> Result<(), SessionManagerError> {
+        if !self.has_active_slice || self.has_context_ancestry(entry_id) {
+            return Ok(());
+        }
+        let Some(session_file) = self.session_file.clone() else {
+            return Ok(());
+        };
+        let file_entries = load_entries_from_file(&session_file)?;
+        let leaf_id = self.leaf_id.clone();
+        self.file_entries = file_entries;
+        self.build_index();
+        self.has_active_slice = false;
+        self.leaf_id = leaf_id;
+        Ok(())
+    }
+
     pub fn branch(&mut self, branch_from_id: &JsString) -> Result<(), SessionManagerError> {
+        self.load_full_history_for_entry(branch_from_id)?;
         if !self.by_id.contains_key(branch_from_id) {
             return Err(error(JsString::from("Entry ") + branch_from_id + " not found"));
         }
@@ -3820,17 +3947,21 @@ impl SessionManager {
         details: Option<JsValue>,
         from_hook: Option<bool>,
     ) -> Result<JsString, SessionManagerError> {
+        if let Some(branch_from_id) = branch_from_id {
+            self.load_full_history_for_entry(branch_from_id)?;
+        }
         if let Some(branch_from_id) = branch_from_id
             && !self.by_id.contains_key(branch_from_id)
         {
             return Err(error(JsString::from("Entry ") + branch_from_id + " not found"));
         }
+        let from_id = self.leaf_id.clone().unwrap_or_else(|| "root".into());
         self.leaf_id = branch_from_id.cloned();
         let entry = SessionEntry::Known(KnownSessionEntry::BranchSummary(BranchSummaryEntry {
             id: generate_id(&self.by_id)?,
             parent_id: branch_from_id.cloned(),
             timestamp: self.timestamp(),
-            from_id: branch_from_id.cloned().unwrap_or_else(|| "root".into()),
+            from_id,
             summary: summary.to_owned(),
             details,
             extra: PersistedJsonObject::default(),
@@ -3841,6 +3972,7 @@ impl SessionManager {
 
     /// Create a new session file containing only the path to `leaf_id`.
     pub fn create_branched_session(&mut self, leaf_id: &JsString) -> Result<Option<JsString>, SessionManagerError> {
+        self.load_full_history_for_entry(leaf_id)?;
         let previous_session_file = self.session_file.clone();
         let path = self.get_branch(Some(leaf_id));
         if path.is_empty() {
@@ -3891,6 +4023,7 @@ impl SessionManager {
         file_entries.extend(path_without_labels.into_iter().map(FileEntry::Entry));
         file_entries.extend(label_entries.into_iter().map(FileEntry::Entry));
         self.file_entries = file_entries;
+        self.has_active_slice = false;
         self.session_id = new_session_id;
         self.reset_session_name_state();
         self.build_index();

@@ -19,6 +19,21 @@ Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` change first-message pe
 
 `cargo fmt --all` passes. The initial whole-module probe found separate current-pin fork gaps; see the active lane ledger. The historical proof below covers only `4f9e6f8a4`.
 
+## Re-pin 258073c32 — branch/fork ancestry
+
+Source changes in this group load complete ancestry only when a selected path leaves the active slice, keep forks after compaction on the active slice, migrate v1 entries before fork writes, repair compaction boundaries that point to removed labels, record the old leaf in branch summaries, reject `.jsonl`/`.jsonl.zst` IDs, and always call recursive mkdir for fork destinations. These proofs close only the listed behaviors; the full manager row remains open.
+
+| Exact command (`CARGO_BUILD_JOBS=4`) | Result and artifact | Validity |
+|---|---|---|
+| `cargo test --jobs 4 -p pi-coding-agent --test suite_session_1 repin_session_manager::branch_restores_summarized_ancestors_when_the_selected_context_is_incomplete -- --exact --nocapture`; same target with `extraction_loads_full_history_when_the_selected_entry_precedes_the_compaction_cutoff` | 1 + 1 PASS; `/tmp/pi-rust-repin2/storage5/branch-ancestry-green.log`, `/tmp/pi-rust-repin2/storage5/extract-before-cutoff-green.log` | Reciprocal branch context and extracted path recover ancestors before the latest compaction cutoff. |
+| Same target with `selected_forks_load_full_history_only_when_the_source_path_leaves_the_active_slice` | 1 PASS; `/tmp/pi-rust-repin2/storage5/fork-active-slice-green.log` | Selected paths before/through the cutoff load full history; a path after the compaction copies only the active slice. |
+| Same target with `forks_migrate_legacy_entries_before_writing_the_current_header`; `initial_persistence_and_fork_failures_keep_frozen_fs_boundary` | 1 + 1 PASS; `/tmp/pi-rust-repin2/storage5/fork-legacy-migration-green.log`, `/tmp/pi-rust-repin2/storage5/fork-fs-boundary-green.log` | v1 message content survives fork migration; recursive mkdir preserves the frozen `EEXIST/mkdir` destination error. |
+| Same target with `extracted_compaction_remaps_a_removed_label_boundary`; `branch_summary_uses_the_previous_leaf_as_its_source_like_frozen`; `session_ids_that_end_in_transcript_extensions_are_rejected_like_frozen` | 1 + 1 + 1 PASS; `/tmp/pi-rust-repin2/storage5/extract-label-boundary-green.log`, `/tmp/pi-rust-repin2/storage5/branch-summary-source-green.log`, `/tmp/pi-rust-repin2/storage5/session-id-suffix-green.log` | Removed label IDs are remapped in the compaction boundary; `fromId` uses the prior leaf; transcript suffixes are rejected with the source error. |
+| Same target with `reciprocal_lifecycle_preserves_all_entry_bytes_tree_labels_and_context` | 1 PASS; `/tmp/pi-rust-repin2/storage5/reciprocal-lifecycle-green.log` | Full frozen lifecycle, exact persisted records, active/selected forks, readback, extraction and tree/context projection. |
+| `cargo test --jobs 4 -p pi-coding-agent --test suite_session_1 repin_session_manager:: -- --nocapture` | 25/25 PASS; `/tmp/pi-rust-repin2/storage5/repin-session-manager-after-forks.log` | All current targeted manager persistence, branch, fork, relocation and metadata regressions pass together. |
+| `cargo test --jobs 4 -p pi-coding-agent --test suite_session_1 differential_session_manager:: -- --nocapture`; `cargo test --jobs 4 -p pi-coding-agent-storage --lib -- --nocapture` | 9 + 13 PASS; `/tmp/pi-rust-repin2/storage5/differential-session-manager-after-path-refactor.log`, `/tmp/pi-rust-repin2/storage5/session-manager-storage-lib-tests-green.log` | Shared path construction and storage unit behavior pass after the ancestry/index refactor. |
+| Storage library and `suite_session_1` test-target Clippy with `--jobs 4 -- -D warnings`; `cargo fmt --all --check`; `git diff --check`; `python3 scripts/source-inventory.py` | PASS; logs `/tmp/pi-rust-repin2/storage5/clippy-session-manager-{storage,tests}.log`; inventory: 846 rows, 202,480 lines (563 done, 23 gap, 10 partial, 250 todo) | No warnings or inventory drift on this checkpoint. |
+
 ## Historical proof ledger (4f9e6f8a4)
 
 | Revision / scope | Command | Evidence / result | Invalidation |

@@ -41,6 +41,40 @@ fn created(ts: &mut oracle::TsOracle, dir: &str, id: &str) -> String {
     format!("{dir}/{timestamp}_{id}.jsonl")
 }
 
+fn message_texts(messages: &[Value]) -> Vec<String> {
+    messages
+        .iter()
+        .map(|message| {
+            let content = &message["content"];
+            content
+                .as_str()
+                .or_else(|| content.as_array()?.first()?.get("text")?.as_str())
+                .expect("expected a text message")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn write_compacted_session(dir: &str, name: &str) -> String {
+    let path = format!("{dir}/{name}.jsonl");
+    let records = [
+        json!({"type":"session","version":3,"id":"session-1","timestamp":"2025-01-01T00:00:00Z","cwd":dir}),
+        json!({"type":"message","id":"old-1","parentId":null,"timestamp":"2025-01-01T00:00:01Z","message":{"role":"user","content":"Original request","timestamp":1}}),
+        json!({"type":"message","id":"old-2","parentId":"old-1","timestamp":"2025-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Original reply"}],"timestamp":2}}),
+        json!({"type":"message","id":"kept-1","parentId":"old-2","timestamp":"2025-01-01T00:00:03Z","message":{"role":"user","content":"Retained request","timestamp":3}}),
+        json!({"type":"message","id":"kept-2","parentId":"kept-1","timestamp":"2025-01-01T00:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Retained reply"}],"timestamp":4}}),
+        json!({"type":"compaction","id":"compaction-1","parentId":"kept-2","timestamp":"2025-01-01T00:00:05Z","summary":"summary","firstKeptEntryId":"kept-1","tokensBefore":1000}),
+        json!({"type":"message","id":"after-1","parentId":"compaction-1","timestamp":"2025-01-01T00:00:06Z","message":{"role":"user","content":"After compaction","timestamp":6}}),
+    ];
+    let content = records
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, format!("{content}\n")).unwrap();
+    path
+}
+
 #[test]
 fn append_does_not_recreate_a_removed_transcript_after_open_like_frozen() {
     let tmp = tempfile::tempdir().unwrap();
@@ -293,6 +327,274 @@ fn stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes
     assert_eq!(manager.get_entries().len(), 2);
     assert_eq!(manager.get_leaf_id(), Some(&id));
     assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn branch_restores_summarized_ancestors_when_the_selected_context_is_incomplete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let path = write_compacted_session(dir, "branch-ancestry");
+    let mut ts = source();
+    let expected = call(
+        &mut ts,
+        json!({"id":1,"mode":"open","path":path,"commands":[{"op":"branch","target":"kept-2"}]}),
+    );
+    let expected_messages = expected["state"]["context"]["messages"].as_array().unwrap();
+    assert_eq!(
+        message_texts(expected_messages),
+        [
+            "Original request",
+            "Original reply",
+            "Retained request",
+            "Retained reply"
+        ]
+    );
+
+    let mut manager = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    assert!(
+        !manager
+            .get_entries()
+            .iter()
+            .any(|entry| entry.id() == Some(&"old-1".into()))
+    );
+    manager.branch(&"kept-2".into()).unwrap();
+    let actual_messages = serde_json::to_value(manager.build_session_context().messages).unwrap();
+    assert_eq!(
+        message_texts(actual_messages.as_array().unwrap()),
+        message_texts(expected_messages)
+    );
+}
+
+#[test]
+fn extraction_loads_full_history_when_the_selected_entry_precedes_the_compaction_cutoff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let path = write_compacted_session(dir, "extract-ancestry");
+    let mut ts = source();
+    let peer = call(
+        &mut ts,
+        json!({"id":1,"mode":"open","path":path,"commands":[{"op":"extract","target":"old-2"}]}),
+    );
+    let source_ids: Vec<&str> = peer["state"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(source_ids, ["old-1", "old-2"]);
+
+    let mut manager = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    manager.create_branched_session(&"old-2".into()).unwrap();
+    let native_ids: Vec<JsString> = manager
+        .get_entries()
+        .iter()
+        .filter_map(|entry| entry.id().cloned())
+        .collect();
+    assert_eq!(native_ids, vec![JsString::from("old-1"), JsString::from("old-2")]);
+}
+
+#[test]
+fn selected_forks_load_full_history_only_when_the_source_path_leaves_the_active_slice() {
+    use pi_coding_agent::core::session_manager::{ForkEntrySelection, NewSessionOptions};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let path = write_compacted_session(dir, "fork-ancestry");
+    let mut ts = source();
+    let cases = [
+        ("old-2", vec!["old-1", "old-2"]),
+        ("kept-2", vec!["old-1", "old-2", "kept-1", "kept-2"]),
+        ("after-1", vec!["kept-1", "kept-2", "compaction-1", "after-1"]),
+    ];
+    for (index, (selected, expected_ids)) in cases.into_iter().enumerate() {
+        let source_dir = format!("{dir}/source-forks-{index}");
+        let native_dir = format!("{dir}/native-forks-{index}");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&native_dir).unwrap();
+        let source_id = format!("source-fork-{index}");
+        let native_id = format!("native-fork-{index}");
+        let peer = call(
+            &mut ts,
+            json!({"id":index,"mode":"fork","path":path,"cwd":dir,"dir":source_dir,
+                "sessionId":source_id,"from":selected}),
+        );
+        let manager = SessionManager::fork_from(
+            &path.as_str().into(),
+            &dir.into(),
+            Some(&native_dir.into()),
+            Some(NewSessionOptions {
+                id: Some(native_id.into()),
+                ..Default::default()
+            }),
+            Some(ForkEntrySelection::From(selected.into())),
+        )
+        .unwrap();
+        let source_ids: Vec<&str> = peer["state"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        let native_ids: Vec<JsString> = manager
+            .get_entries()
+            .iter()
+            .filter_map(|entry| entry.id().cloned())
+            .collect();
+        assert_eq!(
+            source_ids.as_slice(),
+            expected_ids.as_slice(),
+            "source fork from {selected}"
+        );
+        let expected_native_ids: Vec<JsString> = expected_ids.iter().map(|id| JsString::from(*id)).collect();
+        assert_eq!(native_ids, expected_native_ids, "native fork from {selected}");
+    }
+}
+
+#[test]
+fn forks_migrate_legacy_entries_before_writing_the_current_header() {
+    use pi_coding_agent::core::session_manager::NewSessionOptions;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let source_path = format!("{dir}/legacy-source.jsonl");
+    let records = [
+        json!({"type":"session","id":"legacy","timestamp":"2025-01-01T00:00:00Z","cwd":dir}),
+        json!({"type":"message","timestamp":"2025-01-01T00:00:01Z","message":{"role":"user","content":"first","timestamp":1}}),
+        json!({"type":"message","timestamp":"2025-01-01T00:00:02Z","message":{"role":"user","content":"second","timestamp":2}}),
+    ];
+    let contents = records
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&source_path, format!("{contents}\n")).unwrap();
+    let source_dir = format!("{dir}/source-legacy-fork");
+    let native_dir = format!("{dir}/native-legacy-fork");
+    fs::create_dir(&source_dir).unwrap();
+    fs::create_dir(&native_dir).unwrap();
+
+    let mut ts = source();
+    let peer = call(
+        &mut ts,
+        json!({"id":1,"mode":"fork","path":source_path,"cwd":dir,"dir":source_dir,"sessionId":"source-legacy-fork"}),
+    );
+    let native = SessionManager::fork_from(
+        &source_path.as_str().into(),
+        &dir.into(),
+        Some(&native_dir.into()),
+        Some(NewSessionOptions {
+            id: Some("native-legacy-fork".into()),
+            ..Default::default()
+        }),
+        None,
+    )
+    .unwrap();
+    let source_context = message_texts(peer["state"]["context"]["messages"].as_array().unwrap());
+    let native_context = serde_json::to_value(native.build_session_context().messages).unwrap();
+    assert_eq!(source_context, ["first", "second"]);
+    assert_eq!(message_texts(native_context.as_array().unwrap()), source_context);
+    assert!(native.get_entries().iter().all(|entry| entry.id().is_some()));
+}
+
+#[test]
+fn extracted_compaction_remaps_a_removed_label_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let path = format!("{dir}/label-boundary.jsonl");
+    let records = [
+        json!({"type":"session","version":3,"id":"labels","timestamp":"2025-01-01T00:00:00Z","cwd":dir}),
+        json!({"type":"message","id":"root","parentId":null,"timestamp":"2025-01-01T00:00:01Z","message":{"role":"user","content":"root","timestamp":1}}),
+        json!({"type":"label","id":"label-1","parentId":"root","timestamp":"2025-01-01T00:00:02Z","targetId":"root","label":"bookmark"}),
+        json!({"type":"message","id":"kept","parentId":"label-1","timestamp":"2025-01-01T00:00:03Z","message":{"role":"user","content":"kept","timestamp":2}}),
+        json!({"type":"compaction","id":"compaction","parentId":"kept","timestamp":"2025-01-01T00:00:04Z","summary":"summary","firstKeptEntryId":"label-1","tokensBefore":1}),
+        json!({"type":"message","id":"after","parentId":"compaction","timestamp":"2025-01-01T00:00:05Z","message":{"role":"user","content":"after","timestamp":3}}),
+    ];
+    let contents = records
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, format!("{contents}\n")).unwrap();
+
+    let mut ts = source();
+    let peer = call(
+        &mut ts,
+        json!({"id":1,"mode":"open","path":path,"commands":[{"op":"extract","target":"after"}]}),
+    );
+    let expected_compaction = peer["state"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["type"] == "compaction")
+        .unwrap();
+    assert_eq!(expected_compaction["firstKeptEntryId"], "kept");
+
+    let mut manager = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    manager.create_branched_session(&"after".into()).unwrap();
+    let compaction = manager
+        .get_entries()
+        .into_iter()
+        .find(|entry| entry.entry_type() == "compaction")
+        .unwrap();
+    let actual = serde_json::to_value(compaction).unwrap();
+    assert_eq!(actual["firstKeptEntryId"], "kept");
+}
+
+#[test]
+fn branch_summary_uses_the_previous_leaf_as_its_source_like_frozen() {
+    use pi_coding_agent::core::session_manager::NewSessionOptions;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let mut ts = source();
+    let peer = call(
+        &mut ts,
+        json!({"id":1,"mode":"memory","cwd":dir,"commands":[
+            {"op":"user","text":"first"},{"op":"assistant","text":"second"},
+            {"op":"user","text":"current leaf"},{"op":"summary","target":"$0","text":"branch summary"}]}),
+    );
+    let expected_source = peer["state"]["entries"].as_array().unwrap().last().unwrap()["fromId"].clone();
+    assert_eq!(expected_source, peer["results"][2]);
+
+    let mut manager = SessionManager::in_memory(Some(&dir.into()), Some(NewSessionOptions::default())).unwrap();
+    let branch_from = manager.append_message(user("first")).unwrap();
+    manager.append_message(assistant("second")).unwrap();
+    let previous_leaf = manager.append_message(user("current leaf")).unwrap();
+    let summary = manager
+        .branch_with_summary(
+            Some(&branch_from),
+            &"branch summary".into(),
+            Some(json!({"source":"repin"}).into()),
+            Some(false),
+        )
+        .unwrap();
+    let actual = serde_json::to_value(manager.get_entry(&summary).unwrap()).unwrap();
+    assert_eq!(actual["fromId"], previous_leaf.to_utf8().unwrap());
+}
+
+#[test]
+fn session_ids_that_end_in_transcript_extensions_are_rejected_like_frozen() {
+    use pi_coding_agent::core::session_manager::{NewSessionOptions, assert_valid_session_id};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let mut ts = source();
+    for (index, id) in ["notes.jsonl", "notes.jsonl.zst"].into_iter().enumerate() {
+        let peer = ts.request(&json!({"id":index,"mode":"memory","cwd":dir,"sessionId":id}));
+        assert_eq!(peer["ok"], false);
+        let error = assert_valid_session_id(&id.into()).unwrap_err();
+        assert_eq!(native_error(error), peer["error"]);
+        assert!(
+            SessionManager::in_memory(
+                Some(&dir.into()),
+                Some(NewSessionOptions {
+                    id: Some(id.into()),
+                    ..Default::default()
+                }),
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
