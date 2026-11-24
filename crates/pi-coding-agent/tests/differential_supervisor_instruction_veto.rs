@@ -2,7 +2,7 @@ use crate::shared_oracle as oracle;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequest, SupervisorRequestKind,
-    SupervisorRequestStatus, cancel_supervisor_request, claim_next_supervisor_request, get_control_db_path,
+    SupervisorRequestStatus, cancel_supervisor_request_by_route, claim_next_supervisor_request, get_control_db_path,
     list_runtime_mailbox_messages, post_supervisor_request, read_supervisor_request,
 };
 use pi_coding_agent::supervisor::request_evaluation::{
@@ -323,13 +323,7 @@ async fn compare_completion_case(
         .unwrap()
         .expect("request must be claimed");
     if cancel_before_evaluation {
-        cancel_supervisor_request(
-            &control_db_path,
-            request_id,
-            &"asking-session".into(),
-            "fixture cancellation",
-        )
-        .unwrap();
+        cancel_supervisor_request_by_route(&control_db_path, &route, &"fixture cancellation".into()).unwrap();
     }
     let evaluate: SupervisorEvaluator = Arc::new(move |_, signal| {
         let response = response.clone();

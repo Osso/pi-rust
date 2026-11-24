@@ -227,7 +227,10 @@ async function evaluateAndCompleteRequest(api: Record<string, unknown>, request:
         const claimed = db.claimNextSupervisorRequest(database, "runtime");
         if (!claimed) throw new Error("expected claimed Supervisor request");
         if (request.cancelBeforeEvaluation) {
-            db.cancelSupervisorRequest(database, id, "asking-session", "fixture cancellation");
+            if (!replyTo) throw new Error("cancellation fixture requires a reply route");
+            if (!db.cancelSupervisorRequest(database, replyTo, "fixture cancellation")) {
+                throw new Error("expected route cancellation");
+            }
         }
         const evaluate = async (_prompt: string, signal: AbortSignal) => {
             if (request.cancelBeforeEvaluation) {
