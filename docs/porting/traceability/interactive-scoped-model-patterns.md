@@ -12,6 +12,6 @@ Rust: `crates/pi-coding-agent-interactive/src/modes/interactive/scoped_model_pat
 
 The mapper captures levels from the scope used to open the selector. Selector IDs remain bare `provider/id` values; the callback mapper restores a suffix only for an ID in that captured scope. It preserves `null` and empty-list results.
 
-Verification: `differential_scoped_model_patterns` passes 1/1; the interactive selector test passes 1/1. `cargo check -p pi-coding-agent-interactive -p pi-coding-agent`, touched-crate Clippy with `-D warnings`, and `cargo fmt --all -- --check` pass.
+Verification: `differential_scoped_model_patterns` passes 1/1; the interactive selector test passes 1/1. `cargo check -p pi-coding-agent-interactive -p pi-coding-agent`, touched-crate Clippy with `-D warnings`, and `cargo fmt --all -- --check` pass. `source-inventory.py` passes: 846 rows, done 537 / gap 23 / partial 10 / todo 276.
 
 Readability: `rust-code-analysis-cli` is not installed; manual audit of the changed Rust and TypeScript lines found no readability violations.
