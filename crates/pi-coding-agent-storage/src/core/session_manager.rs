@@ -43,6 +43,7 @@ use crate::utils::paths::{
 pub const CURRENT_SESSION_VERSION: f64 = 3.0;
 const SESSION_READ_BUFFER_SIZE: usize = 1024 * 1024;
 const HEADER_READ_BUFFER_SIZE: usize = 4096;
+const TRAILING_LINE_SCAN_BYTES: usize = 64 * 1024;
 
 /// Failure raised by session loading, mutation and persistence.
 #[derive(Debug, Clone, PartialEq)]
@@ -1603,6 +1604,116 @@ fn parse_session_entry_line(line: &str) -> Option<FileEntry> {
     parse_session_file_entry(line).ok()
 }
 
+fn scan_for_previous_newline(file: &mut File, size: u64, file_path: &JsString) -> Result<u64, SessionManagerError> {
+    let scan_size = u64::try_from(TRAILING_LINE_SCAN_BYTES)
+        .map_err(|_| SessionManagerError::new("trailing-line scan size exceeds file offsets"))?;
+    let mut chunk = Vec::new();
+    chunk
+        .try_reserve_exact(TRAILING_LINE_SCAN_BYTES)
+        .map_err(|cause| SessionManagerError::new(cause.to_string()))?;
+    chunk.resize(TRAILING_LINE_SCAN_BYTES, 0);
+    let mut end = size;
+    while end > 0 {
+        let start = end.saturating_sub(scan_size);
+        let length = usize::try_from(end - start)
+            .map_err(|_| SessionManagerError::new("session line length exceeds addressable memory"))?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+        file.read_exact(&mut chunk[..length])
+            .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+        if let Some(newline) = chunk[..length].iter().rposition(|byte| *byte == b'\n') {
+            let newline_end = u64::try_from(newline + 1)
+                .map_err(|_| SessionManagerError::new("session line offset exceeds file size"))?;
+            return Ok(start + newline_end);
+        }
+        end = start;
+    }
+    Ok(0)
+}
+
+fn find_trailing_line_start(
+    file: &mut File,
+    size: u64,
+    file_path: &JsString,
+) -> Result<Option<u64>, SessionManagerError> {
+    let Some(last_byte_offset) = size.checked_sub(1) else {
+        return Ok(None);
+    };
+    let mut last_byte = [0_u8; 1];
+    file.seek(SeekFrom::Start(last_byte_offset))
+        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+    file.read_exact(&mut last_byte)
+        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+    if last_byte[0] == b'\n' {
+        return Ok(None);
+    }
+    scan_for_previous_newline(file, size, file_path).map(Some)
+}
+
+fn read_trailing_line(
+    file: &mut File,
+    line_start: u64,
+    size: u64,
+    file_path: &JsString,
+) -> Result<Vec<u8>, SessionManagerError> {
+    let length = usize::try_from(size - line_start)
+        .map_err(|_| SessionManagerError::new("session line length exceeds addressable memory"))?;
+    let mut trailing = Vec::new();
+    trailing
+        .try_reserve_exact(length)
+        .map_err(|cause| SessionManagerError::new(cause.to_string()))?;
+    trailing.resize(length, 0);
+    file.seek(SeekFrom::Start(line_start))
+        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+    file.read_exact(&mut trailing)
+        .map_err(|cause| filesystem_error(cause, "read", file_path))?;
+    Ok(trailing)
+}
+
+fn append_trailing_newline(file_path: &JsString) -> Result<(), SessionManagerError> {
+    let mut file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(encode_node_utf8(file_path))
+        .map_err(|cause| filesystem_error(cause, "open", file_path))?;
+    file.write_all(b"\n")
+        .map_err(|cause| filesystem_error(cause, "write", file_path))?;
+    Ok(())
+}
+
+fn truncate_trailing_line(file_path: &JsString, line_start: u64) -> Result<(), SessionManagerError> {
+    let file = OpenOptions::new()
+        .write(true)
+        .open(encode_node_utf8(file_path))
+        .map_err(|cause| filesystem_error(cause, "open", file_path))?;
+    file.set_len(line_start)
+        .map_err(|cause| filesystem_error(cause, "truncate", file_path))
+}
+
+fn terminate_trailing_line(file_path: &JsString) -> Result<(), SessionManagerError> {
+    let encoded_path = encode_node_utf8(file_path);
+    let size = fs::metadata(&encoded_path)
+        .map_err(|cause| filesystem_error(cause, "stat", file_path))?
+        .len();
+    if size == 0 {
+        return Ok(());
+    }
+
+    let mut file = File::open(encoded_path).map_err(|cause| filesystem_error(cause, "open", file_path))?;
+    let Some(line_start) = find_trailing_line_start(&mut file, size, file_path)? else {
+        return Ok(());
+    };
+    let trailing = read_trailing_line(&mut file, line_start, size, file_path)?;
+    drop(file);
+
+    let is_complete_json = parse_session_entry_line(&decode_utf8_lossy(&trailing)).is_some();
+    if is_complete_json {
+        append_trailing_newline(file_path)
+    } else {
+        truncate_trailing_line(file_path, line_start)
+    }
+}
+
 /// Parse JSONL without projecting message content through scalar-only JSON.
 pub(crate) fn parse_session_file_entry(line: impl Into<JsString>) -> Result<FileEntry, SessionManagerError> {
     pi_js_compat::js_json::parse_lossless(line)
@@ -2555,6 +2666,7 @@ pub struct SessionManager {
     cwd: JsString,
     persist: bool,
     flushed: bool,
+    unterminated_session_file: Option<JsString>,
     file_entries: Vec<FileEntry>,
     by_id: HashMap<JsString, usize>,
     message_identities: HashMap<JsString, AgentMessageIdentity>,
@@ -2595,6 +2707,7 @@ impl SessionManager {
             cwd: resolve(cwd)?,
             persist,
             flushed: false,
+            unterminated_session_file: None,
             file_entries: Vec::new(),
             by_id: HashMap::new(),
             message_identities: HashMap::new(),
@@ -2798,6 +2911,7 @@ impl SessionManager {
         self.build_index();
         self.restore_persisted_metadata()?;
         self.flushed = true;
+        self.unterminated_session_file = Some(path.clone());
         Ok(())
     }
 
@@ -2842,6 +2956,7 @@ impl SessionManager {
         self.labels_by_id.clear();
         self.leaf_id = None;
         self.flushed = false;
+        self.unterminated_session_file = None;
 
         if self.persist {
             let file_timestamp = timestamp.replace(":", "-").replace(".", "-");
@@ -2941,11 +3056,29 @@ impl SessionManager {
         Ok(())
     }
 
-    fn has_assistant(&self) -> bool {
+    fn has_conversation(&self) -> bool {
         self.file_entries.iter().any(|entry| match entry {
             FileEntry::Header(_) | FileEntry::Json(_) => false,
-            FileEntry::Entry(entry) => entry.message().is_some_and(|message| message.role() == "assistant"),
+            FileEntry::Entry(entry) => entry.message().is_some_and(|message| {
+                let role = message.role();
+                role == "user" || role == "assistant"
+            }),
         })
+    }
+
+    fn append_to_file(&mut self, session_file: &JsString, entry: &SessionEntry) -> Result<(), SessionManagerError> {
+        if self.unterminated_session_file.as_ref() == Some(session_file) {
+            terminate_trailing_line(session_file)?;
+            self.unterminated_session_file = None;
+        }
+        let line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(encode_node_utf8(session_file))
+            .map_err(|cause| filesystem_error(cause, "open", session_file))?;
+        writeln!(file, "{line}").map_err(|cause| filesystem_error(cause, "write", session_file))?;
+        Ok(())
     }
 
     fn persist_entry(&mut self, entry: &SessionEntry) -> Result<(), SessionManagerError> {
@@ -2955,31 +3088,11 @@ impl SessionManager {
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        if !self.has_assistant() {
-            if self.flushed {
-                let line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
-                let mut file = OpenOptions::new()
-                    .append(true)
-                    .create(true)
-                    .open(encode_node_utf8(&session_file))
-                    .map_err(|cause| filesystem_error(cause, "open", &session_file))?;
-                writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
-            } else {
-                self.flushed = false;
-            }
-            return Ok(());
-        }
-        if !self.flushed {
+        if self.flushed {
+            self.append_to_file(&session_file, entry)?;
+        } else if self.has_conversation() {
             self.write_entries(&session_file, true)?;
             self.flushed = true;
-        } else {
-            let line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
-            let mut file = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(encode_node_utf8(&session_file))
-                .map_err(|cause| filesystem_error(cause, "open", &session_file))?;
-            writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
         }
         Ok(())
     }
@@ -2989,11 +3102,20 @@ impl SessionManager {
         if entry.entry_type() == "message" {
             self.message_identities.insert(id.clone(), AgentMessageIdentity::new());
         }
+        let previous_leaf = self.leaf_id.clone();
         self.file_entries.push(FileEntry::Entry(entry.clone()));
         let position = self.file_entries.len() - 1;
         self.by_id.insert(id.clone(), position);
         self.leaf_id = Some(id.clone());
-        self.persist_entry(&entry)?;
+        if let Err(error) = self.persist_entry(&entry) {
+            self.file_entries.pop();
+            self.by_id.remove(&id);
+            if entry.entry_type() == "message" {
+                self.message_identities.remove(&id);
+            }
+            self.leaf_id = previous_leaf;
+            return Err(error);
+        }
         if affects_session_info(&entry) {
             self.write_metadata_snapshot()?;
         }
@@ -3749,7 +3871,7 @@ impl SessionManager {
             return Ok(None);
         }
         self.session_file = Some(new_session_file.clone());
-        if self.has_assistant() {
+        if self.has_conversation() {
             self.rewrite_file()?;
             self.flushed = true;
         } else {

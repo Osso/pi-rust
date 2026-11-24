@@ -6,6 +6,19 @@
 
 `5e44c5d3d` adds one-time per-root backfill and changes empty `listResumeSessionMetadata` results to `[]`. Commit `4084df93a` ports both behaviors. Current proof: `repin_session_storage` 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`) and `suite_core_4::repin_control_exports::resume_and_empty_candidate_queries_match_real_source_for_both_init_orders` 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill.ts` and `session-metadata.ts` coverage rows are done. The full `session-manager.ts` row remains todo; do not use the historical 77-test proof as whole current-pin acceptance.
 
+## Re-pin 258073c32 — append persistence lifecycle
+
+Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` change first-message persistence, failed-write rollback, and final-line repair. The port now persists a first user/assistant message, restores the previous in-memory leaf and entry state on transcript-write failure, and terminates or removes a loaded transcript's incomplete final line before append. A removed path now fails at `stat`, matching the source instead of being recreated. `stop_persisting` retains the path/history and stops transcript writes. These proofs close only the listed behaviors, not the full current-pin manager row.
+
+| Exact command (`CARGO_BUILD_JOBS=4`) | Result and artifact | Validity |
+|---|---|---|
+| `cargo test --jobs 4 -p pi-coding-agent --test suite_session_1 repin_session_manager::first_user_message_is_persisted_before_an_assistant_reply_like_frozen -- --exact --nocapture`; same target with `first_user_file_creation_failure_rolls_back_the_unwritten_entry_like_frozen` | 1 + 1 PASS; `/tmp/pi-rust-repin2/storage5/first-user-persistence-green.log`, `/tmp/pi-rust-repin2/storage5/first-user-failure-green.log` | Frozen-source first prompt file and failed initial-create rollback/state. |
+| Same target with `append_repairs_complete_and_discards_partial_unterminated_jsonl_tails` | 1 PASS; `/tmp/pi-rust-repin2/storage5/trailing-line-repair-green.log` | Reciprocal source/native bytes for complete no-newline and partial malformed tails. |
+| Same target with `filesystem_failures_match_frozen_error_records_and_rollback_append_state`; `append_does_not_recreate_a_removed_transcript_after_open_like_frozen` | 1 + 1 PASS; `/tmp/pi-rust-repin2/storage5/append-rollback-green.log`, `/tmp/pi-rust-repin2/storage5/removed-transcript-green.log` | Exact `EISDIR/read` and `ENOENT/stat` source errors, plus restored leaf/entries and no file recreation. |
+| Same target with `stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes` | 1 PASS; `/tmp/pi-rust-repin2/storage5/stop-persisting-green.log` | Existing method retains the path and updates memory without changing transcript bytes. |
+
+`cargo fmt --all` passes. The initial whole-module probe found separate current-pin fork gaps; see the active lane ledger. The historical proof below covers only `4f9e6f8a4`.
+
 ## Historical proof ledger (4f9e6f8a4)
 
 | Revision / scope | Command | Evidence / result | Invalidation |

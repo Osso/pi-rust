@@ -42,38 +42,26 @@ fn created(ts: &mut oracle::TsOracle, dir: &str, id: &str) -> String {
 }
 
 #[test]
-fn append_recreates_removed_flushed_transcript_like_frozen() {
+fn append_does_not_recreate_a_removed_transcript_after_open_like_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
     let mut ts = source();
     let path = created(&mut ts, dir, "removed");
     let mut manager = SessionManager::open(&path.as_str().into(), None, None).unwrap();
-    let peer = call(
-        &mut ts,
-        json!({"id":2,"mode":"open","path":path,
-        "commands":[{"op":"remove"},{"op":"user","text":"after removal"}]}),
-    );
-    fs::remove_file(&path).unwrap();
-    manager.append_message(user("after removal")).unwrap();
-    let records: Vec<Value> = fs::read_to_string(&path)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let expected: Vec<Value> = peer["state"]["bytes"]
-        .as_str()
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let previous_leaf = manager.get_leaf_id().unwrap().clone();
+    let peer = ts.request(&json!({"id":2,"mode":"open","path":path,
+        "commands":[{"op":"remove"},{"op":"user","text":"after removal"}]}));
+    assert_eq!(peer["ok"], false);
+    assert_eq!(peer["error"]["code"], "ENOENT");
+    assert_eq!(peer["error"]["syscall"], "stat");
+    let actual = manager.append_message(user("after removal")).unwrap_err();
+    assert_eq!(native_error(actual), peer["error"]);
+    assert_eq!(manager.get_leaf_id(), Some(&previous_leaf));
     assert_eq!(
-        records.len(),
-        1,
-        "appendFileSync creates a new file, not a replacement header"
+        manager.get_entries().len(),
+        peer["state"]["entries"].as_array().unwrap().len()
     );
-    assert_eq!(records[0]["message"], expected[0]["message"]);
-    assert_eq!(records[0]["parentId"], expected[0]["parentId"]);
-    assert_eq!(manager.get_entries().len(), 2);
+    assert!(!std::path::Path::new(&path).exists());
 }
 
 #[test]
@@ -110,12 +98,13 @@ fn in_memory_file_switch_rejects_archives_like_frozen() {
 }
 
 #[test]
-fn filesystem_failures_keep_frozen_error_records_and_append_state() {
+fn filesystem_failures_match_frozen_error_records_and_rollback_append_state() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
     let mut ts = source();
     let path = created(&mut ts, dir, "errors");
     let mut manager = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    let previous_leaf = manager.get_leaf_id().unwrap().clone();
     let peer = ts.request(&json!({"id":2,"mode":"open","path":path,
         "commands":[{"op":"directory"},{"op":"user","text":"failed append"}]}));
     assert_eq!(peer["ok"], false);
@@ -125,9 +114,10 @@ fn filesystem_failures_keep_frozen_error_records_and_append_state() {
         manager.get_entries().len(),
         peer["state"]["entries"].as_array().unwrap().len()
     );
+    assert_eq!(manager.get_leaf_id(), Some(&previous_leaf));
     assert_eq!(
         manager.get_leaf_entry().unwrap().message().unwrap().as_ref(),
-        &user("failed append")
+        &user("original")
     );
 
     let parent_file = format!("{dir}/not-a-directory");
@@ -142,6 +132,167 @@ fn filesystem_failures_keep_frozen_error_records_and_append_state() {
     let peer = ts.request(&json!({"id":4,"mode":"load","path":dir}));
     let actual = pi_coding_agent::core::session_manager::load_entries_from_file(&dir.into()).unwrap_err();
     assert_eq!(native_error(actual), peer["error"]);
+}
+
+#[test]
+fn first_user_message_is_persisted_before_an_assistant_reply_like_frozen() {
+    use pi_coding_agent::core::session_manager::NewSessionOptions;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let mut ts = source();
+    let peer = call(
+        &mut ts,
+        json!({"id":1,"mode":"create","cwd":dir,"dir":dir,"sessionId":"first-user-source",
+            "commands":[{"op":"thinking","text":"high"},{"op":"user","text":"first prompt"}]}),
+    );
+    let source_bytes = peer["state"]["bytes"].as_str().unwrap();
+    let source_records: Vec<Value> = source_bytes
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        source_records
+            .iter()
+            .map(|entry| entry["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["session", "thinking_level_change", "message"]
+    );
+
+    let mut manager = SessionManager::create(
+        &dir.into(),
+        Some(&dir.into()),
+        Some(NewSessionOptions {
+            id: Some("first-user-native".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    manager.append_thinking_level_change(&"high".into()).unwrap();
+    manager.append_message(user("first prompt")).unwrap();
+    let native_path = manager.get_session_file().unwrap().to_utf8().unwrap();
+    let native_bytes = fs::read_to_string(native_path).unwrap();
+    let native_records: Vec<Value> = native_bytes
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        native_records
+            .iter()
+            .map(|entry| entry["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["session", "thinking_level_change", "message"]
+    );
+    assert_eq!(native_records[2]["message"]["content"], "first prompt");
+}
+
+#[test]
+fn first_user_file_creation_failure_rolls_back_the_unwritten_entry_like_frozen() {
+    use pi_coding_agent::core::session_manager::NewSessionOptions;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let mut ts = source();
+    let peer = ts.request(
+        &json!({"id":1,"mode":"create","cwd":dir,"dir":dir,"sessionId":"first-user-failure-source",
+        "commands":[{"op":"directory"},{"op":"user","text":"not written"}]}),
+    );
+    assert_eq!(peer["ok"], false);
+    assert_eq!(peer["state"]["entries"], json!([]));
+    assert!(peer["state"]["leaf"].is_null());
+
+    let mut manager = SessionManager::create(
+        &dir.into(),
+        Some(&dir.into()),
+        Some(NewSessionOptions {
+            id: Some("first-user-failure-native".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let path = manager.get_session_file().unwrap().to_utf8().unwrap();
+    fs::create_dir(&path).unwrap();
+    let mut actual = native_error(manager.append_message(user("not written")).unwrap_err());
+    let expected = &peer["error"];
+    if let (Some(actual_path), Some(expected_path)) = (actual["path"].as_str(), expected["path"].as_str()) {
+        let message = actual["message"].as_str().unwrap().replace(actual_path, expected_path);
+        actual["message"] = json!(message);
+        actual["path"] = expected["path"].clone();
+    }
+    assert_eq!(actual, *expected);
+    assert!(manager.get_entries().is_empty());
+    assert!(manager.get_leaf_id().is_none());
+}
+
+#[test]
+fn append_repairs_complete_and_discards_partial_unterminated_jsonl_tails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let header = json!({
+        "type":"session",
+        "version":3,
+        "id":"tail-repair",
+        "timestamp":"2025-01-01T00:00:00.000Z",
+        "cwd":dir
+    });
+    let previous = json!({
+        "type":"message",
+        "id":"previous",
+        "parentId":null,
+        "timestamp":"2025-01-01T00:00:01.000Z",
+        "message":{"role":"user","content":"kept","timestamp":1}
+    });
+    let header_line = serde_json::to_string(&header).unwrap();
+    let previous_line = serde_json::to_string(&previous).unwrap();
+    let complete_tail = format!("{header_line}\n{previous_line}");
+    let partial_tail = format!("{header_line}\n{previous_line}\n{{\"type\":\"message\",\"id\":\"partial");
+
+    let mut ts = source();
+    for (index, original) in [(1, complete_tail), (2, partial_tail)] {
+        let source_path = format!("{dir}/source-{index}.jsonl");
+        fs::write(&source_path, &original).unwrap();
+        let source_result = call(
+            &mut ts,
+            json!({"id":index,"mode":"open","path":source_path,
+                "commands":[{"op":"user","text":"after tail"}]}),
+        );
+        let source_bytes = source_result["state"]["bytes"].as_str().unwrap();
+
+        let native_path = format!("{dir}/native-{index}.jsonl");
+        fs::write(&native_path, original).unwrap();
+        let mut manager = SessionManager::open(&native_path.as_str().into(), None, None).unwrap();
+        manager.append_message(user("after tail")).unwrap();
+        let native_bytes = fs::read_to_string(&native_path).unwrap();
+
+        for bytes in [source_bytes, native_bytes.as_str()] {
+            let lines: Vec<_> = bytes.lines().collect();
+            assert_eq!(lines.len(), 3, "unexpected repaired transcript: {bytes:?}");
+            let records: Vec<Value> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            assert_eq!(records[1]["id"], "previous");
+            assert_eq!(records[2]["parentId"], "previous");
+            assert_eq!(records[2]["message"]["content"], "after tail");
+            assert!(!bytes.contains("partial"));
+        }
+    }
+}
+
+#[test]
+fn stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let mut manager = SessionManager::create(&dir.into(), Some(&dir.into()), None).unwrap();
+    manager.append_message(user("written")).unwrap();
+    let path = manager.get_session_file().unwrap().to_utf8().unwrap();
+    let before = fs::read(&path).unwrap();
+
+    manager.stop_persisting();
+    let id = manager.append_message(user("memory only")).unwrap();
+
+    assert_eq!(manager.get_session_file().unwrap().to_utf8().unwrap(), path);
+    assert!(!manager.is_persisted());
+    assert_eq!(manager.get_entries().len(), 2);
+    assert_eq!(manager.get_leaf_id(), Some(&id));
+    assert_eq!(fs::read(path).unwrap(), before);
 }
 
 #[test]

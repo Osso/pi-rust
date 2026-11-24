@@ -5,7 +5,8 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 ## What it must do
 
 - [x] Read TypeScript-created sessions and let TypeScript read native-created and appended records. Preserve entry order, unknown fields, omission versus null, UTF-16 carriers and frozen write bytes. Only independently allocated IDs/clocks differ; native assistant key order follows the existing approved exception.
-- [x] Defer initial persistence until an assistant arrives, unless recovery persistence is requested. Use exclusive initial creation; a later append recreates a removed file without inventing a new header. Advance in-memory entry/leaf state before a failed append, as frozen does.
+- [x] Keep setup entries in memory until the first user or assistant message, unless recovery persistence is requested. Use exclusive initial creation. When appending to a loaded transcript, add a newline after a complete unterminated JSONL record or truncate an incomplete final record. If the path is missing, propagate the source `stat` error rather than recreating it. On transcript persistence failure, roll back the appended entry and leaf so later entries still use the last persisted parent.
+- [x] `stop_persisting()` keeps the path and in-memory history while preventing later transcript writes.
 - [x] Preserve branch, label, compaction and context semantics. Extracted branches rechain entries after removing label records and recreate resolved labels. Fork all, none or a selected path; keep the source parent path.
 - [x] Migrate legacy files in frozen mutation/write order; read-only inspection does not rewrite them. Retain the approved v1 generated-ID collision-set fix.
 - [x] Match open/continue/list/session-info behavior, plain-only resume discovery, progress counts, rounded filesystem mtime dates, metadata-authoritative names and settings, archive-aware cross-session goals, and source-visible errors. Relocation preserves bytes and file mode; errors retain their original path/destination fields.
@@ -24,7 +25,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors and relocation.
+- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair and stopped writes.
 - `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill proofs.
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.

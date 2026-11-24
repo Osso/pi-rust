@@ -32,6 +32,14 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED (2026-11-24):** Rust now returns a vector for resume queries and calls `backfill_session_index` from non-archived `SessionManager::list`/`list_all`. `repin_session_storage` passes 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`): `listing_backfills_native_unindexed_custom_root_before_scoped_query` covers existing/missing transcript paths, metadata preservation, subagent exclusion and no rescan; `listing_backfills_root_when_metadata_has_no_matching_rows` covers an index populated only by another root. The direct empty-query differential passes 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill` row is closed; the full `session-manager.ts` row remains open.
 
+## Re-pin delta: append persistence lifecycle (2026-11-24)
+
+**VERIFIED:** Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` persist the first user or assistant message, roll back an appended in-memory entry and leaf when transcript persistence fails, and repair a loaded transcript's final line before its first append. A valid unterminated JSON record gets a newline; an incomplete tail is truncated. If the path has been removed, the `stat` error propagates instead of recreating the file. `stopPersisting()` retains the path and in-memory history while disabling transcript writes.
+
+**VERIFIED:** The pinned tests `session-manager/file-operations.test.ts` cover the first user prompt and rollback after append or initial file-creation errors. Rust tests in `repin_session_manager.rs` compare source and native persistence state/error behavior, cover valid and partial final lines, removed paths, and stopped writes; exact commands and logs are in the [current-pin proof ledger](../session-manager-repin-proof.md).
+
+**VERIFIED:** Rust implements these lifecycle behaviors in `session_manager.rs`; all six focused persistence tests pass. The full `session-manager.ts` coverage row remains `todo` because other current-pin deltas remain under audit.
+
 Frozen discrepancies retained: leading blank header probe retains process cwd; missing/empty explicit files regenerate identity; frozen v1 collision Set omission is replaced only by the locked approved fix. Native-created AssistantMessages retain the approved fixed key order; imported records retain their original order. User-approved owned-return semantics remain; no built-in consumer was found to depend on manager getter mutation.
 
 Gap: adversarial/wrong-typed records, exceptional OS/fd/runtime faults, numeric extremes, cyclic/duplicate pathological trees and independent async/progress scheduling follow the current parity exclusions; no new carrier, fallback or fault-hunting was added.
