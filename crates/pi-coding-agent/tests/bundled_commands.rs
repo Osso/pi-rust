@@ -4,7 +4,10 @@ use crate::shared_bundled as bundled;
 use crate::shared_extensions as support;
 use pi_js_compat::js_json::JsString;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_agent_core::harness::ThinkingLevel;
@@ -16,6 +19,13 @@ use pi_coding_agent::core::extensions::types::{
 use pi_coding_agent::core::extensions::{Extension, ExtensionRuntime, create_extension_runtime};
 use pi_coding_agent::core::system_prompt::BuildSystemPromptOptions;
 use pi_js_compat::js_json as json;
+
+async fn load_exit(runtime: &ExtensionRuntime, cwd: &str) -> Extension {
+    support::extension(runtime, cwd, "<first-party:exit-command>", |pi| {
+        pi_coding_agent::bundled_extensions::exit_command::exit_command_extension(pi).expect("exit command")
+    })
+    .await
+}
 
 async fn load_loop(runtime: &ExtensionRuntime, cwd: &str) -> Extension {
     support::extension(runtime, cwd, "<first-party:loop>", |pi| {
@@ -59,6 +69,36 @@ fn text(result: &pi_agent_core::AgentToolResult) -> JsString {
         panic!("text result");
     };
     text.text.clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn exit_command_requests_one_graceful_shutdown() {
+    let runtime = create_extension_runtime();
+    let extension = load_exit(&runtime, "/repo").await;
+    let shutdown_count = Arc::new(AtomicUsize::new(0));
+    let shutdown_calls = Arc::clone(&shutdown_count);
+    let mut context_actions = support::context_actions();
+    context_actions.shutdown = Arc::new(move || {
+        shutdown_calls.fetch_add(1, Ordering::SeqCst);
+    });
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    harness
+        .runner
+        .bind_core(support::actions(), context_actions, None)
+        .unwrap();
+    let command = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("exit"))
+        .expect("exit command")
+        .handler
+        .clone();
+
+    command("ignored args".into(), harness.command_context())
+        .await
+        .expect("graceful shutdown");
+
+    assert_eq!(shutdown_count.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(start_paused = true)]
