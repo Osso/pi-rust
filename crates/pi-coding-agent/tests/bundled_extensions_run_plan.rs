@@ -243,7 +243,9 @@ async fn run_plan_advances_only_after_the_retry_attempt_settles() {
     let settled = calls_json(&harness.take_calls());
     assert_eq!(
         settled["sendUserMessage"][0][0],
-        "Second task\n\n[run-plan: Do not read PLAN.md. Work on this selected item, then check off that exact item in PLAN.md when it is resolved.]"
+        json!(
+            "Second task\n\n[run-plan: Do not read PLAN.md. Work on this selected item, then check off that exact item in PLAN.md when it is resolved.]"
+        )
     );
     process_env::clear();
 }
@@ -288,17 +290,12 @@ async fn run_plan_restores_persisted_state_before_compacted_history_slice() {
     process_env::clear();
     let temp = TempDir::new().expect("temp dir");
     let cwd = JsString::from(temp.path().to_str().expect("utf-8 test path"));
-    let plan_path = JsString::from(temp.path().join("PLAN.md").to_str().expect("utf-8 plan path"));
-    fs::write(
-        pi_js_compat::node_fs::decode_node_path(std::ffi::OsStr::new(&plan_path)),
-        "- [ ] Keep working\n",
-    )
-    .unwrap();
-    let sessions_path = JsString::from(temp.path().join("sessions").to_str().expect("utf-8 session path"));
-    fs::create_dir_all(pi_js_compat::node_fs::decode_node_path(std::ffi::OsStr::new(
-        &sessions_path,
-    )))
-    .unwrap();
+    let plan_path_buf = temp.path().join("PLAN.md");
+    let plan_path = JsString::from(plan_path_buf.to_str().expect("utf-8 plan path"));
+    fs::write(&plan_path_buf, "- [ ] Keep working\n").unwrap();
+    let sessions_path_buf = temp.path().join("sessions");
+    fs::create_dir_all(&sessions_path_buf).unwrap();
+    let sessions_path = JsString::from(sessions_path_buf.to_str().expect("utf-8 session path"));
     let mut session = SessionManager::create(&cwd, Some(&sessions_path), None).unwrap();
     let before = serde_json::from_value(serde_json::json!({
         "role": "user",
@@ -310,7 +307,7 @@ async fn run_plan_restores_persisted_state_before_compacted_history_slice() {
     session
         .append_custom_entry(
             &JsString::from("run-plan:active"),
-            Some(json!({"file": "PLAN.md", "path": plan_path})),
+            Some(json!({"file": "PLAN.md", "path": plan_path.clone()})),
         )
         .unwrap();
     let retained = serde_json::from_value(serde_json::json!({
@@ -336,12 +333,17 @@ async fn run_plan_restores_persisted_state_before_compacted_history_slice() {
     let harness = load_run_plan_harness(&cwd.to_utf8().expect("utf-8 cwd"), reopened).await;
     emit_session_start(&harness).await;
 
-    assert_eq!(process_env::get("PLAN_PATH"), Some(plan_path.clone()));
+    assert_eq!(
+        process_env::get("PLAN_PATH").map(JsString::from),
+        Some(plan_path.clone())
+    );
     emit_agent_settled(&harness).await;
     let resumed = calls_json(&harness.take_calls());
     assert_eq!(
         resumed["sendUserMessage"][0][0],
-        "Keep working\n\n[run-plan: Do not read PLAN.md. Work on this selected item, then check off that exact item in PLAN.md when it is resolved.]"
+        json!(
+            "Keep working\n\n[run-plan: Do not read PLAN.md. Work on this selected item, then check off that exact item in PLAN.md when it is resolved.]"
+        )
     );
     process_env::clear();
 }
