@@ -105,6 +105,32 @@ fn stream_fn(faux: &FauxProviderHandle) -> pi_agent_core::agent::types::StreamFn
     })
 }
 
+fn stream_fn_with_registry_pool_routing(
+    faux: &FauxProviderHandle,
+    registry: &ModelRegistry,
+) -> pi_agent_core::agent::types::StreamFn {
+    let provider = Arc::clone(&faux.provider);
+    let registry = registry.clone();
+    Arc::new(move |model: Model, context: Context, options: SimpleStreamOptions| {
+        let provider = Arc::clone(&provider);
+        let registry = registry.clone();
+        Box::pin(async move {
+            if model.provider == "pool" {
+                let member_provider = Arc::clone(&provider);
+                let member_stream = Arc::new(move |member, context, options, _auth| {
+                    let provider = Arc::clone(&member_provider);
+                    Box::pin(async move { provider.stream_simple(member, context, options.unwrap_or_default()) })
+                });
+                Ok(registry.stream_pool(model, context, Some(options), member_stream))
+            } else {
+                provider
+                    .stream_simple(model, context, options)
+                    .map_err(pi_agent_core::agent::AgentError::from)
+            }
+        })
+    })
+}
+
 fn assert_restriction_context(entry: &pi_coding_agent::core::session_manager::SessionEntry, request: &str) {
     let known = entry.known().expect("known restriction entry");
     let pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(context) = known.as_ref() else {
@@ -5830,6 +5856,8 @@ async fn idle_compaction_accepts_response_from_configured_pool_member() {
         .expect("configured pool model");
     fixture.session.set_model(pool_model).await.expect("set pool model");
     assert_eq!(fixture.session.model().provider, "pool");
+    let stream_fn = stream_fn_with_registry_pool_routing(&fixture.faux, fixture.session.model_registry());
+    fixture.session.agent().set_stream_fn(stream_fn);
 
     let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = reasons.clone();
