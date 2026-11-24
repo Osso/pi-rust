@@ -670,23 +670,22 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
-    fixture
-        .session
-        .agent()
-        .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Aborted),
-                ..Default::default()
-            },
-        ))));
-    fixture.session.agent().set_stream_fn(Arc::new(|_, _, _| {
+    let settings_manager = fixture.session.settings_manager_handle();
+    let invalid_settings = serde_json::from_value(json!({"compaction":{"thresholdTokens":0}})).unwrap();
+    let response: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |_, _, _, _| {
+        settings_manager.lock().unwrap().apply_overrides(&invalid_settings);
         Box::pin(async {
-            Err(pi_agent_core::agent::types::AgentError::new(
-                "stream acquisition failed",
+            Ok(faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                    ..Default::default()
+                },
             ))
         })
-    }));
+    });
+    // The provider changes settings after request dispatch; the post-run check then fails.
+    fixture.faux.set_responses(vec![response.into()]);
 
     let event_names = record_events(&fixture.session);
     let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
@@ -706,9 +705,13 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
         .session
         .prompt("fail", PromptOptions::default())
         .await
-        .expect_err("accepted stream-acquisition failure must return an error");
+        .expect_err("post-run compaction validation must return an error");
     assert!(
-        error.message().to_utf8().unwrap().contains("stream acquisition failed"),
+        error
+            .message()
+            .to_utf8()
+            .unwrap()
+            .contains("Invalid compaction.thresholdTokens setting"),
         "error: {:?}",
         error.message()
     );
