@@ -49,7 +49,7 @@ runOracle(async (api, request) => {
 		onComplete: () => {
 			events.push("complete");
 		},
-		onContinue: (instructions: string, displayId: string) => {
+		onContinue: (_ctx: unknown, instructions: string, displayId: string) => {
 			events.push(["continue", instructions, displayId]);
 		},
 		onStatus: (

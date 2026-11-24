@@ -1,12 +1,18 @@
-# Scheduled goal agent-end — frozen 4f9e6f8a4
+# Scheduled goal agent-end — frozen `258073c32`
 
-Whole export/branch audit: `runScheduledGoalAgentEnd` captures the review epoch before calling `handleGoalAgentEnd`, forwards event/context/review/select/same-goal/apply, and wires epoch/deferDecision/deferReview to the same scheduler. The supplied empty-response scheduler is intentionally unused in frozen. Native wrappers now propagate Result from all context/scheduler callbacks instead of defaulting failure to false. Existing goal agent-end integration tests cover normal decisions; explicit cancellation/deferred callback matrix remains pending, so the row is partial. Runtime races and pathological input shapes follow the repository gap policy.
+Whole export/branch audit: `runScheduledGoalAgentEnd` captures the review epoch
+before `handleGoalAgentEnd`, forwards event/context/review/select/same-goal/apply,
+and wires epoch/deferDecision/deferReview to the same scheduler. The supplied
+empty-response scheduler remains unused in the frozen export. Native wrappers
+propagate `Result` from context and scheduler callbacks rather than defaulting a
+failure to `false`.
 
-## Successor whole-wrapper proof
+`goal_agent_end_cancellation_and_deferred_paths_match_frozen` uses real TS and
+Rust schedulers. It compares no goal, immediate apply, changed goal, epoch
+cancellation during review, pending-before-review, and pending-after-review.
+Deferred cases first fire while busy, then apply/review when idle with no pending
+messages. No native epoch/timer behavior is stubbed.
 
-`goal_agent_end_cancellation_and_deferred_paths_match_frozen` uses real schedulers
-in TS and Rust, compares no goal, immediate apply, changed goal, epoch cancellation
-during review, pending-before-review, and pending-after-review. Deferred cases
-first fire while busy and then apply/review when idle with no pending messages.
-No stub of native epoch/timer behavior. All six scenarios GREEN.
-Scheduling interleavings outside this controlled ordering are a repository-policy gap.
+Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 focused goal
+tests passed). Scheduling interleavings outside the controlled ordering and
+pathological input shapes follow the repository parity exclusions.

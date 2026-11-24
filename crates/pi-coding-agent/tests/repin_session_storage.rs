@@ -1002,7 +1002,7 @@ fn listing_backfills_native_unindexed_custom_root_before_scoped_query() {
         Some(true),
     );
     assert_eq!(
-        read_session_metadata(&native_db, &JsString::from(unindexed["path"].as_str().unwrap()))
+        read_session_metadata(&native_db, JsString::from(unindexed["path"].as_str().unwrap()))
             .unwrap()
             .unwrap()
             .session_path,
@@ -1056,7 +1056,7 @@ fn listing_backfills_root_when_metadata_has_no_matching_rows() {
     .unwrap();
     assert_eq!(json!(session_info_values(native_list)), source_list);
     assert!(
-        read_session_metadata(&native_db, &JsString::from(unindexed["path"].as_str().unwrap()))
+        read_session_metadata(&native_db, JsString::from(unindexed["path"].as_str().unwrap()))
             .unwrap()
             .is_some()
     );

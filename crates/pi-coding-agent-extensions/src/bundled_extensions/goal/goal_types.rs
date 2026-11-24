@@ -41,6 +41,8 @@ pub struct Goal {
     pub pause_reason: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_evidence: Option<Vec<GoalReviewEvidenceEvent>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission: Option<bool>,
 }
 
 /// The frozen goal decision union, including its optional grouped display ID.

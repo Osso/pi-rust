@@ -1,26 +1,29 @@
-# Goal scheduling — frozen 4f9e6f8a4
+# Goal scheduling — frozen `258073c32`
 
 | Surface | Native map / proof | Status |
 | --- | --- | --- |
-| captureEpoch/isEpochCurrent/clearSession/clearAll | Per-session epochs; clear aborts pending decisions, reviews and agent wait controllers. | wider branch proof pending |
-| waitForAgentsOrScheduleReview | list error/zero/active branches; active waits receive the same scheduled reviewAt and a concurrent **25-minute** review timer. Old native five-minute delay removed. | timeout branch proven |
-| scheduleWaitReview/claimWaitReview | Timer and agent wake compete for one epoch. Winner increments epoch and aborts the other path before reviewing. Native running timer handle is removed before claiming so it cannot abort its own async continuation. | frozen/native timeout-win matrix GREEN |
-| waitForAgentWake/startAgentWait | Aborted/stale responses ignored, tool errors explicit, wake callback before review, wake content retained. Errors report against original reviewAt without rescheduling. | broader wake/error proof pending |
-| deferReview/deferDecision/retry/apply | Same-goal, idle/pending, epoch recheck, error paths retained; native context failures propagate rather than defaulting. | broader proof pending |
-| reportError failure | Frozen probe observes `unhandledRejection` with the exact status-append error from detached wait catch. Root native adapter uses shared process-uncaught authority for this boundary only. | probe added |
-| Runtime exclusions | Timer/microtask races, numeric overflow and exotic wrong-typed tool detail shapes follow the repository gap policy. | gap |
+| `captureEpoch` / `isEpochCurrent` / `clearSession` / `clearAll` | Per-session epochs; clear aborts pending decisions, reviews and agent-wait controllers. | proven |
+| `waitForAgentsOrScheduleReview` | List error/zero/active branches; active waits receive the same `reviewAt` and a concurrent **55-minute** review timer. | timeout branch proven |
+| `scheduleWaitReview` / `claimWaitReview` | Timer and agent wake compete for one epoch. The winner increments the epoch and aborts the other path before reviewing. Native running timer handle is removed before claiming so it cannot abort its own continuation. | frozen/native timeout-win matrix GREEN |
+| `waitForAgentWake` / `startAgentWait` | Ignore aborted/stale responses; retain explicit tool errors, wake callback ordering and wake content. Errors report against the original `reviewAt` without rescheduling. | frozen/native wake/error proof GREEN |
+| `deferReview` / `deferDecision` / retry / apply | Same-goal, idle/pending, epoch recheck and error paths retained; native context failures propagate. | frozen/native deferred-path proof GREEN |
+| `reportError` failure | Frozen probe observes `unhandledRejection` with the exact status-append error from the detached wait catch. Root native adapter uses shared process-uncaught authority for this boundary only. | probe added |
+| Runtime exclusions | Timer/microtask races, numeric overflow and exotic wrong-typed tool details follow the repository gap policy. | gap |
 
-`goal_scheduling_review_timeout_wins_over_a_live_agent_wait` uses paused Tokio time with a real outstanding wait future, checks no review after five minutes, advances to25 minutes, then delivers the late wake. The frozen fixture runs its actual scheduler with a fake clock/timer and the same ordering; events match exactly.
+`goal_scheduling_review_timeout_wins_over_a_live_agent_wait` uses paused Tokio
+time with an outstanding wait future. No review occurs after five virtual minutes;
+the review runs at the 55-minute deadline while agents still wait. The frozen
+fixture advances its fake timer through the same order, and the event lists match.
 
 ## Successor branch closure
 
-The entire frozen file was compared against the native scheduler. Additional
-`goal_scheduling_wait_wake_error_and_clear_match_frozen` scenarios prove no active
-agents, list error, wait error retaining the original deadline, successful wake
-with null details/content evidence, changed goal, and clear-all before late wake.
-`goal_agent_end_cancellation_and_deferred_paths_match_frozen` also proves deferred
+`goal_scheduling_wait_wake_error_and_clear_match_frozen` proves no active agents,
+list error, wait error retaining the original deadline, successful wake with null
+details/content evidence, changed goal, and clear-all before a late wake.
+`goal_agent_end_cancellation_and_deferred_paths_match_frozen` proves deferred
 review/decision busy retry and epoch rejection; the completion matrix proves
-session clear/guard invalidation. Combined with the existing 25-minute timeout
-winner and report-error probe, these close the realistic scheduling branches.
-All tests GREEN in `/tmp/bundled3-goal-final-matrices.log` (35 goal tests).
-The gap row for runtime races/numeric extremes above remains; no new semantic gap.
+session clear/guard invalidation. The detached report-error probe also passes.
+
+Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 focused goal
+tests passed). Independent async races and numeric extremes remain gaps under the
+repository parity policy; no new semantic gap was introduced.
