@@ -296,7 +296,7 @@ VERIFIED: Source commit `e904ca783` moves shared-channel operations into the chi
 | Exclude lifecycle notices; runtime-message projection uses `storeRef.messageId` and `threadId` | `is_runtime_coordination_mailbox_message`, `mailbox.rs::is_lifecycle_notification_payload` | `repin_control_mailbox::store_ref_message_id_filters_terminal_lifecycle_notices` compares frozen/Rust classification for source-written and Rust-written terminal-ID rows; `lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take` covers waiting-thread projection and ordinary-mail delivery. |
 | Read canonical mailbox rows and map null agent IDs to the cursor key | `mailbox.rs::read_canonical_mailbox_rows_for_recipient`, `runtime_mailbox_agent_id_key`; row conversion in `channel.rs` | `repin_control_mailbox` and the mailbox delivery/registration proofs cover recipient, host, agent, status, retention, and ordering behavior. |
 
-The focused `repin_control_channel` target passes 6/6; `repin_control_mailbox` passes 19/19. `cargo check` and touched-crate Clippy pass after the final Rust change (`cargo-check-shared-channel-final.log`, `clippy-shared-channel-final.log`).
+The focused `repin_control_channel` target passes 6/6 (`/tmp/pi-rust-repin2/storage3/repin-control-channel-postcommit-final3.log`); `repin_control_mailbox` passes 19/19 (`/tmp/pi-rust-repin2/storage3/repin-control-mailbox-after-classifier-fix.log`). `cargo check` passes for both touched crates (`cargo-check-shared-channel-final.log`); touched-crate Clippy passes with `-D warnings` after the added pagination test (`clippy-shared-channel-final2.log`).
 
 ## Session-name revision write delta (91f3a0265)
 
