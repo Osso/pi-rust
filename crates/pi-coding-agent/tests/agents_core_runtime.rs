@@ -1342,8 +1342,8 @@ fn explore_consultation_marker_round_trips_through_frozen_typescript() {
     };
     source_agent.remove("exploreConsultation");
     source_agent.insert("exploreConsultation".into(), serde_json::Value::Bool(true));
-    source_agent.insert("id".into(), json!("typescript-consultation"));
-    source_agent.insert("parentId".into(), json!(requester.id));
+    source_agent.insert("id".into(), serde_json::json!("typescript-consultation"));
+    source_agent.insert("parentId".into(), serde_json::json!(requester.id));
     let source_write = ts.request(&json!({
         "op": "exploreConsultationMarker",
         "action": "write",
