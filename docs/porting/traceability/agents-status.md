@@ -1,4 +1,4 @@
-# Agents status — frozen 4f9e6f8a4
+# Agents status — frozen 4f9e6f8a4; re-pin delta 258073c32
 
 Source `extensions/agents-status/src/index.ts`; native `bundled_extensions/agents_status.rs`.
 
@@ -13,6 +13,12 @@ Source `extensions/agents-status/src/index.ts`; native `bundled_extensions/agent
 RED `/tmp/agents-status-render-red2.log`: native empty renderer omitted a live row; GREEN `/tmp/agents-status-render-green.log` passes the actual frozen matrix. Theme style prefixes are injected from the independently ported native theme; the actual source renderer chooses every role/style, and output is compared without stripping ANSI.
 
 `format_elapsed_duration` moved without behavior change to `pi-coding-agent-base/utils/elapsed_time.rs`; the old UI module re-exports that one authority. This preserves independent UI/extension builds and adds no dependency. Parent explicitly authorized this relocation on 2026-10-25.
+
+## Re-pin delta: 258073c32
+
+The current pin changes `MAX_AGENT_ROWS` from 5 to 10; puts failed, aborted and completed agents in one terminal priority group sorted by latest `updatedAt`; keeps elapsed time right-aligned on narrow terminals by truncating the left label; and records whether `render()` drew rows so an expired row is cleared before the first timer refresh. Rust mirrors each change in `agents_status.rs`.
+
+The source diff has no changed agents-status TypeScript test file. Rust behavioral proof extends the common-pin oracle case to 11 visible agents (including the `+1 more` boundary and terminal tie ordering), and adds `rendered_terminal_row_is_cleared_when_it_expires_before_the_first_refresh`. `cargo test -p pi-coding-agent --test suite_core_1 agents_status` passed 4 tests, including exact frozen output at widths 0, 1, 8, 24, 60 and 120.
 
 ## Widget host integration
 

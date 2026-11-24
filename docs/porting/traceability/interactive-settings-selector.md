@@ -13,6 +13,7 @@ Authority: common-pin851-line module. [Contract](../../specs/interactive-setting
 | ThemeSubmenu | preferred theme, raw theme names, single/automatic transitions, per-mode retained text, preview/rollback/apply, light/dark terminal choice | thinking-submenu, theme-preview-colors-rollback, theme-automatic-apply, automatic-to-single (both terminal appearances), raw-theme-and-no-preview |
 | callback failure | changed setting survives callback exception | callback-error source/native sequence |
 | timeout labels | same finite/nonfinite/fractional display helper as interactive callback | numeric-config HTTP cases; existing helper differential retained |
+| Hide tool output description | names hidden tool results, Bash commands and Pyrun code, and states that only each tool's name and timing remain | `settings_selector::hide_tool_output_description_names_hidden_commands_and_code` (1/1); UI Clippy passed |
 
 `oracle/settings-selector-oracle.mts` imports the frozen module and the pinned TUI/keybinding singleton. Test requests preserve raw UTF-16 via unit arrays/JSON. RED `test-settings-selector-red-2.log` and `...red-3.log` exposed missing rows, numeric narrowing, dropped warnings, theme lifetime and inherited-container differences. GREEN `test-settings-selector-green-2.log` passes the complete request corpus. Final independent/readability gates remain parent-owned.
 

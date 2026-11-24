@@ -66,6 +66,18 @@ fn cases() -> Vec<(&'static str, String)> {
         ("non-sgr", "\u{1b}[2Ka\u{1b}[1Ab".to_owned()),
         ("multi-line", "one\u{0}\u{1b}[31mtwo\u{0}".to_owned()),
         ("unicode", "héllo 😀\u{1b}[32m✓".to_owned()),
+        (
+            "osc-8-styled-link",
+            "see \u{1b}]8;;https://example.com/a?b=1&c=2\u{1b}\\\u{1b}[4mdocs\u{1b}[24m\u{1b}]8;;\u{1b}\\.".to_owned(),
+        ),
+        (
+            "osc-8-unsafe-link",
+            "\u{1b}]8;;javascript:alert(1)\u{1b}\\x\u{1b}]8;;\u{1b}\\".to_owned(),
+        ),
+        (
+            "non-sgr-control-sequences",
+            "\u{1b}]0;title\u{7}a\u{1b}[2Kb\u{1b}]133;A\u{1b}\\c\u{1b}_pi:c\u{7}d\u{1b}e".to_owned(),
+        ),
     ];
     for index in [
         "16",

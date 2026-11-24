@@ -173,9 +173,11 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 			if (typeof request.readPath === "string") {
 				const read = (
 					input.customTools as Array<{
+						name: string;
 						execute(...args: unknown[]): Promise<unknown>;
 					}>
-				)[0];
+				).find((tool) => tool.name === "read");
+				if (!read) throw new Error("missing source child read tool");
 				try {
 					readResult = {
 						value: await read.execute(
@@ -206,11 +208,15 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 			return {
 				session: {
 					sessionManager: input.sessionManager,
+					agent: { waitForIdle: async () => {} },
+					isDispatching: false,
+					subscribe: () => () => {},
 					bindExtensions: async () => {},
 					setModel: async () => {},
 					setThinkingLevel: () => {},
 					cycleModel: async () => {},
 					prompt: async () => {},
+					subscribe: () => () => {},
 				},
 			};
 		},
@@ -300,6 +306,7 @@ async function runHandlerSendCallback(request: Request): Promise<unknown> {
 		}),
 		listAgents: () => [],
 		getAgent: () => undefined,
+		listPendingLifecycleNotifications: () => [],
 		subscribeLifecycleNotifications: () => () => {},
 		recordOutboundSessionMessage: () => request.message,
 	};
@@ -386,6 +393,7 @@ async function runChildSessionDisposal(request: Request): Promise<unknown> {
 		await load<ChildSessionModule>("child-session.ts");
 	const events: string[] = [];
 	const session = {
+		subscribe: () => () => {},
 		sessionManager: { getBranch: () => [] },
 		extensionRunner: {
 			emit: async () => {

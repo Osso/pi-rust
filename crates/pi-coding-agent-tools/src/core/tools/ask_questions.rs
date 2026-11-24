@@ -11,15 +11,15 @@ use crate::core::extensions::types::{
     ToolRenderResultOptions,
 };
 use crate::core::session_control_db::{
-    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
-    enqueue_stored_runtime_mailbox_message,
+    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
+    RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
 };
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use pi_agent_core::{
     AgentToolExecutionContext, AgentToolResult, AgentToolUpdateCallback, ToolError, ToolExecutionMode,
 };
 use pi_ai::request::BoxFuture;
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortSignal, AbortSubscription};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json as json;
@@ -43,6 +43,10 @@ pub const PROMPT_GUIDELINES: [&str; 5] = [
     "For multiple-choice questions, provide 2-4 distinct options. Do not include an Other option; Pi adds it automatically.",
     "If you recommend an option, make it first and add '(Recommended)' to its label.",
 ];
+const QUEUED_ANSWER_MESSAGE_ID_PREFIX: &str = "ask_questions:";
+const QUEUED_ANSWER_TITLE_PREFIX: &str = "User answered questions (request ";
+const SUPERVISOR_ANSWER_TITLE_PREFIX: &str = "Supervisor answered questions (request ";
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionOption {
     pub label: JsString,
@@ -138,8 +142,20 @@ pub fn question_result(
     answers: Value,
     cancelled: bool,
 ) -> AgentToolResult {
+    question_result_with_answerer(params, text, answers, cancelled, None)
+}
+fn question_result_with_answerer(
+    params: &JsValue,
+    text: impl Into<JsString>,
+    answers: Value,
+    cancelled: bool,
+    answered_by: Option<&JsString>,
+) -> AgentToolResult {
     let mut details =
         json!({"blocking":params["blocking"],"questions":params["questions"],"answers":answers,"cancelled":cancelled});
+    if let Some(answered_by) = answered_by.filter(|answerer| !answerer.is_empty()) {
+        details["answeredBy"] = Value::String(answered_by.clone());
+    }
     if let Some(metadata) = params.get("metadata") {
         details["metadata"] = metadata.clone();
     }
@@ -166,10 +182,36 @@ pub fn format_answers(answers: &Value) -> JsString {
 }
 
 #[derive(Clone, Deserialize)]
-struct PanelResult {
-    answers: Value,
-    cancelled: bool,
+#[serde(rename_all = "camelCase")]
+pub(super) struct PanelResult {
+    pub(super) answers: Value,
+    pub(super) cancelled: bool,
+    pub(super) answered_by: Option<JsString>,
 }
+
+#[derive(Default)]
+pub(super) struct QuestionRace {
+    result: OnceLock<PanelResult>,
+}
+
+impl QuestionRace {
+    pub(super) fn settle(&self, result: PanelResult) -> bool {
+        self.result.set(result).is_ok()
+    }
+
+    pub(super) fn current(&self) -> Option<PanelResult> {
+        self.result.get().cloned()
+    }
+}
+
+pub(super) fn panel_result_to_value(result: &PanelResult) -> Value {
+    let mut value = json!({"answers":result.answers,"cancelled":result.cancelled});
+    if let Some(answered_by) = result.answered_by.as_ref() {
+        value["answeredBy"] = Value::String(answered_by.clone());
+    }
+    value
+}
+
 #[cfg(test)]
 mod raw_queue_tests {
     use super::*;
@@ -181,6 +223,7 @@ mod raw_queue_tests {
         let result = PanelResult {
             answers: pi_js_compat::js_json::parse_lossless(r#"{"question-\ud800":"answer-\udfff"}"#).unwrap(),
             cancelled: false,
+            answered_by: None,
         };
         assert_eq!(
             format_queued_result(&request, &result),
@@ -194,10 +237,81 @@ mod raw_queue_tests {
     }
 }
 
+#[cfg(test)]
+mod queued_answer_reader_tests {
+    use super::*;
+    use crate::core::session_control_db::{RuntimeMailboxAddress, RuntimeMailboxMessageStatus};
+
+    fn message(id: &str, body: &str) -> RuntimeMailboxMessage {
+        RuntimeMailboxMessage {
+            id: 1,
+            recipient: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: "main-session".into(),
+            },
+            sender: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: "main-session".into(),
+            },
+            sender_host: None,
+            kind: RuntimeMailboxMessageKind::Reply,
+            body: body.into(),
+            file_refs: None,
+            target_checkpoint: None,
+            store_ref: RuntimeMailboxStoreRef {
+                message_id: id.into(),
+                session_path: "/sessions/main.jsonl".into(),
+            },
+            status: RuntimeMailboxMessageStatus::Pending,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            claimed_at: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn queued_question_readers_distinguish_user_answers_from_other_replies() {
+        let session = JsString::from("main-session");
+        let answer = message(
+            "ask_questions:request-7",
+            "User answered questions (request request-7):\n- Color? → blue",
+        );
+        assert_eq!(
+            read_queued_question_request_id(&answer, &session),
+            Some("request-7".into())
+        );
+        assert_eq!(
+            read_queued_question_answers(&answer, &session),
+            Some(answer.body.clone())
+        );
+
+        let cancelled = message("ask_questions:request-8", "Questions cancelled (request request-8)\n");
+        assert_eq!(
+            read_queued_question_request_id(&cancelled, &session),
+            Some("request-8".into())
+        );
+        assert_eq!(read_queued_question_answers(&cancelled, &session), None);
+
+        let supervisor = message(
+            "ask_questions:request-9",
+            "Supervisor answered questions (request request-9):\n- Color? → blue (Supervisor: evidence)",
+        );
+        assert_eq!(
+            read_queued_question_request_id(&supervisor, &session),
+            Some("request-9".into())
+        );
+        assert_eq!(read_queued_question_answers(&supervisor, &session), None);
+    }
+}
+
 struct QuestionJob {
     // A pending panel owns its serialization boundary even if its caller is aborted.
     _queue: Arc<QuestionQueue>,
     questions: Vec<Question>,
+    race: Arc<QuestionRace>,
+    supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
+    _abort_subscription: Option<AbortSubscription>,
     result: oneshot::Sender<Result<PanelResult, CallbackError>>,
 }
 struct QuestionQueue {
@@ -207,6 +321,9 @@ type Queues = Mutex<HashMap<usize, Weak<QuestionQueue>>>;
 fn queue_questions(
     ui: Arc<dyn ExtensionUiContext>,
     questions: Vec<Question>,
+    race: Arc<QuestionRace>,
+    supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
+    abort_subscription: Option<AbortSubscription>,
 ) -> (
     Arc<QuestionQueue>,
     oneshot::Receiver<Result<PanelResult, CallbackError>>,
@@ -217,24 +334,48 @@ fn queue_questions(
     let key = Arc::as_ptr(&ui) as *const () as usize;
     let queue = queues.get(&key).and_then(Weak::upgrade).unwrap_or_else(|| {
         let (sender, mut receiver) = mpsc::unbounded_channel::<QuestionJob>();
+        let worker_ui = Arc::clone(&ui);
         tokio::spawn(async move {
-            while let Some(job) = receiver.recv().await {
-                let notification = notify_ask_questions_waiting(&SystemDesktopNotifier, job.questions.len());
-                let result = ui
-                    .custom(
-                        Arc::new(move |context, done| {
-                            crate::core::extensions::types::ready_custom_component(Box::new(
-                                super::ask_questions_panel::QuestionPanel::new(job.questions.clone(), context, done),
-                            ))
-                        }),
-                        None,
-                    )
-                    .await
-                    .and_then(|value| {
-                        pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
-                            .map_err(|error| CallbackError::new(error.to_string()))
-                    });
-                close_ask_questions_notification(notification);
+            while let Some(mut job) = receiver.recv().await {
+                let result = if let Some(result) = job.race.current() {
+                    Ok(result)
+                } else {
+                    let notification = notify_ask_questions_waiting(&SystemDesktopNotifier, job.questions.len());
+                    let questions = job.questions.clone();
+                    let race = Arc::clone(&job.race);
+                    let result = worker_ui
+                        .custom(
+                            Arc::new(move |context, done| {
+                                crate::core::extensions::types::ready_custom_component(Box::new(
+                                    super::ask_questions_panel::QuestionPanel::with_race(
+                                        questions.clone(),
+                                        context,
+                                        done,
+                                        Arc::clone(&race),
+                                    ),
+                                ))
+                            }),
+                            None,
+                        )
+                        .await
+                        .and_then(|value| {
+                            pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
+                                .map_err(|error| CallbackError::new(error.to_string()))
+                        });
+                    close_ask_questions_notification(notification);
+                    result.map(|result: PanelResult| {
+                        job.race.settle(result.clone());
+                        job.race.current().unwrap_or(result)
+                    })
+                };
+                let result = if let Some(supervisor) = job.supervisor.take() {
+                    match supervisor.finish(result.as_ref().ok()).await {
+                        Ok(()) => result,
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    result
+                };
                 let _ = job.result.send(result);
             }
         });
@@ -248,11 +389,67 @@ fn queue_questions(
         .send(QuestionJob {
             _queue: Arc::clone(&queue),
             questions,
+            race,
+            supervisor,
+            _abort_subscription: abort_subscription,
             result: sender,
         })
         .expect("question worker active");
     (queue, receiver)
 }
+
+fn subscribe_question_abort(
+    signal: Option<&AbortSignal>,
+    race: &Arc<QuestionRace>,
+    ui: &Arc<dyn ExtensionUiContext>,
+) -> Option<AbortSubscription> {
+    let signal = signal?;
+    let cancelled = PanelResult {
+        answers: json!({}),
+        cancelled: true,
+        answered_by: None,
+    };
+    let callback_cancelled = cancelled.clone();
+    let callback_race = Arc::clone(race);
+    let callback_ui = Arc::clone(ui);
+    match signal.subscribe(move |_| {
+        if callback_race.settle(callback_cancelled.clone()) {
+            callback_ui.request_render();
+        }
+    }) {
+        Ok(subscription) => Some(subscription),
+        Err(_) => {
+            if race.settle(cancelled) {
+                ui.request_render();
+            }
+            None
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct AskQuestionsPanelResult {
+    pub answers: JsValue,
+    pub cancelled: bool,
+}
+
+/// Opens the local question panel in this UI's queue, without posting a Supervisor request.
+pub async fn ask_questions_in_ui(
+    ui: Arc<dyn ExtensionUiContext>,
+    questions: Vec<Question>,
+    signal: Option<AbortSignal>,
+) -> Result<AskQuestionsPanelResult, CallbackError> {
+    let race = Arc::new(QuestionRace::default());
+    let abort_subscription = subscribe_question_abort(signal.as_ref(), &race, &ui);
+    let (queue, pending) = queue_questions(ui, questions, race, None, abort_subscription);
+    let result = pending.await.map_err(|error| CallbackError::new(error.to_string()))??;
+    drop(queue);
+    Ok(AskQuestionsPanelResult {
+        answers: result.answers,
+        cancelled: result.cancelled,
+    })
+}
+
 #[derive(Clone)]
 struct InboxTarget {
     db: JsString,
@@ -290,9 +487,47 @@ fn format_queued_result(request: &JsString, result: &PanelResult) -> JsString {
     let title = if result.cancelled {
         js_format!("Questions cancelled (request {})", request)
     } else {
-        js_format!("User answered questions (request {}):", request)
+        let prefix = if result
+            .answered_by
+            .as_ref()
+            .is_some_and(|answerer| answerer == "supervisor")
+        {
+            SUPERVISOR_ANSWER_TITLE_PREFIX
+        } else {
+            QUEUED_ANSWER_TITLE_PREFIX
+        };
+        JsString::from(prefix) + request + "):"
     };
     title + "\n" + format_answers(&result.answers)
+}
+
+/// Returns the request ID for a reply written by this session's own queued question tool.
+pub fn read_queued_question_request_id(message: &RuntimeMailboxMessage, session_id: &JsString) -> Option<JsString> {
+    let is_own_reply = message.kind == RuntimeMailboxMessageKind::Reply
+        && message.sender_host.is_none()
+        && message.sender.session_id == *session_id
+        && message.recipient.session_id == *session_id;
+    if !is_own_reply
+        || !message
+            .store_ref
+            .message_id
+            .starts_with(QUEUED_ANSWER_MESSAGE_ID_PREFIX)
+    {
+        return None;
+    }
+    Some(message.store_ref.message_id.slice(
+        QUEUED_ANSWER_MESSAGE_ID_PREFIX.len(),
+        message.store_ref.message_id.len(),
+    ))
+}
+
+/// Returns the body only for a successful user answer, not cancellation, failure or Supervisor answer.
+pub fn read_queued_question_answers(message: &RuntimeMailboxMessage, session_id: &JsString) -> Option<JsString> {
+    read_queued_question_request_id(message, session_id)?;
+    message
+        .body
+        .starts_with(QUEUED_ANSWER_TITLE_PREFIX)
+        .then(|| message.body.clone())
 }
 
 async fn deliver_queued(
@@ -372,13 +607,13 @@ impl ContextTool<Option<ExtensionContext>> for AskQuestionsTool {
         &self,
         tool_call_id: String,
         params: JsValue,
-        _signal: Option<AbortSignal>,
+        signal: Option<AbortSignal>,
         _on_update: Option<AgentToolUpdateCallback>,
         context: Option<ExtensionContext>,
         _execution: Option<AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
-            execute_questions(tool_call_id, params, context)
+            execute_questions(tool_call_id, params, signal, context)
                 .await
                 .map_err(super::tool_definition_wrapper::project_callback_tool_error)
         })
@@ -387,6 +622,7 @@ impl ContextTool<Option<ExtensionContext>> for AskQuestionsTool {
 fn execute_questions(
     tool_call_id: String,
     params: JsValue,
+    signal: Option<AbortSignal>,
     context: Option<ExtensionContext>,
 ) -> BoxFuture<'static, Result<AgentToolResult, CallbackError>> {
     Box::pin(async move {
@@ -417,9 +653,19 @@ fn execute_questions(
         } else {
             Some(capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?)
         };
-        let (queue, pending) = queue_questions(ui.clone(), parsed.questions);
+        let race = Arc::new(QuestionRace::default());
+        let abort_subscription =
+            subscribe_question_abort(if parsed.blocking { signal.as_ref() } else { None }, &race, &ui);
+        let request: JsString = tool_call_id.clone().into();
+        let supervisor = super::ask_questions_supervisor::ask_supervisor_questions(
+            &context,
+            &request,
+            &params,
+            Arc::clone(&race),
+            ui.clone(),
+        )?;
+        let (queue, pending) = queue_questions(ui.clone(), parsed.questions, race, supervisor, abort_subscription);
         if let Some(target) = target {
-            let request: JsString = tool_call_id.clone().into();
             tokio::spawn(async move {
                 // Frozen ask-questions.ts:314-316 owns the outer delivery-handler catch.
                 if let Err(error) = deliver_queued(ui, target, request.clone(), pending, queue).await {
@@ -444,12 +690,29 @@ fn execute_questions(
         }
         let result = pending.await.map_err(|error| CallbackError::new(error.to_string()))??;
         drop(queue);
+        let answers_text = format_answers(&result.answers);
         let text = if result.cancelled {
-            JsString::from("Questions cancelled")
+            if answers_text.is_empty() {
+                JsString::from("Questions cancelled")
+            } else {
+                JsString::from("Questions cancelled; answers given so far:\n") + answers_text
+            }
         } else {
-            JsString::from("User answered questions:\n") + format_answers(&result.answers)
+            let answerer = if result.answered_by.as_ref().is_some_and(|value| value == "supervisor") {
+                "Supervisor"
+            } else {
+                "User"
+            };
+            JsString::from(answerer) + " answered questions:\n" + answers_text
         };
-        Ok(question_result(&params, text, result.answers, result.cancelled))
+        let answered_by = result.answered_by.clone();
+        Ok(question_result_with_answerer(
+            &params,
+            text,
+            result.answers,
+            result.cancelled,
+            answered_by.as_ref(),
+        ))
     })
 }
 
@@ -570,8 +833,12 @@ pub fn render_result(
 }
 pub fn create_ask_questions_tool_definition() -> ToolDefinition {
     let mut definition = crate::core::extensions::wrapper::context_tool_definition(Arc::new(AskQuestionsTool::new()));
-    definition.execute = Arc::new(|id, params, _signal, _update, context| {
-        Box::pin(async move { execute_questions(id, params, context).await.map_err(HandlerError::from) })
+    definition.execute = Arc::new(|id, params, signal, _update, context| {
+        Box::pin(async move {
+            execute_questions(id, params, signal, context)
+                .await
+                .map_err(HandlerError::from)
+        })
     });
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());

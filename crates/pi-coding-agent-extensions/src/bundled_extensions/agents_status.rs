@@ -9,7 +9,7 @@ use pi_js_compat::string::is_js_whitespace_unit;
 use pi_tui::utils::{truncate_to_width_with, visible_width};
 use std::collections::{HashMap, HashSet};
 
-pub const MAX_AGENT_ROWS: usize = 5;
+pub const MAX_AGENT_ROWS: usize = 10;
 const MAX_NAME_WIDTH: usize = 24;
 const MAX_KIND_WIDTH: usize = 28;
 const TERMINAL_LINGER_MS: f64 = 10_000.0;
@@ -25,9 +25,7 @@ fn lifecycle_priority(lifecycle: AgentLifecycle) -> u8 {
         AgentLifecycle::SteeringPending => 1,
         AgentLifecycle::Running => 2,
         AgentLifecycle::Cancelling => 3,
-        AgentLifecycle::Failed => 4,
-        AgentLifecycle::Aborted => 5,
-        AgentLifecycle::Completed => 6,
+        AgentLifecycle::Failed | AgentLifecycle::Aborted | AgentLifecycle::Completed => 4,
     }
 }
 
@@ -170,14 +168,20 @@ fn render_agent_row(row: &AgentRow<'_>, columns: (usize, usize), width: usize, n
     };
     let name = pad_column(&row.agent.display_name, columns.0);
     let kind = theme.fg(ThemeColor::Dim, pad_column(&describe_agent_kind(row.agent), columns.1));
-    let left =
-        JsString::from(" ") + indent + lifecycle_icon(row.agent.lifecycle, theme) + " " + name + "  " + kind + "  ";
     let elapsed = theme.fg(ThemeColor::Dim, format_elapsed_duration(elapsed_ms(row.agent, now_ms)));
-    let activity_width = width.saturating_sub(visible_width(&left) + visible_width(&elapsed) + 2);
+    let elapsed_width = visible_width(&elapsed);
+    let left_width = width.saturating_sub(elapsed_width + 1);
+    let left = truncate_to_width_with(
+        JsString::from(" ") + indent + lifecycle_icon(row.agent.lifecycle, theme) + " " + name + "  " + kind + "  ",
+        left_width,
+        "…",
+        false,
+    );
+    let activity_width = width.saturating_sub(visible_width(&left) + elapsed_width + 2);
     let activity = truncate_to_width_with(single_line(&describe_activity(row.agent)), activity_width, "…", false);
     let padding = width
-        .saturating_sub(visible_width(&left) + visible_width(&activity) + visible_width(&elapsed))
-        .max(2);
+        .saturating_sub(visible_width(&left) + visible_width(&activity) + elapsed_width)
+        .max(1);
     truncate_to_width_with(
         left + theme.fg(ThemeColor::Muted, activity) + " ".repeat(padding) + elapsed,
         width,
@@ -275,12 +279,16 @@ struct AgentsStatusComponent {
 
 impl crate::core::extensions::types::ExtensionUiComponent for AgentsStatusComponent {
     fn render(&self, width: usize) -> Vec<JsString> {
-        render_agents_status(
+        let lines = render_agents_status(
             &self.state.store.list_agents(),
             width,
             pi_js_compat::date::js_now_millis(),
             &self.theme,
-        )
+        );
+        self.state
+            .had_rows
+            .store(!lines.is_empty(), std::sync::atomic::Ordering::SeqCst);
+        lines
     }
     fn render_identity(&self) -> usize {
         std::sync::Arc::as_ptr(&self.state) as usize

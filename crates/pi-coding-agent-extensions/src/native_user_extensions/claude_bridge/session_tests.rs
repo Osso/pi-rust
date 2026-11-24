@@ -26,7 +26,7 @@ fn claude_bridge_import_repairs_orphan_and_interleaved_tool_pairs_before_writing
             messages,
         };
         let id = store
-            .sync(&"repair-fixture".into(), &context, dir.path(), "m", true)
+            .sync(&"repair-fixture".into(), &context, dir.path(), "m")
             .unwrap()
             .unwrap();
         let path = session_records::session_path(&store.claude_dir, dir.path(), &id).unwrap();
@@ -97,7 +97,6 @@ fn claude_bridge_conversion_logs_exact_pre_repair_stats_and_repair_length() {
             },
             dir.path(),
             "m",
-            true,
         )
         .unwrap();
     let text = std::fs::read_to_string(super::logging::debug_path().unwrap()).unwrap();
@@ -151,11 +150,11 @@ fn claude_bridge_session_debug_prefixes_use_utf16_and_rebuild_counts_can_be_nega
     store.record(&key, "aaaaaaa😀tail".into(), 10, dir.path()).unwrap();
     store.mark_rebuild(&key, false);
     assert_eq!(
-        store.sync(&key, &context, dir.path(), "m", true).unwrap(),
+        store.sync(&key, &context, dir.path(), "m").unwrap(),
         Some("aaaaaaa😀tail".into())
     );
     assert_eq!(
-        store.sync(&key, &context, dir.path(), "m", true).unwrap(),
+        store.sync(&key, &context, dir.path(), "m").unwrap(),
         Some("aaaaaaa😀tail".into())
     );
     assert_eq!(
@@ -286,14 +285,14 @@ fn claude_bridge_reuse_advances_cursor_past_each_trailing_assistant_without_rewr
     store.record(&key, "native-id".into(), 1, dir.path()).unwrap();
     let first: pi_ai::types::Context = js_json::from_value(&js_json::parse_lossless(r#"{"messages":[{"role":"user","content":"u","timestamp":1},{"role":"assistant","api":"x","provider":"x","model":"x","content":[{"type":"text","text":"a1"}],"stopReason":"stop","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"timestamp":2},{"role":"user","content":"next","timestamp":3}]}"#).unwrap()).unwrap();
     assert_eq!(
-        store.sync(&key, &first, dir.path(), "m", true).unwrap(),
+        store.sync(&key, &first, dir.path(), "m").unwrap(),
         Some("native-id".into())
     );
     let mut second = first.clone();
     let assistant = second.messages[1].clone();
     second.messages.insert(2, assistant);
     assert_eq!(
-        store.sync(&key, &second, dir.path(), "m", true).unwrap(),
+        store.sync(&key, &second, dir.path(), "m").unwrap(),
         Some("native-id".into())
     );
     assert!(!root.exists(), "REUSE must not rewrite the native transcript");
@@ -313,10 +312,7 @@ fn session_associations_survive_restart_and_rotate_on_abort() {
     .unwrap();
     assert_eq!(association.get("sessionId").unwrap().as_string().unwrap(), "old-id");
     // A trailing run of user messages belongs entirely to the current prompt.
-    assert_eq!(
-        store.sync(&key, &context, cwd, "model", true).unwrap(),
-        Some("old-id".into())
-    );
+    assert_eq!(store.sync(&key, &context, cwd, "model").unwrap(), Some("old-id".into()));
     store.mark_rebuild(&key, true);
-    assert_eq!(store.sync(&key, &context, cwd, "model", true).unwrap(), None);
+    assert_eq!(store.sync(&key, &context, cwd, "model").unwrap(), None);
 }

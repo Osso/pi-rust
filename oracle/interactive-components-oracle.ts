@@ -677,7 +677,7 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 			() => events.push("close"),
 			() => events.push("exit"),
 			() => events.push("render"),
-			request.height,
+			() => request.height,
 		);
 		const renders: string[][] = [selector.render(request.width)];
 		for (const input of request.inputs) {

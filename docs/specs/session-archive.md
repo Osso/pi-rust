@@ -6,7 +6,8 @@ Frozen contract: `4f9e6f8a4`, `session-delete.ts` and `extensions/session-archiv
 - Unarchive changes metadata immediately, reporting already-unarchived sessions.
 - Archive and confirmed delete request shutdown; only quit teardown executes the captured action, once, after final writes. Other shutdown reasons discard it. Failures print to stderr after TUI shutdown.
 - [x] Before deleting, require and await `closeTranscript`; if it is absent, report the frozen error and leave the transcript untouched. The blocked-callback and missing-callback tests pass.
-- Delete refuses active child agents with transcript paths; confirmation includes child sessions.
+- [x] Re-pin 258073c32: confirm the active transcript-backed child count, request `agents:close-all`, and preserve the session when the request is unclaimed or returns active children.
+- `/delete` confirmation names the number of active child agents with transcript paths and includes child sessions. After confirmation, the runtime requests closure of those children. If no agents runtime claims the request, or any child remains active, notify the user and do not request shutdown. Delete only after all children close.
 - Tree deletion enumerates descendants before root, batches by 64 KiB UTF-8 argv budget, invokes `trash --`, then unlinks files still present. Partial deletion cleans only removed transcripts’ metadata, including already-missing files. Unrelated sessions remain intact.
 
 Deletion diagnostics match Node's Linux executable handling, including executable text without a shebang. Stderr is capped at 200 UTF-16 units before trimming/first-line selection. Public error values and JSON serialization preserve lone surrogate units; only final terminal stderr encoding replaces them as Node does.

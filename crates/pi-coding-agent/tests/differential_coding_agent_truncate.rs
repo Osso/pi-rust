@@ -3,7 +3,7 @@ pub(super) use crate::shared_oracle as oracle;
 
 use corpus::Corpus;
 use pi_coding_agent::core::tools::truncate::{
-    TruncationOptions, TruncationResult, truncate_head, truncate_line, truncate_tail,
+    GREP_MAX_LINE_LENGTH, TruncationOptions, TruncationResult, truncate_head, truncate_line, truncate_tail,
 };
 use serde_json::{Value, json};
 
@@ -44,24 +44,38 @@ fn coding_agent_truncate_matches_the_pinned_typescript_source() {
 }
 
 #[test]
-fn frozen_fractional_byte_suffix_and_line_limit_contract() {
+fn integer_byte_suffix_and_line_limit_contract() {
     let mut oracle = oracle::TsOracle::spawn(
         "coding-agent-truncate-oracle.ts",
         "packages/coding-agent/src/core/tools/truncate.ts",
     );
     let result = oracle.request(&json!({"id": 27006, "cases": [
-        {"kind": "tail", "content": "last", "options": {"maxLines": 10, "maxBytes": 1.25}},
-        {"kind": "line", "line": "abcdef", "maxChars": 1.25},
-        {"kind": "head", "content": "ab\nc", "options": {"maxLines": 1.25, "maxBytes": 100}}
+        {"kind": "tail", "content": "last", "options": {"maxLines": 10, "maxBytes": 1}},
+        {"kind": "line", "line": "abcdef", "maxChars": 1},
+        {"kind": "head", "content": "ab\nc", "options": {"maxLines": 2, "maxBytes": 100}}
     ]}));
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(result["output"][0]["content"], "st");
-    assert_eq!(result["output"][0]["outputBytes"], 2);
+    assert_eq!(result["output"][0]["content"], "t");
+    assert_eq!(result["output"][0]["outputBytes"], 1);
     assert_eq!(
         result["output"][1],
         json!({"text": "a... [truncated]", "wasTruncated": true})
     );
     assert_eq!(result["output"][2]["content"], "ab\nc");
+}
+
+#[test]
+fn fractional_tail_byte_offset_throws_outside_the_typed_domain() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-truncate-oracle.ts",
+        "packages/coding-agent/src/core/tools/truncate.ts",
+    );
+    let result = oracle.request(&json!({"id": 27007, "cases": [
+        {"kind": "tail", "content": "last", "options": {"maxLines": 10, "maxBytes": 1.25}}
+    ]}));
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["error"]["name"], "Error");
+    assert_eq!(result["error"]["message"], "UTF-8 buffer byte 2.75 is missing");
 }
 
 fn text(corpus: &mut Corpus, alphabet: &[&str], length: usize) -> String {
@@ -70,17 +84,7 @@ fn text(corpus: &mut Corpus, alphabet: &[&str], length: usize) -> String {
 
 fn cases() -> Vec<Case> {
     let mut cases = targeted_cases();
-    for limit in [
-        -1.0,
-        -0.0,
-        0.25,
-        1.25,
-        2.75,
-        f64::NAN,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        1e30,
-    ] {
+    for limit in [0.0, 1.0, 2.0, 1e30] {
         let options = Some(TruncationOptions {
             max_lines: limit,
             max_bytes: limit,
@@ -114,12 +118,20 @@ fn cases() -> Vec<Case> {
 fn targeted_cases() -> Vec<Case> {
     let big = "line\n".repeat(2_100);
     let wide = "x".repeat(10_241);
+    let final_newline_lines = (0..10)
+        .map(|index| {
+            let width = if index == 0 { 1024 } else { 1023 };
+            format!("{index}{}", "x".repeat(width - 1))
+        })
+        .collect::<Vec<_>>();
+    let final_newline = format!("{}\n", final_newline_lines.join("\n"));
+    let surrogate_boundary = format!("{}😀tail", "a".repeat(GREP_MAX_LINE_LENGTH - 1));
     vec![
         Case::Tail(
             "last".to_owned(),
             Some(TruncationOptions {
                 max_lines: 10.0,
-                max_bytes: 1.25,
+                max_bytes: 1.0,
             }),
         ),
         Case::Head(String::new(), None),
@@ -129,6 +141,9 @@ fn targeted_cases() -> Vec<Case> {
         Case::Head(wide.clone(), None),
         Case::Tail(wide, None),
         Case::Head("a\nb\n".to_owned(), None),
+        Case::Head(final_newline.clone(), None),
+        Case::Tail(final_newline, None),
+        Case::Line(surrogate_boundary, None),
         Case::Tail(
             "first\nxé😀".to_owned(),
             Some(TruncationOptions {

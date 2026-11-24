@@ -17,6 +17,7 @@ use pi_js_compat::{
     js_json::{JsString, JsValue},
 };
 use pi_tui::tui::{Component, ComponentRef, Container};
+use pi_tui::utils::truncate_to_width_with;
 use pi_tui::{Box as BoxComponent, Image, ImageOptions, ImageProtocol, ImageTheme, Spacer, Text, get_capabilities};
 
 use crate::core::extensions::types::{RenderShell, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
@@ -120,6 +121,19 @@ fn image_blocks(content: &[TextOrImageContent]) -> Vec<&pi_ai::types::ImageConte
         .collect()
 }
 
+struct CachedConvertedImage {
+    source_data: String,
+    source_mime_type: String,
+    converted: ConvertedImage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolDisplayMode {
+    Compact,
+    SelfRender,
+    Default,
+}
+
 /// Interactive tool call/result block with renderer, fallback, and timer support.
 pub struct ToolExecutionComponent {
     self_weak: Weak<RefCell<Self>>,
@@ -133,6 +147,7 @@ pub struct ToolExecutionComponent {
     image_components: Vec<ComponentRef>,
     image_spacers: Vec<ComponentRef>,
     tool_name: String,
+    tool_title: JsString,
     tool_call_id: String,
     args: JsValue,
     expanded: bool,
@@ -150,7 +165,7 @@ pub struct ToolExecutionComponent {
     execution_finished_at: Option<f64>,
     args_complete: bool,
     result: Option<ToolExecutionResult>,
-    converted_images: HashMap<usize, ConvertedImage>,
+    converted_images: HashMap<usize, CachedConvertedImage>,
     hide_component: bool,
     invalidate_requested: Arc<AtomicBool>,
 }
@@ -166,6 +181,7 @@ impl ToolExecutionComponent {
         cwd: impl Into<JsString>,
     ) -> Rc<RefCell<Self>> {
         let tool_name = tool_name.into();
+        let tool_title = render_utils::sanitize_tool_display_text(&JsString::from(tool_name.as_str()));
         let cwd = cwd.into();
         let built_in_tool_definition = create_all_tool_definitions(&cwd, ToolsOptions::default())
             .into_iter()
@@ -173,8 +189,8 @@ impl ToolExecutionComponent {
             .map(|(_, definition)| definition);
 
         let pending_bg = background_fn(ThemeBg::ToolPendingBg);
-        let content_box = Rc::new(RefCell::new(BoxComponent::new(1, 1, Some(Rc::clone(&pending_bg)))));
-        let content_text = Rc::new(RefCell::new(Text::with_background("", 1, 1, pending_bg)));
+        let content_box = Rc::new(RefCell::new(BoxComponent::new(1, 0, Some(Rc::clone(&pending_bg)))));
+        let content_text = Rc::new(RefCell::new(Text::with_background("", 1, 0, pending_bg)));
         let self_render_container = Rc::new(RefCell::new(Container::new()));
 
         let mut component = Self {
@@ -189,6 +205,7 @@ impl ToolExecutionComponent {
             image_components: Vec::new(),
             image_spacers: Vec::new(),
             tool_name,
+            tool_title,
             tool_call_id: tool_call_id.into(),
             args,
             expanded: false,
@@ -306,7 +323,7 @@ impl ToolExecutionComponent {
 
     fn create_call_fallback(&self) -> ComponentRef {
         Rc::new(RefCell::new(Text::new(
-            with_theme(|theme| theme.fg(ThemeColor::ToolTitle, theme.bold(&self.tool_name))),
+            with_theme(|theme| theme.fg(ThemeColor::ToolTitle, theme.bold(&self.tool_title))),
             0,
             0,
         )))
@@ -334,7 +351,7 @@ impl ToolExecutionComponent {
             [self.format_timer_text(), self.format_completion_time()]
                 .into_iter()
                 .flatten(),
-            "\n",
+            " ",
         );
         if timer_text.is_empty() {
             return None;
@@ -399,8 +416,7 @@ impl ToolExecutionComponent {
     }
 
     fn maybe_convert_images_for_kitty(&mut self) {
-        let capabilities = get_capabilities();
-        if capabilities.images != Some(ImageProtocol::Kitty) {
+        if get_capabilities().images != Some(ImageProtocol::Kitty) {
             return;
         }
         let Some(result) = &self.result else {
@@ -410,34 +426,52 @@ impl ToolExecutionComponent {
             .into_iter()
             .map(|image| (image.data.clone(), image.mime_type.clone()))
             .collect::<Vec<_>>();
-        for (index, (data, mime_type)) in images.iter().enumerate() {
-            if data.is_empty() || mime_type.is_empty() {
+        for (index, (source_data, source_mime_type)) in images.into_iter().enumerate() {
+            if source_data.is_empty() || source_mime_type.is_empty() || source_mime_type == "image/png" {
                 continue;
             }
-            if mime_type == "image/png" {
-                continue;
-            }
-            if self.converted_images.contains_key(&index) {
+            let cache_matches_source = self
+                .converted_images
+                .get(&index)
+                .is_some_and(|cached| cached.source_data == source_data && cached.source_mime_type == source_mime_type);
+            if cache_matches_source {
                 continue;
             }
             let component = self
                 .self_weak
                 .upgrade()
                 .expect("tool row was initialized by its constructor");
-            let data = data.clone();
-            let mime_type = mime_type.clone();
             tokio::task::spawn_local(async move {
                 // The source awaits Photon before decoding, even when its module is cached.
                 tokio::task::yield_now().await;
-                if let Some(converted) = convert_to_png(&data, &mime_type) {
-                    let request_render = {
-                        let mut component = component.borrow_mut();
-                        component.converted_images.insert(index, converted);
-                        component.update_display();
-                        component.request_render.clone()
-                    };
-                    request_render();
+                let Some(converted) = convert_to_png(&source_data, &source_mime_type) else {
+                    return;
+                };
+                let still_current = {
+                    let component = component.borrow();
+                    component.result.as_ref().is_some_and(|result| {
+                        image_blocks(&result.content)
+                            .get(index)
+                            .is_some_and(|image| image.data == source_data && image.mime_type == source_mime_type)
+                    })
+                };
+                if !still_current {
+                    return;
                 }
+                let request_render = {
+                    let mut component = component.borrow_mut();
+                    component.converted_images.insert(
+                        index,
+                        CachedConvertedImage {
+                            source_data,
+                            source_mime_type,
+                            converted,
+                        },
+                    );
+                    component.update_display();
+                    component.request_render.clone()
+                };
+                request_render();
             });
         }
     }
@@ -492,6 +526,63 @@ impl ToolExecutionComponent {
         lines
     }
 
+    fn is_settled_wait(&self) -> bool {
+        self.tool_name == "wait_agent"
+            && !self.is_partial
+            && !self.result.as_ref().is_some_and(|result| result.is_error)
+            && !self.expanded
+    }
+
+    fn render_mode(&self) -> ToolDisplayMode {
+        if self.tool_name == "wait_agent"
+            || self.tool_name == "end_turn"
+            || (self.hide_output && self.tool_name == "bash")
+        {
+            return ToolDisplayMode::Compact;
+        }
+        if self.has_renderer_definition() && self.get_render_shell() == RenderShell::SelfRender {
+            return ToolDisplayMode::SelfRender;
+        }
+        ToolDisplayMode::Default
+    }
+
+    fn should_hide_call_details(&self) -> bool {
+        self.hide_output && self.tool_name == "pyrun_eval"
+    }
+
+    fn render_compact_row(&mut self, width: usize) -> Vec<JsString> {
+        const PADDING_X: usize = 1;
+        let content_width = width.saturating_sub(PADDING_X * 2);
+        let margin = JsString::from(" ".repeat(PADDING_X.min(width)));
+        let title = with_theme(|theme| theme.fg(ThemeColor::ToolTitle, theme.bold(&self.tool_title)));
+        let timing = [self.format_timer_text(), self.format_completion_time()]
+            .into_iter()
+            .flatten()
+            .map(|text| with_theme(|theme| theme.fg(ThemeColor::Muted, text)))
+            .collect::<Vec<_>>();
+        let row = JsString::join(std::iter::once(title).chain(timing), " ");
+        let mut lines = vec![margin.clone() + &truncate_to_width_with(&row, content_width, "", false)];
+        let show_result = self.result.as_ref().is_some_and(|result| result.is_error) || self.expanded;
+        if show_result
+            && !self.hide_output
+            && let Some(result_component) = &self.result_renderer_component
+        {
+            let mut result_lines = result_component.borrow_mut().render(content_width);
+            while result_lines.first().is_some_and(|line| line.trim().is_empty()) {
+                result_lines.remove(0);
+            }
+            while result_lines.last().is_some_and(|line| line.trim().is_empty()) {
+                result_lines.pop();
+            }
+            lines.extend(
+                result_lines
+                    .into_iter()
+                    .map(|line| margin.clone() + &truncate_to_width_with(line, content_width, "", false)),
+            );
+        }
+        lines
+    }
+
     fn get_display_content(&self) -> Vec<TextOrImageContent> {
         let content = self
             .result
@@ -502,19 +593,23 @@ impl ToolExecutionComponent {
     }
 
     fn format_tool_execution(&self) -> JsString {
-        let mut text = with_theme(|theme| theme.fg(ThemeColor::ToolTitle, theme.bold(&self.tool_name)));
-        let content = js_json::stringify_lossless_pretty(&self.args);
-        if !content.is_empty() {
-            text.push_str("\n\n");
-            text.push_str(&content);
+        let mut text = with_theme(|theme| theme.fg(ThemeColor::ToolTitle, theme.bold(&self.tool_title)));
+        if !self.should_hide_call_details() {
+            let content = js_json::stringify_lossless_pretty(&self.args);
+            if !content.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(&content);
+            }
         }
-        if let Some(timer_text) = self.format_timer_text() {
+        let timing = JsString::join(
+            [self.format_timer_text(), self.format_completion_time()]
+                .into_iter()
+                .flatten(),
+            " ",
+        );
+        if !timing.is_empty() {
             text.push_str("\n");
-            text.push_str(&timer_text);
-        }
-        if let Some(completion) = self.format_completion_time() {
-            text.push_str("\n");
-            text.push_str(with_theme(|theme| theme.fg(ThemeColor::Muted, completion)));
+            text.push_str(with_theme(|theme| theme.fg(ThemeColor::Muted, &timing)));
         }
         if !self.hide_output {
             let output = self.get_text_output(&self.get_display_content());
@@ -550,7 +645,11 @@ impl ToolExecutionComponent {
                 self.content_box.borrow_mut().clear();
             }
 
-            let call_renderer = self.get_call_renderer();
+            let call_renderer = if self.should_hide_call_details() {
+                None
+            } else {
+                self.get_call_renderer()
+            };
             match call_renderer {
                 None => {
                     self.add_render_child(self.create_call_fallback());
@@ -587,6 +686,7 @@ impl ToolExecutionComponent {
         } else {
             self.content_text.borrow_mut().set_custom_bg_fn(Some(bg_fn));
             self.content_text.borrow_mut().set_text(self.format_tool_execution());
+            self.result_renderer_component = self.create_result_fallback();
         }
 
         for image in std::mem::take(&mut self.image_components) {
@@ -607,10 +707,12 @@ impl ToolExecutionComponent {
                     && !image.data.is_empty()
                     && !image.mime_type.is_empty()
                 {
-                    let converted = self.converted_images.get(&index);
-                    let image_data = converted.map_or(image.data.as_str(), |converted| converted.data.as_str());
+                    let converted = self.converted_images.get(&index).filter(|cached| {
+                        cached.source_data == image.data && cached.source_mime_type == image.mime_type
+                    });
+                    let image_data = converted.map_or(image.data.as_str(), |cached| cached.converted.data.as_str());
                     let image_mime_type =
-                        converted.map_or(image.mime_type.as_str(), |converted| converted.mime_type.as_str());
+                        converted.map_or(image.mime_type.as_str(), |cached| cached.converted.mime_type.as_str());
                     if capabilities.images == Some(ImageProtocol::Kitty) && image_mime_type != "image/png" {
                         continue;
                     }
@@ -646,7 +748,8 @@ impl ToolExecutionComponent {
 
     fn render_result_component(&mut self) -> Option<ComponentRef> {
         let Some(result_renderer) = self.get_result_renderer() else {
-            return self.create_result_fallback();
+            self.result_renderer_component = self.create_result_fallback();
+            return self.result_renderer_component.clone();
         };
         let result = self.result.as_ref()?;
         let rendered_result = AgentToolResult {
@@ -666,8 +769,8 @@ impl ToolExecutionComponent {
                 Some(component)
             }
             Err(_) => {
-                self.result_renderer_component = None;
-                self.create_result_fallback()
+                self.result_renderer_component = self.create_result_fallback();
+                self.result_renderer_component.clone()
             }
         }
     }
@@ -704,13 +807,18 @@ impl Component for ToolExecutionComponent {
         if self.invalidate_requested.swap(false, Ordering::SeqCst) {
             self.update_display();
         }
-        if self.hide_component {
+        if self.hide_component || self.is_settled_wait() {
             return Vec::new();
         }
-        if self.has_renderer_definition() && self.get_render_shell() == RenderShell::SelfRender {
-            return self.render_self_shell(width);
+        match self.render_mode() {
+            ToolDisplayMode::Compact => {
+                let mut lines = vec![JsString::default()];
+                lines.extend(self.render_compact_row(width));
+                lines
+            }
+            ToolDisplayMode::SelfRender => self.render_self_shell(width),
+            ToolDisplayMode::Default => self.container.render(width),
         }
-        self.container.render(width)
     }
 
     fn wants_input(&self) -> bool {

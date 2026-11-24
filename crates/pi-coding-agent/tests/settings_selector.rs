@@ -240,6 +240,19 @@ fn renders_the_settings_rows_in_source_order() {
 }
 
 #[test]
+fn hide_tool_output_description_names_hidden_commands_and_code() {
+    let mut component = selector(config(), Rc::new(Recorder::default()));
+    type_label(&mut component, "Hide tool output");
+    let output = plain(&mut component);
+
+    assert!(
+        output
+            .contains("Hide tool results, Bash commands, and Pyrun code; these tools keep only their name and timing"),
+        "updated description missing: {output:?}"
+    );
+}
+
+#[test]
 fn theme_submenu_previews_and_switches_to_automatic_mode() {
     let recorder = Rc::new(Recorder::default());
     let mut component = selector(config(), recorder.clone());

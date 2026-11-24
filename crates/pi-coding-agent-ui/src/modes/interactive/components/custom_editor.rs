@@ -226,7 +226,7 @@ impl CustomEditor {
         }
 
         if self.keybindings.matches(data, "app.interrupt") {
-            if !self.editor.is_showing_autocomplete() {
+            if !self.editor.is_showing_autocomplete() && !self.editor.is_history_search_active() {
                 let handler = self
                     .on_escape
                     .clone()

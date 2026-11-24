@@ -3,11 +3,24 @@ use std::fs;
 use std::path::Path;
 
 use pi_coding_agent::core::tools::path_utils::{
-    expand_path, path_exists, resolve_read_path, resolve_read_path_async, resolve_to_cwd,
+    expand_path, is_inside_git_repo, path_exists, resolve_read_path, resolve_read_path_async, resolve_to_cwd,
 };
 
 fn join(dir: &Path, name: &str) -> JsString {
     dir.join(name).to_str().expect("utf-8 test path").into()
+}
+
+#[tokio::test]
+async fn is_inside_git_repo_finds_git_markers_in_ancestors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let nested = root.join("src/nested");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    assert!(!is_inside_git_repo(&nested.to_string_lossy().into_owned().into()).await);
+
+    std::fs::write(root.join(".git"), "gitdir: /private/git-dir\n").unwrap();
+    assert!(is_inside_git_repo(&nested.to_string_lossy().into_owned().into()).await);
 }
 
 #[test]

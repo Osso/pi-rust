@@ -28,8 +28,8 @@ pub(super) fn sdk_string_prompt(text: pi_js_compat::js_json::JsString) -> JsValu
 }
 
 /// Without a selected account profile the source leaves CLAUDE_CONFIG_DIR to the
-/// inherited environment (index.ts:937, 2754); exporting the default ~/.claude makes
-/// Claude Code look for its global config inside that directory.
+/// inherited environment; exporting the default ~/.claude makes Claude Code look for
+/// its global config inside that directory.
 fn assert_inherited_config_dir(record: &JsValue) {
     let child = record
         .get("env")
@@ -60,16 +60,13 @@ async fn claude_bridge_sdk_launch_matches_offline_sdk_captures() {
     for (mode, golden) in [
         ("provider", include_str!("fixtures/sdk-launch-provider.json")),
         ("tools", include_str!("fixtures/sdk-launch-tools.json")),
-        ("ask", include_str!("fixtures/sdk-launch-ask.json")),
         ("summary", include_str!("fixtures/sdk-launch-summary.json")),
         ("summary-empty", include_str!("fixtures/sdk-launch-summary-empty.json")),
         ("debug", include_str!("fixtures/sdk-launch-debug.json")),
         ("configured", include_str!("fixtures/sdk-launch-configured.json")),
-        ("ask-read", include_str!("fixtures/sdk-launch-ask-read.json")),
-        ("ask-none", include_str!("fixtures/sdk-launch-ask-none.json")),
     ] {
         let (dir, config, _) = setup().await;
-        let bridge = BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+        let bridge = BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
         let mut context = Context {
             system_prompt: None,
             tools: None,
@@ -104,18 +101,7 @@ async fn claude_bridge_sdk_launch_matches_offline_sdk_captures() {
         launch.resume = Some("existing".into());
         launch.effort = Some("xhigh".into());
         launch.claude_dir = Some(dir.path().join("profile"));
-        if mode.starts_with("ask") {
-            launch.ask_mode = Some(
-                match mode {
-                    "ask-read" => "read",
-                    "ask-none" => "none",
-                    _ => "full",
-                }
-                .into(),
-            );
-            launch.effort = Some("max".into());
-            launch.isolated = true;
-        } else if mode.starts_with("summary") {
+        if mode.starts_with("summary") {
             launch.summary = true;
             launch.summary_system_prompt = Some(
                 js_json::parse_lossless(r#""summary \udfff""#)
@@ -216,88 +202,6 @@ async fn claude_bridge_sdk_launch_matches_offline_sdk_captures() {
 }
 
 #[tokio::test]
-async fn claude_bridge_sdk_askclaude_thinking_overrides_reach_child() {
-    use crate::core::{
-        auth_storage::AuthStorage, extensions::ExtensionRunner, model_registry::ModelRegistry,
-        session_manager::SessionManager,
-    };
-    use std::sync::{Arc, Mutex};
-    let (dir, _, loaded) = setup().await;
-    std::fs::write(dir.path().join(".fixture-record-launch"), "").unwrap();
-    let definition = loaded.extensions[0].read().tools["AskClaude"].definition.clone();
-    let cwd = pi_js_compat::js_json::JsString::from(dir.path().to_str().unwrap());
-    let models = Arc::new(
-        ModelRegistry::in_memory(AuthStorage::in_memory(
-            Vec::<(pi_js_compat::js_json::JsString, JsValue)>::new(),
-        ))
-        .unwrap(),
-    );
-    let session = SessionManager::in_memory(Some(&cwd), None).unwrap();
-    let runner = ExtensionRunner::new(
-        loaded.extensions,
-        loaded.runtime,
-        cwd,
-        Arc::new(Mutex::new(session)),
-        models,
-        None,
-    );
-    for (thinking, expected) in [
-        (None, None),
-        (Some("off"), None),
-        (Some("minimal"), Some("low")),
-        (Some("low"), Some("low")),
-        (Some("medium"), Some("medium")),
-        (Some("high"), Some("high")),
-        (Some("xhigh"), Some("max")),
-    ] {
-        let mut args = JsValue::object([
-            ("prompt", JsValue::String("record".into())),
-            ("mode", JsValue::String("none".into())),
-            ("isolated", JsValue::Bool(true)),
-            ("model", JsValue::String("claude-opus-5-5".into())),
-        ]);
-        if let Some(thinking) = thinking {
-            args.as_object_mut()
-                .unwrap()
-                .insert("thinking".into(), JsValue::String(thinking.into()));
-        }
-        let result = (definition.execute)("ask-sdk".into(), args, None, None, Some(runner.create_context()))
-            .await
-            .unwrap();
-        assert_ne!(
-            result
-                .details
-                .as_ref()
-                .and_then(|d| d.get("error"))
-                .and_then(JsValue::as_bool),
-            Some(true),
-            "{:?}",
-            result.content
-        );
-        // SDK query() writes a string prompt as this envelope (sdk.mjs:142 `mT`).
-        assert_eq!(
-            js_json::parse_lossless(std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap())
-                .unwrap(),
-            sdk_string_prompt("record".into())
-        );
-        let record =
-            js_json::parse_lossless(std::fs::read_to_string(dir.path().join(".fixture-launch.json")).unwrap()).unwrap();
-        assert_inherited_config_dir(&record);
-        let argv = record.get("argv").unwrap().as_array().unwrap();
-        let effort = argv
-            .iter()
-            .position(|v| v.as_string().is_some_and(|s| s == "--effort"))
-            .map(|i| argv[i + 1].as_string().unwrap().to_utf8().unwrap());
-        assert_eq!(effort.as_deref(), expected, "{thinking:?}");
-        assert_eq!(
-            argv.iter()
-                .any(|v| v.as_string().is_some_and(|s| s == "--thinking-display")),
-            expected.is_some()
-        );
-    }
-}
-
-#[tokio::test]
 async fn claude_bridge_sdk_runs_configured_js_cli_with_node() {
     let (dir, config, _) = setup().await;
     let script = dir.path().join("claude.mjs");
@@ -309,7 +213,7 @@ async fn claude_bridge_sdk_runs_configured_js_cli_with_node() {
     ))
     .unwrap();
     let executable = provider::executable_path(&settings, dir.path()).unwrap();
-    let bridge = BridgeProvider::new(settings, Ok(executable), "AskClaude".into());
+    let bridge = BridgeProvider::new(settings, Ok(executable));
     let launch = bridge
         .launch_options(
             &integration_tests::model(&config),
@@ -347,7 +251,7 @@ async fn claude_bridge_sdk_effort_honors_model_overrides_and_undefined_levels() 
         (Ultra, None, None),
     ] {
         let (dir, config, _) = setup().await;
-        let bridge = BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+        let bridge = BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
         let mut model = integration_tests::model(&config);
         model.thinking_level_map = mapping.map(|value| {
             [(ModelThinkingLevel::Xhigh, value.map(Into::into))]

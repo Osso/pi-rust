@@ -402,6 +402,7 @@ struct InteractiveOrchestrationControls {
 fn create_interactive_orchestration_controls(
     orchestration: Option<&FirstPartyOrchestration>,
     control_db_path: JsString,
+    owner_session_id: JsString,
 ) -> InteractiveOrchestrationControls {
     let Some(orchestration) = orchestration else {
         return InteractiveOrchestrationControls {
@@ -439,11 +440,13 @@ fn create_interactive_orchestration_controls(
     let cancel_multi_agent: CancelMultiAgent = Arc::new(move |agent_id| {
         let store = Arc::clone(&store);
         let handles = handles.clone();
+        let owner_session_id = owner_session_id.clone();
         Box::pin(async move {
             crate::bundled_extensions::agents_core::control_runtime::cancel_owned_agent_runtime(
                 &store,
                 &handles,
                 &agent_id,
+                &owner_session_id,
                 Some(&"cancelled interactively".into()),
             )
             .await
@@ -2156,6 +2159,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     });
     time(&"createRuntime".into(), TimingLabel::Main);
     let session_cwd = session_manager.get_cwd().clone();
+    let current_session_id = session_manager.get_session_id().to_owned();
     let runtime = create_agent_session_runtime(
         create_runtime,
         &session_cwd,
@@ -2313,7 +2317,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         } else {
             None
         };
-        let controls = create_interactive_orchestration_controls(orchestration.as_ref(), control_db_path.clone());
+        let controls = create_interactive_orchestration_controls(
+            orchestration.as_ref(),
+            control_db_path.clone(),
+            current_session_id,
+        );
         let options = InteractiveModeOptions {
             migrated_providers: migrations.migrated_auth_providers.clone(),
             model_fallback_message: model_fallback_message.clone(),

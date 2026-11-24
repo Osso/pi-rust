@@ -10,7 +10,11 @@ mod tool_support;
 
 use std::sync::{Arc, Mutex};
 
-use pi_coding_agent::core::extensions::types::{BoxFuture, HandlerError, NotifyType};
+use pi_coding_agent::core::event_bus::EventBus;
+use pi_coding_agent::core::extensions::types::{
+    BoxFuture, CloseTranscriptHandler, ExtensionEvent, HandlerError, NotifyType, SessionShutdownEvent,
+    SessionShutdownReason,
+};
 use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, read_session_metadata, write_session_metadata,
 };
@@ -552,6 +556,211 @@ fn archive_command_rejects_missing_control_db() {
 }
 
 #[tokio::test]
+async fn session_archive_delete_closes_transcript_child_before_quit() {
+    use pi_coding_agent::core::extensions::types::ExtensionContextActions;
+    use pi_coding_agent::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore};
+
+    let temp = TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap();
+    let db = temp.path().join("control.sqlite").display().to_string();
+    let mut manager = SessionManager::create(&JsString::from(cwd), Some(&JsString::from(cwd)), None).unwrap();
+    manager.persist_for_recovery().unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&JsString::from(&db)), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    let session_path = manager.get_session_file().unwrap().clone();
+    let session_id = manager.get_session_id().to_owned();
+    let manager = Arc::new(Mutex::new(manager));
+
+    let store = Arc::new(MultiAgentStore::new(Default::default()));
+    let child: AgentSnapshot = pi_js_compat::js_json::from_value(&json!({
+        "id":"worker","displayName":"Worker","agentType":"explore","lifecycle":"running","revision":1,
+        "createdAt":"2026-10-21T00:00:00.000Z","updatedAt":"2026-10-21T00:00:00.000Z","cwd":"/tmp",
+        "permission":{"policy":"on-request","narrowed":true},
+        "transcript":{"sessionId":"worker-session","path":"/tmp/worker-session.jsonl"}
+    }))
+    .unwrap();
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+    let child_json = pi_js_compat::js_json::to_value(&child).unwrap();
+    let mut oracle = oracle_for("packages/coding-agent/extensions/session-archive/src/index.ts");
+    let frozen = oracle.request(&json!({
+        "id":5,"extension":"session-archive","steps":[{
+            "op":"command","name":"delete","args":"","controlDbPath":db,
+            "sessionFile":session_path,"sessionId":session_id,"activeAgents":[child_json],
+            "confirmed":true,"closeAllResponse":[]
+        }]
+    }));
+    assert_eq!(frozen["ok"], pi_js_compat::js_json::JsValue::Bool(true), "{frozen:?}");
+
+    let ui = Arc::new(RecordingUi::default());
+    *ui.confirmed.lock().unwrap() = true;
+    let harness = Harness::load_full(
+        cwd,
+        Arc::clone(&manager),
+        ui,
+        Some(db.clone()),
+        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
+    )
+    .await;
+    let store_for_context = Arc::clone(&store);
+    let mut runner = harness.runner.clone();
+    runner
+        .bind_core(
+            support::actions(&harness.calls),
+            ExtensionContextActions {
+                get_multi_agent_store: Some(Arc::new(move || Some(Arc::clone(&store_for_context)))),
+                ..support::context_actions(&harness.calls, Some(db.clone()))
+            },
+            None,
+        )
+        .unwrap();
+
+    let request_data = Arc::new(Mutex::new(None));
+    let observed_request = Arc::clone(&request_data);
+    let store_for_close = Arc::clone(&store);
+    let subscription = harness.event_bus.on_request(
+        &"agents:close-all".into(),
+        Arc::new(move |request| {
+            *observed_request.lock().unwrap() = Some(request.data.clone());
+            if let Some(mut child) = store_for_close.get_agent(&"worker".into()) {
+                child.lifecycle = AgentLifecycle::Aborted;
+                child.revision += 1;
+                store_for_close
+                    .publish_lifecycle_coordinator_snapshot(&child)
+                    .map_err(|error| pi_js_compat::callback_error::CallbackError::new(error.message))?;
+            }
+            request.response = Some(Box::pin(async {
+                Ok(pi_js_compat::js_json::JsValue::Array(Vec::new()))
+            }));
+            Ok(())
+        }),
+    );
+
+    let handler = harness.command("delete").handler;
+    handler("".into(), runner.create_command_context()).await.unwrap();
+
+    let calls = harness.take_calls();
+    assert_eq!(calls_json(&calls), frozen["output"]["steps"][0]["calls"]);
+    assert_eq!(
+        calls.confirms,
+        vec![(
+            "Delete session?".into(),
+            "Close the 1 running child agent, delete the current session and its child agent sessions, then quit."
+                .into()
+        )]
+    );
+    assert_eq!(calls.shutdown, 1);
+    assert_eq!(
+        request_data.lock().unwrap().as_ref(),
+        Some(&frozen["output"]["steps"][0]["closeRequests"][0])
+    );
+    assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
+    assert!(std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+
+    let close_transcript: CloseTranscriptHandler = Arc::new(|| Box::pin(async {}));
+    let mut event = ExtensionEvent::SessionShutdown(SessionShutdownEvent {
+        reason: SessionShutdownReason::Quit,
+        target_session_file: None,
+        close_transcript: Some(close_transcript),
+    });
+    runner.emit(&mut event).await;
+    drop(subscription);
+    assert!(!std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+}
+
+#[tokio::test]
+async fn session_archive_keeps_session_when_closed_children_still_run() {
+    use pi_coding_agent::core::extensions::types::ExtensionContextActions;
+    use pi_coding_agent::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
+
+    let temp = TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap();
+    let db = temp.path().join("control.sqlite").display().to_string();
+    let mut manager = SessionManager::create(&JsString::from(cwd), Some(&JsString::from(cwd)), None).unwrap();
+    manager.persist_for_recovery().unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&JsString::from(&db)), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    let session_path = manager.get_session_file().unwrap().clone();
+    let manager = Arc::new(Mutex::new(manager));
+    let session_id = manager.lock().unwrap().get_session_id().to_owned();
+
+    let child: AgentSnapshot = pi_js_compat::js_json::from_value(&json!({
+        "id":"worker","displayName":"Worker","agentType":"explore","lifecycle":"running","revision":1,
+        "createdAt":"2026-10-21T00:00:00.000Z","updatedAt":"2026-10-21T00:00:00.000Z","cwd":"/tmp",
+        "permission":{"policy":"on-request","narrowed":true},
+        "transcript":{"sessionId":"worker-session","path":"/tmp/worker-session.jsonl"}
+    }))
+    .unwrap();
+    let store = Arc::new(MultiAgentStore::new(Default::default()));
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+    let child_json = pi_js_compat::js_json::to_value(&child).unwrap();
+    let mut oracle = oracle_for("packages/coding-agent/extensions/session-archive/src/index.ts");
+    let frozen = oracle.request(&json!({
+        "id":6,"extension":"session-archive","steps":[{
+            "op":"command","name":"delete","args":"","controlDbPath":db,
+            "sessionFile":session_path,"sessionId":session_id,"activeAgents":[child_json],
+            "confirmed":true,"closeAllResponse":[{"id":"worker","displayName":"Worker"}]
+        }]
+    }));
+    assert_eq!(frozen["ok"], pi_js_compat::js_json::JsValue::Bool(true), "{frozen:?}");
+
+    let ui = Arc::new(RecordingUi::default());
+    *ui.confirmed.lock().unwrap() = true;
+    let harness = Harness::load_full(
+        cwd,
+        Arc::clone(&manager),
+        ui,
+        Some(db.clone()),
+        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
+    )
+    .await;
+    let store_for_context = Arc::clone(&store);
+    let mut runner = harness.runner.clone();
+    runner
+        .bind_core(
+            support::actions(&harness.calls),
+            ExtensionContextActions {
+                get_multi_agent_store: Some(Arc::new(move || Some(Arc::clone(&store_for_context)))),
+                ..support::context_actions(&harness.calls, Some(db.clone()))
+            },
+            None,
+        )
+        .unwrap();
+    let response = pi_js_compat::js_json::to_value(&vec![child]).unwrap();
+    let request_data = Arc::new(Mutex::new(None));
+    let observed_request = Arc::clone(&request_data);
+    let _subscription = harness.event_bus.on_request(
+        &"agents:close-all".into(),
+        Arc::new(move |request| {
+            *observed_request.lock().unwrap() = Some(request.data.clone());
+            let response = response.clone();
+            request.response = Some(Box::pin(async move { Ok(response) }));
+            Ok(())
+        }),
+    );
+
+    let handler = harness.command("delete").handler;
+    handler("".into(), runner.create_command_context()).await.unwrap();
+
+    let calls = harness.take_calls();
+    assert_eq!(calls_json(&calls), frozen["output"]["steps"][0]["calls"]);
+    assert_eq!(calls.shutdown, 0);
+    assert_eq!(
+        calls.notify,
+        vec![(
+            "Could not close Worker; the session was not deleted.".into(),
+            Some(NotifyType::Error)
+        )]
+    );
+    assert_eq!(
+        request_data.lock().unwrap().as_ref(),
+        Some(&frozen["output"]["steps"][0]["closeRequests"][0])
+    );
+    assert!(std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+}
+
+#[tokio::test]
 async fn session_archive_command_branches_match_frozen() {
     use pi_coding_agent::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
     use pi_coding_agent::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
@@ -710,7 +919,7 @@ async fn session_archive_command_branches_match_frozen() {
         .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
             reason: SessionShutdownReason::Quit,
             target_session_file: None,
-            close_transcript: None,
+            close_transcript: Some(Arc::new(|| Box::pin(async {}))),
         }))
         .await;
     assert!(!std::path::Path::new(&path.to_utf8().expect("utf-8 test path")).exists());

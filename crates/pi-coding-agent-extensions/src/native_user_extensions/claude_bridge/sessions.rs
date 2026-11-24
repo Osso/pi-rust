@@ -277,19 +277,6 @@ impl SessionStore {
         }
     }
 
-    pub fn sync_ask(
-        &mut self,
-        key: &JsString,
-        context: &Context,
-        cwd: &Path,
-        model: &str,
-    ) -> Result<Option<String>, CallbackError> {
-        if let Some(mirror) = self.mirrors.get(key) {
-            return Ok(Some(mirror.id.clone()));
-        }
-        self.sync(key, context, cwd, model, false)
-    }
-
     pub(super) fn mirror_id(&self, key: &JsString) -> Option<&str> {
         self.mirrors.get(key).map(|m| m.id.as_str())
     }
@@ -328,7 +315,6 @@ impl SessionStore {
         context: &Context,
         cwd: &Path,
         model: &str,
-        provider: bool,
     ) -> Result<Option<String>, CallbackError> {
         let mut start = context.messages.len();
         while start > 0 && matches!(context.messages[start - 1], Message::User(_)) {
@@ -407,7 +393,7 @@ impl SessionStore {
             Some(m) => m.id.clone(),
             None => session_records::new_id()?,
         };
-        let report = convert::convert_messages_report(prior, provider)?;
+        let report = convert::convert_messages_report(prior)?;
         if let Some(logs) = &self.verification_logs {
             logs.debug_conversion(prior.len(), &report)?;
         }
@@ -587,7 +573,7 @@ mod persistence_read_tests {
             messages: js_json::from_value(&messages).unwrap(),
         };
         let id = store
-            .sync(&key, &context, &root, "m", true)
+            .sync(&key, &context, &root, "m")
             .expect("query preparation must proceed")
             .unwrap();
         assert_ne!(id, old_id);
@@ -595,11 +581,7 @@ mod persistence_read_tests {
         assert_eq!(session_records::read_records(&path).unwrap().len(), 2);
 
         let (peer, config, _) = super::super::integration_tests::setup().await;
-        let bridge = super::super::provider::BridgeProvider::new(
-            JsValue::Null,
-            Ok(peer.path().join("claude")),
-            "AskClaude".into(),
-        );
+        let bridge = super::super::provider::BridgeProvider::new(JsValue::Null, Ok(peer.path().join("claude")));
         *bridge.sessions.lock().unwrap() = Ok(store);
         let mut options = pi_ai::request::SimpleStreamOptions::default();
         options.stream.cwd = Some(root.to_str().unwrap().into());

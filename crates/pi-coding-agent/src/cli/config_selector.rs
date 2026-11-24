@@ -57,7 +57,8 @@ pub fn select_config(
         let ui = Rc::clone(&ui);
         Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>
     };
-    let terminal_height = ui.terminal().borrow().rows();
+    let terminal = Rc::clone(&ui.terminal());
+    let get_terminal_rows = Rc::new(move || terminal.borrow().rows());
 
     let selector = ConfigSelectorComponent::new(ComponentOptions {
         resolved_paths: options.resolved_paths,
@@ -71,7 +72,7 @@ pub fn select_config(
             let _ = exit_sender.send(SelectConfigOutcome::Exit);
         }),
         request_render: Rc::clone(&request_render),
-        terminal_height: Some(terminal_height),
+        get_terminal_rows,
     })?;
     let selector: ComponentRef = Rc::new(RefCell::new(selector));
     ui.add_child(Rc::clone(&selector));

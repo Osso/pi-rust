@@ -766,6 +766,40 @@ fn custom_editor_routes_app_actions_and_interrupt() {
 }
 
 #[test]
+fn custom_editor_escape_cancels_history_search_before_app_interrupt() {
+    use std::cell::Cell;
+
+    theme();
+    let directory = tempfile::tempdir().expect("temporary control database directory");
+    let database_path = directory.path().join("control.sqlite");
+    let mut editor = CustomEditor::new(
+        std::rc::Rc::new(TestHost),
+        get_editor_theme(),
+        app_keybindings(),
+        CustomEditorOptions {
+            prompt_history_control_db_path: Some(JsString::from(database_path.to_string_lossy().into_owned())),
+            ..Default::default()
+        },
+    )
+    .expect("editor");
+    editor
+        .add_to_history(&JsString::from("check tests"))
+        .expect("persist history");
+    editor.set_text(&JsString::from("check"));
+
+    let escapes = std::rc::Rc::new(Cell::new(0));
+    let escape_sink = escapes.clone();
+    editor.on_escape = Some(std::rc::Rc::new(move || escape_sink.set(escape_sink.get() + 1)));
+    editor.handle_input(&JsString::from("\u{12}"));
+    assert!(editor.editor().is_history_search_active());
+    editor.handle_input(&JsString::from("\u{1b}"));
+
+    assert!(!editor.editor().is_history_search_active());
+    assert_eq!(editor.get_text(), "check");
+    assert_eq!(escapes.get(), 0);
+}
+
+#[test]
 fn custom_editor_exits_only_when_empty() {
     use std::cell::Cell;
 

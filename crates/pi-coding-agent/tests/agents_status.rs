@@ -64,6 +64,9 @@ fn status_tree_and_rendering_match_frozen_for_widths_lifecycles_and_linger() {
             AgentLifecycle::Cancelling,
             "2026-10-25T00:00:16.000Z",
         ),
+        agent("extra1", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z"),
+        agent("extra2", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z"),
+        agent("extra3", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z"),
     ];
     agents[0].model = Some(
         pi_js_compat::js_json::from_value(

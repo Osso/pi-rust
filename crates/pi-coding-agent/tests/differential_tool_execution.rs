@@ -250,6 +250,13 @@ fn native(request: &Value) -> Value {
 fn base_request(steps: Vec<Value>) -> Value {
     json!({"name":"unknown_tool","definition":"none","call":false,"result":false,"throwCall":false,"throwResult":false,"emptyCall":false,"colors":colors(),"argsJson":r#"{"9":9,"text":"\ud800"}"#,"options":{},"width":100,"steps":steps})
 }
+fn named_case(name: &str, args_json: &str, options: Value, steps: Vec<Value>) -> Value {
+    let mut case = base_request(steps);
+    case["name"] = json!(name);
+    case["argsJson"] = json!(args_json);
+    case["options"] = options;
+    case
+}
 fn steps() -> Vec<Value> {
     vec![
         json!({"op":"complete"}),
@@ -327,6 +334,65 @@ fn whole_tool_render_sequences_match_frozen() {
             cases.push(case);
         }
     }
+    cases.push(named_case(
+        "wait_agent",
+        "{}",
+        json!({}),
+        vec![
+            json!({"op":"start","at":1700000000000.0,"live":false}),
+            json!({"op":"result","json":r#"{"content":[{"type":"text","text":"successful wait"}],"isError":false}"#,"partial":false,"at":1700000002000.0}),
+        ],
+    ));
+    cases.push(named_case(
+        "wait_agent",
+        "{}",
+        json!({"hideOutput":true}),
+        vec![
+            json!({"op":"result","json":r#"{"content":[{"type":"text","text":"private status error"}],"isError":true}"#,"partial":false,"at":1700000002000.0}),
+        ],
+    ));
+    cases.push(named_case(
+        "end_turn",
+        r#"{"reason":"done"}"#,
+        json!({}),
+        vec![
+            json!({"op":"start","at":1700000000000.0,"live":false}),
+            json!({"op":"result","json":r#"{"content":[{"type":"text","text":"expanded result"}],"isError":false}"#,"partial":false,"at":1700000002000.0}),
+            json!({"op":"expanded","value":true}),
+        ],
+    ));
+    cases.push(named_case(
+        "bash",
+        r#"{"command":"private bash command"}"#,
+        json!({"hideOutput":true}),
+        vec![
+            json!({"op":"start","at":1700000000000.0,"live":false}),
+            json!({"op":"result","json":r#"{"content":[{"type":"text","text":"private bash failure"}],"isError":true}"#,"partial":false,"at":1700000002000.0}),
+            json!({"op":"hide","value":false}),
+        ],
+    ));
+    cases.push(named_case(
+        "pyrun_eval",
+        r#"{"code":"print('private Pyrun code')"}"#,
+        json!({"hideOutput":true}),
+        vec![
+            json!({"op":"result","json":r#"{"content":[{"type":"text","text":"private Pyrun result"}],"details":{"executed":"private Pyrun code"},"isError":true}"#,"partial":false,"at":1700000002000.0}),
+            json!({"op":"hide","value":false}),
+        ],
+    ));
+    cases.push(named_case(
+        "custom_tool",
+        "{}",
+        json!({"hideOutput":true}),
+        vec![
+            json!({"op":"start","at":1700000000000.0,"live":false}),
+            json!({"op":"result","json":r#"{"content":[],"isError":false}"#,"partial":false,"at":1700000012345.5}),
+        ],
+    ));
+    let osc52 = "\x1b]52;c;ZXZpbA==\x07";
+    let controlled_name = format!("evil{osc52}_tool");
+    cases.push(named_case(&controlled_name, "{}", json!({}), Vec::new()));
+
     let mut oracle = oracle::TsOracle::spawn("tool-execution-oracle.mts", "packages/coding-agent/src");
     let mut failures = Vec::new();
     for (index, case) in cases.iter().enumerate() {
@@ -495,13 +561,7 @@ async fn image_native(request: &Value) -> Value {
     if request["drop"].as_bool().unwrap() {
         component.take();
     }
-    let expected = if kind != "gif" {
-        0
-    } else if replace {
-        1
-    } else {
-        2
-    };
+    let expected = if kind != "gif" || replace { 0 } else { 2 };
     if expected == 0 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }

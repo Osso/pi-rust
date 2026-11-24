@@ -4,6 +4,14 @@ Source: `packages/coding-agent/extensions/agents-core/src/runtime.ts`, 3,326 lin
 
 Whole-module audit completed 2026-10-25 under the approved lighter-proof rule. The runtime row is **done** within the user-observable parity scope. No realistic branch remains open in the factory, browser, registry, archive, artifact-root, cancellation-timeout or recovery audit. Non-persistence closure is source reading plus existing tests; the [control-DB reciprocal proof](session-control-db.md) and [runtime mailbox acceptance proof](runtime-mailbox-acceptance.md) remain separate, unchanged authorities. This is not a workspace-wide acceptance claim.
 
+## Re-pin delta: `control.ts` and close-all IPC (258073c32)
+
+`control.ts` extracts the existing cancellation/steering helpers and adds three observable cancellation branches: an inactive agent succeeds with the frozen “already <lifecycle>; nothing to cancel” text; an active `waiting_for_input` agent without a local runtime acquires attached ownership and is marked aborted; `/delete` can ask the runtime to close active transcript-backed agents. Rust maps these to `cancel_owned_agent_runtime`, `close_idle_agent_without_runtime`, `describe_cancellation`, `running_child_agents`, `close_all_agents`, and `register_close_all_agents_event`.
+
+The close event is `agents:close-all`. The request fields are `ownerSessionId` and `reason`; its claimed response is the list of agents still running after cancellation. Rust uses `EventRequest` so the listener claims synchronously and returns the frozen snapshot list asynchronously. It removes the subscription on session shutdown.
+
+Proof: `agents_core_runtime::cancel_agent_reports_finished_agent_without_mutating_it`; `agents_core_runtime::close_all_agents_event_claim_closes_idle_transcript_child` uses the current session's persisted child/owner state and the real registered event listener. `bundled_extensions_commands::session_archive_delete_closes_transcript_child_before_quit` and `session_archive_keeps_session_when_closed_children_still_run` compare the request payload and both response outcomes to the current-pin TypeScript oracle. The focused session-archive target passes 7/7 tests; the close-all event test passes 1/1.
+
 ## Reciprocal extension persistence (2026-10-26)
 
 | Boundary | Behavioral proof |
@@ -22,7 +30,7 @@ Line ranges below refer only to the frozen runtime. Native split filenames are i
 
 ### Contracts, schemas and helpers (1–455)
 
-- Schemas, parameter/detail records, factory contracts, owned runtimes, handles and notification registrations map to `shared.rs`, `runtime.rs`, `session_factories.rs`, `spawn_attach_runtime.rs`, `control_runtime.rs`, `registration.rs` and `dispatch_runtime.rs`. Existing registration differential checks the full tool/command metadata and ordering, including set_agent_model and question relay registration.
+- Schemas, parameter/detail records, factory contracts, owned runtimes, handles and notification registrations map to `shared.rs`, `runtime.rs`, `session_factories.rs`, `spawn_attach_runtime.rs`, `control_runtime.rs`, `registration.rs` and `dispatch_runtime.rs`. Existing registration differential checks the full tool/command metadata and ordering, including set_agent_model and question relay registration. The 258073c32 registration deltas replace the three `spawn_agent` prompt guidelines with four child/main-session-scoped strings and add descriptions to `attach_session_agent` name/path/sessionId schema fields. `differential_agents_core_deterministic::registration_metadata_matches_the_pinned_typescript_registration` passes 1/1.
 - `createMultiAgentRuntimeHandles`, `resolveSelectedSessionMutationTarget` and `artifactRootForStore` map to `runtime.rs`; live targets delegate to the bound child mutation surface. [Model-tool proof](agent-model-tool.md) covers inactive, detached and missing/live target selection. Artifact roots are held per store with weak ownership and registered by either production factory; terminal publication and wait reconciliation use that root, not the session directory.
 - `result`, `emptyResult`, `errorResult`, `emptyAgent` and the three empty-message constructors map to `tool_results.rs`, `shared.rs`, `runtime_utils.rs`, `control_runtime.rs` and `mailbox_runtime.rs`. errorResult deliberately omits isError; explicit route errors retain their separate flag. Epoch timestamps and empty IDs match frozen literals.
 - `validateGoalObjective`, production-factory detection and prompt diagnostics map to `session_factories.rs`: JS trim, 10,000 UTF-16 units, empty/oversize messages, production-only public validation. Rust uses the factory's production marker rather than a JS Symbol. Human text and argument JSON retain JsString/JsValue.
@@ -82,6 +90,10 @@ Proof: real spawn and terminal-notification tests, transcript-failure-before-pro
 Send/contact-parent/current-sender helpers, failed transport handling, mirror binding/disposal, pending lifecycle scans, store references, recipient routing and empty direct/parent messages map to `mailbox_runtime.rs`. The audit covers identity-unavailable, local parent/child, explicit session mismatch, main/supervisor, remote relay, missing transport, durable failed status, local-only model-tool callback and exact target-bearing error/success text. Transport rows refer to canonical store content, never copied bodies. Lifecycle mirroring uses frozen detached/suppressTerminalNotification gating, not an extra transport scan. Parent routing uses runtime parent identity, not old transcript headers. Observer failures return to the store's existing diagnostic boundary.
 
 Proof: runtime canonical mailbox delivery/parent-contact/callback/route-error/empty-session/parent-header/detached-mirror tests, drift observer regression and existing deterministic registration/list cases. [Route](session-message-route.md), [mailbox-tool](mailbox-tools.md), [control DB](session-control-db.md) and [mailbox acceptance](runtime-mailbox-acceptance.md) retain frozen bidirectional persistence proof. Storage algorithms were not changed in this lane.
+
+The 258073c32 messaging delta rejects a completed direct child before it can mutate either mailbox. The direct and explicit-session routes return the exact closed-agent error and leave both queues unchanged. `agents_core_runtime::send_agent_message_rejects_completed_direct_child_without_queueing` passes 1/1. Storage-side main-child addressing is assigned to the storage2 lane.
+
+`agents_core_runtime::main_route_rejects_attached_child_session_and_keeps_direct_child_delivery` passes 1/1. It proves queued offline main delivery, rejection of `main`/`supervisor` after a child-only listener appears, unchanged queues on rejection, and continued child-ID delivery.
 
 ### Wait notifications and coordination (2138–2524)
 

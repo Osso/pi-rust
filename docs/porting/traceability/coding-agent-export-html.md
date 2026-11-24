@@ -4,7 +4,7 @@ Rust: `crates/pi-coding-agent-tools/src/core/export_html/index.rs` (templates em
 from `src/core/export_html/templates/`). Tests: `tests/export_html.rs`,
 `tests/differential_export_html.rs`.
 
-Whole-module audit closed 2026-10-25. [Current proof](../ext-api-repin-proof.md) renews exact three-theme HTML, asset override/missing-asset, custom tool truthiness, live/file output-path and write-error contracts; it supersedes historical pending labels.
+Whole-module audit closed 2026-10-25. The [2026-10-25 proof](../ext-api-repin-proof.md) records that revision's three-theme HTML, asset override/missing-asset, custom-tool truthiness, live/file output-path and write-error contracts. Re-pin delta evidence is listed below.
 
 Historical export proof: commit `532f7d12cd19235081bd4d6e425bde185652d86f`. Current target is the [common source lock](../source-lock.json); frozen4f9 storage-edge evidence below does not renew this entire historical export matrix.
 
@@ -44,33 +44,27 @@ parent-invoked. This repairs fixture setup; it does not renew unrelated rows.
 | `TEMPLATE_RENDERED_TOOLS` | `TEMPLATE_RENDERED_TOOLS` | live-session export (custom calls absent) |
 | `preRenderCustomTools` | `pre_render_custom_tools` | live-session export; `tool_renderer.rs` |
 | in-memory / empty / missing-file errors | `ExportError` messages | `rejects_in_memory_sessions`, differential missing file |
-| default output name `APP_NAME-session-<basename>.html` | `output_path_or_default` | child-isolated `differential_export_probe`: live/file, absent/empty/explicit string options and write failure, exact returned path and HTML |
+| default output name `APP_NAME-session-<basename>.html` | `default_output_path` | child-isolated `differential_export_probe`: live/file and absent/empty/explicit path options |
+| live output path: `resolvePath(outputPath ?? default, sm.getCwd())` | `session_output_path` | current-pin `differential_export_probe`: live absent/empty/explicit paths and write failure |
+| file output path: truthy explicit path is normalized; otherwise default remains relative | `output_path_or_default` | current-pin `differential_export_probe`: file absent/empty/explicit paths |
 
 ## Embedded assets
 
 Per-file byte identity, inclusion constants, runtime output wiring and current named pass evidence live in [asset traceability](export-html-assets.md).
 
-## `tool-renderer.ts`
+The ANSI converter has its own [traceability](export-html-ansi-to-html.md), as does the [tool renderer](export-html-tool-renderer.md).
 
-Rust: `crates/pi-coding-agent-tools/src/core/export_html/tool_renderer.rs`. Tests:
-`tests/tool_renderer.rs` (9 tests, including the ported whitespace test).
+## Re-pin 258073c32
 
-| TypeScript | Rust | Tests |
-|---|---|---|
-| `ToolHtmlRendererDeps` | `ToolHtmlRendererDeps` | every test |
-| `createToolHtmlRenderer` | `create_tool_html_renderer` | every test |
-| `isBlankRenderedLine` / `trimRenderedResultLines` | same names | `trims_tui_spacing_lines_from_custom_tool_result_html` |
-| render-call cache + last component | `rendered_call_components` | `passes_args_and_previous_component_identity` |
-| render-result collapsed/expanded cache | `rendered_result_components` | `omits_...`, `includes_...` |
-| `renderedStates` / `renderedArgs` | `rendered_states` / `rendered_args` | `shares_render_state_between_calls` |
-| missing renderer → `undefined` | `Option::None` | `returns_none_without_a_custom_renderer` |
-| `catch` → `undefined` | native tool renderer handles its fallible callbacks and returns None | owning tool-renderer behavior tests |
-| default width 100 | `width.unwrap_or(100)` | `renders_call_html_with_the_default_width` |
-
-The renderer is `Rc`-based (like `ComponentRef`) and therefore not `Send`; the
-TypeScript object is likewise single-threaded. `ToolRenderContext.args` is
-`Value::Null` before the first `renderCall`, while the source value is
-`undefined`.
+`session_output_path` now resolves live-export paths from `SessionManager.get_cwd()`.
+This rule is not shared with `exportFromFile`: that function keeps its separate
+truthy-output-path normalization and relative default. The child-isolated current
+pin probe covers both functions with absent, empty and explicit output paths.
+`differential_export_from_file_matches_byte_for_byte` passes for all three
+export themes; `differential_read_line_range_in_html_preview_matches_frozen`
+passes for numeric-string ranges. Viewer-asset behavior tests exercise the
+current template in Node for cleared labels, custom-result branch filtering,
+custom-result images, custom-message text blocks and a 20,000-entry tree.
 
 ## Gaps / deviations
 - Default output names and relative output paths are tested in the standalone target's isolated child cwd; no parent process cwd is changed.

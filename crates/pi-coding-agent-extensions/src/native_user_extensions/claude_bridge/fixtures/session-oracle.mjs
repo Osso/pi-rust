@@ -1,4 +1,4 @@
-// Offline source oracle. Arguments: copied snapshot convert.ts, cc-session-io, input.json.
+// Offline source oracle. Arguments: byte-identical pinned convert.ts copy, cc-session-io, input.json.
 // Originals remain read-only. No account or network is used.
 import { readFileSync } from "node:fs";
 import crypto from "node:crypto";
@@ -20,7 +20,6 @@ const sessionIo = await import(pathToFileURL(process.argv[3]));
 const input = JSON.parse(readFileSync(process.argv[4], "utf8"));
 const toolMap = new Map(["read", "bash"].map(name => [name, `mcp__custom-tools__${name}`]));
 const provider = convert.convertPiMessages(input, toolMap).anthropicMessages;
-const ask = convert.convertPiMessages(input).anthropicMessages;
 const session = new sessionIo.Session({ sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", projectPath: "/fixture/project", jsonlPath: "/unused", cwd: "/fixture/project", model: "claude-opus-5-5[1m]" });
 session.importMessages(provider);
-console.log(JSON.stringify({ source: "38d84cb549cce66dd76d45a5020d132f74780393", input, provider, ask, repaired: sessionIo.repairToolPairing(provider), records: session.records, jsonl: sessionIo.serializeJsonl(session.records) }));
+console.log(JSON.stringify({ source: "258073c32c31095f6c887f64585f3820893aa130", input, provider, repaired: sessionIo.repairToolPairing(provider), records: session.records, jsonl: sessionIo.serializeJsonl(session.records) }));

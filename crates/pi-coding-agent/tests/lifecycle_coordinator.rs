@@ -509,9 +509,15 @@ async fn cancelling_tree_suppresses_detached_descendants_but_not_root() {
     );
     store.publish_lifecycle_coordinator_snapshot(&root).unwrap();
     store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
-    let cancelled = cancel_owned_agent_runtime(&store, &create_multi_agent_runtime_handles(), &root.id, None)
-        .await
-        .unwrap();
+    let cancelled = cancel_owned_agent_runtime(
+        &store,
+        &create_multi_agent_runtime_handles(),
+        &root.id,
+        &"owner-session".into(),
+        None,
+    )
+    .await
+    .unwrap();
     assert!(matches!(cancelled, CancelReservedAgentResult::Ok { .. }));
     let persisted_child = read_multi_agent_agent(&db, SESSION_PATH, &child.id).unwrap().unwrap();
     assert_eq!(

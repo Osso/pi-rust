@@ -5,9 +5,18 @@ use futures_util::FutureExt;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::extensions::types::*;
-use pi_coding_agent::core::session_control_db::{get_control_db_path, list_runtime_mailbox_messages};
-use pi_coding_agent::core::tools::ask_questions::AskQuestionsTool;
-use pi_js_compat::js_json::{JsString, JsValue as Value};
+use pi_coding_agent::core::session_control_db::{
+    RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, SupervisorReplyRoute, SupervisorRequest,
+    SupervisorRequestKind, SupervisorRequestStatus, claim_next_supervisor_request, complete_supervisor_request,
+    get_control_db_path, list_runtime_mailbox_messages, read_supervisor_request, register_runtime_mailbox_listener,
+};
+use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use pi_coding_agent::core::tools::ask_questions::{
+    AskQuestionsTool, Question, ask_questions_in_ui, read_queued_question_answers, read_queued_question_request_id,
+};
+use pi_coding_agent::supervisor::mail::send_supervisor_reply;
+use pi_js_compat::abort::AbortController;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
 use pi_js_compat::{js_json, js_json as json};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -118,6 +127,90 @@ async fn ctx(ui: Arc<Ui>) -> ExtensionContext {
         .await
         .1
 }
+
+static SUPERVISOR_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct PrivateKbEnv {
+    previous: Option<JsString>,
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+}
+impl PrivateKbEnv {
+    async fn set(path: &JsString) -> Self {
+        let lock = SUPERVISOR_ENV_LOCK.lock().await;
+        let previous = pi_js_compat::process_env::get_native("PI_KB_DIR");
+        let path = path.to_utf8().expect("private KB path is Unicode");
+        pi_js_compat::process_env::set("PI_KB_DIR", &path);
+        Self { previous, _lock: lock }
+    }
+}
+impl Drop for PrivateKbEnv {
+    fn drop(&mut self) {
+        if let Some(previous) = self.previous.take() {
+            let previous = previous.to_utf8().expect("previous KB path is Unicode");
+            pi_js_compat::process_env::set("PI_KB_DIR", &previous);
+        } else {
+            pi_js_compat::process_env::remove("PI_KB_DIR");
+        }
+    }
+}
+
+fn supervisor_settings() -> Arc<Mutex<SettingsManager>> {
+    let mut supervisor = JsObject::new();
+    supervisor.insert("sessionId".into(), Value::String("supervisor-session".into()));
+    let mut settings = JsObject::new();
+    settings.insert("supervisor".into(), Value::Object(supervisor));
+    Arc::new(Mutex::new(SettingsManager::in_memory(
+        settings,
+        SettingsManagerCreateOptions::default(),
+    )))
+}
+
+fn register_supervisor_mailbox(db: &JsString, session_id: &JsString) {
+    register_runtime_mailbox_listener(
+        db,
+        &RuntimeMailboxAddress {
+            agent_id: None,
+            session_id: session_id.clone(),
+        },
+        std::process::id(),
+        None,
+        RuntimeMailboxRegistrationOptions::default(),
+    )
+    .unwrap();
+}
+
+async fn wait_for_question_request(db: &JsString) -> SupervisorRequest {
+    let claim_token = JsString::from("supervisor-worker");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(request) = claim_next_supervisor_request(db, &claim_token).unwrap() {
+                return request;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Supervisor question request arrived")
+}
+
+fn supervisor_question_route(request: &SupervisorRequest) -> SupervisorReplyRoute {
+    js_json::from_value(request.reply_to.as_ref().expect("routed Supervisor request")).unwrap()
+}
+
+fn send_supervisor_question_reply(db: &JsString, request: &SupervisorRequest, response: &Value) {
+    let route = supervisor_question_route(request);
+    let mut reply = JsObject::new();
+    reply.insert("requestKind".into(), Value::String("question".into()));
+    reply.insert("response".into(), response.clone());
+    send_supervisor_reply(db, &"supervisor-session".into(), &route, &reply).unwrap();
+}
+
+fn answer_supervisor_question(db: &JsString, request: &SupervisorRequest, response: &Value) {
+    let claim_token = request.claim_token.as_ref().expect("claimed Supervisor request");
+    complete_supervisor_request(db, request.id, claim_token, response).unwrap();
+    send_supervisor_question_reply(db, request, response);
+}
+
 #[tokio::test]
 async fn explicit_boolean_is_required_before_ui_or_question_validation() {
     let context = tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
@@ -189,9 +282,16 @@ async fn blocking_panels_match_frozen_answers_for_real_keystrokes() {
             result.details.as_ref().unwrap()["cancelled"],
             json!(expected["result"]["cancelled"])
         );
+        let expected_tool_text = if expected["result"]["cancelled"] == json!(true)
+            && expected["result"]["answers"]["First?"] == json!("partial")
+        {
+            json!("Questions cancelled; answers given so far:\n- First? → partial")
+        } else {
+            expected["toolText"].clone()
+        };
         assert_eq!(
             js_json::to_value(&result.content).unwrap()[0]["text"],
-            expected["toolText"],
+            expected_tool_text,
             "answer enumeration for {questions:?}"
         );
         let strip = pi_coding_agent::utils::ansi::strip_ansi;
@@ -371,6 +471,9 @@ async fn nonblocking_answers_and_cancellation_arrive_via_correlated_inbox() {
         .to_utf8()
         .expect("fixture control path is scalar");
     let ui = Ui::new(vec![keys(&["answer", "\r"]), keys(&["\u{1b}"])]);
+    let controller = AbortController::new();
+    controller.abort(None);
+    let signal = controller.signal();
     let context = tool_context::TestContextBuilder::new(root, tool_context::persisted_session(root, root, "session"))
         .mode(ExtensionMode::Tui)
         .ui(ui.clone())
@@ -383,7 +486,7 @@ async fn nonblocking_answers_and_cancellation_arrive_via_correlated_inbox() {
             .execute(
                 id.into(),
                 json!({"blocking":false,"questions":[{"question":"Free?"}]}),
-                None,
+                Some(signal.clone()),
                 None,
                 Some(context.clone()),
                 None,
@@ -407,7 +510,315 @@ async fn nonblocking_answers_and_cancellation_arrive_via_correlated_inbox() {
         "User answered questions (request one):\n- Free? → answer"
     );
     assert_eq!(messages[1].body, "Questions cancelled (request two)\n");
+    let session = JsString::from("session");
+    assert_eq!(
+        read_queued_question_request_id(&messages[0], &session),
+        Some("one".into())
+    );
+    assert_eq!(
+        read_queued_question_answers(&messages[0], &session),
+        Some(messages[0].body.clone())
+    );
+    assert_eq!(
+        read_queued_question_request_id(&messages[1], &session),
+        Some("two".into())
+    );
+    assert_eq!(read_queued_question_answers(&messages[1], &session), None);
 }
+
+#[tokio::test]
+async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().expect("utf-8 test path");
+    let kb = dir.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().expect("utf-8 test path"))).await;
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let session = JsString::from("main-session");
+    register_supervisor_mailbox(&db, &session);
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new(root, tool_context::in_memory_session(root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let params = json!({
+        "blocking":true,
+        "questions":[{"question":"Question?","options":[{"label":"One","preview":"first preview"},{"label":"Two"}]}],
+        "metadata":{"origin":"question-test"}
+    });
+    let running_context = context.clone();
+    let task = tokio::spawn(async move {
+        AskQuestionsTool::new()
+            .execute(
+                "supervisor-answer".into(),
+                params,
+                None,
+                None,
+                Some(running_context),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.entered.notified())
+        .await
+        .expect("local panel opened");
+
+    let request = wait_for_question_request(&db).await;
+    assert_eq!(request.sender_session_id, session);
+    assert_eq!(
+        request.project_id,
+        std::path::Path::new(root).file_name().unwrap().to_str().unwrap()
+    );
+    let route = supervisor_question_route(&request);
+    assert_eq!(route.session_id, session);
+    assert!(route.agent_id.is_none());
+    assert_eq!(route.request_id, "supervisor-answer");
+    assert!(route.host.is_none());
+    assert_eq!(request.kind, SupervisorRequestKind::Question);
+    assert_eq!(request.status, SupervisorRequestStatus::Claimed);
+    assert_eq!(request.deadline_at, "9999-12-31T23:59:59.999Z");
+    assert_eq!(request.payload["blocking"], json!(true));
+    assert_eq!(
+        request.payload["questions"][0]["options"][0]["preview"],
+        json!("first preview")
+    );
+    assert!(request.payload.get("metadata").is_none());
+    let escalation = json!({"kind":"escalate","reason":"Please choose locally"});
+    send_supervisor_question_reply(&db, &request, &escalation);
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.notification_received.notified())
+        .await
+        .expect("Supervisor escalation notified the user");
+    assert_eq!(
+        ui.notifications.lock().unwrap().as_slice(),
+        &[JsString::from(
+            "The Supervisor asked the user to answer: Please choose locally"
+        )]
+    );
+    let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
+    answer_supervisor_question(&db, &request, &response);
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.render_requested.notified())
+        .await
+        .expect("Supervisor reply requested a UI render");
+    ui.settle();
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("question tool completed")
+        .unwrap()
+        .unwrap();
+    let details = result.details.unwrap();
+    assert_eq!(details["answers"]["Question?"], json!("blue (Supervisor: evidence)"));
+    assert_eq!(details["answeredBy"], json!("supervisor"));
+    assert_eq!(details["metadata"]["origin"], json!("question-test"));
+    assert_eq!(
+        read_supervisor_request(&db, request.id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn local_answer_withdraws_the_supervisor_question_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().expect("utf-8 test path");
+    let kb = dir.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().expect("utf-8 test path"))).await;
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let ui = Ui::new(vec![keys(&["\r"])]);
+    let context = tool_context::TestContextBuilder::new(root, tool_context::in_memory_session(root, "main-session"))
+        .mode(ExtensionMode::Tui)
+        .ui(ui)
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let params = json!({
+        "blocking":true,
+        "questions":[{"question":"Question?","options":[{"label":"One","preview":"first preview"},{"label":"Two"}]}],
+        "metadata":{"origin":"question-test"}
+    });
+    let result = AskQuestionsTool::new()
+        .execute("local-answer".into(), params, None, None, Some(context), None)
+        .await
+        .unwrap();
+    let details = result.details.unwrap();
+    assert_eq!(details["answers"]["Question?"], json!("One"));
+    assert_eq!(details["metadata"]["origin"], json!("question-test"));
+
+    let request = read_supervisor_request(&db, 1)
+        .unwrap()
+        .expect("posted Supervisor question");
+    assert_eq!(request.kind, SupervisorRequestKind::Question);
+    assert_eq!(request.status, SupervisorRequestStatus::Cancelled);
+    assert_eq!(request.deadline_at, "9999-12-31T23:59:59.999Z");
+    assert_eq!(
+        request.payload["questions"][0]["options"][0]["preview"],
+        json!("first preview")
+    );
+    let response = request.response.expect("withdrawal response");
+    assert_eq!(response["kind"], json!("error"));
+    assert_eq!(response["reason"], json!("The user answered the questions locally"));
+}
+
+#[tokio::test]
+async fn blocking_abort_withdraws_the_supervisor_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().expect("utf-8 test path");
+    let kb = dir.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().expect("utf-8 test path"))).await;
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new(root, tool_context::in_memory_session(root, "main-session"))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    let params = json!({"blocking":true,"questions":[{"question":"Question?"}]});
+    let task = tokio::spawn(async move {
+        AskQuestionsTool::new()
+            .execute(
+                "aborted-question".into(),
+                params,
+                Some(signal),
+                None,
+                Some(context),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.entered.notified())
+        .await
+        .expect("local panel opened");
+    let request = wait_for_question_request(&db).await;
+    controller.abort(None);
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.render_requested.notified())
+        .await
+        .expect("abort requested a UI render");
+    ui.settle();
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("aborted question tool completed")
+        .unwrap()
+        .unwrap();
+    let details = result.details.unwrap();
+    assert_eq!(details["cancelled"], json!(true));
+    assert_eq!(details["answers"], json!({}));
+    let request = read_supervisor_request(&db, request.id).unwrap().unwrap();
+    assert_eq!(request.status, SupervisorRequestStatus::Cancelled);
+    assert_eq!(
+        request.response.unwrap()["reason"],
+        json!("The user answered the questions locally")
+    );
+}
+
+#[tokio::test]
+async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_turn_signal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().expect("utf-8 test path");
+    let kb = dir.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().expect("utf-8 test path"))).await;
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let session = JsString::from("main-session");
+    register_supervisor_mailbox(&db, &session);
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new(root, tool_context::persisted_session(root, root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let controller = AbortController::new();
+    controller.abort(None);
+    let result = AskQuestionsTool::new()
+        .execute(
+            "queued-supervisor".into(),
+            json!({"blocking":false,"questions":[{"question":"Question?"}]}),
+            Some(controller.signal()),
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.details.unwrap()["queued"], json!(true));
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.entered.notified())
+        .await
+        .expect("queued local panel opened");
+
+    let request = wait_for_question_request(&db).await;
+    assert_eq!(request.payload["blocking"], json!(false));
+    let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
+    answer_supervisor_question(&db, &request, &response);
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.render_requested.notified())
+        .await
+        .expect("Supervisor reply requested a UI render");
+    ui.settle();
+
+    let message = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(message) = list_runtime_mailbox_messages(&db)
+                .unwrap()
+                .into_iter()
+                .find(|message| message.store_ref.message_id == "ask_questions:queued-supervisor")
+            {
+                return message;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Supervisor answer delivered to inbox");
+    assert_eq!(
+        message.body,
+        "Supervisor answered questions (request queued-supervisor):\n- Question? → blue (Supervisor: evidence)"
+    );
+    assert_eq!(
+        read_queued_question_request_id(&message, &session),
+        Some("queued-supervisor".into())
+    );
+    assert_eq!(read_queued_question_answers(&message, &session), None);
+    assert_eq!(
+        read_supervisor_request(&db, request.id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn ask_questions_in_ui_returns_an_aborted_panel_result_without_opening_ui() {
+    let ui = Ui::new(Vec::new());
+    let controller = AbortController::new();
+    controller.abort(None);
+    let result = ask_questions_in_ui(
+        ui,
+        vec![Question {
+            question: "Question?".into(),
+            header: None,
+            options: None,
+            multi_select: None,
+        }],
+        Some(controller.signal()),
+    )
+    .await
+    .unwrap();
+    assert!(result.cancelled);
+    assert_eq!(result.answers, json!({}));
+}
+
 #[tokio::test]
 async fn failed_panel_does_not_strand_later_requests() {
     let ui = Ui::new(vec![Err("panel failed".into()), keys(&["next", "\r"])]);
@@ -432,6 +843,9 @@ async fn failed_panel_does_not_strand_later_requests() {
 struct PendingUi {
     panels: Mutex<Vec<tokio::sync::oneshot::Sender<Value>>>,
     entered: tokio::sync::Notify,
+    render_requested: tokio::sync::Notify,
+    notifications: Mutex<Vec<JsString>>,
+    notification_received: tokio::sync::Notify,
 }
 impl PendingUi {
     fn settle(&self) {
@@ -442,6 +856,20 @@ impl PendingUi {
     }
 }
 impl ExtensionUiContext for PendingUi {
+    fn request_render(&self) {
+        self.render_requested.notify_one();
+    }
+
+    fn notify(
+        &self,
+        message: &JsString,
+        _: Option<NotifyType>,
+    ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
+        self.notifications.lock().unwrap().push(message.clone());
+        self.notification_received.notify_one();
+        Ok(())
+    }
+
     fn custom<'a>(
         &'a self,
         _: ExtensionUiCustomFactory,

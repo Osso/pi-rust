@@ -21,6 +21,11 @@ fn event(path: JsString, line: f64, text: Option<JsString>) -> JsValue {
     }
     value
 }
+fn context_event(path: JsString, line: f64, text: &str) -> JsValue {
+    let mut value = event(path, line, Some(text.into()));
+    value["type"] = json!("context");
+    value
+}
 fn wire(events: &[JsValue], separator: &str) -> String {
     events
         .iter()
@@ -78,6 +83,13 @@ fn cases() -> Vec<JsValue> {
         json!({"stdout":wire(&[event_values(json!(42),json!("inline"))],"\n"),"isDirectory":false}),
         json!({"stdout":wire(&[event_values(json!(42),json!("inline"))],"\n"),"code":2}),
         json!({"stdout":wire(&[event_values(json!("/repo/search/a.txt"),JsValue::Null)],"\n"),"context":1}),
+        json!({"stdout":wire(&[context_event("/repo/search/a.txt".into(),2.0,"two\n"),event("/repo/search/a.txt".into(),3.0,Some("three\n".into())),context_event("/repo/search/a.txt".into(),4.0,"four\n")],"\n"),"context":1}),
+        json!({"stdout":wire(&[event("/repo/search/a.txt".into(),1.0,Some("match a\n".into())),event("/repo/search/a.txt".into(),2.0,Some("match b\n".into()))],"\n"),"limit":1,"context":1}),
+        json!({"stdout":wire(&[json!({"type":"match","data":{"path":{"bytes":"L3JlcG8vc2VhcmNoL2EudHh0"},"lines":{"bytes":"bmVlZGxlCg=="},"line_number":3}})],"\n")}),
+        json!({"stdout":wire(&[json!({"type":"match","data":{"path":{"text":"/repo/search/a.txt"},"lines":{"omitted":true},"line_number":3}})],"\n")}),
+        json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n","code":2}),
+        json!({"stdout":wire(&(0..5).map(|line|event("/repo/search/a.txt".into(),line as f64+1.0,Some("needle\n".into()))).collect::<Vec<_>>(),"\n"),"stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n","code":2,"limit":1}),
+        json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":format!("rg: {}locked: Permission denied (os error 13)\n","d".repeat(220)),"code":2}),
     ];
     for path in [
         json!(42),

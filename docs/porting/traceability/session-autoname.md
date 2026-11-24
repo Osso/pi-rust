@@ -28,6 +28,10 @@ The tool stores the last successful `{sessionId, revision}` pair. The first writ
 
 Persistence proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares actual frozen TypeScript and Rust storage, including metadata-snapshot preservation and bidirectional stale/accepted/clear writes. `agent_session::stale_session_name_write_adopts_external_name_without_emitting_an_event` proves the stale event boundary. The 17-case extension differential passes after commit at `/tmp/pi-rust-repin2/storage/test-session-autoname-postcommit.log`.
 
+## Re-pin delta audit: 258073c32
+
+The extension delta adds revision-checked session-name writes, refuses stale or same-title external writes, and bounds names by Unicode code points. The Rust extension already matches this behavior. The new/current-pin source tests cover external distinct-name, clear and same-title writes, plus whole-character truncation; the 17-case Rust differential covers these through the registered tool. Proof run on 2026-11-23: `cargo test -p pi-coding-agent --test suite_extensions session_name_tool_matches_frozen_registration_refusals_and_updates` (1 test passed) and `cargo test -p pi-coding-agent --test suite_session_1 session_name_revisions_preserve_external_writes_and_reject_stale_updates` (1 test passed; bidirectional frozen DB behavior).
+
 ## Approved intermediate-string gap (2026-10-20)
 
 Historical generated-title proof at the old c248 pin is superseded: that title generator does not exist at the common pin. Tool input, truncation and result strings now retain exact UTF-16, including split surrogate units. The existing SQLite binding name-storage approval remains owned by the [session manager](session-manager.md) and [control DB](session-control-db.md) modules, not by an alternate naming implementation.

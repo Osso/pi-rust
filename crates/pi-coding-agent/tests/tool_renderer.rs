@@ -102,7 +102,7 @@ fn trims_tui_spacing_lines_from_custom_tool_result_html() {
         String::new(),
         "\u{1b}[31mone\u{1b}[0m".to_owned(),
         "two".to_owned(),
-        String::new(),
+        "\u{1b}[0m\u{1b}]8;;\u{7}".to_owned(),
     ];
     let render_result: RenderResult =
         Arc::new(move |_result, _options, _theme, _context| Ok(make_component(lines.clone(), Arc::clone(&widths))));

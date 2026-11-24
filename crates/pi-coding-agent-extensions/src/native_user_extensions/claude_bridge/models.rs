@@ -97,17 +97,6 @@ pub fn effort(model: &Model, reasoning: Option<ThinkingLevel>) -> Option<&'stati
     }
 }
 
-pub fn resolve_model<'a>(models: &'a [Model], input: &str) -> Option<&'a Model> {
-    let lower = input.to_lowercase();
-    models.iter().find(|m| m.id == lower).or_else(|| {
-        models.iter().filter(|m| m.id.contains(&lower)).max_by(|a, b| {
-            let (_, ma, na) = version_rank(&a.id);
-            let (_, mb, nb) = version_rank(&b.id);
-            (ma, na).cmp(&(mb, nb)).then(std::cmp::Ordering::Greater)
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,16 +1,22 @@
 # Tool capabilities
 
-**User decision, 2026-10-26:** remove `broadcast` from native tool capabilities with the tool. This is a deliberate gap from the frozen source, not parity. The comparison, counts, and checkpoint below describe the former state and do not verify the removal.
+Frozen baseline: `packages/coding-agent/src/core/tool-capabilities.ts`, 24 lines at `4f9e6f8a4`. Native: `crates/pi-coding-agent-data/src/core/tool_capabilities.rs`. The table and checkpoint below describe that historical baseline; current-pin changes are recorded separately.
 
-Frozen `packages/coding-agent/src/core/tool-capabilities.ts`, all 24 lines, at unmodified `4f9e6f8a4`. Native: `crates/pi-coding-agent-data/src/core/tool_capabilities.rs`. Values/order already match; this slice makes no production edit.
+The 2026-10-26 user decision removed `broadcast` from native standalone capabilities. Pin `258073c32` also removes it from the frozen source, so that former discrepancy is closed.
 
 | Frozen export / construction | Native / observable proof |
 |---|---|
-| `CHILD_DISABLED_AGENT_TOOL_NAMES` (1–11) | Ordered nine-element array; full actual-source export comparison and retained `core_constants::exposes_tool_capability_constants` |
+| `CHILD_DISABLED_AGENT_TOOL_NAMES` (baseline 1–11) | Baseline ordered nine-element array; full actual-source export comparison and retained `core_constants::exposes_tool_capability_constants` |
 | `SUPERVISOR_ONLY_TOOL_NAMES` (13) | Ordered two-element array, `ask_supervisor` then `manage_goal`; same full export comparison |
 | `STANDALONE_DISABLED_TOOL_NAMES` (15–24) | `LazyLock<IndexSet<&str>>`, exact 17-element insertion order and membership; full actual-source comparison plus all 17 positive/nine negative lookups |
 
 `differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` materializes the actual frozen readonly set rather than serializing it as `{}`. Inputs are concrete names, with case, trailing space, embedded NUL, Unicode, empty and prototype-property controls. Assertions cover exported data, not native implementation shape. Initial focused run is GREEN (`/tmp/pi-rust-repin-core-tools/tool-capabilities-first.log`); no manufactured RED or native behavior correction.
+
+## Re-pin delta: 258073c32
+
+The current child-disabled array has eight names: `agent_viewer`, `answer_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`. `list_agents` and `spawn_agent` are no longer child-disabled; both remain in the standalone-disabled set after the supervisor-only names. The agents-core child factory also excludes `change_working_directory` and `set_session_name`, and the child control-tool list includes `spawn_agent`.
+
+Current-pin proof: `suite_core_2::differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` (1/1) compares all exports and 26 lookups; `suite_core_1::core_constants::exposes_tool_capability_constants` (1/1) checks array order. VERIFIED: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` passes with the merged parent-history custom definition.
 
 ## Read-only built-in consumer audit
 
@@ -22,7 +28,7 @@ No production consumer mutates these exports or relies on shared-reference ident
 
 ## Discrepancies / gaps
 
-The frozen standalone-disabled set contains `broadcast`; the native target removes it by user decision. [Contract](../../specs/tool-capabilities.md).
+No current capability-export discrepancy remains. The earlier `broadcast` difference is absent from both the current source and native set. [Contract](../../specs/tool-capabilities.md).
 
 ## Checkpoint
 

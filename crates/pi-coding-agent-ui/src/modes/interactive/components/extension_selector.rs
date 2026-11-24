@@ -14,6 +14,8 @@ use super::countdown_timer::CountdownTimer;
 use super::dynamic_border::dynamic_border;
 use super::keybinding_hints::{key_hint, raw_key_hint};
 
+const MAX_VISIBLE_OPTIONS: usize = 10;
+
 /// `ExtensionSelectorOptions`.
 #[derive(Default)]
 pub struct ExtensionSelectorOptions {
@@ -118,7 +120,12 @@ impl ExtensionSelectorComponent {
 
     fn update_list(&mut self) {
         self.list_container.clear();
-        for (index, option) in self.options.iter().enumerate() {
+        let start = self
+            .selected_index
+            .saturating_sub(MAX_VISIBLE_OPTIONS / 2)
+            .min(self.options.len().saturating_sub(MAX_VISIBLE_OPTIONS));
+        let end = (start + MAX_VISIBLE_OPTIONS).min(self.options.len());
+        for (index, option) in self.options.iter().enumerate().skip(start).take(end - start) {
             let is_selected = index == self.selected_index;
             let text = if is_selected {
                 with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
@@ -127,6 +134,11 @@ impl ExtensionSelectorComponent {
                 JsString::from("  ") + with_theme(|theme| theme.fg(ThemeColor::Text, option))
             };
             self.list_container.add_child(component(Text::new(text, 1, 0)));
+        }
+        if start > 0 || end < self.options.len() {
+            let position = js_format!("  ({}/{})", self.selected_index + 1, self.options.len());
+            let indicator = with_theme(|theme| theme.fg(ThemeColor::Muted, &position));
+            self.list_container.add_child(component(Text::new(indicator, 0, 0)));
         }
     }
 

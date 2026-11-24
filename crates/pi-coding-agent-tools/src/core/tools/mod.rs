@@ -2,6 +2,7 @@ use pi_coding_agent_tool_support::core::tools::abortable;
 pub mod ask_architect;
 pub mod ask_questions;
 pub mod ask_questions_panel;
+mod ask_questions_supervisor;
 pub mod ask_supervisor;
 pub mod bash;
 pub mod change_working_directory;
@@ -14,6 +15,7 @@ pub mod end_turn;
 pub use pi_coding_agent_tool_support::core::tools::file_mutation_queue;
 pub mod find;
 pub mod grep;
+pub mod grep_glob;
 pub use pi_coding_agent_tool_support::core::tools::jsdiff;
 pub mod list_sessions;
 pub mod ls;
@@ -257,14 +259,6 @@ pub fn create_tool_definition(name: ToolName, cwd: &JsString, options: ToolsOpti
     }
 }
 
-/// `createCodingToolDefinitions`.
-pub fn create_coding_tool_definitions(cwd: &JsString, options: ToolsOptions) -> Vec<ToolDefinition> {
-    [ToolName::Read, ToolName::Bash, ToolName::Edit, ToolName::Write]
-        .into_iter()
-        .map(|name| create_tool_definition(name, cwd, options.clone()))
-        .collect()
-}
-
 /// `createReadOnlyToolDefinitions`.
 pub fn create_read_only_tool_definitions(cwd: &JsString, options: ToolsOptions) -> Vec<ToolDefinition> {
     [
@@ -329,12 +323,4 @@ pub fn create_read_only_tools(cwd: &JsString, options: ToolsOptions) -> Vec<Arc<
     .into_iter()
     .map(|name| create_tool(name, cwd, options.clone()))
     .collect()
-}
-
-/// `createAllTools`: every built-in tool in source order.
-pub fn create_all_tools(cwd: &JsString, options: ToolsOptions) -> Vec<(ToolName, Arc<dyn AgentTool>)> {
-    ToolName::ALL
-        .into_iter()
-        .map(|name| (name, create_tool(name, cwd, options.clone())))
-        .collect()
 }

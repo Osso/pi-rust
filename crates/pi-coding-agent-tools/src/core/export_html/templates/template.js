@@ -57,9 +57,9 @@
       // Labels are stored in 'label' entries that reference their target via targetId
       const labelMap = new Map();
       for (const entry of entries) {
-        if (entry.type === 'label' && entry.targetId && entry.label) {
-          labelMap.set(entry.targetId, entry.label);
-        }
+        if (entry.type !== 'label' || !entry.targetId) continue;
+        if (entry.label) labelMap.set(entry.targetId, entry.label);
+        else labelMap.delete(entry.targetId);
       }
 
       // ============================================================
@@ -98,14 +98,12 @@
           }
         }
 
-        // Sort children by timestamp
-        function sortChildren(node) {
+        // Sort children by timestamp. Iterative: long sessions form chains deeper than the JS call stack.
+        for (const node of nodeMap.values()) {
           node.children.sort((a, b) =>
             new Date(a.entry.timestamp).getTime() - new Date(b.entry.timestamp).getTime()
           );
-          node.children.forEach(sortChildren);
         }
-        roots.forEach(sortChildren);
 
         return roots;
       }
@@ -134,14 +132,14 @@
         const path = [];
         let current = byId.get(targetId);
         while (current) {
-          path.unshift(current);
+          path.push(current);
           // Stop if no parent or self-referencing (root)
           if (!current.parentId || current.parentId === current.id) {
             break;
           }
           current = byId.get(current.parentId);
         }
-        return path;
+        return path.reverse();
       }
 
       // Tree node lookup for finding leaves
@@ -156,12 +154,12 @@
         // Build tree node map lazily
         if (!treeNodeMap) {
           treeNodeMap = new Map();
-          const tree = buildTree();
-          function mapNodes(node) {
+          const stack = [...buildTree()];
+          while (stack.length > 0) {
+            const node = stack.pop();
             treeNodeMap.set(node.entry.id, node);
-            node.children.forEach(mapNodes);
+            for (const child of node.children) stack.push(child);
           }
-          tree.forEach(mapNodes);
         }
 
         const node = treeNodeMap.get(nodeId);
@@ -184,17 +182,19 @@
         const result = [];
         const multipleRoots = roots.length > 1;
 
-        // Mark which subtrees contain the active leaf
+        // Mark which subtrees contain the active leaf (iterative: chains can exceed the JS call stack)
         const containsActive = new Map();
-        function markActive(node) {
-          let has = activePathIds.has(node.entry.id);
-          for (const child of node.children) {
-            if (markActive(child)) has = true;
-          }
-          containsActive.set(node, has);
-          return has;
+        const postOrder = [];
+        const pending = [...roots];
+        while (pending.length > 0) {
+          const node = pending.pop();
+          postOrder.push(node);
+          for (const child of node.children) pending.push(child);
         }
-        roots.forEach(markActive);
+        for (const node of postOrder.reverse()) {
+          const hasActive = activePathIds.has(node.entry.id) || node.children.some(child => containsActive.get(child));
+          containsActive.set(node, hasActive);
+        }
 
         // Stack: [node, indent, justBranched, showConnector, isLast, gutters, isVirtualRootChild]
         const stack = [];
@@ -302,13 +302,13 @@
         return false;
       }
 
-      function extractContent(content) {
+      function extractContent(content, separator = '') {
         if (typeof content === 'string') return content;
         if (Array.isArray(content)) {
           return content
             .filter(c => c.type === 'text' && c.text)
             .map(c => c.text)
-            .join('');
+            .join(separator);
         }
         return '';
       }
@@ -812,11 +812,11 @@
         return null;
       }
 
+      // Mirrors ../tools/render-utils.ts.
       function parseLineNumber(value) {
         if (typeof value === 'string' && value.trim() !== '') value = Number(value);
         return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
       }
-
       function formatReadLineRange(offset, limit) {
         if (offset == null && limit == null) return '';
         const start = offset == null ? 1 : parseLineNumber(offset);
@@ -840,15 +840,10 @@
         return extToLang[ext];
       }
 
+      // Only the displayed path counts: a result on an abandoned branch is not part of this conversation.
       function findToolResult(toolCallId) {
-        for (const entry of entries) {
-          if (entry.type === 'message' && entry.message.role === 'toolResult') {
-            if (entry.message.toolCallId === toolCallId) {
-              return entry.message;
-            }
-          }
-        }
-        return null;
+        const entry = currentPath.find((e) => e.type === 'message' && e.message.role === 'toolResult' && e.message.toolCallId === toolCallId);
+        return entry ? entry.message : null;
       }
 
       function formatExpandableOutput(text, maxLines, lang) {
@@ -953,9 +948,7 @@
             const filePath = str(args.file_path ?? args.path);
             const readLineRange = formatReadLineRange(args.offset, args.limit);
             let pathHtml = filePath === null ? invalidArg : escapeHtml(shortenPath(filePath || ''));
-            if (filePath !== null && readLineRange) {
-              pathHtml += `<span class="line-numbers">${escapeHtml(readLineRange)}</span>`;
-            }
+            if (filePath !== null && readLineRange) pathHtml += `<span class="line-numbers">${escapeHtml(readLineRange)}</span>`;
 
             html += `<div class="tool-header"><span class="tool-name">read</span> <span class="tool-path">${pathHtml}</span></div>`;
             if (result) {
@@ -1024,7 +1017,7 @@
             break;
           }
           default: {
-            // Check for pre-rendered custom tool HTML
+            // Pre-rendered custom tool HTML covers every branch; show result HTML only when `result` is on the displayed path.
             const rendered = renderedTools?.[call.id];
             if (rendered?.callHtml || rendered?.resultHtmlCollapsed || rendered?.resultHtmlExpanded) {
               // Custom tool with pre-rendered HTML from TUI renderer
@@ -1034,13 +1027,13 @@
                 html += `<div class="tool-header"><span class="tool-name">${escapeHtml(name)}</span></div>`;
               }
 
-              if (rendered.resultHtmlCollapsed && rendered.resultHtmlExpanded && rendered.resultHtmlCollapsed !== rendered.resultHtmlExpanded) {
+              if (result && rendered.resultHtmlCollapsed && rendered.resultHtmlExpanded && rendered.resultHtmlCollapsed !== rendered.resultHtmlExpanded) {
                 // Both collapsed and expanded differ - render expandable section
-                html += `<div class="tool-output expandable ansi-rendered" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
+                html += `<div class="tool-output expandable ansi-rendered" onclick="if(window.getSelection().toString()||event.target.closest('a'))return;this.classList.toggle('expanded')">
                   <div class="output-preview">${rendered.resultHtmlCollapsed}</div>
                   <div class="output-full">${rendered.resultHtmlExpanded}</div>
                 </div>`;
-              } else if (rendered.resultHtmlExpanded) {
+              } else if (result && rendered.resultHtmlExpanded) {
                 // Only expanded exists (or collapsed is identical) - show directly
                 html += `<div class="tool-output ansi-rendered">${rendered.resultHtmlExpanded}</div>`;
               } else if (result) {
@@ -1049,7 +1042,6 @@
                 if (output) html += formatExpandableOutput(output, 10);
               }
             } else {
-              // Fallback to JSON display (existing behavior)
               html += `<div class="tool-header"><span class="tool-name">${escapeHtml(name)}</span></div>`;
               html += `<div class="tool-output"><pre>${escapeHtml(JSON.stringify(args, null, 2))}</pre></div>`;
               if (result) {
@@ -1057,6 +1049,7 @@
                 if (output) html += formatExpandableOutput(output, 10);
               }
             }
+            html += renderResultImages();
           }
         }
 
@@ -1273,13 +1266,13 @@
           }
 
           if (msg.role === 'bashExecution') {
-            const isError = msg.cancelled || (msg.exitCode !== 0 && msg.exitCode !== null);
+            const isError = msg.cancelled || (msg.exitCode != null && msg.exitCode !== 0);
             let html = `<div class="tool-execution ${isError ? 'error' : 'success'}" id="${entryDomId}">${tsHtml}`;
             html += `<div class="tool-command">$ ${escapeHtml(msg.command)}</div>`;
             if (msg.output) html += formatExpandableOutput(msg.output, 10);
             if (msg.cancelled) {
               html += '<div style="color: var(--warning)">(cancelled)</div>';
-            } else if (msg.exitCode !== 0 && msg.exitCode !== null) {
+            } else if (msg.exitCode != null && msg.exitCode !== 0) {
               html += `<div style="color: var(--error)">(exit ${msg.exitCode})</div>`;
             }
             html += '</div>';
@@ -1311,7 +1304,7 @@
         if (entry.type === 'custom_message' && entry.display) {
           return `<div class="hook-message" id="${entryDomId}">${tsHtml}
             <div class="hook-type">[${escapeHtml(entry.customType)}]</div>
-            <div class="markdown-content">${safeMarkedParse(typeof entry.content === 'string' ? entry.content : JSON.stringify(entry.content))}</div>
+            <div class="markdown-content">${safeMarkedParse(extractContent(entry.content, '\n'))}</div>
           </div>`;
         }
 
@@ -1462,6 +1455,7 @@
 
       // Cache for rendered entry DOM nodes
       const entryCache = new Map();
+      let currentPath = [];
 
       function getScrollTargetElementId(entryId) {
         const entry = byId.get(entryId);
@@ -1474,9 +1468,10 @@
       }
 
       function renderEntryToNode(entry) {
-        // Check cache first
-        if (entryCache.has(entry.id)) {
-          return entryCache.get(entry.id).cloneNode(true);
+        // Check cache first; assistant tool calls show the results of the displayed path
+        const cacheKey = entry.type === 'message' && entry.message.role === 'assistant' ? `${entry.id}@${currentLeafId}` : entry.id;
+        if (entryCache.has(cacheKey)) {
+          return entryCache.get(cacheKey).cloneNode(true);
         }
 
         // Render to HTML string, then parse to node
@@ -1489,7 +1484,7 @@
 
         // Cache the node
         if (node) {
-          entryCache.set(entry.id, node.cloneNode(true));
+          entryCache.set(cacheKey, node.cloneNode(true));
         }
         return node;
       }
@@ -1497,7 +1492,7 @@
       function navigateTo(targetId, scrollMode = 'target', scrollToEntryId = null) {
         currentLeafId = targetId;
         currentTargetId = scrollToEntryId || targetId;
-        const path = getPath(targetId);
+        const path = (currentPath = getPath(targetId));
 
         renderTree();
 

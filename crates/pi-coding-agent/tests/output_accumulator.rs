@@ -2,7 +2,7 @@ use pi_js_compat::js_json::JsString;
 use std::fs;
 
 use pi_coding_agent::core::tools::output_accumulator::{OutputAccumulator, OutputAccumulatorOptions, SnapshotOptions};
-use pi_coding_agent::core::tools::truncate::{TruncatedBy, TruncationOptions, truncate_tail};
+use pi_coding_agent::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncatedBy, TruncationOptions, truncate_tail};
 
 fn accumulator(options: OutputAccumulatorOptions) -> OutputAccumulator {
     OutputAccumulator::new(options)
@@ -57,6 +57,82 @@ fn counts_lines_and_the_open_line_bytes() {
     let snapshot = output.snapshot(SnapshotOptions::default()).unwrap();
     assert_eq!(snapshot.truncation.total_lines, 3);
     assert_eq!(snapshot.content, "one\ntwo\nthree");
+}
+
+#[test]
+fn ended_line_bytes_survive_terminating_newlines_and_reset_on_new_input() {
+    let mut output = accumulator(OutputAccumulatorOptions::default());
+
+    output.append(b"one\n").unwrap();
+    assert_eq!(output.last_line_bytes(), 3);
+    output.append(b"two\nthree\nlast").unwrap();
+    assert_eq!(output.last_line_bytes(), 4);
+    output.append(b"\n").unwrap();
+    assert_eq!(output.last_line_bytes(), 4);
+    output.append(b"next!").unwrap();
+    assert_eq!(output.last_line_bytes(), 5);
+}
+
+#[test]
+fn final_newline_does_not_trigger_truncation_or_temp_file_spill() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("full.log");
+    let content = format!("{}\n", "x".repeat(DEFAULT_MAX_BYTES));
+    assert_eq!(content.len(), DEFAULT_MAX_BYTES + 1);
+    let mut output = OutputAccumulator::new_with_temp_file_path(
+        OutputAccumulatorOptions::default(),
+        JsString::from(path.to_str().unwrap()),
+    );
+    output.append(content.as_bytes()).unwrap();
+    output.finish().unwrap();
+
+    let snapshot = output
+        .snapshot(SnapshotOptions {
+            persist_if_truncated: true,
+        })
+        .unwrap();
+
+    assert_eq!(snapshot.content, content);
+    assert!(!snapshot.truncation.truncated);
+    assert_eq!(snapshot.truncation.total_lines, 1);
+    assert_eq!(snapshot.truncation.total_bytes, DEFAULT_MAX_BYTES + 1);
+    assert_eq!(snapshot.truncation.output_bytes, DEFAULT_MAX_BYTES + 1);
+    assert_eq!(snapshot.full_output_path, None);
+    assert!(!path.exists());
+}
+
+#[test]
+fn keeps_a_trimmed_final_line_when_its_newline_arrives_in_a_later_chunk() {
+    const LINE_BYTES: usize = 50_000;
+    const CHUNK_BYTES: usize = LINE_BYTES / 2;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("full.log");
+    let line = vec![b'x'; LINE_BYTES];
+    let mut output = OutputAccumulator::new_with_temp_file_path(
+        OutputAccumulatorOptions::default(),
+        JsString::from(path.to_str().unwrap()),
+    );
+
+    output.append(&line[..CHUNK_BYTES]).unwrap();
+    output.append(&line[CHUNK_BYTES..]).unwrap();
+    output.append(b"\n").unwrap();
+    assert_eq!(output.last_line_bytes(), LINE_BYTES);
+    output.finish().unwrap();
+
+    let snapshot = output.snapshot(SnapshotOptions::default()).unwrap();
+    assert_eq!(snapshot.content, "x".repeat(DEFAULT_MAX_BYTES));
+    assert!(snapshot.truncation.truncated);
+    assert_eq!(snapshot.truncation.truncated_by, Some(TruncatedBy::Bytes));
+    assert_eq!(snapshot.truncation.total_lines, 1);
+    assert_eq!(snapshot.truncation.total_bytes, LINE_BYTES + 1);
+    assert_eq!(snapshot.truncation.output_bytes, DEFAULT_MAX_BYTES);
+    assert!(snapshot.truncation.last_line_partial);
+    assert_eq!(snapshot.full_output_path, Some(JsString::from(path.to_str().unwrap())));
+
+    output.close_temp_file().unwrap();
+    let mut original = line;
+    original.push(b'\n');
+    assert_eq!(fs::read(path).unwrap(), original);
 }
 
 #[test]

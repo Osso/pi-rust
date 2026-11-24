@@ -4,10 +4,15 @@ use std::sync::{Arc, Mutex};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 
+use crate::core::event_bus::EventRequest;
 use crate::core::extensions::types::{
     CloseTranscriptHandler, ExtensionApi, ExtensionCommandContext, HandlerError, NotifyType, SessionShutdownEvent,
     SessionShutdownReason,
 };
+use crate::core::multi_agent_store::AgentSnapshot;
+use pi_js_compat::js_json::JsValue;
+
+use super::agents_core::control_runtime::{CLOSE_ALL_AGENTS_EVENT, running_child_agents};
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::{read_session_metadata, unarchive_session};
 use crate::core::session_delete::delete_session_tree;
@@ -65,47 +70,57 @@ fn unarchive_current_session(session: CurrentSession, ctx: &ExtensionCommandCont
     Ok(())
 }
 
-fn count_writing_children(ctx: &ExtensionCommandContext) -> Result<usize, HandlerError> {
-    Ok(ctx.multi_agent_store()?.map_or(0, |store| {
-        store
-            .list_active_agents()
-            .iter()
-            .filter(|agent| {
-                agent
-                    .transcript
-                    .as_ref()
-                    .and_then(|transcript| transcript.path.as_ref())
-                    .is_some_and(|path| !path.is_empty())
-            })
-            .count()
-    }))
+fn read_running_child_agents(ctx: &ExtensionCommandContext) -> Result<Vec<AgentSnapshot>, HandlerError> {
+    Ok(ctx
+        .multi_agent_store()?
+        .map_or_else(Vec::new, |store| running_child_agents(&store)))
 }
 
-async fn confirm_delete(ctx: &ExtensionCommandContext) -> Result<bool, HandlerError> {
-    let count = count_writing_children(ctx)?;
-    if count > 0 {
-        let (agents, subject, transcripts) = if count == 1 {
-            ("agent", "it", "its transcript")
-        } else {
-            ("agents", "they", "their transcripts")
-        };
-        ctx.ui()?.notify(
-            &format!(
-                "Close the {count} running child {agents} before /delete; {subject} could still write {transcripts}."
-            )
-            .into(),
-            Some(NotifyType::Warning),
-        )?;
-        return Ok(false);
-    }
+async fn confirm_delete(ctx: &ExtensionCommandContext, running: usize) -> Result<bool, HandlerError> {
+    let message = match running {
+        0 => JsString::from("Delete the current session and its child agent sessions, then quit."),
+        1 => JsString::from(
+            "Close the 1 running child agent, delete the current session and its child agent sessions, then quit.",
+        ),
+        count => js_format!(
+            "Close the {} running child agents, delete the current session and its child agent sessions, then quit.",
+            count
+        ),
+    };
     ctx.ui()?
-        .confirm(
-            &"Delete session?".into(),
-            &"Delete the current session and its child agent sessions, then quit.".into(),
-            None,
-        )
+        .confirm(&"Delete session?".into(), &message, None)
         .await
         .map_err(HandlerError::from)
+}
+
+async fn close_running_children(pi: &ExtensionApi, ctx: &ExtensionCommandContext) -> Result<bool, HandlerError> {
+    let owner_session_id = ctx.session_manager()?.get_session_id().to_owned();
+    let mut request = EventRequest::new(JsValue::object([
+        ("ownerSessionId", JsValue::String(owner_session_id)),
+        ("reason", JsValue::String("closed by /delete".into())),
+    ]));
+    pi.events
+        .emit_request(&CLOSE_ALL_AGENTS_EVENT.into(), &mut request)
+        .map_err(HandlerError::new)?;
+    let Some(closed) = request.response else {
+        ctx.ui()?.notify(
+            &"Cannot close the running child agents: the agents runtime is unavailable.".into(),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(false);
+    };
+    let response = closed.await.map_err(HandlerError::new)?;
+    let still_running: Vec<AgentSnapshot> =
+        pi_js_compat::js_json::from_value(&response).map_err(|error| HandlerError::new(error.to_string()))?;
+    if still_running.is_empty() {
+        return Ok(true);
+    }
+    let names = JsString::join(still_running.into_iter().map(|agent| agent.display_name), ", ");
+    ctx.ui()?.notify(
+        &(JsString::from("Could not close ") + &names + "; the session was not deleted."),
+        Some(NotifyType::Error),
+    )?;
+    Ok(false)
 }
 
 async fn run_quit_action(action: QuitAction, close_transcript: Option<CloseTranscriptHandler>) -> Result<(), JsString> {
@@ -151,6 +166,7 @@ fn register_quit_handler(pi: &ExtensionApi, pending: PendingQuitAction) -> Resul
 }
 
 async fn execute_session_command(
+    pi: &ExtensionApi,
     command: &str,
     args: &pi_js_compat::js_json::JsString,
     ctx: ExtensionCommandContext,
@@ -162,8 +178,14 @@ async fn execute_session_command(
     if command == "unarchive" {
         return unarchive_current_session(session, &ctx);
     }
-    if command == "delete" && !confirm_delete(&ctx).await? {
-        return Ok(());
+    if command == "delete" {
+        let running = read_running_child_agents(&ctx)?.len();
+        if !confirm_delete(&ctx, running).await? {
+            return Ok(());
+        }
+        if running > 0 && !close_running_children(pi, &ctx).await? {
+            return Ok(());
+        }
     }
     let action = if command == "archive" {
         QuitAction::Archive(session)
@@ -186,13 +208,15 @@ pub fn session_archive_extension(pi: &ExtensionApi) -> Result<(), HandlerError> 
         ),
     ] {
         let pending = Arc::clone(&pending);
+        let handler_pi = pi.clone();
         pi.register_command(
             command,
             Some(description.into()),
             None,
             Arc::new(move |args, ctx| {
                 let pending = Arc::clone(&pending);
-                Box::pin(async move { execute_session_command(command, &args, ctx, pending).await })
+                let pi = handler_pi.clone();
+                Box::pin(async move { execute_session_command(&pi, command, &args, ctx, pending).await })
             }),
         )
         .map_err(HandlerError::new)?;

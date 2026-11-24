@@ -182,60 +182,17 @@ fn result_content(content: &JsValue) -> JsValue {
     )
 }
 
-fn sdk_name(name: &JsString, provider: bool) -> Result<JsString, CallbackError> {
+fn sdk_name(name: &JsString) -> Result<JsString, CallbackError> {
     if name.is_empty() {
         return Ok(name.clone());
     }
-    let normalized = name.to_lowercase();
-    if normalized.starts_with(MCP_PREFIX) {
+    if name.to_lowercase().starts_with(MCP_PREFIX) {
         return Err(CallbackError::new(pi_js_compat::js_format!(
             "mapPiToolNameToSdk: \"{}\" is already an SDK tool name — pi history holds pi tool names",
             name
         )));
     }
-    if provider {
-        return Ok(pi_js_compat::js_format!("{}{}", MCP_PREFIX, name));
-    }
-    for (pi, sdk) in [("read", "Read"), ("write", "Write"), ("edit", "Edit"), ("bash", "Bash")] {
-        if normalized == pi {
-            return Ok(sdk.into());
-        }
-    }
-    pascal_case(name)
-}
-
-fn pascal_case(name: &JsString) -> Result<JsString, CallbackError> {
-    let name = name.to_utf8().map_err(|e| CallbackError::new(e.to_string()))?;
-    let lower_upper = regex::Regex::new(r"([\p{Ll}0-9])(\p{Lu})").map_err(|e| CallbackError::new(e.to_string()))?;
-    let upper_upper =
-        regex::Regex::new(r"(\p{Lu})([\p{Lu}][\p{Ll}])").map_err(|e| CallbackError::new(e.to_string()))?;
-    let strip = regex::Regex::new(r"[^\p{L}0-9]+").map_err(|e| CallbackError::new(e.to_string()))?;
-    let words = lower_upper.replace_all(name.trim(), "$1\0$2");
-    let words = upper_upper.replace_all(&words, "$1\0$2");
-    let words = strip.replace_all(&words, "\0");
-    Ok(JsString::join(
-        words
-            .trim_matches('\0')
-            .split('\0')
-            .filter(|v| !v.is_empty())
-            .enumerate()
-            .map(|(index, word)| {
-                let word = JsString::from(word);
-                let first = word.slice(0, 1);
-                let prefix = if index > 0
-                    && first
-                        .units()
-                        .first()
-                        .is_some_and(|v| (u16::from(b'0')..=u16::from(b'9')).contains(v))
-                {
-                    JsString::from("_") + first
-                } else {
-                    first.to_uppercase()
-                };
-                prefix + word.slice(1, word.len()).to_lowercase()
-            }),
-        "",
-    ))
+    Ok(pi_js_compat::js_format!("{}{}", MCP_PREFIX, name))
 }
 
 #[derive(Default)]
@@ -258,11 +215,7 @@ pub(super) struct ConversionReport {
     pub messages: Vec<JsValue>,
     pub stats: ConversionStats,
 }
-fn assistant_content(
-    raw: &JsValue,
-    provider: bool,
-    stats: &mut ConversionStats,
-) -> Result<Vec<JsValue>, CallbackError> {
+fn assistant_content(raw: &JsValue, stats: &mut ConversionStats) -> Result<Vec<JsValue>, CallbackError> {
     let mut output = Vec::new();
     for block in raw.get("content").and_then(JsValue::as_array).into_iter().flatten() {
         let kind = string(block, "type");
@@ -284,7 +237,7 @@ fn assistant_content(
             output.push(JsValue::object([
                 ("type", text("tool_use")),
                 ("id", text(stats.sanitize(string(block, "id")))),
-                ("name", text(sdk_name(&string(block, "name"), provider)?)),
+                ("name", text(sdk_name(&string(block, "name"))?)),
                 (
                     "input",
                     block
@@ -314,10 +267,10 @@ fn assistant_content(
     Ok(output)
 }
 
-pub fn convert_messages(messages: &[Message], provider: bool) -> Result<Vec<JsValue>, CallbackError> {
-    Ok(convert_messages_report(messages, provider)?.messages)
+pub fn convert_messages(messages: &[Message]) -> Result<Vec<JsValue>, CallbackError> {
+    Ok(convert_messages_report(messages)?.messages)
 }
-pub(super) fn convert_messages_report(messages: &[Message], provider: bool) -> Result<ConversionReport, CallbackError> {
+pub(super) fn convert_messages_report(messages: &[Message]) -> Result<ConversionReport, CallbackError> {
     let mut stats = ConversionStats::default();
     let mut output: Vec<JsValue> = Vec::new();
     let mut assistant_index: Option<usize> = None;
@@ -332,7 +285,7 @@ pub(super) fn convert_messages_report(messages: &[Message], provider: bool) -> R
                     stats.aborted_turns += 1;
                     continue;
                 }
-                let blocks = assistant_content(&raw, provider, &mut stats)?;
+                let blocks = assistant_content(&raw, &mut stats)?;
                 results_index = None;
                 assistant_index = Some(output.len());
                 output.push(message("assistant", JsValue::Array(blocks)));
@@ -378,7 +331,7 @@ mod tests {
         }
         let messages: Vec<Message> = js_json::from_value(fixture.get("messages").unwrap()).unwrap();
         assert_eq!(
-            JsValue::Array(convert_messages(&messages, true).unwrap()),
+            JsValue::Array(convert_messages(&messages).unwrap()),
             *fixture.get("converted").unwrap()
         );
     }
@@ -393,7 +346,7 @@ mod tests {
             {"role":"toolResult","toolCallId":"b|2","toolName":"bash","content":[{"type":"text","text":"B"}],"isError":true,"timestamp":5}
         ]"#).unwrap();
         let messages: Vec<Message> = js_json::from_value(&raw).unwrap();
-        let output = convert_messages(&messages, true).unwrap();
+        let output = convert_messages(&messages).unwrap();
         let expected = js_json::parse_lossless(r#"[
             {"role":"assistant","content":[{"type":"tool_use","id":"a_1","name":"mcp__custom-tools__read","input":{"path":"\ud800"}},{"type":"tool_use","id":"b_2","name":"mcp__custom-tools__bash","input":{"command":"pwd"}}]},
             {"role":"user","content":[{"type":"tool_result","tool_use_id":"a_1","content":"A","is_error":false},{"type":"tool_result","tool_use_id":"b_2","content":"B","is_error":true}]},
@@ -403,16 +356,12 @@ mod tests {
     }
 
     #[test]
-    fn claude_bridge_conversion_matches_frozen_provider_and_ask_fixtures() {
+    fn claude_bridge_conversion_matches_frozen_provider_fixture() {
         let fixture = js_json::parse_lossless(include_str!("fixtures/session-oracle.json")).unwrap();
         let messages: Vec<Message> = js_json::from_value(fixture.get("input").unwrap()).unwrap();
         assert_eq!(
-            JsValue::Array(convert_messages(&messages, true).unwrap()),
+            JsValue::Array(convert_messages(&messages).unwrap()),
             fixture.get("provider").unwrap().clone()
-        );
-        assert_eq!(
-            JsValue::Array(convert_messages(&messages, false).unwrap()),
-            fixture.get("ask").unwrap().clone()
         );
     }
 
@@ -423,7 +372,7 @@ mod tests {
             {"role":"toolResult","toolCallId":"i","toolName":"read","content":[{"type":"text","text":"look"},{"type":"image","data":"AQ==","mimeType":"image/png"}],"isError":false,"timestamp":2}
         ]"#).unwrap();
         let messages: Vec<Message> = js_json::from_value(&raw).unwrap();
-        let output = convert_messages(&messages, true).unwrap();
+        let output = convert_messages(&messages).unwrap();
         assert_eq!(
             output[0].get("content").and_then(JsValue::as_array).unwrap()[0]
                 .get("source")

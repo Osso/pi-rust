@@ -1,4 +1,4 @@
-use pi_coding_agent::core::export_html::ansi_to_html::{ansi_lines_to_html, ansi_to_html};
+use pi_coding_agent::core::export_html::ansi_to_html::{ansi_lines_to_html, ansi_to_html, strip_ansi_escapes};
 use pi_js_compat::js_json::JsString;
 
 #[test]
@@ -89,4 +89,39 @@ fn styles_accumulate_and_close_at_the_next_sequence() {
         ansi_to_html(&JsString::from("\u{1b}[1ma\u{1b}[31mb")),
         "<span style=\"font-weight:bold\">a</span><span style=\"color:#800000;font-weight:bold\">b</span>"
     );
+}
+
+#[test]
+fn osc_8_links_keep_html_safe_urls_and_nest_styles_inside_anchors() {
+    let input =
+        JsString::from("see \u{1b}]8;;https://example.com/a?b=1&c=2\u{1b}\\\u{1b}[4mdocs\u{1b}[24m\u{1b}]8;;\u{1b}\\.");
+    assert_eq!(
+        ansi_to_html(&input),
+        "see <a href=\"https://example.com/a?b=1&amp;c=2\"><span style=\"text-decoration:underline\">docs</span></a>."
+    );
+
+    assert_eq!(
+        ansi_to_html(&JsString::from(
+            "\u{1b}[31mred \u{1b}]8;;https://example.com\u{1b}\\link",
+        )),
+        "<span style=\"color:#800000\">red </span><a href=\"https://example.com\"><span style=\"color:#800000\">link</span></a>"
+    );
+    assert_eq!(
+        ansi_to_html(&JsString::from(
+            "\u{1b}]8;;mailto:me@example.com\u{7}mail\u{1b}]8;;\u{7}"
+        )),
+        "<a href=\"mailto:me@example.com\">mail</a>"
+    );
+}
+
+#[test]
+fn unsafe_osc_8_links_and_non_sgr_escapes_are_removed() {
+    for url in ["javascript:alert(1)", "java\u{1}script:alert(1)"] {
+        let input = JsString::from(format!("\u{1b}]8;;{url}\u{1b}\\x\u{1b}]8;;\u{1b}\\"));
+        assert_eq!(ansi_to_html(&input), "x");
+    }
+
+    let input = JsString::from("\u{1b}]0;title\u{7}a\u{1b}[2Kb\u{1b}]133;A\u{1b}\\c\u{1b}_pi:c\u{7}d\u{1b}e");
+    assert_eq!(ansi_to_html(&input), "abcde");
+    assert_eq!(strip_ansi_escapes(&input), "abcde");
 }

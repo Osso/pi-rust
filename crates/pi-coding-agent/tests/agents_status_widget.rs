@@ -111,6 +111,33 @@ async fn status_extension_registers_widget_on_session_start_only_with_supplied_s
 }
 
 #[tokio::test(start_paused = true)]
+async fn rendered_terminal_row_is_cleared_when_it_expires_before_the_first_refresh() {
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let backend = Arc::new(Backend::default());
+    let mut current = agent(
+        "briefly-visible",
+        None,
+        AgentLifecycle::Completed,
+        "2100-01-01T00:00:00.000Z",
+    );
+    store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
+    let component = create_agents_status_component(
+        Arc::clone(&store),
+        ExtensionUiTui::new(backend.clone()),
+        get_theme_by_name(&"dark".into()).unwrap(),
+    );
+
+    assert!(JsString::join(component.render(80), "\\n").contains("briefly-visible"));
+    current.revision += 1;
+    current.updated_at = "2000-01-01T00:00:00.000Z".into();
+    store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
+
+    assert_eq!(backend.targets.lock().unwrap().len(), 1);
+    assert!(component.render(80).is_empty());
+    component.dispose();
+}
+
+#[tokio::test(start_paused = true)]
 async fn status_component_refreshes_only_while_visible_and_releases_timer_and_subscription() {
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
     let backend = Arc::new(Backend::default());
