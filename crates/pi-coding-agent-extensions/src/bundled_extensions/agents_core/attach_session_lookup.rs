@@ -4,8 +4,7 @@ use std::fs::{self, DirEntry, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
-use pi_js_compat::js_format;
+use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{self, JsString, JsValue};
 
 use crate::core::extensions::types::HandlerError;
@@ -39,42 +38,49 @@ pub(super) fn find_attach_sessions_by_id(
     custom_dir: Option<&JsString>,
     control_db_path: Option<&JsString>,
 ) -> Result<Vec<AttachSessionInfo>, HandlerError> {
-    let mut sessions = IndexMap::new();
-    if let Some(control_db_path) = control_db_path {
-        let metadata =
-            list_active_session_metadata(control_db_path).map_err(|error| HandlerError::new(error.message()))?;
-        for session in metadata
-            .into_iter()
-            .filter(|session| session.id.starts_with(session_id))
-            .map(attach_session_info_from_metadata)
-        {
-            sessions.insert(session.path.clone(), session);
-        }
+    let mut sessions = read_matching_session_metadata(session_id, control_db_path)?;
+    for directory in list_candidate_session_directories(custom_dir)? {
+        append_matching_directory_sessions(&directory, session_id, &mut sessions)?;
     }
+    Ok(sessions.into_values().collect())
+}
 
+fn read_matching_session_metadata(
+    session_id: &JsString,
+    control_db_path: Option<&JsString>,
+) -> Result<IndexMap<JsString, AttachSessionInfo>, HandlerError> {
+    let mut sessions = IndexMap::new();
+    let Some(control_db_path) = control_db_path else {
+        return Ok(sessions);
+    };
+    let metadata = list_active_session_metadata(control_db_path).map_err(|error| HandlerError::new(error.message()))?;
+    for session in metadata
+        .into_iter()
+        .filter(|session| session.id.starts_with(session_id))
+        .map(attach_session_info_from_metadata)
+    {
+        sessions.insert(session.path.clone(), session);
+    }
+    Ok(sessions)
+}
+
+fn list_candidate_session_directories(custom_dir: Option<&JsString>) -> Result<Vec<JsString>, HandlerError> {
     let sessions_root = crate::config::get_sessions_dir().map_err(|error| HandlerError::new(error.to_string()))?;
     let mut directories = read_directory(&sessions_root)?
         .into_iter()
         .filter_map(|entry| match entry.file_type() {
             Ok(file_type) if file_type.is_dir() => Some(Ok(path_as_js_string(&entry.path()))),
             Ok(_) => None,
-            Err(error) => Some(Err(directory_entry_error(&sessions_root, error))),
+            Err(error) => {
+                let path = path_as_js_string(&entry.path());
+                Some(Err(node_fs_error(&path, "lstat", error)))
+            }
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<IndexSet<_>, _>>()?;
     if let Some(custom_dir) = custom_dir {
-        directories.push(custom_dir.clone());
+        directories.insert(custom_dir.clone());
     }
-
-    let mut visited = Vec::<JsString>::new();
-    for directory in directories {
-        if visited.contains(&directory) {
-            continue;
-        }
-        visited.push(directory.clone());
-        append_matching_directory_sessions(&directory, session_id, &mut sessions)?;
-    }
-
-    Ok(sessions.into_values().collect())
+    Ok(directories.into_iter().collect())
 }
 
 pub(super) fn read_stored_session_model(
@@ -95,7 +101,7 @@ fn append_matching_directory_sessions(
     sessions: &mut IndexMap<JsString, AttachSessionInfo>,
 ) -> Result<(), HandlerError> {
     for entry in read_directory(directory)? {
-        if !is_regular_file(&entry, directory)? {
+        if !is_regular_file(&entry)? {
             continue;
         }
         let filename = pi_js_compat::node_fs::decode_node_path(&entry.file_name());
@@ -123,18 +129,19 @@ fn read_directory(path: &JsString) -> Result<Vec<DirEntry>, HandlerError> {
     let entries = match fs::read_dir(&filesystem_path) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(directory_entry_error(path, error)),
+        Err(error) => return Err(node_fs_error(path, "scandir", error)),
     };
     entries
-        .map(|entry| entry.map_err(|error| directory_entry_error(path, error)))
+        .map(|entry| entry.map_err(|error| node_fs_error(path, "readdir", error)))
         .collect()
 }
 
-fn is_regular_file(entry: &DirEntry, directory: &JsString) -> Result<bool, HandlerError> {
+fn is_regular_file(entry: &DirEntry) -> Result<bool, HandlerError> {
+    let path = path_as_js_string(&entry.path());
     entry
         .file_type()
         .map(|file_type| file_type.is_file())
-        .map_err(|error| directory_entry_error(directory, error))
+        .map_err(|error| node_fs_error(&path, "lstat", error))
 }
 
 fn filename_matches_session_id(filename: &JsString, session_id: &JsString) -> bool {
@@ -155,11 +162,11 @@ fn filename_matches_session_id(filename: &JsString, session_id: &JsString) -> bo
 }
 
 fn read_session_header(path: &Path, session_path: JsString) -> Result<Option<AttachSessionInfo>, HandlerError> {
-    let file = File::open(path).map_err(|error| directory_entry_error(&session_path, error))?;
+    let file = File::open(path).map_err(|error| node_fs_error(&session_path, "open", error))?;
     let mut line = Vec::new();
     BufReader::new(file)
         .read_until(b'\n', &mut line)
-        .map_err(|error| directory_entry_error(&session_path, error))?;
+        .map_err(|error| node_fs_error(&session_path, "read", error))?;
     if line.is_empty() {
         return Ok(None);
     }
@@ -214,10 +221,6 @@ fn path_as_js_string(path: &Path) -> JsString {
     pi_js_compat::node_fs::decode_node_path(path.as_os_str())
 }
 
-fn directory_entry_error(path: &JsString, error: std::io::Error) -> HandlerError {
-    HandlerError::new(js_format!(
-        "Could not read attachable session path {}: {}",
-        path,
-        error.to_string()
-    ))
+fn node_fs_error(path: &JsString, syscall: &str, error: std::io::Error) -> HandlerError {
+    HandlerError::new(pi_js_compat::node_fs::node_fs_error(&error, syscall, path))
 }
