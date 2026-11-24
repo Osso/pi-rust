@@ -1,6 +1,7 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-state.ts`.
 
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use pi_js_compat::js_json::{self, JsString, encode_node_utf8};
 use pi_js_compat::string::encode_uri_component;
@@ -11,6 +12,47 @@ use crate::utils::paths::node_join;
 
 use super::goal_parsing::{parse_goal, parse_goal_json};
 use super::goal_types::Goal;
+
+pub const USER_PAUSE_REASON: &str = "Paused by user.";
+
+fn read_current_branch(cwd: &JsString) -> JsString {
+    let output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(encode_node_utf8(cwd))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            JsString::from(String::from_utf8_lossy(&output.stdout).as_ref()).trim()
+        }
+        _ => "(no branch)".into(),
+    }
+}
+
+pub fn create_goal(objective: JsString, cwd: &JsString) -> Goal {
+    Goal {
+        objective,
+        branch: read_current_branch(cwd),
+        created_at: crate::utils::iso_time::now_iso_string().into(),
+        completed_at: None,
+        completion_reason: None,
+        continuation_turns: Some(0.0),
+        paused_at: None,
+        pause_reason: None,
+        review_evidence: None,
+        mission: None,
+    }
+}
+
+pub fn goal_matches_review(current_goal: Option<&Goal>, reviewed_goal: &Goal) -> bool {
+    current_goal.is_some_and(|current| {
+        current.created_at == reviewed_goal.created_at
+            && current.objective == reviewed_goal.objective
+            && current.paused_at == reviewed_goal.paused_at
+    })
+}
 
 /// `encodeURIComponent` throws `URIError` for an unpaired surrogate; it propagates like TS.
 fn goal_path_for_session_id(cwd: &JsString, session_id: &JsString) -> Result<JsString, HandlerError> {
@@ -99,6 +141,17 @@ fn migrate_legacy_goal(cwd: &JsString, session: &ReadonlySessionManager) -> Resu
 /// `saveGoal`.
 pub fn save_goal(session: &ReadonlySessionManager, goal: &Goal) -> Result<(), HandlerError> {
     save_goal_json(session, goal)
+}
+
+/// Saves the goal with one more automatic continuation turn counted.
+pub fn record_continuation_turn(session: &ReadonlySessionManager, goal: &Goal) -> Result<(), HandlerError> {
+    save_goal(
+        session,
+        &Goal {
+            continuation_turns: Some(goal.continuation_turns.unwrap_or(0.0) + 1.0),
+            ..goal.clone()
+        },
+    )
 }
 
 /// `markGoalComplete`.

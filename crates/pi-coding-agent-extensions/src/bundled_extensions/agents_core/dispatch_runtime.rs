@@ -25,6 +25,7 @@ use super::runtime::SharedDispatch;
 use super::shared::AttachedSessionDispatchInput as AttachedSessionFactoryInput;
 use super::shared::{
     AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory, SpawnContext,
+    is_explore_consultation,
 };
 
 pub type BackgroundSessionHandles = Arc<Mutex<HashMap<JsString, Arc<dyn ChildAgentSession>>>>;
@@ -588,7 +589,9 @@ async fn prompt_child_and_wait_for_descendants(
     input: &RunAgentSessionInput,
     active_session: &Arc<dyn ChildAgentSession>,
 ) -> Result<(), pi_js_compat::js_json::JsString> {
-    active_session.prompt(input.prompt.clone()).await?;
+    active_session
+        .prompt(input.prompt.clone(), !is_explore_consultation(&input.running_agent))
+        .await?;
     settle_descendants_before_terminalization(
         &input.store,
         &input.running_agent.id,
@@ -612,38 +615,55 @@ async fn complete_prompted_child_session(
     )? {
         return Ok(cancelled);
     }
+    drain_explore_consultation_results(&input.store, &input.running_agent.id, active_session).await?;
     loop {
-        let summary = match super::child_response::read_current_child_assistant_text(
-            &active_session.messages(),
-            previous_messages,
-        ) {
-            Ok(summary) => summary,
-            Err(error) => return Err(error),
-        };
-        let completion_result = summary.map(|summary| AgentResult {
-            summary: Some(summary),
-            file_refs: None,
-            duration_ms: None,
-            tool_call_id: None,
-        });
-        let current = input
-            .store
-            .get_agent(&input.running_agent.id)
-            .unwrap_or_else(|| input.running_agent.clone());
-        let completed = finalize_reserved_runtime(FinalizeReservedRuntimeInput {
-            agent: current,
-            expected_restore_generation: Some(restore_generation),
-            error: None,
-            result: completion_result,
-            reserved_runtime: Arc::clone(&input.reserved_runtime),
-            store: Arc::clone(&input.store),
-            terminal_lifecycle: "completed",
-        })?;
+        let completed = finalize_child_session_result(input, active_session, previous_messages, restore_generation)?;
         if completed.lifecycle != AgentLifecycle::SteeringPending {
             return Ok(completed);
         }
         drain_pending_steering(input, active_session).await?;
     }
+}
+
+async fn drain_explore_consultation_results(
+    store: &Arc<MultiAgentStore>,
+    requester_id: &JsString,
+    active_session: &Arc<dyn ChildAgentSession>,
+) -> Result<(), JsString> {
+    let has_consultation = store.list_descendants(requester_id).iter().any(is_explore_consultation);
+    if has_consultation && let Some(drain) = active_session.drain_runtime_coordination() {
+        drain.await?;
+    }
+    Ok(())
+}
+
+fn finalize_child_session_result(
+    input: &RunAgentSessionInput,
+    active_session: &Arc<dyn ChildAgentSession>,
+    previous_messages: &[Arc<pi_agent_core::AgentMessage>],
+    restore_generation: u64,
+) -> Result<AgentSnapshot, JsString> {
+    let summary =
+        super::child_response::read_current_child_assistant_text(&active_session.messages(), previous_messages)?;
+    let result = summary.map(|summary| AgentResult {
+        summary: Some(summary),
+        file_refs: None,
+        duration_ms: None,
+        tool_call_id: None,
+    });
+    let current = input
+        .store
+        .get_agent(&input.running_agent.id)
+        .unwrap_or_else(|| input.running_agent.clone());
+    finalize_reserved_runtime(FinalizeReservedRuntimeInput {
+        agent: current,
+        expected_restore_generation: Some(restore_generation),
+        error: None,
+        result,
+        reserved_runtime: Arc::clone(&input.reserved_runtime),
+        store: Arc::clone(&input.store),
+        terminal_lifecycle: "completed",
+    })
 }
 
 async fn drain_pending_steering(

@@ -28,7 +28,7 @@ fn unsupported_goal_flag(parts: &[JsString]) -> Option<String> {
     Some("Goal flags are no longer supported".to_owned())
 }
 
-fn split_js_whitespace(value: &JsString) -> Vec<JsString> {
+pub(super) fn split_js_whitespace(value: &JsString) -> Vec<JsString> {
     let mut parts = Vec::new();
     let mut start = None;
     for (index, unit) in value.units().iter().enumerate() {

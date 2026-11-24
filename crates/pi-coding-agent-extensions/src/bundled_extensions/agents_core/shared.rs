@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pi_agent_core::agent::types::AgentMessage;
 use pi_ai::request::BoxFuture;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -151,6 +151,14 @@ pub fn empty_agent(agent_id: impl Into<JsString>) -> AgentSnapshot {
     }
 }
 
+pub fn is_explore_consultation(agent: &AgentSnapshot) -> bool {
+    agent.extra.get("exploreConsultation").and_then(JsValue::as_bool) == Some(true)
+}
+
+pub fn mark_explore_consultation(agent: &mut AgentSnapshot) {
+    agent.extra.insert("exploreConsultation".into(), JsValue::Bool(true));
+}
+
 pub fn is_child_agent_runtime(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     Ok(ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()?)
 }
@@ -197,6 +205,7 @@ pub trait ChildAgentSession: Send + Sync {
     fn prompt(
         &self,
         text: pi_js_compat::js_json::JsString,
+        expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>>;
     fn transcript(&self) -> Option<AgentTranscriptMetadata>;
     /// Live mutation surface when this session supports the `model`/`effort` commands.

@@ -4,6 +4,7 @@
 //! `packages/coding-agent/test/goal-extension.test.ts` against the real
 //! `ExtensionRunner` boundary.
 
+use crate::shared_oracle as oracle;
 use pi_js_compat::js_json::JsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,7 +27,7 @@ use pi_coding_agent::bundled_extensions::goal::install_goal_extension;
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
     AgentEndEvent, AgentStartEvent, CustomMessagePayload, ExtensionEvent, ExtensionStatus, ExtensionUiContext,
-    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
+    HandlerError, InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
     UserMessageDelivery,
 };
 use pi_coding_agent::core::extensions::{
@@ -181,6 +182,15 @@ fn temp_dir(name: &str) -> String {
 
 async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harness {
     let cwd = temp_dir(name);
+    let session = SessionManager::in_memory(Some(&JsString::from(&cwd)), None).unwrap();
+    harness_with_session(cwd, default_decision, session).await
+}
+
+async fn harness_with_session(
+    cwd: String,
+    default_decision: GoalSupervisorResponse,
+    session_manager: SessionManager,
+) -> Harness {
     let records = Arc::new(Mutex::new(Records::default()));
     let review_payloads = Arc::new(Mutex::new(Vec::new()));
     let idle = Arc::new(AtomicBool::new(true));
@@ -226,9 +236,7 @@ async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harnes
     )
     .await
     .unwrap();
-    let session = Arc::new(Mutex::new(
-        SessionManager::in_memory(Some(&JsString::from(&cwd)), None).unwrap(),
-    ));
+    let session = Arc::new(Mutex::new(session_manager));
     let registry = model_registry().await;
     let mut runner = ExtensionRunner::new(
         vec![extension],
@@ -261,12 +269,16 @@ async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harnes
         Ok(())
     });
     let records_for_entries = Arc::clone(&records);
+    let session_for_entries = Arc::clone(&session);
     actions.append_entry = Arc::new(move |custom_type, data| {
         records_for_entries
             .lock()
             .unwrap()
             .entries
-            .push((custom_type.to_owned(), data));
+            .push((custom_type.to_owned(), data.clone()));
+        lock_session_manager(&session_for_entries)
+            .append_custom_entry(custom_type, data)
+            .map_err(|error| HandlerError::new(error.message().clone()))?;
         Ok(())
     });
     let records_for_tools = Arc::clone(&records);
@@ -501,6 +513,7 @@ fn presents_goal_status_and_system_block() {
         paused_at: None,
         pause_reason: None,
         review_evidence: None,
+        mission: None,
     };
     assert_eq!(goal_footer_status(&goal), "goal: ship it");
     assert_eq!(goal_startup_message(&goal), "Active goal: ship it");
@@ -509,6 +522,14 @@ fn presents_goal_status_and_system_block() {
         goal_system_block(&goal),
         "<goal>\nLong-running objective: ship it\n(set on main at 2026-01-01T00:00:00.000Z)\nContinuation turns used: 3\n\nKeep working toward this objective across turns until it is achieved.\nWhen it is achieved, call the manage_goal tool with action \"complete\".\nDo not call manage_goal with action set for this objective; it is already active.\nIf you cannot make further progress, say what is blocking it rather than stopping silently.\n</goal>"
     );
+    let mission = Goal {
+        mission: Some(true),
+        ..goal.clone()
+    };
+    let mission_block = goal_system_block(&mission);
+    assert!(mission_block.contains("It is never complete; only the user stops it."));
+    assert!(mission_block.contains("Keep choosing and doing the next useful work toward it across turns."));
+    assert!(!mission_block.contains("action \"complete\""));
     let paused = Goal {
         paused_at: Some("2026-01-02T00:00:00.000Z".to_owned().into()),
         pause_reason: None,
@@ -596,6 +617,26 @@ async fn registers_manage_goal_and_goal_command_without_budget_fields() {
 }
 
 #[tokio::test]
+async fn goal_continuation_prompt_uses_follow_up_delivery() {
+    let harness = harness(
+        "goal-follow-up-delivery",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+
+    harness.run_command("set Ship it").await;
+
+    assert_eq!(
+        harness.records.lock().unwrap().user_message_deliveries,
+        [Some(UserMessageDelivery::FollowUp)]
+    );
+}
+
+#[tokio::test]
 async fn sets_goal_from_command_and_continues_when_idle() {
     let harness = harness(
         "command-set",
@@ -672,6 +713,47 @@ async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
 }
 
 #[tokio::test]
+async fn mission_history_custom_entries_match_frozen_source() {
+    let actions = ["set maintain the compiler", "pause", "resume", "clear"];
+    let mut ts = oracle::TsOracle::spawn(
+        "goal-mission-oracle.ts",
+        "packages/coding-agent/extensions/goal/src/mission.ts",
+    );
+    let expected = ts.request(&json!({"id": 1, "cases": actions}));
+    assert_eq!(expected["ok"], json!(true), "{expected:?}");
+
+    let harness = harness(
+        "mission-persistence-differential",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    for action in actions {
+        assert!(harness.run_named_command("mission", action).await);
+    }
+
+    let records = harness.records.lock().unwrap();
+    let actual = records
+        .entries
+        .iter()
+        .map(|(custom_type, data)| {
+            let mut data = data.clone().unwrap_or(Value::Null);
+            if let Value::Object(record) = &mut data
+                && let Some(Value::String(timestamp)) = record.get("pausedAt")
+            {
+                assert!(timestamp.to_utf8().unwrap().ends_with('Z'));
+                record.insert("pausedAt".into(), Value::String("<timestamp>".into()));
+            }
+            json!({"customType": custom_type, "data": data})
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(json!(actual), expected["output"]["entries"]);
+}
+
+#[tokio::test]
 async fn session_start_restores_the_latest_mission_history_entry() {
     let harness = harness(
         "mission-restore",
@@ -682,6 +764,9 @@ async fn session_start_restores_the_latest_mission_history_entry() {
         },
     )
     .await;
+    lock_session_manager(&harness.session)
+        .append_custom_entry(&"mission".into(), Some(json!({"objective": "older objective"})))
+        .unwrap();
     lock_session_manager(&harness.session)
         .append_custom_entry(&"mission".into(), Some(json!({"objective": "maintain the compiler"})))
         .unwrap();
@@ -745,6 +830,69 @@ async fn mission_pause_resume_and_clear_keep_the_goal_and_status_in_sync() {
 }
 
 #[tokio::test]
+async fn clearing_the_goal_command_starts_the_active_mission_again() {
+    let harness = harness(
+        "mission-goal-clear-command",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    let first = harness.stored_goal().expect("mission goal");
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+
+    assert!(harness.run_named_command("goal", "clear").await);
+
+    let restarted = harness.stored_goal().expect("mission copied back into the goal");
+    assert_eq!(restarted.objective, "maintain the compiler");
+    assert_eq!(restarted.mission, Some(true));
+    assert_ne!(restarted.created_at, first.created_at);
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_messages.len(), 1);
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+}
+
+#[tokio::test]
+async fn supervisor_completion_keeps_a_mission_running_and_records_continuation() {
+    let harness = harness(
+        "mission-supervisor-complete",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "looks done".into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    let before = harness.stored_goal().expect("mission goal");
+    harness.run_agent_start().await;
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+
+    harness.run_agent_end(vec![assistant_message("done", "stop")]).await;
+
+    let after = harness.stored_goal().expect("mission remains active");
+    assert_eq!(after.created_at, before.created_at);
+    assert_eq!(after.continuation_turns, Some(1.0));
+    assert_eq!(after.completed_at, None);
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_messages.len(), 1);
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+}
+
+#[tokio::test]
 async fn mission_goals_reject_model_completion() {
     let harness = harness(
         "mission-completion",
@@ -786,9 +934,266 @@ async fn goal_work_sends_one_pending_prompt_until_agent_start() {
 
     harness.run_agent_start().await;
     harness.idle.store(true, Ordering::SeqCst);
-    harness.run_command("pause needs review").await;
+    harness.run_command("pause").await;
     harness.run_command("resume").await;
     assert_eq!(harness.records.lock().unwrap().user_messages.len(), 2);
+}
+
+#[tokio::test]
+async fn mission_history_restores_from_a_compacted_reopened_transcript() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let session_dir = JsString::from(directory.path().join("sessions").display().to_string());
+    std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
+    let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
+    manager.append_message(assistant_message("start", "stop")).unwrap();
+    manager.persist_for_recovery().unwrap();
+    let decision = GoalSupervisorResponse::Continue {
+        display_id: None,
+        instructions: "continue".to_owned().into(),
+        reason: "work remains".to_owned().into(),
+    };
+    let harness = harness_with_session(cwd.clone(), decision.clone(), manager).await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    lock_session_manager(&harness.session)
+        .clear_session_goal_json()
+        .unwrap();
+    let kept_message = serde_json::from_value(serde_json::json!({
+        "role": "user",
+        "content": "kept after compaction",
+        "timestamp": 2,
+    }))
+    .unwrap();
+    let kept_id = lock_session_manager(&harness.session)
+        .append_message(kept_message)
+        .unwrap();
+    lock_session_manager(&harness.session)
+        .append_compaction(&"summary".into(), &kept_id, 100.0, Default::default())
+        .unwrap();
+    lock_session_manager(&harness.session).persist_for_recovery().unwrap();
+    let session_file = lock_session_manager(&harness.session)
+        .get_session_file()
+        .cloned()
+        .expect("persisted session path");
+    let reopened = SessionManager::open(&session_file, Some(&session_dir), None).unwrap();
+    let restarted = harness_with_session(cwd, decision, reopened).await;
+
+    restarted.run_session_start().await;
+
+    assert_eq!(
+        restarted.stored_goal().expect("mission restored into goal").objective,
+        "maintain the compiler"
+    );
+}
+
+#[tokio::test]
+async fn paused_and_cleared_missions_survive_a_compacted_reopen() {
+    for action in ["pause", "clear"] {
+        let directory = tempfile::tempdir().unwrap();
+        let cwd = directory.path().to_str().unwrap().to_owned();
+        let session_dir = JsString::from(directory.path().join("sessions").display().to_string());
+        std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
+        let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
+        manager.append_message(assistant_message("start", "stop")).unwrap();
+        manager.persist_for_recovery().unwrap();
+        let decision = GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        };
+        let harness = harness_with_session(cwd.clone(), decision.clone(), manager).await;
+        assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+        if action == "pause" {
+            assert!(harness.run_named_command("mission", "pause").await);
+        } else {
+            assert!(harness.run_named_command("mission", "clear").await);
+        }
+        lock_session_manager(&harness.session)
+            .clear_session_goal_json()
+            .unwrap();
+        let kept_message = serde_json::from_value(serde_json::json!({
+            "role": "user",
+            "content": "kept after compaction",
+            "timestamp": 2,
+        }))
+        .unwrap();
+        let kept_id = lock_session_manager(&harness.session)
+            .append_message(kept_message)
+            .unwrap();
+        lock_session_manager(&harness.session)
+            .append_compaction(&"summary".into(), &kept_id, 100.0, Default::default())
+            .unwrap();
+        lock_session_manager(&harness.session).persist_for_recovery().unwrap();
+        let session_file = lock_session_manager(&harness.session)
+            .get_session_file()
+            .cloned()
+            .expect("persisted session path");
+        let reopened = SessionManager::open(&session_file, Some(&session_dir), None).unwrap();
+        let restarted = harness_with_session(cwd, decision, reopened).await;
+
+        restarted.run_session_start().await;
+
+        assert_eq!(restarted.stored_goal(), None, "{action} mission must not restart");
+        let mission_status = if action == "pause" {
+            Some("mission paused: maintain the compiler")
+        } else {
+            None
+        };
+        assert!(
+            restarted
+                .records
+                .lock()
+                .unwrap()
+                .statuses
+                .contains(&("mission".into(), mission_status.map(Into::into)))
+        );
+    }
+}
+
+#[tokio::test]
+async fn restored_mission_does_not_replace_a_running_working_goal() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let session_dir = JsString::from(directory.path().join("sessions").display().to_string());
+    std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
+    let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
+    manager.append_message(assistant_message("start", "stop")).unwrap();
+    let control_db = JsString::from(directory.path().join("control.sqlite").display().to_string());
+    manager
+        .set_metadata_control_db_path(
+            Some(&control_db),
+            pi_coding_agent::core::session_manager::SetMetadataControlDbPathOptions::default(),
+        )
+        .unwrap();
+    manager
+        .set_session_goal_json(
+            &r#"{"objective":"Ship the parser","branch":"main","createdAt":"2026-11-24T00:00:00.000Z","continuationTurns":0}"#.into(),
+        )
+        .unwrap();
+    manager
+        .append_custom_entry(&"mission".into(), Some(json!({"objective": "maintain the compiler"})))
+        .unwrap();
+    manager.persist_for_recovery().unwrap();
+    let decision = GoalSupervisorResponse::Continue {
+        display_id: None,
+        instructions: "continue".to_owned().into(),
+        reason: "work remains".to_owned().into(),
+    };
+    let mut reopened = SessionManager::open(
+        &manager.get_session_file().cloned().expect("session path"),
+        Some(&session_dir),
+        None,
+    )
+    .unwrap();
+    reopened
+        .set_metadata_control_db_path(
+            Some(&control_db),
+            pi_coding_agent::core::session_manager::SetMetadataControlDbPathOptions::default(),
+        )
+        .unwrap();
+    let restarted = harness_with_session(cwd, decision, reopened).await;
+
+    restarted.run_session_start().await;
+
+    let goal = restarted.stored_goal().expect("working goal remains active");
+    assert_eq!(goal.objective, "Ship the parser");
+    assert_eq!(goal.mission, None);
+}
+
+#[tokio::test]
+async fn completion_wait_prevents_idle_review_from_replacing_its_report() {
+    let harness = harness(
+        "completion-wait-agent-end",
+        GoalSupervisorResponse::Wait {
+            display_id: None,
+            reason: "deployment is still rolling out".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    harness.run_agent_start().await;
+    harness
+        .run_tool(json!({"action": "complete", "completionReport": "Parser shipped and tested."}))
+        .await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 1);
+
+    harness
+        .run_agent_end(vec![assistant_message("done for now", "stop")])
+        .await;
+
+    assert_eq!(
+        harness.review_payloads.lock().unwrap().len(),
+        1,
+        "agent_end must leave the scheduled completion review in place"
+    );
+}
+
+#[tokio::test]
+async fn manage_goal_clear_and_pause_return_to_running_mission() {
+    let cleared = harness(
+        "mission-after-tool-clear",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    assert!(cleared.run_named_command("mission", "set maintain the compiler").await);
+    cleared.run_tool(json!({"action": "clear"})).await;
+    assert_eq!(cleared.stored_goal().unwrap().objective, "maintain the compiler");
+    assert_eq!(cleared.stored_goal().unwrap().mission, Some(true));
+
+    let paused = harness(
+        "mission-after-tool-pause",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    assert!(paused.run_named_command("mission", "set maintain the compiler").await);
+    paused
+        .run_tool(json!({"action": "pause", "reason": "Need the user to decide."}))
+        .await;
+    let goal = paused.stored_goal().expect("mission remains active");
+    assert_eq!(goal.objective, "maintain the compiler");
+    assert_eq!(goal.mission, Some(true));
+    assert!(goal.paused_at.is_none());
+}
+
+#[tokio::test]
+async fn completed_user_goal_starts_the_mission_during_agent_end() {
+    let harness = harness(
+        "mission-handoff",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "verified".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    assert_eq!(harness.stored_goal().unwrap().objective, "Ship the parser");
+    harness.run_agent_start().await;
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+
+    harness.run_agent_end(vec![assistant_message("done", "stop")]).await;
+
+    let goal = harness.stored_goal().expect("mission replaced completed goal");
+    assert_eq!(goal.objective, "maintain the compiler");
+    assert_eq!(
+        pi_js_compat::js_json::to_value(&goal).unwrap().get("mission"),
+        Some(&Value::Bool(true))
+    );
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_messages.len(), 1);
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
 }
 
 #[tokio::test]
@@ -1066,7 +1471,7 @@ async fn session_start_restores_running_goal_and_requests_continuation() {
 }
 
 #[tokio::test]
-async fn idle_review_with_wait_schedules_a_five_minute_review_status() {
+async fn idle_review_with_wait_schedules_a_fifty_five_minute_review_status() {
     let harness = harness(
         "wait",
         GoalSupervisorResponse::Wait {

@@ -8,20 +8,27 @@ async function main(): Promise<void> {
 		const controller = new AbortController();
 		if (request.preAbort) controller.abort("custom reason");
 		const input = { ...request.input as object, signal: controller.signal } as any;
-		if (request.timeoutTag) input.timeoutMs = Number(request.timeoutTag);
+		if (request.timeoutTag !== undefined) input.timeoutMs = Number(request.timeoutTag);
 		let startups = 0;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		if (request.abortLater) timer = setTimeout(() => controller.abort("later reason"), 10);
 		let outcome;
 		try {
-			outcome = { result: await api.requestSupervisorDecision(input, { ensureRunning: async () => {
-				startups++;
-				if (request.abortStartup) controller.abort("startup reason");
-				if (request.startupError) throw new Error(request.startupError as string);
-			} }) };
+			outcome = {
+				result: await api.requestSupervisorDecision(input, {
+					ensureRunning: async () => {
+						startups++;
+						if (request.abortStartup) controller.abort("startup reason");
+						if (request.startupError) throw new Error(request.startupError as string);
+						return { sessionId: "supervisor-session" };
+					},
+				}),
+			};
 		} catch (error) {
 			outcome = { error: { name: (error as Error).name, message: (error as Error).message } };
-		} finally { if (timer) clearTimeout(timer); }
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
 		const requests = [];
 		for (let id = 1; ; id++) {
 			const row = db.readSupervisorRequest(input.controlDbPath, id);

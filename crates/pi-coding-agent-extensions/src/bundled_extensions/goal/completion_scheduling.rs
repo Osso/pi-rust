@@ -1,11 +1,18 @@
 //! Port of `packages/coding-agent/extensions/goal/src/completion-scheduling.ts`.
 
+use super::goal_review_evidence::GoalReviewEvidenceController;
 use super::goal_scheduling::{GoalScheduler, GoalSchedulingOptions, GoalWaitCallbacks, create_goal_scheduler};
+use super::goal_state::{
+    goal_matches_review, load_or_migrate_active_goal, load_or_migrate_running_goal, mark_goal_complete,
+    record_continuation_turn,
+};
 use super::goal_types::{
     Goal, GoalEvidenceReview, GoalReviewInput, GoalReviewKind, GoalSupervisorResponse, ReviewedGoalResponse,
 };
-use super::rendering::AppendSupervisorStatus;
-use super::wait_status::create_wait_status_callbacks;
+use super::goal_work::GoalWorkStarter;
+use super::mission::MissionController;
+use super::rendering::{AppendSupervisorStatus, SupervisorStatusController, send_supervisor_instructions};
+use super::wait_status::{append_goal_scheduling_error, create_wait_status_callbacks};
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::sync::Arc;
@@ -16,7 +23,8 @@ pub struct CompletionWait {
     pub completion_report: JsString,
 }
 
-pub type ContinueCompletion = Arc<dyn Fn(&JsString, Option<&JsString>) -> Result<(), HandlerError> + Send + Sync>;
+pub type ContinueCompletion =
+    Arc<dyn Fn(&ExtensionContext, &JsString, Option<&JsString>) -> Result<(), HandlerError> + Send + Sync>;
 
 pub struct CompletionSchedulingOptions {
     pub pi: ExtensionApi,
@@ -42,6 +50,9 @@ impl CompletionWaitScheduler {
     }
     pub fn clear_session(&self, session_id: &JsString) {
         self.scheduler.clear_session(session_id);
+    }
+    pub fn is_waiting(&self, session_id: &JsString) -> bool {
+        self.scheduler.has_scheduled_work(session_id)
     }
 
     pub fn create_review_guard(
@@ -112,7 +123,7 @@ async fn apply_completion_decision(
     let display_id = reviewed.decision.display_id();
     match &reviewed.decision {
         GoalSupervisorResponse::Complete { .. } => (options.on_complete)(waiting.clone(), ctx.clone())?,
-        GoalSupervisorResponse::Continue { instructions, .. } => (options.on_continue)(instructions, display_id)?,
+        GoalSupervisorResponse::Continue { instructions, .. } => (options.on_continue)(&ctx, instructions, display_id)?,
         GoalSupervisorResponse::Wait { reason, .. } => {
             let callbacks = completion_wait_callbacks(options, &ctx, JsString::from("Waiting: ") + reason, display_id);
             scheduler
@@ -185,4 +196,54 @@ pub fn create_completion_wait_scheduler(options: CompletionSchedulingOptions) ->
     });
     let _ = scheduler_slot.set(scheduler.clone());
     CompletionWaitScheduler { options, scheduler }
+}
+
+/// Builds completion-wait callbacks that return a completed user goal to its active mission.
+pub fn create_goal_completion_scheduler(
+    pi: ExtensionApi,
+    review_goal: GoalEvidenceReview,
+    evidence: GoalReviewEvidenceController,
+    status: Arc<SupervisorStatusController>,
+    mission: MissionController,
+    goal_work: GoalWorkStarter,
+) -> CompletionWaitScheduler {
+    let append_status = status.append_callback();
+    let errors = append_status.clone();
+    let mission_on_complete = mission.clone();
+    let work_on_complete = goal_work.clone();
+    let pi_on_continue = pi.clone();
+    create_completion_wait_scheduler(CompletionSchedulingOptions {
+        pi,
+        review_goal,
+        consume_review_evidence: Arc::new(move |ctx, goal, count| evidence.consume(&ctx, &goal, count)),
+        is_same_goal: Arc::new(|ctx, waiting| {
+            let current = load_or_migrate_active_goal(&ctx.cwd()?, &ctx.session_manager()?)?;
+            Ok(goal_matches_review(current.as_ref(), &waiting.goal))
+        }),
+        on_complete: Arc::new(move |waiting, ctx| {
+            let goal = mark_goal_complete(&ctx.cwd()?, &ctx.session_manager()?, &waiting.completion_report)?;
+            if let Some(goal) = goal {
+                ctx.ui()?.notify(
+                    &(JsString::from("Goal complete: ") + &goal.objective),
+                    Some(crate::core::extensions::types::NotifyType::Info),
+                )?;
+            }
+            mission_on_complete.continue_mission(&ctx, &work_on_complete)
+        }),
+        on_continue: Arc::new(move |ctx, instructions, display_id| {
+            let goal = load_or_migrate_running_goal(&ctx.cwd()?, &ctx.session_manager()?)?;
+            let Some(goal) = goal else {
+                return Ok(());
+            };
+            record_continuation_turn(&ctx.session_manager()?, &goal)?;
+            send_supervisor_instructions(&pi_on_continue, instructions, display_id)
+        }),
+        on_status: append_status,
+        on_clear_status: Arc::new(move |session_id| status.clear_session(session_id)),
+        on_error: Arc::new(move |error, ctx| {
+            if let Err(error) = append_goal_scheduling_error(&errors, &error.message, ctx) {
+                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+            }
+        }),
+    })
 }

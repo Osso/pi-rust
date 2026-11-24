@@ -1,0 +1,14 @@
+# Supervisor request-evaluation traceability
+
+Pinned source: `packages/coding-agent/src/supervisor/request-evaluation.ts` at `258073c32c31095f6c887f64585f3820893aa130`. **VERIFIED:** the source diff from `4f9e6f8a4` adds this module and deletes `supervisor/main.ts`; the Rust implementation is in `crates/pi-coding-agent-tools/src/supervisor/request_evaluation.rs` and is re-exported through `pi-coding-agent-core::supervisor`. [Contract](../../specs/supervisor-request-evaluation.md).
+
+| Frozen export / branch | Rust implementation and proof |
+|---|---|
+| `createSupervisorInstructionEvaluator`, configured `supervisorModel` | `create_supervisor_instruction_evaluator`, `require_supervisor_models`, and `require_configured_supervisor_model`; configured, unknown, and unauthenticated model cases match the pinned module. **VERIFIED:** two focused differential tests pass. |
+| Codex fallback selection and quota behavior | `codex_supervisor_providers`, `find_authenticated_supervisor_models`, and `evaluate_instruction_with_fallbacks`; provider order, quota-only fallback, no-auth error, thrown provider errors, stop reason, and abort boundaries are compared. **VERIFIED:** `stateless_instruction_evaluation_matches_frozen_provider_contract` passes. |
+| Stateless provider options | `build_instruction_review_stream_options` and `build_instruction_review_request_options`; source comparison includes `cwd`, `cacheRetention: none`, low reasoning, headers, retry, timeout, websocket timeout, and signal. **VERIFIED:** included in the evaluator differential. |
+| `createSupervisorInstructionReviewer` | `create_supervisor_instruction_reviewer`; pre-abort and exact decision parsing. **VERIFIED:** exercised by the veto differential; token parsing is also covered by `differential_supervisor_service.rs`. |
+| `applySupervisorInstructionVeto` | `reviewable_instruction`, `apply_supervisor_instruction_veto`, and feedback helpers; goal-review scope, generic bypass, accept/reject, invalid output, review error, abort, hidden feedback, and feedback-send error. **VERIFIED:** current-pin differential passes. |
+| `evaluateAndCompleteSupervisorRequest` | `evaluate_and_complete_supervisor_request`; error response, completed-row check, optional route, and persisted reply envelope. **VERIFIED:** success, evaluator failure, missing-route, and cancelled/no-reply cases match the source; the four focused current-pin differentials pass. |
+
+No dependency was added. Tests that imported the deleted `supervisor/main.ts` were retired or replaced with current-pin request-evaluation and session-bound extension behavior tests. See [Supervisor-session traceability](supervisor-session.md).

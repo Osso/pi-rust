@@ -14,6 +14,7 @@ use crate::supervisor::client::{RequestSupervisorDecisionInput, advisory_payload
 use crate::supervisor::project_resolver::{DEFAULT_SUPERVISOR_KB_DIR, resolve_supervisor_project_for_cwd};
 
 const CANCELLATION_REASON: &str = "Restriction advisory request cancelled";
+const RESTRICTION_ADVISORY_TIMEOUT_MS: f64 = 15.0 * 60_000.0;
 const RESTRICTION_ADVISORY_QUESTION: &str = concat!(
     "A Codex provider restriction blocked the original request. Return only a JSON object:\n",
     "{\"kind\":\"rescope\",\"task\":\"...\",\"basisQuote\":\"...\",\"reason\":\"...\"} or {\"kind\":\"blocked\",\"reason\":\"...\"}.\n",
@@ -164,12 +165,9 @@ async fn send_restriction_advisory(
             payload: advisory_payload(&RESTRICTION_ADVISORY_QUESTION.into(), Some(&context)),
             project_id,
             sender_session_id: options.sender_session_id.clone(),
-            timeout_ms: 45_000.0,
-            max_attempts: Some(1.0),
+            sender_agent_id: None,
+            timeout_ms: RESTRICTION_ADVISORY_TIMEOUT_MS,
             signal: options.signal.clone(),
-            poll_interval_ms: None,
-            retry_delay_ms: None,
-            retry_jitter_ratio: None,
         })
         .await
     }
