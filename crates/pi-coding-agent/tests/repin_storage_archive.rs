@@ -3,10 +3,13 @@ use super::repin_storage_history as oracle;
 use pi_coding_agent::core::session_archive_storage::{
     archive_persisted_session, archive_session_file, restore_archived_session, restore_archived_session_file,
 };
+use pi_coding_agent::core::session_control_db::{
+    WritableSessionMetadata, archive_session, read_session_metadata, write_session_metadata,
+};
 use pi_coding_agent::core::session_manager::SessionManagerError;
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::callback_error::CallbackError;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use serde_json::{Value, json};
 
 fn native_result(result: Result<JsString, SessionManagerError>) -> Value {
@@ -103,6 +106,78 @@ fn archive_short_circuits_missing_files_and_existing_targets_match_frozen() {
     }
     assert_eq!(std::fs::read(&plain).unwrap(), b"surviving plain");
     assert_eq!(std::fs::read(&archived).unwrap(), b"older archive");
+}
+
+#[test]
+fn resumes_legacy_metadata_only_archive_in_both_directions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("session.jsonl");
+    std::fs::write(&path, b"legacy transcript\n").unwrap();
+    let path = JsString::from(path.to_str().unwrap());
+    let source_db = JsString::from(tmp.path().join("source.sqlite").to_str().unwrap());
+    let native_db = JsString::from(tmp.path().join("native.sqlite").to_str().unwrap());
+    let now = "2026-01-01T00:00:00.000Z";
+    let metadata = || WritableSessionMetadata {
+        session_path: path.clone(),
+        id: "session-1".into(),
+        cwd: "/fixture".into(),
+        name: None,
+        parent_session_path: None,
+        archived_at: None,
+        is_archived: Some(false),
+        is_subagent: Some(false),
+        subagent_name: None,
+        model_provider: None,
+        model_id: None,
+        thinking_level: None,
+        created_at: now.into(),
+        modified_at: now.into(),
+        message_count: 1,
+        first_message: "hello".into(),
+    };
+    write_session_metadata(&source_db, &metadata()).unwrap();
+    write_session_metadata(&native_db, &metadata()).unwrap();
+    let mut control = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let archived_source =
+        control.request(&json!({"id":1,"steps":[{"op":"call","args":["archiveSession",[source_db,path]]}]}));
+    assert_eq!(archived_source["output"][0]["ok"], true, "{archived_source}");
+    archive_session(&native_db, &path).unwrap();
+
+    let expected_source_db = JsString::from(tmp.path().join("expected-source.sqlite").to_str().unwrap());
+    std::fs::copy(encode_node_utf8(&source_db), encode_node_utf8(&expected_source_db)).unwrap();
+    let expected_native_db = JsString::from(tmp.path().join("expected-native.sqlite").to_str().unwrap());
+    archive_session(&native_db, &path).unwrap();
+    std::fs::copy(encode_node_utf8(&native_db), encode_node_utf8(&expected_native_db)).unwrap();
+
+    let mut archive_ts = oracle::TsOracle::spawn("storage-archive-oracle.mts", "packages/coding-agent/src/core");
+    let source_expected = archive_ts.request(&json!({
+        "id": 1,
+        "op": "restoreArchivedSession",
+        "path": path,
+        "db": expected_source_db
+    }));
+    assert_eq!(source_expected["output"]["ok"], true, "{source_expected}");
+    let restored_native = restore_archived_session(&source_db, &path).unwrap();
+    assert_eq!(native_result(Ok(restored_native)), source_expected["output"]);
+    assert_eq!(
+        read_session_metadata(&source_db, &path).unwrap().unwrap().is_archived,
+        Some(false)
+    );
+
+    let source_native = archive_ts.request(&json!({
+        "id": 2,
+        "op": "restoreArchivedSession",
+        "path": path,
+        "db": native_db
+    }));
+    assert_eq!(source_native["output"]["ok"], true, "{source_native}");
+    let restored_native = restore_archived_session(&expected_native_db, &path).unwrap();
+    assert_eq!(native_result(Ok(restored_native)), source_native["output"]);
+    assert_eq!(
+        read_session_metadata(&native_db, &path).unwrap().unwrap().is_archived,
+        Some(false)
+    );
+    assert_eq!(std::fs::read(encode_node_utf8(&path)).unwrap(), b"legacy transcript\n");
 }
 
 #[test]

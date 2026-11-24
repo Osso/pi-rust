@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::utils::paths::{node_dirname, node_extname, node_join};
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject as Map, JsString, JsValue as Value, encode_node_utf8};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::core::detached_bash_runner::{
-    append_artifact_record, finalize_detached_job_with_retry, hash_json, is_process_identity_alive, read_json_lines,
+    append_artifact_record, finalize_detached_job_with_retry, hash_json, is_process_identity_alive,
     retain_control_db_connection,
 };
 use crate::core::detached_job_control::{
@@ -28,12 +29,12 @@ use crate::core::session_control_db::{
 
 use super::detached_bridge::{EnqueueDetachedPyrunBridgeRequestInput, enqueue_detached_pyrun_bridge_request};
 use super::runner::{
-    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PyrunRunnerClient,
-    PyrunRunnerOptions,
+    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PyrunPiRequestHandler,
+    PyrunProgressCallback, PyrunRunnerClient, PyrunRunnerOptions,
 };
 
 pub const DETACHED_PYRUN_RUNNER_MODE: &str = "--internal-detached-pyrun-runner";
-const DETACHED_PYRUN_LAUNCH_VERSION: f64 = 3.0;
+const DETACHED_PYRUN_LAUNCH_VERSION: f64 = 4.0;
 const CONTROL_POLL_MS: u64 = 1_000;
 const LAUNCH_MANIFEST_POLL_MS: u64 = 10;
 const LAUNCH_MANIFEST_TIMEOUT_MS: u64 = 30_000;
@@ -52,6 +53,9 @@ pub struct DetachedPyrunLaunchManifestData {
     pub runner_options: PyrunRunnerOptions,
     pub runner_process_identity: crate::core::runtime_process::ProcessIdentity,
     pub session_path: JsString,
+    /// Socket of the named Pyrun session's proxy; without it the runner starts its own Python.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_socket_path: Option<JsString>,
     #[serde(serialize_with = "serialize_js_number")]
     pub started_at: f64,
     pub supervisor_process_identity: crate::core::runtime_process::ProcessIdentity,
@@ -147,13 +151,52 @@ pub fn write_detached_pyrun_activation(
     fsync_directory(&directory)
 }
 
+fn is_manifest_string(value: Option<&Value>) -> bool {
+    value.is_some_and(Value::is_string)
+}
+
+fn is_manifest_object(value: Option<&Value>, required_strings: &[&str]) -> bool {
+    let Some(value) = value.and_then(Value::as_object) else {
+        return false;
+    };
+    required_strings
+        .iter()
+        .all(|key| value.get(*key).is_some_and(Value::is_string))
+}
+
+fn parse_json_object_file(content: &str, label: &str, path: &JsString) -> Result<Value, JsString> {
+    let parsed: Value = js_json::parse_lossless(content)
+        .map_err(|error| js_format!("Invalid {} JSON in {}: {}", label, path, error.into_message()))?;
+    if parsed.is_object() {
+        Ok(parsed)
+    } else {
+        Err(js_format!("Invalid {} in {}: expected JSON object", label, path))
+    }
+}
+
 /// `readDetachedPyrunActivation`.
 pub fn read_detached_pyrun_activation(path: &JsString) -> Result<Option<DetachedJobOwnershipIdentity>, JsString> {
     if !Path::new(&encode_node_utf8(path)).exists() {
         return Ok(None);
     }
     let content = std::fs::read_to_string(encode_node_utf8(path)).map_err(|error| JsString::from(error.to_string()))?;
-    let value = js_json::parse_lossless(&content).map_err(|error| error.into_message())?;
+    let value = parse_json_object_file(&content, "detached Pyrun activation", path)?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| JsString::from("detached Pyrun activation must be an object"))?;
+    let owner = object.get("owner").and_then(Value::as_object);
+    let valid = is_manifest_string(object.get("jobId"))
+        && owner.is_some_and(|owner| {
+            is_manifest_string(owner.get("sessionId"))
+                && owner
+                    .get("agentId")
+                    .is_some_and(|value| value.is_null() || value.is_string())
+        })
+        && is_manifest_object(object.get("processIdentity"), &[])
+        && is_manifest_string(object.get("outputLabel"));
+    if !valid {
+        return Err(js_format!("Invalid detached Pyrun activation: {}", path));
+    }
     js_json::from_value(&value)
         .map(Some)
         .map_err(|error| JsString::from(error.to_string()))
@@ -162,9 +205,9 @@ pub fn read_detached_pyrun_activation(path: &JsString) -> Result<Option<Detached
 /// `readDetachedPyrunLaunchManifest`.
 pub fn read_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPyrunLaunchManifest, JsString> {
     let content = std::fs::read_to_string(encode_node_utf8(path)).map_err(|error| JsString::from(error.to_string()))?;
-    let parsed: Value = js_json::parse_lossless(&content).map_err(|error| error.into_message())?;
-    let original = parsed.clone();
-    let mut unsigned = parsed;
+    let value = parse_json_object_file(&content, "detached Pyrun launch manifest", path)?;
+    let original = value.clone();
+    let mut unsigned = value;
     let Some(object) = unsigned.as_object_mut() else {
         return Err(js_format!("Invalid detached Pyrun launch manifest: {}", path));
     };
@@ -174,7 +217,22 @@ pub fn read_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPy
     let version = object.get("version").and_then(Value::as_f64);
     let started_at = object.get("startedAt").and_then(Value::as_f64);
     let valid = version == Some(DETACHED_PYRUN_LAUNCH_VERSION)
+        && checksum.as_ref().is_some_and(|checksum| !checksum.is_empty())
         && started_at.is_some_and(f64::is_finite)
+        && is_manifest_string(object.get("activationPath"))
+        && is_manifest_object(object.get("artifacts"), &["directory", "outputPath"])
+        && is_manifest_string(object.get("bridgeRequestPath"))
+        && is_manifest_string(object.get("bridgeResponsePath"))
+        && is_manifest_string(object.get("controlDbPath"))
+        && is_manifest_string(object.get("foregroundCompletionPath"))
+        && is_manifest_object(object.get("params"), &[])
+        && is_manifest_object(object.get("runnerAddress"), &[])
+        && is_manifest_object(object.get("runnerOptions"), &[])
+        && is_manifest_object(object.get("runnerProcessIdentity"), &[])
+        && is_manifest_string(object.get("sessionPath"))
+        && object.get("sessionSocketPath").is_none_or(Value::is_string)
+        && is_manifest_object(object.get("supervisorProcessIdentity"), &[])
+        && object.get("toolCallId").is_none_or(Value::is_string)
         && checksum.as_ref() == Some(&JsString::from(hash_json(&unsigned)));
     if !valid {
         return Err(js_format!("Invalid detached Pyrun launch manifest: {}", path));
@@ -292,16 +350,72 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
         inherited_process_group_id: Some(std::process::id()),
         ..manifest.data.runner_options.clone()
     };
-    let runner = PyrunRunnerClient::new(runner_options);
-    let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
-    runner.dispose();
+    let outcome = match &manifest.data.session_socket_path {
+        Some(socket_path) => {
+            let client = super::session_proxy::PyrunSessionClient::new(
+                std::path::PathBuf::from(encode_node_utf8(socket_path)),
+                manifest.data.supervisor_process_identity.clone(),
+            );
+            run_detached_pyrun_settlement(&manifest, &client).await
+        }
+        None => {
+            let runner = PyrunRunnerClient::new(runner_options);
+            let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
+            runner.dispose();
+            outcome
+        }
+    };
     release_control_db.release();
     outcome
 }
 
+trait PyrunDetachedEvaluator: Send + Sync {
+    fn evaluate<'a>(
+        &'a self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PyrunPiRequestHandler>,
+    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>>;
+}
+
+impl PyrunDetachedEvaluator for PyrunRunnerClient {
+    fn evaluate<'a>(
+        &'a self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PyrunPiRequestHandler>,
+    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>> {
+        Box::pin(async move {
+            PyrunRunnerClient::evaluate(self, params, on_progress, signal, on_pi_request)
+                .await
+                .map_err(|error| error.message().clone())
+        })
+    }
+}
+
+impl PyrunDetachedEvaluator for super::session_proxy::PyrunSessionClient {
+    fn evaluate<'a>(
+        &'a self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PyrunPiRequestHandler>,
+    ) -> BoxFuture<'a, Result<CanonicalPyrunEvalResult, JsString>> {
+        Box::pin(super::session_proxy::PyrunSessionClient::evaluate(
+            self,
+            params,
+            on_progress,
+            signal,
+            on_pi_request,
+        ))
+    }
+}
+
 async fn run_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
-    runner: &PyrunRunnerClient,
+    runner: &dyn PyrunDetachedEvaluator,
 ) -> Result<Option<i64>, JsString> {
     let output = Arc::new(Mutex::new(super::detached_output::PyrunArtifactWriter::new(
         manifest.data.artifacts.output_path.clone(),
@@ -336,23 +450,27 @@ async fn wait_for_detached_pyrun_launch_manifest(path: &JsString) -> Result<Deta
 
 async fn wait_for_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
-    runner: &PyrunRunnerClient,
+    runner: &dyn PyrunDetachedEvaluator,
     output: Arc<Mutex<super::detached_output::PyrunArtifactWriter>>,
 ) -> Result<PyrunSettlement, JsString> {
-    let abort = pi_js_compat::abort::AbortController::new();
+    let abort = AbortController::new();
+    let abort_signal = abort.signal();
     let control = Arc::new(Mutex::new(ControlState {
         cancel: None,
         identity: None,
     }));
     let pending: PendingRequests = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let evaluation_settled = AbortController::new();
     let dispatch_pi_request = {
         let manifest = manifest.clone();
         let control = Arc::clone(&control);
         let pending = Arc::clone(&pending);
+        let evaluation_settled = evaluation_settled.clone();
         Arc::new(move |request: super::runner::PiRequest| {
             let manifest = manifest.clone();
             let control = Arc::clone(&control);
             let pending = Arc::clone(&pending);
+            let evaluation_settled = evaluation_settled.clone();
             let identity = control
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -366,26 +484,37 @@ async fn wait_for_detached_pyrun_settlement(
                                 .await
                                 .map_err(crate::core::extensions::types::HandlerError::from)
                         }
-                        None => dispatch_foreground_pyrun_bridge_request(&manifest, pending, request)
-                            .await
-                            .map_err(crate::core::extensions::types::HandlerError::from),
+                        None => dispatch_foreground_pyrun_bridge_request(
+                            &manifest,
+                            pending,
+                            request,
+                            &evaluation_settled.signal(),
+                        )
+                        .await
+                        .map_err(crate::core::extensions::types::HandlerError::from),
                     }
                 });
             future
         })
     };
-    let settled = runner.evaluate(
-        manifest.data.params.clone(),
-        Some(Arc::new(move |update: CanonicalPyrunProgressUpdate| {
-            output
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append_progress(&update)
-                .map_err(super::runner::PyrunRunnerError::new)
-        })),
-        Some(abort.signal()),
-        Some(dispatch_pi_request),
-    );
+    let settled = async move {
+        let result = runner
+            .evaluate(
+                manifest.data.params.clone(),
+                Some(Arc::new(move |update: CanonicalPyrunProgressUpdate| {
+                    output
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .append_progress(&update)
+                        .map_err(super::runner::PyrunRunnerError::new)
+                })),
+                Some(abort_signal.clone()),
+                Some(dispatch_pi_request),
+            )
+            .await;
+        evaluation_settled.abort(None);
+        result
+    };
     tokio::pin!(settled);
     loop {
         let result = tokio::select! {
@@ -412,7 +541,7 @@ async fn wait_for_detached_pyrun_settlement(
                     cancel: control.cancel.clone(),
                     identity: control.identity.clone(),
                     result: None,
-                    error: Some(error.message().clone()),
+                    error: Some(error),
                 },
             });
         }
@@ -515,6 +644,7 @@ async fn dispatch_foreground_pyrun_bridge_request(
     manifest: &DetachedPyrunLaunchManifest,
     pending: PendingRequests,
     request: super::runner::PiRequest,
+    evaluation_settled: &AbortSignal,
 ) -> Result<Option<Value>, pi_ai::request::CallbackError> {
     let request_id = JsString::from(pi_ai::utils::random_uuid::random_uuid()?);
     let mut record = Map::new();
@@ -523,12 +653,12 @@ async fn dispatch_foreground_pyrun_bridge_request(
     record.insert("requestId".into(), Value::String(request_id.clone()));
     append_artifact_record(&manifest.data.bridge_request_path, &Value::Object(record))
         .map_err(|error| JsString::from(error.to_string()))?;
-    let mut offset = 0;
-    loop {
-        let records = read_json_lines(&manifest.data.bridge_response_path, offset)
-            .map_err(|error| JsString::from(error.to_string()))?;
-        offset = records.offset;
-        for response in &records.values {
+    let mut cursor = super::detached_evaluation::JsonLineCursor::new();
+    while !evaluation_settled.aborted() {
+        let records =
+            super::detached_evaluation::read_new_json_lines(&manifest.data.bridge_response_path, &mut cursor, None)
+                .map_err(pi_ai::request::CallbackError::new)?;
+        for response in records {
             if !response
                 .get("requestId")
                 .and_then(Value::as_string)
@@ -556,6 +686,7 @@ async fn dispatch_foreground_pyrun_bridge_request(
         }
         tokio::time::sleep(Duration::from_millis(CONTROL_POLL_MS)).await;
     }
+    std::future::pending().await
 }
 
 /// `claimForegroundBridgeRequest` (identical in both TypeScript modules).

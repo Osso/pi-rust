@@ -150,6 +150,68 @@ impl SessionHistoryReverse {
         Ok(None)
     }
 }
+pub struct SessionFileHistoryReverse {
+    path: JsString,
+    transcript: Option<ReverseEntries>,
+    expected_id: Option<JsString>,
+    done: bool,
+}
+
+impl Iterator for SessionFileHistoryReverse {
+    type Item = Result<SessionEntry, SessionManagerError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        if self.transcript.is_none() {
+            match ReverseEntries::open(&self.path) {
+                Ok(transcript) => self.transcript = Some(transcript),
+                Err(cause) => {
+                    self.done = true;
+                    return Some(Err(cause));
+                }
+            }
+        }
+        let transcript = self.transcript.as_mut().expect("opened transcript");
+        while let Some(entry) = transcript.next_entry().transpose() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(cause) => {
+                    self.done = true;
+                    self.transcript = None;
+                    return Some(Err(cause));
+                }
+            };
+            if let Some(expected) = self.expected_id.as_ref()
+                && entry.id() != Some(expected)
+            {
+                continue;
+            }
+            let parent_id = entry.parent_id().filter(|id| !id.is_empty()).cloned();
+            self.expected_id = parent_id;
+            if self.expected_id.is_none() {
+                self.done = true;
+                self.transcript = None;
+            }
+            return Some(Ok(entry));
+        }
+        self.done = true;
+        self.transcript = None;
+        None
+    }
+}
+
+/// Search-only traversal of another runtime's persisted active branch, newest first.
+pub fn read_session_file_history_reverse(path: JsString) -> SessionFileHistoryReverse {
+    SessionFileHistoryReverse {
+        path,
+        transcript: None,
+        expected_id: None,
+        done: false,
+    }
+}
+
 /// Lazy newest-first traversal. Never installs historical entries into model context.
 pub fn read_session_history_reverse(
     branch: Vec<SessionEntry>,

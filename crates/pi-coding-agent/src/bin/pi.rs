@@ -10,10 +10,10 @@ use pi_ai::request::BoxFuture;
 use pi_coding_agent::bundled_extensions::pyrun::detached_runner::run_detached_pyrun_runner;
 use pi_coding_agent::cli_entry::{CliMain, run_cli_entry};
 use pi_coding_agent::core::detached_bash_runner::run_detached_bash_runner;
-use pi_coding_agent::internal_runner::DetachedRunnerHost;
+use pi_coding_agent::internal_runner::{DetachedRunnerHost, PYRUN_SESSION_PROXY_MODE};
 use pi_coding_agent::main_runner::{MainOptions, console_error, run_main_or_report_error};
 use pi_coding_agent::utils::chalk::Chalk;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 /// Internal runner host backed by the ported detached bash runner.
 struct CliDetachedRunnerHost;
@@ -37,12 +37,35 @@ fn exit_code(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {
+        return match pi_coding_agent::internal_runner::run_internal_pyrun_session_proxy(&args) {
+            Some(Ok(())) => ExitCode::SUCCESS,
+            Some(Err(error)) => {
+                console_error(Chalk::stderr().red(format!("Error: {}", encode_node_utf8(&error))));
+                exit_code(1)
+            }
+            None => {
+                console_error(Chalk::stderr().red("Error: Pyrun session proxy dispatch failed".to_owned()));
+                exit_code(1)
+            }
+        };
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            console_error(Chalk::stderr().red(format!("Error: {error}")));
+            return exit_code(1);
+        }
+    };
+    runtime.block_on(run_cli(args))
+}
+
+async fn run_cli(args: Vec<String>) -> ExitCode {
     pi_coding_agent::bundled_extensions::agents_core::runtime::default_browser_agent_config_root()
         .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_native_uncaught(error));
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let main: CliMain<'_> =
         Box::new(|args| Box::pin(async move { Ok(run_main_or_report_error(args, MainOptions::default()).await) }));
     match run_cli_entry(&args, &CliDetachedRunnerHost, main).await {

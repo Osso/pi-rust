@@ -157,6 +157,10 @@ fn truncation_candidates_match_frozen_wire_and_changed_detection() {
     let mut details = base.clone();
     details["message"]["details"] = json!("x".repeat(1_100_000));
     fixtures.push(("drop-details", details));
+    let mut details_before_text = base.clone();
+    details_before_text["message"]["details"] = json!({"diff":"d".repeat(1_040_000)});
+    details_before_text["message"]["content"] = json!([{"type":"text","text":"x".repeat(10_000)}]);
+    fixtures.push(("drop-details-before-truncating-text", details_before_text));
     let mut minimal = base.clone();
     minimal["oversizedEnvelope"] = json!("x".repeat(1_100_000));
     minimal["message"]["toolCallId"] = json!("😀".repeat(100));

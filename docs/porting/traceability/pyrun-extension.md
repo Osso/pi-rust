@@ -1,4 +1,4 @@
-# Pyrun extension — frozen 4f9e6f8a4
+# Pyrun extension — frozen `258073c32`
 
 Source: `packages/coding-agent/extensions/pyrun/src/`. Native mapping:
 `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/`.
@@ -45,6 +45,23 @@ truncation, terminal, timed flush and cancellation. Synchronous callback failure
 propagate; detached timer callback failures use the shared uncaught authority.
 Runtime callback/timer races are a repository-policy gap.
 
+## detached-evaluation-artifacts — re-pin `258073c32`
+
+The pinned commit `ebe1b16c8` extracts the artifact watcher and JSONL readers from
+`detached-evaluation.ts`. Comparing the pre-extraction and current helper bodies
+shows only export visibility and formatting changes. The Rust equivalent remains
+inline in `detached_evaluation.rs`: `JsonLineCursor`, `read_json_line_chunk`,
+`read_new_json_lines`, `consume_json_line_bytes`, and the watcher/Notify/fallback
+loop in `observe_detachable_pyrun_evaluation`. No separate Rust module or durable
+schema was needed.
+
+The extension-crate fragmented-line test covers retained fragments and lossless
+JSON parsing. `detached_pyrun_evaluation::live_artifact_reader_drains_a_record_larger_than_one_mebibyte`
+compares the actual Rust live-reader result with the pinned `readNewArtifactRecords`
+output for the same JSONL file and verifies unread-byte status across bounded reads.
+The 17-test detached-evaluation group also covers live watcher wake and detach paths.
+Proof: `/tmp/pi-rust-repin2/ext-b/pyrun-detached-evaluation-tests.log`.
+
 ## detached-evaluation
 
 | Surface | Proof |
@@ -53,11 +70,14 @@ Runtime callback/timer races are a repository-policy gap.
 | complete-line replay, terminal/error/lost runtime, multiple terminal rejection, truncation skip | replay tests, `repin_replays_capped_artifacts_without_treating_truncation_as_terminal` |
 | cancelling/legacy cancelling settlement and missing activation snapshot | three real control-DB settlement tests |
 | restored/live `.runner-error`, trimming/empty default, failure marker, child termination | `repin_restored_runner_error_writes_failure_before_lost_runtime`, `repin_observed_runner_error_wakes_and_keeps_the_original_diagnostic` |
-| 1 MiB seek/read cursor, fragments, immediate unread-byte drain before liveness | fragmented UTF-16 regression, real live-runner observation |
+| 1 MiB bounded seek/read cursor, partial fragments, unread-byte status and immediate drain | `fragmented_artifact_lines_keep_unpaired_units`; live >1 MiB source-oracle test; foreground runner observation |
 | watcher activity, one-second fallback, three-second liveness; progress lifecycle | real foreground resume/detach/abort tests plus accumulator differential |
 | initial launch, script/manifest writes, compiled current-executable dispatch, foreground completion | harness-free `pyrun_detached_lifecycle`, beginning with no artifact directory |
 | fresh detach, real ownership/activation, one terminal result, finalization and runner exit | same harness-free executable; checks completed revision 2 and registry cleanup |
 | foreground bridge claim/reply and detached lifetime | real runner bridge/process tests; activated detachment stops handling tool-call abort |
+| named proxy selection, manifest cwd/socket and fresh unnamed launch | `pyrun_detached_lifecycle` runs real named/unnamed detached evaluations through production dispatch |
+| restored-call identity ignores only volatile `params.pi` | native restore tests preserve collision rejection for every other parameter |
+| foreground bridge requests do not block observation; abandoned waits stop | real bridge tests plus the pinned evaluation-settled polling boundary |
 
 The old untested-initial-launch gap is closed. The test executable uses production
 internal-runner dispatch; no alternate launch seam, host provider or user state is
@@ -68,10 +88,11 @@ failure-injection API was added.
 
 ## detached-runner
 
-Manifest version 3, canonical checksum/JS number formatting, activation atomic
-write/read and invalid-manifest errors are compared bidirectionally with frozen in
-`differential_pyrun_detached`. Invocation modes and launch errors retain their
-existing focused tests. The compiled entry uses the production internal mode.
+Manifest version 4, optional `sessionSocketPath`, canonical checksum/JS number
+formatting, activation atomic write/read and invalid-manifest errors are compared
+bidirectionally with frozen in `differential_pyrun_detached`. Invocation modes and
+launch errors retain their existing focused tests. The compiled entry uses the
+production internal mode.
 
 Runner settlement races evaluation with the frozen one-second control poll,
 loads activation, claims response/status/cancel commands, correlates bridge
@@ -98,6 +119,8 @@ entry's own frozen diagnostic, as mapped in `internal-runner`.
 | resolved option persistence; unset properties omitted | actual frozen resolver differential |
 | spawn, inherited/isolated/current overlay environment, explicit overrides | actual TS/native child environment differential |
 | process generation reuse, FIFO JSONL, final result tags and progress | real canonical Pyrun differential; scripted runner tests |
+| runner cwd, serialized startup and one in-flight request per generation | queue/cwd behavioral test exercises both cwd values and FIFO progress order |
+| omitted versus explicit-null values and final-result key order | `pi_request_undefined_and_null_results_match_typescript_wire_format`; bidirectional `runnerWire` oracle cases |
 | two outstanding requests and callback failure isolation | actual frozen/native queued-request RED/GREEN; first rejects and second completes |
 | stdin/parse/abort rejection and generation exit rejection | request IDs model source object identity; abort/parse/spawn/stderr tests |
 | pi_request handled null versus unhandled undefined | existing exact `{\"result\":null}` versus `{}` wire tests |
@@ -107,6 +130,29 @@ Node microtask interleaving between independent producers, Windows taskkill,
 exotic stdio/proc fault shapes and sorted native environment enumeration are
 repository-policy gaps. Native progress snapshots and owned return values follow
 the standing approvals.
+
+## session-proxy
+
+One private Unix-socket proxy owns the Python interpreter for a session path,
+name, cwd and runner command/argument tuple. The environment is deliberately not
+part of the socket key. Concurrent ensures share one startup; readiness is proven
+by a real connection before the socket path is returned.
+
+| Contract | Proof |
+| --- | --- |
+| named `ctx` reuse, name isolation, Python PID stability and cwd | `named_sessions_reuse_context_and_isolate_other_names` |
+| unnamed calls stay fresh and use another Python PID | named/unnamed sequence in `pyrun_detached_lifecycle` |
+| detached named evaluation relays a Pi bridge request and reply | final named call in `pyrun_detached_lifecycle` |
+| busy rejection and socket-disconnect cancellation | `busy_named_session_rejects_immediately_and_disconnect_cancels_python` |
+| progress and Pi bridge relay, including null/undefined replies | `named_session_relays_progress_and_pi_bridge_replies`; runner wire tests |
+| idle cleanup and empty-context restart | `idle_named_session_exits_and_restarts_with_empty_context` |
+| owner transfer survives the original owner's exit | `a_new_owner_takes_over_a_named_session_before_the_old_owner_is_reaped` |
+| pre-abort does not connect; concurrent ensures share startup | `pre_aborted_named_session_does_not_connect`; `concurrent_ensures_share_one_proxy_start` |
+| socket basename matches frozen SHA-256 key construction | bidirectional `runnerWire` oracle and real proxy startup |
+
+The proxy is dispatched before the CLI Tokio runtime is built because it creates
+its own runtime. Library callers use the asynchronous entry point. The transport
+is Unix-only; Windows named pipes are outside this slice.
 
 ## index
 
@@ -146,6 +192,9 @@ status failures continue through the shared CallbackError carrier.
 | Proof scope | Saved evidence |
 | --- | --- |
 | 23 core-1 + 5 core-2 + 20 extension Pyrun tests | `/tmp/bundled3-pyrun-integration2.log` |
+| named-session lifecycle, FIFO/cwd and JSON wire behavior after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-focused-final.log` |
+| real named/unnamed detached launch after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-named-lifecycle.log` |
+| bidirectional version-4 manifest, runner wire and socket key | `/tmp/pi-rust-repin2/ext-b/pyrun-differential-wire.log` |
 | real runner, canonical runtime and registration integration | `/tmp/bundled3-pyrun-process-integration2.log` |
 | final eight runner cases and fresh foreground/detached launch | `/tmp/bundled3-runner-final.log` |
 | exact SQLite bridge request and three responses | `/tmp/bundled3-pyrun-bridge-both.log` |

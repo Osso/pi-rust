@@ -4,7 +4,7 @@ The frozen `core/session-tool-output.ts` contract limits persisted tool results 
 
 ## What it must do
 
-- [x] Match frozen text-byte, serialized-content and complete-entry caps, including details removal and minimal identity truncation; preserve unknown fields and exact UTF-16 before the source UTF-8 boundary.
+- [x] Match frozen text-byte, serialized-content and complete-entry caps: drop oversized `details` before reducing otherwise-fitting text; include details removal and minimal identity truncation; preserve unknown fields and exact UTF-16 before the source UTF-8 boundary.
 - [x] Preserve frozen raw-entry/property/Buffer.from errors; never silently omit invalid primitive identities.
 - [x] Scan recursive JSONL files in frozen report order; classify malformed, non-session and per-file failures identically.
 - [x] Preserve original bytes in a backup, publish capped content atomically with the same mode, and skip changed files including negative-epoch timestamp races.
