@@ -1,6 +1,6 @@
 //! Ported from `coding-agent/src/modes/interactive/components/diff.ts`.
 
-use crate::core::tools::jsdiff::diff_words;
+use crate::core::tools::jsdiff::diff_words_with_space;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::string::is_js_whitespace_unit;
@@ -22,13 +22,6 @@ fn parse_diff_line(line: &JsString) -> Option<ParsedDiffLine> {
     }
     let separator = find_diff_separator(units)?;
     let content = line.slice(separator + 1, line.len());
-    if content
-        .units()
-        .iter()
-        .any(|unit| matches!(unit, 0x000a | 0x000d | 0x2028 | 0x2029))
-    {
-        return None;
-    }
     Some(ParsedDiffLine {
         prefix,
         line_num: line.slice(1, separator),
@@ -60,44 +53,56 @@ fn replace_tabs(text: &JsString) -> JsString {
     text.replace("\t", "   ")
 }
 
-/// Compute word-level diff and render with inverse on changed parts.
+/// Diff raw text so whitespace and tab replacements remain visible as changes.
 fn render_intra_line_diff(old_content: &JsString, new_content: &JsString) -> (JsString, JsString) {
-    let word_diff = diff_words(old_content, new_content);
-    let mut removed_line = JsString::default();
-    let mut added_line = JsString::default();
-    let mut is_first_removed = true;
-    let mut is_first_added = true;
+    let old_indent = leading_whitespace(old_content);
+    let shared_indent_length = old_indent
+        .units()
+        .iter()
+        .zip(new_content.units())
+        .take_while(|(old, new)| old == new)
+        .count();
+    let shared_indent = replace_tabs(&old_content.slice(0, shared_indent_length));
+    let old_text = old_content.slice(shared_indent_length, old_content.len());
+    let new_text = new_content.slice(shared_indent_length, new_content.len());
+    let word_diff = diff_words_with_space(old_text, new_text);
+    let mut removed_line = shared_indent.clone();
+    let mut added_line = shared_indent;
+    let mut removed_at_start = true;
+    let mut added_at_start = true;
 
     for part in &word_diff {
         if part.removed {
-            let mut value = part.value.clone();
-            if is_first_removed {
-                let leading = leading_whitespace(&value);
-                value = value.slice(leading.len(), value.len());
-                removed_line.push_str(&leading);
-                is_first_removed = false;
-            }
-            if !value.is_empty() {
-                removed_line.push_str(with_theme(|theme| theme.inverse(&value)));
-            }
+            removed_line.push_str(render_change_part(&part.value, removed_at_start));
+            removed_at_start = false;
         } else if part.added {
-            let mut value = part.value.clone();
-            if is_first_added {
-                let leading = leading_whitespace(&value);
-                value = value.slice(leading.len(), value.len());
-                added_line.push_str(&leading);
-                is_first_added = false;
-            }
-            if !value.is_empty() {
-                added_line.push_str(with_theme(|theme| theme.inverse(&value)));
-            }
+            added_line.push_str(render_change_part(&part.value, added_at_start));
+            added_at_start = false;
         } else {
-            removed_line.push_str(&part.value);
-            added_line.push_str(&part.value);
+            let unchanged = replace_tabs(&part.value);
+            removed_line.push_str(&unchanged);
+            added_line.push_str(&unchanged);
+            removed_at_start = false;
+            added_at_start = false;
         }
     }
 
     (removed_line, added_line)
+}
+
+fn render_change_part(value: &JsString, at_start: bool) -> JsString {
+    let leading = if at_start {
+        leading_whitespace(value)
+    } else {
+        JsString::default()
+    };
+    let changed = value.slice(leading.len(), value.len());
+    let rendered_change = if changed.is_empty() {
+        JsString::default()
+    } else {
+        with_theme(|theme| theme.inverse(replace_tabs(&changed)))
+    };
+    replace_tabs(&leading) + rendered_change
 }
 
 fn leading_whitespace(value: &JsString) -> JsString {
@@ -150,8 +155,7 @@ pub fn render_diff(diff_text: &JsString) -> JsString {
             if removed_lines.len() == 1 && added_lines.len() == 1 {
                 let (removed_line_num, removed_content) = &removed_lines[0];
                 let (added_line_num, added_content) = &added_lines[0];
-                let (removed_line, added_line) =
-                    render_intra_line_diff(&replace_tabs(removed_content), &replace_tabs(added_content));
+                let (removed_line, added_line) = render_intra_line_diff(removed_content, added_content);
                 result.push(with_theme(|theme| {
                     theme.fg(
                         ThemeColor::ToolDiffRemoved,
