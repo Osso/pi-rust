@@ -30,8 +30,7 @@ use pi_coding_agent::supervisor::main::{
     validate_supervisor_extension_load,
 };
 use pi_coding_agent::supervisor::service::{
-    RunSupervisorRequestInput, RunSupervisorRequestOutcome, build_supervisor_prompt, parse_supervisor_response,
-    run_supervisor_request,
+    RunSupervisorRequestInput, RunSupervisorRequestOutcome, parse_supervisor_response, run_supervisor_request,
 };
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsObject as Map;
@@ -91,52 +90,6 @@ fn tool_call_assistant(name: &str, arguments: Value, stop_reason: StopReason) ->
         ))],
         stop_reason,
     )
-}
-
-#[test]
-fn builds_bounded_prompts_for_each_request_kind() {
-    let prompt = build_supervisor_prompt(&request(
-        SupervisorRequestKind::ApprovalReview,
-        json!({"toolName": "read"}),
-    ));
-    assert!(prompt.contains("memory/supervisor/pi.md"));
-    assert!(prompt.contains("\"toolName\": \"read\""));
-    assert!(prompt.contains("Do not request or reconstruct historical session transcripts"));
-    assert!(prompt.contains("Use kind approve or reject with a non-empty reason."));
-
-    let prompt = build_supervisor_prompt(&request(
-        SupervisorRequestKind::GoalSetReview,
-        json!({"currentObjective": "ship the feature", "proposedObjective": "write one test"}),
-    ));
-    assert!(prompt.contains("Reconcile currentObjective and proposedObjective against that authority: preserve every grounded requirement, exclusion, and completion criterion, but remove unsupported additions."));
-    assert!(prompt.contains("When no grounded parent is known, derive the objective from the user request and supported parts of the proposal; do not copy unsupported constraints unchanged."));
-    assert!(prompt.contains("Use kind set with a non-empty reason and objective"));
-
-    let prompt = build_supervisor_prompt(&request(
-        SupervisorRequestKind::GoalIdleReview,
-        json!({"objective": "finish"}),
-    ));
-    assert!(prompt.contains("resident peer unblocker and policy engine"));
-    assert!(prompt.contains("Treat payload.objective and any current claims as claims about the active goal, not automatically as the full scope."));
-    assert!(prompt.contains(
-        "A child-slice completion that lacks that proof must return continue with the smallest corrective instruction."
-    ));
-    assert!(prompt.contains("instructions exactly \"Continue working toward the active goal.\""));
-    assert!(prompt.contains("Use pause only when progress requires user action"));
-    assert!(prompt.contains("Call supervisor_response exactly once as the final action"));
-
-    let prompt = build_supervisor_prompt(&request(
-        SupervisorRequestKind::SupervisorAdvisory,
-        json!({"question": "Is anything missing?"}),
-    ));
-    assert!(prompt.contains("Use kind advisory with a non-empty answer"));
-    assert!(prompt.contains("advisory only"));
-
-    let prompt = build_supervisor_prompt(&request(
-        SupervisorRequestKind::Question,
-        json!({"questions":[{"question":"Which runner?"}]}),
-    ));
-    assert!(prompt.contains("Use kind answer (answers keyed by exact question text, each with answer and reason) or kind escalate with a non-empty reason."));
 }
 
 #[test]

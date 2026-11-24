@@ -1,12 +1,37 @@
 # Supervisor service
 
-Match the `supervisor/service.ts` re-pin from `4f9e6f8a4` to `258073c32`.
+This contract covers request policy, prompt construction, response parsing, and durable request evaluation in the pinned `supervisor/service.ts`. The session-bound server lifecycle is specified separately. See [Supervisor traceability](../porting/traceability/supervisor-service.md).
 
-- Prompt construction preserves the exact frozen cumulative-objective and requirement-authority text for all six request kinds, followed by the two-space JSON request fields in source order.
-- Instruction review accepts only the six exact uppercase tokens. It does not trim, fold case, infer a decision, or accept structured objects. Rejection feedback and reason ordering match frozen.
-- Instruction review context contains only the frozen stateless-veto system prompt and the supplied user message/timestamp. Preserve native UTF-16 instruction text; do not insert tools or historical context.
-- Response parsing preserves per-kind validation, JSON/text-object handling and source response field order.
-- For `question`, use string `question` fields from the payload. Accept an `answer` only when it covers each retained exact question text once, with a nonblank answer and evidence reason. Accept `escalate` or `error` only with a nonblank reason.
-- Request processing preserves cancellation/deadline/approval-preemption ordering, awaits evaluator abort cleanup, and completes durable requests only at the frozen boundary. Unexpected evaluation rejection propagates to the caller.
+## What it must do
 
-Traceability: [service](../porting/traceability/supervisor-service.md).
+### Policy and prompt
+- [ ] Expose the pinned standing policy for injection into the configured Supervisor session's system prompt.
+- [ ] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in source order as two-space JSON. Do not repeat the standing policy in each request message.
+
+### Instruction review
+- [x] Accept only the six exact uppercase decision tokens. Do not trim, fold case, infer a decision, or accept objects.
+- [x] Preserve the fixed rejection-reason order and exact feedback strings.
+- [x] Build a stateless review context with only the review system prompt and the supplied user message and timestamp. Preserve UTF-16 text.
+
+### Response parsing and evaluation
+- [x] Parse responses per request kind, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys.
+- [x] Accept question answers only when they cover every retained exact question once, with a nonblank answer and reason. Accept escalation and error only with a nonblank reason.
+- [x] Preserve cancellation, deadline, and approval-preemption order. Await evaluator cleanup before requeue, and propagate unexpected evaluator failures.
+
+## How it works
+- [Supervisor system and request routing](../wiki/systems/supervisor.md)
+
+## Implementation inventory
+- `crates/pi-coding-agent-tools/src/supervisor/service.rs` — policy, prompt, parsing, and durable request evaluation.
+- `crates/pi-coding-agent/src/supervisor/service.rs` — compatibility re-export.
+
+## Tests asserting this spec
+- `crates/pi-coding-agent/tests/differential_supervisor_service.rs`
+- `crates/pi-coding-agent/tests/supervisor.rs`
+- `crates/pi-coding-agent/tests/differential_supervisor_service_lifecycle.rs`
+
+## Known gaps (current cycle)
+- [ ] Verify the current-pin policy and six-kind prompt differential.
+
+## Out of scope
+- Serving requests from the interactive Supervisor session; see the Supervisor-session spec.

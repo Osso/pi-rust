@@ -1,6 +1,6 @@
 # Supervisor service
 
-Whole frozen module read: `packages/coding-agent/src/supervisor/service.ts` at `4f9e6f8a4`. Rust: `crates/pi-coding-agent/src/supervisor/service.rs`. [Contract](../../specs/supervisor-service.md).
+Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `258073c32c31095f6c887f64585f3820893aa130`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. [Contract](../../specs/supervisor-service.md).
 
 | Frozen export / branch | Rust / proof |
 | --- | --- |
@@ -9,8 +9,8 @@ Whole frozen module read: `packages/coding-agent/src/supervisor/service.ts` at `
 | `parseSupervisorInstructionReviewDecision` | Exact six-token table; all tokens plus padded/case/empty/non-string inputs. |
 | `supervisorInstructionRejectionFeedback` | Five exact feedback strings. |
 | `buildSupervisorInstructionReviewContext` | Stateless system prompt, one native user message, supplied fractional timestamp; raw UTF-16 differential. |
-| `goalRequirementAuthorityContract`, `goalProgressResponseContract`, `responseContractForRequest` | Exact common-pin text; historical five-kind prompt differential. The current 258073c32 prompt/policy delta remains outside this mail dependency scope. |
-| `buildSupervisorPrompt` | Native text plus exact pretty request JSON. Current 258073c32 prompt-shape parity remains open and is not covered by this mail slice. |
+| `SUPERVISOR_REQUEST_POLICY` | Standing request policy for the Supervisor session system prompt; current-pin differential pending. |
+| `responseShapeForRequest`, `buildSupervisorPrompt` | Request prompt starts with `[Supervisor request]`, names the response shape and policy location, then serializes `deadlineAt`, `kind`, `payload`, `projectId`, and `senderSessionId` in source order; current-pin differential pending. |
 | `parseSupervisorResponse` and object/content/JSON helpers | Existing scalar/native parse differentials; Whole scalar/native parser branch audit; empty first text falls through exactly, nonempty invalid text does not. |
 | `runSupervisorRequest`, `waitForEvaluation` and claim/deadline helpers | Six actual-source real-DB lifecycle differentials; cancelled/deadline/preemption priority, abort cleanup, and propagated rejection. |
 
@@ -22,9 +22,7 @@ The DB completion API now accepts raw `JsValue` ([F01 reciprocal proof](session-
 
 ## Question response dependency (258073c32)
 
-The parent pre-cleared only the current question response-shape and payload-validation branches required by Supervisor mail. Rust prompts for `answer` or `escalate`, accepts `error` responses, and follows the frozen `readQuestionTexts` filter for string `question` fields. It requires exactly one nonblank answer and reason per retained exact question text and preserves question order. VERIFIED: the parser differential and lone-surrogate response round-trip tests pass 4/4 (`/tmp/pi-rust-repin2/storage2/test-question-parser-final3.log`); cases cover the no-payload wrapper, valid/malformed-list payloads, missing/extra answers, blank answers/reasons, escalation, error, and a lone-surrogate key. VERIFIED: the current source prompt begins with `[Supervisor request]`, while Rust retains the prior prompt; this unrelated prompt delta remains outside the authorized mail slice.
-
-The `response-tool.ts` schema is outside this change. VERIFIED: Rust `response_tool.rs` still omits `answer`, `answers`, and `escalate`, and that separate coverage row remains open.
+The current-pin `question` response-shape and payload-validation branches preserve the exact string question keys and require one nonblank answer and reason per retained question. The parser differential and lone-surrogate response round-trip tests pass 4/4 (`/tmp/pi-rust-repin2/storage2/test-question-parser-final3.log`). The current-pin standing policy and request prompt have now been ported; their focused differential is pending. The response-tool schema and renderer are tracked separately in [response-tool traceability](supervisor-response-tool.md).
 
 ## Durable evaluator lifecycle re-pin
 
