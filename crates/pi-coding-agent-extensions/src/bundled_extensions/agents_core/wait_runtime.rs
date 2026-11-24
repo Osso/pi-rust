@@ -285,6 +285,7 @@ pub async fn wait_notifications_runtime(
             message: "wait_agent requires a persisted supervisor session.".into(),
         });
     };
+    super::runtime::deliver_terminal_outbox_for_store(store).map_err(|error| HandlerError::new(error.message))?;
     let pending = list_pending_terminal_notifications(store, &persistence.control_db_path, &persistence.session_path)?;
     if let Some(first) = pending.first() {
         return Ok(WaitNotificationsWake::Agent {
@@ -385,15 +386,16 @@ fn consume_agent_wake(
     agent: &AgentSnapshot,
     format_agent_status: &dyn Fn(&AgentSnapshot) -> pi_js_compat::js_json::JsString,
 ) -> Result<AgentToolResult, HandlerError> {
-    if let Some(persistence) = store.get_persistence_target()
-        && let Some(pending) = consume_pending_terminal_notifications(
+    if let Some(persistence) = store.get_persistence_target() {
+        super::runtime::deliver_terminal_outbox_for_store(store).map_err(|error| HandlerError::new(error.message))?;
+        if let Some(pending) = consume_pending_terminal_notifications(
             store,
             &persistence.control_db_path,
             &persistence.session_path,
             format_agent_status,
-        )?
-    {
-        return Ok(pending);
+        )? {
+            return Ok(pending);
+        }
     }
     Ok(tool_result(format_agent_status(agent), json!({"agent": agent})))
 }
@@ -508,7 +510,8 @@ fn terminal_notification_lifecycle(
         crate::core::multi_agent_store::AgentLifecycle::Completed => {
             Some(crate::core::multi_agent_store::LifecycleNotificationLifecycle::Completed)
         }
-        crate::core::multi_agent_store::AgentLifecycle::Failed => {
+        crate::core::multi_agent_store::AgentLifecycle::Failed
+        | crate::core::multi_agent_store::AgentLifecycle::Aborted => {
             Some(crate::core::multi_agent_store::LifecycleNotificationLifecycle::Failed)
         }
         _ => None,

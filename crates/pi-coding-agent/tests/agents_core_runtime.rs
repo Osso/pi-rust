@@ -3903,6 +3903,8 @@ async fn wait_agent_projects_terminal_outbox_committed_before_wait_starts() {
 
 #[tokio::test(start_paused = true)]
 async fn wait_agent_projects_terminal_outbox_committed_while_waiting() {
+    const RUNTIME_POLL_INTERVAL_MS: u64 = 3_000;
+
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
@@ -3915,7 +3917,7 @@ async fn wait_agent_projects_terminal_outbox_committed_while_waiting() {
     tokio::task::yield_now().await;
 
     let _completed = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "completed");
-    tokio::time::advance(std::time::Duration::from_millis(3_000)).await;
+    tokio::time::advance(std::time::Duration::from_millis(RUNTIME_POLL_INTERVAL_MS)).await;
 
     let waited = waiter.await.expect("wait task").expect("wait");
     let details = waited.details.as_ref().expect("terminal details");
