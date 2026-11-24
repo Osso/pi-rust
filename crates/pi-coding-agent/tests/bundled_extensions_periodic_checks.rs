@@ -59,10 +59,8 @@ impl PeriodicHarness {
                     calls.push(params);
                     calls.len() - 1
                 };
-                if dispatched {
-                    if let Some(store) = &spawned_agents {
-                        publish_audit_agent(store, AgentLifecycle::Running, ordinal);
-                    }
+                if dispatched && let Some(store) = &spawned_agents {
+                    publish_audit_agent(store, AgentLifecycle::Running, ordinal);
                 }
             }
             Box::pin(async move { Ok(spawn_agent_tool_result(dispatched)) })
