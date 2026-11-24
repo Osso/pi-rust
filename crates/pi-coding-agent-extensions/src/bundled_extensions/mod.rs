@@ -35,6 +35,7 @@ pub mod goal;
 mod hosted_deadline;
 #[path = "loop/mod.rs"]
 pub mod r#loop;
+pub mod periodic_checks;
 pub mod pyrun;
 pub mod run_plan;
 pub mod safe;

@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 581, `gap` 23, `partial` 16, `todo` 226.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 582, `gap` 23, `partial` 16, `todo` 225.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -420,7 +420,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/goal/src/wait-countdown.ts` | 89 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/wait_countdown.rs` | Whole frozen audit; owner timer token replacement/old cleanup, rejected expiry retry, accepted stop, invalid/past start and clear-session differential GREEN. [Map](traceability/goal-rendering.md). |
 | `coding-agent/extensions/goal/src/wait-status.ts` | 25 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/wait_status.rs` | Whole frozen audit; wait/scheduled deadline and wake-clear callbacks proven in completion/generic scheduling matrices; errors retain original message. [Map](traceability/wait-status.md). |
 | `coding-agent/extensions/loop/src/index.ts` | 294 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/loop/mod.rs` | Re-pin: enforce Node's maximum timer delay; preserve slash-command and tool prompt whitespace; use `message_end` to settle aborted loop turns. Nine loop command/tool tests, interval-boundary unit test, and 11 runtime differential scenarios pass. [map](traceability/loop.md). |
-| `coding-agent/extensions/periodic-checks/src/index.ts` | 293 | — | todo | — | new on master |
+| `coding-agent/extensions/periodic-checks/src/index.ts` | 293 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/periodic_checks.rs` | Adds the manually installable scheduler, checklist validation, bounded audit dispatch, and status/run command. [traceability](traceability/periodic-checks.md). |
 | `coding-agent/extensions/pyrun/src/detached-bridge.ts` | 160 | 16 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_bridge.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_bridge.rs`; Whole frozen audit; exact SQLite request/three response byte fixtures, lossless JSON, real current/stale runner ownership and durable round trip GREEN. [Map](traceability/pyrun-extension.md#detached-bridge). |
 | `coding-agent/extensions/pyrun/src/detached-evaluation-artifacts.ts` | 150 | — | todo | — | new on master |
 | `coding-agent/extensions/pyrun/src/detached-evaluation.ts` | 642 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_evaluation.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/detached_evaluation.rs`; Whole frozen audit; replay/cancellation/diagnostic/watcher/unread-drain behavior and fresh foreground/detached launches through production internal dispatch GREEN. Activation OS-fault injection is an explicit policy gap. [Map](traceability/pyrun-extension.md#detached-evaluation). |
