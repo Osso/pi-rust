@@ -4773,10 +4773,14 @@ impl InteractiveMode {
         let previous_child_count = self.chat_container.borrow().children().len();
         match message {
             AgentMessage::User(user) => {
-                let text = Self::get_user_message_text(message);
-                if text.is_empty() {
+                let message_text = Self::get_user_message_text(message);
+                if message_text.is_empty() {
                     return;
                 }
+                let text = crate::modes::interactive::coordination_visibility::compact_coordination_text(
+                    &message_text,
+                    coordination,
+                );
                 if !self.chat_container.borrow().children().is_empty() {
                     self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
                 }
@@ -4806,7 +4810,7 @@ impl InteractiveMode {
                     && user.input_source != Some(pi_ai::types::InputSource::Extension)
                     && !is_skill_block
                 {
-                    self.add_rendered_message_to_editor_history(&text)
+                    self.add_rendered_message_to_editor_history(&message_text)
                         .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
                 }
             }
