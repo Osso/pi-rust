@@ -115,39 +115,40 @@ mod tests {
     use super::*;
     #[test]
     fn claude_bridge_post_write_verification_matches_frozen_ts_warning_cases() {
+        use super::super::oracle_test_support::Oracle;
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
-        std::fs::write(
-            dir.path().join("session-verify.mjs"),
-            include_str!("fixtures/session-verify.mjs"),
-        )
-        .unwrap();
-        for (content, id, count) in [
+        let mut oracle = Oracle::spawn(
+            "claude-bridge-session-verify-oracle.ts",
+            "packages/coding-agent/extensions/claude-bridge/src",
+        );
+        for (id, (content, session_id, count)) in [
             (Some("{\"sessionId\":\"id\"}\n"), "id", 1),
             (Some("{\"sessionId\":\"wrong\"}\n"), "id", 1),
             (Some("{\"sessionId\":\"id\",\"text\":\"😀\"}\n"), "id", 2),
             (Some("{broken}\n"), "id", 1),
             (None, "id", 1),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if let Some(content) = content {
                 std::fs::write(&path, content).unwrap();
             } else {
                 std::fs::remove_file(&path).unwrap();
             }
-            let result = verify_written_session(&path, id, count).unwrap();
-            let script = "import {verifyWrittenSession} from './session-verify.mjs';process.stdout.write(JSON.stringify(verifyWrittenSession(process.argv[1],process.argv[2],Number(process.argv[3]))));";
-            let oracle = std::process::Command::new("node")
-                .current_dir(dir.path())
-                .args(["--input-type=module", "-e", script])
-                .arg(&path)
-                .args([id, &count.to_string()])
-                .output()
-                .unwrap();
-            assert!(oracle.status.success(), "{}", String::from_utf8(oracle.stderr).unwrap());
-            let expected = js_json::parse_lossless(String::from_utf8(oracle.stdout).unwrap()).unwrap();
+            let result = verify_written_session(&path, session_id, count).unwrap();
+            let expected = oracle.request(&JsValue::object([
+                ("id", JsValue::Number(id as f64)),
+                ("path", JsValue::String(path.to_str().unwrap().into())),
+                ("sessionId", JsValue::String(session_id.into())),
+                ("recordCount", JsValue::Number(count as f64)),
+            ]));
+            assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
             assert_eq!(
                 JsValue::Array(result.into_iter().map(JsValue::String).collect()),
-                expected
+                expected["result"]
             );
         }
     }

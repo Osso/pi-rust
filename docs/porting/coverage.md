@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 657, `gap` 24, `partial` 19, `todo` 146.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 660, `gap` 24, `partial` 19, `todo` 143.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -353,7 +353,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/bundled-runtime.ts` | 15 | — | gap | `provider.rs::executable_path` | Configured paths and installed SDK package discovery are implemented. The source's Bun-compiled-only `<executable-dir>/claude/claude[.exe]` asset layout has no evidenced Rust distribution equivalent and remains unported. |
 | `coding-agent/extensions/claude-bridge/src/claude-usage.ts` | 363 | — | done | `usage.rs` | Frozen HTTP proof compares request headers, retry/Retry-After behavior, parsed windows and exact `/usage` reports in both directions. Offline fixtures cover refresh, cancellation and sanitized failures. |
 | `coding-agent/extensions/claude-bridge/src/config.ts` | 83 | — | done | `config.rs`, `startup_notice.rs` | Merge, malformed-file preservation, local-date notice persistence and first-TUI-query display are implemented. Frozen bidirectional file proof compares source-written and native-written bytes, then reads each through the other implementation. |
-| `coding-agent/extensions/claude-bridge/src/convert.ts` | 234 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/convert.ts` | 234 | — | done | `convert.rs` | Frozen differential covers message wire values, served-tool casing, ID sanitization, images, thinking filters, aborted turns and dropped stats. Session import now builds the same exact/lowercase tool-name map as the source. |
 | `coding-agent/extensions/claude-bridge/src/diagnostics.ts` | 77 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/extension-registration.ts` | 326 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/extract-tool-results.ts` | 54 | — | done | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content` | Empty-content normalization, empty toolCallId warning/ignore, context-order dispatch and tool-use-ID pairing tests pass. [Trace](traceability/native-claude-bridge.md). |
@@ -368,8 +368,8 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/prompt-stream.ts` | 117 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/query-lifecycle.ts` | 192 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/query-state.ts` | 288 | — | done | `provider.rs::QueryActor`, `account_state.rs` | Per-query state, parked-call draining, account evidence, rate-limit state and session-scoped stale routing have behavioral tests; the account-state wire round-trips through frozen TypeScript. |
-| `coding-agent/extensions/claude-bridge/src/session-mirror.ts` | 585 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/session-verify.ts` | 50 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/session-mirror.ts` | 585 | — | done | `sessions.rs`, `provider.rs`, `ownership.rs` | REUSE/REBUILD, per-session mirrors, recorded associations, native-prefix seeding, attachment import, rewrite fan-out, ephemeral cleanup and warning fan-out have offline behavioral and bidirectional persistence proof. |
+| `coding-agent/extensions/claude-bridge/src/session-verify.ts` | 50 | — | done | `session_verify.rs`, `sessions.rs` | Current-pin frozen proof covers missing/unreadable files, record counts, session-ID drift, malformed JSONL and UTF-16 byte counts; warnings reach debug, diagnostics and UI without rejecting the save. |
 | `coding-agent/extensions/claude-bridge/src/skills.ts` | 16 | — | done | `prompt_capture.rs::render_skills` | Calls the coding-agent formatter, replaces only the first read-tool instruction with `mcp__custom-tools__read`, and omits empty/no-reader blocks. |
 | `coding-agent/extensions/claude-bridge/src/stream-dispatch.ts` | 119 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/stream-events.ts` | 595 | — | todo | — | new on master |

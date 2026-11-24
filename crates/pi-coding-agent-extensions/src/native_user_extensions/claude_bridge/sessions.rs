@@ -392,7 +392,8 @@ impl SessionStore {
             Some(m) => m.id.clone(),
             None => session_records::new_id()?,
         };
-        let report = convert::convert_messages_report(prior)?;
+        let tool_names = convert::custom_tool_name_map(context.tools.as_deref().unwrap_or_default());
+        let report = convert::convert_messages_report(prior, &tool_names)?;
         if let Some(logs) = &self.verification_logs {
             logs.debug_conversion(prior.len(), &report)?;
         }

@@ -33,7 +33,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `account-runtime.ts` | `provider.rs`, `usage.rs`, `account_state.rs`; selection/retry, quota classification, usage listener and context-window logging tests | None found |
 | `claude-usage.ts` | `usage.rs`; frozen bidirectional HTTP/report proof, bounded retry, refresh, cancellation and sanitized-error tests | None found |
 | `config.ts` | `config.rs`, `startup_notice.rs`; frozen bidirectional config/notice bytes, merge and malformed-file tests | None found |
-| `convert.ts` | `convert.rs`; frozen message conversion fixtures, parallel-result hoist and image tests | Dropped-content debug accounting |
+| `convert.ts` | `convert.rs`; frozen conversion/dropped-stats differential, parallel-result hoist, image and served-tool-casing tests | None found |
 | `extract-tool-results.ts` | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content`; `claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs`; `claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_error` | Content normalization, empty `toolCallId` warning/ignore, and out-of-call-order response dispatch have behavior tests; the handshake proof is closed under `mcp-server.ts` above |
 | `index.ts` | `mod.rs`, `provider.rs`, `process.rs`, `sessions.rs`, `summaries.rs`, `lifecycle.rs`; 53 offline bridge tests plus real-binary startup | See open requirements below |
 | `log-paths.ts` | `logging.rs::debug_path`, `logging.rs::diag`; dynamic path and diagnostic fan-out tests | None found |
@@ -44,7 +44,8 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `prompt-capture.ts` | `prompt_capture.rs`; exact capture, inheritance, UTF-16, explicit unresolved error and approved user_rules tests | Diagnose/debug callback wiring; exhaustive rejection-error text fixture proof |
 | `prompt-stream.ts` | Native actor/channel and awaited process stdin writes; FIFO multi-steer test | Writes/control replies can block cancellation; failed-steer best-effort delivery/rebuild differs |
 | `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite, denial and frozen state-wire tests | None found |
-| `session-verify.ts` | No native post-write verification | Warning calculation, UI warning and diagnostic dump |
+| `session-mirror.ts` | `sessions.rs`, `provider.rs`, `ownership.rs`; reuse/rebuild, per-session isolation, association, rewrite, cleanup and bidirectional JSONL tests | None found |
+| `session-verify.ts` | `session_verify.rs`, `sessions.rs`; current-pin frozen warning cases and debug/UI/diagnostic fan-out tests | None found |
 | `shape-trace.ts` | No native shape trace writer | Private capped JSONL format, phases, ID filtering and I/O warnings |
 | `skills.ts` | `prompt_capture.rs::render_skills`; coding-agent formatter and MCP read-name projection test | None found |
 | Historical `transcript.ts` (not in frozen 258073c32 bridge source or ext-a lane) | No current extension module; provider accepts the host's typed `Context` directly | No separate transcript parser/ingress delta in the active pin; see proof below |
@@ -63,7 +64,13 @@ The rebuild audit found three semantic gaps in native prefix selection: consecut
 
 The account audit removed a native-only behavior: HTTP 429 during an exhausted-account recheck no longer queues a speculative inference attempt. Frozen `account-recheck.ts` records every failed probe and throws `ACCOUNTS_EXHAUSTED`; provider and isolated-summary launch now recheck once and select only from recovered evidence. Successful summary inference no longer rewrites recovery evidence. Organization-disabled subscription errors also no longer rotate accounts, matching `classifyAccountFailure`.
 
-`oracle/claude-bridge-usage-oracle.ts` compares native and frozen HTTP requests, retry delays, parsed quota windows and `/usage` report text. The account-state file now writes integer-millisecond `updatedAt`, matching `Date.now()`, and retains its existing frozen bidirectional read/write proof.
+`oracle/claude-bridge-usage-oracle.ts` compares native and frozen HTTP requests, retry delays, parsed quota windows and `/usage` report text. The account-state file now writes integer-millisecond `updatedAt`, matching `Date.now()`, and retains its existing frozen bidirectional read/write proof. The unused native `UsageError.status` field was removed; retry decisions already use the response status, as the frozen function does.
+
+## Conversion and persistence proof (2026-11-24)
+
+`convert.ts` now receives the same served-tool map as the source: exact and lowercased pi names map to the SDK name with the tool's served casing, unserved tools keep the prefixed history name, and already-prefixed names fail explicitly. The frozen conversion oracle compares message values, sanitized IDs and dropped-content accounting. A session-import test proves the mapped casing reaches persisted Claude records.
+
+Session verification now loads the current pinned module instead of a historical transpiled fixture. Its frozen proof covers every warning branch and exact UTF-16 byte counts. Existing native-write/TypeScript-read and TypeScript-write/native-read JSONL proofs remain the bidirectional persistence gate for rebuilt sessions.
 
 ## Open requirements at baseline
 

@@ -62,21 +62,18 @@ impl Default for UsageRuntime {
 #[derive(Clone, Debug)]
 pub(super) struct UsageError {
     pub message: JsString,
-    pub status: Option<u16>,
     unexpected: bool,
 }
 impl UsageError {
     fn new(message: impl Into<JsString>) -> Self {
         Self {
             message: message.into(),
-            status: None,
             unexpected: false,
         }
     }
     fn unexpected() -> Self {
         Self {
             message: JsString::default(),
-            status: None,
             unexpected: true,
         }
     }
@@ -121,11 +118,7 @@ fn http_error(status: u16, delay: Option<f64>, now: f64) -> UsageError {
         .and_then(|d| pi_js_compat::date::to_iso_string_value(now + d).ok())
         .map(|iso| format!(" ({iso})"))
         .unwrap_or_default();
-    UsageError {
-        message: format!("Claude usage HTTP {status}{retry}{deadline}").into(),
-        status: Some(status),
-        unexpected: false,
-    }
+    UsageError::new(format!("Claude usage HTTP {status}{retry}{deadline}"))
 }
 async fn fetch_response(token: &JsString, runtime: &UsageRuntime) -> Option<pi_ai::request::HttpResponse> {
     let token = pi_ai::request::header_value(&(JsString::from("Bearer ") + token)).ok()?;
