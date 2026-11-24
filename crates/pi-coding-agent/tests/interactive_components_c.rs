@@ -1141,6 +1141,30 @@ fn armin_animates_and_renders_message() {
 }
 
 #[test]
+fn daxnuts_advances_once_per_due_poll_after_a_delay() {
+    theme();
+    let renders = std::rc::Rc::new(std::cell::Cell::new(0));
+    let render_count = renders.clone();
+    let mut component = DaxnutsComponent::new(std::rc::Rc::new(move || render_count.set(render_count.get() + 1)));
+    let first_deadline = component.next_deadline().expect("animation is scheduled");
+    let delayed_now = first_deadline + std::time::Duration::from_secs(3);
+
+    assert!(component.poll(delayed_now));
+    assert_eq!(component.tick(), 1);
+    assert_eq!(renders.get(), 1);
+    assert!(component.is_running());
+
+    for tick in 2..=25 {
+        assert!(component.poll(delayed_now));
+        assert_eq!(component.tick(), tick);
+    }
+    assert!(!component.is_running());
+    assert_eq!(renders.get(), 25);
+    assert!(!component.poll(delayed_now));
+    assert_eq!(component.tick(), 25);
+}
+
+#[test]
 fn daxnuts_reveals_image_and_text_over_time() {
     theme();
     let mut component = DaxnutsComponent::new(std::rc::Rc::new(|| {}));
