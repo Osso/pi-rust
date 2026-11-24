@@ -724,7 +724,7 @@ async fn mission_pause_resume_and_clear_keep_the_goal_and_status_in_sync() {
     assert_eq!(records.entries[0].0, "mission");
     assert_eq!(
         records.entries[0].1.as_ref().unwrap()["objective"],
-        "maintain the compiler"
+        Value::String("maintain the compiler".into())
     );
     assert!(records.entries[1].1.as_ref().unwrap().get("pausedAt").is_some());
     assert_eq!(records.entries[3].1, Some(json!({})));
