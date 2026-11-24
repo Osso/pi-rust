@@ -607,17 +607,14 @@ async fn pool_members_use_the_sdk_auth_headers_and_session_path() {
         ),
     ]));
     let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
-    let captured: Arc<
-        Mutex<
-            Vec<(
-                String,
-                Option<JsString>,
-                Option<ProviderHeaders>,
-                Option<ProviderEnv>,
-                Option<JsString>,
-            )>,
-        >,
-    > = Arc::new(Mutex::new(Vec::new()));
+    type CapturedPoolRequest = (
+        String,
+        Option<JsString>,
+        Option<ProviderHeaders>,
+        Option<ProviderEnv>,
+        Option<JsString>,
+    );
+    let captured: Arc<Mutex<Vec<CapturedPoolRequest>>> = Arc::new(Mutex::new(Vec::new()));
     let capture_calls = Arc::clone(&captured);
     registry
         .register_provider(

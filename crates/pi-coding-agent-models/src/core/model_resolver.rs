@@ -579,6 +579,10 @@ fn is_disabled_thinking_base_id(provider: &str, model_id: &JsString, registry: &
     })
 }
 
+fn starts_with_case_insensitive(value: &JsString, prefix: &JsString) -> bool {
+    value.to_lowercase().starts_with(prefix.to_lowercase())
+}
+
 fn find_disabled_explicit_cli_model(
     cli_provider: Option<&str>,
     cli_model: &JsString,
@@ -586,7 +590,7 @@ fn find_disabled_explicit_cli_model(
 ) -> Option<JsString> {
     let (provider, model_id) = if let Some(provider) = cli_provider {
         let prefix = js_format!("{}/", provider);
-        if cli_model.to_lowercase().starts_with(&prefix.to_lowercase()) {
+        if starts_with_case_insensitive(cli_model, &prefix) {
             (provider.to_owned(), cli_model.slice(prefix.len(), cli_model.len()))
         } else {
             (provider.to_owned(), cli_model.clone())
@@ -698,7 +702,7 @@ pub fn resolve_cli_model(
         && let Some(provider) = &provider
     {
         let prefix = js_format!("{}/", provider);
-        if cli_model.to_lowercase().starts_with(&prefix.to_lowercase()) {
+        if starts_with_case_insensitive(cli_model, &prefix) {
             pattern = cli_model.slice(prefix.len(), cli_model.len());
         }
     }

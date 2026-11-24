@@ -875,10 +875,8 @@ fn resolve_headers_or_throw(
 fn disabled_providers_from_config(providers: &JsObject) -> HashSet<String> {
     js_json::object_entries_lossless(providers)
         .into_iter()
-        .filter_map(|(provider, config)| {
-            (config.get("disabled").and_then(JsValue::as_bool) == Some(true))
-                .then(|| provider.to_utf8().expect("models.json provider ID was validated"))
-        })
+        .filter(|(_, config)| config.get("disabled").and_then(JsValue::as_bool) == Some(true))
+        .map(|(provider, _)| provider.to_utf8().expect("models.json provider ID was validated"))
         .collect()
 }
 
