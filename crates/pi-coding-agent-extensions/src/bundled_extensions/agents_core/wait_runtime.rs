@@ -632,6 +632,16 @@ mod tracked_read_failure_tests {
             .unwrap();
         assert_eq!(matching_js_row_count, 1);
         drop(db);
+        let reopened_db = crate::core::sqlite::create_sqlite_database(&db_path.to_utf8().unwrap()).unwrap();
+        let reopened_row_count = reopened_db
+            .query_row(
+                "SELECT COUNT(*) FROM multi_agent_agents WHERE session_path = ?",
+                [session_path.to_utf8().unwrap()],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap();
+        assert_eq!(reopened_row_count, agents.len() as i64);
+        drop(reopened_db);
         let persisted_state = read_multi_agent_state(&db_path, &session_path).unwrap().unwrap();
         assert_eq!(persisted_state.agents.len(), agents.len());
         let tracked_ids = agents.iter().map(|agent| agent.id.clone()).collect::<Vec<_>>();
