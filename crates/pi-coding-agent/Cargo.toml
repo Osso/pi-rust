@@ -903,6 +903,10 @@ name = "raw_uncaught"
 path = "tests/raw_uncaught.rs"
 
 [[test]]
+name = "repin_control_mailbox"
+path = "tests/repin_control_mailbox.rs"
+
+[[test]]
 name = "repin_control_retention_clock"
 path = "tests/repin_control_retention_clock.rs"
 
