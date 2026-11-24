@@ -8,11 +8,13 @@ use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::process_env;
 
 use crate::core::extensions::types::{
-    AgentEndEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType,
+    AgentSettledEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType,
     SendUserMessageOptions, SessionStartEvent, UserMessageContent, UserMessageDelivery,
 };
+use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 use crate::core::tools::node_fs::node_fs_error;
+use crate::utils::paths::node_resolve;
 
 const ACTIVE_PLAN_ENTRY_TYPE: &str = "run-plan:active";
 const RUN_PLAN_AGENT_INSTRUCTION: &str = "[run-plan: Do not read PLAN.md. Work on this selected item, then check off that exact item in PLAN.md when it is resolved.]";
@@ -25,14 +27,18 @@ struct ActivePlan {
 
 pub fn run_plan_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let active_plan: Arc<Mutex<Option<ActivePlan>>> = Arc::new(Mutex::new(None));
+    let session_cwd: Arc<Mutex<Option<JsString>>> = Arc::new(Mutex::new(None));
 
     let session_plan = Arc::clone(&active_plan);
+    let session_cwd_on_start = Arc::clone(&session_cwd);
     pi.on_session_start(
         move |_event: SessionStartEvent,
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let session_plan = Arc::clone(&session_plan);
+            let session_cwd_on_start = Arc::clone(&session_cwd_on_start);
             Box::pin(async move {
+                store_session_cwd(&session_cwd_on_start, ctx.cwd()?);
                 clear_plan_environment();
                 let persisted = read_persisted_active_plan(&ctx)?;
                 if let Some(plan) = &persisted {
@@ -47,19 +53,25 @@ pub fn run_plan_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
 
     let end_plan = Arc::clone(&active_plan);
     let end_api = pi.clone();
-    pi.on_agent_end(
-        move |event: AgentEndEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+    pi.on_agent_settled(
+        move |_event: AgentSettledEvent,
+              ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let end_plan = Arc::clone(&end_plan);
             let end_api = end_api.clone();
             Box::pin(async move {
-                if event.session_continuation.is_some() {
-                    return Ok(None);
-                }
                 let plan = end_plan.lock().unwrap().clone();
                 let Some(plan) = plan else {
                     return Ok(None);
                 };
-                if !submit_next_plan_item(&plan, &ctx, &end_api, true).await? {
+                let plan_exists = Path::new(&encode_node_utf8(&plan.path)).exists();
+                if !plan_exists {
+                    ctx.ui()?.notify(
+                        &(JsString::from("Plan file not found: ") + &plan.file + "; stopped /run-plan"),
+                        Some(NotifyType::Warning),
+                    )?;
+                }
+                if !plan_exists || !submit_next_plan_item(&plan, &ctx, &end_api, true).await? {
                     *end_plan.lock().unwrap() = None;
                     persist_active_plan(&end_api, None)?;
                 }
@@ -70,12 +82,15 @@ pub fn run_plan_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     .map_err(HandlerError::new)?;
 
     let command_plan = Arc::clone(&active_plan);
+    let completion_cwd = Arc::clone(&session_cwd);
     let command_api = pi.clone();
     pi.register_command(
         "run-plan",
         Some("Submit the first unchecked item from PLAN.md or another markdown plan file.".into()),
-        Some(Arc::new(|argument_prefix: &JsString| {
-            let cwd = crate::utils::paths::process_cwd().map_err(|error| error.message().clone())?;
+        Some(Arc::new(move |argument_prefix: &JsString| {
+            let Some(cwd) = read_session_cwd(&completion_cwd) else {
+                return Ok(None);
+            };
             let files = complete_markdown_files(&cwd, argument_prefix).map_err(|error| error.message)?;
             Ok(Some(
                 files
@@ -113,12 +128,14 @@ pub fn find_next_plan_item(file_path: &JsString) -> Result<Option<JsString>, Han
 
 fn unchecked_item_pattern() -> &'static JsRegex {
     static PATTERN: std::sync::OnceLock<JsRegex> = std::sync::OnceLock::new();
-    PATTERN.get_or_init(|| JsRegex::new(r"^\s*[-*]\s+\[\s\]\s+(.*)$").expect("unchecked item pattern"))
+    PATTERN.get_or_init(|| JsRegex::new(r"^\s*[-*]\s+\[\s\]\s+(\S.*)$").expect("unchecked item pattern"))
 }
 
 fn read_persisted_active_plan(ctx: &ExtensionContext) -> Result<Option<ActivePlan>, HandlerError> {
-    let entries = ctx.session_manager()?.get_entries();
-    for entry in entries.iter().rev() {
+    let session_manager = ctx.session_manager()?;
+    let history = read_session_history_reverse(session_manager.get_branch(None), session_manager.get_session_file());
+    for entry in history {
+        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();
         let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
             continue;
@@ -148,17 +165,18 @@ fn persist_active_plan(pi: &ExtensionApi, plan: Option<&ActivePlan>) -> Result<(
     pi.append_entry(&ACTIVE_PLAN_ENTRY_TYPE.into(), Some(data))
 }
 
-fn resolve_plan_file(cwd: &JsString, args: &JsString) -> ActivePlan {
+fn resolve_plan_file(cwd: &JsString, args: &JsString) -> Result<ActivePlan, HandlerError> {
     let trimmed = args.trim();
     let file = if trimmed.is_empty() {
         JsString::from("PLAN.md")
     } else {
         trimmed
     };
-    ActivePlan {
+    let path = node_resolve(cwd, &file).map_err(|error| HandlerError::new(error.message().clone()))?;
+    Ok(ActivePlan {
         file: file.to_owned(),
-        path: join_plan_path(cwd, &file),
-    }
+        path,
+    })
 }
 
 fn build_plan_prompt(item: &JsString) -> JsString {
@@ -174,6 +192,17 @@ fn clear_plan_environment() {
     for name in ["PLAN_FILE", "PLAN_PATH", "PI_PLAN_FILE", "PI_PLAN_PATH"] {
         process_env::remove(name);
     }
+}
+
+fn store_session_cwd(session_cwd: &Mutex<Option<JsString>>, cwd: JsString) {
+    *session_cwd.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cwd);
+}
+
+fn read_session_cwd(session_cwd: &Mutex<Option<JsString>>) -> Option<JsString> {
+    session_cwd
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 fn export_plan_environment(plan: &ActivePlan) {
@@ -226,7 +255,7 @@ async fn run_plan(
         return Err(HandlerError::new("/run-plan is blocked while a task is running"));
     }
 
-    let plan = resolve_plan_file(&ctx.cwd()?, args);
+    let plan = resolve_plan_file(&ctx.cwd()?, args)?;
     if !submit_next_plan_item(&plan, ctx, pi, false).await? {
         return Ok(None);
     }
@@ -259,10 +288,6 @@ fn basename(path: &JsString) -> JsString {
         .last()
         .filter(|part| part != "." && part != "..")
         .unwrap_or_default()
-}
-
-fn join_plan_path(cwd: &JsString, file: &JsString) -> JsString {
-    crate::utils::paths::node_join(cwd, file)
 }
 
 #[cfg(test)]
