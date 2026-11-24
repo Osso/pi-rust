@@ -2976,7 +2976,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
 }
 
 #[tokio::test]
-async fn child_spawn_does_not_mirror_lifecycle_notifications_into_the_child_mailbox() {
+async fn rejected_child_spawn_tool_call_does_not_mirror_lifecycle_notifications_into_the_child_mailbox() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let child_session_dir = test._dir.path().join("child-sessions").display().to_string();
