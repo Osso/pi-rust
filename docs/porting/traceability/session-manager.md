@@ -1,8 +1,24 @@
 # coding-agent session-manager traceability
 
+## Whole re-pin audit at 258073c32 (2026-11-24, closed)
+
+All 25 source commits in `4f9e6f8a4..258073c32` that touch `session-manager.ts` are mapped below. Changed behavioral tests have native or reciprocal frozen proof; type-only assertion/helper edits have no runtime counterpart. No common-pin realistic-input manager gap remains. Windows junction behavior remains `UNVERIFIED-host` on Linux.
+
+| Source group | Pinned behavior and changed tests | Native proof |
+|---|---|---|
+| `f81b71ba9`, `fab563bef`, `67cdeaa4f` | Keep all pre-compaction messages; remove the old byte cap/orphan pruning; type-safe tree/index guards | `retains_full_kept_messages_over_the_removed_byte_cap`, context/tree differentials; guard-only edits preserve dense valid-input outputs |
+| `c8d96ead1`, `9f4d9b564`, `4dfd0739b` | First user/assistant persists; failed writes roll back memory; complete/partial final-line repair; open-only reads do not mutate | six focused persistence tests, including frozen/native open-only byte checks; file-operation and partial-trailing-line scenarios |
+| `c4415cc52`, `7b1b276a0`, `17f9a5b47`, `c0ecb1330`, `f646af8a5`, `8a6292acc`, `c0cfb2ac6`, `b2769e540`, `c5eee051a` | Full ancestry only outside the active slice; fork cutoff selection; legacy fork migration; compaction-boundary repair; previous-leaf branch summary; transcript-suffix ID rejection | branch/extract/fork/legacy/summary/ID tests; all three added active-slice-load cases and migration/tree regressions |
+| `5e44c5d3d`, `1bfd0ce65`, `63379515e`, `e489fa7cf`, `1cf66cb05` | One-time root backfill; normalized list scopes; metadata-cwd continuation/header fallback; POSIX symlink discovery | `repin_session_storage` backfill proofs, directory/continue/symlink reciprocal tests; added session-scope cases |
+| `f5985d079`, `fc240de23` | Whole-session active-slice metadata; full persisted rewrite after reopened compaction-summary edit | indexed/no-index/extension/full-history metadata matrix; complete-record reopen rewrite and rollback proof |
+| `186a576ea`, `c4415cc52`, `f5985d079` | Reverse scan, file reader and info accumulator extractions | existing scanner/loader/info differential and storage tests; extraction-only changes |
+| `91f3a0265`, `b6490df69` | Revision-aware names; stop transcript writes before deletion | reciprocal name revision tests; stopped-write/close-transcript tests and the real RPC parent/child deletion process proof |
+
+Current verification: `repin_session_manager` 32/32, `differential_session_manager` 9/9, truthiness matrix 1/1 (14 source sites), lossless manager I/O 6/6, storage library 14/14, and the strengthened tail/open-only case 1/1. Exact commands and artifacts are in the [proof ledger](../session-manager-repin-proof.md#storage6-whole-re-pin-closure-2026-11-24). The historical baseline and bounded sections below remain evidence for their original scope, not open work.
+
 ## Session-name revision write delta (91f3a0265)
 
-`setSessionName(name, expectedRevision?)` returns `{name, hasStoredValue, written, revision}`. With a persisted target it writes a metadata snapshot, calls the revision-aware storage writer, and adopts the returned name state. Without a persisted target, a supplied revision returns `written: false` without changing the current name; an omitted revision updates in-memory state. The full manager row remains `todo` for the re-pin.
+`setSessionName(name, expectedRevision?)` returns `{name, hasStoredValue, written, revision}`. With a persisted target it writes a metadata snapshot, calls the revision-aware storage writer, and adopts the returned name state. Without a persisted target, a supplied revision returns `written: false` without changing the current name; an omitted revision updates in-memory state.
 
 Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` compares native and frozen DB writes, including a stale snapshot, stale writer, accepted revision and clear. `repin_control_sessions::in_memory_session_name_rejects_revision_checked_writes_without_mutating_state` covers the in-memory branch; the stale AgentSession event proof is in [AgentSession traceability](agent-session.md#session-names-v15-store-and-revision-write-delta-91f3a0265).
 
@@ -20,7 +36,7 @@ Proof: `repin_control_sessions::session_name_revisions_preserve_external_writes_
 
 ## Re-pin delta: uncapped kept context (2026-11-23)
 
-The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMessages`, message truncation, and leading-tool-result removal. `build_compacted_context_messages` now projects every kept entry. `session_manager::retains_full_kept_messages_over_the_removed_byte_cap` verifies that a 25,000-character tool-call message and its result remain in context. The session-manager coverage row stays `todo` until its full re-pin delta is audited.
+The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMessages`, message truncation, and leading-tool-result removal. `build_compacted_context_messages` now projects every kept entry. `session_manager::retains_full_kept_messages_over_the_removed_byte_cap` verifies that a 25,000-character tool-call message and its result remain in context.
 
 ## Current-pin custom-root backfill (2026-11-24)
 
@@ -30,7 +46,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **RED:** the previous Rust query returned `None` where the pinned source returned `[]` (`/tmp/pi-rust-repin2/storage5/empty-resume-red.log`). The earlier `listing_backfills_an_unindexed_custom_root_before_scoped_query` called TypeScript first on the same DB, so it did not exercise native backfill. The corrected test uses separate source/native DBs and fails when native listing omits an unindexed transcript despite existing metadata (`/tmp/pi-rust-repin2/storage5/native-root-backfill-red.log`).
 
-**VERIFIED (2026-11-24):** Rust now returns a vector for resume queries and calls `backfill_session_index` from non-archived `SessionManager::list`/`list_all`. `repin_session_storage` passes 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`): `listing_backfills_native_unindexed_custom_root_before_scoped_query` covers existing/missing transcript paths, metadata preservation, subagent exclusion and no rescan; `listing_backfills_root_when_metadata_has_no_matching_rows` covers an index populated only by another root. The direct empty-query differential passes 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill` row is closed; the full `session-manager.ts` row remains open.
+**VERIFIED (2026-11-24):** Rust now returns a vector for resume queries and calls `backfill_session_index` from non-archived `SessionManager::list`/`list_all`. `repin_session_storage` passes 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`): `listing_backfills_native_unindexed_custom_root_before_scoped_query` covers existing/missing transcript paths, metadata preservation, subagent exclusion and no rescan; `listing_backfills_root_when_metadata_has_no_matching_rows` covers an index populated only by another root. The direct empty-query differential passes 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill` row is closed; the full `session-manager.ts` row is closed by the whole re-pin audit above.
 
 ## Re-pin delta: append persistence lifecycle (2026-11-24)
 
@@ -38,7 +54,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** The pinned tests `session-manager/file-operations.test.ts` cover the first user prompt and rollback after append or initial file-creation errors. Rust tests in `repin_session_manager.rs` compare source and native persistence state/error behavior, cover valid and partial final lines, removed paths, and stopped writes; exact commands and logs are in the [current-pin proof ledger](../session-manager-repin-proof.md).
 
-**VERIFIED:** Rust implements these lifecycle behaviors in `session_manager.rs`; all six focused persistence tests pass. The full `session-manager.ts` coverage row remains `todo` because other current-pin deltas remain under audit.
+**VERIFIED:** Rust implements these lifecycle behaviors in `session_manager.rs`; all six focused persistence tests pass.
 
 ## Re-pin delta: branch and fork ancestry (2026-11-24)
 
@@ -48,7 +64,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** Rust implements these cases in `session_manager.rs`. Source-backed tests cover ancestry reload for branch and extraction, selected fork paths before/after compaction, legacy migration, compaction-boundary remapping, previous-leaf branch summaries, filename suffix rejection, and the recursive-mkdir error boundary. Exact commands and logs are in the [current-pin proof ledger](../session-manager-repin-proof.md).
 
-**VERIFIED:** The full `session-manager.ts` coverage row remains `todo`; other current-pin deltas still need audit.
+**VERIFIED:** The full `session-manager.ts` coverage row is closed by the whole re-pin audit above.
 
 ## Re-pin delta: directory scope and continue selection (2026-11-24)
 
@@ -56,7 +72,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **RED:** The indexed relative directory query returned no row where the frozen source returned one (`/tmp/pi-rust-repin2/storage5/session-directory-scope-diagnostic.log`).
 
-**VERIFIED:** Rust normalizes the prefix with Node `path.join` semantics. `continue_recent` passes the default control DB path to `find_most_recent_session`; that scan reads metadata only for a resolved cwd filter and uses header cwd when no row exists. Reciprocal tests pass relative/absolute list and archive scopes, indexed-cwd selection with and without a `cwd_changed` entry, header fallback, and the invalid-DB no-filter boundary (`/tmp/pi-rust-repin2/storage5/session-directory-scope-green.log`, `continue-session-cwd.log`, `continue-cwd-changed-entry.log`, `recent-session-metadata-guard.log`). The full manager row remains open.
+**VERIFIED:** Rust normalizes the prefix with Node `path.join` semantics. `continue_recent` passes the default control DB path to `find_most_recent_session`; that scan reads metadata only for a resolved cwd filter and uses header cwd when no row exists. Reciprocal tests pass relative/absolute list and archive scopes, indexed-cwd selection with and without a `cwd_changed` entry, header fallback, and the invalid-DB no-filter boundary (`/tmp/pi-rust-repin2/storage5/session-directory-scope-green.log`, `continue-session-cwd.log`, `continue-cwd-changed-entry.log`, `recent-session-metadata-guard.log`). The full manager row is closed by the whole re-pin audit above.
 
 ## Re-pin delta: symlinked default session discovery (2026-11-24)
 
@@ -64,7 +80,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **RED:** The frozen source returned the linked session and the ordinary session; Rust returned only the ordinary session (`/tmp/pi-rust-repin2/storage5/default-session-symlink-red.log`).
 
-**VERIFIED:** Rust now scans directory entries whose type is a directory or symlink. The source-backed POSIX test verifies alias-path preservation, broken-link isolation, and file-link exclusion (`/tmp/pi-rust-repin2/storage5/default-session-symlink-green.log`). **UNVERIFIED:** the source Windows junction branch was not run on this Linux host. The full manager row remains open.
+**VERIFIED:** Rust now scans directory entries whose type is a directory or symlink. The source-backed POSIX test verifies alias-path preservation, broken-link isolation, and file-link exclusion (`/tmp/pi-rust-repin2/storage5/default-session-symlink-green.log`). **UNVERIFIED:** the source Windows junction branch was not run on this Linux host.
 
 ## Re-pin delta: compaction-summary rewrite after reopen (2026-11-24)
 
@@ -72,7 +88,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **RED:** The Rust active-slice rewrite kept only 6 of the 10 transcript records, dropping the summarized prefix and inactive branch (`/tmp/pi-rust-repin2/storage5/reopened-compaction-summary-red.log`).
 
-**VERIFIED:** Rust now reads the full persisted transcript for this case, replaces matching entries without changing active in-memory history, and restores the prior entry on rewrite failure. The source-backed reopen test compares every transcript record, preserves the leaf, and verifies the edited summary (`/tmp/pi-rust-repin2/storage5/reopened-compaction-summary-green.log`). The full manager row remains open for other deltas.
+**VERIFIED:** Rust now reads the full persisted transcript for this case, replaces matching entries without changing active in-memory history, and restores the prior entry on rewrite failure. The source-backed reopen test compares every transcript record, preserves the leaf, and verifies the edited summary (`/tmp/pi-rust-repin2/storage5/reopened-compaction-summary-green.log`).
 
 ## Re-pin delta: active-slice metadata (2026-11-24)
 
@@ -80,7 +96,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **RED:** Before the port, the active-slice reciprocal test wrote 6 messages to the index where the frozen source wrote 10 (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-red.log`).
 
-**VERIFIED:** Rust now seeds and caches the accumulator before appending, updates it only after transcript persistence succeeds, and resets it when the manager rebuilds its entry index. The source-backed test passes all three seed/extension combinations and the full-history branch case (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-green.log`). The helper’s active-slice behavior is audited below; the full manager row remains open.
+**VERIFIED:** Rust now seeds and caches the accumulator before appending, updates it only after transcript persistence succeeds, and resets it when the manager rebuilds its entry index. The source-backed test passes all three seed/extension combinations and the full-history branch case (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-green.log`). The helper’s active-slice behavior is audited below; the full manager row is closed by the whole re-pin audit above.
 
 ## Re-pin delta: tree guards, type-check adjustments, and stop-before-delete (2026-11-24)
 
@@ -90,7 +106,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** Source commit `b6490df69` adds `stopPersisting()` and `AgentSession.closeTranscript()`: disable inbound coordination, wait for current turn-start and mailbox-drain work, then stop transcript writes before quit-time deletion. Rust maps this to `SessionManager::stop_persisting`, `AgentSession::close_transcript`, and the quit callback. Current post-merge tests pass 1/1 each for stopped writes, close-transcript persistence, archive deletion waiting for close, and closing child state before quit. Logs: `/tmp/pi-rust-repin2/storage5/{manager-stop-persisting-post-merge,agent-session-close-transcript-post-merge,session-archive-close-wait-post-merge,session-archive-close-child-post-merge}.log`.
 
-**UNVERIFIED:** The source regression's separate assertion that deleting the parent process exits and removes both parent and child transcripts is not proved by these manager/quit-callback tests; keep the `session-delete.ts` row open. Do not change its known Node `ENOEXEC` failure.
+**VERIFIED:** The separate parent/child deletion process assertion now passes in `session_delete_process::rpc_delete_closes_pending_child_deletes_transcripts_and_exits_process`; the `session-delete.ts` row is closed. The known Node `ENOEXEC` host limitation remains unchanged.
 
 ## Re-pin delta: transcript and metadata helper modules (2026-11-24)
 
@@ -100,7 +116,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** Source commit `f5985d079` extracts the session-info fold into `session-info-accumulator.ts` and adds whole-session metadata seeding. Rust implements message counting, first non-extension user text, activity timestamps, final info values, metadata seeding, full-file fallback, and cache reset after full-history reload. `active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen` compares frozen/native rows for no seed, seeded metadata, extension-only first messages, and branching back to full history; it is included in `repin_session_manager` 32/32 (`/tmp/pi-rust-repin2/storage5/repin-session-manager-green.log`).
 
-**VERIFIED:** The `session-file-reader.ts`, `session-reverse-scan.ts`, and `session-info-accumulator.ts` coverage rows are closed for their pinned behavior and realistic file/metadata inputs. **VERIFIED:** `session-manager.ts` remains `todo`; `session-directory.ts` is a separate re-pin delta and is not closed here.
+**VERIFIED:** The `session-file-reader.ts`, `session-reverse-scan.ts`, `session-info-accumulator.ts`, `session-manager.ts`, and `session-directory.ts` coverage rows are closed for their pinned behavior and realistic file/metadata inputs.
 
 Frozen discrepancies retained: leading blank header probe retains process cwd; missing/empty explicit files regenerate identity; frozen v1 collision Set omission is replaced only by the locked approved fix. Native-created AssistantMessages retain the approved fixed key order; imported records retain their original order. User-approved owned-return semantics remain; no built-in consumer was found to depend on manager getter mutation.
 
