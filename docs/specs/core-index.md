@@ -4,7 +4,7 @@ The pinned `packages/coding-agent/src/core/index.ts` defines the public `core` i
 
 ## What it must do
 
-- [ ] Re-export `AgentSettledEvent` from `pi_coding_agent::core` as the same type available under `core::extensions`.
+- [x] Re-export `AgentSettledEvent` from `pi_coding_agent::core` as the same type available under `core::extensions`.
 
 ## How it works
 
@@ -21,7 +21,7 @@ See the [core barrel traceability map](../porting/traceability/core-index.md) an
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the newly added root import against the current source pin.
+None for the audited current-pin barrel.
 
 ## Out of scope
 
