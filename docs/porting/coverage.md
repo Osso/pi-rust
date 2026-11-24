@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 555, `gap` 23, `partial` 11, `todo` 257.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 556, `gap` 23, `partial` 11, `todo` 256.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -433,7 +433,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/pyrun/src/runner.ts` | 372 | 0 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/runner.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/runner.rs`; Whole frozen audit; actual runtime/FIFO failure/environment/group-tree differentials; resolved option persistence, request-local failure isolation and inherited process cleanup GREEN. [Map](traceability/pyrun-extension.md#runner). |
 | `coding-agent/extensions/pyrun/src/session-proxy-entry.ts` | 3 | — | todo | — | new on master |
 | `coding-agent/extensions/pyrun/src/session-proxy.ts` | 323 | — | todo | — | new on master |
-| `coding-agent/extensions/run-plan/src/index.ts` | 158 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/run_plan.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/run_plan.rs`; findNextPlanItem, run-plan:active persistence, PLAN_* env via pi_js_compat::process_env, follow-up dispatch, completions, idle gate; differential.; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/extensions/run-plan/src/index.ts` | 158 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/run_plan.rs` | Re-pin: skip blank unchecked items; restore active state from reverse history; resolve absolute paths; advance only at `agent_settled`; stop if file is deleted; complete from session CWD. Five targeted tests pass. [traceability](traceability/run-plan.md). |
 | `coding-agent/extensions/safe/src/index.ts` | 71 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/safe.rs` | /safe completions/status/toggle and the safe-mode tool gate; differential covers allowlist and blocked tools.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/self-restart/src/index.ts` | 32 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/self_restart.rs` | /restart command and restart_self tool metadata/result; differential.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/extensions/session-archive/src/index.ts` | 134 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/session_archive.rs` | Re-pin 258073c32: `/delete` confirms the active child count, requests `agents:close-all`, and preserves the session if the handler is unavailable or children remain. Request/response and both outcomes match the current-pin oracle; close-transcript order/missing-callback and stderr tests retained. Focused target 7/7 pass. [Traceability](traceability/session-archive.md). |

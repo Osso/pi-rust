@@ -1,21 +1,22 @@
 # run-plan traceability
 
-Source: `packages/coding-agent/extensions/run-plan/src/index.ts` (167 lines).
+Source: `packages/coding-agent/extensions/run-plan/src/index.ts` at `258073c32` (re-pin delta from `4f9e6f8a4`, 158 lines).
 Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/run_plan.rs`.
 Tests: `crates/pi-coding-agent/tests/bundled_extensions_run_plan.rs`.
 
 | Source symbol / branch | Rust item | Proof |
 | --- | --- | --- |
-| `findNextPlanItem` (regex, CRLF split, trim) | `find_next_plan_item` | differential command path + direct test |
-| `activePlanEntryType` / `readPersistedActivePlan` | `ACTIVE_PLAN_ENTRY_TYPE`, `read_persisted_active_plan` | session_start restore step |
-| `persistActivePlan` (object / null) | `persist_active_plan` | appendEntry calls in differential |
-| `resolvePlanFile` (`PLAN.md` default, node `join`) | `resolve_plan_file`, `utils::paths::node_join` | differential |
+| `findNextPlanItem` (CRLF split; require nonblank item text) | `find_next_plan_item`, `unchecked_item_pattern` | differential blank item; `find_next_plan_item_skips_checked_items` |
+| `activePlanEntryType` / `readPersistedActivePlan` (full reverse session history) | `ACTIVE_PLAN_ENTRY_TYPE`, `read_persisted_active_plan` | compacted-history behavioral test |
+| `persistActivePlan` (object / null) | `persist_active_plan` | appendEntry and deletion assertions |
+| `resolvePlanFile` (`PLAN.md` default, `path.resolve`) | `resolve_plan_file`, `node_resolve` | differential relative and absolute path commands |
 | `buildPlanPrompt` | `build_plan_prompt` | differential message text |
 | `planFileEnvValue` / clear+export `PLAN_*` | `plan_file_env_value`, `clear_plan_environment`, `export_plan_environment` | differential `env` steps |
 | `submitNextPlanItem` (missing file, no item, followUp) | `submit_next_plan_item` | differential error/notify/message steps |
+| `agent_settled` (after retries); deleted-plan stop/warning | registered settled handler | retry-boundary and file-deletion tests |
 | `runPlan` idle gate, persist, editor clear | `run_plan` | differential blocked step |
-| `completeMarkdownFiles` (`process.cwd`, localeCompare) | `complete_markdown_files` | differential completions |
-| `session_start` / `agent_end` handlers | factory handlers | differential event steps |
+| `completeMarkdownFiles` (session CWD, localeCompare) | `session_cwd`, `complete_markdown_files` | differential completion while process CWD differs |
+| `session_start` / `agent_settled` handlers | factory handlers | differential event steps |
 | `run-plan` command metadata | `register_command` | registration differential |
 
 Approved deviation (2026-10-18): `process.env` mutation uses
@@ -23,17 +24,12 @@ Approved deviation (2026-10-18): `process.env` mutation uses
 the workspace forbids unsafe code. Child spawns build their environment from
 `process_env::vars()`, so `PLAN_*` reaches bash/tool children.
 
-Gaps:
-- Environment reads outside child-process spawn paths are not migrated; follow-up.
-- Completions use the process cwd, matching the source's `process.cwd()`.
+## Re-pin proof (2026-11-24)
 
-## Q18 native run-plan paths and completions (2026-10-22)
+`bundled_extensions_run_plan` passes all five tests: the frozen differential, blank-item parsing, settlement after an aborted/retried attempt, deleted-file stop behavior, and restoration from before a compacted loaded slice. The differential starts the extension with `session_start`, dispatches `agent_end` without advancing, then dispatches `agent_settled`; it also checks absolute paths and completions while the process CWD differs from the session CWD. Logs: `/tmp/pi-rust-repin2/ext-b/run-plan-target-tests3.log`.
 
-Native cwd/file/path, native regex captures/item prompt, native autocomplete
-prefix/results, and raw NodeFS errors remain exact until FS/environment bindings.
-Node path joins replace the old hand-built path normalization.
+The retry-boundary test drives the two lifecycle events directly. It verifies the plan does not advance after `agent_end`, then marks the retried item complete and verifies `agent_settled` submits the next item. It does not run a live model or a full headless process retry loop.
 
-Corrected discrepancy: source getArgumentCompletions throws cwd/readdir failures;
-the old Option callback swallowed them. The single native Result callback now
-propagates them. Raw cwd/read/missing-file fixtures are written but unexecuted
-while coding compilation is blocked. Public TUI propagation is owned by204.
+## Native paths and environment
+
+`process.env` mutation uses `pi_js_compat::process_env` because edition 2024 makes `std::env::set_var` unsafe and the workspace forbids unsafe code. Child spawns build their environment from `process_env::vars()`, so `PLAN_*` reaches bash/tool children. The extension captures `ctx.cwd` on `session_start` for completions; completion no longer depends on process CWD. `node_resolve` matches `path.resolve` for relative and absolute file arguments.
