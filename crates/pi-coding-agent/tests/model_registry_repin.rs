@@ -3,7 +3,7 @@ use crate::shared_oracle as oracle;
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_js_compat::{js_json, js_json::JsValue};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn empty_auth() -> AuthStorage {
     AuthStorage::in_memory(Vec::<(String, Value)>::new())
