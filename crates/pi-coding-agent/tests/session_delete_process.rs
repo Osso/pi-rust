@@ -429,6 +429,33 @@ impl RpcProcess {
     }
 }
 
+async fn wait_for_parent_agent_end(process: &mut RpcProcess) {
+    loop {
+        let event = process
+            .wait_for("parent agent end", |value| {
+                value["type"] == "agent_end" || value["type"] == "extension_ui_request" && value["method"] == "select"
+            })
+            .await;
+        if event["type"] == "agent_end" {
+            return;
+        }
+        let title = event["title"].as_str().expect("tool approval title");
+        assert!(
+            title.starts_with("Approve end_turn?"),
+            "unexpected tool approval: {title}"
+        );
+        assert!(
+            event["options"]
+                .as_array()
+                .is_some_and(|options| options.iter().any(|option| option == "Allow once")),
+            "end_turn approval offers a one-time choice"
+        );
+        process
+            .send(json!({"type":"extension_ui_response","id":event["id"],"value":"Allow once"}))
+            .await;
+    }
+}
+
 fn child_transcript(control_db: &str, parent: &Path) -> PathBuf {
     let rows = list_session_metadata(control_db).expect("list session metadata before delete");
     let parent_path = JsString::from(parent.display().to_string());
@@ -455,9 +482,7 @@ async fn spawn_worker_and_wait_for_child(
         &[ProviderEvent::ChildPending, ProviderEvent::ParentFinished],
     )
     .await;
-    process
-        .wait_for("parent agent end", |value| value["type"] == "agent_end")
-        .await;
+    wait_for_parent_agent_end(process).await;
     assert!(is_process_identity_alive(process_identity));
     assert_no_early_provider_event(provider_events);
 }
