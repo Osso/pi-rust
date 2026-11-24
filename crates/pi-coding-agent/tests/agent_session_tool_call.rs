@@ -234,16 +234,21 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
     let success = success.expect("successful call result");
     let failure = failure.expect("execution failure must return an error result");
     let blocked = blocked.expect("blocked call result");
+    let observed_prepared = prepared_inputs.lock().unwrap().clone();
+    let observed_gates = gate_inputs.lock().unwrap().clone();
+    let observed_executed = executed_inputs.lock().unwrap().clone();
+    let observed_results = result_events.lock().unwrap().clone();
     assert_eq!(
-        prepared_inputs.lock().unwrap().as_slice(),
+        observed_prepared.as_slice(),
         [
             JsString::from("input"),
             JsString::from("fail"),
             JsString::from("blocked")
-        ]
+        ],
+        "gate inputs {observed_gates:?}; executed inputs {observed_executed:?}; result events {observed_results:?}; success {success:?}; failure {failure:?}; blocked {blocked:?}"
     );
     assert_eq!(
-        gate_inputs.lock().unwrap().as_slice(),
+        observed_gates.as_slice(),
         [
             JsString::from("prepared:input"),
             JsString::from("prepared:fail"),
@@ -251,7 +256,7 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
         ]
     );
     assert_eq!(
-        executed_inputs.lock().unwrap().as_slice(),
+        observed_executed.as_slice(),
         [JsString::from("rewritten"), JsString::from("prepared:fail")]
     );
     assert_eq!(result_text(&success), "after success");
