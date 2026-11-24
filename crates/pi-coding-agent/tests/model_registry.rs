@@ -995,13 +995,29 @@ async fn pool_stream_event_failure_keeps_member_identity() {
         )
         .unwrap();
 
-    let result = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default())
-        .result()
-        .await
-        .unwrap();
+    let mut stream = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.unwrap());
+    }
+    let result = stream.result().await.unwrap();
     assert_eq!(result.provider, "pool-first");
     assert_eq!(
         result.error_message.as_ref(),
+        Some(&JsString::from("fixture stream failure"))
+    );
+    assert_eq!(events.len(), 1);
+    let AssistantMessageEvent::Error { reason, error } = &events[0] else {
+        panic!("expected an error event, got {:?}", events);
+    };
+    assert_eq!(*reason, ErrorReason::Error);
+    assert_eq!(error.provider, "pool-first");
+    assert_eq!(error.api, API);
+    assert_eq!(error.model, "first-model");
+    assert!(error.content.is_empty());
+    assert_eq!(error.stop_reason, StopReason::Error);
+    assert_eq!(
+        error.error_message.as_ref(),
         Some(&JsString::from("fixture stream failure"))
     );
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
