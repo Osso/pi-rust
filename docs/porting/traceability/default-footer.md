@@ -25,14 +25,14 @@ Source: `packages/coding-agent/extensions/default-footer/src/index.ts`. Rust:
 | `formatCwd` (`~` substitution, outside-home unchanged) | reused `format_cwd_for_footer` | differential pwd lines |
 | `countMatchingLifecycle` | `count_matching_lifecycle` | behavioral count test |
 | `countDefaultFooterAgents` | `count_default_footer_agents` | behavioral count test |
-| `sessionUsage` (assistant input/output/cost.total) | `session_usage` | differential `full_stats`, `child_override` |
-| `formatStats` (executable, selected agent, counts, in/out/cost/context) | `format_stats` | differential all; behavioral stats tests |
+| `sessionUsage` (assistant cost.total only; current-pin incremental leaf cache) | `session_usage`, `SessionUsageCache`, `usage_since_leaf` | differential `full_stats`, `child_override`; current-pin large-session test |
+| `formatStats` (executable, selected agent, counts, reply speed, cost, context; no input/output token totals) | `format_stats` | differential all; behavioral stats and reply-speed tests |
 | `formatRightSide` (model id, effort suffix, provider prefix when >1 provider) | `format_right_side` | differential `provider_count`, `selected_agent`; behavioral effort test |
-| `formatStatsLine` (padding + truncation) | `format_stats_line` | differential `narrow`; behavioral narrow test |
-| `formatPwdLine` (override suppresses branch, session name suffix) | `format_pwd_line` | differential `full_stats`, `child_override`; behavioral pwd test |
+| `formatStatsLine` (drop provider prefix before truncating left stats) | `format_stats_line` | differential `narrow`; `drops_provider_prefix_before_truncating_the_left_stats_line` |
+| `formatPwdLine` (override suppresses branch; pull request between branch and session name) | `format_pwd_line` | differential `full_stats`, `child_override`; pull-request footer tests |
 | `selectedAgentForFooter` / `selectedAgentSlotIndex` | `selected_agent_for_footer`, `selected_agent_slot_index` | behavioral selected-agent test; factory wires both |
 | `extensionStatusLines` | `extension_status_lines` | differential `full_stats`; behavioral status grouping test |
-| `dispose` unsubscribes branch listener | `DefaultFooterComponent::dispose` | subscription stored in component; factory also adds render subscription |
+| `dispose` unsubscribes branch listener and stops pull-request polling | `DefaultFooterComponent::dispose`, `PullRequestStatus::dispose` | subscription and polling disposal tests |
 | `getExecutableName` present/absent | `FooterDataProvider::get_executable_name` formatting branch | behavioral `shows_configured_executable_name` (child process with `PI_EXECUTABLE_NAME`) |
 
 ## Discrepancies / gaps
@@ -55,3 +55,19 @@ The frozen `setBackgroundCompactionStatus` and `registerBackgroundCompactionStat
 Proof: 13 behavioral tests including lifecycle source oracle and callback failure; original six-case full-render matrix; `footer_render_keeps_raw_session_and_selected_agent_text` compares complete rendered lines carrying high/low unmatched units. Current ledger: [bundled-ext-b](../bundled-ext-b-proof.md).
 
 Gap: pathological inputs, OS/runtime faults, numeric extremes and platform-specific path semantics follow the approved parity bar. No live TUI deployment is claimed.
+
+## Re-pin `258073c32` pull requests, reply speed, and stats layout
+
+| Pinned source | Rust item | Behavioral proof |
+|---|---|---|
+| `index.ts::formatStats` | `format_stats`, `SessionUsage` | Input/output token totals are absent; reply speed is placed before cost and hidden for session overrides. `renders_stats_without_cache_or_auto_fields`, `reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session` |
+| `index.ts::formatStatsLine` | `format_right_side`, `format_stats_line` | Provider prefix is removed before left-side truncation. `drops_provider_prefix_before_truncating_the_left_stats_line` |
+| `index.ts::formatPwdLine` | `format_pwd_line`, `format_pull_request` | Pull request appears between branch and session name; no branch and `detached` hide it. `shows_pull_request_between_branch_and_session_name`, `hides_pull_request_without_a_branch_or_on_detached_head` |
+| `pull-request.ts::parsePullRequest` | `pull_request::parse_pull_request` | Safe integer counts, allowed state, exact GitHub host/path, and matching URL number. `pull_request::tests` |
+| `pull-request.ts::formatPullRequest` | `pull_request::format_pull_request` | OSC 8 link and state/check colors with only nonzero groups. `shows_pull_request_between_branch_and_session_name` |
+| `pull-request-status.ts::PullRequestStatus` | `pull_request_status::PullRequestStatus` | Five-minute polling, changed-display notifications, branch clearing, stale-read rejection, error retention, and disposal. `pull_request_status::tests` |
+| `pull-request-status.ts::readPullRequestFromGitHub` | `GithubCliPullRequestReader`, `run_github_cli` | Exact `github pr branch <branch> --json` argv and cwd, 10-second timeout, and 1 MiB output cap. `github_reader_*` tests use a temporary fake executable. |
+| `reply-speed.ts::ReplySpeed` | `reply_speed::ReplySpeed`, `register_reply_speed` | Speed begins at first assistant update, excludes failed/aborted/zero-duration/zero-output replies, and requests redraw only on a new value. `reply_speed::tests`; extension event registration test |
+| `index.ts::sessionUsage` cache | `SessionUsageCache`, `usage_since_leaf` | Cost stays current after appends and branch moves; 100 renders remain below the pinned 100 ms bound on the large-session fixture. `cached_cost_tracks_appends_and_branch_moves_in_a_large_session` |
+
+VERIFIED (pinned source diff): `index.ts` removes input/output token totals and adds reply speed, pull-request rendering, the provider-prefix retry, and incremental session-cost caching. Rust behavioral tests cover these changes. The pinned TypeScript tests for the CLI contract and rendering are UNVERIFIED-host (target Node 26.11.1; host Node 26.13.0). The pull-request status row remains `partial` because its CLI request has no bidirectional frozen proof in this slice.
