@@ -1,6 +1,9 @@
 //! Ports `packages/coding-agent/test/model-registry.test.ts` and
 //! `model-registry-resolved-auth.test.ts` registry-facade cases.
 
+#[path = "support/env_probe.rs"]
+mod env_probe;
+
 use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::path::PathBuf;
@@ -398,8 +401,27 @@ async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn pool_stream_cases_run_in_isolated_processes() {
+    for test_name in [
+        "pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members",
+        "pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited",
+        "pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap",
+        "pool_stream_does_not_rotate_after_partial_output",
+        "pool_stream_reports_a_member_that_ends_without_a_final_event",
+        "pool_stream_abort_reports_the_active_member_and_stops_fallback",
+        "pool_without_authenticated_members_returns_a_clear_error",
+    ] {
+        let _output = env_probe::run_probe(test_name, &[]);
+    }
+}
+
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members() {
+    if !env_probe::in_probe() {
+        return;
+    }
     const API: &str = "pool-rotation-fixture-api";
     let (dir, registry) = registry_with_pool_members(
         "pool-rotation",
@@ -502,7 +524,11 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
 }
 
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited() {
+    if !env_probe::in_probe() {
+        return;
+    }
     const API: &str = "pool-all-rate-limited-api";
     let (dir, registry) = registry_with_pool_members(
         "pool-all-rate-limited",
@@ -577,7 +603,11 @@ async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_
 }
 
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap() {
+    if !env_probe::in_probe() {
+        return;
+    }
     const API: &str = "pool-retry-cap-api";
     let (dir, registry) = registry_with_pool_members(
         "pool-retry-cap",
@@ -633,7 +663,11 @@ async fn pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap() {
 }
 
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_stream_does_not_rotate_after_partial_output() {
+    if !env_probe::in_probe() {
+        return;
+    }
     const API: &str = "pool-partial-output-api";
     let (dir, registry) = registry_with_pool_members(
         "pool-partial-output",
@@ -709,7 +743,11 @@ async fn pool_stream_does_not_rotate_after_partial_output() {
 }
 
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_stream_reports_a_member_that_ends_without_a_final_event() {
+    if !env_probe::in_probe() {
+        return;
+    }
     const API: &str = "pool-missing-final-api";
     let (dir, registry) = registry_with_pool_members(
         "pool-missing-final",
@@ -767,7 +805,11 @@ async fn pool_stream_reports_a_member_that_ends_without_a_final_event() {
 }
 
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_stream_abort_reports_the_active_member_and_stops_fallback() {
+    if !env_probe::in_probe() {
+        return;
+    }
     use pi_js_compat::abort::AbortController;
     use tokio::sync::oneshot;
 
@@ -834,7 +876,11 @@ async fn pool_stream_abort_reports_the_active_member_and_stops_fallback() {
 }
 
 #[tokio::test]
+#[ignore = "child process probe"]
 async fn pool_without_authenticated_members_returns_a_clear_error() {
+    if !env_probe::in_probe() {
+        return;
+    }
     let dir = temp_dir("pool-no-auth");
     let path = dir.join("models.json");
     fs::write(
