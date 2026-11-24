@@ -562,7 +562,8 @@ mod persistence_read_tests {
             let path = store.association_path(&key).unwrap();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "{").unwrap();
-            "WARNING: could not read the recorded session for pi session pi-😀: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)".into()
+            // native-prefix.ts:301-306 ignores malformed JSON without a warning.
+            String::new()
         };
         let messages = js_json::parse_lossless(
             r#"[{"role":"user","content":"prior","timestamp":1},{"role":"assistant","api":"anthropic-messages","provider":"anthropic","model":"m","content":[{"type":"text","text":"reply"}],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2},{"role":"user","content":"next","timestamp":3}]"#,
@@ -620,6 +621,10 @@ mod persistence_read_tests {
             assert_eq!(warnings, expected);
             return;
         }
+        if expected.is_empty() {
+            assert!(warnings.is_empty());
+            return;
+        }
         assert_eq!(warnings, [expected]);
     }
 
@@ -662,9 +667,9 @@ mod persistence_read_tests {
     }
 
     #[tokio::test]
-    async fn malformed_association_warns_and_query_proceeds() {
+    async fn malformed_association_is_ignored_and_query_proceeds() {
         if run_isolated(
-            concat!(module_path!(), "::malformed_association_warns_and_query_proceeds"),
+            concat!(module_path!(), "::malformed_association_is_ignored_and_query_proceeds"),
             false,
         )
         .is_some()

@@ -1,4 +1,4 @@
-// Offline fixture generator. Usage: node sdk-launch-oracle.mjs <TS checkout> <output dir>
+// Offline fixture generator. Usage: node sdk-launch-oracle.mjs <SDK checkout> <output dir> [MCP checkout]
 // The installed SDK and MCP packages are read-only; only the fake Claude process runs.
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -7,13 +7,14 @@ import { tmpdir } from "node:os";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const [checkout, output] = process.argv.slice(2);
-if (!checkout || !output) throw new Error("Expected TS checkout and output directory");
+const [checkout, output, mcpCheckout = checkout] = process.argv.slice(2);
+if (!checkout || !output) throw new Error("Expected SDK checkout and output directory");
 const require = createRequire(resolve(checkout, "package.json"));
+const mcpRequire = createRequire(resolve(mcpCheckout, "package.json"));
 const sdkPath = require.resolve("@anthropic-ai/claude-agent-sdk");
 const { query } = await import(pathToFileURL(sdkPath).href);
-const { McpServer } = await import(pathToFileURL(require.resolve("@modelcontextprotocol/sdk/server/mcp.js")).href);
-const { ListToolsRequestSchema, CallToolRequestSchema } = await import(pathToFileURL(require.resolve("@modelcontextprotocol/sdk/types.js")).href);
+const { McpServer } = await import(pathToFileURL(mcpRequire.resolve("@modelcontextprotocol/sdk/server/mcp.js")).href);
+const { ListToolsRequestSchema, CallToolRequestSchema } = await import(pathToFileURL(mcpRequire.resolve("@modelcontextprotocol/sdk/types.js")).href);
 const root = mkdtempSync(join(tmpdir(), "bridge-sdk-oracle-"));
 const executable = join(root, "claude");
 copyFileSync(fileURLToPath(new URL("claude.py", import.meta.url)), executable);
@@ -78,6 +79,7 @@ try {
         await captureLaunch(mode);
     }
     console.log(`sdk.mjs sha256: ${createHash("sha256").update(readFileSync(sdkPath)).digest("hex")}`);
+    console.log(`mcp package: ${JSON.parse(readFileSync(resolve(mcpCheckout, "node_modules/@modelcontextprotocol/sdk/package.json"), "utf8")).version}`);
 } finally {
     rmSync(root, { recursive: true, force: true });
 }
