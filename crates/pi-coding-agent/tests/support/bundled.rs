@@ -196,6 +196,7 @@ pub struct HarnessOptions {
     pub thinking_level: ThinkingLevel,
     pub settings: Option<Settings>,
     pub auth: Option<JsObject>,
+    pub models_path: Option<JsString>,
     pub context_usage: Option<ExtensionContextUsage>,
     pub multi_agent_agent_id: Option<JsString>,
     pub multi_agent_requires_agent_id: bool,
@@ -212,6 +213,7 @@ impl HarnessOptions {
             thinking_level: ThinkingLevel::Off,
             settings: None,
             auth: None,
+            models_path: None,
             context_usage: None,
             multi_agent_agent_id: None,
             multi_agent_requires_agent_id: false,
@@ -252,7 +254,7 @@ impl Harness {
         let multi_agent_agent_id = options.multi_agent_agent_id;
         let multi_agent_requires_agent_id = options.multi_agent_requires_agent_id;
 
-        let registry = model_registry_with(options.auth).await;
+        let registry = model_registry_with(options.auth, options.models_path).await;
         let settings = options
             .settings
             .map(|settings| Arc::new(Mutex::new(SettingsManager::in_memory(settings, Default::default()))));
@@ -352,7 +354,13 @@ pub async fn model_registry() -> Arc<ModelRegistry> {
     support::model_registry().await
 }
 
-async fn model_registry_with(auth: Option<JsObject>) -> Arc<ModelRegistry> {
+async fn model_registry_with(auth: Option<JsObject>, models_path: Option<JsString>) -> Arc<ModelRegistry> {
+    if let Some(models_path) = models_path {
+        return Arc::new(
+            ModelRegistry::create(AuthStorage::in_memory(auth.unwrap_or_default()), Some(models_path))
+                .expect("custom test models registry"),
+        );
+    }
     match auth {
         Some(auth) => Arc::new(ModelRegistry::in_memory(AuthStorage::in_memory(auth)).unwrap()),
         None => support::model_registry().await,

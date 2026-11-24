@@ -1,6 +1,8 @@
 //! Bundled `codex-usage` extension (`packages/coding-agent/extensions/codex-usage/src/index.ts`).
 
 mod bridge;
+pub mod deepseek;
+pub mod openai_platform;
 
 use std::sync::Arc;
 
@@ -88,6 +90,8 @@ pub struct ConsumeResetCreditResponse {
 #[derive(Clone, Default)]
 pub struct CodexUsageOptions {
     pub fetch: Option<Arc<dyn Fetch>>,
+    /// Test seam for the OpenAI admin-key directory; unset uses the normal agent directory.
+    pub agent_dir: Option<JsString>,
 }
 
 impl CodexUsageOptions {
@@ -316,9 +320,11 @@ fn format_window(window: &CodexRateLimitWindow) -> String {
     )
 }
 
-fn format_percent(value: f64) -> String {
+pub(super) fn format_percent(value: f64) -> String {
     if value.fract() == 0.0 {
         format!("{}%", js_number_to_string(value))
+    } else if value > 99.9 && value < 100.0 {
+        "99.9%".to_owned()
     } else {
         format!("{}%", to_fixed(value, 1))
     }
@@ -632,10 +638,23 @@ async fn handle_usage_command(
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
     fetch: &dyn Fetch,
+    agent_dir: Option<&JsString>,
 ) -> Result<(), HandlerError> {
     let command_args = args.trim();
-    if command_args == "all" {
-        return bridge::handle_usage_all(ctx, pi, fetch).await;
+    let scope = if command_args == "all" {
+        Some(bridge::UsageScope::All)
+    } else if command_args == "claude" {
+        Some(bridge::UsageScope::Claude)
+    } else if command_args == "openai" {
+        Some(bridge::UsageScope::OpenAi)
+    } else {
+        None
+    };
+    if let Some(scope) = scope {
+        return bridge::handle_usage_accounts(ctx, pi, fetch, scope, agent_dir).await;
+    }
+    if command_args == "deepseek" {
+        return deepseek::handle_usage_deepseek(ctx, pi, fetch).await;
     }
     if ctx.model()?.is_some_and(|model| model.provider == "claude-bridge") {
         return bridge::dispatch_claude_usage_request(args, ctx, pi).await;
@@ -644,8 +663,10 @@ async fn handle_usage_command(
         return reset_codex_usage_and_send_result(ctx, pi, fetch).await;
     }
     if !command_args.is_empty() {
-        ctx.ui()?
-            .notify(&"Usage: /usage [all|reset]".into(), Some(NotifyType::Warning))?;
+        ctx.ui()?.notify(
+            &"Usage: /usage [all|claude|openai|deepseek|reset]".into(),
+            Some(NotifyType::Warning),
+        )?;
         return Ok(());
     }
     read_and_send_codex_usage(ctx, pi, fetch).await
@@ -654,7 +675,7 @@ async fn handle_usage_command(
 fn argument_completions(
     prefix: &pi_js_compat::js_json::JsString,
 ) -> Result<Option<Vec<pi_js_compat::js_json::JsValue>>, pi_js_compat::js_json::JsString> {
-    let matches: Vec<pi_js_compat::js_json::JsValue> = ["all", "reset"]
+    let matches: Vec<pi_js_compat::js_json::JsValue> = ["all", "claude", "openai", "deepseek", "reset"]
         .into_iter()
         .filter(|option| pi_js_compat::js_json::JsString::from(*option).starts_with(prefix))
         .map(|value| pi_js_compat::js_json!({"value": value, "label": value}))
@@ -665,15 +686,17 @@ fn argument_completions(
 /// Bundled `codex-usage` extension.
 pub fn codex_usage_extension(pi: &ExtensionApi, options: &CodexUsageOptions) -> Result<(), HandlerError> {
     let fetch = options.fetch();
+    let agent_dir = options.agent_dir.clone();
     let command_pi = pi.clone();
     pi.register_command(
         "usage",
-        Some("Show Codex or Claude usage, all accounts, or reset Codex usage".into()),
+        Some("Show Codex, Claude, or DeepSeek usage; scope with all, claude, or openai".into()),
         Some(Arc::new(argument_completions)),
         Arc::new(move |args, ctx| {
             let pi = command_pi.clone();
             let fetch = Arc::clone(&fetch);
-            Box::pin(async move { handle_usage_command(&args, &ctx, &pi, fetch.as_ref()).await })
+            let agent_dir = agent_dir.clone();
+            Box::pin(async move { handle_usage_command(&args, &ctx, &pi, fetch.as_ref(), agent_dir.as_ref()).await })
         }),
     )
     .map_err(HandlerError::new)
@@ -684,7 +707,10 @@ pub fn register(registry: &mut crate::core::extensions::loader::ExtensionRegistr
     registry.register(
         "<first-party:codex-usage>",
         Arc::new(move |pi| {
-            let options = CodexUsageOptions { fetch: fetch.clone() };
+            let options = CodexUsageOptions {
+                fetch: fetch.clone(),
+                agent_dir: None,
+            };
             let result = codex_usage_extension(pi, &options);
             Box::pin(async move { result })
         }),
