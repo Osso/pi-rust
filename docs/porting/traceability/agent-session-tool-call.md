@@ -1,0 +1,27 @@
+# `agent-session-tool-call.ts` traceability
+
+Frozen: `258073c32`, `packages/coding-agent/src/core/agent-session-tool-call.ts` (133 lines). Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs`. [Contract](../../specs/agent-session-tool-call.md).
+
+| Frozen branch | Rust item | Proof |
+| --- | --- | --- |
+| `callActiveTool`: reject standalone-disabled, inactive, recursive `pyrun_eval`, then unregistered tools | `resolve_active_tool_for_programmatic_call` uses the same order | `standalone_programmatic_call_rejects_disabled_tools_first` proves the standalone error wins for an inactive and unregistered `ask_supervisor`; `programmatic_tool_call_checks_active_state_before_argument_validation` proves recursive-call and inactive errors. The unregistered-only branch is source-audited, not directly exercised. |
+| Use the supplied call ID or generate `pyrun:<tool>:<time>`; build a synthetic tool call | `AgentSession::call_active_tool`; `create_synthetic_tool_call` | Tests pass supplied IDs through to the after hook. The generated-ID format has no dedicated test. |
+| Run `prepareArguments`, then validate the prepared tool arguments | `create_synthetic_tool_call`; `prepare_active_tool_call` | `programmatic_call_prepares_arguments_and_returns_block_error_results` proves preparation occurs before the gate and that its rewritten arguments reach execution. The validation test proves missing required arguments fail. A preparation-error case has no dedicated test. |
+| Create the synthetic assistant message and call context | `synthetic_tool_call_assistant_message`; `prepare_active_tool_call` | Hook paths execute with this context. Exact assistant-message defaults and context fields have no direct assertions; the source and Rust construction were audited. |
+| Run the before hook; on a block, return an error result with its reason and skip execution and the after hook | `execute_active_tool_call`; existing `before_tool_call` flow | The preparation/block test asserts the blocked result, no execution for that call, and no after-hook event for it. The default block reason has no dedicated test. |
+| Execute with validated arguments and signal; turn an execution failure into an error result | `execute_active_tool_call`; `create_tool_call_error_result` | `programmatic_call_converts_execution_errors_and_runs_after_hook` asserts the thrown `ToolError` becomes an error result and reaches the after hook. A tool result already marked as an error has no separate test. |
+| Run the after hook with the final arguments and error state; apply optional result fields | `apply_after_tool_call_result` | Success and failure tests assert final input, error state, content, and details. The termination override and omitted-field preservation have no dedicated tests. |
+
+## Audit result
+
+The whole-module source audit found no remaining behavior discrepancy. The fixes add the missing after-hook call and convert tool execution failures into error results before running that hook. The hook receives the final arguments after gate rewrites. The four focused tests pass.
+
+**VERIFIED:** `standalone_programmatic_call_rejects_disabled_tools_first` calls `ask_supervisor`, which is neither registered nor active in its fixture, and still receives the standalone-disabled error. This proves that the disabled-tool guard precedes active-tool and registry lookup.
+
+The cases identified as lacking a dedicated test above are test-depth limits, not confirmed behavior differences. The branch order and result-field assignments match the frozen source by direct audit; the non-persistence row closes under the project whole-module-audit proof rule.
+
+## Focused proof
+
+`cargo test -p pi-coding-agent --test agent_session programmatic_ -- --nocapture`: 4 passed.
+
+Scoped Clippy passes for `pi-coding-agent-core --lib` and `pi-coding-agent --test agent_session`; `cargo fmt --all --check` and `git diff --check` pass. No dependencies were added. Parent owns the final integration gate.

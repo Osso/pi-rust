@@ -215,6 +215,7 @@ fn acquires_attached_runtime_ownership_and_advances_revision() {
     let (_directory, db) = temp_db();
     let agent = pi_coding_agent::core::multi_agent_store::AgentSnapshot {
         key_order: Vec::new(),
+        copy_extras: Vec::new(),
         id: "attached-1".into(),
         parent_id: None,
         display_name: "Attached".into(),

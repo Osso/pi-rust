@@ -1,0 +1,37 @@
+# Programmatic session tool calls
+
+The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi.tools.call` path for a session tool. See [flow notes](../wiki/systems/agent-session-tool-call.md) for how it works and [module traceability](../porting/traceability/agent-session-tool-call.md) for the parity proof.
+
+## What it must do
+
+- [x] Reject standalone-disabled tools, recursive `pyrun_eval` calls, and inactive tools before argument preparation. Return the matching error for each case.
+- [x] Run tool argument preparation before schema validation. Pass before-hook input rewrites to execution.
+- [x] Return a tool error result when a before hook blocks execution. Do not execute the tool or run the after hook for a blocked call.
+- [x] Convert tool execution failures into error results and still run the after hook with the error state.
+- [x] Run the after hook for successful calls and apply its returned content, details, and error state.
+
+## How it works
+
+- [Programmatic tool-call flow notes](../wiki/systems/agent-session-tool-call.md)
+- [Module traceability](../porting/traceability/agent-session-tool-call.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-core/src/core/agent_session.rs` — checks call eligibility, prepares the synthetic call, runs hooks, executes the tool, and merges the after-hook result.
+- `crates/pi-coding-agent/tests/agent_session_tool_call.rs` — tests the programmatic call boundary and hook lifecycle.
+- `crates/pi-coding-agent/tests/agent_session.rs` — includes the focused tests and supplies the session fixture.
+
+## Tests asserting this spec
+
+- `agent_session_tool_call.rs::standalone_programmatic_call_rejects_disabled_tools_first`
+- `agent_session_tool_call.rs::programmatic_tool_call_checks_active_state_before_argument_validation`
+- `agent_session_tool_call.rs::programmatic_call_prepares_arguments_and_returns_block_error_results`
+- `agent_session_tool_call.rs::programmatic_call_converts_execution_errors_and_runs_after_hook`
+
+## Known gaps (current cycle)
+
+None. The traceability note lists branches that have source-audit proof but no dedicated test; the whole-module audit found no remaining behavior discrepancy.
+
+## Out of scope
+
+Session-wide approval policy and delegated approval authority are covered by [tool approval](agent-session-tool-approval.md). The session lifecycle and runtime events are covered by their own module rows.

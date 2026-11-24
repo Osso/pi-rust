@@ -24,13 +24,16 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 ## Tests asserting this spec
 
 - `packages/coding-agent/test/suite/agent-settled.test.ts` and `agent-session-retry-events.test.ts`: frozen payload, retry/follow-up boundary, cancellation, and pre-dispatch rejection.
-- `crates/pi-coding-agent/tests/agent_session.rs`: recovery with a queued correction; one public event; extension handler start before the public event; non-blocking handler completion; idle extension context; aborted and pre-dispatch cases.
+- `crates/pi-coding-agent/tests/agent_session.rs::thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery`: queued correction, one public event, extension/public ordering, non-blocking handler completion, and idle extension context.
+- `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_marks_provider_aborted_message`: aborted payload.
+- `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_reports_final_error_after_dispatch_cleanup`: accepted post-run failure, retained aborted assistant message, one public event with `aborted: false`, cleanup state, and returned error.
+- `crates/pi-coding-agent/tests/agent_session.rs::prompt_rejects_unknown_slash_command`: no event for pre-dispatch rejection.
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: exact empty extension-event wire shape.
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: frozen/native RPC event payload.
 
 ## Known gaps (current cycle)
 
-- The full `agent_session` target reported 93 passed, 8 failed, and 2 ignored. The failures were in idle/manual compaction, settings, quota fallback, and tree-navigation cases; no baseline comparison was made. The AgentSettled-specific tests passed.
+None. The accepted-dispatch final-error path now has a focused native test.
 
 ## Out of scope
 

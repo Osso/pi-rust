@@ -1,8 +1,8 @@
 # `coding-agent/src/core/multi-agent-store.ts`
 
-## Whole-module audit checkpoint (2026-10-25)
+## Historical whole-module audit checkpoint (4f9e6f8a4, 2026-10-25)
 
-The1467-line common-pin module's exports, public/private methods and realistic branches are mapped below and in the storage-3 correction sections. The store row is done; shared control-DB schema/group acceptance remains separate.
+The 1467-line pre-re-pin module's exports, public/private methods and realistic branches were mapped below and in the storage-3 correction sections. That checkpoint closed the old store row only; current-pin acceptance is recorded in the re-pin sections.
 
 | Capability | Current proof |
 |---|---|
@@ -30,7 +30,17 @@ VERIFIED: `f2a70894c` derives pending lifecycle notifications from mailbox rows 
 
 Proof: `differential_multi_agent_store::store_operation_scripts_match_the_pinned_typescript_module` passes 1/1; `multi_agent_store::contact_parent_defaults_missing_parent_to_main_and_keeps_direct_parent` passes 1/1; `repin_multi_agent_store::attached_parent_contact_and_explore_marker_roundtrip_both_ways` passes 1/1 for source-written/native-written attached and empty-parent rows; `agents_core_runtime::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` passes 1/1. Wait performance tests pass 2/2 with 7,000 terminal history rows, 141 pending terminal notices, an aborted notice, and an explore consultation; the active explore consultation does not keep wait open. Targeted Clippy passes for `pi-coding-agent-storage`, `pi-coding-agent-extensions`, and `pi-coding-agent` with `-D warnings`.
 
-UNVERIFIED: The existing `tracked_terminal_wake_preserves_captured_agent_order` test fails in the current extension test binary with `terminal wake required` (`/tmp/pi-rust-repin2/storage3/wait-tracked-read-failures.log`). Its direct fixture reader mismatch is not explained; no production change was made for it.
+VERIFIED (2026-11-24): `tracked_terminal_wake_preserves_captured_agent_order` seeded terminal agent JSON and SQL rows with 1970 `updatedAt` timestamps. Reopening the control DB runs schema retention cleanup, which deletes expired terminal rows before the ordered lookup. The fixture now uses one current ISO timestamp for both fields; the unchanged 32-agent captured-order assertion passes 1/1 (`/tmp/pi-rust-repin2/storage5/tracked-wake-final.log`). This was a fixture defect; no production behavior changed.
+
+## Re-pin 258073c32: split modules, owned writes and agent rename
+
+VERIFIED: `16f3340cf`, `7c164d0f0` and `931beffb1` extract selection, snapshots and type declarations from the store; these commits change no TS tests. Their current Rust maps and proofs are in [selection](multi-agent-agent-selection.md), [snapshots](multi-agent-snapshots.md) and [types](multi-agent-types.md). `2b22a0ab6` removes an unused `corrected` restore result; Rust still clears active worker handles during restore. `97f5888e2` factors owned metadata persistence; Rust `persist_agent_metadata` retains ownership checks and update order.
+
+VERIFIED: `bd245c7ea` adds persisted `renameAgent`; Rust maps it to `MultiAgentStore::rename_agent` and `update_multi_agent_agent_display_name`. The store validates the raw name before lookup, trims it, preserves identity/lifecycle/transcript/model/timestamps, notifies update listeners only, and requires persistence. `agents_core_runtime::rename_agent_persistence_roundtrips_bidirectionally_with_frozen_typescript`, `rename_agent_tool_trims_name_and_preserves_child_identity`, and `renaming_terminal_agent_preserves_completion_age_and_restores_name` cover reciprocal rows, active/terminal state, completion age, reload and tool output. Parent decision: ext-a owns this implementation; storage5 found no mismatch and did not change it.
+
+VERIFIED: `f2a70894c` derives pending lifecycle notices from mailbox rows in order and batches live-ID/agent reads. Its changed TS test for 7,000 terminal rows and 140 pending notices maps to `notification_performance_tests::pending_notifications_skip_large_terminal_history`; active explore consultations are also excluded. Tests: `multi_agent_store` 31/31, current-pin operation differential 1/1, wait performance 2/2 and the captured-order test 1/1. `df4a747ef` adds `exploreConsultation`; `AgentNode.extra` preserves the root marker and the wait tests cover terminal/active exclusion. Parent confirms ext-a owns and has landed the full consultation admission/recovery/restart e2e. `3dfb6a1ec` parent-contact routing has reciprocal proof in `repin_multi_agent_store::attached_parent_contact_and_explore_marker_roundtrip_both_ways`.
+
+VERIFIED: Whole-module snapshot audit found that native `AgentNode` decoding dropped unknown nested properties from TS `copyAgent` shallow-spread fields. RED `/tmp/pi-rust-repin2/storage5/snapshot-unknown-nested-fields-red.log` reproduces the loss against the frozen source. `AgentNode.copy_extras` now preserves unknown keys on `error`, `currentActivity`, `lastActivity`, `model`, `permission`, `slot` and `worktree`; serialization merges them before restoring captured key order, and metadata replacement clears extras for the replaced field. Explicit TS reconstructions (`account`, `result`, `worker`, `transcript`, `eventStream` and file references) remain normalized. Proof: `repin_storage_copy_validation` 4/4, `repin_multi_agent_store::shallow_copy_nested_extras_roundtrip_through_frozen_control_db` 1/1 (source writes/native reads and native writes/TS reads with exact DB bytes), and `repin_storage_store_wire` 4/4.
 
 ## Storage-3 snapshot and reference copy validation (2026-10-25)
 
@@ -86,7 +96,7 @@ Remaining: full cross-state reverse-init/mutation and exact schema migration acc
 
 Runtime durability remains blocked at the [delivery boundary](../../specs/control-store-repin.md#integration-status--2026-10-21); these fixtures authorize no deployment or live-state use.
 
-Source: `packages/coding-agent/src/core/multi-agent-store.ts` (1467 lines) at the pinned revision.
+Historical source: `packages/coding-agent/src/core/multi-agent-store.ts` (1467 lines) at `4f9e6f8a4`. At `258073c32`, selectors, snapshots and types are split into separate source modules; current mappings are linked below.
 Rust: `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs`.
 
 ## Exported symbols
@@ -105,7 +115,8 @@ Rust: `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs`.
 | `SpawnChildAgentInput`, `AttachSessionAgentInput` | composition via `SpawnAgent` + `AgentOrigin` | `create_attachment` / child tests |
 | `AgentMailboxMessage` | `AgentMailboxMessage` | differential store script |
 | `SendSteeringInput`, `ContactParentInput`, `SendMailboxMessageInput` | same names | differential store script |
-| `AgentCommandResult`, `SpawnChildAgentResult`, `ParentContactResult`, `MailboxMessageCommandResult`, `AgentMetadataCommandResult`, `AgentTranscriptCommandResult`, `AgentViewSelectionResult`, `ActiveAgentTargetSelectionResult` | matching enums with explicit `Serialize` matching TS `{ ok, error, ... }` shapes | differential store script asserts parsed JSON equality per step |
+| `ParentContactResult`, `MailboxMessageCommandResult`, `AgentMetadataCommandResult`, `AgentTranscriptCommandResult`, `AgentViewSelectionResult`, `ActiveAgentTargetSelectionResult` | matching Rust result enums with explicit `Serialize` for TS `{ ok, error, ... }` shapes | differential store script asserts parsed JSON equality per step |
+| `AgentCommandResult`, `SpawnChildAgentResult` | TS-only exported type unions; the former is used by the stale-revision type helper and the latter has no in-repo value consumer at this pin | Type-only mapping; Rust APIs use their existing result/error types |
 | `MultiAgentStoreOptions` | `MultiAgentStoreOptions` | `now` injection used by differential |
 | `AgentLifecycleNotificationListener`, `AgentTransitionListener`, `AgentUpdateListener` | closure types on `subscribe_*` | `multi_agent_store::notifies_subscribers_for_transcript_metadata_updates`, `abort_handlers_fire_once_and_unregister_on_drop` |
 | `AgentSlotProjection`, `AgentRowProjection`, `MultiAgentProjectionSnapshot` | same names | projection tests + differential |
@@ -127,10 +138,10 @@ Every other public method maps to the snake_case Rust method of the same name:
 `publishAgentCurrentActivity`, `publishAgentModel`, `selectAgentView(WithStatus)`, `selectActiveAgentTarget(WithStatus)`,
 `selectAgentSlot(WithStatus)`, `selectActiveAgentSlotTarget(WithStatus)`, `getSelectedAgentId`,
 `clearSelectedAgentView`, `getAgent`, `listAgents`, `listDescendants`, `listMailboxMessages`,
-`listPendingMailboxMessagesForAgent`, `markMailboxMessageDelivered`, `markMailboxMessageFailed`,
-`consumeCompletionNotificationsForAgent`, `consumeFailureNotificationsForAgent`,
+`listPendingMailboxMessagesForAgent`, `listPendingLifecycleNotifications`, `markMailboxMessageDelivered`,
+`markMailboxMessageFailed`, `consumeCompletionNotificationsForAgent`, `consumeFailureNotificationsForAgent`,
 `listPendingLifecycleNotificationsForAgent`, `getProjectionSnapshot`, `listActiveAgents`,
-`getActiveAgentCount`, `pinAgentSlot`, `updateAgentTranscript`, `clearAgentSlot`, `contactParent`,
+`getActiveAgentCount`, `pinAgentSlot`, `updateAgentTranscript`, `clearAgentSlot`, `contactParent`, `renameAgent`,
 `sendMainThreadMailboxMessage`, `sendMailboxMessage`, `recordOutboundSessionMessage`,
 `registerAgentAbortHandler`, `abortAgentHandle`, `subscribeLifecycleNotifications`,
 `subscribeAgentTransitions`, `subscribeAgentUpdates`.
