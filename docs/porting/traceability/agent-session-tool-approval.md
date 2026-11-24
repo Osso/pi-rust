@@ -14,12 +14,12 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs`; authority registr
 | `reviewAutoApprovedToolCall` | `review_auto_approved_tool_call` | `approval_reviewer.rs`; existing session approval tests |
 | Hook reviewer: approval reviewers, permission prompt, and ordinary `tool_call` handlers | `create_tool_approval_hook_reviewer`; `review_registered_approval_reviewers` | `permission_prompt_tool_updates_input_before_execution`, `discovers_single_permission_prompt_protocol_tool`, `ambiguous_permission_prompt_tools_fall_back_to_native_approval`, `denied_permission_prompt_blocks_tool_execution`, `persisted_allow_rule_skips_permission_prompt_tool` |
 | Human review: preset/UI selection, allow-once, allow-always, deny, UI errors | `create_tool_approval_human_reviewer`; `spawn_allow_always_agent` | `human_approval_ui_errors_abort_the_tool_call`; existing approval UI tests |
-| LLM review: read-only auto-approval, standalone denial, self-review skip, Supervisor payload/timeout, human escalation | `create_tool_approval_llm_reviewer`; `is_read_only_auto_approved` | `llm_approval_uses_frozen_supervisor_timeout_and_original_user_request` checks the timeout, request text, and absent-goal wire field (pending); `approval_reviewer.rs` |
+| LLM review: read-only auto-approval, standalone denial, self-review skip, Supervisor payload/timeout, human escalation | `create_tool_approval_llm_reviewer`; `is_read_only_auto_approved` | `llm_approval_uses_frozen_supervisor_timeout_and_original_user_request` checks the timeout, request text, and omitted absent-goal wire field (pending); `approval_reviewer.rs` |
 | `findLastUserText` and permission-prompt protocol/schema detection | `find_last_user_text`; `is_permission_prompt_protocol_tool` | Existing session and permission-prompt tests |
 
 ## Current checkpoint
 
-Native authority registration, runner dispatch, and session ordering are implemented. Focused tests, scoped Clippy, formatting, and source inventory are pending the implementation commit. Discrepancy found: Rust currently writes `activeGoal: null` when frozen `JSON.stringify` omits the undefined field; the newly added assertion will prove the correction. Do not treat this row as closed until those commands pass and this table is reconciled with their output.
+Native authority registration, runner dispatch, and session ordering are implemented. The Supervisor payload now omits absent `activeGoal` and `currentUserRequest` fields to match frozen JSON serialization. Focused tests, scoped Clippy, formatting, and source inventory for the final code are pending. Do not treat this row as closed until those commands pass and this table is reconciled with their output.
 
 ## Gaps
 

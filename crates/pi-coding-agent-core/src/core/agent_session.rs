@@ -2534,14 +2534,12 @@ impl AgentSession {
                                 }
                             };
                             let mut payload = JsObject::new();
-                            payload.insert(
-                                "activeGoal".into(),
-                                active_goal.map(JsValue::String).unwrap_or(JsValue::Null),
-                            );
-                            payload.insert(
-                                "currentUserRequest".into(),
-                                current_user_request.map(JsValue::String).unwrap_or(JsValue::Null),
-                            );
+                            if let Some(active_goal) = active_goal {
+                                payload.insert("activeGoal".into(), JsValue::String(active_goal));
+                            }
+                            if let Some(current_user_request) = current_user_request {
+                                payload.insert("currentUserRequest".into(), JsValue::String(current_user_request));
+                            }
                             payload.insert("input".into(), JsValue::Object(event.input.clone()));
                             payload.insert("preset".into(), JsValue::String(approval_preset.as_str().into()));
                             payload.insert("toolCallId".into(), JsValue::String(event.tool_call_id.clone().into()));
