@@ -431,6 +431,51 @@ async function runChildResponse(request: Request): Promise<unknown> {
 	return readCurrentChildAssistantText(messages, previous) ?? null;
 }
 
+async function readExploreConsultationMarker(request: Request): Promise<unknown> {
+	if (typeof request.db !== "string" || typeof request.sessionPath !== "string" || typeof request.agentId !== "string") {
+		throw new Error("explore marker read requires db, sessionPath, and agentId strings");
+	}
+	const { readMultiAgentState } = await load<{
+		readMultiAgentState(db: string, sessionPath: string): { agents: Array<Record<string, unknown>> } | undefined;
+	}>("../../../src/core/session-control-db.ts");
+	const state = readMultiAgentState(request.db, request.sessionPath);
+	return state?.agents.find((agent) => agent.id === request.agentId) ?? null;
+}
+
+async function writeExploreConsultationMarker(request: Request): Promise<unknown> {
+	if (typeof request.db !== "string" || typeof request.sessionPath !== "string") {
+		throw new Error("explore marker write requires db and sessionPath strings");
+	}
+	if (!request.agent || typeof request.agent !== "object") {
+		throw new Error("explore marker write requires an agent object");
+	}
+	const { SessionManager } = await load<{
+		SessionManager: {
+			open(path: string): { setMetadataControlDbPath(db: string): void };
+		};
+	}>("../../../src/core/session-manager.ts");
+	const { MultiAgentStore } = await load<{
+		MultiAgentStore: new () => {
+			setPersistenceSessionManager(manager: unknown): void;
+			restoreFromSessionManager(manager: unknown): void;
+			publishLifecycleCoordinatorSnapshot(agent: unknown): void;
+		};
+	}>("../../../src/core/multi-agent-store.ts");
+	const manager = SessionManager.open(request.sessionPath);
+	manager.setMetadataControlDbPath(request.db);
+	const store = new MultiAgentStore();
+	store.setPersistenceSessionManager(manager);
+	store.restoreFromSessionManager(manager);
+	store.publishLifecycleCoordinatorSnapshot(request.agent);
+	return readExploreConsultationMarker(request);
+}
+
+async function runExploreConsultationMarker(request: Request): Promise<unknown> {
+	return request.action === "write"
+		? writeExploreConsultationMarker(request)
+		: readExploreConsultationMarker(request);
+}
+
 async function runDetachedMemory(request: Request): Promise<unknown> {
 	const api = await load<DetachedModule>("detached-runtime-cancellation.ts");
 	const store = {
@@ -623,6 +668,8 @@ async function execute(request: Request): Promise<unknown> {
 			return runDetachedMemory(request);
 		case "isDetached":
 			return runIsDetached(request);
+		case "exploreConsultationMarker":
+			return runExploreConsultationMarker(request);
 		default:
 			throw new Error(`Unknown operation ${request.op}`);
 	}

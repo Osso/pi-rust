@@ -16,7 +16,8 @@ use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::{OwnedLifecycleCommandInput, PrepareChildCommandInput};
 use crate::core::model_resolver::find_exact_model_reference_match;
 use crate::core::multi_agent_store::{
-    AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, MultiAgentStore, SpawnAgent,
+    AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, ExploreConsultationReservation,
+    MultiAgentStore, SpawnAgent, is_active_lifecycle,
 };
 use crate::core::runtime_process::is_process_identity_alive;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
@@ -34,7 +35,8 @@ use super::session_factories::{
 };
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentDispatchInput, ChildAgentSession,
-    ChildAgentSessionFactory, SpawnContext, empty_agent, is_child_agent_runtime, is_in_flight_lifecycle,
+    ChildAgentSessionFactory, SpawnContext, empty_agent, is_child_agent_runtime, is_explore_consultation,
+    is_in_flight_lifecycle, mark_explore_consultation,
 };
 use super::tool_results::tool_result;
 
@@ -120,6 +122,8 @@ struct ValidSpawnInput {
     handles: Option<BackgroundSessionHandles>,
     ownerships: Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
     params: SpawnAgentParams,
+    consultation_parent: Option<JsString>,
+    consultation_reservation: Option<ExploreConsultationReservation>,
     store: Arc<MultiAgentStore>,
     waiting_desktop_notifications: WaitingDesktopNotificationHandles,
 }
@@ -151,8 +155,8 @@ pub struct ResolvedAgentProfile {
 }
 
 pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolResult, HandlerError> {
-    let valid = match validate_spawn_input(input)? {
-        SpawnValidation::Valid(valid) => valid,
+    let mut valid = match validate_spawn_input(input)? {
+        SpawnValidation::Valid(valid) => *valid,
         SpawnValidation::Error(result) => return Ok(*result),
     };
     let prepared = match prepare_spawn(&valid)? {
@@ -170,7 +174,21 @@ pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolR
         SpawnCommit::Rejected(result) => return Ok(*result),
     };
     record_runtime_ownership(&valid, &committed);
-    dispatch_spawned_agent(&valid, committed)
+    let (result, dispatched_agent_id) = dispatch_spawned_agent(&valid, committed)?;
+    drop(valid.consultation_reservation.take());
+
+    if valid.consultation_parent.is_some() {
+        let dispatch = valid
+            .dispatches
+            .lock()
+            .map_err(|_| HandlerError::new("Explore consultation dispatch state is unavailable"))?
+            .get(&dispatched_agent_id)
+            .cloned();
+        if let Some(dispatch) = dispatch {
+            dispatch.await.map_err(HandlerError::new)?;
+        }
+    }
+    Ok(result)
 }
 
 enum SpawnValidation {
@@ -180,6 +198,28 @@ enum SpawnValidation {
 
 fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValidation, HandlerError> {
     let params = require_spawn_agent_params(&input.params)?;
+    let consultation_parent = require_consultation_parent(&input.store, &input.ctx, &params)?;
+    let consultation_reservation = if let Some(parent_id) = consultation_parent.as_ref() {
+        let active = input
+            .store
+            .list_active_agents()
+            .into_iter()
+            .any(|agent| agent.parent_id.as_ref() == Some(parent_id) && is_explore_consultation(&agent));
+        if active {
+            return Err(HandlerError::new(
+                "This child already has an active explore consultation.",
+            ));
+        }
+        Some(
+            input
+                .store
+                .reserve_explore_consultation(parent_id)
+                .map_err(|error| HandlerError::new(error.message))?
+                .ok_or_else(|| HandlerError::new("This child already has an active explore consultation."))?,
+        )
+    } else {
+        None
+    };
     if let Some(unavailable) = validate_spawn_availability(&input, &params) {
         return Ok(SpawnValidation::Error(Box::new(unavailable)));
     }
@@ -198,6 +238,8 @@ fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValida
         handles: input.handles,
         ownerships: input.ownerships,
         params,
+        consultation_parent,
+        consultation_reservation,
         store: input.store,
         waiting_desktop_notifications: input.waiting_desktop_notifications,
     })))
@@ -223,13 +265,49 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))
 }
 
+fn require_consultation_parent(
+    store: &MultiAgentStore,
+    ctx: &ExtensionContext,
+    params: &SpawnAgentParams,
+) -> Result<Option<JsString>, HandlerError> {
+    if !is_child_agent_runtime(ctx)? {
+        return Ok(None);
+    }
+    let Some(parent_id) = ctx.multi_agent_agent_id()? else {
+        return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
+    };
+    let Some(parent) = store.get_agent(&parent_id) else {
+        return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
+    };
+    if is_explore_consultation(&parent)
+        || !is_active_lifecycle(parent.lifecycle)
+        || parent.lifecycle == AgentLifecycle::Cancelling
+    {
+        return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
+    }
+    if !params
+        .agent_type
+        .as_ref()
+        .is_some_and(|agent_type| agent_type.trim() == "explore")
+    {
+        return Err(HandlerError::new("Child agents can only spawn explore consultations."));
+    }
+    if params
+        .parent_id
+        .as_ref()
+        .is_some_and(|requested_parent| requested_parent != &parent.id)
+    {
+        return Err(HandlerError::new(
+            "Explore consultations must belong to the requesting child.",
+        ));
+    }
+    Ok(Some(parent.id))
+}
+
 fn validate_spawn_availability(
     input: &SpawnAgentRuntimeInput<'_>,
     params: &SpawnAgentParams,
 ) -> Option<AgentToolResult> {
-    if is_child_agent_runtime(&input.ctx).unwrap_or(false) {
-        return Some(spawn_error(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, &params.prompt));
-    }
     if let Some(factory) = input.create_child_session.as_ref()
         && is_production_child_session_factory(factory)
     {
@@ -291,10 +369,13 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
         ))));
     };
     let model = spawn_model_metadata(&profile, &input.ctx)?;
-    let prepared = coordinator
+    let mut prepared = coordinator
         .prepare_child(&PrepareChildCommandInput {
             spawn: SpawnAgent {
-                parent_id: input.params.parent_id.clone(),
+                parent_id: input
+                    .consultation_parent
+                    .clone()
+                    .or_else(|| input.params.parent_id.clone()),
                 display_name,
                 agent_type,
                 origin: None,
@@ -317,10 +398,19 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
             result: None,
         })
         .map_err(|error| HandlerError::new(error.message()))?;
+    if input.consultation_parent.is_some() {
+        mark_explore_consultation(&mut prepared);
+    }
     let context = match input.params.context.as_deref() {
         Some("fresh") => SpawnContext::Fresh,
         Some("inherit") => SpawnContext::Inherit,
-        _ => profile.context.unwrap_or(SpawnContext::Inherit),
+        _ => profile.context.unwrap_or_else(|| {
+            if input.consultation_parent.is_some() {
+                SpawnContext::Fresh
+            } else {
+                SpawnContext::Inherit
+            }
+        }),
     };
     Ok(PrepareResult::Prepared(Box::new(PreparedSpawn {
         abort_controller: pi_js_compat::abort::AbortController::default(),
@@ -446,7 +536,10 @@ fn record_runtime_ownership(input: &ValidSpawnInput, committed: &CommittedSpawn)
         .insert(committed.running_agent.id.clone(), Arc::clone(&committed.runtime));
 }
 
-fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> Result<AgentToolResult, HandlerError> {
+fn dispatch_spawned_agent(
+    input: &ValidSpawnInput,
+    spawn: CommittedSpawn,
+) -> Result<(AgentToolResult, JsString), HandlerError> {
     let restore_generation = input.store.get_restore_generation();
     let store = Arc::clone(&input.store);
     let factory = input.create_child_session.clone();
@@ -479,16 +572,20 @@ fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> Res
         waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
     });
     release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &agent.id);
-    Ok(tool_result(
-        JsString::from("Spawned ")
-            + &agent.display_name
-            + js_format!(
-                " ({}) [type: {}, context: {}]",
-                agent.id,
-                agent.agent_type,
-                context_name(spawn.spawn.prepared.context)
-            ),
-        json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
+    let dispatched_agent_id = agent.id.clone();
+    Ok((
+        tool_result(
+            JsString::from("Spawned ")
+                + &agent.display_name
+                + js_format!(
+                    " ({}) [type: {}, context: {}]",
+                    agent.id,
+                    agent.agent_type,
+                    context_name(spawn.spawn.prepared.context)
+                ),
+            json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
+        ),
+        dispatched_agent_id,
     ))
 }
 

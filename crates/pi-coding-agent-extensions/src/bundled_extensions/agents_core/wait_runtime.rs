@@ -24,6 +24,7 @@ use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, delive
 use super::mailbox_runtime::mirror_pending_lifecycle_runtime_mailbox_messages;
 use super::shared::{
     CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, WaitAgentsWakeUp, WaitWakeListeners, is_child_agent_runtime,
+    is_explore_consultation,
 };
 use super::tool_results::{empty_tool_result, tool_result};
 
@@ -310,7 +311,7 @@ pub async fn wait_notifications_runtime(
         deadline,
         active_agents: agents
             .into_iter()
-            .filter(|agent| is_active_lifecycle(agent.lifecycle))
+            .filter(|agent| is_active_lifecycle(agent.lifecycle) && !is_explore_consultation(agent))
             .collect(),
         control_db_path: persistence.control_db_path,
         recipient,
@@ -534,6 +535,9 @@ fn list_pending_terminal_notifications(
         .unwrap_or_default();
     let mut pending = Vec::new();
     for agent in persisted_agents {
+        if is_explore_consultation(&agent) {
+            continue;
+        }
         let Some(lifecycle) = terminal_notification_lifecycle(&agent) else {
             continue;
         };

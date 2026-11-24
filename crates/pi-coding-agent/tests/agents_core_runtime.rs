@@ -368,6 +368,65 @@ fn seed_child_named(
     agent
 }
 
+fn seed_child_under_parent(
+    store: &Arc<MultiAgentStore>,
+    parent_id: &JsString,
+    id: &str,
+    owner_session_id: &JsString,
+    cwd: &str,
+) -> AgentSnapshot {
+    let coordinator =
+        pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(store)
+            .expect("coordinator");
+    let prepared = coordinator
+        .prepare_child(
+            &pi_coding_agent::core::lifecycle_coordinator::PrepareChildCommandInput {
+                spawn: pi_coding_agent::core::multi_agent_store::SpawnAgent {
+                    parent_id: Some(parent_id.clone()),
+                    display_name: "Consultation".into(),
+                    agent_type: "explore".into(),
+                    origin: None,
+                    cwd: cwd.into(),
+                    permission: pi_coding_agent::core::multi_agent_store::AgentPermission {
+                        policy: "on-request".into(),
+                        inherited_from: None,
+                        narrowed: true,
+                    },
+                    worktree: None,
+                    model: None,
+                    account: None,
+                    slot: None,
+                    transcript: None,
+                    event_stream: None,
+                    worker: None,
+                },
+                agent_id: Some(id.into()),
+                detached: None,
+                result: None,
+            },
+        )
+        .expect("prepare consultation");
+    let created = coordinator
+        .commit_running_child(
+            &prepared,
+            owner_session_id,
+            pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::runtime_process_identity(),
+            None,
+        )
+        .expect("commit consultation");
+    let agent = match created {
+        pi_coding_agent::core::session_control_db::CreateMultiAgentChildWithRuntimeOwnershipResult::Ok {
+            agent,
+            ..
+        } => *agent,
+        other => panic!("unexpected consultation creation: {other:?}"),
+    };
+    store
+        .publish_lifecycle_coordinator_snapshot(&agent)
+        .expect("publish consultation");
+    agent
+}
+
 fn seed_parked_child(
     store: &Arc<MultiAgentStore>,
     test: &TestDir,
@@ -399,6 +458,8 @@ struct FakeSession {
     summary: String,
     abort_calls: Arc<Mutex<usize>>,
     on_prompt: Option<Arc<dyn Fn() + Send + Sync>>,
+    prompt_gate: Option<Arc<tokio::sync::Notify>>,
+    drain_calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
     response_error: Option<JsString>,
 }
 
@@ -415,6 +476,8 @@ impl FakeSession {
             summary: summary.to_owned(),
             abort_calls: Arc::new(Mutex::new(0)),
             on_prompt: None,
+            prompt_gate: None,
+            drain_calls: None,
             response_error: None,
         }
     }
@@ -425,17 +488,24 @@ impl ChildAgentSession for FakeSession {
         *self.abort_calls.lock().expect("abort") += 1;
     }
 
+    fn drain_runtime_coordination(&self) -> Option<BoxFuture<'static, Result<(), JsString>>> {
+        let calls = self.drain_calls.clone()?;
+        Some(Box::pin(async move {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }))
+    }
+
     fn messages(&self) -> Vec<Arc<AgentMessage>> {
         self.messages.lock().expect("messages").clone()
     }
 
-    fn prompt(&self, text: JsString) -> BoxFuture<'static, Result<(), JsString>> {
+    fn prompt(&self, text: JsString, _expand_prompt_templates: bool) -> BoxFuture<'static, Result<(), JsString>> {
         if let Some(on_prompt) = &self.on_prompt {
             on_prompt();
         }
         let summary = self.summary.clone();
-        let messages = self.messages.lock().expect("messages").clone();
-        let _ = messages;
+        let prompt_gate = self.prompt_gate.clone();
         let user: AgentMessage = pi_js_compat::js_json::from_value(&json!({
             "role": "user",
             "content": text,
@@ -454,6 +524,9 @@ impl ChildAgentSession for FakeSession {
         }
         let session_messages = Arc::clone(&self.messages);
         Box::pin(async move {
+            if let Some(prompt_gate) = prompt_gate {
+                prompt_gate.notified().await;
+            }
             session_messages.lock().expect("messages").push(Arc::new(user));
             session_messages
                 .lock()
@@ -477,6 +550,28 @@ fn fake_factory(summary: &'static str, transcript: bool) -> ChildAgentSessionFac
             )
         })
     })
+}
+
+fn spawn_runtime_input(
+    store: Arc<MultiAgentStore>,
+    ctx: ExtensionContext,
+    runtime_handles: &pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
+    factory: ChildAgentSessionFactory,
+    params: Value,
+) -> SpawnAgentRuntimeInput<'static> {
+    SpawnAgentRuntimeInput {
+        active_tool_call_id: None,
+        create_child_session: Some(factory),
+        ctx,
+        desktop_notifier: Arc::new(RecordingNotifier::default()),
+        dispatches: Arc::clone(&runtime_handles.dispatches),
+        handles: Some(Arc::clone(&runtime_handles.sessions)),
+        ownerships: Arc::clone(&runtime_handles.ownerships),
+        params,
+        store,
+        waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
+        _marker: std::marker::PhantomData,
+    }
 }
 
 #[tokio::test]
@@ -623,31 +718,281 @@ async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
 }
 
 #[tokio::test]
-async fn child_runtime_rejects_orchestration_tools() {
+async fn child_spawn_requires_a_stored_active_requester() {
     let test = test_dir();
     let store = store_with_persistence(&test);
-    let (_runner, ctx) = test_context(&test, None, Some("child-agent".to_owned()), true).await;
+    let (_runner, ctx) =
+        test_context_with_store(&test, Some(Arc::clone(&store)), Some("child-agent".to_owned()), true).await;
     let handles = create_multi_agent_runtime_handles();
-
-    let result = spawn_agent(SpawnAgentRuntimeInput {
-        active_tool_call_id: None,
-        create_child_session: Some(fake_factory("x", false)),
-        ctx,
-        desktop_notifier: Arc::new(RecordingNotifier::default()),
-        dispatches: Arc::clone(&handles.dispatches),
-        handles: None,
-        ownerships: Arc::clone(&handles.ownerships),
-        params: json!({"prompt": "work"}),
+    let error = spawn_agent(spawn_runtime_input(
         store,
-        waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
-        _marker: std::marker::PhantomData,
-    })
+        ctx,
+        &handles,
+        fake_factory("x", false),
+        json!({"agentType": "explore", "prompt": "work"}),
+    ))
     .await
-    .expect("spawn");
+    .expect_err("unknown child identity must not spawn");
     assert_eq!(
-        text(&result),
+        error.message,
         "Agent orchestration is unavailable from child agent runtimes."
     );
+}
+
+#[tokio::test]
+async fn child_can_start_one_explore_consultation_and_retry_after_it_finishes() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let requester = seed_child(&store, &test, "requester", "requester-session");
+    let (_runner, requester_ctx) = test_context_with_store(
+        &test,
+        Some(Arc::clone(&store)),
+        Some(requester.id.to_utf8().expect("requester ID")),
+        true,
+    )
+    .await;
+    let handles = create_multi_agent_runtime_handles();
+    let factory_started = Arc::new(tokio::sync::Notify::new());
+    let factory_release = Arc::new(tokio::sync::Notify::new());
+    let prompt_release = Arc::new(tokio::sync::Notify::new());
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let created = Arc::new(Mutex::new(Vec::<(
+        AgentSnapshot,
+        pi_coding_agent::bundled_extensions::agents_core::shared::SpawnContext,
+    )>::new()));
+    let factory = ChildAgentSessionFactory::new({
+        let factory_started = Arc::clone(&factory_started);
+        let factory_release = Arc::clone(&factory_release);
+        let prompt_release = Arc::clone(&prompt_release);
+        let calls = Arc::clone(&calls);
+        let created = Arc::clone(&created);
+        move |input| {
+            let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            created
+                .lock()
+                .expect("created consultation inputs")
+                .push((input.agent.clone(), input.context));
+            if call == 0 {
+                factory_started.notify_one();
+            }
+            let factory_release = Arc::clone(&factory_release);
+            let prompt_release = Arc::clone(&prompt_release);
+            Box::pin(async move {
+                if call == 0 {
+                    factory_release.notified().await;
+                }
+                let mut session = FakeSession::new("consultation report", Some("consultation-session"));
+                if call == 0 {
+                    session.prompt_gate = Some(prompt_release);
+                }
+                Ok(Arc::new(session) as Arc<dyn ChildAgentSession>)
+            })
+        }
+    });
+
+    let first = tokio::spawn(spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        requester_ctx.clone(),
+        &handles,
+        factory.clone(),
+        json!({"agentType": "explore", "prompt": "inspect the source"}),
+    )));
+    tokio::time::timeout(std::time::Duration::from_secs(2), factory_started.notified())
+        .await
+        .expect("first consultation entered session creation");
+
+    for (params, expected) in [
+        (
+            json!({"prompt": "missing type"}),
+            "Child agents can only spawn explore consultations.",
+        ),
+        (
+            json!({"agentType": "implement", "prompt": "wrong type"}),
+            "Child agents can only spawn explore consultations.",
+        ),
+        (
+            json!({"agentType": "explore", "parentId": "someone-else", "prompt": "wrong parent"}),
+            "Explore consultations must belong to the requesting child.",
+        ),
+        (
+            json!({"agentType": "explore", "prompt": "duplicate while starting"}),
+            "This child already has an active explore consultation.",
+        ),
+    ] {
+        let error = spawn_agent(spawn_runtime_input(
+            Arc::clone(&store),
+            requester_ctx.clone(),
+            &handles,
+            factory.clone(),
+            params,
+        ))
+        .await
+        .expect_err("invalid or duplicate consultation must fail");
+        assert_eq!(error.message, expected);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+    assert_eq!(store.list_agents().len(), 1);
+
+    factory_release.notify_one();
+    let (first_agent, first_context) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if let Some((agent, context)) = created.lock().expect("created consultation inputs").first().cloned() {
+                let dispatch_started = handles.dispatches.lock().expect("dispatches").contains_key(&agent.id);
+                if dispatch_started {
+                    return (agent, context);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("consultation dispatch started");
+    assert_eq!(
+        first_context,
+        pi_coding_agent::bundled_extensions::agents_core::shared::SpawnContext::Fresh
+    );
+    assert!(pi_coding_agent::bundled_extensions::agents_core::shared::is_explore_consultation(&first_agent));
+    assert_eq!(first_agent.parent_id, Some(requester.id.clone()));
+
+    let (_consultation_runner, consultation_ctx) = test_context_with_store(
+        &test,
+        Some(Arc::clone(&store)),
+        Some(first_agent.id.to_utf8().expect("consultation ID")),
+        true,
+    )
+    .await;
+    let nested_error = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        consultation_ctx,
+        &handles,
+        factory.clone(),
+        json!({"agentType": "explore", "prompt": "recursive"}),
+    ))
+    .await
+    .expect_err("consultations cannot delegate");
+    assert_eq!(
+        nested_error.message,
+        "Agent orchestration is unavailable from child agent runtimes."
+    );
+
+    let active_error = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        requester_ctx.clone(),
+        &handles,
+        factory.clone(),
+        json!({"agentType": "explore", "prompt": "duplicate while running"}),
+    ))
+    .await
+    .expect_err("an active consultation blocks a second one");
+    assert_eq!(
+        active_error.message,
+        "This child already has an active explore consultation."
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    prompt_release.notify_one();
+    let first_result = tokio::time::timeout(std::time::Duration::from_secs(2), first)
+        .await
+        .expect("consultation must finish")
+        .expect("spawn task")
+        .expect("consultation spawn result");
+    let first_details = first_result.details.expect("first consultation details");
+    assert_eq!(first_details["dispatched"], json!(true));
+    assert_eq!(first_details["agent"]["id"], json!(first_agent.id));
+    let completed = read_multi_agent_agent(&test.control_db_path, &test.session_path, &first_agent.id)
+        .expect("read consultation")
+        .expect("persisted consultation");
+    assert_eq!(completed.lifecycle, AgentLifecycle::Completed);
+    assert!(pi_coding_agent::bundled_extensions::agents_core::shared::is_explore_consultation(&completed));
+
+    let second_result = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        requester_ctx,
+        &handles,
+        factory,
+        json!({"agentType": "explore", "prompt": "inspect again"}),
+    ))
+    .await
+    .expect("a later consultation is allowed");
+    let second_details = second_result.details.expect("second consultation details");
+    assert_eq!(second_details["dispatched"], json!(true));
+    assert_ne!(second_details["agent"]["id"], json!(first_agent.id));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes() {
+    use pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation;
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let drain_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let factory = ChildAgentSessionFactory::new({
+        let store = Arc::clone(&store);
+        let cwd = test.cwd.clone();
+        let owner_session_id = test.session_id.clone();
+        let drain_calls = Arc::clone(&drain_calls);
+        move |input| {
+            let parent_id = input.agent.id.clone();
+            let store = Arc::clone(&store);
+            let cwd = cwd.clone();
+            let owner_session_id = owner_session_id.clone();
+            let drain_calls = Arc::clone(&drain_calls);
+            Box::pin(async move {
+                let mut session = FakeSession::new("requester completed", Some("requester-session"));
+                session.drain_calls = Some(drain_calls);
+                session.on_prompt = Some(Arc::new(move || {
+                    let mut consultation =
+                        seed_child_under_parent(&store, &parent_id, "completed-consultation", &owner_session_id, &cwd);
+                    mark_explore_consultation(&mut consultation);
+                    consultation.lifecycle = AgentLifecycle::Completed;
+                    consultation.revision += 1;
+                    store
+                        .publish_terminal_outbox_snapshot(&consultation)
+                        .expect("publish completed consultation");
+                }));
+                Ok(Arc::new(session) as Arc<dyn ChildAgentSession>)
+            })
+        }
+    });
+    let result = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        ctx,
+        &handles,
+        factory,
+        json!({"agentType": "implement", "prompt": "wait for consultation"}),
+    ))
+    .await
+    .expect("spawn requester");
+    let parent_id = result.details.expect("spawn details")["agent"]["id"]
+        .as_string()
+        .expect("requester ID")
+        .to_owned();
+    let dispatch = handles
+        .dispatches
+        .lock()
+        .expect("dispatches")
+        .get(&parent_id)
+        .cloned()
+        .expect("requester dispatch");
+    let parent = dispatch.await.expect("requester completion");
+
+    assert_eq!(parent.lifecycle, AgentLifecycle::Completed);
+    assert_eq!(drain_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let consultation = store
+        .get_agent(&"completed-consultation".into())
+        .expect("consultation row");
+    assert!(pi_coding_agent::bundled_extensions::agents_core::shared::is_explore_consultation(&consultation));
+    let notices = store
+        .list_pending_lifecycle_notifications_for_agent(
+            &consultation.id,
+            pi_coding_agent::core::multi_agent_store::LifecycleNotificationLifecycle::Completed,
+        )
+        .expect("consultation notification");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].message.to_agent_id, parent.id);
 }
 
 use crate::shared_oracle as repin_oracle;
@@ -932,6 +1277,64 @@ async fn child_shutdown_does_not_invalidate_shared_parent_dispatches() {
             "child={child}, reason={label}"
         );
     }
+}
+
+#[test]
+fn explore_consultation_marker_round_trips_through_frozen_typescript() {
+    use pi_coding_agent::bundled_extensions::agents_core::shared::{
+        is_explore_consultation, mark_explore_consultation,
+    };
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let requester = seed_child(&store, &test, "requester", "requester-session");
+    let mut native = seed_child(&store, &test, "native-consultation", "native-consultation-session");
+    native.parent_id = Some(requester.id.clone());
+    mark_explore_consultation(&mut native);
+    store
+        .publish_lifecycle_coordinator_snapshot(&native)
+        .expect("persist Rust consultation");
+
+    let mut ts = repin_oracle::TsOracle::spawn(
+        "agents-core-repin-oracle.ts",
+        "packages/coding-agent/extensions/agents-core/src",
+    );
+    let source_read = ts.request(&json!({
+        "op": "exploreConsultationMarker",
+        "action": "read",
+        "db": test.control_db_path,
+        "sessionPath": test.session_path,
+        "agentId": native.id,
+    }));
+    assert_eq!(source_read["ok"], json!(true), "{source_read:?}");
+    assert_eq!(source_read["output"]["exploreConsultation"], json!(true));
+
+    let mut source_agent = pi_js_compat::js_json::to_value(&native).expect("source agent JSON");
+    let Value::Object(source_agent) = &mut source_agent else {
+        panic!("agent serialization must produce an object");
+    };
+    source_agent.shift_remove("exploreConsultation");
+    source_agent.insert("exploreConsultation".into(), Value::Bool(true));
+    source_agent.insert("id".into(), json!("typescript-consultation"));
+    source_agent.insert("parentId".into(), json!(requester.id));
+    let source_write = ts.request(&json!({
+        "op": "exploreConsultationMarker",
+        "action": "write",
+        "db": test.control_db_path,
+        "sessionPath": test.session_path,
+        "agent": source_agent,
+    }));
+    assert_eq!(source_write["ok"], json!(true), "{source_write:?}");
+    assert_eq!(source_write["output"]["exploreConsultation"], json!(true));
+    let restored = read_multi_agent_agent(
+        &test.control_db_path,
+        &test.session_path,
+        &"typescript-consultation".into(),
+    )
+    .expect("read TypeScript consultation")
+    .expect("persisted TypeScript consultation");
+    assert!(is_explore_consultation(&restored));
+    assert_eq!(restored.parent_id, Some(requester.id));
 }
 
 #[test]
@@ -1521,6 +1924,74 @@ async fn cancellation_uses_configured_timeout_and_propagates_dispatch_failure() 
             );
         }
     }
+}
+
+#[tokio::test]
+async fn recovery_resumes_explore_consultation_with_persisted_marker() {
+    use pi_coding_agent::bundled_extensions::agents_core::shared::{
+        AttachedSessionFactory, is_explore_consultation, mark_explore_consultation,
+    };
+    use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{RecoverAgentsInput, recover_agents};
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let mut agent = seed_child(&store, &test, "consultation", "saved-consultation");
+    mark_explore_consultation(&mut agent);
+    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    let identity = pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::runtime_process_identity();
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
+            session_id: ctx.session_manager().unwrap().get_session_id().clone(),
+            agent_id: None,
+        },
+        identity.pid,
+        Some(&test.session_path),
+        pi_coding_agent::core::session_control_db::RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(pi_coding_agent::core::session_control_db::serialize_process_identity(
+                identity,
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let db = pi_coding_agent::core::sqlite::create_sqlite_database(&test.control_db_path).unwrap();
+    db.execute(
+        "UPDATE multi_agent_runtime_owners SET process_identity = NULL WHERE agent_id = 'consultation'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let handles = create_multi_agent_runtime_handles();
+    let observed_marker = Arc::new(Mutex::new(None));
+    let observed = Arc::clone(&observed_marker);
+    recover_agents(&RecoverAgentsInput {
+        create_attached_session: Some(AttachedSessionFactory::new(move |input| {
+            *observed.lock().unwrap() = Some(is_explore_consultation(&input.agent));
+            let session = FakeSession::new("recovered consultation", None);
+            Box::pin(async { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
+        })),
+        ctx,
+        desktop_notifier: Arc::new(RecordingNotifier::default()),
+        dispatches: Arc::clone(&handles.dispatches),
+        handles: Some(Arc::clone(&handles.sessions)),
+        ownerships: Arc::clone(&handles.ownerships),
+        store: Arc::clone(&store),
+        waiting_desktop_notifications: Default::default(),
+    })
+    .unwrap();
+
+    let dispatch = handles
+        .dispatches
+        .lock()
+        .unwrap()
+        .get(&agent.id)
+        .cloned()
+        .expect("consultation dispatch");
+    assert_eq!(dispatch.await.unwrap().lifecycle, AgentLifecycle::Completed);
+    assert_eq!(*observed_marker.lock().unwrap(), Some(true));
 }
 
 #[tokio::test]
@@ -3144,6 +3615,52 @@ async fn attach_resume_propagates_runtime_reservation_failure() {
     assert!(handles.dispatches.lock().unwrap().is_empty());
     assert_eq!(store.list_agents().len(), 1);
     assert_eq!(store.list_agents()[0].lifecycle, AgentLifecycle::WaitingForInput);
+}
+
+#[tokio::test]
+async fn wait_agent_excludes_explore_consultations_before_and_after_completion() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let mut consultation = seed_child(&store, &test, "consultation", "consultation-session");
+    pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation(&mut consultation);
+    store
+        .publish_lifecycle_coordinator_snapshot(&consultation)
+        .expect("persist active consultation");
+
+    let active_wait = wait_agents(&store, &handles, None, Some(&ctx))
+        .await
+        .expect("active wait");
+    assert!(active_wait.content.is_empty());
+    assert_eq!(active_wait.details, Some(json!({})));
+
+    consultation.lifecycle = AgentLifecycle::Completed;
+    consultation.revision += 1;
+    consultation.result = Some(AgentResult {
+        summary: Some("private consultation result".into()),
+        file_refs: None,
+        duration_ms: None,
+        tool_call_id: None,
+    });
+    store
+        .publish_terminal_outbox_snapshot(&consultation)
+        .expect("persist completed consultation");
+    let terminal_wait = wait_agents(&store, &handles, None, Some(&ctx))
+        .await
+        .expect("terminal wait");
+    assert!(terminal_wait.content.is_empty());
+    assert_eq!(terminal_wait.details, Some(json!({})));
+    assert_eq!(
+        store
+            .list_pending_lifecycle_notifications_for_agent(
+                &consultation.id,
+                pi_coding_agent::core::multi_agent_store::LifecycleNotificationLifecycle::Completed,
+            )
+            .expect("pending consultation notice")
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]

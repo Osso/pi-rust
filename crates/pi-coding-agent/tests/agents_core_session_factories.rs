@@ -338,7 +338,7 @@ impl ChildAgentSession for FakeChildSession {
             .collect()
     }
 
-    fn prompt(&self, text: JsString) -> BoxFuture<'static, Result<(), JsString>> {
+    fn prompt(&self, text: JsString, _expand_prompt_templates: bool) -> BoxFuture<'static, Result<(), JsString>> {
         let manager = Arc::clone(&self.session_manager);
         let summary = self.summary.clone();
         Box::pin(async move {
@@ -1366,7 +1366,7 @@ async fn end_design_switches_to_the_implementation_model_for_next_requests_and_r
         .await
         .expect("child session");
     child
-        .prompt("Design then implement".into())
+        .prompt("Design then implement".into(), true)
         .await
         .expect("child prompt");
 
@@ -1517,6 +1517,141 @@ async fn child_agent_tools_append_control_tools_in_order() {
     );
 }
 
+#[tokio::test]
+async fn explore_consultation_rejects_forced_write_and_process_tools() {
+    let settings = json!({
+        "agents": {
+            "explore": {
+                "model": "faux/faux-1",
+                "thinkingLevel": "off",
+                "tools": ["read", "grep", "write", "edit", "bash", "pyrun_eval", "spawn_agent"]
+            }
+        }
+    });
+    let (env, faux) = test_env_with_faux(faux(), Some(settings)).await;
+    let prompts_dir = std::path::Path::new(&env.agent_dir).join("prompts");
+    std::fs::create_dir_all(&prompts_dir).expect("prompt directory");
+    std::fs::write(
+        prompts_dir.join("consult.md"),
+        "---\ndescription: Expand only when requested\n---\nCONSULTATION_TEMPLATE_EXPANDED",
+    )
+    .expect("prompt template");
+    let source_path = std::path::Path::new(&env.cwd).join("consultation-source.txt");
+    let write_path = std::path::Path::new(&env.cwd).join("consultation-write-must-not-exist.txt");
+    std::fs::write(&source_path, "CONSULTATION_SOURCE_41b9").expect("source file");
+    let source_path = source_path.to_string_lossy().to_string();
+    let write_path = write_path.to_string_lossy().to_string();
+    let arguments = |value: Value| value.as_object().expect("tool arguments").clone();
+    faux.set_responses(vec![
+        faux_assistant_message(
+            vec![
+                faux_tool_call("read", arguments(json!({"path": source_path})), None),
+                faux_tool_call(
+                    "grep",
+                    arguments(json!({"pattern": "CONSULTATION_SOURCE_41b9", "path": source_path})),
+                    None,
+                ),
+                faux_tool_call("write", arguments(json!({"path": write_path, "content": "forbidden"})), None),
+                faux_tool_call("edit", arguments(json!({"path": source_path, "oldText": "CONSULTATION_SOURCE_41b9", "newText": "forbidden"})), None),
+                faux_tool_call("bash", arguments(json!({"command": format!("touch {write_path}")})), None),
+                faux_tool_call(
+                    "pyrun_eval",
+                    arguments(json!({"code": format!("from pathlib import Path; Path({write_path:?}).write_text('forbidden')")})),
+                    None,
+                ),
+                faux_tool_call("spawn_agent", arguments(json!({"agentType": "explore", "prompt": "recursive"})), None),
+            ],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(StopReason::ToolUse),
+                ..Default::default()
+            },
+        ),
+        faux_assistant_message("Consultation complete.", FauxAssistantMessageOptions::default()),
+    ]);
+
+    let captured = Arc::new(Captured::default());
+    let mut options = child_options(&env, captured, None, None);
+    options.create_session = Arc::new(|options| {
+        Box::pin(async move {
+            let result = create_agent_session(options)
+                .await
+                .map_err(|error| error.message.clone())?;
+            Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+        })
+    });
+    let factory = create_production_child_agent_session_factory(options);
+    let mut agent = child_agent(&env, "consultation", "Consultation");
+    agent.agent_type = "explore".into();
+    pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation(&mut agent);
+    let child = factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "Read the source."))
+        .await
+        .expect("consultation session");
+    child
+        .prompt("/consult".into(), false)
+        .await
+        .expect("consultation prompt");
+
+    let messages = child.messages();
+    let user_text = messages
+        .iter()
+        .find_map(|message| match message.as_ref() {
+            AgentMessage::User(user) => match &user.content {
+                pi_ai::types::UserContent::Text(text) => Some(text.clone()),
+                pi_ai::types::UserContent::Blocks(blocks) => Some(JsString::join(
+                    blocks.iter().filter_map(|block| match block {
+                        pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+                        pi_ai::types::TextOrImageContent::Image(_) => None,
+                    }),
+                    "",
+                )),
+            },
+            _ => None,
+        })
+        .expect("consultation prompt");
+    assert_eq!(user_text, "/consult");
+    assert!(!user_text.contains("CONSULTATION_TEMPLATE_EXPANDED"));
+
+    let mut results = std::collections::HashMap::new();
+    for message in messages {
+        if let AgentMessage::ToolResult(result) = message.as_ref() {
+            results.insert(result.tool_name.clone(), result.clone());
+        }
+    }
+    let read_result = results.get("read").expect("read result");
+    assert!(!read_result.is_error);
+    let read_text = JsString::join(
+        read_result.content.iter().filter_map(|block| match block {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        }),
+        "",
+    );
+    assert!(read_text.contains("CONSULTATION_SOURCE_41b9"));
+    let grep_result = results.get("grep").expect("grep result");
+    assert!(!grep_result.is_error);
+    let grep_text = JsString::join(
+        grep_result.content.iter().filter_map(|block| match block {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        }),
+        "",
+    );
+    assert!(grep_text.contains("CONSULTATION_SOURCE_41b9"));
+    for name in ["write", "edit", "bash", "pyrun_eval", "spawn_agent"] {
+        assert!(
+            results.get(name).is_some_and(|result| result.is_error),
+            "{name}: {results:?}"
+        );
+    }
+    assert!(!std::path::Path::new(&write_path).exists());
+    assert_eq!(
+        std::fs::read_to_string(&source_path).expect("source remains readable"),
+        "CONSULTATION_SOURCE_41b9"
+    );
+    assert_eq!(faux.get_pending_response_count(), 0);
+}
+
 fn assistant_with_tool_call(name: &str, id: &str) -> AgentMessage {
     let mut message = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
     message
@@ -1577,7 +1712,7 @@ async fn attached_session_opens_the_transcript_without_overriding_settings() {
         })
         .await
         .expect("attached session");
-    child.prompt("continue".to_owned().into()).await.expect("prompt");
+    child.prompt("continue".to_owned().into(), true).await.expect("prompt");
 
     let options = captured.options.lock().expect("options").take().expect("options");
     let manager = captured_session_manager(&captured);

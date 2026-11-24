@@ -25,6 +25,7 @@ use super::runtime::SharedDispatch;
 use super::shared::AttachedSessionDispatchInput as AttachedSessionFactoryInput;
 use super::shared::{
     AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory, SpawnContext,
+    is_explore_consultation,
 };
 
 pub type BackgroundSessionHandles = Arc<Mutex<HashMap<JsString, Arc<dyn ChildAgentSession>>>>;
@@ -588,7 +589,9 @@ async fn prompt_child_and_wait_for_descendants(
     input: &RunAgentSessionInput,
     active_session: &Arc<dyn ChildAgentSession>,
 ) -> Result<(), pi_js_compat::js_json::JsString> {
-    active_session.prompt(input.prompt.clone()).await?;
+    active_session
+        .prompt(input.prompt.clone(), !is_explore_consultation(&input.running_agent))
+        .await?;
     settle_descendants_before_terminalization(
         &input.store,
         &input.running_agent.id,
@@ -611,6 +614,15 @@ async fn complete_prompted_child_session(
         Some(restore_generation),
     )? {
         return Ok(cancelled);
+    }
+    if input
+        .store
+        .list_descendants(&input.running_agent.id)
+        .iter()
+        .any(is_explore_consultation)
+        && let Some(drain) = active_session.drain_runtime_coordination()
+    {
+        drain.await?;
     }
     loop {
         let summary = match super::child_response::read_current_child_assistant_text(
