@@ -5,15 +5,15 @@ The goal mission feature keeps a user-owned continuous objective active across c
 ## What it must do
 
 ### Lifecycle
-- [ ] Register `/mission` for view, set, pause, resume, and clear actions. Do not expose missions as a tool.
-- [ ] Persist each mission change as a `mission` custom session-history entry. Restore the newest entry after session reopen and compaction; an entry without an objective clears the mission.
-- [ ] Show mission state separately from the active goal. Restore an unpaused mission as a goal unless active work or a user-paused goal must keep its place.
-- [ ] Keep mission goals continuous. Reject model completion with `Mission goals are continuous; only the user stops a mission.`; a Supervisor completion decision increments the continuation count instead of completing the mission.
-- [ ] Hand the mission to a goal after the working goal completes or is cleared. Preserve a running goal and a goal paused by the user.
+- [x] Register `/mission` for view, set, pause, resume, and clear actions. Do not expose missions as a tool.
+- [x] Persist each mission change as a `mission` custom session-history entry. Restore the newest entry after session reopen and compaction; an entry without an objective clears the mission.
+- [x] Show mission state separately from the active goal. Restore an unpaused mission as a goal unless active work or a user-paused goal must keep its place.
+- [x] Keep mission goals continuous. Reject model completion with `Mission goals are continuous; only the user stops a mission.`; a Supervisor completion decision increments the continuation count instead of completing the mission.
+- [x] Hand the mission to a goal after the working goal completes or is cleared. Preserve a running goal and a goal paused by the user.
 
 ### Follow-up coordination
-- [ ] Send at most one generic goal prompt per session until its run starts, and deliver it as `FollowUp`.
-- [ ] Do not start work during a run except while its `agent_end` handler is handing off the mission. Clear pending prompt state when a run starts and clear all coordinator state on shutdown.
+- [x] Send at most one generic goal prompt per session until its run starts, and deliver it as `FollowUp`.
+- [x] Do not start work during a run except while its `agent_end` handler is handing off the mission. Clear pending prompt state when a run starts and clear all coordinator state on shutdown.
 
 ## How it works
 
@@ -32,11 +32,11 @@ The goal mission feature keeps a user-owned continuous objective active across c
 - `crates/pi-coding-agent/tests/goal_extension.rs`
 - `crates/pi-coding-agent/tests/goal_rendering.rs`
 - `crates/pi-coding-agent/tests/goal_scheduling.rs`
+- `oracle/goal-mission-oracle.ts` (compared through `mission_history_custom_entries_match_frozen_source`)
 
-## Known gaps (current cycle)
+## Proof limits (current cycle)
 
-- [ ] Run the mission lifecycle, persistence, handoff, and single-prompt tests against the Rust implementation.
-- [ ] Verify mission scheduling, completion-wait handoff, and later-pin source oracles.
+- The generic 55-minute wait-review deadline is tested under paused Tokio time. The mission-specific completion-wait handoff and resident Supervisor's 15-minute timeout are source-audited but have no dedicated deadline-advance integration tests.
 
 ## Out of scope
 

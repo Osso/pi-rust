@@ -9,9 +9,9 @@ command, renderers, and message/status payloads as the TypeScript source are
 registered. TypeScript file → Rust module mapping is one file per module with
 the source basename converted to snake_case.
 
-## Re-pin fallibility boundary
+## Re-pin at `258073c32`
 
-Frozen `4f9e6f8a4` synchronous settings errors now propagate through the native error-status scheduler and idle-goal selection callbacks. Exact APIs, branch distinctions and currently unproven failure-injection cases: [native fallibility propagation](retry-delay.md#native-fallibility-propagation). The management, scheduling, review and owner-renderer differentials below now cover this boundary against the common pin.
+The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings errors propagate through the native error-status scheduler and idle-goal selection callbacks ([native fallibility propagation](retry-delay.md#native-fallibility-propagation)). This slice adds the pinned mission lifecycle and goal-work coordinator, changes review evidence to include recent user messages and mailbox answers, moves the wait review to 55 minutes and resident Supervisor deadline to 15 minutes, and removes the renderer's horizontal spacer.
 
 ## Symbols and branches
 
@@ -24,18 +24,21 @@ Frozen `4f9e6f8a4` synchronous settings errors now propagate through the native 
 | `findLastAssistantMessage`, abort/empty classification | `goal_turn::*` | `classifies_the_last_assistant_turn`; differential `turn` |
 | `isStaleContextError` | `stale_context::is_stale_context_error` | used by the empty-response and error-status schedulers; behavioral coverage below |
 | `loadOrMigrateGoal/Active/Running`, legacy migration, save/pause/resume/complete/clear | `goal_state::*` | command/tool tests in `goal_extension.rs`; in-memory and legacy paths |
-| `Goal` JSON round-trip and field order | `goal_types::Goal` | differential `matches_typescript_goal_goal_value_serialization` |
-| `createGoalReviewEvidenceController` append/consume/review | `goal_review_evidence::*` | `review_evidence_accumulates_and_is_sent_to_completion_review` |
+| `Goal` JSON round-trip, field order, and optional `mission` marker | `goal_types::Goal` | differential `matches_typescript_goal_goal_value_serialization`; mission flag in lifecycle tests |
+| `createGoalReviewEvidenceController`: latest 20 user messages, blocking answers, open nonblocking questions, mailbox answers, durable events and prefix consumption | `goal_review_evidence::*` | frozen `goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption`; [evidence map](goal-review-evidence.md) |
 | `withSupervisorReviewStatus`, resident review | `supervisor_review::*` | wrapper returns an `error` decision on review failure (traceability note: resident client is shared with `supervisor::client`) |
 | `parseGoalArgs` command dispatch, set/view/pause/resume/clear | `index::handle_goal_command` | command tests |
+| `GoalWorkStarter`: one outstanding FollowUp prompt, agent-start clearing, agent-end handoff window, shutdown clearing | `goal_work::GoalWorkStarter` | `goal_work_sends_one_pending_prompt_until_agent_start`; mission handoff tests |
+| `registerMissionCommand` and mission set/view/pause/resume/clear, latest-history restoration, and goal handoff | `mission::MissionController` | mission lifecycle tests; `mission_history_custom_entries_match_frozen_source`; compacted/reopened restore tests |
+| Continuous mission completion | `index::apply_completion_decision`, `run_complete_goal_action` | model completion rejection and Supervisor-completion continuation tests |
 | `manageGoal` set/pause/resume/complete/clear/status | `index::manage_goal` | tool tests |
 | Supervisor decision handling (idle + completion) | `index::apply_goal_idle_decision`, `apply_completion_decision` | agent-end, completion, and wait tests |
-| Evidence scheduling, completion scheduling, empty-response retry, error-status settlement | `completion_scheduling`, `empty_response_scheduling`, `error_status_scheduling`, `goal_scheduling` | `idle_review_with_wait_schedules_a_five_minute_review_status`, `emits_abort_and_error_skips_without_reviewing`; non-stale timer errors reach the process-level uncaught handler ([throw-audit](throw-audit.md)) |
-| Session start/fork inheritance, shutdown, input/tool-result evidence, agent start/end, before-agent-start injection | `index::register_*` | `session_start_restores_running_goal_and_requests_continuation`, `injects_the_running_objective_into_the_system_prompt` |
-| Supervisor status/message renderers, instruction wrapper, countdown formatting | `rendering::*` | module tests `wraps_and_unwraps_supervisor_instructions`, `formats_review_countdown`; behavioral status tests |
+| Evidence scheduling, completion scheduling, empty-response retry, error-status settlement | `completion_scheduling`, `empty_response_scheduling`, `error_status_scheduling`, `goal_scheduling` | 52-test focused goal suite; `idle_review_with_wait_schedules_a_fifty_five_minute_review_status`; non-stale timer errors reach the process-level uncaught handler ([throw-audit](throw-audit.md)) |
+| Session start/fork inheritance, shutdown, input/tool-result/mailbox evidence, agent start/end, before-agent-start injection | `index::register_*` | `session_start_restores_running_goal_and_requests_continuation`, mission restore/handoff tests, `injects_the_running_objective_into_the_system_prompt` |
+| Supervisor status/message renderers, instruction wrapper, countdown formatting | `rendering::*` | module tests `wraps_and_unwraps_supervisor_instructions`, `formats_review_countdown`; `supervisor_message_renderer_does_not_insert_a_blank_line` |
 | Countdown refresher | `wait_countdown::*` | exercised through status append/restore paths; timer behavior is OS-time dependent and not differentially compared |
 | `appendGoalSchedulingError`, `createWaitStatusCallbacks` | `wait_status::*` | used by wait tests |
-| `registerManageGoalTool` schema/description | `goal_tool::*` | `registers_manage_goal_and_goal_command_without_budget_fields` |
+| `registerManageGoalTool` schema/description | `goal_tool::*` | `registers_manage_goal_and_goal_command_without_budget_fields`; mission remains command-only |
 
 ## Supporting core changes
 
@@ -51,33 +54,19 @@ Frozen `4f9e6f8a4` synchronous settings errors now propagate through the native 
 
 ## Gaps / discrepancies
 
-- Timing behavior (1s retry, 5min wait review, 60s Supervisor deadline,
-  countdown redraw cadence) is implemented with `tokio` timers. The source
-  tests use fake timers; Rust tests cover the observable scheduling decisions
-  with real short waits instead of asserting exact wall-clock ticks.
-- `GoalExtensionOptions::review_goal` is the Rust seam replacing the TS optional
-  `reviewGoal`; the resident Supervisor path calls the shared
-  `supervisor::client`/`project_resolver` modules.
-- Rendering uses `pi_tui` components; component-factory overloads are not part
-  of the goal source and were not added.
+- The generic 55-minute wait-review deadline is exercised under paused Tokio time and matches the frozen scheduler. The mission-specific completion-wait handoff and resident Supervisor's 15-minute timeout are source-audited; neither has a dedicated long-deadline integration test.
+- `GoalExtensionOptions::review_goal` is the Rust seam replacing the TS optional `reviewGoal`; the resident Supervisor path calls the shared `supervisor::client`/`project_resolver` modules.
+- Rendering uses `pi_tui` components; component-factory overloads are not part of the goal source and were not added.
 
-## Re-pin management audit (2026-10-25)
+## Re-pin management and mission audit (2026-11-24)
 
-The complete frozen index module was compared to the native registration,
-management and event paths. `goal_management_outputs_match_frozen_without_extra_notifications`
-runs eleven concrete tool cases through both installed extensions: status, pause
-validation/success, resume without paused state, clear, completion accept/continue/
-pause/error, and goal-set accept/reject. It compares complete tool content/details,
-notifications and persisted status messages. RED: native status emitted an extra
-notification; GREEN after removing all old tool-only notifications and including
-continue instructions in the persisted rejection status. Idle and command notifications
-remain as frozen specifies. `goal_commands_propagate_notification_errors` proves
-all six command paths return the original UI failure rather than silently succeed.
-Existing behavior tests cover command validation/dispatch, running-goal injection,
-review evidence, continuation suppression, startup, idle decisions and footer state.
+The complete frozen index and new `mission.ts`/`goal-work.ts` modules were compared with the native command, tool, lifecycle, persistence, and handoff paths. The 52 focused tests cover goal management outputs, mission lifecycle and continuous completion, one-prompt coordination, user-goal handoff, compacted/reopened mission restore, and mailbox review evidence. `mission_history_custom_entries_match_frozen_source` compares the persisted `mission` custom-entry payloads for set, pause, resume, and clear against the pinned TypeScript module; pause timestamps are checked as ISO strings and normalized for comparison. `mission_history_restores_from_a_compacted_reopened_transcript` and `paused_and_cleared_missions_survive_a_compacted_reopen` exercise persistence through a real Rust session compaction and reopen.
+
+The goal renderer now matches the pinned no-spacer layout. The resident Supervisor request uses the pinned 15-minute timeout with no retry-attempt wrapper. The existing frozen resident-review tests cover cancellation registration and cleanup; they do not wait for the 15-minute deadline.
 
 | Excluded branch | Classification |
 | --- | --- |
-| Node process/stdio fault shapes, pathological JSON and scheduler interleavings | gap: repository parity policy; not pursued |
+| Node process/stdio fault shapes, pathological JSON and independent scheduler races | gap: repository parity policy; not pursued |
+| Exact elapsed 15-minute Supervisor timeout and full 55-minute mission completion-wait handoff | source-audited; no long wall-clock test |
 
-Proof: `/tmp/bundled3-goal-index-green2.log`, 31 focused tests passed.
+Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 passed), `/tmp/pi-rust-repin2/ext-b/goal-clippy-final2.log`, and `/tmp/pi-rust-repin2/ext-b/goal-mission-persistence-differential.log`.

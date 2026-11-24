@@ -25,6 +25,7 @@ runOracle(async (api, request) => {
 	const sessionId = "goal-mission-oracle";
 	const entries: { type: "custom"; customType: string; data: unknown }[] = [];
 	const commands = new Map<string, Command>();
+	let goalJson: string | undefined;
 	const sessionManager = {
 		getEntries: () => entries,
 		getSessionId: () => sessionId,
@@ -37,9 +38,10 @@ runOracle(async (api, request) => {
 		},
 		isSubagentSession: () => false,
 	};
-	let goalJson: string | undefined;
 	const pi = {
-		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+		appendEntry: (customType: string, data: unknown) => {
+			entries.push({ type: "custom", customType, data });
+		},
 		registerCommand: (name: string, command: Command) => commands.set(name, command),
 	};
 	const ctx = {

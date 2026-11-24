@@ -4,11 +4,11 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 ## What it must do
 
-- [ ] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
-- [ ] Track queued nonblocking `ask_questions` requests by request ID. Remove a request when its inbox reply arrives; include successful user answers as messages, but exclude cancellation, failure, and Supervisor answers.
-- [ ] Retain successful nonblank `end_turn` reasons untrimmed as durable evidence. Do not add errored or blank reasons.
-- [ ] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence.
-- [ ] Return the reviewed evidence count; consume only that prefix from the same goal, preserving evidence added during review and clearing the field when empty.
+- [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
+- [x] Track queued nonblocking `ask_questions` requests by request ID. Remove a request when its inbox reply arrives; include successful user answers as messages, but exclude cancellation, failure, and Supervisor answers.
+- [x] Retain successful nonblank `end_turn` reasons untrimmed as durable evidence. Do not add errored or blank reasons.
+- [x] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence.
+- [x] Return the reviewed evidence count; consume only that prefix from the same goal, preserving evidence added during review and clearing the field when empty.
 
 ## How it works
 
@@ -25,9 +25,9 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 `crates/pi-coding-agent/tests/goal_review_evidence.rs`; `oracle/goal-review-evidence-oracle.ts`.
 
-## Known gaps (current cycle)
+## Proof
 
-- [ ] Verify the later-pin user-message and mailbox-answer payloads and evidence consumption.
+`goal_review_evidence::goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption` compares the Rust controller with the pinned TypeScript implementation across request, mailbox-answer, payload, and evidence-consumption sequences.
 
 ## Out of scope
 
