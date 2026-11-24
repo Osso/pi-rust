@@ -14533,6 +14533,7 @@ mod ui_tests {
                         message: "runtime info".into(),
                     },
                 ];
+                let expected_diagnostics = diagnostics.clone();
                 let setup = TestModeSetup {
                     runtime_diagnostics: diagnostics,
                     ..Default::default()
@@ -14549,6 +14550,7 @@ mod ui_tests {
                 .await;
 
                 mode.runtime.new_session(Default::default()).await.unwrap();
+                assert_eq!(mode.runtime.diagnostics(), expected_diagnostics);
                 mode.ui.render_now().unwrap();
                 let first_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
                 assert!(first_output.contains("Error: runtime error"), "{first_output}");
