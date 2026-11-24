@@ -733,8 +733,8 @@ pub type EditorFactory = Arc<
 pub trait SessionMutationTarget: Send + Sync {
     fn model(&self) -> Option<Model>;
     fn thinking_level(&self) -> pi_agent_core::harness::types::ThinkingLevel;
-    /// Applies the model and reports whether the target accepted it, matching
-    /// the source `setModel(): boolean` contract.
+    /// Applies the model. The source target method returns `Promise<void>`;
+    /// command-context adaptation handles its frozen `true` result separately.
     fn set_model(&self, model: Model) -> BoxFuture<'static, Result<bool, HandlerError>>;
     fn set_thinking_level(&self, level: pi_agent_core::harness::types::ThinkingLevel) -> Result<(), HandlerError>;
 }
@@ -1318,6 +1318,18 @@ impl std::ops::Deref for ExtensionCommandContext {
 }
 
 impl ExtensionCommandContext {
+    /// Frozen command context returns true after a viewed target's setter resolves.
+    pub fn set_model(&self, model: Model) -> BoxFuture<'static, Result<bool, HandlerError>> {
+        match self.context.viewed_session_target() {
+            Ok(Some(target)) => Box::pin(async move {
+                target.set_model(model).await?;
+                Ok(true)
+            }),
+            Ok(None) => self.context.set_model(model),
+            Err(error) => Box::pin(async move { Err(error) }),
+        }
+    }
+
     pub fn show_approval_selector(&self) -> Result<(), HandlerError> {
         let handler = self
             .context
