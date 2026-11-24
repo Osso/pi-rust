@@ -240,6 +240,7 @@ fn write_artifact(fixture: &Fixture, job_id: &str, tool_call_id: Option<&str>, c
             },
             runner_process_identity: process_identity(DEAD_PID),
             session_path: fixture.session_path.clone(),
+            session_socket_path: None,
             started_at: 1_700_000_000_000.0,
             supervisor_process_identity: process_identity(std::process::id()),
             tool_call_id: tool_call_id.map(JsString::from),

@@ -11,7 +11,7 @@ use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 pub use pi_coding_agent_base::internal_runner::{
-    BWRAP_FS_WORKER_MODE, DETACHED_BASH_RUNNER_MODE, DETACHED_PYRUN_RUNNER_MODE,
+    BWRAP_FS_WORKER_MODE, DETACHED_BASH_RUNNER_MODE, DETACHED_PYRUN_RUNNER_MODE, PYRUN_SESSION_PROXY_MODE,
 };
 
 /// Runs the bwrap filesystem worker when the argv selects it. Returns the
@@ -23,6 +23,14 @@ pub fn run_internal_bwrap_fs_worker(args: &[String]) -> Option<i32> {
     Some(crate::bundled_extensions::bwrap::worker::run_bwrap_fs_worker(
         &args[1..],
     ))
+}
+
+/// Runs the named Pyrun session proxy when argv selects its private config mode.
+pub fn run_internal_pyrun_session_proxy(args: &[String]) -> Option<Result<(), JsString>> {
+    if args.first().map(String::as_str) != Some(PYRUN_SESSION_PROXY_MODE) {
+        return None;
+    }
+    Some(crate::bundled_extensions::pyrun::session_proxy::run_pyrun_session_proxy())
 }
 
 /// The runner bodies this module dispatches to.

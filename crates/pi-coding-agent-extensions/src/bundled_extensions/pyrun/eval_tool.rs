@@ -193,13 +193,19 @@ pub fn cap_console_history(entries: &[CanonicalPyrunConsoleEntry]) -> Vec<Canoni
 
 /// `boundConsoleResult`.
 pub fn bound_console_result(result: CanonicalPyrunEvalResult) -> CanonicalPyrunEvalResult {
-    match result.console {
-        Some(console) => CanonicalPyrunEvalResult {
-            console: Some(cap_console_history(&console)),
-            ..result
-        },
-        None => result,
+    let Some(ref console) = result.console else {
+        return result;
+    };
+    let bounded = cap_console_history(&console);
+    let mut result = result;
+    if let Some(raw) = &mut result.raw {
+        let console_value = js_json::to_value(&bounded).unwrap_or(Value::Null);
+        if let Some(object) = raw.as_object_mut() {
+            object.insert("console".into(), console_value);
+        }
     }
+    result.console = Some(bounded);
+    result
 }
 
 /// `formatToolText`.

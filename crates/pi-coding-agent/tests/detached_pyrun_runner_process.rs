@@ -185,6 +185,7 @@ fn manifest(
         },
         runner_process_identity: test_process_identity("runner-2"),
         session_path: fixture.session_path.clone().into(),
+        session_socket_path: None,
         started_at: 1_700_000_000_000.0,
         supervisor_process_identity: test_process_identity("supervisor"),
         tool_call_id: Some("test-pyrun-tool-call".into()),
