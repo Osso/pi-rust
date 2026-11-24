@@ -596,6 +596,26 @@ async fn registers_manage_goal_and_goal_command_without_budget_fields() {
 }
 
 #[tokio::test]
+async fn goal_continuation_prompt_uses_follow_up_delivery() {
+    let harness = harness(
+        "goal-follow-up-delivery",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+
+    harness.run_command("set Ship it").await;
+
+    assert_eq!(
+        harness.records.lock().unwrap().user_message_deliveries,
+        [Some(UserMessageDelivery::FollowUp)]
+    );
+}
+
+#[tokio::test]
 async fn sets_goal_from_command_and_continues_when_idle() {
     let harness = harness(
         "command-set",
