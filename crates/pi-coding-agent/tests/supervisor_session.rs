@@ -695,9 +695,11 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
             message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
         })
         .filter(|message| {
-            pi_js_compat::js_json::parse_lossless(&message.body)
-                .ok()
-                .and_then(|body| body.get("response").and_then(|response| response.get("kind")))
+            let Ok(body) = pi_js_compat::js_json::parse_lossless(&message.body) else {
+                return false;
+            };
+            body.get("response")
+                .and_then(|response| response.get("kind"))
                 .and_then(JsValue::as_string)
                 .is_some_and(|kind| kind == "answer")
         })
