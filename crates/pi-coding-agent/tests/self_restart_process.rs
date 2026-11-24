@@ -161,6 +161,7 @@ async fn run_restart(request: &JsValue) -> JsValue {
                 .map(|v| v.as_string().unwrap().clone())
                 .collect(),
         ),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         execve,
         spawn_self_restart: Some(Arc::new(move |input, dependencies| {
             spawn_calls.lock().unwrap().push(object([
@@ -360,6 +361,7 @@ async fn run_helper(request: &JsValue) -> JsValue {
                 .map(|value| value.as_string().unwrap().clone())
                 .collect(),
         ),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         spawn: Some(spawn),
         wait_for_exit: operation.starts_with("helper-nowait").then_some(false),
         ..Default::default()
@@ -542,6 +544,7 @@ fn actual_default_validation_child() {
         ),
         argv0: Some(string_field(&request, "argv0")),
         exec_argv: Some(vec![]),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         ..Default::default()
     };
     let executor = tokio::runtime::Builder::new_current_thread()
@@ -690,7 +693,7 @@ fn environment_order_boundary_matches_actual_frozen_builder_in_both_directions()
         interrupted_run: Some(true),
         ..restart_request(&request)
     };
-    let rust_environment = build_self_restart_env(&input, &base, 777);
+    let rust_environment = build_self_restart_env(&input, &base, &RestartEnvironment::new(), 777);
     let actual_entries = JsValue::Array(
         rust_environment
             .iter()
@@ -847,10 +850,14 @@ fn actual_default_stdio_child() {
         SelfRestartDependencies {
             argv: Some(vec!["ignored".into(), "X".repeat(200000).into()]),
             exec_argv: Some(vec![]),
+            manager_environment: Some(Arc::new(RestartEnvironment::new)),
             ..Default::default()
         }
     } else {
-        SelfRestartDependencies::default()
+        SelfRestartDependencies {
+            manager_environment: Some(Arc::new(RestartEnvironment::new)),
+            ..Default::default()
+        }
     };
     let error = executor
         .block_on(restart_current_process(request, &dependencies))
@@ -1022,7 +1029,10 @@ fn actual_default_spawn_success_child() {
     let code = executor
         .block_on(pi_coding_agent::core::self_restart::spawn_self_restart(
             &request,
-            &SelfRestartDependencies::default(),
+            &SelfRestartDependencies {
+                manager_environment: Some(Arc::new(RestartEnvironment::new)),
+                ..Default::default()
+            },
         ))
         .unwrap();
     assert_eq!(code, 0.0);
@@ -1132,6 +1142,7 @@ fn actual_default_spawn_failure_child() {
             interrupted_run: None,
         };
         let dependencies = SelfRestartDependencies {
+            manager_environment: Some(Arc::new(RestartEnvironment::new)),
             wait_for_exit: Some(false),
             ..Default::default()
         };
