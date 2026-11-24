@@ -7,6 +7,8 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 ### Speculative generation
 
 - [ ] Start only when a current-model tool-use result reaches the configured background threshold, remains below foreground compaction, and no background or foreground compaction blocks it.
+- [x] After a tool result crosses the background threshold but stays below the foreground threshold, start generation before the next provider request.
+- [x] Let the foreground request continue while a `background_compaction_start` handler is pending; run its synchronous prefix before the next provider request.
 - [x] Use `backgroundStartTokens` when set; otherwise use 70% of the context window.
 - [ ] Generate with built-in compaction or a registered compaction handler. Emit background start before generation and background end after success, failure, abort, or extension cancellation.
 - [ ] Reuse a ready cache only when its session, model, thinking level, system prompt, extension runner, settings, and branch snapshot still match. A snapshot may be an ancestor of the current branch.
@@ -28,12 +30,13 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: retryable failure and local cooldown behavior.
-- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: lifecycle events, cancellation, disabled local generation, configured start-token threshold, cache installation, and extension results.
-- `crates/pi-coding-agent/tests/agent_session.rs`: idle-compaction scheduling and rechecks.
+- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: lifecycle events, cancellation, disabled local generation, configured start-token threshold, stale-summary rejection, cache installation, and extension results.
+- `crates/pi-coding-agent/tests/agent_session.rs`: large tool-result start timing and idle-compaction scheduling/rechecks.
 
 ## Known gaps (current cycle)
 
-No focused background-compaction behavior test remains pending. Independent lane acceptance remains open.
+- [ ] Pool-member idle eligibility and pool-overflow behavior remain pending until the assigned model-pool/registry/resolver slice is ported.
+- [ ] Independent lane acceptance remains open.
 
 ## Out of scope
 

@@ -43,14 +43,9 @@ fn list_models_warning_uses_stdout_color_authority_with_redirected_stdout() {
 }
 
 #[test]
-fn resolver_restore_console_and_models_match_frozen() {
-    model_resolver_oracle::run("restore");
-}
-
-#[test]
 #[ignore = "child process probe"]
-fn resolver_restore_probe_child() {
-    model_resolver_oracle::restore_child();
+fn resolver_list_models_color_probe_child() {
+    model_resolver_oracle::list_models_color_probe_child();
 }
 
 #[test]

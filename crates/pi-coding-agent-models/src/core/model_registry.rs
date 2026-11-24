@@ -1,10 +1,13 @@
 //! Frozen `core/model-registry.ts`: synchronous catalog and live AuthStorage queries.
 
+#[path = "model_pool.rs"]
+mod model_pool;
 mod registered_providers;
 mod schema;
+use model_pool::{ModelPools, PoolConfigs};
 use registered_providers::RegisteredProviders;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use indexmap::IndexMap;
@@ -28,6 +31,8 @@ use crate::core::config_value::{
     get_config_value_env_var_names, is_command_config_value, is_config_value_configured, resolve_config_value_or_throw,
     resolve_config_value_uncached,
 };
+
+pub use model_pool::PoolMemberStream;
 
 pub use crate::core::config_value::clear_config_value_cache as clear_api_key_cache;
 
@@ -155,6 +160,10 @@ struct ProviderRequestConfig {
 #[derive(Default)]
 struct RegistryState {
     models: Vec<Model>,
+    pool_models: Vec<Model>,
+    pool_configs: PoolConfigs,
+    pool_error: Option<JsString>,
+    disabled_providers: HashSet<String>,
     disabled_models: IndexMap<String, Vec<JsString>>,
     provider_requests: IndexMap<String, ProviderRequestConfig>,
     model_headers: IndexMap<String, IndexMap<String, JsString>>,
@@ -167,6 +176,7 @@ pub struct ModelRegistry {
     auth_storage: AuthStorage,
     models_path: Option<JsString>,
     state: Arc<Mutex<RegistryState>>,
+    model_pools: ModelPools,
 }
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().expect("model registry lock poisoned")
@@ -189,10 +199,13 @@ impl ModelRegistry {
         Self::with_path(auth_storage, None)
     }
     fn with_path(auth_storage: AuthStorage, models_path: Option<JsString>) -> Result<Self, CallbackError> {
+        let state = Arc::new(Mutex::new(RegistryState::default()));
+        let model_pools = ModelPools::new(auth_storage.clone(), &state);
         let registry = Self {
             auth_storage,
             models_path,
-            state: Arc::new(Mutex::new(RegistryState::default())),
+            state,
+            model_pools,
         };
         registry.load_models()?;
         Ok(registry)
@@ -221,19 +234,32 @@ impl ModelRegistry {
             cursor = Some(slot);
             self.apply_provider_config(&provider, &config)?;
         }
+        self.rebuild_pools();
         Ok(())
     }
     pub fn get_error(&self) -> Option<JsString> {
-        lock(&self.state).error.clone()
+        let state = lock(&self.state);
+        let errors: Vec<_> = [state.error.as_ref(), state.pool_error.as_ref()]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        (!errors.is_empty()).then(|| JsString::join(errors, "\n"))
     }
     pub fn get_all(&self) -> Vec<Model> {
         let state = lock(&self.state);
-        state
+        let mut models: Vec<_> = state
             .models
             .iter()
-            .filter(|model| !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id))
+            .filter(|model| {
+                model.provider != "pool"
+                    && !state.disabled_providers.contains(&model.provider)
+                    && !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
+            })
             .cloned()
-            .collect()
+            .collect();
+        models.extend(state.pool_models.iter().cloned());
+        models
     }
     pub fn is_model_disabled(&self, provider: &str, id: &str) -> bool {
         let state = lock(&self.state);
@@ -261,26 +287,61 @@ impl ModelRegistry {
     pub fn find(&self, provider: impl Into<JsString>, id: impl Into<JsString>) -> Option<Model> {
         let (provider, id) = (provider.into(), id.into());
         let state = lock(&self.state);
+        if provider == "pool" {
+            return state.pool_models.iter().find(|model| id == model.id.as_str()).cloned();
+        }
         state
             .models
             .iter()
             .find(|model| {
                 provider == model.provider.as_str()
                     && id == model.id.as_str()
+                    && !state.disabled_providers.contains(&model.provider)
                     && !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
             })
             .cloned()
     }
     pub fn has_configured_auth(&self, model: &Model) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
-        if self.is_model_disabled(&model.provider, &model.id) {
+        if model.provider == "pool" {
+            return self.model_pools.has_configured_auth(model);
+        }
+        Self::has_configured_auth_from_state(&self.auth_storage, &self.state, model)
+    }
+    fn has_configured_auth_from_state(
+        auth_storage: &AuthStorage,
+        state: &Arc<Mutex<RegistryState>>,
+        model: &Model,
+    ) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
+        let state = lock(state);
+        if state.disabled_providers.contains(&model.provider)
+            || is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
+        {
             return Ok(false);
         }
-        Ok(self.auth_storage.has_auth(&model.provider)?
-            || lock(&self.state)
+        Ok(auth_storage.has_auth(&model.provider)?
+            || state
                 .provider_requests
                 .get(&model.provider)
                 .and_then(|config| config.api_key.as_ref())
                 .is_some_and(|key| is_config_value_configured(key, None)))
+    }
+    pub fn stream_pool(
+        &self,
+        model: Model,
+        context: Context,
+        options: Option<SimpleStreamOptions>,
+        stream_member: PoolMemberStream,
+    ) -> AssistantMessageEventStream {
+        self.model_pools.stream(model, context, options, Some(stream_member))
+    }
+    pub fn is_message_from_model(&self, message: &pi_ai::types::AssistantMessage, selected_model: &Model) -> bool {
+        if message.provider == selected_model.provider && message.model == selected_model.id {
+            return true;
+        }
+        self.model_pools
+            .get_members(selected_model)
+            .iter()
+            .any(|member| member.provider == message.provider && member.id == message.model)
     }
     pub fn is_using_oauth(&self, model: &Model) -> bool {
         self.auth_storage
@@ -371,40 +432,77 @@ impl ModelRegistry {
         Ok(resolve_config_value_uncached(&key, env.as_ref()))
     }
     fn provider_env(&self, provider: &str) -> Result<Option<HashMap<String, JsString>>, StorageError> {
-        self.auth_storage
+        Self::provider_env_from(&self.auth_storage, provider)
+    }
+    fn provider_env_from(
+        auth_storage: &AuthStorage,
+        provider: &str,
+    ) -> Result<Option<HashMap<String, JsString>>, StorageError> {
+        auth_storage
             .get_provider_env(provider)
             .map(|value| js_json::from_value(&value).map_err(|error| StorageError::new(error.to_string())))
             .transpose()
     }
     pub async fn get_api_key_and_headers(&self, model: &Model) -> Result<ResolvedRequestAuth, CallbackError> {
-        match self.resolve_request_auth(model).await {
+        if model.provider == "pool" {
+            let configured = self
+                .has_configured_auth(model)
+                .map_err(|error| CallbackError::new(error.to_string()))?;
+            return Ok(if configured {
+                ResolvedRequestAuth::Ok {
+                    api_key: Some("pool".into()),
+                    headers: None,
+                    env: None,
+                }
+            } else {
+                ResolvedRequestAuth::Err {
+                    error: js_format!("Pool \"{}\": no member has configured authentication", model.id),
+                }
+            });
+        }
+        if lock(&self.state).disabled_providers.contains(&model.provider) {
+            return Ok(ResolvedRequestAuth::Err {
+                error: js_format!("Provider \"{}\" is disabled in models.json", model.provider),
+            });
+        }
+        match Self::resolve_request_auth_from_state(&self.auth_storage, &self.state, model).await {
             Ok(result) => Ok(result),
             Err(error) => Ok(ResolvedRequestAuth::Err {
                 error: stringify_auth_rejection(&error)?,
             }),
         }
     }
-    async fn resolve_request_auth(&self, model: &Model) -> Result<ResolvedRequestAuth, CallbackError> {
-        let config = lock(&self.state)
+    async fn resolve_request_auth_from_state(
+        auth_storage: &AuthStorage,
+        state: &Arc<Mutex<RegistryState>>,
+        model: &Model,
+    ) -> Result<ResolvedRequestAuth, CallbackError> {
+        auth_storage.reload();
+        let config = lock(state)
             .provider_requests
             .get(&model.provider)
             .cloned()
             .unwrap_or_default();
-        let env = self
-            .provider_env(&model.provider)
-            .map_err(StorageError::into_callback)?;
-        let key = self
-            .auth_storage
+        let env = Self::provider_env_from(auth_storage, &model.provider).map_err(StorageError::into_callback)?;
+        let api_key_from_auth_storage = auth_storage
             .get_api_key(
                 &model.provider,
                 GetApiKeyOptions {
-                    include_fallback: false,
+                    include_fallback: config.auth_header && config.api_key.is_none(),
                     throw_on_refresh_failure: true,
                 },
             )
             .await
             .map_err(StorageError::into_callback)?;
-        let key = match key {
+        if api_key_from_auth_storage.is_none() && auth_storage.has(&model.provider) {
+            return Ok(ResolvedRequestAuth::Err {
+                error: js_format!(
+                    "Credential for \"{}\" in auth.json resolved to no API key",
+                    model.provider
+                ),
+            });
+        }
+        let key = match api_key_from_auth_storage {
             Some(key) => Some(key),
             None => config
                 .api_key
@@ -420,9 +518,8 @@ impl ModelRegistry {
                 .transpose()
                 .map_err(|error| CallbackError::new(error.message().clone()))?,
         };
-        // Frozen712 awaits the key before732 reads model headers. A key
-        // callback can replace the model headers without replacing this config.
-        let model_headers = lock(&self.state)
+
+        let model_headers = lock(state)
             .model_headers
             .get(&format!("{}:{}", model.provider, model.id))
             .cloned();
@@ -433,24 +530,23 @@ impl ModelRegistry {
             .into_iter()
             .map(|(name, value)| (name, Some(value)))
             .collect();
-        for (raw, description) in [
-            (config.headers.as_ref(), js_format!("provider \"{}\"", model.provider)),
-            (
-                model_headers.as_ref(),
-                js_format!("model \"{}/{}\"", model.provider, model.id),
-            ),
-        ] {
-            if let Some(raw) = raw {
-                for (name, value) in raw {
-                    let resolved = resolve_config_value_or_throw(
-                        value,
-                        &js_format!("{} header \"{}\"", description, name),
-                        env.as_ref(),
-                    )
-                    .map_err(|error| CallbackError::new(error.message().clone()))?;
-                    headers.insert(name.clone(), Some(resolved));
-                }
-            }
+        let resolved_model_headers = resolve_headers_or_throw(
+            model_headers.as_ref(),
+            &js_format!("model \"{}/{}\"", model.provider, model.id),
+            env.as_ref(),
+            None,
+        )?;
+        let resolved_provider_headers = resolve_headers_or_throw(
+            config.headers.as_ref(),
+            &js_format!("provider \"{}\"", model.provider),
+            env.as_ref(),
+            model_headers.as_ref(),
+        )?;
+        if let Some(provider_headers) = resolved_provider_headers {
+            headers.extend(provider_headers.into_iter().map(|(name, value)| (name, Some(value))));
+        }
+        if let Some(model_headers) = resolved_model_headers {
+            headers.extend(model_headers.into_iter().map(|(name, value)| (name, Some(value))));
         }
         if config.auth_header {
             let Some(key) = key.as_ref().filter(|key| !key.is_empty()) else {
@@ -469,15 +565,17 @@ impl ModelRegistry {
     fn load_models(&self) -> Result<(), CallbackError> {
         let config = self.load_custom_config();
         let mut state = lock(&self.state);
-        let providers = match config {
-            Ok(providers) => providers,
+        let (providers, pool_configs) = match config {
+            Ok(config) => config,
             Err(error) => {
                 state.error = Some(error);
-                JsObject::new()
+                (JsObject::new(), PoolConfigs::new())
             }
         };
         let providers = &providers;
+        state.disabled_providers = disabled_providers_from_config(providers);
         state.disabled_models = disabled_models_from_config(providers);
+        state.pool_configs = pool_configs;
         for (provider, config) in js_json::object_entries_lossless(providers) {
             let provider = provider.to_utf8().expect("provider identity validated");
             store_request_config(&mut state, &provider, config);
@@ -586,15 +684,36 @@ impl ModelRegistry {
             }
         }
         lock(&self.state).models = models;
+        self.rebuild_pools();
         Ok(())
     }
-    fn load_custom_config(&self) -> Result<JsObject, JsString> {
+    fn rebuild_pools(&self) {
+        let (models, pool_configs) = {
+            let state = lock(&self.state);
+            let models = state
+                .models
+                .iter()
+                .filter(|model| {
+                    model.provider != "pool"
+                        && !state.disabled_providers.contains(&model.provider)
+                        && !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            (models, state.pool_configs.clone())
+        };
+        let (pool_models, errors) = self.model_pools.configure(&pool_configs, &models);
+        let mut state = lock(&self.state);
+        state.pool_models = pool_models;
+        state.pool_error = (!errors.is_empty()).then(|| JsString::join(errors, "\n"));
+    }
+    fn load_custom_config(&self) -> Result<(JsObject, PoolConfigs), JsString> {
         let Some(path) = self.models_path.as_ref() else {
-            return Ok(JsObject::new());
+            return Ok((JsObject::new(), PoolConfigs::new()));
         };
         let os_path = js_json::encode_node_utf8(path);
         if !std::path::Path::new(&os_path).exists() {
-            return Ok(JsObject::new());
+            return Ok((JsObject::new(), PoolConfigs::new()));
         }
         let bytes = std::fs::read(os_path)
             .map_err(|error| self.load_error(pi_js_compat::node_fs::node_read_error(&error, path)))?;
@@ -616,7 +735,8 @@ impl ModelRegistry {
             .expect("validated providers")
             .clone();
         validate_config(&providers).map_err(|error| self.load_error(error))?;
-        Ok(providers)
+        let pool_configs = parse_pool_configs(&value).map_err(|error| self.load_error(error))?;
+        Ok((providers, pool_configs))
     }
     fn load_error(&self, error: JsString) -> JsString {
         js_format!(
@@ -631,8 +751,17 @@ impl ModelRegistry {
 
     pub fn register_provider(&self, provider: &str, config: ProviderConfigInput) -> Result<(), CallbackError> {
         validate_provider_config(provider, &config)?;
-        self.apply_provider_config(provider, &config)?;
-        lock(&self.state).registered.upsert(provider, config);
+        let merged = {
+            let mut state = lock(&self.state);
+            state.registered.upsert(provider, config);
+            state
+                .registered
+                .get(provider)
+                .cloned()
+                .ok_or_else(|| CallbackError::new("Registered provider configuration disappeared"))?
+        };
+        self.apply_provider_config(provider, &merged)?;
+        self.rebuild_pools();
         Ok(())
     }
     pub fn unregister_provider(&self, provider: &str) -> Result<(), CallbackError> {
@@ -720,6 +849,60 @@ impl ModelRegistry {
         }
         Ok(())
     }
+}
+
+fn resolve_headers_or_throw(
+    headers: Option<&IndexMap<String, JsString>>,
+    description: &JsString,
+    env: Option<&HashMap<String, JsString>>,
+    skip: Option<&IndexMap<String, JsString>>,
+) -> Result<Option<IndexMap<String, JsString>>, CallbackError> {
+    let Some(headers) = headers else {
+        return Ok(None);
+    };
+    let mut resolved = IndexMap::new();
+    for (name, value) in headers {
+        if skip.is_some_and(|skip| skip.contains_key(name)) {
+            continue;
+        }
+        let value = resolve_config_value_or_throw(value, &js_format!("{} header \"{}\"", description, name), env)
+            .map_err(|error| CallbackError::new(error.message().clone()))?;
+        resolved.insert(name.clone(), value);
+    }
+    Ok((!resolved.is_empty()).then_some(resolved))
+}
+
+fn disabled_providers_from_config(providers: &JsObject) -> HashSet<String> {
+    js_json::object_entries_lossless(providers)
+        .into_iter()
+        .filter(|(_, config)| config.get("disabled").and_then(JsValue::as_bool) == Some(true))
+        .map(|(provider, _)| provider.to_utf8().expect("models.json provider ID was validated"))
+        .collect()
+}
+
+fn parse_pool_configs(config: &JsValue) -> Result<PoolConfigs, JsString> {
+    let Some(pools) = config.get("pools").and_then(JsValue::as_object) else {
+        return Ok(PoolConfigs::new());
+    };
+    let mut result = PoolConfigs::new();
+    for (name, references) in js_json::object_entries_lossless(pools) {
+        let name = name
+            .to_utf8()
+            .map_err(|_| JsString::from("models.json pool name contains an unpaired UTF-16 unit"))?;
+        let references = references.as_array().expect("validated pool references");
+        let references = references
+            .iter()
+            .map(|reference| {
+                reference
+                    .as_string()
+                    .expect("validated pool member reference")
+                    .to_utf8()
+                    .map_err(|_| JsString::from("models.json pool member reference contains an unpaired UTF-16 unit"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        result.insert(name, references);
+    }
+    Ok(result)
 }
 
 fn disabled_models_from_config(providers: &JsObject) -> IndexMap<String, Vec<JsString>> {
@@ -1008,9 +1191,10 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
             .map(Vec::as_slice)
             .unwrap_or_default();
         if models.is_empty() {
-            if ["baseUrl", "headers", "compat"]
-                .iter()
-                .all(|key| config.get(key).is_none())
+            if config.get("disabled").and_then(JsValue::as_bool) != Some(true)
+                && ["baseUrl", "headers", "compat"]
+                    .iter()
+                    .all(|key| config.get(key).is_none())
                 && config.get("disabledModels").is_none()
                 && config
                     .get("modelOverrides")

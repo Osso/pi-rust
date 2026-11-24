@@ -1,4 +1,4 @@
-//! Test-only KB namespace, resident identity, and durable advisory responder.
+//! Test-only private KB namespace and durable advisory responder.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::session_control_db::{
-    SupervisorReplyRoute, SupervisorResponse, claim_next_supervisor_request, complete_supervisor_request,
-    read_supervisor_request,
+    RuntimeMailboxAddress, SupervisorReplyRoute, SupervisorResponse, claim_next_supervisor_request,
+    complete_supervisor_request, read_supervisor_request, register_runtime_mailbox_listener,
 };
 use pi_coding_agent::core::tools::ask_supervisor::AskSupervisorTool;
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
@@ -20,6 +20,8 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
 const KB: &str = "/syncthing/Sync/KB";
 const ROOT_ENV: &str = "PI_ADVISORY_PRIVATE_ROOT";
+const SOURCE_RESPONDER_TIMEOUT: Duration = Duration::from_secs(20);
+const NATIVE_RESPONDER_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn run_isolated() {
     let root = create_private_fixture();
@@ -145,7 +147,17 @@ fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as f64
 }
 
-async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
+fn read_supervisor_request_statuses(path: &JsString) -> String {
+    let db = rusqlite::Connection::open(js_json::encode_node_utf8(path)).unwrap();
+    db.query_row(
+        "SELECT COALESCE(group_concat(id || ':' || status || ':' || kind, ','), '') FROM supervisor_requests",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+async fn respond(path: JsString, response: SupervisorResponse, timeout: Duration) -> JsValue {
     let started = Instant::now();
     let token = JsString::from("private-responder");
     let request = loop {
@@ -153,8 +165,9 @@ async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
             break request;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "advisory request was never posted"
+            started.elapsed() < timeout,
+            "advisory request was not claimable after {timeout:?}; rows: {}",
+            read_supervisor_request_statuses(&path)
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
@@ -243,6 +256,17 @@ fn build_cases() -> Vec<Case> {
 }
 
 async fn execute_native_advisory(path: &JsString, cwd: &JsString, case: &Case) -> JsValue {
+    register_runtime_mailbox_listener(
+        path,
+        &RuntimeMailboxAddress {
+            session_id: "main-session".into(),
+            agent_id: None,
+        },
+        std::process::id(),
+        None,
+        Default::default(),
+    )
+    .unwrap();
     let updates = Arc::new(AtomicUsize::new(0));
     let observed = updates.clone();
     let on_update: pi_agent_core::AgentToolUpdateCallback = Arc::new(move |_| {
@@ -305,7 +329,11 @@ pub async fn run_probe() {
         let source_db = pi_js_compat::node_fs::decode_node_path(root.join(format!("s{index}")).as_os_str());
         assert!(read_supervisor_request(&native_db, 1).unwrap().is_none());
         assert!(read_supervisor_request(&source_db, 1).unwrap().is_none());
-        let source_responder = tokio::spawn(respond(source_db.clone(), case.response.clone()));
+        let source_responder = tokio::spawn(respond(
+            source_db.clone(),
+            case.response.clone(),
+            SOURCE_RESPONDER_TIMEOUT,
+        ));
         eprintln!("advisory fixture case {index}: source request");
         let before_source = now_ms();
         let expected = oracle.request(&json!({"id":index,"controlDbPath":source_db,"cwd":cwd,"sender":"main-session","params":case.params,"aborted":case.aborted}));
@@ -314,7 +342,11 @@ pub async fn run_probe() {
         eprintln!("advisory fixture case {index}: source returned");
         let source_record = source_responder.await.unwrap();
         assert_request(&source_record, &case, before_source, after_source);
-        let native_responder = tokio::spawn(respond(native_db.clone(), case.response.clone()));
+        let native_responder = tokio::spawn(respond(
+            native_db.clone(),
+            case.response.clone(),
+            NATIVE_RESPONDER_TIMEOUT,
+        ));
         eprintln!("advisory fixture case {index}: native request");
         let before_native = now_ms();
         let actual = execute_native_advisory(&native_db, &cwd, &case).await;

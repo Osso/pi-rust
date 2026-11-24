@@ -1080,7 +1080,11 @@ async fn generate_split_turn_summary(
     options: &CompactionSummaryOptions<'_>,
 ) -> Result<JsString, CompactionError> {
     let history_text = if preparation.messages_to_summarize.is_empty() {
-        JsString::from("No prior history.")
+        preparation
+            .previous_summary
+            .as_ref()
+            .map(strip_file_operations)
+            .unwrap_or_else(|| JsString::from("No prior history."))
     } else {
         generate_summary(&build_history_summary_options(preparation, options)).await?
     };

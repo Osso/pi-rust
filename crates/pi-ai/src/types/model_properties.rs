@@ -2,10 +2,21 @@
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use serde::{Serialize, Serializer};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ModelProperties {
     order: Vec<JsString>,
     extra: JsObject,
+    runtime_pool_owner_id: Option<u64>,
+}
+
+impl std::fmt::Debug for ModelProperties {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ModelProperties")
+            .field("order", &self.order)
+            .field("extra", &self.extra)
+            .finish()
+    }
 }
 
 impl PartialEq for ModelProperties {
@@ -20,12 +31,29 @@ impl ModelProperties {
         &self.extra
     }
 
+    /// Runtime-only owner tag for pool models; it is not serialized or compared.
+    pub fn runtime_pool_owner_id(&self) -> Option<u64> {
+        self.runtime_pool_owner_id
+    }
+
+    /// Attach a runtime-only owner tag to a model returned by a registry.
+    pub fn set_runtime_pool_owner_id(&mut self, owner_id: u64) {
+        self.runtime_pool_owner_id = Some(owner_id);
+    }
+
     pub(super) fn split(object: JsObject, fields: &[&str]) -> (JsObject, Self) {
         let order = object.keys().cloned().collect();
         let (known, extra) = object
             .into_iter()
             .partition(|(key, _)| fields.iter().any(|field| key == *field));
-        (known, Self { order, extra })
+        (
+            known,
+            Self {
+                order,
+                extra,
+                runtime_pool_owner_id: None,
+            },
+        )
     }
 
     pub fn decode<T: serde::de::DeserializeOwned>(
