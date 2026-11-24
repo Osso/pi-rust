@@ -68,8 +68,9 @@ force `trueColor` capabilities and initialize the `dark` theme.
 The extension selector displays at most 10 options, centers the selected option
 when possible, and displays `(selected/total)` only when the list is windowed.
 The user-message selector truncates its `Message N of M` metadata with the same
-terminal width used to render each message. Native boundary tests cover long,
-short, empty, scrolled and narrow cases.
+terminal width used to render each message. Native extension-list long/short/empty tests and the current-pin extension
+selector differential pass. The user-message metadata-width test and current-pin
+differential also pass.
 
 ## Behavioral notes / deviations
 
