@@ -31,12 +31,13 @@ struct AfterObservation {
 }
 
 struct ProgrammaticTool {
+    name: String,
     observations: Observations,
 }
 
 impl AgentTool for ProgrammaticTool {
     fn name(&self) -> &str {
-        "programmatic"
+        &self.name
     }
 
     fn description(&self) -> JsString {
@@ -100,7 +101,7 @@ struct ProgrammaticCallFixture {
     observations: Observations,
 }
 
-async fn setup_programmatic_call_fixture() -> ProgrammaticCallFixture {
+async fn setup_programmatic_call_fixture(no_supervisor: Option<bool>) -> ProgrammaticCallFixture {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap().to_owned();
     let observations = Observations::default();
@@ -194,12 +195,20 @@ async fn setup_programmatic_call_fixture() -> ProgrammaticCallFixture {
     settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
     let fixture = fixture_with_multi_agent(
         settings,
-        vec![Arc::new(ProgrammaticTool {
-            observations: observations.clone(),
-        })],
-        Some(vec!["programmatic".to_owned()]),
+        vec![
+            Arc::new(ProgrammaticTool {
+                name: "programmatic".to_owned(),
+                observations: observations.clone(),
+            }),
+            Arc::new(ProgrammaticTool {
+                name: "pyrun_eval".to_owned(),
+                observations: observations.clone(),
+            }),
+        ],
+        Some(vec!["programmatic".to_owned(), "pyrun_eval".to_owned()]),
         None,
         FixtureOverrides {
+            no_supervisor,
             cwd: Some(cwd.into()),
             extensions: Some(LoadExtensionsResult {
                 extensions: vec![extension],
@@ -246,7 +255,7 @@ fn result_text(result: &AgentToolResult) -> JsString {
 
 #[tokio::test]
 async fn programmatic_call_prepares_arguments_and_returns_block_error_results() {
-    let test = setup_programmatic_call_fixture().await;
+    let test = setup_programmatic_call_fixture(None).await;
     let success = call_programmatic_tool(&test.api, "input", "success-call")
         .await
         .expect("successful call result");
@@ -286,7 +295,7 @@ async fn programmatic_call_prepares_arguments_and_returns_block_error_results() 
 
 #[tokio::test]
 async fn programmatic_call_converts_execution_errors_and_runs_after_hook() {
-    let test = setup_programmatic_call_fixture().await;
+    let test = setup_programmatic_call_fixture(None).await;
     let failure = call_programmatic_tool(&test.api, "fail", "failure-call")
         .await
         .expect("execution failure must return an error result");
@@ -320,7 +329,20 @@ async fn programmatic_call_converts_execution_errors_and_runs_after_hook() {
 
 #[tokio::test]
 async fn programmatic_tool_call_checks_active_state_before_argument_validation() {
-    let test = setup_programmatic_call_fixture().await;
+    let test = setup_programmatic_call_fixture(None).await;
+    let self_call = test
+        .api
+        .call_tool(
+            "pyrun_eval".to_owned(),
+            JsValue::Object(JsObject::new()),
+            None,
+            Some("recursive-call".to_owned()),
+        )
+        .await
+        .expect_err("pi.tools.call must not invoke pyrun_eval recursively");
+    assert_eq!(self_call.message, "pyrun_eval cannot call itself through pi.tools.call");
+    assert!(test.observations.prepared.lock().unwrap().is_empty());
+
     let invalid = test
         .api
         .call_tool(
@@ -354,5 +376,27 @@ async fn programmatic_tool_call_checks_active_state_before_argument_validation()
         .expect_err("inactive tool call must fail before validation");
     assert_eq!(inactive.message, "Tool is not active: programmatic");
     assert!(test.observations.executed.lock().unwrap().is_empty());
+    test.fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn standalone_programmatic_call_rejects_disabled_tools_first() {
+    let test = setup_programmatic_call_fixture(Some(true)).await;
+    let error = test
+        .api
+        .call_tool(
+            "ask_supervisor".to_owned(),
+            JsValue::Object(JsObject::new()),
+            None,
+            None,
+        )
+        .await
+        .expect_err("standalone workers must reject disabled tools before lookup");
+
+    assert_eq!(
+        error.message,
+        "Tool ask_supervisor is unavailable in standalone worker mode"
+    );
+    assert!(test.observations.prepared.lock().unwrap().is_empty());
     test.fixture.session.dispose();
 }
