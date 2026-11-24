@@ -26,7 +26,7 @@ fn theme() -> Theme {
 }
 
 #[test]
-fn supervisor_message_rendering_has_no_horizontal_gap_after_the_label() {
+fn supervisor_message_renderer_does_not_insert_a_blank_line() {
     let message = CustomMessageValue {
         custom_type: "supervisor".into(),
         content: CustomMessageContent::Text("body".into()),
@@ -41,8 +41,9 @@ fn supervisor_message_rendering_has_no_horizontal_gap_after_the_label() {
         .iter()
         .map(strip_ansi)
         .collect::<Vec<_>>();
-    assert_eq!(rendered.len(), 1);
-    assert!(rendered[0].contains("[Supervisor]body"), "{rendered:?}");
+    assert_eq!(rendered.len(), 2, "{rendered:?}");
+    assert!(rendered[0].contains("[Supervisor]"), "{rendered:?}");
+    assert!(rendered[1].contains("body"), "{rendered:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]

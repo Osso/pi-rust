@@ -829,7 +829,7 @@ async fn goal_work_sends_one_pending_prompt_until_agent_start() {
 
     harness.run_agent_start().await;
     harness.idle.store(true, Ordering::SeqCst);
-    harness.run_command("pause needs review").await;
+    harness.run_command("pause").await;
     harness.run_command("resume").await;
     assert_eq!(harness.records.lock().unwrap().user_messages.len(), 2);
 }
@@ -889,6 +889,13 @@ async fn restored_mission_does_not_replace_a_running_working_goal() {
     std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
     let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
     manager.append_message(assistant_message("start", "stop")).unwrap();
+    let control_db = JsString::from(directory.path().join("control.sqlite").display().to_string());
+    manager
+        .set_metadata_control_db_path(
+            Some(&control_db),
+            pi_coding_agent::core::session_manager::SetMetadataControlDbPathOptions::default(),
+        )
+        .unwrap();
     manager
         .set_session_goal_json(
             &r#"{"objective":"Ship the parser","branch":"main","createdAt":"2026-11-24T00:00:00.000Z","continuationTurns":0}"#.into(),
@@ -903,12 +910,18 @@ async fn restored_mission_does_not_replace_a_running_working_goal() {
         instructions: "continue".to_owned().into(),
         reason: "work remains".to_owned().into(),
     };
-    let reopened = SessionManager::open(
+    let mut reopened = SessionManager::open(
         &manager.get_session_file().cloned().expect("session path"),
         Some(&session_dir),
         None,
     )
     .unwrap();
+    reopened
+        .set_metadata_control_db_path(
+            Some(&control_db),
+            pi_coding_agent::core::session_manager::SetMetadataControlDbPathOptions::default(),
+        )
+        .unwrap();
     let restarted = harness_with_session(cwd, decision, reopened).await;
 
     restarted.run_session_start().await;
