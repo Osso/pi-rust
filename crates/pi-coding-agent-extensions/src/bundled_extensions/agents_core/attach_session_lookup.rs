@@ -215,5 +215,9 @@ fn path_as_js_string(path: &Path) -> JsString {
 }
 
 fn directory_entry_error(path: &JsString, error: std::io::Error) -> HandlerError {
-    HandlerError::new(js_format!("Could not read attachable session path {}: {}", path, error))
+    HandlerError::new(js_format!(
+        "Could not read attachable session path {}: {}",
+        path,
+        error.to_string()
+    ))
 }

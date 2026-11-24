@@ -733,7 +733,7 @@ fn load_attach_session_target(
         let restored_path = match control_db_path.as_ref() {
             Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
                 .map_err(|error| HandlerError::new(error.message().clone()))?,
-            None => path,
+            None => path.clone(),
         };
         if std::fs::metadata(pi_js_compat::js_json::encode_node_utf8(&restored_path)).is_err() {
             return Ok(Err(js_format!("Could not attach session: no transcript at {}.", path)));
@@ -756,7 +756,6 @@ fn load_attach_session_target(
             session_id: session.get_session_id().to_owned(),
         }));
     }
-    let control_db_path = ctx.control_db_path()?;
     let control_db_path = ctx.control_db_path()?;
     let sessions = if let Some(session_id) = selectors.2.as_ref() {
         find_attach_sessions_by_id(session_id, Some(&session_dir), control_db_path.as_ref())?
