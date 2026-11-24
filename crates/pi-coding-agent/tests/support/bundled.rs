@@ -394,6 +394,22 @@ pub fn compacted_session_with_custom_entry(
     manager.append_message(after).expect("append later message");
     let session_file = manager.get_session_file().cloned().expect("persisted session path");
     let reopened = SessionManager::open(&session_file, None, None).expect("reopen compacted session");
+    let history = pi_coding_agent::core::session_history::read_session_history_reverse(
+        reopened.get_branch(None),
+        reopened.get_session_file().cloned(),
+    )
+    .collect::<Result<Vec<_>, _>>()
+    .expect("read reopened session history");
+    assert!(
+        history.iter().any(|entry| {
+            matches!(
+                entry.known().as_deref(),
+                Some(pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom))
+                    if &custom.custom_type == custom_type
+            )
+        }),
+        "compacted test session must retain {custom_type} in full history; entries: {history:?}"
+    );
     Arc::new(Mutex::new(reopened))
 }
 
