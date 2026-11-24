@@ -196,7 +196,7 @@ async function run(request) {
 		? SettingsManager.inMemory({
 				compaction: {
 					enabled: false,
-					keepRecentTokens: 1,
+					keepRecentMessages: 1,
 					...([
 						"threshold-trailing",
 						"next-turn-threshold",

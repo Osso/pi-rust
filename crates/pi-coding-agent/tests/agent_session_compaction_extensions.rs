@@ -1166,7 +1166,7 @@ async fn background_compaction_cache_uses_the_compaction_hook() {
 #[tokio::test]
 async fn cancelled_background_compaction_still_emits_the_final_end_event() {
     let env = env_with(
-        json!({"enabled": false, "reserveTokens": 0}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|_| {
             Some(CompactionEventResult {
@@ -1209,7 +1209,12 @@ async fn cancelled_background_compaction_still_emits_the_final_end_event() {
 
 #[tokio::test]
 async fn disabled_background_generation_without_extension_result_never_calls_provider_like_frozen() {
-    let env = env_with(json!({"enabled": false, "reserveTokens": 0}), None, None).await;
+    let env = env_with(
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        None,
+    )
+    .await;
     append_usage_anchor(&env.session, 80000.0);
     env.faux.set_responses(vec![background_tool_use_response().into()]);
     env.session.prompt("first", Default::default()).await.expect("prompt");
@@ -1236,7 +1241,7 @@ async fn disabled_background_generation_without_extension_result_never_calls_pro
 #[tokio::test]
 async fn cancelling_background_compaction_waits_for_final_handler_settlement_like_frozen() {
     let env = env_with(
-        json!({"enabled": false, "reserveTokens": 0}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|_| {
             Some(CompactionEventResult {
@@ -1287,7 +1292,7 @@ async fn cancelling_background_compaction_waits_for_final_handler_settlement_lik
 #[tokio::test]
 async fn ready_background_cache_installs_from_an_ancestor_and_preserves_new_tail_like_frozen() {
     let env = env_with(
-        json!({"enabled": false, "reserveTokens": 0}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {

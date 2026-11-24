@@ -333,9 +333,30 @@ async function runModelCycle(request, context) {
 	return results;
 }
 
-async function runBackgroundScenario(request, context) {
-	const { runner, session, sessionManager, requestedProviders } = context;
+function seedBackgroundCompactionSession(sessionManager, agent) {
+	sessionManager.appendMessage({
+		role: "user",
+		content: "older message to compact",
+		timestamp: 0,
+	});
+	sessionManager.appendMessage(
+		fauxAssistantMessage("assistant response to compact"),
+	);
+	for (let index = 0; index < 4; index++) {
+		sessionManager.appendMessage({
+			role: "user",
+			content: `newer request ${index}`,
+			timestamp: index + 1,
+		});
+	}
+	sessionManager.appendMessage(fauxAssistantMessage("latest answer"));
+	agent.state.messages = sessionManager.buildSessionContext().messages;
+}
 
+async function runBackgroundScenario(request, context) {
+	const { runner, session, sessionManager, requestedProviders, agent } = context;
+
+	seedBackgroundCompactionSession(sessionManager, agent);
 	const events = [];
 	let finish;
 	let release;
