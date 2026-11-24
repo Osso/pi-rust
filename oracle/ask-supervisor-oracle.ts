@@ -23,6 +23,13 @@ type RuntimeMailboxApi = {
 		pid: number,
 	): unknown;
 };
+type ProjectResolverApi = {
+	DEFAULT_SUPERVISOR_KB_DIR: string;
+	resolveSupervisorProjectForCwd(cwd: string, kbDir: string): string;
+};
+type AvailabilityApi = {
+	ensureSupervisorAvailable(input: { controlDbPath: string }): Promise<unknown>;
+};
 async function loadSibling(relative: string): Promise<unknown> {
 	const source = process.argv[2];
 	if (!source)
@@ -54,6 +61,22 @@ void runOracle(async (module, request) => {
 		process.pid,
 	);
 	process.stderr.write("ask-supervisor oracle registered requester mailbox\n");
+	const projectResolver = (await loadSibling("../../supervisor/project-resolver.ts")) as ProjectResolverApi;
+	const projectId = projectResolver.resolveSupervisorProjectForCwd(
+		request.cwd as string,
+		projectResolver.DEFAULT_SUPERVISOR_KB_DIR,
+	);
+	process.stderr.write(`ask-supervisor oracle resolved project ${projectId}\n`);
+	const availability = (await loadSibling("../../supervisor/ensure-running.ts")) as AvailabilityApi;
+	try {
+		const address = await availability.ensureSupervisorAvailable({
+			controlDbPath: request.controlDbPath as string,
+		});
+		process.stderr.write(`ask-supervisor oracle resolved Supervisor ${JSON.stringify(address)}\n`);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		process.stderr.write(`ask-supervisor oracle availability error ${message}\n`);
+	}
 	try {
 		process.stderr.write("ask-supervisor oracle executing tool\n");
 		const result = await (module as unknown as ToolApi)
