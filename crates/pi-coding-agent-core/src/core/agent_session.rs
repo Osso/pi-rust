@@ -2503,6 +2503,17 @@ impl AgentSession {
                 })
             }));
         }
+        let settings = lock(&self.inner.settings_manager).get_merged_settings();
+        let session_id = self.session_id();
+        let is_supervisor_session = settings
+            .get("supervisor")
+            .and_then(JsValue::as_object)
+            .and_then(|supervisor| supervisor.get("sessionId"))
+            .and_then(JsValue::as_string)
+            .is_some_and(|supervisor_session_id| supervisor_session_id == &session_id);
+        if is_supervisor_session {
+            return None;
+        }
         let session = self.clone();
         let event = event.clone();
         Some(Arc::new(move || {
