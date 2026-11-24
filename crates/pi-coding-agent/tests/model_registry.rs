@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason};
-use pi_ai::utils::event_stream::create_assistant_message_event_stream;
+use pi_ai::utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream};
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ProviderConfigInput;
 use pi_coding_agent::core::model_registry::{ModelRegistry, ResolvedRequestAuth};
@@ -38,6 +38,50 @@ async fn registry(storage: Arc<AuthStorage>, models_path: Option<String>) -> Mod
         Some(path) => ModelRegistry::create((*storage).clone(), Some(path.into())).unwrap(),
         None => ModelRegistry::in_memory((*storage).clone()).unwrap(),
     }
+}
+
+async fn registry_with_pool_members(
+    label: &str,
+    api: &str,
+    members: &[(&str, &str, &str)],
+) -> (PathBuf, ModelRegistry) {
+    let dir = temp_dir(label);
+    let path = dir.join("models.json");
+    let mut providers = Map::new();
+    let references: Vec<_> = members
+        .iter()
+        .map(|(provider, id, _)| format!("{provider}/{id}"))
+        .collect();
+    for (provider, id, api_key) in members {
+        providers.insert(
+            (*provider).to_owned(),
+            json!({
+                "api": api,
+                "baseUrl": format!("https://{provider}.example.test/v1"),
+                "apiKey": api_key,
+                "models": [{"id": id}]
+            }),
+        );
+    }
+    fs::write(
+        &path,
+        json!({"providers": providers, "pools": {"flash": references}}).to_string(),
+    )
+    .unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    (dir, registry)
+}
+
+fn pool_context() -> Context {
+    Context {
+        system_prompt: None,
+        messages: Vec::new(),
+        tools: None,
+    }
+}
+
+fn stream_pool(pool: Model, options: SimpleStreamOptions) -> AssistantMessageEventStream {
+    pi_ai::compat::stream_simple(pool, pool_context(), options).unwrap()
 }
 
 fn test_model(id: &str) -> Model {
@@ -322,6 +366,26 @@ async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
             .map(|member| member.max_tokens)
             .fold(f64::INFINITY, f64::min)
     );
+    let common_input = members[0]
+        .input
+        .iter()
+        .copied()
+        .filter(|modality| members.iter().all(|member| member.input.contains(modality)))
+        .collect::<Vec<_>>();
+    assert_eq!(pool.input, common_input);
+    assert_eq!(pool.reasoning, members.iter().all(|member| member.reasoning));
+    assert_eq!(pool.cost.rates, members[0].cost.rates);
+    assert_eq!(pool.cost.properties, members[0].cost.properties);
+    let member_levels = members
+        .iter()
+        .map(pi_ai::models::get_supported_thinking_levels)
+        .collect::<Vec<_>>();
+    let common_levels = member_levels[0]
+        .iter()
+        .copied()
+        .filter(|level| member_levels.iter().all(|supported| supported.contains(level)))
+        .collect::<Vec<_>>();
+    assert_eq!(pi_ai::models::get_supported_thinking_levels(&pool), common_levels);
     assert!(registry.has_configured_auth(&pool).unwrap());
     assert!(registry.get_available().unwrap().contains(&pool));
     let member_message = AssistantMessage::empty("anthropic", "anthropic", "claude-opus-4-8", 1.0);
@@ -335,38 +399,23 @@ async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
 }
 
 #[tokio::test]
-async fn pool_stream_rotates_on_quota_before_output_and_uses_member_auth() {
-    const API: &str = "pool-fixture-api";
-    let dir = temp_dir("pool-stream");
-    let path = dir.join("models.json");
-    fs::write(
-        &path,
-        json!({
-            "providers": {
-                "pool-first": {
-                    "api": API,
-                    "baseUrl": "https://first.example.test/v1",
-                    "apiKey": "first-member-key",
-                    "models": [{"id": "first-model"}]
-                },
-                "pool-second": {
-                    "api": API,
-                    "baseUrl": "https://second.example.test/v1",
-                    "apiKey": "second-member-key",
-                    "models": [{"id": "second-model"}]
-                }
-            },
-            "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
-        })
-        .to_string(),
+async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members() {
+    const API: &str = "pool-rotation-fixture-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-rotation",
+        API,
+        &[
+            ("pool-first", "first-model", "first-member-key"),
+            ("pool-second", "second-model", "second-member-key"),
+            ("pool-third", "third-model", "third-member-key"),
+        ],
     )
-    .unwrap();
+    .await;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&calls);
-    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
     registry
         .register_provider(
-            "pool-stream-fixture",
+            "pool-rotation-fixture",
             ProviderConfigInput {
                 api: Some(API.to_owned()),
                 stream_simple: Some(Arc::new(move |model, _context, options| {
@@ -382,9 +431,173 @@ async fn pool_stream_rotates_on_quota_before_output_and_uses_member_auth() {
                     sender.push(AssistantMessageEvent::Start {
                         partial: message.clone(),
                     });
+                    match model.provider.as_str() {
+                        "pool-first" => {
+                            message.stop_reason = StopReason::Error;
+                            message.error_message = Some("insufficient_quota".into());
+                            sender.push(AssistantMessageEvent::Error {
+                                reason: ErrorReason::Error,
+                                error: message,
+                            });
+                        }
+                        "pool-second" => {
+                            message.stop_reason = StopReason::Error;
+                            message.error_message = Some("rate limit exceeded".into());
+                            sender.push(AssistantMessageEvent::Error {
+                                reason: ErrorReason::Error,
+                                error: message,
+                            });
+                        }
+                        _ => sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        }),
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let pool = registry.find("pool", "flash").unwrap();
+    let mut options = SimpleStreamOptions::default();
+    options.stream.request.api_key = Some("pool-key-must-not-leak".into());
+    let stream = pi_ai::compat::stream_simple(
+        pool.clone(),
+        Context {
+            system_prompt: None,
+            messages: Vec::new(),
+            tools: None,
+        },
+        options,
+    )
+    .unwrap();
+    let result = stream.result().await.unwrap();
+    assert_eq!(result.provider, "pool-third");
+    assert_eq!(result.model, "third-model");
+
+    let next_stream = pi_ai::compat::stream_simple(
+        pool,
+        Context {
+            system_prompt: None,
+            messages: Vec::new(),
+            tools: None,
+        },
+        SimpleStreamOptions::default(),
+    )
+    .unwrap();
+    let next_result = next_stream.result().await.unwrap();
+    assert_eq!(next_result.provider, "pool-third");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            ("pool-first".to_owned(), Some("first-member-key".into())),
+            ("pool-second".to_owned(), Some("second-member-key".into())),
+            ("pool-third".to_owned(), Some("third-member-key".into())),
+            ("pool-third".to_owned(), Some("third-member-key".into())),
+        ]
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited() {
+    const API: &str = "pool-all-rate-limited-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-all-rate-limited",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-all-rate-limited-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    message.stop_reason = StopReason::Error;
+                    message.error_message = Some("rate limit exceeded".into());
+                    message.retry_after_ms = Some(if model.provider == "pool-first" {
+                        20_000.0
+                    } else {
+                        40_000.0
+                    });
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Error {
+                        reason: ErrorReason::Error,
+                        error: message,
+                    });
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let pool = registry.find("pool", "flash").unwrap();
+    let first = stream_pool(pool.clone(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.provider, "pool");
+    assert!(
+        first
+            .error_message
+            .as_ref()
+            .unwrap()
+            .to_utf8()
+            .unwrap()
+            .contains("every member is rate limited")
+    );
+    assert!(first.retry_after_ms.is_some_and(|wait| wait > 0.0 && wait <= 20_000.0));
+
+    let next = stream_pool(pool, SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(next.provider, "pool");
+    assert!(next.retry_after_ms.is_some_and(|wait| wait > 0.0 && wait <= 20_000.0));
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap() {
+    const API: &str = "pool-retry-cap-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-retry-cap",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-retry-cap-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
                     if model.provider == "pool-first" {
                         message.stop_reason = StopReason::Error;
-                        message.error_message = Some("insufficient_quota".into());
+                        message.error_message = Some("temporary failure".into());
+                        message.retry_after_ms = Some(1_001.0);
                         sender.push(AssistantMessageEvent::Error {
                             reason: ErrorReason::Error,
                             error: message,
@@ -404,28 +617,271 @@ async fn pool_stream_rotates_on_quota_before_output_and_uses_member_auth() {
 
     let pool = registry.find("pool", "flash").unwrap();
     let mut options = SimpleStreamOptions::default();
-    options.stream.request.api_key = Some("pool-key-must-not-leak".into());
-    let stream = pi_ai::compat::stream_simple(
-        pool,
-        Context {
-            system_prompt: None,
-            messages: Vec::new(),
-            tools: None,
-        },
-        options,
+    options.stream.request.max_retry_delay_ms = Some(1_000.0);
+    let first = stream_pool(pool.clone(), options.clone()).result().await.unwrap();
+    assert_eq!(first.provider, "pool-second");
+    let next = stream_pool(pool, options).result().await.unwrap();
+    assert_eq!(next.provider, "pool-second");
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second", "pool-second"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_stream_does_not_rotate_after_partial_output() {
+    const API: &str = "pool-partial-output-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-partial-output",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-partial-output-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    if model.provider == "pool-first" {
+                        sender.push(AssistantMessageEvent::TextStart {
+                            content_index: 0,
+                            partial: message.clone(),
+                        });
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("insufficient_quota".into());
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let mut stream = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.unwrap());
+    }
+    let result = stream.result().await.unwrap();
+    assert_eq!(result.provider, "pool-first");
+    assert_eq!(
+        result.error_message.as_ref(),
+        Some(&JsString::from("insufficient_quota"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AssistantMessageEvent::TextStart { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AssistantMessageEvent::Error { .. }))
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_stream_reports_a_member_that_ends_without_a_final_event() {
+    const API: &str = "pool-missing-final-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-missing-final",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-missing-final-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if model.provider == "pool-first" {
+                        sender.push(AssistantMessageEvent::Start { partial: message });
+                        sender.end(None);
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let result = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "pool-first");
+    assert!(
+        result
+            .error_message
+            .as_ref()
+            .unwrap()
+            .to_utf8()
+            .unwrap()
+            .contains("provider stream ended without a final event")
+    );
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_stream_abort_reports_the_active_member_and_stops_fallback() {
+    use pi_js_compat::abort::AbortController;
+    use tokio::sync::oneshot;
+
+    const API: &str = "pool-abort-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-abort",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    let (started_sender, started_receiver) = oneshot::channel();
+    let started_sender = Arc::new(Mutex::new(Some(started_sender)));
+    let notify_started = Arc::clone(&started_sender);
+    registry
+        .register_provider(
+            "pool-abort-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    if model.provider == "pool-first" {
+                        if let Some(started) = notify_started.lock().unwrap().take() {
+                            let _ = started.send(());
+                        }
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let controller = AbortController::new();
+    let mut options = SimpleStreamOptions::default();
+    options.stream.request.signal = Some(controller.signal());
+    let mut stream = stream_pool(registry.find("pool", "flash").unwrap(), options);
+    started_receiver.await.unwrap();
+    controller.abort(None);
+    while let Some(event) = stream.next().await {
+        let _ = event.unwrap();
+    }
+    let result = stream.result().await.unwrap();
+    assert_eq!(result.provider, "pool-first");
+    assert_eq!(result.stop_reason, StopReason::Aborted);
+    assert_eq!(result.error_message.as_ref(), Some(&JsString::from("Request aborted")));
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_without_authenticated_members_returns_a_clear_error() {
+    let dir = temp_dir("pool-no-auth");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({"providers": {}, "pools": {"flash": ["anthropic/claude-opus-4-8", "openai/gpt-5.5"]}}).to_string(),
     )
     .unwrap();
-    let result = stream.result().await.unwrap();
-
-    assert_eq!(result.provider, "pool-second");
-    assert_eq!(result.model, "second-model");
-    assert_eq!(
-        *calls.lock().unwrap(),
-        vec![
-            ("pool-first".to_owned(), Some("first-member-key".into())),
-            ("pool-second".to_owned(), Some("second-member-key".into()))
-        ]
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    let result = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "pool");
+    assert!(
+        result
+            .error_message
+            .as_ref()
+            .unwrap()
+            .to_utf8()
+            .unwrap()
+            .contains("no eligible members available")
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_configuration_skips_empty_and_unresolved_pools_and_keeps_resolved_members() {
+    let dir = temp_dir("pool-config-errors");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({
+            "providers": {},
+            "pools": {
+                "empty": [],
+                "missing": ["missing-provider/missing-model"],
+                "partial": ["missing-provider/missing-model", "anthropic/claude-opus-4-8"],
+                "nested": ["pool/partial"]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+
+    assert!(registry.find("pool", "empty").is_none());
+    assert!(registry.find("pool", "missing").is_none());
+    assert!(registry.find("pool", "nested").is_none());
+    assert!(registry.find("pool", "partial").is_some());
+    let error = registry.get_error().unwrap().to_utf8().unwrap();
+    assert!(error.contains("Pool \"empty\": no members resolve"));
+    assert!(error.contains("Pool \"missing\": no members resolve"));
+    assert!(error.contains("Pool \"nested\": no members resolve"));
     fs::remove_dir_all(dir).unwrap();
 }
 
