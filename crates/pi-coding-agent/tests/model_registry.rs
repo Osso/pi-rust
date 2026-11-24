@@ -465,6 +465,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
                         "pool-second" => {
                             message.stop_reason = StopReason::Error;
                             message.error_message = Some("rate limit exceeded".into());
+                            message.retry_after_ms = Some(5.0);
                             sender.push(AssistantMessageEvent::Error {
                                 reason: ErrorReason::Error,
                                 error: message,
@@ -500,7 +501,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     assert_eq!(result.model, "third-model");
 
     let next_stream = pi_ai::compat::stream_simple(
-        pool,
+        pool.clone(),
         Context {
             system_prompt: None,
             messages: Vec::new(),
@@ -511,12 +512,20 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     .unwrap();
     let next_result = next_stream.result().await.unwrap();
     assert_eq!(next_result.provider, "pool-third");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let expired_result = stream_pool(pool, SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(expired_result.provider, "pool-third");
     assert_eq!(
         *calls.lock().unwrap(),
         vec![
             ("pool-first".to_owned(), Some("first-member-key".into())),
             ("pool-second".to_owned(), Some("second-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
+            ("pool-third".to_owned(), Some("third-member-key".into())),
+            ("pool-second".to_owned(), Some("second-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
         ]
     );
@@ -935,6 +944,23 @@ async fn pool_configuration_skips_empty_and_unresolved_pools_and_keeps_resolved_
     assert!(error.contains("Pool \"missing\": no members resolve"));
     assert!(error.contains("Pool \"nested\": no members resolve"));
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_configuration_rejects_non_array_and_non_string_member_lists() {
+    for (label, pools) in [
+        ("pool-members-not-array", json!({"flash": "provider/model"})),
+        ("pool-member-not-string", json!({"flash": [42]})),
+    ] {
+        let dir = temp_dir(label);
+        let path = dir.join("models.json");
+        fs::write(&path, json!({"providers": {}, "pools": pools}).to_string()).unwrap();
+        let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+
+        assert!(registry.get_error().is_some());
+        assert!(registry.find("pool", "flash").is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[tokio::test]
