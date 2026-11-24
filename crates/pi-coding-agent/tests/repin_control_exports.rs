@@ -129,6 +129,134 @@ fn live_agent_ids_track_owned_peer_process_lifetime() {
 }
 
 #[test]
+fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() {
+    let t = tempfile::tempdir().unwrap();
+    let source_db = t
+        .path()
+        .join("source.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_db = t
+        .path()
+        .join("native.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let recipient = RuntimeMailboxAddress {
+        session_id: "listener-session".into(),
+        agent_id: None,
+    };
+    let session_path = JsString::from("/fixture/listener-session.jsonl");
+    let pid = std::process::id();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    call(
+        &mut ts,
+        "registerRuntimeMailboxListener",
+        json!([source_db.clone(), recipient.clone(), pid, session_path.clone()]),
+    );
+    let source_listener = call(
+        &mut ts,
+        "readRuntimeMailboxListener",
+        json!([source_db.clone(), recipient.clone()]),
+    );
+    let rust_listener = read_runtime_mailbox_listener(&source_db, &recipient).unwrap().unwrap();
+    assert_eq!(js_json::to_value(&rust_listener).unwrap(), source_listener);
+    let source_list = call(&mut ts, "listRuntimeMailboxListeners", json!([source_db.clone()]));
+    assert_eq!(
+        js_json::to_value(&list_runtime_mailbox_listeners(&source_db).unwrap()).unwrap(),
+        source_list
+    );
+
+    assert_eq!(
+        call(
+            &mut ts,
+            "retireRuntimeMailboxListener",
+            json!([source_db.clone(), recipient.clone(), pid + 1]),
+        ),
+        json!(false)
+    );
+    assert!(!retire_runtime_mailbox_listener(&source_db, &recipient, pid + 1).unwrap());
+    assert_eq!(
+        call(&mut ts, "listRuntimeMailboxListeners", json!([source_db.clone()]))[0]["pid"],
+        json!(pid)
+    );
+    assert!(retire_runtime_mailbox_listener(&source_db, &recipient, pid).unwrap());
+    assert!(
+        call(
+            &mut ts,
+            "readRuntimeMailboxListener",
+            json!([source_db.clone(), recipient.clone()])
+        )
+        .is_null()
+    );
+    assert!(
+        call(&mut ts, "listRuntimeMailboxListeners", json!([source_db.clone()]))
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let source_health = call(
+        &mut ts,
+        "readSessionHealth",
+        json!([source_db.clone(), recipient.session_id.clone()]),
+    );
+    let rust_health = read_session_health(&source_db, &recipient.session_id).unwrap().unwrap();
+    assert_eq!(source_health["checkStatus"], json!("dead"));
+    assert_eq!(source_health["pid"], json!(null));
+    assert_eq!(rust_health.pid, None);
+    assert_eq!(
+        rust_health.check_status,
+        crate::core::session_health::SessionCheckStatus::Dead
+    );
+
+    register_runtime_mailbox_listener(
+        &native_db,
+        &recipient,
+        pid,
+        Some(&session_path),
+        RuntimeMailboxRegistrationOptions::default(),
+    )
+    .unwrap();
+    let rust_listener = read_runtime_mailbox_listener(&native_db, &recipient).unwrap().unwrap();
+    let source_listener = call(
+        &mut ts,
+        "readRuntimeMailboxListener",
+        json!([native_db.clone(), recipient.clone()]),
+    );
+    assert_eq!(js_json::to_value(&rust_listener).unwrap(), source_listener);
+    let rust_list = list_runtime_mailbox_listeners(&native_db).unwrap();
+    assert_eq!(
+        js_json::to_value(&rust_list).unwrap(),
+        call(&mut ts, "listRuntimeMailboxListeners", json!([native_db.clone()]))
+    );
+
+    assert_eq!(
+        call(
+            &mut ts,
+            "retireRuntimeMailboxListener",
+            json!([native_db.clone(), recipient.clone(), pid]),
+        ),
+        json!(true)
+    );
+    assert!(read_runtime_mailbox_listener(&native_db, &recipient).unwrap().is_none());
+    assert!(list_runtime_mailbox_listeners(&native_db).unwrap().is_empty());
+    let source_health = call(
+        &mut ts,
+        "readSessionHealth",
+        json!([native_db.clone(), recipient.session_id.clone()]),
+    );
+    let rust_health = read_session_health(&native_db, &recipient.session_id).unwrap().unwrap();
+    assert_eq!(source_health["checkStatus"], json!("dead"));
+    assert_eq!(source_health["pid"], json!(null));
+    assert_eq!(rust_health.pid, None);
+    assert_eq!(
+        rust_health.check_status,
+        crate::core::session_health::SessionCheckStatus::Dead
+    );
+}
+#[test]
 fn transaction_enqueue_rolls_back_collision_and_publishes_only_committed_rows() {
     let t = tempfile::tempdir().unwrap();
     let db = t
