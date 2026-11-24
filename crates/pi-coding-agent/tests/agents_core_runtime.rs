@@ -2975,6 +2975,102 @@ async fn registration_exposes_the_source_tools_and_commands() {
     );
 }
 
+#[tokio::test]
+async fn child_spawn_does_not_mirror_lifecycle_notifications_into_the_child_mailbox() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child_session_dir = test._dir.path().join("child-sessions").display().to_string();
+    let mut child_session = SessionManager::create(
+        &JsString::from(&test.cwd),
+        Some(&JsString::from(&child_session_dir)),
+        None,
+    )
+    .expect("child session");
+    let control_db_path = JsString::from(&test.control_db_path);
+    child_session
+        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+        .expect("child control database");
+    child_session.persist_for_recovery().expect("persist child session");
+    let child_session_id = child_session.get_session_id().to_owned();
+    let requester = seed_child_named_under_parent(
+        &store,
+        &test,
+        "requester",
+        &child_session_id.to_utf8().expect("scalar session ID"),
+        "Requester",
+        "main".into(),
+        false,
+    );
+    let (_runner, ctx) = test_context_with_extensions(
+        &test,
+        Arc::new(Mutex::new(child_session)),
+        None,
+        Some(requester.id.to_utf8().expect("scalar requester ID")),
+        true,
+        Vec::new(),
+        Some(Arc::clone(&store)),
+    )
+    .await;
+    let options = MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        runtime_handles: Some(create_multi_agent_runtime_handles()),
+        ..Default::default()
+    };
+    let extension = load_extension_from_factory(
+        Arc::new(move |pi| {
+            let result = multi_agent_extension(pi, &options);
+            Box::pin(async move { result })
+        }),
+        &JsString::from(&test.cwd),
+        Arc::new(EventBusController::new()),
+        create_extension_runtime(),
+        &JsString::from("<first-party:agents-core>"),
+    )
+    .await
+    .expect("child agents-core extension");
+    let execute = extension
+        .read()
+        .tools
+        .get("spawn_agent")
+        .expect("spawn tool")
+        .definition
+        .execute
+        .clone();
+    assert!(
+        execute(
+            "invalid-consultation".to_owned(),
+            json!({"prompt": "work"}),
+            None,
+            None,
+            Some(ctx),
+            None
+        )
+        .await
+        .is_err(),
+        "child calls without explore type must fail"
+    );
+
+    let mut terminal_notice = empty_agent("consultation-notice");
+    terminal_notice.parent_id = Some(requester.id.clone());
+    terminal_notice.agent_type = "explore".into();
+    terminal_notice.lifecycle = AgentLifecycle::Completed;
+    terminal_notice.revision = 1;
+    terminal_notice.result = Some(AgentResult {
+        summary: Some("consultation result".into()),
+        file_refs: None,
+        duration_ms: None,
+        tool_call_id: None,
+    });
+    store
+        .publish_terminal_outbox_snapshot(&terminal_notice)
+        .expect("publish terminal notice");
+
+    let runtime_messages = list_runtime_mailbox_messages(&test.control_db_path).expect("runtime messages");
+    assert!(!runtime_messages.iter().any(|message| {
+        message.recipient.session_id == child_session_id && message.recipient.agent_id.as_ref() == Some(&requester.id)
+    }));
+}
+
 #[test]
 fn rename_agent_store_validates_before_lookup_and_requires_persistence() {
     let store = MultiAgentStore::new(MultiAgentStoreOptions::default());
