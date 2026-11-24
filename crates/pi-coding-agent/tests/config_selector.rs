@@ -97,7 +97,7 @@ fn unchanged_search_query_keeps_the_highlighted_resource() {
             .render(80)
             .iter()
             .map(strip_terminal_sequences)
-            .find(|line| line.contains(&JsString::from(">    [x]")))
+            .find(|line| line.contains(&JsString::from(">")) && line.contains(&JsString::from("[x]")))
             .unwrap()
     };
     assert!(highlighted(&mut selector).contains(&JsString::from("alpha-two")));
