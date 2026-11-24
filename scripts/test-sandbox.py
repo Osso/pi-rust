@@ -78,17 +78,25 @@ def reference_inputs():
 
 
 def pyrun_inputs():
-    # Existing differential tests invoke the installed JSONL runtime. Expose only
-    # that executable, its venv and its Python runtime, never host tool/config dirs.
+    # Console scripts are regular files; their shebang, not the launcher path,
+    # identifies the venv and standalone Python runtime that must be visible.
     executable = shutil.which("pyrun-jsonl")
     if not executable:
         return
     executable = Path(executable)
     yield executable
-    resolved = executable.resolve()
-    venv = resolved.parent.parent
-    yield venv
-    yield (venv / "bin/python").resolve().parent.parent
+    shebang = executable.read_text().splitlines()[0]
+    if not shebang.startswith("#!"):
+        raise RuntimeError("pyrun-jsonl must name its interpreter")
+    interpreter = Path(shebang.removeprefix("#!").strip())
+    if not interpreter.is_absolute():
+        raise RuntimeError("pyrun-jsonl must name an absolute interpreter")
+    yield interpreter.parent.parent
+    if interpreter.is_symlink():
+        target = interpreter.readlink()
+        if target.is_absolute():
+            yield target.parent.parent
+    yield interpreter.resolve().parent.parent
 
 
 def find_required_test_tools():

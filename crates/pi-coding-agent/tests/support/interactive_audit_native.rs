@@ -241,6 +241,141 @@ async fn native_audit_bash_renders_output_and_honors_interception() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_audit_user_bash_failures_are_reported_without_local_fallback() {
+    tokio::task::LocalSet::new().run_until(async {
+        use crate::core::extensions::types::{UserBashEvent, UserBashEventResult};
+
+        let runtime = crate::core::extensions::create_extension_runtime();
+        let temp = tempfile::tempdir().unwrap();
+        let handler_error_file = temp.path().join("handler-error-fallback");
+        let invalid_result_file = temp.path().join("invalid-result-fallback");
+        let empty_result_file = temp.path().join("empty-result-fallback");
+        let missing_exit_code_file = temp.path().join("missing-exit-code-fallback");
+        let handler_error_command =
+            JsString::from(format!("printf fallback > '{}'", handler_error_file.display()));
+        let invalid_result_command =
+            JsString::from(format!("printf fallback > '{}'", invalid_result_file.display()));
+        let empty_result_command =
+            JsString::from(format!("printf fallback > '{}'", empty_result_file.display()));
+        let missing_exit_code_command =
+            JsString::from(format!("printf fallback > '{}'", missing_exit_code_file.display()));
+
+        let handler_error_for_factory = handler_error_command.clone();
+        let invalid_result_for_factory = invalid_result_command.clone();
+        let empty_result_for_factory = empty_result_command.clone();
+        let missing_exit_code_for_factory = missing_exit_code_command.clone();
+        let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+            let handler_error_command = handler_error_for_factory.clone();
+            let invalid_result_command = invalid_result_for_factory.clone();
+            let empty_result_command = empty_result_for_factory.clone();
+            let missing_exit_code_command = missing_exit_code_for_factory.clone();
+            api.on_user_bash(
+                move |event: UserBashEvent,
+                      _context: crate::core::extensions::ExtensionContext|
+                      -> crate::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<UserBashEventResult>, HandlerError>,
+                > {
+                    let handler_error_command = handler_error_command.clone();
+                    let invalid_result_command = invalid_result_command.clone();
+                    let empty_result_command = empty_result_command.clone();
+                    let missing_exit_code_command = missing_exit_code_command.clone();
+                    Box::pin(async move {
+                        if event.command == handler_error_command {
+                            return Err(HandlerError::new("routing failed"));
+                        }
+                        if event.command == invalid_result_command {
+                            return Ok(Some(UserBashEventResult {
+                                operations: None,
+                                result: Some(pi_js_compat::js_json!({
+                                    "output": "invalid result",
+                                    "exitCode": null,
+                                    "cancelled": false,
+                                    "truncated": false,
+                                })),
+                            }));
+                        }
+                        if event.command == empty_result_command {
+                            return Ok(Some(UserBashEventResult::default()));
+                        }
+                        if event.command == missing_exit_code_command {
+                            return Ok(Some(UserBashEventResult {
+                                operations: None,
+                                result: Some(pi_js_compat::js_json!({
+                                    "output": "handled without exit code",
+                                    "cancelled": false,
+                                    "truncated": false,
+                                    "fullOutputPath": "/tmp/user-bash-result.log",
+                                })),
+                            }));
+                        }
+                        Ok(None)
+                    })
+                },
+            )
+            .unwrap();
+            Box::pin(async { Ok(()) })
+        });
+        let extension = crate::core::extensions::load_extension_from_factory(
+            factory,
+            &"/tmp".into(),
+            Arc::new(crate::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"<audit:user-bash-errors>".into(),
+        )
+        .await
+        .unwrap();
+        let loader = Arc::new(StaticResourceLoader {
+            extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        });
+        let (mode, _, _, _mode_temp) = build_mode_with_loader(loader, None).await;
+        mode.init().await.unwrap();
+
+        let errors = Arc::new(std::sync::Mutex::new(Vec::<(JsString, JsString)>::new()));
+        let error_sink = Arc::clone(&errors);
+        let _error_subscription = mode.session().extension_runner().on_error(Arc::new(move |error| {
+            error_sink
+                .lock()
+                .unwrap()
+                .push((error.event.clone(), error.error.clone()));
+        }));
+
+        mode.handle_bash_command(handler_error_command.clone(), false).await;
+        mode.handle_bash_command(invalid_result_command.clone(), false).await;
+        mode.handle_bash_command(empty_result_command.clone(), false).await;
+        mode.handle_bash_command(missing_exit_code_command.clone(), false).await;
+
+        assert!(!handler_error_file.exists());
+        assert!(!invalid_result_file.exists());
+        assert!(!empty_result_file.exists());
+        assert!(!missing_exit_code_file.exists());
+        assert_eq!(
+            *errors.lock().unwrap(),
+            vec![
+                ("user_bash".into(), "routing failed".into()),
+                (
+                    "user_bash".into(),
+                    "Invalid user_bash handler result: return undefined for local execution or exactly one valid { operations } or { result } object".into(),
+                ),
+                (
+                    "user_bash".into(),
+                    "Invalid user_bash handler result: return undefined for local execution or exactly one valid { operations } or { result } object".into(),
+                ),
+            ],
+        );
+        let chat = JsString::join(mode.chat_container.borrow_mut().render(120), "\n");
+        assert!(chat.contains("handled without exit code"), "{chat:?}");
+        mode.stop().unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_audit_manual_compaction_has_single_event_display_authority() {
     tokio::task::LocalSet::new()
         .run_until(async {

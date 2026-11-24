@@ -1005,6 +1005,11 @@ fn append_repairs_complete_and_discards_partial_unterminated_jsonl_tails() {
     for (index, original) in [(1, complete_tail), (2, partial_tail)] {
         let source_path = format!("{dir}/source-{index}.jsonl");
         fs::write(&source_path, &original).unwrap();
+        let source_opened = call(
+            &mut ts,
+            json!({"id":index,"mode":"open","path":source_path,"commands":[]}),
+        );
+        assert_eq!(source_opened["state"]["bytes"], original);
         let source_result = call(
             &mut ts,
             json!({"id":index,"mode":"open","path":source_path,
@@ -1013,7 +1018,10 @@ fn append_repairs_complete_and_discards_partial_unterminated_jsonl_tails() {
         let source_bytes = source_result["state"]["bytes"].as_str().unwrap();
 
         let native_path = format!("{dir}/native-{index}.jsonl");
-        fs::write(&native_path, original).unwrap();
+        fs::write(&native_path, &original).unwrap();
+        let opened = SessionManager::open(&native_path.as_str().into(), None, None).unwrap();
+        drop(opened);
+        assert_eq!(fs::read_to_string(&native_path).unwrap(), original);
         let mut manager = SessionManager::open(&native_path.as_str().into(), None, None).unwrap();
         manager.append_message(user("after tail")).unwrap();
         let native_bytes = fs::read_to_string(&native_path).unwrap();

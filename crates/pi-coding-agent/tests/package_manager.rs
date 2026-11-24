@@ -350,7 +350,11 @@ fn package_filters_apply_on_top_of_manifest_filters() {
         extensions: Some(vec!["!extensions/b.ts".to_owned().into()]),
         ..PackageFilter::default()
     };
-    let settings = FakeSettings::new(snapshot(vec![PackageSource::Filter(filter)]), Default::default(), false);
+    let settings = FakeSettings::new(
+        snapshot(vec![PackageSource::Filter(Box::new(filter))]),
+        Default::default(),
+        false,
+    );
     let manager = fixture.manager(settings);
 
     let resolved = futures_block(manager.resolve(None)).unwrap();
@@ -855,7 +859,7 @@ fn replaces_a_filtered_source_while_keeping_its_filters() {
         ..PackageFilter::default()
     };
     let settings = Arc::new(FakeSettings::new(
-        snapshot(vec![PackageSource::Filter(filter)]),
+        snapshot(vec![PackageSource::Filter(Box::new(filter))]),
         Default::default(),
         false,
     ));
@@ -883,10 +887,10 @@ fn lists_configured_packages_with_installed_paths() {
             PackageSource::Name("npm:user-pkg".to_owned().into()),
             PackageSource::Name("npm:user-missing".to_owned().into()),
         ]),
-        snapshot(vec![PackageSource::Filter(PackageFilter {
+        snapshot(vec![PackageSource::Filter(Box::new(PackageFilter {
             source: "npm:project-pkg".to_owned().into(),
             ..PackageFilter::default()
-        })]),
+        }))]),
         true,
     );
     let manager = fixture.manager(settings);

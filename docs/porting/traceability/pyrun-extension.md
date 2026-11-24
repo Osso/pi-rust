@@ -18,6 +18,13 @@ manifest lacking toolCallId still omits it; the bridge parser rejects that reque
 as frozen does. Wrong-typed/exotic identity shapes and random/SQLite OS-fault shapes
 are gaps under the repository parity policy; they are not new semantic approvals.
 
+Re-pin `258073c32`: `detached-bridge.ts` treats the parsed JSON as `unknown` and
+checks that it is a non-null, non-array object before reading fields. Rust's
+lossless JSON-to-request decode already rejects null, arrays, primitives and
+incomplete objects; `round_trips_a_durable_request_and_exact_identity_response`
+now checks those top-level shapes. The frozen request/response byte oracle requires
+Node 26.11.1 and is `UNVERIFIED-host` here (Node 26.13.0).
+
 ## detached-output
 
 `PyrunArtifactWriter` now owns runner progress and terminal writes. It writes an
@@ -43,6 +50,10 @@ one accumulator across polls and closes it on every return.
 frozen/native scenarios, including 60+60 console records, stream/status changes,
 truncation, terminal, timed flush and cancellation. Synchronous callback failures
 propagate; detached timer callback failures use the shared uncaught authority.
+
+Re-pin `258073c32`: the TypeScript delta only reorders imports and formats the
+constructor; no runtime behavior changed. The differential oracle requires Node
+26.11.1 and is `UNVERIFIED-host` here (Node 26.13.0).
 Runtime callback/timer races are a repository-policy gap.
 
 ## detached-evaluation-artifacts — re-pin `258073c32`
@@ -161,7 +172,8 @@ normalizers, session ID/name/path matching, scoped models/model selection, tool/
 command dispatch, compaction, restart, enqueue, custom handlers, executor caching,
 sandbox selection, background routing, mailbox handling and shutdown.
 
-`pyrun_registration` proves exact frozen prompt definition, missing/present command
+`pyrun_registration` proves exact frozen prompt definition, including the fresh
+unnamed versus persistent named `ctx` guidance, missing/present command
 registration, delayed argument parsing, non-persisted foreground execution,
 standalone/active-tool guards, custom prompt overrides (including empty values),
 custom handler disposal, metadata-only session names in a nondefault context DB,
@@ -194,7 +206,11 @@ status failures continue through the shared CallbackError carrier.
 | 23 core-1 + 5 core-2 + 20 extension Pyrun tests | `/tmp/bundled3-pyrun-integration2.log` |
 | named-session lifecycle, FIFO/cwd and JSON wire behavior after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-focused-final.log` |
 | real named/unnamed detached launch after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-named-lifecycle.log` |
-| bidirectional version-4 manifest, runner wire and socket key | `/tmp/pi-rust-repin2/ext-b/pyrun-differential-wire.log` |
+| bidirectional version-4 manifest, runner wire and socket key | `/tmp/pi-rust-repin2/ext-b/pyrun-final-differential.log` |
+| real `pyrun-jsonl` differential | `/tmp/pi-rust-repin2/ext-b/pyrun-final-real-runner-differential.log` |
+| installed Pyrun launcher starts inside the test sandbox | `/tmp/pi-rust-repin2/ext-b/pyrun-sandbox-launcher-test.log` |
+| strict Clippy for touched crates | `/tmp/pi-rust-repin2/ext-b/pyrun-final-clippy-no-deps.log` |
+| frozen oracle TypeScript check | `/tmp/pi-rust-repin2/ext-b/pyrun-oracle-typecheck.log` |
 | real runner, canonical runtime and registration integration | `/tmp/bundled3-pyrun-process-integration2.log` |
 | final eight runner cases and fresh foreground/detached launch | `/tmp/bundled3-runner-final.log` |
 | exact SQLite bridge request and three responses | `/tmp/bundled3-pyrun-bridge-both.log` |

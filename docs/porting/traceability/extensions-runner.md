@@ -66,7 +66,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 | `emitToolResult` | same patch merge; usage accepted but not returned | differential `dispatch`, `tool_result_usage_is_not_forwarded` |
 | `emitToolCall` | same last-result/block short-circuit; input patch applied between handlers | differential `dispatch`, `mutations` |
 | `emitToolGates`, `emitApprovalReviewers` | same, input patches applied | `gates_and_reviewers_patch_tool_input` |
-| `emitUserBash` | same first-result-wins | differential `dispatch` |
+| `emitUserBash` | first valid result wins; invalid results and handler failures report `user_bash` and propagate to the interactive caller, which stops before local fallback | differential `dispatch`; [user-bash result map](user-bash-result.md) |
 | `emitContext` | same chaining; abort races handler | differential `dispatch`, `errors`, cancellation test |
 | `emitBeforeProviderRequest` | same replacement chaining | differential `provider_request` |
 | Retired `emitBeforeProviderHeaders` / before_provider_headers | Deleted event/type/registry/API/dispatcher and SDK transform consumer | Exclusive old-only callbacks/output/assertions retired; zero frozen-package occurrences; other dispatch assertions retained |

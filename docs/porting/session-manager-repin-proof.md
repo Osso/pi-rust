@@ -1,10 +1,25 @@
 # Session-manager proof ledger
 
-**Historical scope:** full `packages/coding-agent/src/core/session-manager.ts` at frozen `4f9e6f8a4`; no live providers, deployment, push, outbound merges or child agents. Parent `de46a2789` was merged by the merge-train instruction. The old proof closes that baseline only. The `258073c32` coverage row is separate and remains open while its full re-pin delta is audited. [Current module trace](traceability/session-manager.md) · [contract](../specs/session-manager.md).
+**Historical scope:** full `packages/coding-agent/src/core/session-manager.ts` at frozen `4f9e6f8a4`; no live providers, deployment, push, outbound merges or child agents. Parent `de46a2789` was merged by the merge-train instruction. The old proof closes that baseline. The `258073c32` whole-module re-pin is closed by the storage6 section below. [Current module trace](traceability/session-manager.md) · [contract](../specs/session-manager.md).
+
+## Storage6 whole re-pin closure (2026-11-24)
+
+All 25 manager source commits and all 11 changed manager test files in `4f9e6f8a4..258073c32` were audited. Behavioral changes map to the group matrix in [traceability](traceability/session-manager.md#whole-re-pin-audit-at-258073c32-2026-11-24-closed). Type-only test/helper edits retain existing runtime behavior. The added open-only assertion from `partial-trailing-line.test.ts` is now explicit in the native reciprocal tail test.
+
+| Exact command (`CARGO_BUILD_JOBS=4`) | Result and artifact |
+|---|---|
+| `cargo test -p pi-coding-agent --test suite_session_1 repin_session_manager:: -- --nocapture` | 32/32 PASS; `/tmp/pi-rust-repin2/storage6/manager-repin-green.log` |
+| `cargo test -p pi-coding-agent --test suite_session_1 differential_session_manager:: -- --nocapture` | 9/9 PASS; `manager-differential-green.log` |
+| `cargo test -p pi-coding-agent --test session_manager_truthiness -- --nocapture` | 1/1 PASS, covering 14 frozen call sites; `manager-truthiness-green.log` |
+| `cargo test -p pi-coding-agent --test lossless_session_manager_io -- --nocapture` | 6/6 PASS; `manager-lossless-io-green.log` |
+| `cargo test -p pi-coding-agent-storage --lib -- --nocapture` | 14/14 PASS; `manager-storage-lib-green.log` |
+| `cargo test -p pi-coding-agent --test suite_session_1 repin_session_manager::append_repairs_complete_and_discards_partial_unterminated_jsonl_tails -- --exact --nocapture` | 1/1 PASS after adding frozen/native open-only byte assertions; `manager-tail-open-green.log` |
+
+The current merged tree emits one unrelated existing warning in `pi-coding-agent-extensions::native_user_extensions::claude_bridge::usage::UsageError.status`; it is not suppressed or changed here. Windows junction behavior remains `UNVERIFIED-host` on Linux. No new dependency, fallback or semantic deviation was added.
 
 ## Re-pin 258073c32 — storage5 status
 
-`5e44c5d3d` adds one-time per-root backfill and changes empty `listResumeSessionMetadata` results to `[]`. Commit `4084df93a` ports both behaviors. Current proof: `repin_session_storage` 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`) and `suite_core_4::repin_control_exports::resume_and_empty_candidate_queries_match_real_source_for_both_init_orders` 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill.ts` and `session-metadata.ts` coverage rows are done. The full `session-manager.ts` row remains todo; do not use the historical 77-test proof as whole current-pin acceptance.
+`5e44c5d3d` adds one-time per-root backfill and changes empty `listResumeSessionMetadata` results to `[]`. Commit `4084df93a` ports both behaviors. Current proof: `repin_session_storage` 33/33 (`/tmp/pi-rust-repin2/storage5/session-storage-backfill-postcommit.log`) and `suite_core_4::repin_control_exports::resume_and_empty_candidate_queries_match_real_source_for_both_init_orders` 1/1 (`/tmp/pi-rust-repin2/storage5/empty-resume-postcommit.log`). The `session-index-backfill.ts` and `session-metadata.ts` coverage rows are done. The full `session-manager.ts` row is closed by the storage6 whole re-pin audit above.
 
 ## Re-pin 258073c32 — append persistence lifecycle
 

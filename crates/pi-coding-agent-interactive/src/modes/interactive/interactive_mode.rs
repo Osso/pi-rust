@@ -7476,6 +7476,7 @@ impl InteractiveMode {
         let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
         *self.events.borrow_mut() = Some(event_sender);
         self.init().await?;
+        self.start_resumed_run_at_startup().await;
 
         let tmux_mode = Rc::clone(&self);
         tokio::task::spawn_local(async move {
@@ -8753,14 +8754,18 @@ impl InteractiveMode {
         use crate::core::extensions::types::UserBashEvent;
         let session = self.session();
         let cwd = session.session_manager().get_cwd().clone();
-        let interception = session
+        let interception = match session
             .extension_runner()
             .emit_user_bash(&UserBashEvent {
                 command: command.clone(),
                 exclude_from_context,
                 cwd,
             })
-            .await;
+            .await
+        {
+            Ok(interception) => interception,
+            Err(_) => return,
+        };
         let complete = interception
             .as_ref()
             .and_then(|event| event.result.as_ref())
@@ -10434,6 +10439,27 @@ impl InteractiveMode {
         }
     }
 
+    async fn start_resumed_run_at_startup(self: &Rc<Self>) {
+        let session = self.session();
+        let agent_start_signal = Arc::new(tokio::sync::Notify::new());
+        let signal_agent_start = Arc::clone(&agent_start_signal);
+        let subscription = session.subscribe(Arc::new(move |event| {
+            if matches!(event, AgentSessionEvent::Agent(AgentEvent::AgentStart)) {
+                signal_agent_start.notify_one();
+            }
+        }));
+        let mode = Rc::clone(self);
+        let continuation = tokio::task::spawn_local(async move {
+            mode.continue_interrupted_resumed_session().await;
+        });
+        // The source returns on AgentStart while the continuation promise keeps running.
+        tokio::select! {
+            _ = agent_start_signal.notified() => {}
+            _ = continuation => {}
+        }
+        session.unsubscribe(subscription);
+    }
+
     async fn continue_interrupted_resumed_session(&self) {
         let extension_requested_continuation = self.session().consume_resume_continuation_request();
         if !extension_requested_continuation
@@ -11467,7 +11493,8 @@ impl InteractiveMode {
 
     async fn restart_from_signal(&self) {
         self.theme_controller.borrow_mut().disable_auto_sync();
-        let result = self.runtime.clone().restart(None, true).await;
+        let notice = JsString::from("Pi restarted on SIGHUP. Continue the session.");
+        let result = self.runtime.clone().restart(Some(&notice), true).await;
         // `void this.restartProcess(...)`: a rejection is an uncaught exception.
         if let Err(error) = result {
             crate::utils::uncaught::throw_callback_uncaught(error);

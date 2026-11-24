@@ -150,4 +150,16 @@ VERIFIED: `self_restart` passes 25/25 (`/tmp/pi-rust-repin2/storage5/self-restar
 
 UNVERIFIED: the source/native default exec-in-place comparison did not reach its assertions because the frozen oracle requires Node v26.11.1 and this host ran v26.13.0 (`self-restart-self-restart-process-env.log`). No behavior claim follows from that environment failure.
 
-GAP: the new pinned SIGHUP held-turn end-to-end regression is not mirrored as a native interactive-process test. Existing marker persistence, continuation predicates, RPC restored-session continuation and default process-restart tests do not prove that exact interactive signal path. Keep the `self-restart.ts` row partial until that path is audited or classified.
+
+
+## Linux SIGHUP held-turn continuation (2026-11-24)
+
+VERIFIED: pinned `interactive-mode.ts` calls `restartProcess({ fromSignal: true, notice: "Pi restarted on SIGHUP. Continue the session." })` for SIGHUP; `restartProcess` forwards the notice to the runtime. The new native process test uses only a local provider and private `systemctl` stub.
+
+RED: before the notice fix, the process test observed the initial held request, sent SIGHUP, observed the provider connection close, then timed out without a continuation request. Native `restart_from_signal` passed `None`; it now passes the frozen notice literal. Log: `/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-test-diagnostic.log`.
+
+RED after the notice fix: the PTY showed the exact restart notice, but the process still returned to its prompt without a continuation request (`/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-after-notice-failure.log`). The second missing step was startup orchestration: frozen `InteractiveMode.run` calls `startResumedRunAtStartup` after initialization; native `InteractiveMode::run` had no equivalent call. Native now starts the restored-session continuation after initialization and waits for `AgentStart` or for no continuation to run.
+
+VERIFIED: the final native process test passes 1/1 (`/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-test-passed.log`). It holds the first local provider request, sends SIGHUP, confirms the old request closes, then observes a continuation request containing the restart notice and the original prompt once. The test server returns `end_turn`; the interactive process exits cleanly on SIGTERM. The existing startup-only in-place SIGHUP regression also passes 1/1 (`/tmp/pi-rust-repin2/storage6/self-restart-existing-sighup-test.log`). Related commits: `abad808ae` (process test), `219cca628` (notice), `4117497f4` (startup continuation), and `2d8ce5f1e` (source-equivalent prompt count assertion).
+
+UNVERIFIED-host: the Node v26.11.1 source/native exec-in-place oracle still cannot run on host Node v26.13.0; this host limitation does not change native SIGHUP process proof.

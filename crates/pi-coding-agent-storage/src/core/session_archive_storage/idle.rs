@@ -5,10 +5,11 @@ use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use pi_ai::request::CallbackError;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
 use rusqlite::Connection;
 
@@ -23,6 +24,7 @@ use crate::core::sqlite::{
     ControlDbError, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS, configure_read_only_sqlite_database,
     create_read_only_sqlite_database,
 };
+use crate::utils::lockfile::{LockError, LockErrorCode, LockGuard, LockOptions};
 use crate::utils::paths::{node_join, node_resolve};
 
 #[cfg(test)]
@@ -52,15 +54,97 @@ pub struct IdleSessionArchiveOptions {
     pub current_session_path: Option<JsString>,
 }
 
+type ClaimCheck = dyn Fn() -> Result<(), CallbackError> + Send + Sync;
+
 /// Runs blocking compression/IO off the caller's async executor thread.
 pub async fn archive_idle_session_transcripts(
     db: &JsString,
     options: IdleSessionArchiveOptions,
 ) -> Result<IdleSessionArchiveResult, CallbackError> {
+    let root = archive_root(&options)?;
+    if !exists(&root) {
+        return Ok(IdleSessionArchiveResult::default());
+    }
+    let compromised = Arc::new(Mutex::new(None::<LockError>));
+    let callback_state = Arc::clone(&compromised);
+    let lock_options = LockOptions {
+        on_compromised: Some(Arc::new(move |error| {
+            *callback_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+        })),
+        ..LockOptions::default()
+    };
+    let guard = match crate::utils::lockfile::acquire(Path::new(&encode_node_utf8(&root)), &lock_options).await {
+        Ok(guard) => guard,
+        Err(error) if error.code == LockErrorCode::Locked => return Ok(IdleSessionArchiveResult::default()),
+        Err(error) if !exists(&root) && error.message.contains("No such file or directory") => {
+            return Ok(IdleSessionArchiveResult::default());
+        }
+        Err(error) => return Err(CallbackError::new(error.message)),
+    };
+    let guard = Arc::new(guard);
+    let pass_state = Arc::clone(&compromised);
+    let pass_guard = Arc::clone(&guard);
+    let pass_check = move || assert_live_archive_claim(&pass_state, &pass_guard);
     let db = db.clone();
-    tokio::task::spawn_blocking(move || archive_pass(&db, &options))
+    let result = tokio::task::spawn_blocking(move || archive_pass(&db, &root, &options, &pass_check))
         .await
-        .map_err(|error| CallbackError::new(error.to_string()))?
+        .map_err(|error| CallbackError::new(error.to_string()))?;
+    assert_live_archive_claim(&compromised, &guard)?;
+    let guard = Arc::try_unwrap(guard).map_err(|_| CallbackError::new("Archive claim still has active references"))?;
+    release_archive_claim(guard)?;
+    result
+}
+
+fn archive_root(options: &IdleSessionArchiveOptions) -> Result<JsString, CallbackError> {
+    let agent_dir = match &options.agent_dir {
+        Some(path) => path.clone(),
+        None => crate::config::get_agent_dir().map_err(CallbackError::from)?,
+    };
+    Ok(node_join(agent_dir, "sessions"))
+}
+
+fn assert_live_archive_claim(
+    compromised: &Arc<Mutex<Option<LockError>>>,
+    guard: &LockGuard,
+) -> Result<(), CallbackError> {
+    assert_archive_claim(compromised)?;
+    if guard.is_released() {
+        return Err(compromised_claim_error(
+            "Unable to update lock within the stale threshold",
+            Some(guard.path()),
+        ));
+    }
+    Ok(())
+}
+
+fn assert_archive_claim(compromised: &Arc<Mutex<Option<LockError>>>) -> Result<(), CallbackError> {
+    let error = compromised
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let Some(error) = error else {
+        return Ok(());
+    };
+    Err(compromised_claim_error(error.message, error.file))
+}
+
+fn compromised_claim_error(message: impl Into<JsString>, file: Option<std::path::PathBuf>) -> CallbackError {
+    let mut native =
+        NativeNodeError::new("Error", message).with_property("code", JsValue::String("ECOMPROMISED".into()));
+    if let Some(path) = file {
+        native = native.with_property(
+            "file",
+            JsValue::String(pi_js_compat::node_fs::decode_node_path(path.as_os_str())),
+        );
+    }
+    native.into()
+}
+
+fn release_archive_claim(guard: LockGuard) -> Result<(), CallbackError> {
+    if guard.is_released() {
+        return Ok(());
+    }
+    guard.release().map_err(|error| CallbackError::new(error.message))
 }
 
 /// Starts the archive without blocking runtime creation and returns its task for disposal to await.
@@ -90,14 +174,14 @@ pub fn run_idle_session_archive(
     })
 }
 
-fn archive_pass(db: &JsString, options: &IdleSessionArchiveOptions) -> Result<IdleSessionArchiveResult, CallbackError> {
+fn archive_pass(
+    db: &JsString,
+    root: &JsString,
+    options: &IdleSessionArchiveOptions,
+    assert_claim: &ClaimCheck,
+) -> Result<IdleSessionArchiveResult, CallbackError> {
     let mut result = IdleSessionArchiveResult::default();
-    let agent_dir = match &options.agent_dir {
-        Some(path) => path.clone(),
-        None => crate::config::get_agent_dir().map_err(CallbackError::from)?,
-    };
-    let root = node_join(agent_dir, "sessions");
-    if !exists(&root) {
+    if !exists(root) {
         return Ok(result);
     }
     let Some(references) = read_linux_process_references().map_err(CallbackError::from)? else {
@@ -108,14 +192,15 @@ fn archive_pass(db: &JsString, options: &IdleSessionArchiveOptions) -> Result<Id
         protected.insert(node_resolve("", current).map_err(CallbackError::from)?);
     }
     let cutoff = options.now.unwrap_or_else(pi_js_compat::date::js_now_millis) - IDLE_AGE_MS;
-    for path in list_project_transcripts(&root)? {
+    for path in list_project_transcripts(root)? {
+        assert_claim()?;
         let outcome = (|| {
             if references.contains(&realpath(&path)?)
                 || protected.contains(&node_resolve("", &path).map_err(CallbackError::from)?)
             {
                 return Ok(false);
             }
-            archive_transcript(db, &path, cutoff)
+            archive_transcript(db, &path, cutoff, assert_claim)
         })();
         match outcome {
             Ok(true) => result.archived_paths.push(path + ".zst"),
@@ -125,6 +210,7 @@ fn archive_pass(db: &JsString, options: &IdleSessionArchiveOptions) -> Result<Id
                 .push(pi_js_compat::js_format!("{}: {}", path, error.message)),
         }
     }
+    assert_claim()?;
     Ok(result)
 }
 
@@ -234,7 +320,12 @@ fn read_path_rows(connection: &Connection, sql: &str) -> Result<Vec<JsString>, C
     Ok(rows.into_iter().flatten().filter(|path| !path.is_empty()).collect())
 }
 
-fn archive_transcript(db: &JsString, path: &JsString, cutoff: f64) -> Result<bool, CallbackError> {
+fn archive_transcript(
+    db: &JsString,
+    path: &JsString,
+    cutoff: f64,
+    assert_claim: &ClaimCheck,
+) -> Result<bool, CallbackError> {
     let before = fs::symlink_metadata(encode_node_utf8(path)).map_err(|error| node_io(error, "lstat", path))?;
     if !before.is_file() {
         return Ok(false);
@@ -248,7 +339,7 @@ fn archive_transcript(db: &JsString, path: &JsString, cutoff: f64) -> Result<boo
         return Ok(false);
     }
     if exists(&archive) {
-        return recover_published_archive(db, path, &before);
+        return recover_published_archive(db, path, &before, assert_claim);
     }
     if mtime_ms(&before) >= cutoff {
         return Ok(false);
@@ -256,15 +347,17 @@ fn archive_transcript(db: &JsString, path: &JsString, cutoff: f64) -> Result<boo
     let temp = path.clone() + ".archive-temp-" + &pi_ai::utils::random_uuid::random_uuid()?;
     let outcome = (|| {
         compress_transcript(path, &temp, before.mode() & 0o777)?;
+        assert_claim()?;
         if !archive_matches_original(path, &temp)? {
             return Err(CallbackError::new(pi_js_compat::js_format!(
                 "Archive differs from original: {}",
                 path
             )));
         }
-        if metadata.is_none() && !index_transcript(db, path)? {
+        if metadata.is_none() && !index_transcript(db, path, assert_claim)? {
             return Ok(false);
         }
+        assert_claim()?;
         if !can_publish(db, path, &before)? {
             return Ok(false);
         }
@@ -312,9 +405,15 @@ fn compress_transcript(source: &JsString, target: &JsString, mode: u32) -> Resul
     Ok(())
 }
 
-fn recover_published_archive(db: &JsString, path: &JsString, before: &Metadata) -> Result<bool, CallbackError> {
+fn recover_published_archive(
+    db: &JsString,
+    path: &JsString,
+    before: &Metadata,
+    assert_claim: &ClaimCheck,
+) -> Result<bool, CallbackError> {
     let archive = path.clone() + ".zst";
     let identical = archive_matches_original(path, &archive)?;
+    assert_claim()?;
     if !can_publish(db, path, before)? {
         return Ok(false);
     }
@@ -332,9 +431,12 @@ fn recover_published_archive(db: &JsString, path: &JsString, before: &Metadata) 
         .map_err(CallbackError::from)?
         .is_none()
     {
-        if read_session_metadata(db, path).map_err(CallbackError::from)?.is_none() && !index_transcript(db, path)? {
+        if read_session_metadata(db, path).map_err(CallbackError::from)?.is_none()
+            && !index_transcript(db, path, assert_claim)?
+        {
             return Ok(false);
         }
+        assert_claim()?;
         relocate_and_archive_session(db, path, &archive).map_err(CallbackError::from)?;
     }
     unlink(path)?;
@@ -358,10 +460,11 @@ fn can_publish(db: &JsString, path: &JsString, before: &Metadata) -> Result<bool
         && ctime_ms(before) == ctime_ms(&after))
 }
 
-fn index_transcript(db: &JsString, path: &JsString) -> Result<bool, CallbackError> {
+fn index_transcript(db: &JsString, path: &JsString, assert_claim: &ClaimCheck) -> Result<bool, CallbackError> {
     let Some(info) = build_session_info(path) else {
         return Ok(false);
     };
+    assert_claim()?;
     if is_resident_session(&info) {
         return Ok(false);
     }
