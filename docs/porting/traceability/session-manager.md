@@ -80,7 +80,17 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **RED:** Before the port, the active-slice reciprocal test wrote 6 messages to the index where the frozen source wrote 10 (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-red.log`).
 
-**VERIFIED:** Rust now seeds and caches the accumulator before appending, updates it only after transcript persistence succeeds, and resets it when the manager rebuilds its entry index. The source-backed test passes all three seed/extension combinations and the full-history branch case (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-green.log`). This closes only the tested accumulator slice; both the new helper row and the full manager row remain open.
+**VERIFIED:** Rust now seeds and caches the accumulator before appending, updates it only after transcript persistence succeeds, and resets it when the manager rebuilds its entry index. The source-backed test passes all three seed/extension combinations and the full-history branch case (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-green.log`). The helper’s active-slice behavior is audited below; the full manager row remains open.
+
+## Re-pin delta: transcript and metadata helper modules (2026-11-24)
+
+**VERIFIED:** Source commit `c4415cc52` moves `parseSessionEntryLine` and `loadEntriesFromFile` into `session-file-reader.ts` without changing their bodies. Rust keeps those functions as `parse_session_entry_line` and `load_entries_from_file` in `session_manager.rs`. Existing exact-entry and cross-implementation readback tests cover this mapping.
+
+**VERIFIED:** Source commit `186a576ea` moves the current-version reverse scanner into `session-reverse-scan.ts`; it changes file ownership, not scan behavior. Rust retains the scanner in `session_manager.rs`. The active-slice ancestry/cutoff, preceding-cwd, malformed-tail, and broken-chain cases remain covered by the source-backed manager tests.
+
+**VERIFIED:** Source commit `f5985d079` extracts the session-info fold into `session-info-accumulator.ts` and adds whole-session metadata seeding. Rust implements message counting, first non-extension user text, activity timestamps, final info values, metadata seeding, full-file fallback, and cache reset after full-history reload. `active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen` compares frozen/native rows for no seed, seeded metadata, extension-only first messages, and branching back to full history; it is included in `repin_session_manager` 32/32 (`/tmp/pi-rust-repin2/storage5/repin-session-manager-green.log`).
+
+**VERIFIED:** The `session-file-reader.ts`, `session-reverse-scan.ts`, and `session-info-accumulator.ts` coverage rows are closed for their pinned behavior and realistic file/metadata inputs. **VERIFIED:** `session-manager.ts` remains `todo`; `session-directory.ts` is a separate re-pin delta and is not closed here.
 
 Frozen discrepancies retained: leading blank header probe retains process cwd; missing/empty explicit files regenerate identity; frozen v1 collision Set omission is replaced only by the locked approved fix. Native-created AssistantMessages retain the approved fixed key order; imported records retain their original order. User-approved owned-return semantics remain; no built-in consumer was found to depend on manager getter mutation.
 
