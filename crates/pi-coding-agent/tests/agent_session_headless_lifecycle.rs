@@ -98,3 +98,26 @@ async fn auto_detach_child() {
         "configured 20ms auto-detach must not use the default 600000ms delay"
     );
 }
+
+#[test]
+fn headless_auto_detach_rejects_fractional_delay_with_frozen_error() {
+    let output = env_probe::run_probe(
+        "headless_lifecycle::invalid_auto_detach_child",
+        &[("PI_HEADLESS_TOOL_AUTO_DETACH_MS", "1.5".into())],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("PI_HEADLESS_TOOL_AUTO_DETACH_MS must be a positive integer: 1.5"),
+        "unexpected child error: {stderr}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "subprocess probe executed by the invalid-delay test"]
+async fn invalid_auto_detach_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let result = tokio::spawn(fixture()).await;
+    assert!(result.is_err(), "fractional delay must reject session creation");
+}

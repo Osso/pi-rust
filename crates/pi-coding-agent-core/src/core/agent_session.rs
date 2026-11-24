@@ -1242,9 +1242,9 @@ pub const DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE: &str = "detached_tool_call_
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetachedToolCallCompletionEntryData {
-    pub tool_call_id: JsString,
     pub agent_id: JsString,
     pub lifecycle: String,
+    pub tool_call_id: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1270,9 +1270,9 @@ pub fn build_detached_tool_call_completion_entry(
         _ => return None,
     };
     Some(DetachedToolCallCompletionEntryData {
-        tool_call_id,
         agent_id: agent.id.clone(),
         lifecycle: lifecycle.to_owned(),
+        tool_call_id,
         summary: agent.result.as_ref().and_then(|result| result.summary.clone()),
         error: agent.error.as_ref().map(|error| error.message.clone()),
     })
