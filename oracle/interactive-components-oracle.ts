@@ -492,7 +492,10 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 	},
 	loginLifecycle: async (api, request, sourceRoot) => {
 		const themeApi = await import(pathToFileURL(`${sourceRoot}/modes/interactive/theme/theme.ts`).href);
+		const keybindingsApi = await import(pathToFileURL(`${sourceRoot}/core/keybindings.ts`).href);
+		const tuiApi = await import("@earendil-works/pi-tui");
 		themeApi.initTheme("dark", false);
+		tuiApi.setKeybindings(new keybindingsApi.KeybindingsManager({ "tui.select.confirm": "ctrl+enter" }));
 		const events: unknown[] = [];
 		const answers: unknown[] = [];
 		const dialog = new api.LoginDialogComponent({ requestRender: () => events.push(["render"]) }, "fixture", (success: boolean, message: string) => events.push(["complete", success, message]), undefined, "Fixture");
