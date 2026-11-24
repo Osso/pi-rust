@@ -615,7 +615,7 @@ mod tests {
                 .contains("portable parent prompt")
         );
         for index in 0..255 {
-            let prompt = pi_js_compat::js_format!("filler prompt {index}");
+            let prompt = pi_js_compat::js_format!("filler prompt {}", index);
             captures.record(&prompt, &BuildSystemPromptOptions::default(), "turn_start");
         }
         assert_eq!(captures.known_count(), 256);
