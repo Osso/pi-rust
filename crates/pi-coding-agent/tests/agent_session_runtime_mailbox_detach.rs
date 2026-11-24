@@ -20,23 +20,27 @@ fn reserve_running_agent(env: &TestEnv) -> Arc<MultiAgentStore> {
     store
 }
 
+fn register_mailbox_listener(env: &TestEnv, agent_id: Option<JsString>) {
+    let recipient = RuntimeMailboxAddress {
+        agent_id,
+        session_id: session_id(env),
+    };
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &env.control_db,
+        &recipient,
+        std::process::id(),
+        Some(&JsString::from(&session_path(env))),
+        Default::default(),
+    )
+    .expect("register runtime mailbox listener");
+}
+
 fn enqueue_pending_steer(
     env: &TestEnv,
     store: &Arc<MultiAgentStore>,
     target_checkpoint: Option<SteeringCheckpoint>,
 ) -> i64 {
-    let sender = RuntimeMailboxAddress {
-        agent_id: None,
-        session_id: session_id(env),
-    };
-    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
-        &env.control_db,
-        &sender,
-        std::process::id(),
-        Some(&JsString::from(&session_path(env))),
-        Default::default(),
-    )
-    .expect("register sender listener");
+    register_mailbox_listener(env, None);
     let result = request_agent_steering(
         store,
         &AgentSteeringRequest {
@@ -67,17 +71,7 @@ async fn bind_target_listener(env: &TestEnv) {
         })
         .await
         .expect("bind runtime mailbox extensions");
-    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
-        &env.control_db,
-        &RuntimeMailboxAddress {
-            agent_id: Some("agent_1".into()),
-            session_id: session_id(env),
-        },
-        std::process::id(),
-        Some(&JsString::from(&session_path(env))),
-        Default::default(),
-    )
-    .expect("register target listener");
+    register_mailbox_listener(env, Some("agent_1".into()));
 }
 
 async fn start_blocked_stream(
