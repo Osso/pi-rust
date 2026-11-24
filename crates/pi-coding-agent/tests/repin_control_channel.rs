@@ -96,17 +96,24 @@ fn retained_connection_sweeps_channel_on_source_minute_timer() {
             [old, id]
         ]),
     );
-    assert_eq!(
-        list_shared_channel_messages_after(&db, 0, 20, i64::MAX).unwrap().len(),
-        1,
-        "source list relies on timer, not per-read deletion"
+    let stored_count = || {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM shared_channel_messages", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert!(
+        list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
+            .unwrap()
+            .is_empty(),
+        "reads must hide expired rows before timer cleanup"
     );
+    assert_eq!(stored_count(), 1, "reads do not delete expired rows");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(64);
     loop {
-        if list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
-            .unwrap()
-            .is_empty()
-        {
+        if stored_count() == 0 {
             break;
         }
         assert!(
