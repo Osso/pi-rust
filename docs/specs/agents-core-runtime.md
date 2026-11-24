@@ -22,7 +22,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Pending lifecycle notices retain mailbox order; wait reads only referenced terminal agents, maps aborted agents to failed notices, and excludes explore consultations. Active wait setup reads non-terminal agents once and excludes explore consultations.
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
-- [ ] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path.
+- [x] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. An attached agent with no `parentId` contacts `main`; an empty parent ID remains empty. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
@@ -53,9 +53,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the Rust runtime-mailbox projection preserves the waiting-for-input thread ID and leaves that notice pending during coordination take.
-
-See the module trace for standing native-extension/runtime exclusions.
+None within the approved user-observable parity scope. See the module trace for standing native-extension/runtime exclusions.
 
 ## Out of scope
 
