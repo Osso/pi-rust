@@ -25,6 +25,8 @@ mod manual_tool_compaction;
 mod prompt_images;
 #[path = "agent_session_thinking_cycle.rs"]
 mod thinking_cycle;
+#[path = "agent_session_tool_call.rs"]
+mod tool_call;
 #[path = "agent_session_tool_relocation.rs"]
 mod tool_relocation;
 use crate::shared_oracle as tools_oracle;
@@ -196,6 +198,7 @@ struct FixtureOverrides {
     control_db_path: Option<JsString>,
     supervisor_decision_requester: Option<pi_coding_agent::core::agent_session::SupervisorDecisionRequester>,
     thinking_phase_timeout_ms: Option<f64>,
+    no_supervisor: Option<bool>,
     faux_api: Option<String>,
     faux_provider_id: Option<String>,
     context_window: Option<f64>,
@@ -219,6 +222,7 @@ async fn fixture_with_multi_agent(
         control_db_path: control_db_override,
         supervisor_decision_requester,
         thinking_phase_timeout_ms,
+        no_supervisor,
         faux_api,
         faux_provider_id,
         context_window,
@@ -286,7 +290,7 @@ async fn fixture_with_multi_agent(
         multi_agent_runtime_role,
         multi_agent_execution_capability: None,
         thinking_phase_timeout_ms,
-        no_supervisor: None,
+        no_supervisor,
         supervisor_decision_requester,
         multi_agent_store: multi_agent.as_ref().map(|(store, _)| Arc::clone(store)),
         multi_agent_agent_id: (multi_agent.as_ref().map(|(_, agent_id)| agent_id.clone())).map(JsString::from),
@@ -633,6 +637,118 @@ async fn agent_settled_marks_provider_aborted_message() {
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": true})]);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
+    use pi_coding_agent::core::extensions::types::{AgentSettledEvent, ExtensionContext};
+    use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
+
+    let idle_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let idle_capture = Arc::clone(&idle_states);
+    let settled_started = Arc::new(tokio::sync::Notify::new());
+    let started_capture = Arc::clone(&settled_started);
+    let event_order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let extension_order = Arc::clone(&event_order);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let idle_capture = Arc::clone(&idle_capture);
+        let started_capture = Arc::clone(&started_capture);
+        let extension_order = Arc::clone(&extension_order);
+        api.on_agent_settled(move |_event: AgentSettledEvent, ctx: ExtensionContext| {
+            let idle_capture = Arc::clone(&idle_capture);
+            let started_capture = Arc::clone(&started_capture);
+            let extension_order = Arc::clone(&extension_order);
+            Box::pin(async move {
+                extension_order.lock().unwrap().push("extension_start");
+                idle_capture.lock().unwrap().push(ctx.is_idle()?);
+                started_capture.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    let settings_manager = fixture.session.settings_manager_handle();
+    let invalid_settings = serde_json::from_value(json!({"compaction":{"thresholdTokens":0}})).unwrap();
+    let response: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |_, _, _, _| {
+        settings_manager.lock().unwrap().apply_overrides(&invalid_settings);
+        Box::pin(async {
+            Ok(faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                    ..Default::default()
+                },
+            ))
+        })
+    });
+    // The provider changes settings after request dispatch; the post-run check then fails.
+    fixture.faux.set_responses(vec![response.into()]);
+
+    let event_names = record_events(&fixture.session);
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    let public_order = Arc::clone(&event_order);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            public_order.lock().unwrap().push("public");
+        }
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
+
+    let error = fixture
+        .session
+        .prompt("fail", PromptOptions::default())
+        .await
+        .expect_err("post-run compaction validation must return an error");
+    assert!(
+        error
+            .message()
+            .to_utf8()
+            .unwrap()
+            .contains("Invalid compaction.thresholdTokens setting"),
+        "error: {:?}",
+        error.message()
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(1), settled_started.notified())
+        .await
+        .expect("extension agent_settled handler started");
+
+    assert_eq!(*idle_states.lock().unwrap(), vec![true]);
+    assert_eq!(*event_order.lock().unwrap(), vec!["extension_start", "public"]);
+    let events = events.lock().unwrap();
+    let settled_events = events
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": false})]);
+    let event_types = event_types(&event_names);
+    let start = event_types
+        .iter()
+        .position(|event_type| *event_type == "agent_start")
+        .expect("dispatch was accepted");
+    let settled = event_types
+        .iter()
+        .position(|event_type| *event_type == "agent_settled")
+        .expect("accepted dispatch must settle");
+    assert!(start < settled);
+    assert_eq!(settled, event_types.len() - 1);
+    assert!(
+        fixture
+            .session
+            .messages()
+            .iter()
+            .rev()
+            .find_map(AgentMessage::as_assistant)
+            .is_some_and(|message| message.stop_reason == pi_ai::types::StopReason::Aborted)
+    );
+    drop(events);
     fixture.session.dispose();
 }
 
@@ -3045,6 +3161,47 @@ async fn human_allow_always_spawns_the_permission_config_agent() {
     );
 }
 
+#[tokio::test]
+async fn human_denial_blocks_tool_execution() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ui = Arc::new(ScriptedApprovalUi::with_selection("Deny"));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("ask-me")));
+    let fixture = fixture_with(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+    )
+    .await;
+    fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui as Arc<dyn ExtensionUiContext>),
+            mode: Some(ExtensionMode::Tui),
+            ..Default::default()
+        })
+        .await
+        .expect("bind approval UI");
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("hi", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(executed.lock().unwrap().is_empty(), "denied tool must not run");
+    assert_eq!(
+        latest_tool_approval_error(&fixture.session),
+        "Tool call rejected by user"
+    );
+    fixture.session.dispose();
+}
+
 #[tokio::test(start_paused = true)]
 async fn pending_human_approval_does_not_count_against_thinking_phase_timeout() {
     let started = Arc::new(tokio::sync::Notify::new());
@@ -3335,6 +3492,123 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
         !payload.contains_key(&JsString::from("activeGoal")),
         "an absent session goal must stay absent from the Supervisor wire payload"
     );
+    assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn llm_reviewer_skips_self_review_for_supervisor_session() {
+    let session_id = JsString::from("self-review-session");
+    let cwd_temp = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(cwd_temp.path().display().to_string());
+    let session_manager = SessionManager::in_memory(
+        Some(&cwd),
+        Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+            id: Some(session_id.clone()),
+            ..Default::default()
+        }),
+    )
+    .expect("session manager");
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let supervisor_calls = Arc::new(AtomicUsize::new(0));
+    let call_count = Arc::clone(&supervisor_calls);
+    let requester: SupervisorDecisionRequester = Arc::new(move |_| {
+        call_count.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Approve {
+                reason: JsString::from("approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    settings.insert(
+        JsString::from("supervisor"),
+        JsValue::from(json!({"sessionId": "self-review-session"})),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            session_manager: Some(session_manager),
+            cwd: Some(cwd),
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(fixture.session.session_id(), session_id);
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("ask to echo", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(
+        supervisor_calls.load(Ordering::SeqCst),
+        0,
+        "Supervisor must not review its own tool call"
+    );
+    assert_eq!(executed.lock().unwrap().as_slice(), ["hello".to_owned()]);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn llm_approval_preserves_empty_current_user_request_in_supervisor_payload() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let request_sink = Arc::clone(&requests);
+    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
+        request_sink
+            .lock()
+            .unwrap()
+            .push(JsValue::Object(input.payload.clone()));
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+                reason: JsString::from("not approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["currentUserRequest"], JsValue::String(JsString::default()));
     assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
     fixture.session.dispose();
 }
