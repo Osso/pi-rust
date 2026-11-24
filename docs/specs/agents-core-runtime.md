@@ -26,7 +26,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ### Agent naming
 
 - [x] The main extension registers `rename_agent` with the pinned schema and no-approval metadata. Child-session options exclude it, and child or agent-ID-required contexts reject direct calls.
-- [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, lifecycle, transcript, model and stored timestamp.
+- [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, active or terminal lifecycle, transcript, model and stored timestamp/completion age.
 - [x] Success returns the pinned confirmation text and `{ agentId, displayName }` details. Agent listing and a later completion notification use the new name.
 
 ### Coordination and lifecycle
@@ -66,7 +66,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
-- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle.
+- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle, plus `renaming_terminal_agent_preserves_completion_age_and_restores_name`.
 - `agents_core_session_factories.rs` and `differential_agents_core_deterministic.rs` — child exclusion and full tool registration metadata.
 - `wait_runtime.rs::notification_performance_tests` — large terminal-history scan, aborted-notice selection, and explore-consultation filters.
 - `tests/repin_control_mailbox.rs::lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take` — frozen thread-ID projection and coordination delivery boundary.

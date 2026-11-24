@@ -58,7 +58,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Catch and log original lifecycle, transition and update listener failures locally, continue later listeners and finish publication.
 - [x] Preserve original clock/abort callback rejection values and callback sampling order; remove abort handles before invocation; skip empty persistence bindings; preserve locale slot order and first-insertion conflict selection.
 - [x] Reject relative nested snapshot/reference paths in frozen copy order before publication; canonicalize copied file references and preserve frozen empty-parent rejection.
-- [x] Preserve snapshot root and spread-copied child JSON key order with order-only metadata; emit fixed-copy nested objects in frozen constructor order.
+- [x] Preserve snapshot root and spread-copied child JSON key order and unknown nested fields with order-only metadata; emit fixed-copy nested objects in frozen constructor order.
 - [x] Preserve original connection/transaction callback throws and rollback state through the existing shared SQLite error source.
 - [x] Match legacy prompt-history `slice(0, limit)` return semantics independently of SQLite LIMIT, including negative/zero limits and whitespace-only legacy entries.
 - [x] Sort archive candidates by frozen date/UTF-16 path comparison, exclude cutoff-equal/archived/subagent rows and keep selection read-only.

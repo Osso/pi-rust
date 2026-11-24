@@ -307,6 +307,8 @@ pub struct AgentError {
 pub struct AgentNode {
     /// Original object-path key orders (empty path is root); no duplicate JSON values.
     pub key_order: Vec<(Vec<JsString>, Vec<JsString>)>,
+    /// Unknown fields in nested records that TypeScript copies with object spread.
+    pub copy_extras: Vec<(JsString, JsObject)>,
     pub id: JsString,
     pub parent_id: Option<JsString>,
     pub display_name: JsString,
@@ -348,6 +350,45 @@ fn capture_agent_key_order(object: &JsObject) -> Vec<(Vec<JsString>, Vec<JsStrin
         capture_value_key_orders(value, &mut vec![key.clone()], &mut orders);
     }
     orders
+}
+
+const AGENT_COPY_SPREAD_FIELDS: &[(&str, &[&str])] = &[
+    ("error", &["message", "code"]),
+    (
+        "currentActivity",
+        &["phase", "startedAt", "toolCallId", "toolName", "detail"],
+    ),
+    ("lastActivity", &["description", "toolName"]),
+    ("model", &["providerId", "modelId", "thinkingLevel"]),
+    ("permission", &["policy", "inheritedFrom", "narrowed"]),
+    ("slot", &["index", "pinned"]),
+    ("worktree", &["path", "branch", "base"]),
+];
+
+fn capture_agent_copy_extras(object: &JsObject) -> Vec<(JsString, JsObject)> {
+    AGENT_COPY_SPREAD_FIELDS
+        .iter()
+        .filter_map(|(field, known_keys)| {
+            let field_key = JsString::from(*field);
+            let JsValue::Object(nested) = object.get(&field_key)? else {
+                return None;
+            };
+            let extras: JsObject = nested
+                .iter()
+                .filter(|(key, _)| !known_keys.iter().any(|known| *key == *known))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            (!extras.is_empty()).then_some((field_key, extras))
+        })
+        .collect()
+}
+
+fn merge_agent_copy_extras(object: &mut JsObject, extras: &[(JsString, JsObject)]) {
+    for (field, extra_fields) in extras {
+        if let Some(JsValue::Object(nested)) = object.get_mut(field) {
+            nested.extend(extra_fields.clone());
+        }
+    }
 }
 
 fn capture_value_key_orders(
@@ -458,6 +499,7 @@ fn agent_node_json(agent: &AgentNode) -> JsValue {
         }
     }
     object.extend(agent.extra.clone());
+    merge_agent_copy_extras(&mut object, &agent.copy_extras);
     let mut value = JsValue::Object(object);
     let orders = agent
         .key_order
@@ -480,8 +522,10 @@ impl<'de> Deserialize<'de> for AgentNode {
             return Err(serde::de::Error::custom("expected agent object"));
         };
         let key_order = capture_agent_key_order(&object);
+        let copy_extras = capture_agent_copy_extras(&object);
         Ok(Self {
             key_order,
+            copy_extras,
             id: take_native_field(&mut object, "id")?,
             parent_id: take_native_field(&mut object, "parentId")?,
             display_name: take_native_field(&mut object, "displayName")?,
@@ -2294,6 +2338,7 @@ impl MultiAgentStore {
                 ),
                 (vec!["permission".into()], vec!["narrowed".into(), "policy".into()]),
             ],
+            copy_extras: Vec::new(),
             agent_type: "main".into(),
             created_at: timestamp.clone(),
             cwd: JsString::default(),
@@ -2691,6 +2736,7 @@ impl MetadataUpdate {
             if replaced {
                 let field = JsString::from(field);
                 updated.key_order.retain(|(path, _)| path.first() != Some(&field));
+                updated.copy_extras.retain(|(extra_field, _)| extra_field != &field);
             }
         }
         updated.updated_at = updated_at.clone();
