@@ -1652,7 +1652,7 @@ impl QueryActor {
     }
 }
 
-fn mcp_response_frame(request: &JsValue, result: Result<JsValue, JsString>) -> JsValue {
+pub(super) fn mcp_response_frame(request: &JsValue, result: Result<JsValue, JsString>) -> JsValue {
     let rpc_id = request
         .get("request")
         .and_then(|v| v.get("message"))
@@ -1767,9 +1767,9 @@ pub(super) fn quota_rejection(error: &JsString, rejection: Option<&JsValue>) -> 
     }
 }
 
-fn mcp_result(message: &JsValue, tools: &[Tool]) -> Result<JsValue, CallbackError> {
+pub(super) fn mcp_result(message: &JsValue, tools: &[Tool]) -> Result<JsValue, CallbackError> {
     if string(message, "method") == "initialize" {
-        return js_json::parse_lossless(r#"{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"custom-tools","version":"1.0.0"}}"#).map_err(|e| CallbackError::new(e.to_string()));
+        return js_json::parse_lossless(r#"{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"custom-tools","version":"1.0.0"}}"#).map_err(|e| CallbackError::new(e.to_string()));
     }
     if string(message, "method") == "tools/list" {
         let tools = tools

@@ -8,6 +8,8 @@ mod lifecycle;
 mod logging;
 mod logging_stream;
 mod logging_tools;
+#[cfg(test)]
+mod mcp_wire_tests;
 pub mod models;
 mod native_prefix;
 mod ownership;

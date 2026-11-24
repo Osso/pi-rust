@@ -23,6 +23,8 @@ Port `packages/coding-agent/extensions/claude-bridge/src/` from frozen source pi
 
 ## Verification
 
+MCP initialize, tools/list, tools/call, schema rejection, unknown-tool and missing-tool-use-ID values now have bidirectional frozen proof against the pinned TypeScript SDK. Native initialize advertises `tools.listChanged: true`, matching the SDK's frozen capability output. See [native bridge traceability](../porting/traceability/native-claude-bridge.md#mcp-wire-proof-2026-11-24).
+
 Use behavioral tests and an offline fake `claude` executable selected by `provider.pathToClaudeCodeExecutable`. Exercise provider streaming and Pi tool round trips, including errors, cancellation and exact UTF-16. Compare wire and persisted records with source fixtures. Keep Cargo jobs at four. Main owns the final workspace gate; do not run workspace/all-features Clippy in this lane.
 
 ## Status and gaps

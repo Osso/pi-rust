@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 643, `gap` 23, `partial` 20, `todo` 160.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 644, `gap` 23, `partial` 19, `todo` 160.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -361,7 +361,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/index.ts` | 699 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/isolated-summary.ts` | 400 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/log-paths.ts` | 20 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/mcp-server.ts` | 88 | — | partial | `provider.rs::control`, `mcp_result`, `send_mcp_response` | Valid handshake, null/whitespace schemas, tool-use-ID pairing and cancellation replies have offline coverage; full handshake error/notification matrix remains open. [Trace](traceability/native-claude-bridge.md). |
+| `coding-agent/extensions/claude-bridge/src/mcp-server.ts` | 88 | — | done | `provider.rs::control`, `mcp_result`, `send_mcp_response` | Current-pin object-schema validation, initialize/list/call responses, unknown-tool and missing-tool-use-ID errors, and cancellation replies have offline proof. The new frozen MCP oracle proves TypeScript-written and Rust-written JSON-RPC values in both directions; initialize now advertises `tools.listChanged: true` like the installed SDK. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/models.ts` | 174 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/native-prefix.ts` | 312 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/prompt-capture.ts` | 435 | — | todo | — | new on master |
