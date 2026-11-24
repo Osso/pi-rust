@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 type Profile = { home: string; name: string };

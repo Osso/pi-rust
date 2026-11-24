@@ -332,6 +332,7 @@ mod tests {
             .expect("frozen TypeScript writes the auth trace");
         let source_path = source_agent.join("claude-bridge-auth.jsonl");
         assert_eq!(std::fs::metadata(source_path).unwrap().mode() & 0o777, 0o600);
+        let expected_text = expected_text.to_utf8().unwrap();
         let expected = expected_text
             .lines()
             .map(|line| pi_js_compat::js_json::parse_lossless(line).unwrap())
