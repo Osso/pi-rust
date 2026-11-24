@@ -82,9 +82,15 @@ async fn runner_queues_requests_until_the_previous_result_and_uses_its_working_d
     let dir = temp_dir("runner-queue-cwd");
     let working_directory = std::path::Path::new(&dir).join("workspace");
     std::fs::create_dir_all(&working_directory).unwrap();
-    let script = format!(
-        "import json, os, sys, time\nfor raw in sys.stdin:\n    request = json.loads(raw)\n    print(json.dumps({{'type': 'progress', 'text': request['code']}}), flush=True)\n    time.sleep(0.25)\n    print(json.dumps({{'type': 'completed', 'executed': request['code'], 'value': os.getcwd()}}), flush=True)\n"
-    );
+    let script = concat!(
+        "import json, os, sys, time\n",
+        "for raw in sys.stdin:\n",
+        "    request = json.loads(raw)\n",
+        "    print(json.dumps({'type': 'progress', 'text': request['code']}), flush=True)\n",
+        "    time.sleep(0.25)\n",
+        "    print(json.dumps({'type': 'completed', 'executed': request['code'], 'value': os.getcwd()}), flush=True)\n",
+    )
+    .to_owned();
     write_runner(&dir, "fake-pyrun", &script);
     let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
         command: Some(format!("{dir}/fake-pyrun").into()),
