@@ -45,6 +45,23 @@ truncation, terminal, timed flush and cancellation. Synchronous callback failure
 propagate; detached timer callback failures use the shared uncaught authority.
 Runtime callback/timer races are a repository-policy gap.
 
+## detached-evaluation-artifacts — re-pin `258073c32`
+
+The pinned commit `ebe1b16c8` extracts the artifact watcher and JSONL readers from
+`detached-evaluation.ts`. Comparing the pre-extraction and current helper bodies
+shows only export visibility and formatting changes. The Rust equivalent remains
+inline in `detached_evaluation.rs`: `JsonLineCursor`, `read_json_line_chunk`,
+`read_new_json_lines`, `consume_json_line_bytes`, and the watcher/Notify/fallback
+loop in `observe_detachable_pyrun_evaluation`. No separate Rust module or durable
+schema was needed.
+
+The extension-crate fragmented-line test covers retained fragments and lossless
+JSON parsing. `detached_pyrun_evaluation::live_artifact_reader_drains_a_record_larger_than_one_mebibyte`
+compares the actual Rust live-reader result with the pinned `readNewArtifactRecords`
+output for the same JSONL file and verifies unread-byte status across bounded reads.
+The 17-test detached-evaluation group also covers live watcher wake and detach paths.
+Proof: `/tmp/pi-rust-repin2/ext-b/pyrun-detached-evaluation-tests.log`.
+
 ## detached-evaluation
 
 | Surface | Proof |
@@ -53,7 +70,7 @@ Runtime callback/timer races are a repository-policy gap.
 | complete-line replay, terminal/error/lost runtime, multiple terminal rejection, truncation skip | replay tests, `repin_replays_capped_artifacts_without_treating_truncation_as_terminal` |
 | cancelling/legacy cancelling settlement and missing activation snapshot | three real control-DB settlement tests |
 | restored/live `.runner-error`, trimming/empty default, failure marker, child termination | `repin_restored_runner_error_writes_failure_before_lost_runtime`, `repin_observed_runner_error_wakes_and_keeps_the_original_diagnostic` |
-| 1 MiB seek/read cursor, fragments, immediate unread-byte drain before liveness | fragmented UTF-16 regression, real live-runner observation |
+| 1 MiB bounded seek/read cursor, partial fragments, unread-byte status and immediate drain | `fragmented_artifact_lines_keep_unpaired_units`; live >1 MiB source-oracle test; foreground runner observation |
 | watcher activity, one-second fallback, three-second liveness; progress lifecycle | real foreground resume/detach/abort tests plus accumulator differential |
 | initial launch, script/manifest writes, compiled current-executable dispatch, foreground completion | harness-free `pyrun_detached_lifecycle`, beginning with no artifact directory |
 | fresh detach, real ownership/activation, one terminal result, finalization and runner exit | same harness-free executable; checks completed revision 2 and registry cleanup |
