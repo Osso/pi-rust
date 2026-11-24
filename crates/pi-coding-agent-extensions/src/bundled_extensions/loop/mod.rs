@@ -290,7 +290,9 @@ pub fn parse_interval_ms(value: &str) -> Option<f64> {
         _ => 3_600_000.0,
     };
     let interval_ms = (amount * multiplier).floor();
-    (interval_ms >= MINIMUM_INTERVAL_MS && interval_ms <= MAXIMUM_INTERVAL_MS).then_some(interval_ms)
+    (MINIMUM_INTERVAL_MS..=MAXIMUM_INTERVAL_MS)
+        .contains(&interval_ms)
+        .then_some(interval_ms)
 }
 
 pub fn format_interval(interval_ms: f64) -> String {

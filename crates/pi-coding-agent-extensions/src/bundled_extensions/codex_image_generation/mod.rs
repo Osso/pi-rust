@@ -96,10 +96,10 @@ fn is_function_image_generation_tool(value: &Value) -> bool {
 }
 
 fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, HandlerError> {
-    if let Some(model) = ctx.model()? {
-        if is_openai_hosted_image_generation_model(Some(&model)) {
-            return Ok(model);
-        }
+    if let Some(model) = ctx.model()?
+        && is_openai_hosted_image_generation_model(Some(&model))
+    {
+        return Ok(model);
     }
 
     let configured = configured_image_model_references(ctx)?;
