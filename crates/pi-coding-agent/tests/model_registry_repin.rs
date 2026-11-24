@@ -233,7 +233,7 @@ async fn disabled_model_globs_filter_catalogs_like_frozen() {
         "operation": "disabled_models_snapshot",
         "modelsPath": path.to_str().unwrap(),
         "providers": providers,
-        "queries": queries
+        "queries": queries.clone()
     }));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
     assert_eq!(
@@ -255,10 +255,21 @@ async fn disabled_model_globs_filter_catalogs_like_frozen() {
         .filter(|model| providers.contains(&model.provider.as_str()))
         .map(|model| format!("{}/{}", model.provider, model.id))
         .collect::<Vec<_>>();
-    let actual = js_json!({"error":registry.get_error(),"all":all,"available":available});
-    assert_eq!(actual["error"], expected["output"]["error"]);
-    assert_eq!(actual["all"], expected["output"]["all"]);
-    assert_eq!(actual["available"], expected["output"]["available"]);
+    let disabled = queries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|query| registry.is_model_disabled(query["provider"].as_str().unwrap(), query["id"].as_str().unwrap()))
+        .collect::<Vec<_>>();
+    let disabled_ids = [
+        "gemini-3.8-pro",
+        "google/gemini-3.8-pro",
+        "gemini-4-neon",
+        "GEMINI-3.8-PRO",
+    ]
+    .map(|id| registry.has_disabled_model_id(id));
+    let actual = js_json!({"error":registry.get_error(),"all":all,"available":available,"disabled":disabled,"disabledIds":disabled_ids});
+    assert_eq!(actual, expected["output"]);
 }
 
 #[tokio::test]

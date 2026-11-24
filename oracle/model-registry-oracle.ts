@@ -621,6 +621,12 @@ async function main(): Promise<void> {
 				disabled: request.queries.map(({ provider, id }) =>
 					registry.isModelDisabled(provider, id),
 				),
+				disabledIds: [
+					"gemini-3.8-pro",
+					"google/gemini-3.8-pro",
+					"gemini-4-neon",
+					"GEMINI-3.8-PRO",
+				].map((id) => registry.hasDisabledModelId(id)),
 			};
 		}
 		if (request.operation === "register_custom_auth") {

@@ -20,6 +20,7 @@ use pi_ai::utils::headers::validate_opaque_header_names;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
+use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
 use serde::{Deserialize, Serialize};
 
 use crate::core::auth_storage::{AuthStatus, AuthStorage, GetApiKeyOptions, StorageError, stringify_auth_rejection};
@@ -154,6 +155,7 @@ struct ProviderRequestConfig {
 #[derive(Default)]
 struct RegistryState {
     models: Vec<Model>,
+    disabled_models: IndexMap<String, Vec<JsString>>,
     provider_requests: IndexMap<String, ProviderRequestConfig>,
     model_headers: IndexMap<String, IndexMap<String, JsString>>,
     registered: RegisteredProviders,
@@ -225,7 +227,27 @@ impl ModelRegistry {
         lock(&self.state).error.clone()
     }
     pub fn get_all(&self) -> Vec<Model> {
-        lock(&self.state).models.clone()
+        let state = lock(&self.state);
+        state
+            .models
+            .iter()
+            .filter(|model| !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id))
+            .cloned()
+            .collect()
+    }
+    pub fn is_model_disabled(&self, provider: &str, id: &str) -> bool {
+        let state = lock(&self.state);
+        is_model_disabled_in(&state.disabled_models, provider, id)
+    }
+    pub fn has_disabled_model_id(&self, id: &str) -> bool {
+        let state = lock(&self.state);
+        if state.disabled_models.is_empty() {
+            return false;
+        }
+        let id = id.to_lowercase();
+        state.models.iter().any(|model| {
+            model.id.to_lowercase() == id && is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
+        })
     }
     pub fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError> {
         let mut available = Vec::new();
@@ -238,13 +260,21 @@ impl ModelRegistry {
     }
     pub fn find(&self, provider: impl Into<JsString>, id: impl Into<JsString>) -> Option<Model> {
         let (provider, id) = (provider.into(), id.into());
-        lock(&self.state)
+        let state = lock(&self.state);
+        state
             .models
             .iter()
-            .find(|model| provider == model.provider.as_str() && id == model.id.as_str())
+            .find(|model| {
+                provider == model.provider.as_str()
+                    && id == model.id.as_str()
+                    && !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
+            })
             .cloned()
     }
     pub fn has_configured_auth(&self, model: &Model) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
+        if self.is_model_disabled(&model.provider, &model.id) {
+            return Ok(false);
+        }
         Ok(self.auth_storage.has_auth(&model.provider)?
             || lock(&self.state)
                 .provider_requests
@@ -447,6 +477,7 @@ impl ModelRegistry {
             }
         };
         let providers = &providers;
+        state.disabled_models = disabled_models_from_config(providers);
         for (provider, config) in js_json::object_entries_lossless(providers) {
             let provider = provider.to_utf8().expect("provider identity validated");
             store_request_config(&mut state, &provider, config);
@@ -689,6 +720,49 @@ impl ModelRegistry {
         }
         Ok(())
     }
+}
+
+fn disabled_models_from_config(providers: &JsObject) -> IndexMap<String, Vec<JsString>> {
+    let mut disabled_models = IndexMap::new();
+    for (provider, config) in js_json::object_entries_lossless(providers) {
+        let Some(patterns) = config.get("disabledModels").and_then(JsValue::as_array) else {
+            continue;
+        };
+        if patterns.is_empty() {
+            continue;
+        }
+        let provider = provider
+            .to_utf8()
+            .expect("models.json provider ID was validated")
+            .to_lowercase();
+        let patterns = patterns
+            .iter()
+            .map(|pattern| {
+                pattern
+                    .as_string()
+                    .expect("models.json disabled model pattern was validated")
+                    .clone()
+            })
+            .collect();
+        disabled_models.insert(provider, patterns);
+    }
+    disabled_models
+}
+
+fn is_model_disabled_in(disabled_models: &IndexMap<String, Vec<JsString>>, provider: &str, id: &str) -> bool {
+    let Some(patterns) = disabled_models.get(&provider.to_lowercase()) else {
+        return false;
+    };
+    let id = JsString::from(id).replace("/", "\0");
+    let options = MinimatchOptions {
+        nocase: true,
+        nonegate: true,
+        nocomment: true,
+        ..Default::default()
+    };
+    patterns
+        .iter()
+        .any(|pattern| minimatch(id.clone(), pattern.replace("/", "\0"), &options))
 }
 
 fn create_registered_model(provider: &str, input: &ProviderModelInput, config: &ProviderConfigInput) -> Model {
@@ -937,6 +1011,7 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
             if ["baseUrl", "headers", "compat"]
                 .iter()
                 .all(|key| config.get(key).is_none())
+                && config.get("disabledModels").is_none()
                 && config
                     .get("modelOverrides")
                     .and_then(JsValue::as_object)
