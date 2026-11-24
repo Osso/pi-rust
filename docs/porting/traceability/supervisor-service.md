@@ -9,8 +9,8 @@ Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `258
 | `parseSupervisorInstructionReviewDecision` | Exact six-token table; all tokens plus padded/case/empty/non-string inputs. |
 | `supervisorInstructionRejectionFeedback` | Five exact feedback strings. |
 | `buildSupervisorInstructionReviewContext` | Stateless system prompt, one native user message, supplied fractional timestamp; raw UTF-16 differential. |
-| `SUPERVISOR_REQUEST_POLICY` | Standing request policy for the Supervisor session system prompt; current-pin differential pending. |
-| `responseShapeForRequest`, `buildSupervisorPrompt` | Request prompt starts with `[Supervisor request]`, names the response shape and policy location, then serializes `deadlineAt`, `kind`, `payload`, `projectId`, and `senderSessionId` in source order; current-pin differential pending. |
+| `SUPERVISOR_REQUEST_POLICY` | Standing request policy for the Supervisor session system prompt. VERIFIED: exact current-pin differential passes. |
+| `responseShapeForRequest`, `buildSupervisorPrompt` | Request prompt starts with `[Supervisor request]`, names the response shape and policy location, then serializes `deadlineAt`, `kind`, `payload`, `projectId`, and `senderSessionId` in source order. VERIFIED: all six request-kind prompts match. Log: `/tmp/pi-rust-repin2/ext-a2/supervisor-service-prompt-final2.log`. |
 | `parseSupervisorResponse` and object/content/JSON helpers | Existing scalar/native parse differentials; Whole scalar/native parser branch audit; empty first text falls through exactly, nonempty invalid text does not. |
 | `runSupervisorRequest`, `waitForEvaluation` and claim/deadline helpers | Six actual-source real-DB lifecycle differentials; cancelled/deadline/preemption priority, abort cleanup, and propagated rejection. |
 
@@ -22,7 +22,7 @@ The DB completion API now accepts raw `JsValue` ([F01 reciprocal proof](session-
 
 ## Question response dependency (258073c32)
 
-The current-pin `question` response-shape and payload-validation branches preserve the exact string question keys and require one nonblank answer and reason per retained question. The parser differential and lone-surrogate response round-trip tests pass 4/4 (`/tmp/pi-rust-repin2/storage2/test-question-parser-final3.log`). The current-pin standing policy and request prompt have now been ported; their focused differential is pending. The response-tool schema and renderer are tracked separately in [response-tool traceability](supervisor-response-tool.md).
+The current-pin `question` response-shape and payload-validation branches preserve the exact string question keys and require one nonblank answer and reason per retained question. The parser differential and lone-surrogate response round-trip tests pass 4/4 (`/tmp/pi-rust-repin2/storage2/test-question-parser-final3.log`). The policy and six request prompts pass the focused differential above. The response-tool schema and renderer are tracked separately in [response-tool traceability](supervisor-response-tool.md).
 
 ## Durable evaluator lifecycle re-pin
 

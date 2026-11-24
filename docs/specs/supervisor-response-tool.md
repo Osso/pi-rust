@@ -5,14 +5,14 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 ## What it must do
 
 ### Schema and execution
-- [ ] Expose the pinned kind union and optional reason, instructions, objective, advisory answer, and question-answer map.
-- [ ] Return the untrimmed advisory answer only when it is nonblank; otherwise return the standard acknowledgement. Preserve the input as tool details and terminate the request turn.
-- [ ] Tell the model to call the tool once as its final action for request messages, and to answer user chat in plain text.
+- [x] Expose the pinned kind union and optional reason, instructions, objective, advisory answer, and question-answer map.
+- [x] Return the untrimmed advisory answer only when it is nonblank; otherwise return the standard acknowledgement. Preserve the input as tool details and terminate the request turn.
+- [x] Tell the model to call the tool once as its final action for request messages, and to answer user chat in plain text.
 
 ### Rendering
-- [ ] Show the decision kind and configured text fields in the tool call.
-- [ ] For question answers, show answer values only. Do not show question text or evidence reasons in the call display.
-- [ ] Render no second result line after the decision call.
+- [x] Show the decision kind and configured text fields in the tool call.
+- [x] For question answers, show answer values only. Do not show question text or evidence reasons in the call display.
+- [x] Render no second result line after the decision call.
 
 ## How it works
 - [Supervisor request routing](../wiki/systems/supervisor.md)
@@ -25,7 +25,7 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 - `crates/pi-coding-agent/tests/differential_supervisor_response.rs`
 
 ## Known gaps (current cycle)
-- [ ] Verify current-pin schema, execution, and rendered output.
+None.
 
 ## Out of scope
 - Request queue service and session tool allow-list; see the Supervisor-session spec.

@@ -4,16 +4,12 @@ Pinned source: `packages/coding-agent/src/supervisor/response-tool.ts` at `25807
 
 Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/response_tool.rs`; the coding-agent module re-exports it.
 
-Differential: `crates/pi-coding-agent/tests/differential_supervisor_response.rs` compares tool metadata and execution with the pinned source. It also checks the visible call text and blank result renderer.
+VERIFIED: `suite_core_2 supervisor_response` passes 6/6, including current-pin metadata, execution, visible call text, and blank-result rendering. Log: `/tmp/pi-rust-repin2/ext-a2/supervisor-response-tool-pattern-fix.log`.
 
-| Source behavior | Rust implementation | Proof state |
+| Source behavior | Rust implementation | Proof |
 |---|---|---|
-| `SUPERVISOR_RESPONSE_TOOL_NAME` and 11-value `kind` union | `SUPERVISOR_RESPONSE_TOOL_NAME`, `supervisor_response_parameters` | Current-pin metadata differential pending. |
-| Optional `reason`, `instructions`, `objective`, advisory `answer`, and question `answers` record | `supervisor_response_parameters` | Current-pin metadata differential pending. |
-| Advisory execution returns the original nonblank answer; other cases return the standard acknowledgement; details preserve params and terminate the turn | `supervisor_response_text`, `create_supervisor_response_tool` | Existing execution differential retained; rerun pending. |
-| Tool call shows the kind and nonblank text fields; for question answers it shows only answer values | `format_supervisor_response`, `render_call` | Focused rendered-output test added; run pending. |
-| Tool result is blank because the call already shows the decision | `render_result` | Focused renderer test added; run pending. |
-
-## Known gaps
-
-- Current-pin proof is not recorded until the focused differential target passes.
+| Tool name and 11-value `kind` union | `SUPERVISOR_RESPONSE_TOOL_NAME`, `supervisor_response_parameters` | Metadata differential. |
+| Optional `reason`, `instructions`, `objective`, advisory `answer`, and question `answers` record | `supervisor_response_parameters` | Byte-equal current-pin schema differential, including `patternProperties: ^.*$`. |
+| Advisory execution returns the original nonblank answer; other cases return the standard acknowledgement; details preserve params and terminate the turn | `supervisor_response_text`, `create_supervisor_response_tool` | Current-pin execution differential. |
+| Tool call shows the kind and nonblank text fields; for question answers it shows only answer values | `format_supervisor_response`, `render_call` | Focused output assertions. |
+| Tool result is blank because the call already shows the decision | `render_result` | Focused renderer assertion. |

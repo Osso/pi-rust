@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 565, `gap` 23, `partial` 20, `todo` 238.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 567, `gap` 23, `partial` 18, `todo` 238.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -771,8 +771,8 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/supervisor/project-resolver.ts` | 108 | 0 | done | `crates/pi-coding-agent-tools/src/supervisor/project_resolver.rs` | Root/remote/basename resolution, config validation, `git remote -v` names; differential `27011`.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/supervisor/request-evaluation.ts` | 242 | — | todo | — | new on master |
 | `coding-agent/src/supervisor/request-wake.ts` | 149 | 0 | done | `crates/pi-coding-agent-tools/src/supervisor/request_wake.rs` | Wake socket with stale recovery, generation watch, waiter cancellation; real-socket tests.; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/supervisor/response-tool.ts` | 86 | 22 | partial | `crates/pi-coding-agent-tools/src/supervisor/response_tool.rs`, `crates/pi-coding-agent/src/supervisor/response_tool.rs` | Ported the 11-kind schema and visible decision rendering; current-pin metadata, execution, and render tests are pending. [Traceability](traceability/supervisor-response-tool.md). |
-| `coding-agent/src/supervisor/service.ts` | 353 | 16 | partial | `crates/pi-coding-agent-tools/src/supervisor/service.rs`, `crates/pi-coding-agent/src/supervisor/service.rs` | Ported the standing request policy and current request-message shape; exact current-pin differential is pending. Existing parser and durable evaluator lifecycle proof remains in place. [Traceability](traceability/supervisor-service.md). |
+| `coding-agent/src/supervisor/response-tool.ts` | 86 | 22 | done | `crates/pi-coding-agent-tools/src/supervisor/response_tool.rs`, `crates/pi-coding-agent/src/supervisor/response_tool.rs` | VERIFIED: current-pin metadata, execution, and rendered call/result tests pass 6/6 in `suite_core_2 supervisor_response`. [Traceability](traceability/supervisor-response-tool.md). |
+| `coding-agent/src/supervisor/service.ts` | 353 | 16 | done | `crates/pi-coding-agent-tools/src/supervisor/service.rs`, `crates/pi-coding-agent/src/supervisor/service.rs` | VERIFIED: standing policy and all six request prompts match current-pin TypeScript; focused differential passes 1/1. Existing parser and durable evaluator proofs remain in place. [Traceability](traceability/supervisor-service.md). |
 | `coding-agent/src/utils/ansi.ts` | 85 | 0 | done | `crates/pi-coding-agent-base/src/utils/ansi.rs` | Common-pin differential26001 (237 inputs); private-prefix CSI, bare ESC keypad text and bounded unfinished-suffix behavior in focused tests. [Traceability](traceability/ansi.md). |
 | `coding-agent/src/utils/changelog.ts` | 201 | 3 | done | `crates/pi-coding-agent-base/src/utils/changelog.rs` | Re-pin delta only satisfies TypeScript indexed-access typing; regex captures guarantee runtime values. Existing `suite_core_1 differential_changelog::` passes 4 tests against the common pin. [Traceability](traceability/changelog.md). |
 | `coding-agent/src/utils/child-process.ts` | 137 | 0 | done | `crates/pi-coding-agent-base/src/utils/child_process.rs` | Focused process tests; collects stdout/stderr; shared Node errno mapping (`node_errno_name`/`node_error_code`) re-exported from `pi-js-compat::node_fs` for every spawn and fs caller; [filesystem prerequisite proof](traceability/node-fs-errors.md); re-run vs 4f9e6f8a4 pending |

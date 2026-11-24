@@ -5,8 +5,8 @@ This contract covers request policy, prompt construction, response parsing, and 
 ## What it must do
 
 ### Policy and prompt
-- [ ] Expose the pinned standing policy for injection into the configured Supervisor session's system prompt.
-- [ ] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in source order as two-space JSON. Do not repeat the standing policy in each request message.
+- [x] Expose the pinned standing policy for injection into the configured Supervisor session's system prompt.
+- [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in source order as two-space JSON. Do not repeat the standing policy in each request message.
 
 ### Instruction review
 - [x] Accept only the six exact uppercase decision tokens. Do not trim, fold case, infer a decision, or accept objects.
@@ -31,7 +31,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 - `crates/pi-coding-agent/tests/differential_supervisor_service_lifecycle.rs`
 
 ## Known gaps (current cycle)
-- [ ] Verify the current-pin policy and six-kind prompt differential.
+None.
 
 ## Out of scope
 - Serving requests from the interactive Supervisor session; see the Supervisor-session spec.
