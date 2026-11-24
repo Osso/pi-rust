@@ -1,13 +1,14 @@
 //! Shared channel messages and cursors.
 
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::mailbox::{has_deliverable_runtime_mailbox_message, is_lifecycle_notification_payload};
 use super::{
-    ControlDbError, PostSharedChannelMessageInput, RuntimeMailboxAddress, SharedChannelMessage,
-    runtime_mailbox_agent_id_key, with_control_db,
+    ControlDbError, MAILBOX_MESSAGE_RETENTION_MS, PostSharedChannelMessageInput, RuntimeMailboxAddress,
+    SharedChannelMessage, runtime_mailbox_agent_id_key, with_control_db,
 };
 
 /// `postSharedChannelMessage`.
@@ -51,23 +52,26 @@ pub fn list_shared_channel_messages_after(
             "
 				SELECT id, sender_session_id, sender_agent_id, body, created_at, origin_host, origin_id
 				FROM shared_channel_messages
-				WHERE id > ? AND id <= ?
+				WHERE id > ? AND id <= ? AND created_at > ?
 				ORDER BY id ASC
 				LIMIT ?
 				",
         )?;
         let rows = statement
-            .query_map(params![last_seen_id, through_id, limit], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<i64>>(6)?,
-                ))
-            })?
+            .query_map(
+                params![last_seen_id, through_id, current_shared_channel_cutoff(), limit],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
+                    ))
+                },
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
@@ -119,11 +123,12 @@ pub fn has_pending_runtime_coordination_message(
 				SELECT 1 AS present
 				FROM shared_channel_messages
 				WHERE id > ?
+					AND created_at > ?
 					AND sender_agent_id IS NULL
 					AND (origin_host IS NOT NULL OR sender_session_id <> ?)
 				LIMIT 1
 				",
-                params![cursor, recipient.session_id],
+                params![cursor, current_shared_channel_cutoff(), recipient.session_id],
                 |_| Ok(()),
             )
             .optional()?
@@ -135,7 +140,10 @@ pub fn has_pending_runtime_coordination_message(
 pub fn is_runtime_coordination_mailbox_message(message: &super::RuntimeMailboxMessage) -> bool {
     let value = pi_js_compat::js_json::to_value(message).expect("runtime mailbox message must serialize");
     match value {
-        pi_js_compat::js_json::JsValue::Object(object) => !is_lifecycle_notification_payload(&object),
+        JsValue::Object(mut object) => {
+            object.insert("id".into(), JsValue::String(message.store_ref.message_id.clone()));
+            !is_lifecycle_notification_payload(&object)
+        }
         _ => true,
     }
 }
@@ -200,6 +208,11 @@ fn read_shared_channel_tail_row(db: &Connection) -> Result<i64, ControlDbError> 
         [],
         |row| row.get(0),
     )?)
+}
+
+fn current_shared_channel_cutoff() -> String {
+    let cutoff = pi_js_compat::date::js_now_millis() as i64 - MAILBOX_MESSAGE_RETENTION_MS;
+    crate::utils::iso_time::format_iso_millis(cutoff)
 }
 
 fn write_shared_channel_cursor_row(

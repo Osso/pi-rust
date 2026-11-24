@@ -589,6 +589,19 @@ fn recover_runtime_mailbox_claim(
     })
 }
 
+/// `hasPendingRuntimeMailboxMessage`.
+pub fn has_pending_runtime_mailbox_message(
+    control_db_path: impl Into<JsString>,
+    recipient: &RuntimeMailboxAddress,
+    is_eligible: impl Fn(&RuntimeMailboxMessage) -> Result<bool, CallbackError>,
+) -> Result<bool, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    with_control_db(&control_db_path, |db| {
+        let candidates = read_eligible_runtime_mailbox_delivery_candidates(db, recipient, &is_eligible)?;
+        Ok(!candidates.is_empty())
+    })
+}
+
 /// `takeRuntimeMailboxMessagesForDelivery`.
 pub fn take_runtime_mailbox_messages_for_delivery(
     control_db_path: impl Into<JsString>,

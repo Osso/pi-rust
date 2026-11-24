@@ -86,13 +86,11 @@ Run using argv/environment via Pyrun and retain stdout/stderr once in `/tmp/pi-r
 
 ## Approved-delta integration (2026-10-21)
 
-The separate [delta lock](delta-lock.json) and mandatory guard now support exact
-approved module deltas alongside the unchanged frozen pin. Guard setup validates
-HEAD plus per-module SHA256 before exposing checkout/Git metadata read-only;
-module-specific tests own explicit selection. No common oracle retargeting,
-`/opt` alias wrapper or ignore attribute is required. Resident frozen tests assert
-the exact approved 42-row difference record; delta tests assert zero differences.
-Focused sandbox and resident proof is recorded in
-[resident traceability](traceability/resident-session.md); this is not broad
-re-pin acceptance. Later approved delta entries can use their own immutable
+The separate [delta lock](delta-lock.json) and mandatory guard support remaining
+approved module deltas alongside the common pin. Guard setup validates HEAD plus
+per-module SHA256 before exposing checkout/Git metadata read-only; module-specific
+tests own explicit selection. The resident-session 8f8 module delta is now part of
+the common pin, so its oracle and tests no longer select a separate checkout. Its
+old 42-row discrepancy record is historical, not current-pin proof. This is not
+broad re-pin acceptance. Later approved delta entries can use their own immutable
 checkouts without changing guard code.

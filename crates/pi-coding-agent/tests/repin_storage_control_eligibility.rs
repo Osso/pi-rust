@@ -1,7 +1,7 @@
 use super::repin_storage_history as oracle;
 use pi_coding_agent::core::session_control_db::{
-    RuntimeMailboxAddress, register_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
-    with_control_db,
+    RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, register_runtime_mailbox_listener,
+    take_runtime_mailbox_messages_for_delivery, with_control_db,
 };
 use pi_js_compat::{
     abort::AbortReason,
@@ -70,6 +70,103 @@ fn eligibility_rejection_preserves_original_error_and_leaves_all_rows_unclaimed(
         .unwrap();
         assert_eq!(pending, 3, "predicate failure must not claim an earlier eligible row");
     }
+}
+
+#[test]
+fn live_runtime_owner_replacement_refusal_matches_frozen_and_preserves_state() {
+    use pi_coding_agent::core::runtime_process::ProcessIdentity;
+    use pi_coding_agent::core::session_control_db::{read_runtime_mailbox_listener, read_session_health};
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let source_db = root.path().join("source.sqlite");
+    let native_db = JsString::from(root.path().join("native.sqlite").to_str().unwrap());
+    let recipient = RuntimeMailboxAddress {
+        session_id: "live-owner-refusal".into(),
+        agent_id: None,
+    };
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let registration = source.request(&json!({
+        "id": 1,
+        "steps": [{"op":"registerSelf","args":[source_db,recipient,null]}]
+    }));
+    assert_eq!(registration["output"][0]["ok"], json!(true), "{registration}");
+    let owner_wire = registration["output"][0]["value"].as_str().unwrap().to_owned();
+    let owner: ProcessIdentity =
+        pi_js_compat::js_json::from_value(&pi_js_compat::js_json::parse_lossless(&owner_wire).unwrap()).unwrap();
+    let source_before = source.request(&json!({
+        "id": 2,
+        "steps": [
+            {"op":"call","args":["readRuntimeMailboxListener",[source_db,recipient]]},
+            {"op":"call","args":["readSessionHealth",[source_db,"live-owner-refusal"]]}
+        ]
+    }));
+
+    register_runtime_mailbox_listener(
+        &native_db,
+        &recipient,
+        owner.pid,
+        None,
+        RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(owner_wire),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let native_before = (
+        read_runtime_mailbox_listener(&native_db, &recipient).unwrap(),
+        read_session_health(&native_db, &recipient.session_id).unwrap(),
+    );
+
+    let source_refusal = source.request(&json!({
+        "id": 3,
+        "steps": [
+            {"op":"registerLiveOwner","args":[source_db,recipient,std::process::id(),"replacement"]},
+            {"op":"call","args":["readRuntimeMailboxListener",[source_db,recipient]]},
+            {"op":"call","args":["readSessionHealth",[source_db,"live-owner-refusal"]]}
+        ]
+    }));
+    assert_eq!(source_refusal["output"][0]["ok"], json!(true), "{source_refusal}");
+    assert_eq!(source_refusal["output"][0]["value"]["calls"], json!(1));
+    assert_eq!(source_refusal["output"][0]["value"]["ok"], json!(false));
+    assert_eq!(
+        source_refusal["output"][1]["value"],
+        source_before["output"][0]["value"]
+    );
+    assert_eq!(
+        source_refusal["output"][2]["value"],
+        source_before["output"][1]["value"]
+    );
+    let source_error = source_refusal["output"][0]["value"]["error"]["message"]
+        .as_str()
+        .unwrap();
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = Arc::clone(&calls);
+    let native_refusal = register_runtime_mailbox_listener(
+        &native_db,
+        &recipient,
+        std::process::id(),
+        None,
+        RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some("replacement".into()),
+            is_runtime_process_alive: Some(Arc::new(move |_| {
+                callback_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            })),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(native_refusal.message(), source_error);
+    assert_eq!(
+        (
+            read_runtime_mailbox_listener(&native_db, &recipient).unwrap(),
+            read_session_health(&native_db, &recipient.session_id).unwrap(),
+        ),
+        native_before
+    );
 }
 
 #[test]

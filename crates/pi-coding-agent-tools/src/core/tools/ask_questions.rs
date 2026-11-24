@@ -258,6 +258,7 @@ mod queued_answer_reader_tests {
             body: body.into(),
             file_refs: None,
             target_checkpoint: None,
+            thread_id: None,
             store_ref: RuntimeMailboxStoreRef {
                 message_id: id.into(),
                 session_path: "/sessions/main.jsonl".into(),

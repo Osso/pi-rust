@@ -10,6 +10,57 @@ use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
 use pi_js_compat::js_json::{JsValue, from_value};
 use serde_json::{Value, json};
 
+const LARGE_TRANSCRIPT_BYTES: usize = 200 * 1024 * 1024;
+const LARGE_TRANSCRIPT_ENTRIES: usize = 1024;
+const LARGE_TRANSCRIPT_PADDING_CHARS: usize = 1800;
+
+fn append_large_transcript(session_path: &JsString) -> usize {
+    use std::io::Write;
+
+    let padding = "x".repeat(LARGE_TRANSCRIPT_PADDING_CHARS);
+    let mut chunk = Vec::new();
+    for index in 0..LARGE_TRANSCRIPT_ENTRIES {
+        let entry = serde_json::json!({
+            "type": "message",
+            "id": format!("padding-{index}"),
+            "parentId": index.checked_sub(1).map(|parent| format!("padding-{parent}")),
+            "timestamp": "2026-11-23T00:00:00.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": format!("Checking the resolver output {index}. {padding}")},
+                    {"type": "text", "text": format!("Rerun the navigation probe {index}.")},
+                    {
+                        "type": "toolCall",
+                        "id": format!("call-{index}"),
+                        "name": "bash",
+                        "arguments": {"command": format!("cargo test navigation_{index}"), "timeout": 600}
+                    }
+                ],
+                "api": "openai-codex-responses",
+                "provider": "openai-codex",
+                "model": "gpt-6.1-terra",
+                "usage": {"input": 1200, "output": 340, "cacheRead": 280000, "cacheWrite": 0, "totalTokens": 281540},
+                "stopReason": "toolUse",
+                "timestamp": 1761660000000u64
+            }
+        });
+        serde_json::to_writer(&mut chunk, &entry).expect("serialize transcript padding");
+        chunk.push(b'\n');
+    }
+    let mut transcript = std::fs::OpenOptions::new()
+        .append(true)
+        .open(pi_js_compat::js_json::encode_node_utf8(session_path))
+        .expect("open recipient transcript");
+    let mut bytes_written = 0;
+    while bytes_written < LARGE_TRANSCRIPT_BYTES {
+        transcript.write_all(&chunk).expect("pad recipient transcript");
+        bytes_written += chunk.len();
+    }
+    transcript.sync_all().expect("sync recipient transcript");
+    bytes_written
+}
+
 #[tokio::test(start_paused = true)]
 async fn intercept_acceptance_precedes_next_interceptor_and_only_unhandled_messages_prompt() {
     let source_dir = tempfile::tempdir().unwrap();
@@ -125,4 +176,361 @@ async fn intercept_acceptance_precedes_next_interceptor_and_only_unhandled_messa
         }
         assert!(!env.session.is_streaming());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn mailbox_interceptor_failure_releases_unaccepted_claim() {
+    let runtime = create_extension_runtime();
+    let factory: ExtensionFactory = Arc::new(|api| {
+        api.on_runtime_mailbox(|_event: RuntimeMailboxEvent, _context: ExtensionContext| {
+            Box::pin(async {
+                Err(pi_coding_agent::core::extensions::types::HandlerError::new(
+                    "mailbox interceptor failed",
+                ))
+            })
+                as pi_ai::request::BoxFuture<
+                    'static,
+                    Result<Option<RuntimeMailboxEventResult>, pi_coding_agent::core::extensions::types::HandlerError>,
+                >
+        })
+        .expect("register mailbox interceptor");
+        Box::pin(async { Ok(()) })
+    });
+    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
+    let extension = load_extension_from_factory(
+        factory,
+        &"/fixture".into(),
+        bus,
+        runtime.clone(),
+        &"/fixture/mailbox-error.rs".into(),
+    )
+    .await
+    .expect("load error interceptor");
+    let env = test_env_with_resources(
+        false,
+        Vec::new(),
+        Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+    )
+    .await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind mailbox");
+    let id = enqueue_stored_message(&env, "fail before acceptance", "before-acceptance", None);
+
+    let error = env.session.drain_runtime_coordination().await.unwrap_err();
+
+    assert_eq!(error.message(), &JsString::from("mailbox interceptor failed"));
+    assert_eq!(
+        read_runtime_mailbox_message(&env.control_db, id)
+            .unwrap()
+            .unwrap()
+            .status,
+        RuntimeMailboxMessageStatus::Pending
+    );
+    assert!(user_texts(&env.session).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn mailbox_provider_failure_after_acceptance_keeps_message_delivered() {
+    use pi_ai::providers::faux::FauxResponseStep;
+
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind mailbox");
+    let response: pi_ai::providers::faux::FauxResponseFactory =
+        Arc::new(|_, _, _, _| Box::pin(async { Err(pi_ai::request::CallbackError::new("turn failed later")) }));
+    env.faux.set_responses(vec![FauxResponseStep::Factory(response)]);
+    let id = enqueue_stored_message(&env, "accepted then failed", "after-acceptance", None);
+
+    env.session
+        .drain_runtime_coordination()
+        .await
+        .expect("record provider failure as assistant error");
+
+    assert_eq!(
+        env.session.agent().error_message(),
+        Some(JsString::from("turn failed later"))
+    );
+    assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "after-acceptance")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn accepted_mailbox_delivery_does_not_reopen_a_large_transcript() {
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind mailbox");
+    let session_path = session_path(&env);
+    lock_session_manager(&env.session_manager)
+        .persist_for_recovery()
+        .expect("persist recipient session before padding");
+    let padded_bytes = append_large_transcript(&session_path);
+    assert!(padded_bytes >= LARGE_TRANSCRIPT_BYTES);
+    env.faux
+        .set_responses(vec![faux_assistant_message("done", Default::default()).into()]);
+    let id = enqueue_stored_message(&env, "child finished", "large-transcript", None);
+    let started_at = std::time::Instant::now();
+
+    env.session
+        .drain_runtime_coordination()
+        .await
+        .expect("deliver accepted message");
+
+    let elapsed = started_at.elapsed();
+    assert!(elapsed < Duration::from_millis(150), "delivery took {elapsed:?}");
+    assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "large-transcript")]);
+}
+
+#[tokio::test]
+async fn detached_job_lifecycle_controller_requires_persistence_and_control_db() {
+    let env_without_store = test_env(false).await;
+    assert!(
+        env_without_store
+            .session
+            .get_detached_job_lifecycle_controller()
+            .is_none()
+    );
+    drop(env_without_store);
+
+    let env = test_env(true).await;
+    let store = Arc::clone(env.store.as_ref().expect("multi-agent store"));
+    assert!(env.session.get_detached_job_lifecycle_controller().is_some());
+
+    store.set_persistence_session_manager(None);
+    assert!(env.session.get_detached_job_lifecycle_controller().is_none());
+
+    let persistence = TestPersistence {
+        control_db_path: env.control_db.clone(),
+        session_path: session_path(&env),
+    };
+    store.set_persistence_session_manager(Some(&persistence));
+    lock_session_manager(&env.session_manager)
+        .set_metadata_control_db_path(None, Default::default())
+        .expect("clear control database path");
+    assert!(env.session.get_detached_job_lifecycle_controller().is_none());
+}
+
+fn detached_completion_session_data(session: &SessionManager) -> JsValue {
+    let entries = session.get_entries();
+    entries
+        .iter()
+        .find_map(|entry| {
+            let known = entry.known()?;
+            match known.as_ref() {
+                pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom)
+                    if custom.custom_type
+                        == pi_coding_agent::core::agent_session::DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE =>
+                {
+                    custom.data.clone()
+                }
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| panic!("detached completion custom entry missing: {entries:#?}"))
+}
+
+#[test]
+fn detached_completion_entry_matches_frozen_field_order_and_session_write() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let mut source = oracle::TsOracle::spawn(
+        "agent-session-detached-tools-oracle.ts",
+        "packages/coding-agent/src/core/agent-session-detached-tools.ts",
+    );
+    let frozen_agent = json!({
+        "id": "agent_2",
+        "lifecycle": "completed",
+        "result": {
+            "summary": "Detached work completed.",
+            "toolCallId": "toolcall-abc"
+        }
+    });
+    let expected = source.request(&json!({"id":1,"operation":"build","agent":frozen_agent}));
+    assert_eq!(expected["ok"], true, "{expected}");
+    let expected_data_json = expected["output"]["dataJson"].as_str().expect("frozen completion data");
+    assert_eq!(
+        expected_data_json,
+        r#"{"agentId":"agent_2","lifecycle":"completed","toolCallId":"toolcall-abc","summary":"Detached work completed."}"#
+    );
+
+    let mut agent = pi_coding_agent::bundled_extensions::agents_core::shared::empty_agent("agent_2");
+    agent.lifecycle = AgentLifecycle::Completed;
+    agent.result = Some(pi_coding_agent::core::multi_agent_store::AgentResult {
+        duration_ms: None,
+        file_refs: None,
+        summary: Some("Detached work completed.".into()),
+        tool_call_id: Some("toolcall-abc".into()),
+    });
+    let entry = pi_coding_agent::core::agent_session::build_detached_tool_call_completion_entry(Some(&agent))
+        .expect("terminal detached completion");
+    let rust_data = pi_js_compat::js_json::to_value(&entry).expect("serialize completion data");
+    assert_eq!(
+        pi_js_compat::js_json::stringify_lossless(&rust_data),
+        expected_data_json,
+        "Rust completion data must keep the frozen property order"
+    );
+
+    let source_write = source.request(&json!({
+        "id": 2,
+        "operation": "write",
+        "dir": temp.path().display().to_string(),
+        "agent": frozen_agent
+    }));
+    assert_eq!(source_write["ok"], true, "{source_write}");
+    assert_eq!(source_write["output"]["count"], 1, "{source_write}");
+    assert_eq!(source_write["output"]["dataJson"], expected["output"]["dataJson"]);
+    let session_file = source_write["output"]["sessionFile"]
+        .as_str()
+        .expect("TypeScript session file");
+    let rust_session =
+        SessionManager::open(&JsString::from(session_file), None, None).expect("Rust opens TypeScript session");
+    let rust_data = detached_completion_session_data(&rust_session);
+    assert_eq!(
+        pi_js_compat::js_json::stringify_lossless(&rust_data),
+        expected_data_json,
+        "Rust must read the TypeScript custom-entry data exactly"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() {
+    let mut source = oracle::TsOracle::spawn(
+        "agent-session-detached-tools-oracle.ts",
+        "packages/coding-agent/src/core/agent-session-detached-tools.ts",
+    );
+    let frozen_agent = json!({
+        "id": "agent_2",
+        "lifecycle": "completed",
+        "result": {
+            "summary": "Detached work completed.",
+            "toolCallId": "toolcall-abc"
+        }
+    });
+    let expected = source.request(&json!({"id":1,"operation":"build","agent":frozen_agent}));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let env = test_env(true).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind runtime mailbox extensions");
+    let store = Arc::clone(env.store.as_ref().expect("multi-agent store"));
+    let _parent = reserve_agent(&store, &env, "agent_1", None);
+    let child = reserve_agent(&store, &env, "agent_2", Some("agent_1"));
+    let child_id = child.id.clone();
+    let ownership = pi_coding_agent::core::session_control_db::read_multi_agent_runtime_ownership(
+        &env.control_db,
+        session_path(&env),
+        &child_id,
+    )
+    .expect("read child runtime ownership")
+    .expect("child runtime ownership");
+    let finalized = create_lifecycle_coordinator(&store)
+        .expect("lifecycle coordinator")
+        .finalize_child(
+            &pi_coding_agent::core::lifecycle_coordinator::FinalizeChildCommandInput {
+                agent: child,
+                ownership,
+                error: None,
+                result: Some(pi_coding_agent::core::multi_agent_store::AgentResult {
+                    duration_ms: None,
+                    file_refs: None,
+                    summary: Some("Detached work completed.".into()),
+                    tool_call_id: Some("toolcall-abc".into()),
+                }),
+                terminal_lifecycle: "completed".to_owned(),
+            },
+        )
+        .expect("finalize detached child");
+    let pi_coding_agent::core::lifecycle_coordinator::LifecycleCommandResult::Ok { agent } = finalized else {
+        panic!("child finalization failed: {finalized:?}");
+    };
+    store
+        .publish_lifecycle_coordinator_snapshot(&agent)
+        .expect("publish terminal child snapshot");
+
+    for message_id in ["detached-completion-one", "detached-completion-two"] {
+        let session_file = session_path(&env);
+        upsert_multi_agent_mailbox_message(
+            &env.control_db,
+            &session_file,
+            message_id,
+            &pi_js_compat::js_json!({
+                "body": "Detached worker completed",
+                "fromAgentId": child_id,
+                "id": message_id,
+                "kind": "message",
+                "status": "pending",
+                "toAgentId": "agent_1"
+            }),
+        )
+        .expect("persist mailbox message");
+        enqueue_runtime_mailbox_message(
+            &env.control_db,
+            &EnqueueRuntimeMailboxMessageInput {
+                recipient_host: None,
+                kind: RuntimeMailboxMessageKind::Message,
+                recipient: RuntimeMailboxAddress {
+                    agent_id: Some("agent_1".into()),
+                    session_id: session_id(&env),
+                },
+                sender: RuntimeMailboxAddress {
+                    agent_id: Some(child_id.clone()),
+                    session_id: session_id(&env),
+                },
+                store_ref: RuntimeMailboxStoreRef {
+                    message_id: message_id.into(),
+                    session_path: session_file,
+                },
+            },
+        )
+        .expect("enqueue runtime mailbox message");
+    }
+    env.faux.set_responses(vec![
+        faux_assistant_message("completion received", Default::default()).into(),
+    ]);
+    env.session
+        .drain_runtime_coordination()
+        .await
+        .expect("drain completion mailbox messages");
+
+    let transcript_path = pi_js_compat::js_json::encode_node_utf8(&session_path(&env));
+    let transcript = std::fs::read_to_string(transcript_path).expect("read persisted transcript");
+    let entry_count = transcript
+        .lines()
+        .filter(|line| line.contains(r#""customType":"detached_tool_call_completion""#))
+        .count();
+    assert_eq!(entry_count, 1, "{transcript}");
+    let frozen_read = source.request(&json!({
+        "id": 2,
+        "operation": "read",
+        "sessionFile": pi_js_compat::js_json::encode_node_utf8(&session_path(&env))
+    }));
+    assert_eq!(frozen_read["ok"], true, "{frozen_read}");
+    assert_eq!(frozen_read["output"]["count"], 1, "{frozen_read}");
+    assert_eq!(
+        frozen_read["output"]["dataJson"], expected["output"]["dataJson"],
+        "frozen SessionManager must read the Rust-written completion entry exactly"
+    );
 }

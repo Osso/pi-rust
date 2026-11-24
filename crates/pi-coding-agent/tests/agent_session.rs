@@ -10,7 +10,11 @@ mod extension_sends;
 mod headless_lifecycle;
 #[path = "agent_session_html_renderers.rs"]
 mod html_renderers;
+#[path = "agent_session_interrupt.rs"]
+mod interrupt;
 use crate::shared_image_fixtures as image_fixtures;
+#[path = "support/extensions.rs"]
+mod extension_support;
 #[path = "support/idle_compaction_restart.rs"]
 mod idle_compaction_restart;
 #[path = "agent_session_management_lifecycle.rs"]
@@ -2881,6 +2885,28 @@ impl ExtensionUiContext for ScriptedApprovalUi {
     }
 }
 
+struct PendingApprovalUi {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl ExtensionUiContext for PendingApprovalUi {
+    fn select<'a>(
+        &'a self,
+        _title: &JsString,
+        _options: &[JsString],
+        _opts: Option<&ExtensionUiDialogOptions>,
+    ) -> pi_ai::request::BoxFuture<'a, Result<Option<JsString>, pi_ai::request::CallbackError>> {
+        let started = Arc::clone(&self.started);
+        let release = Arc::clone(&self.release);
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            Ok(Some("Allow once".into()))
+        })
+    }
+}
+
 struct SpawnRecorderTool {
     calls: Arc<std::sync::Mutex<Vec<(String, JsValue)>>>,
 }
@@ -3017,6 +3043,55 @@ async fn human_allow_always_spawns_the_permission_config_agent() {
         options[0],
         ["Allow once".to_owned(), "Allow always".to_owned(), "Deny".to_owned()]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_human_approval_does_not_count_against_thinking_phase_timeout() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let ui = Arc::new(PendingApprovalUi {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+    });
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("ask-me")));
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            thinking_phase_timeout_ms: Some(1_000.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui as Arc<dyn ExtensionUiContext>),
+            mode: Some(ExtensionMode::Tui),
+            ..Default::default()
+        })
+        .await
+        .expect("bind approval UI");
+    set_tool_approval_responses(&fixture, "hello");
+
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("ask to echo", PromptOptions::default()).await });
+    started.notified().await;
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    assert!(!prompt.is_finished(), "the human approval must remain pending");
+
+    release.notify_one();
+    prompt.await.expect("prompt task").expect("prompt");
+
+    assert_eq!(*executed.lock().unwrap(), ["hello"]);
+    fixture.session.dispose();
 }
 
 fn recording_supervisor(
@@ -3191,6 +3266,583 @@ async fn llm_reviewer_does_not_auto_approve_extension_tools_reusing_a_read_only_
 
     assert!(executed.lock().unwrap().is_empty(), "custom grep must stay blocked");
     assert_eq!(supervisor_calls.lock().unwrap().as_slice(), ["grep".to_owned()]);
+}
+
+#[tokio::test]
+async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let request_sink = requests.clone();
+    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
+        request_sink
+            .lock()
+            .unwrap()
+            .push((input.timeout_ms, JsValue::Object(input.payload.clone())));
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+                reason: JsString::from("not approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            permission_tool_call("hello"),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("ask to echo", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, 300_000.0);
+    assert_eq!(
+        requests[0].1["currentUserRequest"],
+        JsValue::String("ask to echo".into())
+    );
+    let JsValue::Object(payload) = &requests[0].1 else {
+        panic!("Supervisor approval payload must be an object");
+    };
+    assert!(
+        !payload.contains_key(&JsString::from("activeGoal")),
+        "an absent session goal must stay absent from the Supervisor wire payload"
+    );
+    assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
+    fixture.session.dispose();
+}
+
+async fn fixture_with_tool_approval_extensions(
+    settings: pi_coding_agent::core::settings_manager::Settings,
+    overrides: FixtureOverrides,
+    executed: Arc<std::sync::Mutex<Vec<JsString>>>,
+) -> Fixture {
+    fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool { executed })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        overrides,
+    )
+    .await
+}
+
+fn set_tool_approval_responses(fixture: &Fixture, input: &str) {
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            permission_tool_call(input),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+}
+
+fn latest_tool_approval_error(session: &AgentSession) -> String {
+    session
+        .messages()
+        .into_iter()
+        .rev()
+        .find_map(|message| {
+            let AgentMessage::ToolResult(result) = message else {
+                return None;
+            };
+            if !result.is_error {
+                return None;
+            }
+            result.content.into_iter().find_map(|content| match content {
+                pi_ai::types::TextOrImageContent::Text(text) => {
+                    Some(text.text.to_utf8().expect("tool approval error text is UTF-8"))
+                }
+                pi_ai::types::TextOrImageContent::Image(_) => None,
+            })
+        })
+        .expect("tool approval error result")
+}
+
+#[tokio::test]
+async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input_rewrites() {
+    use pi_coding_agent::core::extensions::types::{
+        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError, ToolCallEvent,
+        ToolCallEventResult,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let other_path = temp.path().join("other.ts").display().to_string();
+    let authority_path = temp.path().join("authority.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let other_calls = Arc::clone(&calls);
+    let delegation_path = authority_path.clone();
+    let other = extension_support::extension(&runtime, &cwd, &other_path, move |api| {
+        let authority_api = api.clone();
+        let delegation_path = delegation_path.clone();
+        api.on_before_agent_start(move |_event: BeforeAgentStartEvent, _context: ExtensionContext| {
+            let authority_api = authority_api.clone();
+            let delegation_path = delegation_path.clone();
+            Box::pin(async move {
+                authority_api
+                    .delegate_tool_approvals_to(delegation_path)
+                    .map_err(HandlerError::new)?;
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<BeforeAgentStartEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.register_tool_gate(Arc::new(|event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async move {
+                let mut input = event.input;
+                input.insert(JsString::from("text"), JsValue::String("gated".into()));
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    input: Some(input),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        }))
+        .unwrap();
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&other_calls);
+            Box::pin(async move {
+                calls.lock().unwrap().push("other".to_owned());
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let first_calls = Arc::clone(&calls);
+    let second_calls = Arc::clone(&calls);
+    let first_observed_inputs = Arc::clone(&observed_inputs);
+    let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+        api.on_tool_call(move |event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&first_calls);
+            let observed_inputs = Arc::clone(&first_observed_inputs);
+            Box::pin(async move {
+                calls.lock().unwrap().push("first".to_owned());
+                observed_inputs
+                    .lock()
+                    .unwrap()
+                    .push(event.input.get("text").cloned().unwrap_or(JsValue::Null));
+                let mut input = event.input;
+                input.insert(JsString::from("text"), JsValue::String("rewritten".into()));
+                Ok(Some(ToolCallEventResult {
+                    input: Some(input),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.on_tool_call(move |event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&second_calls);
+            Box::pin(async move {
+                calls.lock().unwrap().push("second".to_owned());
+                assert_eq!(
+                    event.input.get("text").and_then(JsValue::as_string),
+                    Some(&JsString::from("rewritten"))
+                );
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("never")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("never-ask-deny")));
+    let fixture = fixture_with_tool_approval_extensions(
+        settings,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![other, authority],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+        Arc::clone(&executed),
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "original");
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+    assert_eq!(*observed_inputs.lock().unwrap(), [JsValue::String("gated".into())]);
+    assert_eq!(*executed.lock().unwrap(), ["rewritten"]);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn tool_approval_authority_fails_closed_under_auto_approve() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    for scenario in [
+        "missing",
+        "empty",
+        "conflicting-paths",
+        "conflicting-registrations",
+        "throw",
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().to_str().unwrap().to_owned();
+        let delegator_path = temp.path().join("delegator.ts").display().to_string();
+        let authority_path = temp.path().join("authority.ts").display().to_string();
+        let conflict_path = temp.path().join("conflict.ts").display().to_string();
+        let runtime = extension_support::runtime();
+        let registered_target = authority_path.clone();
+        let conflicting_target = conflict_path;
+        let conflict_paths = scenario == "conflicting-paths";
+        let delegator = extension_support::extension(&runtime, &cwd, &delegator_path, move |api| {
+            api.delegate_tool_approvals_to(registered_target).unwrap();
+            if conflict_paths {
+                api.delegate_tool_approvals_to(conflicting_target).unwrap();
+            }
+        })
+        .await;
+        let mut extensions = vec![delegator];
+        if scenario != "missing" {
+            let target_path = authority_path.clone();
+            let target_registers = scenario == "conflicting-registrations";
+            let target_has_handler = scenario != "empty";
+            let target_throws = scenario == "throw";
+            let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+                if target_registers {
+                    api.delegate_tool_approvals_to(target_path).unwrap();
+                }
+                if target_has_handler && target_throws {
+                    api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+                        Box::pin(async { Err(HandlerError::new("authority failed")) })
+                            as pi_coding_agent::core::extensions::BoxFuture<
+                                'static,
+                                Result<Option<ToolCallEventResult>, HandlerError>,
+                            >
+                    })
+                    .unwrap();
+                } else if target_has_handler {
+                    api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+                        Box::pin(async {
+                            Ok(Some(ToolCallEventResult {
+                                block: Some(false),
+                                ..Default::default()
+                            }))
+                        })
+                            as pi_coding_agent::core::extensions::BoxFuture<
+                                'static,
+                                Result<Option<ToolCallEventResult>, HandlerError>,
+                            >
+                    })
+                    .unwrap();
+                }
+            })
+            .await;
+            extensions.push(authority);
+        }
+        let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+        settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
+        settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("auto-approve")));
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = fixture_with_tool_approval_extensions(
+            settings,
+            FixtureOverrides {
+                cwd: Some(cwd.into()),
+                extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                    extensions,
+                    errors: Vec::new(),
+                    runtime,
+                }),
+                ..Default::default()
+            },
+            Arc::clone(&executed),
+        )
+        .await;
+        set_tool_approval_responses(&fixture, "original");
+
+        fixture
+            .session
+            .prompt("run", PromptOptions::default())
+            .await
+            .expect("prompt");
+
+        let error = latest_tool_approval_error(&fixture.session);
+        let expected = match scenario {
+            "conflicting-paths" | "conflicting-registrations" => {
+                "Invalid or conflicting tool approval authority registrations"
+            }
+            "throw" => "authority failed",
+            _ => "Tool approval authority has no loaded tool_call handlers:",
+        };
+        assert!(error.contains(expected), "scenario={scenario}, error={error}");
+        assert!(executed.lock().unwrap().is_empty(), "scenario={scenario}");
+        fixture.session.dispose();
+    }
+}
+
+#[tokio::test]
+async fn tool_approval_authority_denies_auto_approve_and_stops_later_handlers() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let delegator_path = temp.path().join("delegator.ts").display().to_string();
+    let authority_path = temp.path().join("authority.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let delegated_path = authority_path.clone();
+    let delegator = extension_support::extension(&runtime, &cwd, &delegator_path, move |api| {
+        api.delegate_tool_approvals_to(delegated_path).unwrap();
+    })
+    .await;
+    let later_called = Arc::new(AtomicBool::new(false));
+    let later_called_by_handler = Arc::clone(&later_called);
+    let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async {
+                Ok(Some(ToolCallEventResult {
+                    block: Some(true),
+                    reason: Some("authority denied".into()),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let later_called = Arc::clone(&later_called_by_handler);
+            Box::pin(async move {
+                later_called.store(true, Ordering::SeqCst);
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("auto-approve")));
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = fixture_with_tool_approval_extensions(
+        settings,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![delegator, authority],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+        Arc::clone(&executed),
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "original");
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(executed.lock().unwrap().is_empty());
+    assert!(!later_called.load(Ordering::SeqCst));
+    assert!(latest_tool_approval_error(&fixture.session).contains("authority denied"));
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn blocking_tool_gate_prevents_delegated_authority_dispatch() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let delegator_path = temp.path().join("delegator.ts").display().to_string();
+    let authority_path = temp.path().join("authority.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let delegated_path = authority_path.clone();
+    let delegator = extension_support::extension(&runtime, &cwd, &delegator_path, move |api| {
+        api.delegate_tool_approvals_to(delegated_path).unwrap();
+        api.register_tool_gate(Arc::new(|_event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async {
+                Ok(Some(ToolCallEventResult {
+                    block: Some(true),
+                    reason: Some("gate denied".into()),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        }))
+        .unwrap();
+    })
+    .await;
+    let authority_called = Arc::new(AtomicBool::new(false));
+    let authority_called_by_handler = Arc::clone(&authority_called);
+    let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let authority_called = Arc::clone(&authority_called_by_handler);
+            Box::pin(async move {
+                authority_called.store(true, Ordering::SeqCst);
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("auto-approve")));
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = fixture_with_tool_approval_extensions(
+        settings,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![delegator, authority],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+        Arc::clone(&executed),
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "original");
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(executed.lock().unwrap().is_empty());
+    assert!(!authority_called.load(Ordering::SeqCst));
+    assert!(latest_tool_approval_error(&fixture.session).contains("gate denied"));
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn no_approval_authority_preserves_never_and_auto_approve_policies() {
+    for (policy, preset, expected_text) in [
+        ("never", "never-ask-deny", None),
+        ("auto-approve", "auto-approve", Some("original")),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().to_str().unwrap().to_owned();
+        let runtime = extension_support::runtime();
+        let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+        settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!(policy)));
+        settings.insert(JsString::from("approvalPreset"), JsValue::from(json!(preset)));
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = fixture_with_tool_approval_extensions(
+            settings,
+            FixtureOverrides {
+                cwd: Some(cwd.into()),
+                extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                    extensions: Vec::new(),
+                    errors: Vec::new(),
+                    runtime,
+                }),
+                ..Default::default()
+            },
+            Arc::clone(&executed),
+        )
+        .await;
+        set_tool_approval_responses(&fixture, "original");
+
+        fixture
+            .session
+            .prompt("run", PromptOptions::default())
+            .await
+            .expect("prompt");
+
+        assert_eq!(
+            *executed.lock().unwrap(),
+            expected_text.into_iter().map(JsString::from).collect::<Vec<_>>(),
+            "policy={policy}"
+        );
+        fixture.session.dispose();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4866,6 +5518,52 @@ fn restriction_response() -> pi_ai::AssistantMessage {
     )
 }
 
+fn restriction_context_data(session: &AgentSession) -> Vec<JsValue> {
+    let entries = pi_js_compat::js_json::to_value(&session.session_manager().get_branch(None)).unwrap();
+    entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry["type"].as_string().is_some_and(|kind| kind == "custom")
+                && entry["customType"]
+                    .as_string()
+                    .is_some_and(|kind| kind == "codex_restriction_context")
+        })
+        .map(|entry| entry["data"].clone())
+        .collect()
+}
+
+fn is_restriction_request_id(value: &JsValue, pattern: &pi_js_compat::js_regex::JsRegex) -> bool {
+    let Some(value) = value.as_string() else {
+        return false;
+    };
+    let Ok(value) = value.to_utf8() else {
+        return false;
+    };
+    pattern.is_match(&value)
+}
+
+fn restriction_context_snapshot(session: &AgentSession) -> Vec<JsValue> {
+    let request_id_pattern =
+        pi_js_compat::js_regex::JsRegex::new("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+            .unwrap();
+    restriction_context_data(session)
+        .iter()
+        .map(|context| {
+            let object = context.as_object().expect("restriction context object");
+            let request_id = context.get("requestId").cloned().unwrap_or(JsValue::Null);
+            let request_id = if is_restriction_request_id(&request_id, &request_id_pattern) {
+                JsValue::String("<requestId>".into())
+            } else {
+                request_id
+            };
+            let keys = JsValue::Array(object.keys().cloned().map(JsValue::String).collect());
+            pi_js_compat::js_json!({"keys":keys,"requestId":request_id,"userRequest":context.get("userRequest").cloned().unwrap_or(JsValue::Null)})
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn restriction_execution_matches_frozen_session_scenarios() {
     let mut source = tools_oracle::TsOracle::spawn(
@@ -4901,6 +5599,8 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let request_sink = requests.clone();
+        let advice_user_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let advice_user_request_sink = advice_user_requests.clone();
         let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
         let request_session = session_cell.clone();
         let advice_signals = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -4930,6 +5630,10 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
                         .lock()
                         .unwrap()
                         .push(pi_js_compat::js_json::to_value(&input.kind).unwrap());
+                    advice_user_request_sink
+                        .lock()
+                        .unwrap()
+                        .push(restriction_original_request_from_payload(&input.payload));
                     let answer = answer.clone();
                     let session = request_session.lock().unwrap().clone().expect("session initialized");
                     let signals = signal_sink.clone();
@@ -5115,7 +5819,8 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
             .collect::<Vec<_>>();
         let custom=messages.iter().filter_map(|message|match message {AgentMessage::Custom(object)=>Some(pi_js_compat::js_json!({"type":object.get("customType").cloned().unwrap_or(JsValue::Null),"content":object.get("content").cloned().unwrap_or(JsValue::Null)})),_=>None}).collect::<Vec<_>>();
         let tools=messages.iter().filter_map(|message|match message {AgentMessage::ToolResult(result)=>Some(pi_js_compat::js_json!({"name":result.tool_name,"content":result.content,"isError":result.is_error})),_=>None}).collect::<Vec<_>>();
-        let actual = pi_js_compat::js_json!({"requests":requests.lock().unwrap().clone(),"adviceSignals":advice_signals.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"providers":providers.lock().unwrap().clone(),
+        let actual = pi_js_compat::js_json!({"requests":requests.lock().unwrap().clone(),"adviceUserRequests":advice_user_requests.lock().unwrap().clone(),"adviceSignals":advice_signals.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"providers":providers.lock().unwrap().clone(),
+            "restrictionContexts":restriction_context_snapshot(&fixture.session),
             "pending":fixture.faux.get_pending_response_count(),"activeTools":fixture.session.get_active_tool_names(),"model":fixture.session.model().id,
             "ends":ends,"autoRetryStarts":events.iter().filter(|event|matches!(event,AgentSessionEvent::AutoRetryStart(_))).count(),
             "autoRetryEnds":events.iter().filter_map(|event| match event {AgentSessionEvent::AutoRetryEnd(event)=>Some(event),_=>None}).collect::<Vec<_>>(),
@@ -5155,6 +5860,114 @@ async fn fixture_with_restriction_requester(requester: SupervisorDecisionRequest
     .await;
     fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
     fixture
+}
+
+fn restriction_original_request_from_payload(payload: &pi_js_compat::js_json::JsObject) -> JsString {
+    let encoded_context = payload
+        .get("context")
+        .and_then(JsValue::as_string)
+        .expect("restriction request context")
+        .to_utf8()
+        .expect("restriction request context is scalar");
+    let context = pi_js_compat::js_json::parse_lossless(&encoded_context).expect("restriction request context JSON");
+    context
+        .get("originalUserRequest")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .expect("restriction request text")
+}
+
+fn capture_restriction_original_requests(
+    requests: Arc<std::sync::Mutex<Vec<JsString>>>,
+) -> SupervisorDecisionRequester {
+    Arc::new(move |input| {
+        let original = restriction_original_request_from_payload(&input.payload);
+        requests.lock().unwrap().push(original);
+        Box::pin(async { Ok(restriction_advisory_reply()) })
+    })
+}
+
+#[tokio::test]
+async fn restriction_context_entries_are_readable_across_frozen_and_native_sessions() {
+    let mut source = tools_oracle::TsOracle::spawn(
+        "restriction-session-oracle.ts",
+        "packages/coding-agent/src/core/agent-session.ts",
+    );
+    let frozen_write = source.request(&pi_js_compat::js_json!({
+        "id": 0,
+        "scenario": "approved",
+        "includeRawContexts": true
+    }));
+    assert_eq!(frozen_write["ok"], JsValue::Bool(true), "{frozen_write:?}");
+    let frozen_context = frozen_write["output"]["rawRestrictionContexts"]
+        .as_array()
+        .and_then(|contexts| contexts.first())
+        .cloned()
+        .expect("frozen context entry");
+    let frozen_request = frozen_context["userRequest"]
+        .as_string()
+        .cloned()
+        .expect("frozen original request");
+
+    let rust_reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture =
+        fixture_with_restriction_requester(capture_restriction_original_requests(rust_reads.clone()), None).await;
+    fixture
+        .session
+        .session_manager()
+        .append_custom_entry(&"codex_restriction_context".into(), Some(frozen_context))
+        .unwrap();
+    fixture.faux.set_responses(vec![
+        restriction_response().into(),
+        restriction_allowed_validation().into(),
+        faux_assistant_message("Source names listed", Default::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt(
+            RESTRICTION_ORIGINAL,
+            PromptOptions {
+                source: Some(pi_ai::InputSource::Extension),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(*rust_reads.lock().unwrap(), vec![frozen_request]);
+    fixture.session.dispose();
+
+    let native_reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture =
+        fixture_with_restriction_requester(capture_restriction_original_requests(native_reads.clone()), None).await;
+    fixture.faux.set_responses(vec![
+        restriction_response().into(),
+        restriction_allowed_validation().into(),
+        faux_assistant_message("Source names listed", Default::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt(RESTRICTION_ORIGINAL, Default::default())
+        .await
+        .unwrap();
+    let native_context = restriction_context_data(&fixture.session)
+        .pop()
+        .expect("native context entry");
+    let native_request = native_context["userRequest"]
+        .as_string()
+        .cloned()
+        .expect("native original request");
+    assert_eq!(*native_reads.lock().unwrap(), vec![native_request.clone()]);
+    let frozen_reads = source.request(&pi_js_compat::js_json!({
+        "id": 1,
+        "scenario": "preloadedContext",
+        "preloadedContext": native_context
+    }));
+    assert_eq!(frozen_reads["ok"], JsValue::Bool(true), "{frozen_reads:?}");
+    assert_eq!(
+        frozen_reads["output"]["adviceUserRequests"],
+        JsValue::Array(vec![JsValue::String(native_request)])
+    );
+    fixture.session.dispose();
 }
 
 #[tokio::test]

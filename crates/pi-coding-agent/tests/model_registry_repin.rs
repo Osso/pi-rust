@@ -261,6 +261,21 @@ async fn disabled_model_globs_filter_catalogs_like_frozen() {
         .iter()
         .map(|query| registry.is_model_disabled(query["provider"].as_str().unwrap(), query["id"].as_str().unwrap()))
         .collect::<Vec<_>>();
+    let found = queries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|query| {
+            registry
+                .find(query["provider"].as_str().unwrap(), query["id"].as_str().unwrap())
+                .is_some()
+        })
+        .collect::<Vec<_>>();
+    let mut disabled_model = registry
+        .find("other-gateway", "gemini-3.8-pro")
+        .expect("enabled provider model");
+    disabled_model.provider = "fixture-google".to_owned();
+    let disabled_auth = registry.has_configured_auth(&disabled_model).unwrap();
     let disabled_ids = [
         "gemini-3.8-pro",
         "google/gemini-3.8-pro",
@@ -268,7 +283,7 @@ async fn disabled_model_globs_filter_catalogs_like_frozen() {
         "GEMINI-3.8-PRO",
     ]
     .map(|id| registry.has_disabled_model_id(id));
-    let actual = js_json!({"error":registry.get_error(),"all":all,"available":available,"disabled":disabled,"disabledIds":disabled_ids});
+    let actual = js_json!({"error":registry.get_error(),"all":all,"available":available,"disabled":disabled,"found":found,"disabledAuth":disabled_auth,"disabledIds":disabled_ids});
     assert_eq!(actual, expected["output"]);
 }
 

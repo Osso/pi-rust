@@ -1,7 +1,14 @@
 use crate::shared_oracle as oracle;
 use oracle::TsOracle;
+use pi_coding_agent::core::runtime_process::read_process_identity;
+use pi_coding_agent::core::session_control_db::{
+    CreateMultiAgentChildWithRuntimeOwnershipInput, CreateMultiAgentChildWithRuntimeOwnershipResult,
+    MultiAgentRuntimeOwnerIdentity, create_multi_agent_child_with_runtime_ownership,
+    read_multi_agent_runtime_ownership, read_multi_agent_state,
+};
 use pi_coding_agent::core::session_delete::delete_session_tree;
-use serde_json::json;
+use pi_js_compat::js_json::JsString;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn delete_worker() {
@@ -91,6 +98,48 @@ fn deletion_matches_frozen_for_trash_unlink_missing_and_partial_failure() {
             assert!(!path.exists());
         }
     }
+}
+
+fn call_control_db(oracle: &mut TsOracle, name: &str, args: Value) -> Value {
+    let response = oracle.request(&json!({"id":1,"steps":[{"op":"call","args":[name,args]}]}));
+    assert_eq!(response["output"][0]["ok"], true, "{response}");
+    response["output"][0]["value"].clone()
+}
+
+fn write_running_child(db: &str, session_path: &str, agent_id: &str) {
+    let now = "2026-10-21T00:00:00.000Z".to_owned();
+    let agent = serde_json::from_value(json!({
+        "id": agent_id,
+        "parentId": "main",
+        "displayName": agent_id,
+        "agentType": "verifier",
+        "lifecycle": "running",
+        "revision": 1,
+        "createdAt": now,
+        "updatedAt": now,
+        "cwd": "/fixture",
+        "permission": {"policy": "on-request", "narrowed": true}
+    }))
+    .expect("agent snapshot");
+    let result = create_multi_agent_child_with_runtime_ownership(
+        db,
+        &CreateMultiAgentChildWithRuntimeOwnershipInput {
+            session_path: session_path.into(),
+            agent_id: agent_id.into(),
+            process_identity: read_process_identity(std::process::id()).expect("process identity"),
+            owner: MultiAgentRuntimeOwnerIdentity {
+                session_id: "deleted-owner".into(),
+                agent_id: None,
+            },
+            now_iso: now,
+            agent,
+        },
+    )
+    .expect("create running child");
+    assert!(matches!(
+        result,
+        CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { .. }
+    ));
 }
 
 fn write_metadata(db: &str, path: &std::path::Path, parent: Option<&std::path::Path>) {
@@ -212,6 +261,121 @@ fn frozen_tree_deletion_batches_long_paths_and_cleans_partial_metadata() {
             assert_eq!(actual_rows, vec![unrelated.display().to_string()]);
         }
     }
+}
+
+#[test]
+fn deleted_session_cleanup_removes_running_agents_across_runtimes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let trash = bin.join("trash");
+    std::fs::write(
+        &trash,
+        "#!/usr/bin/python3\nimport os,sys\nfor path in sys.argv[2:]:\n if os.path.isfile(path): os.unlink(path)\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let root = temp.path().join("root.jsonl");
+    let unrelated = temp.path().join("unrelated.jsonl");
+    let db = temp.path().join("control.sqlite").display().to_string();
+    for path in [&root, &unrelated] {
+        std::fs::write(path, "fixture").unwrap();
+        write_metadata(&db, path, None);
+    }
+    let root_path = root.display().to_string();
+    let unrelated_path = unrelated.display().to_string();
+    write_running_child(&db, &root_path, "native-child");
+    write_running_child(&db, &unrelated_path, "unrelated-child");
+
+    let oracle_path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let mut storage_oracle = TsOracle::spawn_with_environment(
+        "session-storage-oracle.ts",
+        "packages/coding-agent/src/core",
+        &[("PATH", oracle_path.into())],
+    );
+    let mut control_oracle = TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    let frozen = storage_oracle.request(&json!({"id":"frozen-delete","op":"delete","path":root,"db":db}));
+    assert_eq!(frozen["ok"], true, "{frozen}");
+    assert!(read_multi_agent_state(&db, &root_path).unwrap().is_none());
+    assert!(
+        read_multi_agent_runtime_ownership(&db, &root_path, &JsString::from("native-child"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(read_multi_agent_state(&db, &unrelated_path).unwrap().is_some());
+    assert!(
+        read_multi_agent_runtime_ownership(&db, &unrelated_path, &JsString::from("unrelated-child"))
+            .unwrap()
+            .is_some()
+    );
+
+    std::fs::write(&root, "fixture").unwrap();
+    write_metadata(&db, &root, None);
+    let now = "2026-10-21T00:00:00.000Z";
+    let identity = read_process_identity(std::process::id()).expect("process identity");
+    let source_agent = call_control_db(
+        &mut control_oracle,
+        "createMultiAgentChildWithRuntimeOwnership",
+        json!([db, {
+            "sessionPath": root_path,
+            "agentId": "source-child",
+            "processIdentity": {"pid": identity.pid, "startTimeTicks": identity.start_time_ticks},
+            "owner": {"sessionId": "source-deleted-owner", "agentId": null},
+            "nowIso": now,
+            "agent": {
+                "id": "source-child",
+                "parentId": "main",
+                "displayName": "source-child",
+                "agentType": "verifier",
+                "lifecycle": "running",
+                "revision": 1,
+                "createdAt": now,
+                "updatedAt": now,
+                "cwd": "/fixture",
+                "permission": {"policy": "on-request", "narrowed": true}
+            }
+        }]),
+    );
+    assert_eq!(source_agent["ok"], true, "{source_agent}");
+    assert_eq!(
+        read_multi_agent_state(&db, &root_path).unwrap().unwrap().agents.len(),
+        1
+    );
+    assert!(
+        read_multi_agent_runtime_ownership(&db, &root_path, &JsString::from("source-child"))
+            .unwrap()
+            .is_some()
+    );
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "delete_worker"])
+        .env("DELETE_FIXTURE", &root)
+        .env("DELETE_DB", &db)
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let native: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{}.result", root.display())).unwrap()).unwrap();
+    assert_eq!(native["ok"], true);
+    assert_eq!(native["method"], "trash");
+    assert!(call_control_db(&mut control_oracle, "readMultiAgentState", json!([db, root_path])).is_null());
+    assert!(
+        call_control_db(
+            &mut control_oracle,
+            "readMultiAgentRuntimeOwnership",
+            json!([db, root_path, "source-child"])
+        )
+        .is_null()
+    );
+    assert_eq!(
+        call_control_db(&mut control_oracle, "readMultiAgentState", json!([db, unrelated_path]))["agents"][0]["id"],
+        json!("unrelated-child")
+    );
 }
 
 #[test]

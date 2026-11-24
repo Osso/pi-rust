@@ -312,17 +312,50 @@ pub fn remove_sessions_metadata(
     control_db_path: impl Into<JsString>,
     paths: &[JsString],
 ) -> Result<(), ControlDbError> {
+    remove_session_path_rows(
+        control_db_path,
+        paths,
+        &[
+            "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
+            "DELETE FROM session_metadata WHERE session_path = ?",
+        ],
+    )
+}
+
+/// `removeDeletedSessionsControlData`.
+pub fn remove_deleted_sessions_control_data(
+    control_db_path: impl Into<JsString>,
+    paths: &[JsString],
+) -> Result<(), ControlDbError> {
+    remove_session_path_rows(
+        control_db_path,
+        paths,
+        &[
+            "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
+            "DELETE FROM session_metadata WHERE session_path = ?",
+            "DELETE FROM multi_agent_agents WHERE session_path = ?",
+            "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
+            "DELETE FROM multi_agent_terminal_outbox WHERE session_path = ?",
+            "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ?",
+            "DELETE FROM multi_agent_counters_v2 WHERE session_path = ?",
+        ],
+    )
+}
+
+fn remove_session_path_rows(
+    control_db_path: impl Into<JsString>,
+    paths: &[JsString],
+    statements: &[&str],
+) -> Result<(), ControlDbError> {
     if paths.is_empty() {
         return Ok(());
     }
     with_control_db(&control_db_path.into(), |db| {
         with_immediate_transaction(db, |db| {
             for path in paths.iter().map(encode_node_utf8) {
-                db.execute(
-                    "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
-                    params![path],
-                )?;
-                db.execute("DELETE FROM session_metadata WHERE session_path = ?", params![path])?;
+                for statement in statements {
+                    db.execute(statement, params![&path])?;
+                }
             }
             Ok(())
         })
@@ -999,6 +1032,39 @@ pub fn read_session_metadata(
 /// `listSessionMetadata`.
 pub fn list_session_metadata(control_db_path: impl Into<JsString>) -> Result<Vec<SessionMetadata>, ControlDbError> {
     list_session_metadata_by_archive_state(&control_db_path.into(), None)
+}
+
+/// `isSessionRootIndexed`.
+pub fn is_session_root_indexed(
+    control_db_path: impl Into<JsString>,
+    root: impl Into<JsString>,
+) -> Result<bool, ControlDbError> {
+    let root = encode_node_utf8(&root.into());
+    with_control_db(&control_db_path.into(), |db| {
+        Ok(db
+            .query_row(
+                "SELECT 1 FROM session_metadata_indexed_roots WHERE root = ?",
+                params![root],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    })
+}
+
+/// `markSessionRootIndexed`.
+pub fn mark_session_root_indexed(
+    control_db_path: impl Into<JsString>,
+    root: impl Into<JsString>,
+) -> Result<(), ControlDbError> {
+    let root = encode_node_utf8(&root.into());
+    with_control_db(&control_db_path.into(), |db| {
+        db.execute(
+            "INSERT OR IGNORE INTO session_metadata_indexed_roots (root, indexed_at) VALUES (?, ?)",
+            params![root, crate::utils::iso_time::now_iso_string()],
+        )?;
+        Ok(())
+    })
 }
 
 /// `listEmptyMainSessionCandidates`.

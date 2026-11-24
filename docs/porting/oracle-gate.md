@@ -1,8 +1,8 @@
 # Frozen oracle and typecheck gate
 
-## Active reference (2026-10-21)
+## Active reference (2026-11-22)
 
-[Source lock](source-lock.json): `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, read-only `/home/osso/.worktrees/pi-rust-source-4f9e6f8a4`. Frozen runtime and type proofs use these exact unmodified bytes. Explicit approved module deltas use the separate [delta lock](delta-lock.json) below; they do not retarget this common pin. The model catalog is tracked `packages/ai/src/models.generated.ts`; no generated provider JSON snapshot, supplement, network refresh or second source checkout is needed. Old approvals are to re-validate against this pin.
+[Source lock](source-lock.json): `258073c32c31095f6c887f64585f3820893aa130`, read-only `/home/osso/.worktrees/pi-rust-source-258073c32`. Frozen runtime and type proofs use these exact unmodified bytes. Explicit approved module deltas use the separate [delta lock](delta-lock.json) below; they do not retarget this common pin. The model catalog is tracked `packages/ai/src/models.generated.ts`; no generated provider JSON snapshot, supplement, network refresh or second source checkout is needed. Old approvals are to re-validate against this pin.
 
 `oracle/typecheck-reference.mjs` verifies frozen HEAD, clean source, compiler/tsconfig availability, tracked catalog identity and exact catalog bytes. `setup` only validates; it never clones, patches, installs or mutates source. Missing or mismatched inputs fail without alternate-source fallback. Runtime fixture preparation verifies that type and runtime selections are identical and leaves the fixture unchanged. No source transformation exists, so emitted-JavaScript identity is trivial: type/runtime import the same files. Historical patched-source transpile comparisons are no longer applicable.
 
@@ -63,12 +63,11 @@ validate the same lock; writable fixture state stays private. Required
 
 The user-approved Mermaid reference at `532f7d12` is a separate historical lineage, not a descendant of the common pin. Its `base` is the introducing commit `66534fbdc`; the locked module hashes also cover the installed `grok-mermaid` 0.2.2 JavaScript oracle. It does not repin other modules.
 
-Exposure is not selection. Individual differential tests explicitly select a
-locked module; unselected oracles continue importing the frozen source. The
-resident selector additionally verifies its module immediately before spawning.
-Its frozen baseline asserts exactly the approved discrepancy set, while its
-delta matrix asserts zero differences, both unignored in ordinary Cargo gates.
-See [resident traceability](traceability/resident-session.md).
+Exposure is not selection. Individual differential tests may select a locked
+module; other oracles import the common `source-lock.json` source. Resident-session
+proof now uses the common re-pin only; its former separate 8f8 module selector
+and frozen discrepancy comparison are superseded. See
+[resident traceability](traceability/resident-session.md).
 
 Focused infrastructure regression: `python3 scripts/test-sandbox.py -- python3
 scripts/test_test_sandbox.py`. Tests exercise actual Git repositories and changed/

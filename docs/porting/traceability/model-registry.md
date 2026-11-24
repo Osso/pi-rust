@@ -28,6 +28,7 @@ Implementation, full symbol/branch map and scoped behavior matrices are present.
 | `parseModels` / `getBuiltInDefaults` :585–637 | provider/model/builtin API+URL precedence; defaults; no-custom-model skip; headers stored separately; exact declared output fields | custom-defaults, builtin-inheritance, provider/model overrides and unknown-property cases; full values/order |
 | `getAll`, `getAvailable`, `find` :643–662 | ordered owned models, live configured filtering, exact lookup/miss | `model_registry_frozen`; complete config/lifecycle snapshots; native raw lookup and builtin-preservation controls |
 | `hasConfiguredAuth` :665–671 | live AuthStorage OR configured provider key, not key validity |16-case auth/status/key matrix, including empty runtime/stored/configured keys and command witness |
+
 | `getModelRequestKey` :673–675 | provider:id lookup; scalar identities, native header values | real models.json raw-header proof, callback reentry and unmatched lookup controls |
 | `storeProviderRequestConfig` :677–694 | no-op without key/headers/true authHeader; overwrite request record otherwise |16 auth cases; positive partial-upsert temporarily removes request key, refresh replays retained config key |
 | `storeModelHeaders` :696–706 | nonempty records stored; missing/empty records delete previous entry | registration input/refresh/reentry cases and full resolved-header outputs |
@@ -44,6 +45,12 @@ Implementation, full symbol/branch map and scoped behavior matrices are present.
 
 The defaults cache-hit branch inside `getBuiltInDefaults` is structurally unreachable: parseModels calls it once per unique Object.entries provider. Empty/missing builtin defaults and missing effective API/URL skips are defensive guards; real locked catalog providers have defaults, and validated custom configs supply the required values. No source mutation or fabricated catalog is used to manufacture these paths. Opaque/type exclusions below still apply.
 
+## Re-pin per-provider disabled-model globs (258073c32)
+
+Frozen delta `9c93964a5` adds `disabledModels?: string[]` to the provider schema (source line220), stores nonempty arrays by lowercased provider ID (553–585), and allows a provider config that only supplies this field (610–620). The visible catalog, `getAll`, `getAvailable`, `find`, and `hasConfiguredAuth` exclude matching models. `isModelDisabled` replaces `/` with NUL and uses minimatch with `nocase`, `nonegate`, and `nocomment` (713–720); `hasDisabledModelId` checks exact case-insensitive IDs against the unfiltered catalog (723–729).
+
+Rust adds the schema and provider pattern map, exposes `is_model_disabled` and `has_disabled_model_id`, and filters catalog lookup/getter views without changing ModelPools or resolver selection. `disabled_model_globs_filter_catalogs_like_frozen` compares model lists, lookup results, configured-auth status, and both predicates with the actual frozen module. `disabled_model_glob_config_validation_matches_frozen` checks disabled-only, empty-list, and invalid-empty-pattern configs. Both pass (2/2; `/tmp/claude/model-registry-disabled-globs-green2.out`); model crate and focused test-target Clippy pass.
+
 ## Current behavioral evidence
 
 | Scope | Evidence |
@@ -54,6 +61,7 @@ The defaults cache-hit branch inside `getBuiltInDefaults` is structurally unreac
 | Synchronous dispatch |4raw/simple × TypeError/code/detail/raw UTF16 cases GREEN9256b49b; before a stream exists, callbackCount1. Six positive dispatches and six registration/upsert/OAuth/reset/unregister states GREEN20afdd27, zero HTTP. `q15e-registry-dispatch-lifecycle-2` |
 | Required consumers |Default Agent full events/state GREEN3 atbcf84da0; low-level loop/continue original iteration/result rejection GREEN6 at946208f0. Actual frozen lazyApi raw/simple catch + genuinely-uncaught conversion process boundary GREEN atfec20b12. GitLab's four UTF16 cases and source/native uncaught child GREEN8cb4039b; unused scalar import removed9c739f37. Shared lazy/compat/alias/models regressions GREEN47. |
 | CLI/catalog |Actual fresh frozen main --list-models has no preloaded memo, requires the cache-only ID and matches the real native binary's stdout/stderr/exit. Cache bytes unchanged; forced offline refresh failure retained. GREEN4828dd79, `q15e-registry-actual-cli-cache-1`. Same-process memo/registry refresh/root-switch graph remains valid; Architect/Supervisor services are type-checked, not launched. |
+| Per-provider disabled-model globs | Re-pin commit `9c93964a5`: schema, disabled-only config, empty-list/empty-pattern validation, case-insensitive provider/model matching, slash/NUL IDs, literal `!`/`#`, provider scoping, catalog/availability/find filtering, auth suppression, and both disabled-model predicates match the frozen oracle. `model_registry_repin::disabled_model_globs_filter_catalogs_like_frozen` and `disabled_model_glob_config_validation_matches_frozen`: 2/2 GREEN (`/tmp/claude/model-registry-disabled-globs-green2.out`); targeted Clippy PASS. |
 
 Artifact/command/revision accounting: `/tmp/pi-rust-repin-delta-ai/q15-proof-ledger.md`. Historical implemented checkpoints: compat2dc7bd9f, thinking311d0f4b, registration44af5afb, fallibility/auth/constructor8df35fc5. Those are bounded proof, not standalone whole-module acceptance. The earlier1679-warning description was not wholly historical:14duplicate identity-conversion emissions at7unchanged constructor callers were owned by the Result migration. Removed4a0d1aac; follow-up had1665total/0owned. Final gate must also audit migration-caused warnings outside changed hunks.
 

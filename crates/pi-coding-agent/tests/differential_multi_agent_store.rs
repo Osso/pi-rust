@@ -23,6 +23,7 @@ fn agent(id: &str, parent: Option<&str>, lifecycle: &str, revision: i64) -> Valu
         "parentId": parent,
         "displayName": id,
         "agentType": "scout",
+        "exploreConsultation": true,
         "lifecycle": lifecycle,
         "revision": revision,
         "createdAt": "2026-06-21T00:00:00.000Z",
@@ -30,6 +31,18 @@ fn agent(id: &str, parent: Option<&str>, lifecycle: &str, revision: i64) -> Valu
         "cwd": "/repo",
         "permission": { "policy": "on-request", "narrowed": true },
     })
+}
+
+fn agent_without_parent(id: &str, lifecycle: &str, revision: i64) -> Value {
+    let mut agent = agent(id, None, lifecycle, revision);
+    assert!(
+        agent
+            .as_object_mut()
+            .expect("agent fixture is an object")
+            .shift_remove("parentId")
+            .is_some()
+    );
+    agent
 }
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, JsString> {
@@ -189,6 +202,11 @@ fn execute(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, J
                 .consume_failure_notifications_for_agent(args[0].as_string().ok_or("id")?)
                 .map_err(|e| e.message)?,
         ),
+        "listPendingLifecycleNotifications" => to_value(
+            store
+                .list_pending_lifecycle_notifications()
+                .map_err(|error| error.message)?,
+        ),
         "listPendingLifecycleNotificationsForAgent" => {
             let lifecycle = match args[1]
                 .as_string()
@@ -303,6 +321,7 @@ fn script() -> Vec<Value> {
         ),
         step("getProjectionSnapshot", vec![]),
         step("allocateAgentIdForLifecycleCoordinator", vec![json!("bash")]),
+        step("listPendingLifecycleNotifications", vec![]),
         step("consumeCompletionNotificationsForAgent", vec![json!("scout2")]),
         step(
             "listPendingLifecycleNotificationsForAgent",
@@ -314,7 +333,18 @@ fn script() -> Vec<Value> {
             "publishLifecycleCoordinatorSnapshot",
             vec![agent("no-parent", Some(""), "running", 1)],
         ),
-        step("contactParent", vec![json!("no-parent"), json!({"body":"no parent"})]),
+        step(
+            "contactParent",
+            vec![json!("no-parent"), json!({"body":"empty parent"})],
+        ),
+        step(
+            "publishLifecycleCoordinatorSnapshot",
+            vec![agent_without_parent("missing-parent", "running", 1)],
+        ),
+        step(
+            "contactParent",
+            vec![json!("missing-parent"), json!({"body":"missing parent"})],
+        ),
     ]
 }
 

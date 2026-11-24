@@ -1,6 +1,5 @@
-//! Behavioral tests for the viewed-session mutation target
-//! (`core/agent-session.ts` `bindAgentSessionMutationTargetResolver` and the
-//! agents-core `resolveSelectedSessionMutationTarget`).
+//! Behavioral tests for agent-session commands and the viewed-session mutation target
+//! (`core/agent-session-commands.ts`, `core/agent-session.ts`, and agents-core selection).
 
 use pi_js_compat::js_json::JsString;
 use std::sync::{Arc, Mutex};
@@ -335,7 +334,8 @@ async fn viewed_context_shadows_model_and_thinking_accessors() {
         let target = Arc::clone(&target);
         move || Ok(Some(Arc::clone(&target)))
     });
-    let viewed = base.with_viewed_session_mutation_target(resolver);
+    let viewed = base.clone().with_viewed_session_mutation_target(resolver);
+    let fallback = base.with_viewed_session_mutation_target(Arc::new(|| Ok(None)));
 
     assert_eq!(
         viewed.model().expect("model").map(|model| model.id),
@@ -356,6 +356,13 @@ async fn viewed_context_shadows_model_and_thinking_accessors() {
         *set_thinking_calls.lock().expect("calls"),
         vec![pi_agent_core::harness::types::ThinkingLevel::Low]
     );
+    assert_eq!(
+        fallback.model().expect("owning model").map(|model| model.id),
+        Some("faux-1".to_owned())
+    );
+    let owning_model = env.faux.get_model(Some("faux-2")).expect("faux-2");
+    assert!(fallback.set_model(owning_model).await.expect("owning setter"));
+    assert_eq!(env.session.model().id, "faux-2");
 }
 
 #[tokio::test]
@@ -386,10 +393,112 @@ async fn model_command_targets_the_viewed_session() {
 
     assert_eq!(*set_model_calls.lock().expect("calls"), vec!["faux-2".to_owned()]);
     assert_eq!(env.session.model().id, "faux-1");
+    let control_db = env._dir.path().join("control.db");
+    assert_eq!(
+        pi_coding_agent::core::session_control_db::read_prompt_history(
+            control_db.to_str().expect("UTF-8 fixture path"),
+            10,
+        )
+        .expect("handled command history"),
+        vec![JsString::from("/model faux/faux-2")]
+    );
 }
 
 #[tokio::test]
-async fn model_command_reports_a_missing_api_key_for_the_viewed_session() {
+async fn internal_model_command_keeps_empty_and_missing_model_behavior() {
+    let env = test_env().await;
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    env.session
+        .bind_extensions(ExtensionBindings {
+            on_error: Some(Arc::new({
+                let errors = Arc::clone(&errors);
+                move |error| errors.lock().expect("errors").push(error.error.clone())
+            })),
+            ..Default::default()
+        })
+        .await
+        .expect("bind extensions");
+    let original_model = env.session.model();
+
+    env.session
+        .prompt("/model   ", PromptOptions::default())
+        .await
+        .expect("empty model command");
+    assert_eq!(env.session.model().id, original_model.id);
+    assert!(errors.lock().expect("errors").is_empty());
+
+    env.session
+        .prompt("/model faux/missing", PromptOptions::default())
+        .await
+        .expect("handled model command");
+    assert_eq!(
+        *errors.lock().expect("errors"),
+        vec!["Model not found or not authenticated: faux/missing".to_owned()]
+    );
+    assert_eq!(env.session.model().id, original_model.id);
+}
+
+#[tokio::test]
+async fn failed_command_history_persistence_does_not_fail_the_command() {
+    let env = test_env().await;
+    let control_db = env._dir.path().join("control.db");
+    let control_db_path = JsString::from(control_db.to_str().expect("UTF-8 fixture path"));
+    pi_coding_agent::core::session_control_db::with_control_db(&control_db_path, |database| {
+        database
+            .execute_batch(
+                "CREATE TRIGGER reject_prompt_history BEFORE INSERT ON prompt_history \
+                 BEGIN SELECT RAISE(FAIL, 'test history failure'); END;",
+            )
+            .expect("install history failure trigger");
+        Ok(())
+    })
+    .expect("install history failure trigger");
+
+    env.session
+        .prompt("/model faux/faux-2", PromptOptions::default())
+        .await
+        .expect("command succeeds when history persistence fails");
+
+    assert_eq!(env.session.model().id, "faux-2");
+}
+
+#[tokio::test]
+async fn internal_model_command_reports_missing_api_key_for_scoped_model() {
+    let env = test_env().await;
+    let mut requested_model = env.faux.get_model(Some("faux-2")).expect("faux-2");
+    requested_model.provider = "missing-provider".into();
+    requested_model.id = "missing-model".to_owned();
+    env.session
+        .set_scoped_models(vec![pi_coding_agent::core::model_resolver::ScopedModel {
+            model: requested_model,
+            thinking_level: None,
+        }]);
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    env.session
+        .bind_extensions(ExtensionBindings {
+            on_error: Some(Arc::new({
+                let errors = Arc::clone(&errors);
+                move |error| errors.lock().expect("errors").push(error.error.clone())
+            })),
+            ..Default::default()
+        })
+        .await
+        .expect("bind extensions");
+
+    env.session
+        .prompt("/model missing-provider/missing-model", PromptOptions::default())
+        .await
+        .expect("handled model command");
+
+    assert_eq!(
+        *errors.lock().expect("errors"),
+        vec!["No API key for missing-provider/missing-model".to_owned()]
+    );
+    assert_eq!(env.session.model().id, "faux-1");
+}
+
+#[tokio::test]
+async fn viewed_model_command_ignores_target_setter_boolean_like_frozen() {
     let env = test_env().await;
     let errors = Arc::new(Mutex::new(Vec::new()));
     env.session
@@ -418,10 +527,11 @@ async fn model_command_reports_a_missing_api_key_for_the_viewed_session() {
         .await
         .expect("model command");
 
-    assert_eq!(
-        *errors.lock().expect("errors"),
-        vec!["No API key for faux/faux-2".to_owned()]
+    assert!(
+        errors.lock().expect("errors").is_empty(),
+        "the viewed-session adapter reports success after awaiting the setter"
     );
+    assert_eq!(env.session.model().id, "faux-1");
 }
 
 use crate::shared_scripted_registry as scripted_registry;

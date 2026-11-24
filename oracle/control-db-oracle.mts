@@ -85,6 +85,22 @@ async function main(): Promise<void> {
 				return { calls, ok: false, error: { name: failure.name, message: failure.message, code: failure.code } };
 			}
 		}
+		if (step.op === "registerLiveOwner") {
+			const [path, recipient, pid, runtimeInstanceId] = step.args as [string, unknown, number, string];
+			let calls = 0;
+			try {
+				api.registerRuntimeMailboxListener(path, recipient, pid, undefined, {
+					runtimeInstanceId,
+					isRuntimeProcessAlive: () => {
+						calls++;
+						return true;
+					},
+				});
+				return { calls, ok: true };
+			} catch (error) {
+				return { calls, ok: false, error: errorOf(error) };
+			}
+		}
 		if (step.op === "takeThrow") {
 			const [path, recipient, throwAt] = step.args as [string, unknown, number];
 			let calls = 0;
@@ -104,6 +120,23 @@ async function main(): Promise<void> {
 		if (step.op === "takeAll") {
 			const [path, recipient, limit] = step.args as [string, unknown, number];
 			return api.takeRuntimeMailboxMessagesForDelivery(path, recipient, () => true, limit);
+		}
+		if (step.op === "takeCoordination") {
+			const [path, recipient, limit] = step.args as [string, unknown, number];
+			const isCoordinationMessage = api.isRuntimeCoordinationMailboxMessage as (message: unknown) => boolean;
+			return api.takeRuntimeMailboxMessagesForDelivery(path, recipient, isCoordinationMessage, limit);
+		}
+		if (step.op === "hasPendingSteer") {
+			const [path, recipient] = step.args as [string, unknown];
+			return api.hasPendingRuntimeMailboxMessage(
+				path,
+				recipient,
+				(message) => message.kind === "steer" && message.targetCheckpoint !== "when_waiting",
+			);
+		}
+		if (step.op === "recoverUnaccepted") {
+			const [path, recipient] = step.args as [string, unknown];
+			return api.recoverDeadRuntimeMailboxClaims(path, recipient, () => false);
 		}
 		if (step.op === "registerSelf") {
 			const [path, recipient, sessionPath] = step.args as [string, unknown, string | null];

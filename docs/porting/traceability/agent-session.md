@@ -187,7 +187,15 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
   SIGUSR2 signal wake with the keepalive guard, dynamic metadata control-db
   resolution, steering delivery acknowledgement, and runtime-mailbox steering turn
   finalization (including deferred terminal results for active descendants).
-  Proof: `agent_session_runtime_mailbox` (5), `agent_session_signal_wake` (1).
+  VERIFIED re-pin branch: frozen `agent-session.ts:2756–2818` detaches registered running
+  tools on the streaming/no-checkpoint path only when an eligible pending steer is not
+  targeted at `when_waiting`; it then returns without delivering or claiming the row.
+  Native uses the non-claiming mailbox query and existing detach registry. Tests assert
+  detachment plus an unchanged pending row, and the `when_waiting` exclusion.
+  Proof: `agent_session_runtime_mailbox` 14/14, including
+  `detach::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
+  and `detach::when_waiting_steer_does_not_detach_tools_during_streaming`; the signal-wake
+  target has separate coverage.
 - Background compaction: speculative cache generated during tool turns at 70% of the
   context window, reused by the next threshold compaction, invalidated on session/model/
   prompt/settings drift. The cache snapshots branch entries and the extension runner

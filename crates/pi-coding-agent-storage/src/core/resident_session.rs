@@ -201,10 +201,24 @@ fn find_live_resident_session_path(
         return Ok(None);
     }
     let session_path = resolve_path(&JsString::from(path))?;
-    Ok(
-        (node_dirname(session_path.clone()) == resolve_path(session_dir)? && session_path.ends_with(".jsonl"))
-            .then_some(session_path),
-    )
+    if !session_path.ends_with(".jsonl") {
+        return Ok(None);
+    }
+    let listener_dir = node_dirname(session_path.clone());
+    if !Path::new(&encode_node_utf8(&listener_dir)).exists() {
+        return Ok(None);
+    }
+    let listener_real_dir = canonicalize_directory(&listener_dir)?;
+    let session_real_dir = canonicalize_directory(session_dir)?;
+    if listener_real_dir != session_real_dir {
+        return Ok(None);
+    }
+    Ok(Some(node_join(session_dir.clone(), node_basename(&session_path))))
+}
+
+#[cfg(unix)]
+fn canonicalize_directory(path: &JsString) -> Result<std::path::PathBuf, ResidentSessionError> {
+    fs::canonicalize(encode_node_utf8(path)).map_err(|error| filesystem_error(error, "realpath", path))
 }
 
 #[cfg(unix)]
