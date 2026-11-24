@@ -55,25 +55,25 @@ fn run_availability_child(
 #[ignore = "spawned by isolated settings/environment tests"]
 fn availability_child() {
     let path: JsString = std::env::var("SUPERVISOR_CONTROL_DB_PATH").unwrap().into();
-    if let Ok(session_id) = std::env::var("SUPERVISOR_HEALTH_SESSION_ID") {
-        if !session_id.is_empty() {
-            let now = "2099-01-01T00:00:00.000Z".to_owned();
-            write_session_health(
-                path.clone(),
-                &SessionHealthRecord {
-                    session_id: session_id.into(),
-                    agent_generation: 1,
-                    pid: Some(std::process::id()),
-                    last_active_at: Some(now.clone()),
-                    last_checked_at: Some(now.clone()),
-                    check_status: SessionCheckStatus::Ok,
-                    checked_generation: Some(1),
-                    check_latency_ms: Some(1),
-                    updated_at: now,
-                },
-            )
-            .unwrap();
-        }
+    if let Ok(session_id) = std::env::var("SUPERVISOR_HEALTH_SESSION_ID")
+        && !session_id.is_empty()
+    {
+        let now = "2099-01-01T00:00:00.000Z".to_owned();
+        write_session_health(
+            path.clone(),
+            &SessionHealthRecord {
+                session_id: session_id.into(),
+                agent_generation: 1,
+                pid: Some(std::process::id()),
+                last_active_at: Some(now.clone()),
+                last_checked_at: Some(now.clone()),
+                check_status: SessionCheckStatus::Ok,
+                checked_generation: Some(1),
+                check_latency_ms: Some(1),
+                updated_at: now,
+            },
+        )
+        .unwrap();
     }
     if std::env::var("SUPERVISOR_RELAY_PRESENT").is_ok_and(|value| value == "1") {
         let identity = read_process_identity(std::process::id()).unwrap();
