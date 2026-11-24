@@ -9,7 +9,7 @@ use pi_ai::types::TextOrImageContent;
 use pi_js_compat::js_json::{JsString, JsValue};
 use pi_tui::tui::ComponentRef;
 
-use super::ansi_to_html::{ansi_lines_to_html, strip_sgr_sequences};
+use super::ansi_to_html::{ansi_lines_to_html, strip_ansi_escapes};
 use super::index::{RenderedToolResult, ToolHtmlRenderer};
 use pi_agent_core::agent::types::AgentToolResult;
 
@@ -99,7 +99,7 @@ impl ExtensionToolHtmlRenderer {
 }
 
 fn is_blank_rendered_line(line: &JsString) -> bool {
-    strip_sgr_sequences(line).trim().is_empty()
+    strip_ansi_escapes(line).trim().is_empty()
 }
 
 fn trim_rendered_result_lines(lines: Vec<JsString>) -> Vec<JsString> {

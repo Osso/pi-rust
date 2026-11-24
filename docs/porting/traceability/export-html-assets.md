@@ -1,6 +1,6 @@
 # HTML-export asset modules
 
-Source paths below are relative to `packages/coding-agent/src/core/export-html/` at the [original pin](../source-lock.json). Rust paths are relative to `crates/pi-coding-agent-tools/src/core/export_html/templates/`. The byte table is the historical 2026-10-20 proof at the [proof-ledger revision](../proven-assets-proof.md), not a current-pin byte-identity claim.
+Source paths below are relative to `packages/coding-agent/src/core/export-html/`; Rust paths are relative to `crates/pi-coding-agent-tools/src/core/export_html/templates/`. The byte table records the historical 2026-10-20 proof at the [proof-ledger revision](../proven-assets-proof.md), not a current-pin byte-identity claim.
 
 | Source = Rust relative path | Bytes | SHA-256 | Inclusion constant |
 |---|---:|---|---|
@@ -14,8 +14,18 @@ Each complete file is compiled into `crates/pi-coding-agent-tools/src/core/expor
 
 These modules are shipped HTML/CSS/browser-JS data, not translated Rust APIs. Complete byte identity covers every declaration/branch as raw content; it does not prove browser execution. Existing named output proof: `differential_export_from_file_matches_byte_for_byte`, `exports_file_sessions_with_embedded_session_data`, and `exports_live_sessions_with_prompt_and_tools`; exact current pass locations and limitations live in the [proof ledger](../proven-assets-proof.md). Rust replacement semantics and export API branches remain mapped in [export traceability](coding-agent-export-html.md).
 
-## 258073c32 re-pin dependency
+## 258073c32 re-pin
 
-The native `template.js` now mirrors `formatReadLineRange` for tool-call and rendered read headers. `differential_read_line_range_in_html_preview_matches_frozen` compares full exported HTML with numeric-string offsets against the current pin. This closes only that dependent behavior; the `template.js` coverage row remains `todo` until its full re-pin delta is audited.
+`template.js` is byte-identical to the pinned TypeScript asset: 77,583 bytes,
+SHA-256 `5292e82ac5549031a30e67bcc76ba83b305784171d368d1c928dafe292d1991d`.
+The direct byte comparison passed. The exact asset is compiled through
+`TEMPLATE_JS` in `index.rs`.
 
-Status: `template.js` remains `todo` for the re-pin; other asset rows retain their historical proof pending revalidation.
+Current-pin behavior proof:
+
+- `differential_export_from_file_matches_byte_for_byte` checks generated HTML for all three themes and live/file path options.
+- `differential_read_line_range_in_html_preview_matches_frozen` checks numeric-string line ranges.
+- `export_html_template.rs` runs the viewer in Node and checks cleared labels, custom results on the displayed branch, custom result images, custom-message text blocks and a 20,000-entry tree.
+
+The `template.js` coverage row is `done`. Other embedded assets retain their
+historical proofs pending separate current-pin revalidation.
