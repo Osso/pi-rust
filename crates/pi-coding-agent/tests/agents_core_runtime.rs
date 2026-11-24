@@ -2936,7 +2936,7 @@ async fn attach_session_agent_uses_frozen_session_model_metadata_both_ways() {
         "id": 1,
         "steps": [{"op":"call","args":["readSessionMetadata",[test.control_db_path,saved_path]]}]
     }));
-    assert_eq!(source_read["output"][0]["ok"], json!(true), "{source_read}");
+    assert_eq!(source_read["output"][0]["ok"], json!(true), "{source_read:?}");
     assert_eq!(source_read["output"][0]["value"]["modelProvider"], json!("openai"));
     assert_eq!(
         source_read["output"][0]["value"]["modelId"],
@@ -2951,8 +2951,8 @@ async fn attach_session_agent_uses_frozen_session_model_metadata_both_ways() {
             {"op":"call","args":["writeSessionThinkingLevel",[test.control_db_path,saved_path,"xhigh"]]}
         ]
     }));
-    assert_eq!(source_write["output"][0]["ok"], json!(true), "{source_write}");
-    assert_eq!(source_write["output"][1]["ok"], json!(true), "{source_write}");
+    assert_eq!(source_write["output"][0]["ok"], json!(true), "{source_write:?}");
+    assert_eq!(source_write["output"][1]["ok"], json!(true), "{source_write:?}");
 
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let handles = create_multi_agent_runtime_handles();
