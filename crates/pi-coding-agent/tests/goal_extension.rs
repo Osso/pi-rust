@@ -870,6 +870,39 @@ async fn mission_history_restores_from_a_compacted_reopened_transcript() {
 }
 
 #[tokio::test]
+async fn completed_user_goal_starts_the_mission_during_agent_end() {
+    let harness = harness(
+        "mission-handoff",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "verified".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    assert_eq!(harness.stored_goal().unwrap().objective, "Ship the parser");
+    harness.run_agent_start().await;
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+
+    harness.run_agent_end(vec![assistant_message("done", "stop")]).await;
+
+    let goal = harness.stored_goal().expect("mission replaced completed goal");
+    assert_eq!(goal.objective, "maintain the compiler");
+    assert_eq!(
+        pi_js_compat::js_json::to_value(&goal).unwrap().get("mission"),
+        Some(&Value::Bool(true))
+    );
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_messages.len(), 1);
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+}
+
+#[tokio::test]
 async fn rejects_bare_and_reserved_objectives() {
     let harness = harness(
         "reject",
