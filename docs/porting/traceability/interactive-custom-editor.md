@@ -23,9 +23,8 @@ Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_editor.
 
 When reverse history search is active, the app-interrupt binding now delegates
 Escape to the base editor. The editor cancels search and restores the draft;
-the app interrupt callback does not run. The focused native regression is in
-`interactive_components_c.rs`; its current pass result is recorded after the
-post-commit gate.
+the app interrupt callback does not run. The focused native regression in
+`interactive_components_c.rs` passes 1/1, and targeted UI-crate clippy passes.
 
 ## Native callback protocol
 
