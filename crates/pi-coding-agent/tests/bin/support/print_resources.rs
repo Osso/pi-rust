@@ -9,7 +9,7 @@ use pi_coding_agent::core::extensions::{
     ExtensionFactory, LoadExtensionsResult, create_extension_runtime, load_extension_from_factory,
 };
 use pi_coding_agent::core::resource_loader as resources;
-use pi_js_compat::js_json::{JsString, parse_lossless, stringify_lossless};
+use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
 
 static RELOAD_ARMED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
@@ -38,6 +38,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         .get("earlySignal")
         .and_then(pi_js_compat::js_json::JsValue::as_string)
         .map(|signal| match signal {
+            signal if signal == "SIGINT" => rustix::process::Signal::INT,
             signal if signal == "SIGTERM" => rustix::process::Signal::TERM,
             signal if signal == "SIGHUP" => rustix::process::Signal::HUP,
             _ => panic!("unsupported fixture signal"),
@@ -46,7 +47,21 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         .get("pendingShutdown")
         .and_then(pi_js_compat::js_json::JsValue::as_bool)
         == Some(true);
-    if probe.is_none() && !rebind && early_signal.is_none() && !pending_shutdown {
+    let session_start_entries = config
+        .get("sessionStartEntries")
+        .and_then(pi_js_compat::js_json::JsValue::as_bool)
+        == Some(true);
+    let shutdown_entry = config
+        .get("shutdownEntry")
+        .and_then(pi_js_compat::js_json::JsValue::as_bool)
+        == Some(true);
+    if probe.is_none()
+        && !rebind
+        && early_signal.is_none()
+        && !pending_shutdown
+        && !session_start_entries
+        && !shutdown_entry
+    {
         return resources::StaticResourceLoader::new();
     }
     let reload_enabled = probe.is_some();
@@ -64,6 +79,50 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         .and_then(pi_js_compat::js_json::JsValue::as_bool)
         .unwrap_or(false);
     let factory: ExtensionFactory = Arc::new(move |api| {
+        if session_start_entries {
+            let append = api.clone();
+            api.on_session_start(
+                move |event: pi_coding_agent::core::extensions::types::SessionStartEvent,
+                      _context: pi_coding_agent::core::extensions::ExtensionContext| {
+                    let append = append.clone();
+                    Box::pin(async move {
+                        let reason = match event.reason {
+                            pi_coding_agent::core::extensions::types::SessionStartReason::Startup => "startup",
+                            pi_coding_agent::core::extensions::types::SessionStartReason::Reload => "reload",
+                            pi_coding_agent::core::extensions::types::SessionStartReason::New => "new",
+                            pi_coding_agent::core::extensions::types::SessionStartReason::Resume => "resume",
+                            pi_coding_agent::core::extensions::types::SessionStartReason::Fork => "fork",
+                            pi_coding_agent::core::extensions::types::SessionStartReason::Restart => "restart",
+                        };
+                        append.append_entry(&"start-marker".into(), Some(JsValue::String(reason.into())))?;
+                        Ok(None)
+                    })
+                        as BoxFuture<
+                            'static,
+                            Result<Option<()>, pi_coding_agent::core::extensions::types::HandlerError>,
+                        >
+                },
+            )
+            .unwrap();
+        }
+        if shutdown_entry {
+            let append = api.clone();
+            api.on_session_shutdown(
+                move |_event: pi_coding_agent::core::extensions::types::SessionShutdownEvent,
+                      _context: pi_coding_agent::core::extensions::ExtensionContext| {
+                    let append = append.clone();
+                    Box::pin(async move {
+                        append.append_entry(&"shutdown-marker".into(), Some(JsValue::String("shutdown".into())))?;
+                        Ok(None)
+                    })
+                        as BoxFuture<
+                            'static,
+                            Result<Option<()>, pi_coding_agent::core::extensions::types::HandlerError>,
+                        >
+                },
+            )
+            .unwrap();
+        }
         if pending_shutdown {
             let root = command_root.clone();
             api.on_session_shutdown(

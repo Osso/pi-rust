@@ -2,7 +2,7 @@
 
 use crate::core::agent_session_runtime::{AgentSessionRuntime, AgentSessionRuntimeDiagnostic};
 use crate::utils::chalk::Chalk;
-use crate::utils::console::console_error;
+use pi_coding_agent_base::console::console_error;
 use pi_js_compat::js_format;
 
 /// Returns diagnostics that this runtime has not reported before.

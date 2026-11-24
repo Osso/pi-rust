@@ -480,12 +480,18 @@ fn print_rebind_preserves_unrelated_replacement_session_and_agent_listeners() {
 #[test]
 fn print_signals_are_registered_before_extension_start_binding() {
     for mode in ["print-text", "print-json"] {
-        for (signal, code) in [("SIGTERM", 143), ("SIGHUP", 129)] {
+        for (signal, code) in [("SIGINT", 130), ("SIGTERM", 143), ("SIGHUP", 129)] {
             let fixture = Fixture::new();
-            let responses = json!([{"printFixture":{"earlySignal":signal}}]);
+            let responses = json!([{"printFixture":{"earlySignal":signal,"traceDispose":true}}]);
             let (source, native) = fixture.run(mode, &["never"], responses);
             assert_eq!(source.1, code);
             compare_outcomes(&fixture, source, native);
+            let trace = Path::new(&fixture.rust_state).join("print-trace.jsonl");
+            assert!(
+                std::fs::read_to_string(&trace).unwrap().contains("beforeInvalidate"),
+                "{}",
+                trace.display()
+            );
         }
     }
 }
@@ -495,10 +501,13 @@ fn print_repeated_signal_exits_while_the_first_shutdown_is_pending() {
     // Frozen print-mode.ts:70-78 registers persistent listeners; disposed (:59)
     // makes the second signal's dispose return, and its finally exits immediately.
     for (first, second, code) in [
+        (rustix::process::Signal::INT, rustix::process::Signal::INT, 130),
         (rustix::process::Signal::TERM, rustix::process::Signal::TERM, 143),
         (rustix::process::Signal::HUP, rustix::process::Signal::HUP, 129),
         (rustix::process::Signal::TERM, rustix::process::Signal::HUP, 129),
         (rustix::process::Signal::HUP, rustix::process::Signal::TERM, 143),
+        (rustix::process::Signal::INT, rustix::process::Signal::TERM, 143),
+        (rustix::process::Signal::TERM, rustix::process::Signal::INT, 130),
     ] {
         let fixture = Fixture::new();
         let (source, native) = fixture.run_repeated_signal(first, second);
@@ -594,6 +603,7 @@ fn print_catch_uses_js_string_and_finally_preserves_override_order() {
 fn print_signals_exit_with_frozen_code_even_when_dispose_rejects() {
     let mut outcomes = Vec::new();
     for (signal, code) in [
+        (rustix::process::Signal::INT, 130),
         (rustix::process::Signal::TERM, 143),
         (rustix::process::Signal::HUP, 129),
     ] {
@@ -728,5 +738,145 @@ fn print_json_streams_every_event_and_the_session_header() {
         "print-json",
         &["hello"],
         json!([{"text": "Hello there", "endTurn": "greeted", "toolId": "call-1"}]),
+    );
+}
+
+#[test]
+fn print_text_reports_truncated_responses_with_and_without_visible_text() {
+    let cases = [
+        json!([{"text":"partial answer","stopReason":"length"}]),
+        json!([{"content":[{"type":"thinking","thinking":"private reasoning"}],"stopReason":"length"}]),
+    ];
+    for (index, responses) in cases.into_iter().enumerate() {
+        let fixture = Fixture::new();
+        let outcome = ModeHarness::spawn_rust(
+            &fixture.rust_env("print-text", &["question"], responses),
+            Path::new(&fixture.cwd),
+        )
+        .finish();
+        assert_eq!(outcome.1, 1, "case {index}: {:?}", outcome);
+        assert!(
+            outcome
+                .2
+                .contains("Response was truncated: the model reached its output token limit."),
+            "case {index}: {:?}",
+            outcome
+        );
+        let stdout = outcome.0.join("\n");
+        if index == 0 {
+            assert!(stdout.contains("partial answer"), "{stdout}");
+        } else {
+            assert!(!stdout.contains("private reasoning"), "{stdout}");
+        }
+    }
+}
+
+#[test]
+fn print_json_returns_nonzero_for_an_error_before_a_trailing_custom_message() {
+    let fixture = Fixture::new();
+    let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
+    assistant.stop_reason = pi_ai::types::StopReason::Error;
+    assistant.error_message = Some("provider failure".into());
+    let initial_messages = json!([
+        {"role":"user","content":"question","timestamp":1},
+        serde_json::to_value(assistant).unwrap(),
+        {"role":"custom","customType":"test-note","content":"turn finished","display":true,"timestamp":2}
+    ]);
+    let outcome = ModeHarness::spawn_rust(
+        &fixture.rust_env("print-json", &[], json!([{"initialMessages":initial_messages}])),
+        Path::new(&fixture.cwd),
+    )
+    .finish();
+
+    assert_eq!(outcome.1, 1, "{:?}", outcome);
+    assert!(outcome.2.contains("provider failure"), "{:?}", outcome);
+    assert_eq!(outcome.0.len(), 1, "{:?}", outcome);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&outcome.0[0]).unwrap()["type"],
+        "session"
+    );
+}
+
+#[test]
+fn print_json_returns_nonzero_for_an_aborted_assistant_message() {
+    let fixture = Fixture::new();
+    let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
+    assistant.stop_reason = pi_ai::types::StopReason::Aborted;
+    assistant.error_message = Some("fixture provider failure".into());
+    let outcome = ModeHarness::spawn_rust(
+        &fixture.rust_env(
+            "print-json",
+            &[],
+            json!([{"initialMessages":[serde_json::to_value(assistant).unwrap()]}]),
+        ),
+        Path::new(&fixture.cwd),
+    )
+    .finish();
+
+    assert_eq!(outcome.1, 1, "{:?}", outcome);
+    assert!(outcome.2.contains("fixture provider failure"), "{:?}", outcome);
+    assert_eq!(outcome.0.len(), 1, "{:?}", outcome);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&outcome.0[0]).unwrap()["type"],
+        "session"
+    );
+}
+
+#[test]
+fn print_json_does_not_fail_on_a_truncated_assistant_message() {
+    let fixture = Fixture::new();
+    let outcome = ModeHarness::spawn_rust(
+        &fixture.rust_env(
+            "print-json",
+            &["question"],
+            json!([{"text":"partial answer","stopReason":"length"}]),
+        ),
+        Path::new(&fixture.cwd),
+    )
+    .finish();
+
+    assert_eq!(outcome.1, 0, "{:?}", outcome);
+    assert!(outcome.2.is_empty(), "{:?}", outcome);
+    let events: Vec<serde_json::Value> = outcome
+        .0
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("print JSON line"))
+        .collect();
+    assert!(
+        events.iter().any(|event| event["message"]["stopReason"] == "length"),
+        "{:?}",
+        events
+    );
+}
+
+#[test]
+fn print_json_streams_session_start_and_shutdown_entries() {
+    let fixture = Fixture::new();
+    let outcome = ModeHarness::spawn_rust(
+        &fixture.rust_env(
+            "print-json",
+            &["/print-rebind-probe"],
+            json!([{"printFixture":{"rebindProbe":true,"sessionStartEntries":true,"shutdownEntry":true}}]),
+        ),
+        Path::new(&fixture.cwd),
+    )
+    .finish();
+
+    assert_eq!(outcome.1, 0, "{}", outcome.2);
+    let events: Vec<serde_json::Value> = outcome
+        .0
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("print JSON line"))
+        .collect();
+    let start_markers: Vec<&str> = events
+        .iter()
+        .filter(|event| event["type"] == "entry_appended" && event["entry"]["customType"] == "start-marker")
+        .map(|event| event["entry"]["data"].as_str().expect("start reason"))
+        .collect();
+    assert_eq!(start_markers, ["startup", "new"]);
+    assert!(
+        events
+            .iter()
+            .any(|event| { event["type"] == "entry_appended" && event["entry"]["customType"] == "shutdown-marker" })
     );
 }
