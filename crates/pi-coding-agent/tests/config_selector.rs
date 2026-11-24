@@ -1,5 +1,5 @@
 //! Native resource toggles and UTF-16 behavior; exact frames also run against frozen TS.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use pi_coding_agent::core::package_manager::{
@@ -16,6 +16,14 @@ use pi_tui::utils::strip_terminal_sequences;
 use pi_tui::{Component, Focusable};
 
 fn selector(resolved: ResolvedPaths, manager: Rc<RefCell<SettingsManager>>) -> ConfigSelectorComponent {
+    selector_with_rows(resolved, manager, Rc::new(|| 24))
+}
+
+fn selector_with_rows(
+    resolved: ResolvedPaths,
+    manager: Rc<RefCell<SettingsManager>>,
+    get_terminal_rows: Rc<dyn Fn() -> usize>,
+) -> ConfigSelectorComponent {
     init_theme(None, false).unwrap();
     ConfigSelectorComponent::new(ConfigSelectorOptions {
         resolved_paths: resolved,
@@ -25,7 +33,7 @@ fn selector(resolved: ResolvedPaths, manager: Rc<RefCell<SettingsManager>>) -> C
         on_close: Rc::new(|| {}),
         on_exit: Rc::new(|| {}),
         request_render: Rc::new(|| {}),
-        terminal_height: Some(24),
+        get_terminal_rows,
     })
     .unwrap()
 }
@@ -59,6 +67,88 @@ fn resource(
         }],
         ..Default::default()
     }
+}
+
+#[test]
+fn unchanged_search_query_keeps_the_highlighted_resource() {
+    let skill = |name: &str| ResolvedResource {
+        path: format!("/agent/skills/{name}/SKILL.md").into(),
+        enabled: true,
+        metadata: PathMetadata {
+            source: "auto".into(),
+            scope: SourceScope::User,
+            origin: MetadataOrigin::TopLevel,
+            base_dir: None,
+        },
+    };
+    let resolved = ResolvedPaths {
+        skills: vec![skill("alpha-one"), skill("alpha-two")],
+        ..Default::default()
+    };
+    let mut selector = selector(resolved, manager(Settings::new()));
+    let list = selector.get_resource_list_mut();
+    for character in "alpha".chars() {
+        list.handle_input(&JsString::from(character.to_string()));
+    }
+    list.handle_input(&"\u{1b}[B".into());
+
+    let highlighted = |selector: &mut ConfigSelectorComponent| {
+        selector
+            .render(80)
+            .iter()
+            .map(strip_terminal_sequences)
+            .find(|line| line.contains(&JsString::from(">    [x]")))
+            .unwrap()
+    };
+    assert!(highlighted(&mut selector).contains(&JsString::from("alpha-two")));
+
+    selector.get_resource_list_mut().handle_input(&"\u{1b}[D".into());
+
+    assert!(highlighted(&mut selector).contains(&JsString::from("alpha-two")));
+}
+
+#[test]
+fn resource_list_uses_terminal_height_after_resize() {
+    let rows = Rc::new(Cell::new(40));
+    let rows_for_selector = Rc::clone(&rows);
+    let get_terminal_rows = Rc::new(move || rows_for_selector.get());
+    let skills = (1..=40)
+        .map(|index| ResolvedResource {
+            path: format!("/agent/skills/skill-{index:02}/SKILL.md").into(),
+            enabled: true,
+            metadata: PathMetadata {
+                source: "auto".into(),
+                scope: SourceScope::User,
+                origin: MetadataOrigin::TopLevel,
+                base_dir: None,
+            },
+        })
+        .collect();
+    let resolved = ResolvedPaths {
+        skills,
+        ..Default::default()
+    };
+    let mut selector = selector_with_rows(resolved, manager(Settings::new()), get_terminal_rows);
+    let before = selector.get_resource_list_mut().render(80);
+    assert!(
+        before
+            .iter()
+            .any(|line| strip_terminal_sequences(line).contains(&JsString::from("skill-01"))),
+        "first selected item is not visible before resize: {before:?}"
+    );
+
+    rows.set(24);
+    let after = selector.get_resource_list_mut().render(80);
+    assert!(
+        after
+            .iter()
+            .any(|line| strip_terminal_sequences(line).contains(&JsString::from("skill-01"))),
+        "first selected item is not visible after resize: {after:?}"
+    );
+    assert!(
+        after.len() < before.len(),
+        "viewport did not shrink: before={before:?}, after={after:?}"
+    );
 }
 
 #[test]

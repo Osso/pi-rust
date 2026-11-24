@@ -79,7 +79,7 @@ fn config_home_child() {
         on_close: Rc::new(|| {}),
         on_exit: Rc::new(|| {}),
         request_render: Rc::new(|| {}),
-        terminal_height: Some(24),
+        get_terminal_rows: Rc::new(|| 24),
     };
     let result = ConfigSelectorComponent::new(options);
     let value = match result {
