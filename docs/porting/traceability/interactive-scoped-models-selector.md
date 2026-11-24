@@ -1,31 +1,37 @@
 # `components/scoped-models-selector.ts`
 
-Authority: whole 359-line [common-pin](../source-lock.json) module. Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/scoped_models_selector.rs`. [Contract](../../specs/scoped-models-selector.md).
+Authority: whole 359-line module at pin `258073c32`; compare the earlier common pin in [source-lock](../source-lock.json). Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/scoped_models_selector.rs`. [Contract](../../specs/scoped-models-selector.md).
 
 | Export / helper / branch | Native mapping | Behavioral proof |
 |---|---|---|
 | ModelsConfig / ModelsCallbacks, constructor | owned available models and configured IDs; retained typed Input/list/footer children | null/subset/empty/duplicate/missing-ID configurations; complete source/native frames |
 | source Map keys and available-ID array | HashMap lookup retains last duplicate model; ordered Vec retains every available ID | duplicate key with first/last names; source shows last name for both rows |
-| isEnabled / toggle / getSortedIds | exact configured membership/order, missing IDs filtered from visible items only | mixed available/missing/duplicate configured IDs and callback payloads |
+| isEnabled / toggle / getSortedIds | configured missing IDs filtered at construction; preserve order/available duplicates | constructor, scoped-subset and callback payload cases |
 | enableAll / clearAll | literal null/filter/target semantics, including frozen length-only collapse | all/none/subset/provider/search mutations plus prior scoped-subset differential |
-| move / reorder | configured-order swap, disabled/bounds no-op; signed visible index | ordinary moves, boundary no-ops and filtered-underflow caught/recovery/process sequences |
-| buildItems / getFooterText | only existing model rows; configured count includes missing IDs; dirty warning and save hints | exact full frames, empty list, missing IDs, mutation callbacks and persist failures |
+| move / reorder | configured-order swap, disabled/bounds no-op; after refresh, reselect the moved ID in the filtered list | ordinary moves, boundary no-ops and current filtered-reorder source/native process success |
+| buildItems / getFooterText | only existing model rows; configured count reflects IDs retained after constructor filtering; dirty warning and save hints | exact full frames, stale-ID pruning, mutation callbacks and persist failures |
 | refresh / getSearchInput | shared typed Input is sole query authority; getter returns same live handle | external setter then Ctrl+C, external setter then toggle; raw search and missing IDs |
 | updateList | eight-row window, wraparound, provider/status labels and selected name | 12 available models, 15 downs at width24; full source/native output and existing default-theme cases |
 | focused | stored flag propagated to actual Input | cursor-marker frames and Input focused state, both directions |
-| handleInput | shared navigation/reorder/toggle/all/clear/provider/save/cancel registry; independent Ctrl+C; remaining input forwarded | custom cancel binding, default actions, raw U+D800 input, empty list |
+| handleInput | shared navigation/reorder/toggle/all/provider/save/cancel registry; configured `app.clear` only clears a nonempty query; remaining input forwarded | custom clear/cancel bindings, default actions, raw U+D800 input, empty list |
 | callback copies and failures | independent EnabledIds passed synchronously; no component-side awaiting/catching | callbacks mutate received lists; subsequent frames/events unchanged; change/persist/cancel throws preserve source state and diagnostic |
 | inherited Container / invalidate | real outer Container with live children and typed handles, Deref/capability delegation | child frames, raw appended child, visible invalidation count, removal/clear and detached navigation |
 
 ## DISCREPANCIES — retained frozen behavior
 
-**Length-only enable-all collapse:** source :32–39 returns null when the resulting configured list length equals the available-model count, without checking membership. Missing/duplicate IDs can therefore clear the explicit filter early. Preserved under parent authorization 2026-10-22; existing scoped-subset RED→GREEN remains proof, and current mutation sequences retain it.
+**Length-only enable-all collapse:** source :32–39 returns null when the resulting configured list length equals the available-model count, without checking membership. Available duplicate IDs can therefore clear the explicit filter early. Preserved under parent authorization 2026-10-22; current mutation sequences retain it.
 
-**Filtered reorder underflow:** enabled `[provider/a, provider/b]`, search `Beta`, then reorder-up moves b in the configured list and decrements the selected visible index from0 to-1. `refresh` clamps only the upper bound. `updateList` clears/rebuilds rows, adds its spacer, then reads `selected.model.name` with no selected item. The frozen TypeError is `Cannot read properties of undefined (reading 'model')`. Native retains signed state and throws through the shared uncaught carrier at the same partial-update point, before footer refresh/change notification. No clamp or repair. A caught sequence compares the partial frame and subsequent down-arrow recovery; actual source/native subprocesses both emit the same diagnostic, exit1, and omit callback/continuation markers. JS stacks are omitted under the approved rule, not fabricated.
+**Historical common-pin filtered reorder failure, fixed at 258073c32:** the earlier source underflowed the visible selected index after a filtered reorder and threw. The current source re-finds the moved model after refresh; Rust now does the same. The old process-failure proof below is historical, not current-pin behavior.
 
 ## Owned values and consumer audit
 
 Frozen interactive-mode.ts:6154–6186 refreshes before construction; change callbacks copy enabled IDs and update session scope, persist writes settings, cancel closes the selector. It does not mutate selector model records or the supplied configuration afterward. No frozen built-in calls `getSearchInput`; nevertheless its public live-mutation behavior is preserved and proved. Callback argument copies are explicitly required by source, not optional alias projections. Native callback closures own their async scheduling; the component invokes them without awaiting, as source does. No generic backend or Q15-owned file is changed in this checkpoint.
+
+## Re-pin 258073c32
+
+The pinned changes filter configured IDs against the available-model map once during construction, then preserve only the remaining IDs for counts, mutations and persistence. Filtered reorder refreshes the list, finds the moved model by its full ID, selects that row and renders again. `app.clear` clears only a nonempty query; cancellation is controlled only by `tui.select.cancel`.
+
+Current proof: `differential_components::scoped_models_selector_matches_typescript` 1/1; `differential_scoped_models_selector` 4/4, including 16 state sequences and successful source/native filtered-reorder process boundary. New native tests verify stale IDs are removed before callback/persistence and configured clear/cancel behavior. UI/agent Clippy, `cargo check`, fmt and source inventory pass.
 
 ## Old-only refresh removal
 
