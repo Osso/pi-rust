@@ -26,41 +26,52 @@ struct ActivePlan {
 }
 
 pub fn run_plan_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let active_plan: Arc<Mutex<Option<ActivePlan>>> = Arc::new(Mutex::new(None));
-    let session_cwd: Arc<Mutex<Option<JsString>>> = Arc::new(Mutex::new(None));
+    let active_plan = Arc::new(Mutex::new(None));
+    let session_cwd = Arc::new(Mutex::new(None));
+    register_session_start_handler(pi, Arc::clone(&active_plan), Arc::clone(&session_cwd))?;
+    register_agent_settled_handler(pi, Arc::clone(&active_plan))?;
+    register_run_plan_command(pi, active_plan, session_cwd)
+}
 
-    let session_plan = Arc::clone(&active_plan);
-    let session_cwd_on_start = Arc::clone(&session_cwd);
+fn register_session_start_handler(
+    pi: &ExtensionApi,
+    active_plan: Arc<Mutex<Option<ActivePlan>>>,
+    session_cwd: Arc<Mutex<Option<JsString>>>,
+) -> Result<(), HandlerError> {
     pi.on_session_start(
         move |_event: SessionStartEvent,
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let session_plan = Arc::clone(&session_plan);
-            let session_cwd_on_start = Arc::clone(&session_cwd_on_start);
+            let active_plan = Arc::clone(&active_plan);
+            let session_cwd = Arc::clone(&session_cwd);
             Box::pin(async move {
-                store_session_cwd(&session_cwd_on_start, ctx.cwd()?);
+                store_session_cwd(&session_cwd, ctx.cwd()?);
                 clear_plan_environment();
                 let persisted = read_persisted_active_plan(&ctx)?;
                 if let Some(plan) = &persisted {
                     export_plan_environment(plan);
                 }
-                *session_plan.lock().unwrap() = persisted;
+                *active_plan.lock().unwrap() = persisted;
                 Ok(None)
             })
         },
     )
-    .map_err(HandlerError::new)?;
+    .map_err(HandlerError::new)
+}
 
-    let end_plan = Arc::clone(&active_plan);
+fn register_agent_settled_handler(
+    pi: &ExtensionApi,
+    active_plan: Arc<Mutex<Option<ActivePlan>>>,
+) -> Result<(), HandlerError> {
     let end_api = pi.clone();
     pi.on_agent_settled(
         move |_event: AgentSettledEvent,
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let end_plan = Arc::clone(&end_plan);
+            let active_plan = Arc::clone(&active_plan);
             let end_api = end_api.clone();
             Box::pin(async move {
-                let plan = end_plan.lock().unwrap().clone();
+                let plan = active_plan.lock().unwrap().clone();
                 let Some(plan) = plan else {
                     return Ok(None);
                 };
@@ -72,23 +83,27 @@ pub fn run_plan_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                     )?;
                 }
                 if !plan_exists || !submit_next_plan_item(&plan, &ctx, &end_api, true).await? {
-                    *end_plan.lock().unwrap() = None;
+                    *active_plan.lock().unwrap() = None;
                     persist_active_plan(&end_api, None)?;
                 }
                 Ok(None)
             })
         },
     )
-    .map_err(HandlerError::new)?;
+    .map_err(HandlerError::new)
+}
 
-    let command_plan = Arc::clone(&active_plan);
-    let completion_cwd = Arc::clone(&session_cwd);
+fn register_run_plan_command(
+    pi: &ExtensionApi,
+    active_plan: Arc<Mutex<Option<ActivePlan>>>,
+    session_cwd: Arc<Mutex<Option<JsString>>>,
+) -> Result<(), HandlerError> {
     let command_api = pi.clone();
     pi.register_command(
         "run-plan",
         Some("Submit the first unchecked item from PLAN.md or another markdown plan file.".into()),
         Some(Arc::new(move |argument_prefix: &JsString| {
-            let Some(cwd) = read_session_cwd(&completion_cwd) else {
+            let Some(cwd) = read_session_cwd(&session_cwd) else {
                 return Ok(None);
             };
             let files = complete_markdown_files(&cwd, argument_prefix).map_err(|error| error.message)?;
@@ -100,11 +115,11 @@ pub fn run_plan_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             ))
         })),
         Arc::new(move |args: JsString, ctx: ExtensionCommandContext| {
-            let command_plan = Arc::clone(&command_plan);
+            let active_plan = Arc::clone(&active_plan);
             let command_api = command_api.clone();
             Box::pin(async move {
                 let plan = run_plan(&args, &ctx, &command_api).await?;
-                *command_plan.lock().unwrap() = plan;
+                *active_plan.lock().unwrap() = plan;
                 Ok(())
             })
         }),
