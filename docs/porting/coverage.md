@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 709, `gap` 24, `partial` 21, `todo` 92.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 710, `gap` 24, `partial` 21, `todo` 91.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -355,7 +355,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/config.ts` | 83 | — | done | `config.rs`, `startup_notice.rs` | Merge, malformed-file preservation, local-date notice persistence and first-TUI-query display are implemented. Frozen bidirectional file proof compares source-written and native-written bytes, then reads each through the other implementation. |
 | `coding-agent/extensions/claude-bridge/src/convert.ts` | 234 | — | done | `convert.rs` | Frozen differential covers message wire values, served-tool casing, ID sanitization, images, thinking filters, aborted turns and dropped stats. Session import now builds the same exact/lowercase tool-name map as the source. |
 | `coding-agent/extensions/claude-bridge/src/diagnostics.ts` | 77 | — | done | `logging.rs`, `auth_trace.rs` | Frozen-source oracle compares diagnostic JSONL, debug lines, CLI debug-file options and stderr; fake-process tests verify streaming output. [Trace](traceability/native-claude-bridge.md).
-| `coding-agent/extensions/claude-bridge/src/extension-registration.ts` | 326 | — | todo | — | Current pin removes shape-trace registration and session-start writes; remaining registrations/hooks still require audit. |
+| `coding-agent/extensions/claude-bridge/src/extension-registration.ts` | 326 | — | done | `mod.rs`, `lifecycle.rs`, `usage.rs`, `prompt_capture.rs`, `registration_tests.rs`, `lifecycle_tests.rs` | Provider ownership, prompt-capture hooks, session reset/shutdown, terminating tool results, compaction and branch-summary takeover match the pin. Frozen pin has no shape-trace registration or session-start writes; process-scoped traffic setting is applied to child launch as approved. [Trace](traceability/native-claude-bridge.md).
 | `coding-agent/extensions/claude-bridge/src/extract-tool-results.ts` | 54 | — | done | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content` | Empty-content normalization, empty toolCallId warning/ignore, context-order dispatch and tool-use-ID pairing tests pass. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/fresh-query.ts` | 355 | — | todo | — | new on master |
 | `coding-agent/extensions/claude-bridge/src/index.ts` | 699 | — | todo | — | Current pin has no shape-trace config or call sites; remaining orchestration deltas still require audit. |
