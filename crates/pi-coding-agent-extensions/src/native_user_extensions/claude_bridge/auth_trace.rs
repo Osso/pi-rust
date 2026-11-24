@@ -279,33 +279,60 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         let native = native
             .lines()
-            .map(|s| pi_js_compat::js_json::parse_lossless(s).unwrap())
-            .filter(|v| {
-                v.get("profile")
+            .map(|line| pi_js_compat::js_json::parse_lossless(line).unwrap())
+            .filter(|value| {
+                value
+                    .get("profile")
                     .and_then(JsValue::as_string)
-                    .is_some_and(|s| s == "trace-fixture")
+                    .is_some_and(|name| name == "trace-fixture")
             })
             .collect::<Vec<_>>();
         assert_eq!(native.len(), 2);
-        let module = dir.path().join("auth-trace.mjs");
-        std::fs::write(&module, include_str!("fixtures/auth-trace.mjs")).unwrap();
-        let script = r#"
-const fs=require('fs'),vm=require('vm');
-(async()=>{const m=new vm.SourceTextModule(fs.readFileSync(process.argv[1],'utf8'));await m.link(spec=>{
-const values=spec==='@earendil-works/pi-coding-agent'?{getAgentDir:()=>process.argv[3]}:require(spec);
-return new vm.SyntheticModule(Object.keys(values),function(){for(const [key,value] of Object.entries(values))this.setExport(key,value);});});await m.evaluate();
-const profile={home:process.argv[2],name:'trace-fixture'};m.namespace.recordCredentialTrace(profile,'prepare','named');m.namespace.recordCredentialTrace(profile,'prepare','named');m.namespace.recordAuthFailure(profile,'OAuth invalid_grant HTTP 401');process.stdout.write(fs.readFileSync(process.argv[3]+'/claude-bridge-auth.jsonl','utf8'));
-})().catch(e=>{console.error(e);process.exitCode=1;});"#;
-        let output = std::process::Command::new("node")
-            .args(["--experimental-vm-modules", "-e", script])
-            .arg(module)
-            .arg(home)
-            .arg(dir.path().join("oracle"))
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
-        let expected = String::from_utf8(output.stdout)
-            .unwrap()
+
+        let source_agent = dir.path().join("oracle");
+        let mut oracle = super::super::oracle_test_support::Oracle::spawn(
+            "claude-bridge-logging-oracle.ts",
+            "packages/coding-agent/extensions/claude-bridge/src",
+        );
+        let source = oracle.request(&JsValue::object([
+            ("id", JsValue::String("auth-trace".into())),
+            ("kind", JsValue::String("auth".into())),
+            ("agentDir", JsValue::String(source_agent.to_str().unwrap().into())),
+            (
+                "profile",
+                JsValue::object([
+                    ("home", JsValue::String(home.to_str().unwrap().into())),
+                    ("name", JsValue::String("trace-fixture".into())),
+                ]),
+            ),
+            (
+                "events",
+                JsValue::Array(vec![
+                    JsValue::object([
+                        ("event", JsValue::String("prepare".into())),
+                        ("source", JsValue::String("named".into())),
+                    ]),
+                    JsValue::object([
+                        ("event", JsValue::String("prepare".into())),
+                        ("source", JsValue::String("named".into())),
+                    ]),
+                ]),
+            ),
+            (
+                "failures",
+                JsValue::Array(vec![JsValue::String("OAuth invalid_grant HTTP 401".into())]),
+            ),
+            ("stderrChunks", JsValue::Array(Vec::new())),
+            ("debug", JsValue::Bool(false)),
+        ]));
+        let expected_text = source
+            .get("result")
+            .and_then(|value| value.get("authLog"))
+            .and_then(JsValue::as_string)
+            .expect("frozen TypeScript writes the auth trace");
+        let source_path = source_agent.join("claude-bridge-auth.jsonl");
+        assert_eq!(std::fs::metadata(source_path).unwrap().mode() & 0o777, 0o600);
+        let expected = expected_text
             .lines()
             .map(|line| pi_js_compat::js_json::parse_lossless(line).unwrap())
             .collect::<Vec<_>>();

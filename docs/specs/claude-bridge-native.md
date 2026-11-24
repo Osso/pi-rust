@@ -21,6 +21,7 @@ Port `packages/coding-agent/extensions/claude-bridge/src/` from frozen source pi
 - Project Pi context files, custom prompt sections and skills onto Claude Code's preset without forwarding Pi's harness prompt. Preserve inherited prompt captures and explicit unresolved-prompt failures.
 - Implement source lifecycle hooks, isolated summaries, compaction and branch summaries. The snapshot registers no slash commands; usage is handled through `claude-bridge:usage-request` and `claude-bridge:usage-all-request`.
 - Preserve account-profile validation, credential freshness and writeback, shared selection/quota state, bounded usage-request retries and error reporting. Never use live credentials or the network in tests.
+- Write auth traces as private metadata-only JSONL (0600); never persist token text. Fingerprint tokens, dedupe identical observations, and classify supported OAuth failures from CLI stderr even when bridge debug is off. Write diagnostic JSONL for source diagnostic events; write debug logs, CLI stderr lines, and CLI debug files only when bridge debug is enabled.
 
 ## Verification
 
