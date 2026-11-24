@@ -329,7 +329,7 @@ fn malformed_supervisor_request_json_errors_match_frozen_source() {
     let source_payload_error = response_error(&mut source, "readSupervisorRequest", json!([path, id]));
     let native_payload_error = read_supervisor_request(&path, id).unwrap_err();
     assert_eq!(source_payload_error.to_utf8().unwrap(), expected_payload_error);
-    assert_eq!(native_payload_error.message(), expected_payload_error);
+    assert_eq!(*native_payload_error.message(), expected_payload_error);
 
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute(
@@ -344,7 +344,7 @@ fn malformed_supervisor_request_json_errors_match_frozen_source() {
     let source_response_error = response_error(&mut source, "readSupervisorRequest", json!([path, id]));
     let native_response_error = read_supervisor_request(&path, id).unwrap_err();
     assert_eq!(source_response_error.to_utf8().unwrap(), expected_response_error);
-    assert_eq!(native_response_error.message(), expected_response_error);
+    assert_eq!(*native_response_error.message(), expected_response_error);
 
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute(
