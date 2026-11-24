@@ -10,7 +10,7 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 - [x] Block automatic and background compaction until the cooldown expires.
 - [x] After three rate-limited compaction failures without a successful compaction or model selection, block automatic compaction until one of those reset events occurs.
 - [x] Manual compaction remains available during an automatic-compaction cooldown.
-- [ ] Do not record a failure when the compaction signal is aborted.
+- [x] Do not record a failure when the compaction signal is aborted.
 
 ## How it works
 
@@ -26,11 +26,11 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: cooldown parsing, bounds, failure threshold, and reset behavior.
-- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: three rate-limited automatic compactions, a blocked fourth attempt and background generation, manual compaction during cooldown, and model-selection reset.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: three rate-limited automatic compactions, a blocked fourth attempt and background generation, manual compaction during cooldown, model-selection reset, and `aborted_auto_compaction_does_not_count_toward_rate_limit_cap`.
 
 ## Known gaps (current cycle)
 
-- [ ] Add a direct behavioral test that a rate-limit error arriving after signal abort does not count toward the three-failure cap. The call sites use the signal state, but the full compaction test target still has failures in other open lane rows.
+No compaction-retry-specific behavior remains open. The wider compaction-extension target still has failures in other open lane rows; see the [trace](../porting/traceability/compaction-retry.md).
 
 ## Out of scope
 

@@ -67,6 +67,7 @@ const BUILT_IN_COMPACTION_DISABLED_MESSAGE: &str =
 const DUPLICATE_TURN_GUARD_PROMPT: &str =
     "You repeated the same response. Stop looping. Call `end_turn` with a concise reason describing the current state.";
 const THINKING_PHASE_TIMEOUT_MS: f64 = 20.0 * 60.0 * 1000.0;
+const SUPERVISOR_APPROVAL_TIMEOUT_MS: f64 = 5.0 * 60.0 * 1000.0;
 const RUNTIME_MAILBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const RUNTIME_MAILBOX_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -174,6 +175,41 @@ impl From<AgentError> for AgentSessionError {
 
 fn error(message: impl Into<JsString>) -> AgentSessionError {
     AgentSessionError::new(message)
+}
+
+fn collect_interrupted_user_input(
+    queued_messages: &[AgentMessage],
+    message: &JsString,
+) -> Result<(JsString, Vec<ImageContent>), AgentSessionError> {
+    let queued_content = pi_agent_core::harness::messages::convert_to_llm(queued_messages)?
+        .into_iter()
+        .filter_map(|message| match message {
+            pi_ai::types::Message::User(user) => Some(user.content),
+            _ => None,
+        })
+        .flat_map(|content| match content {
+            UserContent::Text(text) => vec![TextOrImageContent::Text(TextContent::new(text))],
+            UserContent::Blocks(blocks) => blocks,
+        })
+        .collect::<Vec<_>>();
+    let text_parts = queued_content
+        .iter()
+        .filter_map(|content| match content {
+            TextOrImageContent::Text(text) => Some(&text.text),
+            TextOrImageContent::Image(_) => None,
+        })
+        .cloned()
+        .chain(std::iter::once(message.clone()))
+        .filter(|part| !part.trim().is_empty());
+    let text = JsString::join(text_parts, "\n\n").trim();
+    let images = queued_content
+        .into_iter()
+        .filter_map(|content| match content {
+            TextOrImageContent::Text(_) => None,
+            TextOrImageContent::Image(image) => Some(image),
+        })
+        .collect();
+    Ok((text, images))
 }
 
 fn handler_error_to_agent_error(error: crate::core::extensions::types::HandlerError) -> AgentError {
@@ -1242,9 +1278,9 @@ pub const DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE: &str = "detached_tool_call_
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetachedToolCallCompletionEntryData {
-    pub tool_call_id: JsString,
     pub agent_id: JsString,
     pub lifecycle: String,
+    pub tool_call_id: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1270,9 +1306,9 @@ pub fn build_detached_tool_call_completion_entry(
         _ => return None,
     };
     Some(DetachedToolCallCompletionEntryData {
-        tool_call_id,
         agent_id: agent.id.clone(),
         lifecycle: lifecycle.to_owned(),
+        tool_call_id,
         summary: agent.result.as_ref().and_then(|result| result.summary.clone()),
         error: agent.error.as_ref().map(|error| error.message.clone()),
     })
@@ -2134,6 +2170,7 @@ impl AgentSession {
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         use crate::core::permissions::orchestrator::{ApprovalOrchestratorOptions, orchestrate_tool_approval};
 
+        self.clear_thinking_phase_deadline();
         if self.inner.no_supervisor
             && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&context.tool_call.name.as_str())
         {
@@ -2146,7 +2183,7 @@ impl AgentSession {
             }));
         }
         let runner = self.runner();
-        let event = ToolCallEvent {
+        let mut event = ToolCallEvent {
             tool_name: crate::core::extensions::types::ToolName::Custom(context.tool_call.name.clone()),
             tool_call_id: context.tool_call.id.clone(),
             bypass_permissions: crate::core::permissions::presets::approval_preset_to_bypass_permissions(
@@ -2155,14 +2192,23 @@ impl AgentSession {
             input: context.args_snapshot().as_object().cloned().unwrap_or_default(),
         };
         if runner.has_tool_gates() {
-            let mut gated = event.clone();
             if let Some(result) = runner
-                .emit_tool_gates(&mut gated)
+                .emit_tool_gates(&mut event)
                 .await
                 .map_err(handler_error_to_agent_error)?
             {
+                write_back_tool_input(&context.args, &event.input);
                 return Ok(Some(tool_call_result_to_before(result)));
             }
+            write_back_tool_input(&context.args, &event.input);
+        }
+        if let Some(result) = runner
+            .emit_tool_approval_authority(&mut event)
+            .await
+            .map_err(handler_error_to_agent_error)?
+        {
+            write_back_tool_input(&context.args, &event.input);
+            return Ok(Some(tool_call_result_to_before(result)));
         }
 
         let approval_required = self
@@ -2489,14 +2535,12 @@ impl AgentSession {
                                 }
                             };
                             let mut payload = JsObject::new();
-                            payload.insert(
-                                "activeGoal".into(),
-                                active_goal.map(JsValue::String).unwrap_or(JsValue::Null),
-                            );
-                            payload.insert(
-                                "currentUserRequest".into(),
-                                current_user_request.map(JsValue::String).unwrap_or(JsValue::Null),
-                            );
+                            if let Some(active_goal) = active_goal {
+                                payload.insert("activeGoal".into(), JsValue::String(active_goal));
+                            }
+                            if let Some(current_user_request) = current_user_request {
+                                payload.insert("currentUserRequest".into(), JsValue::String(current_user_request));
+                            }
                             payload.insert("input".into(), JsValue::Object(event.input.clone()));
                             payload.insert("preset".into(), JsValue::String(approval_preset.as_str().into()));
                             payload.insert("toolCallId".into(), JsValue::String(event.tool_call_id.clone().into()));
@@ -2507,7 +2551,7 @@ impl AgentSession {
                                 payload,
                                 project_id,
                                 sender_session_id: session.session_id(),
-                                timeout_ms: 30_000.0,
+                                timeout_ms: SUPERVISOR_APPROVAL_TIMEOUT_MS,
                                 signal: None,
                                 max_attempts: None,
                                 poll_interval_ms: None,
@@ -2745,6 +2789,31 @@ impl AgentSession {
         }
     }
 
+    fn detach_running_tools_for_pending_steer(&self) -> Result<(), AgentSessionError> {
+        if !self.has_detachable_tool() {
+            return Ok(());
+        }
+        let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
+            return Ok(());
+        };
+        let recipient = self.runtime_mailbox_recipient();
+        let steer_pending = crate::core::session_control_db::has_pending_runtime_mailbox_message(
+            control_db_path,
+            &recipient,
+            |message| {
+                Ok(
+                    message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::Steer
+                        && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting),
+                )
+            },
+        )
+        .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        if steer_pending {
+            self.detach_all_running_tools()?;
+        }
+        Ok(())
+    }
+
     async fn drain_runtime_mailbox_messages(
         &self,
         options: DrainCoordinationOptions,
@@ -2752,6 +2821,7 @@ impl AgentSession {
         let can_steer_active_turn = self.is_streaming() && options.checkpoint.is_some();
         if self.is_streaming() {
             if !can_steer_active_turn {
+                self.detach_running_tools_for_pending_steer()?;
                 return Ok(false);
             }
         } else if !options.trigger_if_idle {
@@ -5271,8 +5341,9 @@ impl AgentSession {
 
     /// Aborts the current operation, then submits preserved user input.
     pub async fn interrupt(&self, message: &JsString, source: InputSource) -> Result<(), AgentSessionError> {
-        let trimmed = message.trim();
-        if trimmed.is_empty() {
+        let queued_messages = self.inner.agent.clear_all_queues();
+        let (text, images) = collect_interrupted_user_input(&queued_messages, message)?;
+        if text.is_empty() && images.is_empty() {
             return self.abort().await;
         }
         let release = self.reserve_external_user_input();
@@ -5280,10 +5351,10 @@ impl AgentSession {
             self.abort().await?;
             let release_for_preflight = release.clone();
             self.prompt(
-                trimmed,
+                &text,
                 PromptOptions {
                     expand_prompt_templates: None,
-                    images: None,
+                    images: Some(images.clone()),
                     streaming_behavior: Some(StreamingBehavior::Steer),
                     source: Some(source),
                     preflight_result: Some(Arc::new(move |accepted| {
@@ -7185,13 +7256,17 @@ impl AgentSession {
     }
 
     pub fn update_compaction_summary(&self, entry_id: &JsString, summary: &JsString) -> Result<(), AgentSessionError> {
-        let messages = {
+        let background_cache = {
             let mut manager = lock(&self.inner.session_manager);
             manager
                 .update_compaction_summary(entry_id, summary)
                 .map_err(|failure| error(failure.message().clone()))?;
-            manager.build_session_context_with_identities()
+            lock(&self.inner.background_compaction_cache).take()
         };
+        if let Some(cache) = background_cache {
+            cache.abort.abort(None);
+        }
+        let messages = lock(&self.inner.session_manager).build_session_context_with_identities();
         self.inner
             .agent
             .set_messages_with_identities(messages.0.messages, messages.1)?;

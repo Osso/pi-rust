@@ -11,6 +11,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
 - [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.
 - [x] Check for caller-eligible pending runtime messages without claiming them.
+- [x] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
 - [ ] Reject main/supervisor routing to known local sessions with only child listeners.
 
 ## How it works
@@ -33,6 +34,8 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways`
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header`
 - `crates/pi-coding-agent/tests/repin_control_mailbox.rs::pending_runtime_mailbox_check_matches_frozen_without_claiming`
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_detach.rs::when_waiting_steer_does_not_detach_tools_during_streaming`
 - Pinned source test `packages/coding-agent/test/mailbox-child-to-main-parent.test.ts`
 
 ## Known gaps (current cycle)

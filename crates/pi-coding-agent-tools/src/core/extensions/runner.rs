@@ -20,6 +20,7 @@ use crate::core::session_manager::SharedSessionManager;
 use crate::core::settings_manager::{SettingsManager, SettingsScope};
 use crate::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use crate::core::system_prompt::BuildSystemPromptOptions;
+use crate::utils::paths::resolve_path;
 
 use super::extension_runtime::ExtensionRuntime;
 use super::types::*;
@@ -1417,6 +1418,77 @@ impl ExtensionRunner {
             is_error: Some(current_event.is_error),
             usage: None,
         })
+    }
+
+    fn registered_tool_approval_authority_target(&self) -> Result<Option<JsString>, HandlerError> {
+        let registrations: Vec<JsString> = self
+            .extensions
+            .iter()
+            .filter_map(|extension| extension.read().tool_approval_authority.clone())
+            .collect();
+        match registrations.as_slice() {
+            [] => Ok(None),
+            [authority_target] if !authority_target.is_empty() => Ok(Some(authority_target.clone())),
+            _ => Err(HandlerError::new(
+                "Invalid or conflicting tool approval authority registrations",
+            )),
+        }
+    }
+
+    fn find_tool_approval_authority_extension(&self) -> Result<Option<Extension>, HandlerError> {
+        let Some(authority_target) = self.registered_tool_approval_authority_target()? else {
+            return Ok(None);
+        };
+        let cwd = self.live().cwd.clone();
+        let authority_path = resolve_path(
+            &authority_target,
+            &cwd,
+            &super::loader::normalize_unicode_space_options(),
+        )?;
+        let authority = self
+            .extensions
+            .iter()
+            .find(|extension| extension.read().resolved_path == authority_path)
+            .cloned();
+        let has_loaded_handlers = authority
+            .as_ref()
+            .is_some_and(|extension| !extension.read().handlers.tool_call.is_empty());
+        if has_loaded_handlers {
+            return Ok(authority);
+        }
+        Err(HandlerError::new(pi_js_compat::js_format!(
+            "Tool approval authority has no loaded tool_call handlers: {}",
+            authority_path
+        )))
+    }
+
+    pub async fn emit_tool_approval_authority(
+        &self,
+        event: &mut ToolCallEvent,
+    ) -> Result<Option<ToolCallEventResult>, HandlerError> {
+        let Some(authority) = self.find_tool_approval_authority_extension()? else {
+            return Ok(None);
+        };
+        let ctx = self.create_context();
+        let mut callback_index = 0;
+        while let Some(handler) = {
+            let registration = authority.read();
+            registration.handlers.tool_call.get(callback_index).cloned()
+        } {
+            callback_index += 1;
+            if let Some(result) = handler.call(event.clone(), ctx.clone()).await? {
+                if let Some(input) = &result.input {
+                    event.input = input.clone();
+                }
+                if result.block == Some(true) {
+                    return Ok(Some(result));
+                }
+            }
+        }
+        Ok(Some(ToolCallEventResult {
+            block: Some(false),
+            ..Default::default()
+        }))
     }
 
     pub async fn emit_tool_call(&self, event: &mut ToolCallEvent) -> Result<Option<ToolCallEventResult>, HandlerError> {
