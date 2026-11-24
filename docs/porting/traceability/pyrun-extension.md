@@ -18,6 +18,13 @@ manifest lacking toolCallId still omits it; the bridge parser rejects that reque
 as frozen does. Wrong-typed/exotic identity shapes and random/SQLite OS-fault shapes
 are gaps under the repository parity policy; they are not new semantic approvals.
 
+Re-pin `258073c32`: `detached-bridge.ts` treats the parsed JSON as `unknown` and
+checks that it is a non-null, non-array object before reading fields. Rust's
+lossless JSON-to-request decode already rejects null, arrays, primitives and
+incomplete objects; `round_trips_a_durable_request_and_exact_identity_response`
+now checks those top-level shapes. The frozen request/response byte oracle requires
+Node 26.11.1 and is `UNVERIFIED-host` here (Node 26.13.0).
+
 ## detached-output
 
 `PyrunArtifactWriter` now owns runner progress and terminal writes. It writes an
@@ -43,6 +50,10 @@ one accumulator across polls and closes it on every return.
 frozen/native scenarios, including 60+60 console records, stream/status changes,
 truncation, terminal, timed flush and cancellation. Synchronous callback failures
 propagate; detached timer callback failures use the shared uncaught authority.
+
+Re-pin `258073c32`: the TypeScript delta only reorders imports and formats the
+constructor; no runtime behavior changed. The differential oracle requires Node
+26.11.1 and is `UNVERIFIED-host` here (Node 26.13.0).
 Runtime callback/timer races are a repository-policy gap.
 
 ## detached-evaluation-artifacts — re-pin `258073c32`
