@@ -27,10 +27,10 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ### Child explore consultations
 
-- [ ] Only an active, non-consultation child may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
-- [ ] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
-- [ ] A consultation defaults to fresh context, applies the pinned read-only tool allowlist, rejects forced write/process/delegation calls without side effects, and does not expand prompt templates.
-- [ ] Persisted consultation markers survive restart. Completion coordination reaches the exact requester, while main `wait_agent` excludes consultation activity and terminal notices.
+- [x] Only an active, non-consultation child may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
+- [x] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
+- [x] A consultation defaults to fresh context, applies the pinned read-only tool allowlist, rejects forced write/process/delegation calls without side effects, and does not expand prompt templates.
+- [x] Persisted consultation markers survive restart. Completion coordination reaches the exact requester, while main `wait_agent` excludes consultation activity and terminal notices.
 
 ### Agent naming
 
@@ -70,7 +70,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, and exact profile/model/API-key errors.
+- `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, exact profile/model/API-key errors, and consultation tool/prompt restrictions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, saved model/thinking restoration, consultation admission, result drain, wait isolation, and frozen marker cross-reads.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
@@ -81,8 +81,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## Known gaps (current cycle)
 
-- [ ] Port and verify the 258073c32 child explore-consultation contract. The source and tests are mapped in [traceability](../porting/traceability/child-explore-consultation.md).
-- Guarded `end_turn`, `search_parent_session_history`, browser `read`, and conditional `end_design` retain their existing registration order. See the [child-response trace](../porting/traceability/child-response.md).
+No child explore-consultation gap remains. The extracted dispatch, wait, and session-factory modules still have open whole-module audits in [coverage](../porting/coverage.md). Guarded `end_turn`, `search_parent_session_history`, browser `read`, and conditional `end_design` retain their existing registration order. See the [child-response trace](../porting/traceability/child-response.md).
 
 ## Out of scope
 
