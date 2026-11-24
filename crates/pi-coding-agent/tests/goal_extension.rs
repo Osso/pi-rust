@@ -27,6 +27,7 @@ use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
     AgentEndEvent, AgentStartEvent, CustomMessagePayload, ExtensionEvent, ExtensionStatus, ExtensionUiContext,
     InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
+    UserMessageDelivery,
 };
 use pi_coding_agent::core::extensions::{
     ExtensionActions, ExtensionContextActions, ExtensionRunner, create_extension_runtime, load_extension_from_factory,
@@ -40,6 +41,7 @@ use pi_js_compat::js_json::JsValue as Value;
 struct Records {
     fail_notification: bool,
     user_messages: Vec<UserMessageContent>,
+    user_message_deliveries: Vec<Option<UserMessageDelivery>>,
     messages: Vec<CustomMessagePayload>,
     entries: Vec<(JsString, Option<Value>)>,
     statuses: Vec<(JsString, Option<JsString>)>,
@@ -250,8 +252,12 @@ async fn harness(name: &str, default_decision: GoalSupervisorResponse) -> Harnes
         Ok(())
     });
     let records_for_user = Arc::clone(&records);
-    actions.send_user_message = Arc::new(move |content, _| {
-        records_for_user.lock().unwrap().user_messages.push(content);
+    actions.send_user_message = Arc::new(move |content, options| {
+        let mut records = records_for_user.lock().unwrap();
+        records.user_messages.push(content);
+        records
+            .user_message_deliveries
+            .push(options.and_then(|options| options.deliver_as));
         Ok(())
     });
     let records_for_entries = Arc::clone(&records);
@@ -653,6 +659,7 @@ async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
             "Continue working toward the active goal.".to_owned().into()
         )]
     );
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
     assert!(
         records
             .statuses
