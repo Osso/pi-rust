@@ -1186,7 +1186,7 @@ impl Drop for ExploreConsultationReservation {
             Err(poisoned) => {
                 poisoned.into_inner().remove(&self.parent_id);
                 eprintln!(
-                    "Explore consultation reservation state was poisoned while releasing {}.",
+                    "Explore consultation reservation state was poisoned while releasing {:?}.",
                     self.parent_id
                 );
             }
