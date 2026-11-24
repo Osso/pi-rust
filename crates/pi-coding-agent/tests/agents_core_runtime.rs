@@ -977,10 +977,13 @@ async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes(
                     let mut consultation =
                         seed_child_under_parent(&store, &parent_id, "completed-consultation", &owner_session_id, &cwd);
                     mark_explore_consultation(&mut consultation);
-                    let ownership =
-                        read_multi_agent_runtime_ownership(&control_db_path, &session_path, &consultation.id)
-                            .expect("read consultation ownership")
-                            .expect("consultation ownership");
+                    let ownership = pi_coding_agent::core::session_control_db::read_multi_agent_runtime_ownership(
+                        &control_db_path,
+                        &session_path,
+                        &consultation.id,
+                    )
+                    .expect("read consultation ownership")
+                    .expect("consultation ownership");
                     let coordinator =
                         pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(
                             &store,
