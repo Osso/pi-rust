@@ -1,7 +1,5 @@
 //! Bundled `t3-code` extension (`packages/coding-agent/extensions/t3-code/src/index.ts`).
 
-use std::sync::Arc;
-
 use crate::core::extensions::types::{
     BoxFuture, ExtensionApi, ExtensionContext, ExtensionMode, HandlerError, SessionStartEvent,
 };
