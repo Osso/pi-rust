@@ -548,7 +548,13 @@ async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_
         .result()
         .await
         .unwrap();
-    assert_eq!(first.provider, "pool");
+    assert_eq!(
+        first.provider,
+        "pool",
+        "message={:?}, calls={:?}",
+        first.error_message,
+        *calls.lock().unwrap()
+    );
     assert!(
         first
             .error_message
