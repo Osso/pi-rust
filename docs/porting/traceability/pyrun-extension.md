@@ -161,7 +161,8 @@ normalizers, session ID/name/path matching, scoped models/model selection, tool/
 command dispatch, compaction, restart, enqueue, custom handlers, executor caching,
 sandbox selection, background routing, mailbox handling and shutdown.
 
-`pyrun_registration` proves exact frozen prompt definition, missing/present command
+`pyrun_registration` proves exact frozen prompt definition, including the fresh
+unnamed versus persistent named `ctx` guidance, missing/present command
 registration, delayed argument parsing, non-persisted foreground execution,
 standalone/active-tool guards, custom prompt overrides (including empty values),
 custom handler disposal, metadata-only session names in a nondefault context DB,

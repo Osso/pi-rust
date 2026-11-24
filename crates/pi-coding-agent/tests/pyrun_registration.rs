@@ -50,7 +50,13 @@ async fn pyrun_registration_checks_command_without_parsing_args_and_routes_bridg
         let expected =
             oracle.request(&json!({"id":1,"command":if available { "/bin/true" } else { "/missing-pyrun-runner" }}));
         assert_eq!(expected["ok"], json!(true), "{expected:?}");
-        assert_eq!(json!(actual), expected["output"]);
+        assert_eq!(
+            json!(actual),
+            expected["output"],
+            "actual={}\nexpected={}",
+            json::stringify_lossless(&json!(actual)),
+            json::stringify_lossless(&expected["output"])
+        );
         if available {
             let body = json!({"protocol":"pyrun-bridge-v1","command":"request","requestId":"request-1","method":"models.scoped","params":null,"toolCallId":"call-1","replyTo":{"sessionId":"session","agentId":"job"},"identity":{"jobId":"job","owner":{"sessionId":"session","agentId":null},"processIdentity":{"pid":999999999,"startTimeTicks":7},"outputLabel":"Pyrun output"}});
             let message = json::from_value(&json!({"id":1,"status":"pending","updatedAt":"2026-01-01T00:00:00.000Z","body":json::stringify_lossless(&body),"createdAt":"2026-01-01T00:00:00.000Z","kind":"system","sender":{"sessionId":"session","agentId":"job"},"recipient":{"sessionId":"session","agentId":null},"storeRef":{"sessionPath":"/session.jsonl","messageId":"message"}})).unwrap();
@@ -337,7 +343,7 @@ async fn pyrun_progress_failure_rejects_only_its_queued_request_like_frozen() {
     };
     let _environment = ENVIRONMENT.lock().await;
     process_env::set("PI_PYRUN_RUNNER_ARGS", "[]");
-    let script = "import sys,json,time\nsys.stdin.readline()\nsys.stdin.readline()\nprint(json.dumps({'type':'console','text':'progress'}),flush=True)\nprint(json.dumps({'type':'completed','value':42}),flush=True)\ntime.sleep(0.2)";
+    let script = "import sys,json,time\nsys.stdin.readline()\nprint(json.dumps({'type':'console','text':'progress'}),flush=True)\nprint(json.dumps({'type':'completed','value':42}),flush=True)\nsys.stdin.readline()\ntime.sleep(0.2)";
     let mut oracle = oracle::TsOracle::spawn(
         "pyrun-runner-queue-oracle.ts",
         "packages/coding-agent/extensions/pyrun/src/runner.ts",
