@@ -22,6 +22,12 @@ fn address() -> RuntimeMailboxAddress {
 fn input(id: &str) -> Value {
     json!({"recipient":address(),"sender":{"sessionId":"sender","agentId":null},"kind":"message","storeRef":{"sessionPath":"/fixture/source.jsonl","messageId":id},"message":{"id":id,"fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","body":"  hello\n\n"}})
 }
+fn steer_input(id: &str, target_checkpoint: &str) -> Value {
+    let mut data = input(id);
+    data["message"]["kind"] = json!("steer");
+    data["message"]["targetCheckpoint"] = json!(target_checkpoint);
+    data
+}
 fn registration_options(
     entries: Vec<pi_coding_agent::core::session_manager::SessionEntry>,
 ) -> RuntimeMailboxRegistrationOptions {
@@ -104,6 +110,85 @@ fn take_claims_and_payload_cas_delivery_deletes_visible_peer_row() {
     assert!(deliver_runtime_mailbox_message(&db, id, read.payload_data.as_deref()).unwrap());
     assert!(!deliver_runtime_mailbox_message(&db, id, None).unwrap());
     assert!(call(&mut ts, "readRuntimeMailboxMessage", json!([db, id])).is_null());
+}
+#[test]
+fn pending_runtime_mailbox_check_matches_frozen_without_claiming() {
+    use pi_coding_agent::core::multi_agent_store::SteeringCheckpoint;
+
+    let t = tempfile::tempdir().unwrap();
+    let source_db = t
+        .path()
+        .join("source.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_db = t
+        .path()
+        .join("native.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let mut source_ids = Vec::new();
+    let mut native_ids = Vec::new();
+
+    for data in [input("ordinary"), steer_input("waiting", "when_waiting")] {
+        let source_id = call(
+            &mut ts,
+            "enqueueStoredRuntimeMailboxMessage",
+            json!([source_db.clone(), data.clone()]),
+        )
+        .as_f64()
+        .unwrap() as i64;
+        source_ids.push(source_id);
+        let native_id =
+            enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(&data).unwrap()).unwrap();
+        native_ids.push(native_id);
+    }
+    step(&mut ts, "registerSelf", json!([source_db.clone(), address(), null]));
+    register(&native_db, None);
+
+    let source_has_pending = step(&mut ts, "hasPendingSteer", json!([source_db.clone(), address()]));
+    let native_has_pending = has_pending_runtime_mailbox_message(&native_db, &address(), |message| {
+        Ok(message.kind == RuntimeMailboxMessageKind::Steer
+            && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting))
+    })
+    .unwrap();
+    assert_eq!(source_has_pending, json!(false));
+    assert!(!native_has_pending);
+
+    let eligible = steer_input("eligible", "after_tool_result");
+    let source_id = call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([source_db.clone(), eligible.clone()]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    source_ids.push(source_id);
+    let native_id =
+        enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(&eligible).unwrap()).unwrap();
+    native_ids.push(native_id);
+
+    let source_has_pending = step(&mut ts, "hasPendingSteer", json!([source_db.clone(), address()]));
+    let native_has_pending = has_pending_runtime_mailbox_message(&native_db, &address(), |message| {
+        Ok(message.kind == RuntimeMailboxMessageKind::Steer
+            && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting))
+    })
+    .unwrap();
+    assert_eq!(source_has_pending, json!(true));
+    assert!(native_has_pending);
+
+    for id in source_ids {
+        let message = call(&mut ts, "readRuntimeMailboxMessage", json!([source_db.clone(), id]));
+        assert_eq!(message["status"], json!("pending"));
+        assert!(message.get("claimedAt").is_none());
+    }
+    for id in native_ids {
+        let message = read_runtime_mailbox_message(&native_db, id).unwrap().unwrap();
+        assert_eq!(message.status, RuntimeMailboxMessageStatus::Pending);
+        assert!(message.claimed_at.is_none());
+    }
 }
 #[test]
 fn foreign_host_cannot_claim_or_consume_local_session_collision() {

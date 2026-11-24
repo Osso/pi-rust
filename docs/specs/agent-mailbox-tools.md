@@ -1,6 +1,6 @@
 # Agent mailbox tools
 
-Model tool arguments and runtime routing follow frozen `extensions/agents-core/src/mailbox-tools.ts`, `session-message-route.ts`, and `runtime.ts` at `4f9e6f8a4`. Direct main-child routing and attached-parent contact also follow `src/core/multi-agent-mailbox-state.ts` at `258073c32`.
+Model tool arguments and runtime routing follow frozen `extensions/agents-core/src/mailbox-tools.ts`, `session-message-route.ts`, and `runtime.ts` at `4f9e6f8a4`. Direct main-child routing and attached-parent contact also follow `src/core/multi-agent-mailbox-state.ts` at `258073c32`; pending-message eligibility follows `src/core/session-control-db/runtime-mailbox-delivery.ts` at the same pin.
 
 ## What it must do
 
@@ -10,17 +10,20 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
 - [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
 - [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.
+- [x] Check for caller-eligible pending runtime messages without claiming them.
 - [ ] Reject main/supervisor routing to known local sessions with only child listeners.
 
 ## How it works
 
 - [Routing traceability](../porting/traceability/session-message-route.md)
+- [Runtime mailbox delivery](../porting/traceability/session-control-db.md#runtime-mailbox-delivery)
 
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/mailbox_runtime.rs` — model adapters, source mailbox transport and enqueue.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_message_route.rs` — local/remote route validation.
 - `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs` — persisted direct mailbox messages, including the main-parent target exception.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox.rs` — canonical runtime-mailbox eligibility, claims and delivery.
 
 ## Tests asserting this spec
 
@@ -29,6 +32,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways`
 - `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways`
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header`
+- `crates/pi-coding-agent/tests/repin_control_mailbox.rs::pending_runtime_mailbox_check_matches_frozen_without_claiming`
 - Pinned source test `packages/coding-agent/test/mailbox-child-to-main-parent.test.ts`
 
 ## Known gaps (current cycle)

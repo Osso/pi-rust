@@ -105,6 +105,14 @@ async function main(): Promise<void> {
 			const [path, recipient, limit] = step.args as [string, unknown, number];
 			return api.takeRuntimeMailboxMessagesForDelivery(path, recipient, () => true, limit);
 		}
+		if (step.op === "hasPendingSteer") {
+			const [path, recipient] = step.args as [string, unknown];
+			return api.hasPendingRuntimeMailboxMessage(
+				path,
+				recipient,
+				(message) => message.kind === "steer" && message.targetCheckpoint !== "when_waiting",
+			);
+		}
 		if (step.op === "registerSelf") {
 			const [path, recipient, sessionPath] = step.args as [string, unknown, string | null];
 			api.registerRuntimeMailboxListener(path, recipient, process.pid, sessionPath ?? undefined);

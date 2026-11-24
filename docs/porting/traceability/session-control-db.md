@@ -2,11 +2,10 @@
 
 ## Current-pin parent barrel audit (`258073c32`)
 
-The 220-line parent file contains only re-export declarations; it has no database initialization or runtime branches. It names 173 unique values and types. A name-level comparison against the Rust storage API found 167 direct identifier mappings and 6 unresolved exports; the final symbol list is `/tmp/pi-rust-repin2/storage/session-control-db-barrel-audit-final.log`. This comparison is not behavioral proof for the child modules; their rows remain open until audited.
+The 220-line parent file contains only re-export declarations; it has no database initialization or runtime branches. It names 173 unique values and types. The baseline name-level comparison found 167 direct identifier mappings and 6 unresolved exports; this lane maps `hasPendingRuntimeMailboxMessage`, leaving the 5 unresolved exports listed below. The baseline symbol list is `/tmp/pi-rust-repin2/storage/session-control-db-barrel-audit-final.log`. Name comparison is not behavioral proof for child modules; their rows remain open until audited.
 
 | Unresolved TypeScript export | Child source row | Current Rust evidence |
 |---|---|---|
-| `hasPendingRuntimeMailboxMessage` | `runtime-mailbox-delivery.ts` | The coordination-message query is not evidence for the broader runtime-mailbox eligibility check; no equivalent was found. |
 | `isSessionRootIndexed`, `markSessionRootIndexed` | `session-metadata.ts` | Rust creates `session_metadata_indexed_roots`, but no corresponding read/insert operations were found. |
 | `removeDeletedSessionsControlData` | `session-relocation.ts` | No matching transactional cleanup operation was found. |
 | `SupervisorQuestionAnswer`, `SupervisorReplyRoute` | `types.ts` | The names are absent. The supervisor response payload and reply-route shape still need an explicit type/behavior audit. |
@@ -172,6 +171,18 @@ VERIFIED: `repin_storage_control_steering` passes 3/3 at `/tmp/pi-rust-repin2/st
 | List live message IDs for one session, using strict `createdAt > now - MAILBOX_MESSAGE_RETENTION_MS` | `list_live_multi_agent_mailbox_message_ids` with `MAILBOX_CREATED_AT_MS_SQL` and `mailbox_cutoff_ms` | `repin_storage_control_multi_agent_mailbox::live_multi_agent_mailbox_ids_match_source_retention_and_session_filter` compares the actual source Set to Rust IDs and covers live/expired fixtures, a failed-but-live row, and session isolation. Open-time control-DB retention can remove the expired fixture before the query, so this proves the public result, not the SQL cutoff in isolation. `control-db-oracle.mts` uses `callSet` to serialize the source Set for the differential; this is test-only. |
 
 Current-pin attached-parent contact passes source-to-Rust and Rust-to-source reads, including an empty parent target (`/tmp/pi-rust-repin2/storage3/repin-attached-parent-roundtrip-green.log`). Historical focused runs pass: `repin_storage_control_multi_agent_mailbox` 1/1 (`/tmp/pi-rust-repin2/storage/test-multi-agent-mailbox-green2.log`), `repin_control_agents` 4/4 (`/tmp/pi-rust-repin2/storage/test-mailbox-agent-ops.log`), `repin_control_raw_json` 9/9 (`/tmp/pi-rust-repin2/storage/test-mailbox-raw-json-callback.log`), `repin_storage_mailbox_acceptance` 4/4 (`/tmp/pi-rust-repin2/storage/test-mailbox-acceptance.log`), and `repin_control_mailbox` 13/13 (`/tmp/pi-rust-repin2/storage/test-mailbox-control.log`). Storage all-targets, `suite_session_1`, and `suite_core_4` test-target Clippy pass with `-D warnings` (`/tmp/pi-rust-repin2/storage/clippy-multi-agent-mailbox-storage.log`, `/tmp/pi-rust-repin2/storage/clippy-multi-agent-mailbox-tests.log`, and `/tmp/pi-rust-repin2/storage/clippy-mailbox-core4-tests.log`).
+
+## Runtime mailbox delivery
+
+The 206-line current child module was extracted from the old parent in `6ccf3ad3a`. Its claim, take, read, and delivery helpers retain the old database paths. The current pin adds `hasPendingRuntimeMailboxMessage`, which returns whether an eligible pending row exists without claiming it. It also moves the delivery-limit check before candidate processing; this makes a zero limit return no rows, matching the native guard.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Read pending rows for one recipient; require local-host/runtime ownership; apply caller eligibility predicate without claiming rows | `has_pending_runtime_mailbox_message` and `read_eligible_runtime_mailbox_delivery_candidates` | `repin_control_mailbox::pending_runtime_mailbox_check_matches_frozen_without_claiming` compares actual source and Rust for ordinary, `when_waiting`, and eligible steer rows, then checks every row remains pending and unclaimed. |
+| Take eligible rows, claim regular messages or commit owned steering delivery, and stop after the requested number of successful deliveries | `take_runtime_mailbox_messages_for_delivery`, `deliver_runtime_mailbox_candidates`, `deliver_runtime_mailbox_steering_candidate` | `zero_delivery_limit_leaves_source_and_native_rows_pending`, `repin_storage_control_steering_delivery`, and existing delivery-limit/eligibility tests. |
+| Claim pending messages; read payload validity; delete only a locally claimed row with matching optional payload | `claim_runtime_mailbox_messages`, `read_runtime_mailbox_message_for_delivery`, `deliver_runtime_mailbox_message` | `take_claims_and_payload_cas_delivery_deletes_visible_peer_row` and `cas_payload_changed_by_source_actor_rejects_old_delivery_snapshot` compare source/native persisted state and cross-read both directions. |
+
+The new eligibility test passes 1/1 (`/tmp/pi-rust-repin2/storage3/pending-mailbox-check-green.log`); the current source zero-limit case and reciprocal claim/delete tests remain the persistence proof. The separate AgentSession caller that uses the pending query to detach running tools is outside this storage row and is tracked by the session-runtime lane.
 
 ## Session-name revision write delta (91f3a0265)
 
