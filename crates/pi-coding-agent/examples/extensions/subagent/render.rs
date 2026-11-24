@@ -211,26 +211,6 @@ fn tool(p: &Value, th: &Theme) -> JsString {
         }
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::tool;
-    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
-    use pi_js_compat::js_json::{JsString, parse_lossless};
-
-    #[test]
-    fn read_line_range_uses_shared_formatter_for_numeric_strings() {
-        let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-        let theme_path = theme_path.to_str().expect("fixture theme path must be UTF-8");
-        let theme = load_theme_from_path(&JsString::from(theme_path), Some(ColorMode::Truecolor)).unwrap();
-        let call =
-            parse_lossless(r#"{"name":"read","arguments":{"path":"fixture.txt","offset":"2","limit":"3"}}"#).unwrap();
-
-        let rendered = tool(&call, &theme).to_utf8().unwrap();
-
-        assert!(rendered.contains(":2-4"), "{rendered}");
-    }
-}
-
 fn display(items: &[Value], limit: usize, expanded: bool, th: &Theme) -> JsString {
     let skip = items.len().saturating_sub(limit);
     let mut s = JsString::default();
@@ -497,4 +477,24 @@ pub fn result(
         s.push_str(&js_format!("\n{}", th.fg(C::Muted, "(Ctrl+O to expand)")));
     }
     txt(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool;
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
+    use pi_js_compat::js_json::{JsString, parse_lossless};
+
+    #[test]
+    fn read_line_range_uses_shared_formatter_for_numeric_strings() {
+        let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+        let theme_path = theme_path.to_str().expect("fixture theme path must be UTF-8");
+        let theme = load_theme_from_path(&JsString::from(theme_path), Some(ColorMode::Truecolor)).unwrap();
+        let call =
+            parse_lossless(r#"{"name":"read","arguments":{"path":"fixture.txt","offset":"2","limit":"3"}}"#).unwrap();
+
+        let rendered = tool(&call, &theme).to_utf8().unwrap();
+
+        assert!(rendered.contains(":2-4"), "{rendered}");
+    }
 }
