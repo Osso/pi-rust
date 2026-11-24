@@ -230,11 +230,11 @@ The source extraction adds no tests. Focused Rust proof passes: listener path 1/
 
 | Source behavior | Rust mapping | Proof |
 |---|---|---|
-| Read one persisted health row; return no record for a missing session | `read_session_health` in `health.rs` | `repin_control_reciprocal::session_health_rows_cross_read_and_upsert_in_both_directions` checks missing-row parity, source-written status rows read by Rust, and Rust-written rows read by TypeScript. Pending execution. |
-| List all health rows by `updated_at DESC` | `list_session_health` in `health.rs` | The same reciprocal test compares both lists and asserts order across distinct timestamps. Pending execution. |
-| Upsert a complete session-health record | `write_session_health` in `health.rs` | The same reciprocal test checks source and Rust updates to existing rows, then reads each update from the other runtime. It covers `never`, `ok`, `dead`, and `timeout`. Pending execution. |
+| Read one persisted health row; return no record for a missing session | `read_session_health` in `health.rs` | **VERIFIED:** `repin_control_reciprocal::session_health_rows_cross_read_and_upsert_in_both_directions` passes 1/1. It checks missing-row parity, source-written rows read by Rust, and Rust-written rows read by TypeScript. |
+| List all health rows by `updated_at DESC` | `list_session_health` in `health.rs` | **VERIFIED:** the same reciprocal test compares both lists and asserts order across distinct timestamps. |
+| Upsert a complete session-health record | `write_session_health` in `health.rs` | **VERIFIED:** the same reciprocal test checks source and Rust updates to existing rows, then reads each update from the other runtime. It covers `never`, `ok`, `dead`, and `timeout`. |
 
-**UNVERIFIED:** SQL does not specify a secondary order for rows with equal `updated_at`; the test uses distinct timestamps. The adjacent [runtime mailbox registration](#runtime-mailbox-registration) row covers health-generation changes caused by listener registration.
+**INFERRED:** SQL specifies only `updated_at DESC`, so it does not define a secondary order for equal timestamps; the test uses distinct timestamps. **VERIFIED:** the adjacent [runtime mailbox registration](#runtime-mailbox-registration) row covers health-generation changes caused by listener registration. The focused test passes 1/1 (`/tmp/pi-rust-repin2/storage3/session-health-focused.log`); touched storage/coding-agent Clippy passes with `-D warnings` (`/tmp/pi-rust-repin2/storage3/clippy-session-health.log`).
 
 ## Session archive metadata
 
