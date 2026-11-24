@@ -125,6 +125,78 @@ fn retained_connection_sweeps_channel_on_source_minute_timer() {
 }
 
 #[test]
+fn source_channel_reads_ignore_expired_rows_before_retention_sweep() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("control.sqlite").display().to_string();
+    let reader = RuntimeMailboxAddress {
+        session_id: "channel-reader".into(),
+        agent_id: None,
+    };
+    let _retained = retain_control_db_connection(&db).unwrap();
+    initialize_shared_channel_cursor_at_tail(&db, &reader).unwrap();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let source_id = step(
+        &mut ts,
+        "call",
+        json!(["postSharedChannelMessage", [db, {
+            "sender": {"sessionId": "channel-sender", "agentId": null},
+            "body": "stale source message"
+        }]]),
+    )
+    .as_i64()
+    .expect("source message ID");
+    let old = pi_coding_agent::utils::iso_time::format_iso_millis(
+        pi_js_compat::date::js_now_millis() as i64 - MAILBOX_MESSAGE_RETENTION_MS - 5_000,
+    );
+    step(
+        &mut ts,
+        "fixtureSql",
+        json!([
+            db,
+            "UPDATE shared_channel_messages SET created_at = ? WHERE id = ? RETURNING id",
+            [old, source_id]
+        ]),
+    );
+
+    assert!(
+        list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!has_pending_runtime_coordination_message(&db, &reader).unwrap());
+    let stored: i64 = rusqlite::Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM shared_channel_messages WHERE id = ?",
+            [source_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 1, "reads hide expired rows without deleting them");
+
+    post_shared_channel_message(
+        &db,
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                session_id: "channel-sender".into(),
+                agent_id: None,
+            },
+            body: "fresh native message".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.body)
+            .collect::<Vec<_>>(),
+        ["fresh native message"]
+    );
+    assert!(has_pending_runtime_coordination_message(&db, &reader).unwrap());
+}
+
+#[test]
 fn channel_body_uses_javascript_whitespace_not_rust_unicode_trim() {
     let t = tempfile::tempdir().unwrap();
     let db = t.path().join("control.sqlite").display().to_string();
