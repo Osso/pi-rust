@@ -788,6 +788,39 @@ async fn mission_pause_resume_and_clear_keep_the_goal_and_status_in_sync() {
 }
 
 #[tokio::test]
+async fn clearing_the_goal_command_starts_the_active_mission_again() {
+    let harness = harness(
+        "mission-goal-clear-command",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    let first = harness.stored_goal().expect("mission goal");
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    {
+        let mut records = harness.records.lock().unwrap();
+        records.user_messages.clear();
+        records.user_message_deliveries.clear();
+    }
+
+    assert!(harness.run_named_command("goal", "clear").await);
+
+    let restarted = harness.stored_goal().expect("mission copied back into the goal");
+    assert_eq!(restarted.objective, "maintain the compiler");
+    assert_eq!(restarted.mission, Some(true));
+    assert_ne!(restarted.created_at, first.created_at);
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.user_messages.len(), 1);
+    assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
+}
+
+#[tokio::test]
 async fn supervisor_completion_keeps_a_mission_running_and_records_continuation() {
     let harness = harness(
         "mission-supervisor-complete",
@@ -909,6 +942,70 @@ async fn mission_history_restores_from_a_compacted_reopened_transcript() {
         restarted.stored_goal().expect("mission restored into goal").objective,
         "maintain the compiler"
     );
+}
+
+#[tokio::test]
+async fn paused_and_cleared_missions_survive_a_compacted_reopen() {
+    for action in ["pause", "clear"] {
+        let directory = tempfile::tempdir().unwrap();
+        let cwd = directory.path().to_str().unwrap().to_owned();
+        let session_dir = JsString::from(directory.path().join("sessions").display().to_string());
+        std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
+        let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
+        manager.append_message(assistant_message("start", "stop")).unwrap();
+        manager.persist_for_recovery().unwrap();
+        let decision = GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        };
+        let harness = harness_with_session(cwd.clone(), decision.clone(), manager).await;
+        assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+        if action == "pause" {
+            assert!(harness.run_named_command("mission", "pause").await);
+        } else {
+            assert!(harness.run_named_command("mission", "clear").await);
+        }
+        lock_session_manager(&harness.session)
+            .clear_session_goal_json()
+            .unwrap();
+        let kept_message = serde_json::from_value(serde_json::json!({
+            "role": "user",
+            "content": "kept after compaction",
+            "timestamp": 2,
+        }))
+        .unwrap();
+        let kept_id = lock_session_manager(&harness.session)
+            .append_message(kept_message)
+            .unwrap();
+        lock_session_manager(&harness.session)
+            .append_compaction(&"summary".into(), &kept_id, 100.0, Default::default())
+            .unwrap();
+        lock_session_manager(&harness.session).persist_for_recovery().unwrap();
+        let session_file = lock_session_manager(&harness.session)
+            .get_session_file()
+            .cloned()
+            .expect("persisted session path");
+        let reopened = SessionManager::open(&session_file, Some(&session_dir), None).unwrap();
+        let restarted = harness_with_session(cwd, decision, reopened).await;
+
+        restarted.run_session_start().await;
+
+        assert_eq!(restarted.stored_goal(), None, "{action} mission must not restart");
+        let mission_status = if action == "pause" {
+            Some("mission paused: maintain the compiler")
+        } else {
+            None
+        };
+        assert!(
+            restarted
+                .records
+                .lock()
+                .unwrap()
+                .statuses
+                .contains(&("mission".into(), mission_status.map(Into::into)))
+        );
+    }
 }
 
 #[tokio::test]
