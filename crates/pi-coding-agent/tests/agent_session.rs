@@ -2885,6 +2885,28 @@ impl ExtensionUiContext for ScriptedApprovalUi {
     }
 }
 
+struct PendingApprovalUi {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl ExtensionUiContext for PendingApprovalUi {
+    fn select<'a>(
+        &'a self,
+        _title: &JsString,
+        _options: &[JsString],
+        _opts: Option<&ExtensionUiDialogOptions>,
+    ) -> pi_ai::request::BoxFuture<'a, Result<Option<JsString>, pi_ai::request::CallbackError>> {
+        let started = Arc::clone(&self.started);
+        let release = Arc::clone(&self.release);
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            Ok(Some("Allow once".into()))
+        })
+    }
+}
+
 struct SpawnRecorderTool {
     calls: Arc<std::sync::Mutex<Vec<(String, JsValue)>>>,
 }
@@ -3021,6 +3043,55 @@ async fn human_allow_always_spawns_the_permission_config_agent() {
         options[0],
         ["Allow once".to_owned(), "Allow always".to_owned(), "Deny".to_owned()]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_human_approval_does_not_count_against_thinking_phase_timeout() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let ui = Arc::new(PendingApprovalUi {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+    });
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("ask-me")));
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            thinking_phase_timeout_ms: Some(1_000.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui as Arc<dyn ExtensionUiContext>),
+            mode: Some(ExtensionMode::Tui),
+            ..Default::default()
+        })
+        .await
+        .expect("bind approval UI");
+    set_tool_approval_responses(&fixture, "hello");
+
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("ask to echo", PromptOptions::default()).await });
+    started.notified().await;
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    assert!(!prompt.is_finished(), "the human approval must remain pending");
+
+    release.notify_one();
+    prompt.await.expect("prompt task").expect("prompt");
+
+    assert_eq!(*executed.lock().unwrap(), ["hello"]);
+    fixture.session.dispose();
 }
 
 fn recording_supervisor(
