@@ -127,7 +127,7 @@ fn default_path_options() -> PathInputOptions {
     PathInputOptions::default()
 }
 
-fn normalize_unicode_space_options() -> PathInputOptions {
+pub(super) fn normalize_unicode_space_options() -> PathInputOptions {
     PathInputOptions {
         normalize_unicode_spaces: true,
         ..PathInputOptions::default()
@@ -176,6 +176,7 @@ fn create_extension(extension_path: &JsString, resolved_path: &JsString) -> Exte
         handlers: ExtensionHandlers::default(),
         approval_reviewers: Vec::new(),
         tool_gates: Vec::new(),
+        tool_approval_authority: None,
         tools: IndexMap::new(),
         message_renderers: IndexMap::new(),
         entry_renderers: Some(IndexMap::new()),

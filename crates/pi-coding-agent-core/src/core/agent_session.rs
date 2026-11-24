@@ -2182,7 +2182,7 @@ impl AgentSession {
             }));
         }
         let runner = self.runner();
-        let event = ToolCallEvent {
+        let mut event = ToolCallEvent {
             tool_name: crate::core::extensions::types::ToolName::Custom(context.tool_call.name.clone()),
             tool_call_id: context.tool_call.id.clone(),
             bypass_permissions: crate::core::permissions::presets::approval_preset_to_bypass_permissions(
@@ -2191,14 +2191,23 @@ impl AgentSession {
             input: context.args_snapshot().as_object().cloned().unwrap_or_default(),
         };
         if runner.has_tool_gates() {
-            let mut gated = event.clone();
             if let Some(result) = runner
-                .emit_tool_gates(&mut gated)
+                .emit_tool_gates(&mut event)
                 .await
                 .map_err(handler_error_to_agent_error)?
             {
+                write_back_tool_input(&context.args, &event.input);
                 return Ok(Some(tool_call_result_to_before(result)));
             }
+            write_back_tool_input(&context.args, &event.input);
+        }
+        if let Some(result) = runner
+            .emit_tool_approval_authority(&mut event)
+            .await
+            .map_err(handler_error_to_agent_error)?
+        {
+            write_back_tool_input(&context.args, &event.input);
+            return Ok(Some(tool_call_result_to_before(result)));
         }
 
         let approval_required = self

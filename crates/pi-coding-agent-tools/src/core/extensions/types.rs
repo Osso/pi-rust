@@ -2994,6 +2994,7 @@ pub struct ExtensionState {
     pub handlers: ExtensionHandlers,
     pub approval_reviewers: Vec<ApprovalReviewerHandle>,
     pub tool_gates: Vec<ToolGateHandle>,
+    pub tool_approval_authority: Option<JsString>,
     pub tools: IndexMap<String, RegisteredTool>,
     pub message_renderers: IndexMap<JsString, MessageRenderer>,
     pub entry_renderers: Option<IndexMap<JsString, EntryRenderer>>,
@@ -3512,6 +3513,23 @@ impl ExtensionApi {
     pub fn register_tool_gate(&self, gate: ToolGateHandle) -> Result<(), String> {
         self.runtime.assert_active()?;
         self.extension_lock().tool_gates.push(gate);
+        Ok(())
+    }
+
+    /// Delegate approval review to a loaded extension's `tool_call` handlers.
+    pub fn delegate_tool_approvals_to(&self, extension_path: impl Into<JsString>) -> Result<(), String> {
+        self.runtime.assert_active()?;
+        let extension_path = extension_path.into();
+        let mut extension = self.extension_lock();
+        let conflicts_with_existing = extension
+            .tool_approval_authority
+            .as_ref()
+            .is_some_and(|registered| registered != &extension_path);
+        extension.tool_approval_authority = Some(if conflicts_with_existing {
+            JsString::default()
+        } else {
+            extension_path
+        });
         Ok(())
     }
 

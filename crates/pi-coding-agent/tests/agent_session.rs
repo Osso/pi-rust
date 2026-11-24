@@ -3257,14 +3257,71 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
         requests[0].1["currentUserRequest"],
         JsValue::String("ask to echo".into())
     );
+    let JsValue::Object(payload) = &requests[0].1 else {
+        panic!("Supervisor approval payload must be an object");
+    };
+    assert!(
+        !payload.contains_key(&JsString::from("activeGoal")),
+        "an absent session goal must stay absent from the Supervisor wire payload"
+    );
     assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
     fixture.session.dispose();
+}
+
+async fn fixture_with_tool_approval_extensions(
+    settings: pi_coding_agent::core::settings_manager::Settings,
+    overrides: FixtureOverrides,
+    executed: Arc<std::sync::Mutex<Vec<String>>>,
+) -> Fixture {
+    fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool { executed })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        overrides,
+    )
+    .await
+}
+
+fn set_tool_approval_responses(fixture: &Fixture, input: &str) {
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            permission_tool_call(input),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+}
+
+fn latest_tool_approval_error(session: &AgentSession) -> JsString {
+    session
+        .messages()
+        .into_iter()
+        .rev()
+        .find_map(|message| {
+            let AgentMessage::ToolResult(result) = message else {
+                return None;
+            };
+            if !result.is_error {
+                return None;
+            }
+            result.content.into_iter().find_map(|content| match content {
+                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text),
+                pi_ai::types::TextOrImageContent::Image(_) => None,
+            })
+        })
+        .expect("tool approval error result")
 }
 
 #[tokio::test]
 async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input_rewrites() {
     use pi_coding_agent::core::extensions::types::{
-        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError, ToolCallEvent,
+        ToolCallEventResult,
     };
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -3273,8 +3330,43 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
     let authority_path = temp.path().join("authority.ts").display().to_string();
     let runtime = extension_support::runtime();
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
     let other_calls = Arc::clone(&calls);
+    let delegation_path = authority_path.clone();
     let other = extension_support::extension(&runtime, &cwd, &other_path, move |api| {
+        let authority_api = api.clone();
+        let delegation_path = delegation_path.clone();
+        api.on_before_agent_start(move |_event: BeforeAgentStartEvent, _context: ExtensionContext| {
+            let authority_api = authority_api.clone();
+            let delegation_path = delegation_path.clone();
+            Box::pin(async move {
+                authority_api
+                    .delegate_tool_approvals_to(delegation_path)
+                    .map_err(HandlerError::new)?;
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<BeforeAgentStartEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.register_tool_gate(Arc::new(|event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async move {
+                let mut input = event.input;
+                input.insert(JsString::from("text"), JsValue::String("gated".into()));
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    input: Some(input),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        }))
+        .unwrap();
         api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
             let calls = Arc::clone(&other_calls);
             Box::pin(async move {
@@ -3291,11 +3383,17 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
     .await;
     let first_calls = Arc::clone(&calls);
     let second_calls = Arc::clone(&calls);
+    let first_observed_inputs = Arc::clone(&observed_inputs);
     let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
         api.on_tool_call(move |event: ToolCallEvent, _context: ExtensionContext| {
             let calls = Arc::clone(&first_calls);
+            let observed_inputs = Arc::clone(&first_observed_inputs);
             Box::pin(async move {
                 calls.lock().unwrap().push("first".to_owned());
+                observed_inputs
+                    .lock()
+                    .unwrap()
+                    .push(event.input.get("text").cloned().unwrap_or(JsValue::Null));
                 let mut input = event.input;
                 input.insert(JsString::from("text"), JsValue::String("rewritten".into()));
                 Ok(Some(ToolCallEventResult {
@@ -3334,13 +3432,8 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
     let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
     settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("never")));
     settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("never-ask-deny")));
-    let fixture = fixture_with_multi_agent(
+    let fixture = fixture_with_tool_approval_extensions(
         settings,
-        vec![Arc::new(PermissionEchoTool {
-            executed: Arc::clone(&executed),
-        })],
-        Some(vec!["echo".to_owned()]),
-        None,
         FixtureOverrides {
             cwd: Some(cwd.into()),
             extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
@@ -3350,19 +3443,10 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
             }),
             ..Default::default()
         },
+        Arc::clone(&executed),
     )
     .await;
-    fixture.faux.set_responses(vec![
-        faux_assistant_message(
-            permission_tool_call("original"),
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
-    ]);
+    set_tool_approval_responses(&fixture, "original");
 
     fixture
         .session
@@ -3371,8 +3455,329 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
         .expect("prompt");
 
     assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+    assert_eq!(*observed_inputs.lock().unwrap(), [JsValue::String("gated".into())]);
     assert_eq!(*executed.lock().unwrap(), ["rewritten"]);
     fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn tool_approval_authority_fails_closed_under_auto_approve() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    for scenario in [
+        "missing",
+        "empty",
+        "conflicting-paths",
+        "conflicting-registrations",
+        "throw",
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().to_str().unwrap().to_owned();
+        let delegator_path = temp.path().join("delegator.ts").display().to_string();
+        let authority_path = temp.path().join("authority.ts").display().to_string();
+        let conflict_path = temp.path().join("conflict.ts").display().to_string();
+        let runtime = extension_support::runtime();
+        let registered_target = authority_path.clone();
+        let conflicting_target = conflict_path;
+        let conflict_paths = scenario == "conflicting-paths";
+        let delegator = extension_support::extension(&runtime, &cwd, &delegator_path, move |api| {
+            api.delegate_tool_approvals_to(registered_target).unwrap();
+            if conflict_paths {
+                api.delegate_tool_approvals_to(conflicting_target).unwrap();
+            }
+        })
+        .await;
+        let mut extensions = vec![delegator];
+        if scenario != "missing" {
+            let target_path = authority_path.clone();
+            let target_registers = scenario == "conflicting-registrations";
+            let target_has_handler = scenario != "empty";
+            let target_throws = scenario == "throw";
+            let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+                if target_registers {
+                    api.delegate_tool_approvals_to(target_path).unwrap();
+                }
+                if target_has_handler && target_throws {
+                    api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+                        Box::pin(async { Err(HandlerError::new("authority failed")) })
+                            as pi_coding_agent::core::extensions::BoxFuture<
+                                'static,
+                                Result<Option<ToolCallEventResult>, HandlerError>,
+                            >
+                    })
+                    .unwrap();
+                } else if target_has_handler {
+                    api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+                        Box::pin(async {
+                            Ok(Some(ToolCallEventResult {
+                                block: Some(false),
+                                ..Default::default()
+                            }))
+                        })
+                            as pi_coding_agent::core::extensions::BoxFuture<
+                                'static,
+                                Result<Option<ToolCallEventResult>, HandlerError>,
+                            >
+                    })
+                    .unwrap();
+                }
+            })
+            .await;
+            extensions.push(authority);
+        }
+        let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+        settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
+        settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("auto-approve")));
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = fixture_with_tool_approval_extensions(
+            settings,
+            FixtureOverrides {
+                cwd: Some(cwd.into()),
+                extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                    extensions,
+                    errors: Vec::new(),
+                    runtime,
+                }),
+                ..Default::default()
+            },
+            Arc::clone(&executed),
+        )
+        .await;
+        set_tool_approval_responses(&fixture, "original");
+
+        fixture
+            .session
+            .prompt("run", PromptOptions::default())
+            .await
+            .expect("prompt");
+
+        let error = latest_tool_approval_error(&fixture.session).to_string();
+        let expected = match scenario {
+            "conflicting-paths" | "conflicting-registrations" => {
+                "Invalid or conflicting tool approval authority registrations"
+            }
+            "throw" => "authority failed",
+            _ => "Tool approval authority has no loaded tool_call handlers:",
+        };
+        assert!(error.contains(expected), "scenario={scenario}, error={error}");
+        assert!(executed.lock().unwrap().is_empty(), "scenario={scenario}");
+        fixture.session.dispose();
+    }
+}
+
+#[tokio::test]
+async fn tool_approval_authority_denies_auto_approve_and_stops_later_handlers() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let delegator_path = temp.path().join("delegator.ts").display().to_string();
+    let authority_path = temp.path().join("authority.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let delegated_path = authority_path.clone();
+    let delegator = extension_support::extension(&runtime, &cwd, &delegator_path, move |api| {
+        api.delegate_tool_approvals_to(delegated_path).unwrap();
+    })
+    .await;
+    let later_called = Arc::new(AtomicBool::new(false));
+    let later_called_by_handler = Arc::clone(&later_called);
+    let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async {
+                Ok(Some(ToolCallEventResult {
+                    block: Some(true),
+                    reason: Some("authority denied".into()),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let later_called = Arc::clone(&later_called_by_handler);
+            Box::pin(async move {
+                later_called.store(true, Ordering::SeqCst);
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("auto-approve")));
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = fixture_with_tool_approval_extensions(
+        settings,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![delegator, authority],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+        Arc::clone(&executed),
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "original");
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(executed.lock().unwrap().is_empty());
+    assert!(!later_called.load(Ordering::SeqCst));
+    assert!(
+        latest_tool_approval_error(&fixture.session)
+            .to_string()
+            .contains("authority denied")
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn blocking_tool_gate_prevents_delegated_authority_dispatch() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let delegator_path = temp.path().join("delegator.ts").display().to_string();
+    let authority_path = temp.path().join("authority.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let delegated_path = authority_path.clone();
+    let delegator = extension_support::extension(&runtime, &cwd, &delegator_path, move |api| {
+        api.delegate_tool_approvals_to(delegated_path).unwrap();
+        api.register_tool_gate(Arc::new(|_event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async {
+                Ok(Some(ToolCallEventResult {
+                    block: Some(true),
+                    reason: Some("gate denied".into()),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        }))
+        .unwrap();
+    })
+    .await;
+    let authority_called = Arc::new(AtomicBool::new(false));
+    let authority_called_by_handler = Arc::clone(&authority_called);
+    let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let authority_called = Arc::clone(&authority_called_by_handler);
+            Box::pin(async move {
+                authority_called.store(true, Ordering::SeqCst);
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("auto-approve")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("auto-approve")));
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = fixture_with_tool_approval_extensions(
+        settings,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![delegator, authority],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+        Arc::clone(&executed),
+    )
+    .await;
+    set_tool_approval_responses(&fixture, "original");
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(executed.lock().unwrap().is_empty());
+    assert!(!authority_called.load(Ordering::SeqCst));
+    assert!(
+        latest_tool_approval_error(&fixture.session)
+            .to_string()
+            .contains("gate denied")
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn no_approval_authority_preserves_never_and_auto_approve_policies() {
+    for (policy, preset, expected_text) in [
+        ("never", "never-ask-deny", None),
+        ("auto-approve", "auto-approve", Some("original")),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().to_str().unwrap().to_owned();
+        let runtime = extension_support::runtime();
+        let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+        settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!(policy)));
+        settings.insert(JsString::from("approvalPreset"), JsValue::from(json!(preset)));
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = fixture_with_tool_approval_extensions(
+            settings,
+            FixtureOverrides {
+                cwd: Some(cwd.into()),
+                extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                    extensions: Vec::new(),
+                    errors: Vec::new(),
+                    runtime,
+                }),
+                ..Default::default()
+            },
+            Arc::clone(&executed),
+        )
+        .await;
+        set_tool_approval_responses(&fixture, "original");
+
+        fixture
+            .session
+            .prompt("run", PromptOptions::default())
+            .await
+            .expect("prompt");
+
+        assert_eq!(
+            *executed.lock().unwrap(),
+            expected_text.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            "policy={policy}"
+        );
+        fixture.session.dispose();
+    }
 }
 
 // ---------------------------------------------------------------------------
