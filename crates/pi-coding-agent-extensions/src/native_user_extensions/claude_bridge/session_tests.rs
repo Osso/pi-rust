@@ -259,21 +259,27 @@ fn native_prefix_keeps_parallel_results_and_file_attachments_but_not_unsettled_t
     let records = fixture.get("records").unwrap().as_array().unwrap();
     let messages = fixture.get("provider").unwrap().as_array().unwrap();
     assert_eq!(
-        native_prefix::native_prefix(records, messages),
+        native_prefix::native_prefix(records, messages).unwrap(),
         (records.clone(), messages.len())
     );
-    assert_eq!(native_prefix::native_prefix(records, &messages[..1]), (Vec::new(), 0));
+    assert_eq!(
+        native_prefix::native_prefix(records, &messages[..1]).unwrap(),
+        (Vec::new(), 0)
+    );
     let native = js_json::parse_lossless(r#"[{"type":"user","uuid":"u","message":{"content":"@file"}},{"type":"attachment","uuid":"a","parentUuid":"u","attachment":{"type":"skill_listing"}},{"type":"attachment","uuid":"f","parentUuid":"a","attachment":{"type":"file","filename":"x","content":"\udfff"}}]"#).unwrap();
     let native = native.as_array().unwrap();
     let messages = js_json::parse_lossless(r#"[{"role":"user","content":"@file"}]"#).unwrap();
     let messages = messages.as_array().unwrap();
-    let (placed, skipped) = native_prefix::tail_attachments(native, &[], messages, 0);
-    assert!(skipped.is_empty());
+    let (placed, skipped) = native_prefix::tail_attachments(native, &[], messages, 0).unwrap();
+    assert!(placed.contains_key(&0), "placed={placed:?} skipped={skipped:?}");
     assert_eq!(
         placed[&0][0].get("content").unwrap().as_string().unwrap().units(),
         &[0xdfff]
     );
-    assert_eq!(native_prefix::native_prefix(native, messages), (native.clone(), 1));
+    assert_eq!(
+        native_prefix::native_prefix(native, messages).unwrap(),
+        (native.clone(), 1)
+    );
 }
 
 #[test]

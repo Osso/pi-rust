@@ -6,6 +6,7 @@ The six frozen `core/session-archive-storage.ts` exports archive and restore ses
 
 - [x] Compress and restore bidirectionally with TypeScript while preserving decompressed bytes and file modes.
 - [x] Roll back archive or restore publication when metadata relocation fails; preserve a newer surviving plain transcript.
+- [x] When a surviving plain transcript has archived metadata only on its plain path, clear that archived flag before removing an archive. Preserve archived-path relocation and newer plain-transcript precedence.
 - [x] Preserve original filesystem, decoder and metadata Error constructors, messages and properties.
 - [x] Match missing-file, already-archived, plain-file and existing-target short circuits without replacing input files.
 

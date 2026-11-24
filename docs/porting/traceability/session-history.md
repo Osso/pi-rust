@@ -1,10 +1,11 @@
 # session-history.ts
 
-Frozen [4f9e6f8a4](../source-lock.json); native `crates/pi-coding-agent-storage/src/core/session_history.rs`. Whole-module realistic-input correspondence audited2026-10-25; whole manager/control integration acceptance remains separate. [Contract](../../specs/session-history.md).
+Frozen [258073c32](../source-lock.json); native `crates/pi-coding-agent-storage/src/core/session_history.rs`. Re-pin `55acbb8d8` adds file-owned active-branch traversal for parent-session search; whole-module realistic-input correspondence remains bounded by the gaps below. [Contract](../../specs/session-history.md).
 
 | Frozen export/private branch | Current proof |
 |---|---|
 | `readSessionHistoryReverse`: branch newest first, exact parent, no parent/path, missing ancestor, stop at root | `repin_storage_history`4 tests; source-created compacted/archive ancestor and persisted history-tool integration |
+| `readSessionFileHistoryReverse`: file leaf newest first, exact expected parent, inactive/malformed records skipped, stop at root | `file_history_reads_only_the_persisted_leaf_ancestry_in_plain_and_archived_files` compares frozen/native output for plain and compressed files with malformed tail records; parent search uses this reader directly |
 | `readPlainEntriesReverse`/`parseEntry`:64KiB backward scanning, blank/header/malformed lines, incomplete final tail and UTF-8 lines spanning chunks | four plain/archive × present/missing ancestor cases after both managers open; existing1.35MiB Unicode differential and13-byte decoded stream proof |
 | compressed spool, archive selection and cleanup on normal/error/drop | large Unicode early-drop fixture removes its private spool, preserves archive bytes and creates no plain sibling; corrupted archive after manager creation preserves code/errno |
 | plain open rejection, iterator failure exhaustion | exact source/native ENOENT after three retained entries; no error-to-empty-history fallback |
@@ -22,5 +23,9 @@ Strict fixture no-emit typecheck passes; formatting/import checks pass with7 inh
 ## Earlier parent truthiness correction
 
 `empty_parent_does_not_open_removed_transcript` uses a frozen-created compacted session with `parentId:""`. Both managers open before source removes the transcript; both return the three retained entries without opening physical history. Native initial parent/path and subsequent parents use frozen truthiness. Earlier RED/GREEN: `/tmp/pi-rust-repin-storage/history-empty-parent-{valid-red,green}.log`. The current four-test history module retains that assertion.
+
+## Re-pin proof (2026-11-24)
+
+`cargo test -p pi-coding-agent --test suite_session_1 repin_storage_history::` passes 5/5, including the new frozen/native file-history case (`/tmp/pi-rust-repin2/storage6/history-module-green.log`). `search_current_session_history_tool::parent_search` passes 3/3 after parent search switches from opening a `SessionManager` to `read_session_file_history_reverse` (`/tmp/pi-rust-repin2/storage6/parent-history-tool-green.log`). The file reader preserves archive resolution, reverse chunking, malformed-line filtering and typed open/decoder errors through the existing scanner.
 
 Gap: adversarial persisted shapes, exceptional filesystem/tempdir faults and runtime scheduling differences follow the current parity exclusions; no new fault carriers or scheduling emulation were introduced.

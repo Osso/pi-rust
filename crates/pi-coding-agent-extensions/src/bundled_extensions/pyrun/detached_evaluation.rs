@@ -47,6 +47,7 @@ const ARTIFACT_POLL_MS: u64 = 1_000;
 const ARTIFACT_READ_BYTE_LIMIT: usize = 1_048_576;
 const FOREGROUND_RUNNER_LIVENESS_POLL_MS: u64 = 3_000;
 
+#[derive(Clone)]
 pub struct DurablePyrunEvaluationInput {
     pub agent_id: Option<JsString>,
     pub ctx: ExtensionContext,
@@ -110,6 +111,7 @@ fn create_lifecycle_controller(
     ))
 }
 
+#[derive(Debug, Clone)]
 struct LaunchedRunner {
     manifest_path: JsString,
     activation_path: JsString,
@@ -154,11 +156,18 @@ fn write_durable_pyrun_script(path: &JsString, code: &JsString) -> Result<(), Js
     Ok(())
 }
 
+fn pyrun_call_identity(params: &super::runner::CanonicalPyrunEvalParams) -> Result<JsString, HandlerError> {
+    let mut params = js_json::to_value(params).map_err(|error| HandlerError::new(error.to_string()))?;
+    params.as_object_mut().map(|params| params.shift_remove("pi"));
+    Ok(js_json::stringify_lossless(&params).into())
+}
+
 fn launch_foreground_pyrun_runner(
     input: &DurablePyrunEvaluationInput,
     persistence: &PersistenceTarget,
     controller: &DetachedJobLifecycleController,
     started_at: f64,
+    session_socket_path: Option<JsString>,
 ) -> Result<LaunchedRunner, CallbackError> {
     let job_id = input
         .agent_id
@@ -178,6 +187,8 @@ fn launch_foreground_pyrun_runner(
     let session = input.ctx.session_manager().map_err(|error| error.message)?;
     let eval_context = eval_context(&input.ctx).map_err(|error| error.message)?;
     let supervisor_identity = read_process_identity(std::process::id()).map_err(|error| error.message)?;
+    let mut runner_options = input.runner_options.clone();
+    runner_options.cwd = Some(input.ctx.cwd()?);
     write_detached_pyrun_launch_manifest(
         &manifest_path,
         &DetachedPyrunLaunchManifestData {
@@ -192,9 +203,10 @@ fn launch_foreground_pyrun_runner(
                 agent_id: Some(job_id.clone()),
                 session_id: session.get_session_id().to_owned(),
             },
-            runner_options: input.runner_options.clone(),
+            runner_options,
             runner_process_identity: process_identity.clone(),
             session_path: persistence.session_path.clone(),
+            session_socket_path,
             started_at,
             supervisor_process_identity: supervisor_identity,
             tool_call_id: input.tool_call_id.clone(),
@@ -214,13 +226,34 @@ fn launch_foreground_pyrun_runner(
     })
 }
 
-struct JsonLineCursor {
+pub(crate) async fn ensure_pyrun_session_proxy(
+    input: &DurablePyrunEvaluationInput,
+) -> Result<Option<JsString>, HandlerError> {
+    let Some(session_id) = &input.params.session_id else {
+        return Ok(None);
+    };
+    let socket_path = super::session_proxy::ensure_pyrun_session_proxy(super::session_proxy::PyrunSessionProxyTarget {
+        cwd: input.ctx.cwd()?,
+        pyrun_session_id: session_id.clone(),
+        runner_options: input.runner_options.clone(),
+        session_path: input
+            .store
+            .get_persistence_target()
+            .map(|target| target.session_path)
+            .ok_or_else(|| HandlerError::new("Pyrun session proxy requires a persisted session"))?,
+    })
+    .await
+    .map_err(HandlerError::new)?;
+    Ok(Some(pi_js_compat::node_fs::decode_node_path(socket_path.as_os_str())))
+}
+
+pub(crate) struct JsonLineCursor {
     fragments: Vec<u8>,
     offset: u64,
 }
 
 impl JsonLineCursor {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             fragments: Vec::new(),
             offset: 0,
@@ -230,7 +263,7 @@ impl JsonLineCursor {
 
 /// `readNewJsonLines`: complete lines only; a malformed complete line throws
 /// like `JSON.parse`.
-fn read_new_json_lines(
+pub(crate) fn read_new_json_lines(
     path: &JsString,
     cursor: &mut JsonLineCursor,
     byte_limit: Option<usize>,
@@ -532,6 +565,7 @@ fn format_lost_pyrun_runtime(params: &PyrunEvalParams, records: &[Value], output
         executed: Some(params.code.clone()),
         result_type: "error".into(),
         value: None,
+        raw: None,
     };
     let mut formatted = format_canonical_pyrun_eval_result(params, result);
     for item in &mut formatted.content {
@@ -612,6 +646,7 @@ fn restore_terminal_pyrun_result(records: &[Value]) -> Result<Option<CanonicalPy
                 executed: None,
                 result_type: "error".into(),
                 value: None,
+                raw: None,
             },
         });
     }
@@ -718,11 +753,8 @@ fn restore_pyrun_candidate(
     job_id: &JsString,
 ) -> Result<RestoredRunner, HandlerError> {
     let manifest = candidate.manifest;
-    let manifest_params =
-        js_json::to_value(&manifest.data.params).map_err(|error| HandlerError::new(error.to_string()))?;
-    let expected_params = js_json::to_value(expected_params).map_err(|error| HandlerError::new(error.to_string()))?;
-    let manifest_params = js_json::stringify_lossless(&manifest_params);
-    let expected_params = js_json::stringify_lossless(&expected_params);
+    let manifest_params = pyrun_call_identity(&manifest.data.params)?;
+    let expected_params = pyrun_call_identity(expected_params)?;
     if manifest_params != expected_params {
         return Err(HandlerError::new(js_format!(
             "Pyrun tool-call artifact collision for {}",
@@ -807,6 +839,42 @@ async fn restore_foreground_pyrun_runner(
     restore_pyrun_candidate(candidate, &expected_params, &tool_call_id, &agent_id).map(Some)
 }
 
+struct ForegroundBridgeRequests {
+    cursor: JsonLineCursor,
+    failure: Arc<Mutex<Option<HandlerError>>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+async fn respond_to_pending_foreground_bridge_requests(
+    input: &DurablePyrunEvaluationInput,
+    runner: &LaunchedRunner,
+    requests: &mut ForegroundBridgeRequests,
+    detached: bool,
+) -> Result<(), HandlerError> {
+    if detached {
+        return Ok(());
+    }
+    requests.tasks.retain(|task| !task.is_finished());
+    let failure = Arc::clone(&requests.failure);
+    let new_requests =
+        read_new_json_lines(&runner.bridge_request_path, &mut requests.cursor, None).map_err(HandlerError::new)?;
+    for request in new_requests {
+        let failure = Arc::clone(&failure);
+        let owned_input = (*input).clone();
+        let owned_runner = (*runner).clone();
+        let task = tokio::spawn(async move {
+            if let Err(error) = respond_to_foreground_bridge_request(&owned_input, &owned_runner, &request).await {
+                let mut failure = failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if failure.is_none() {
+                    *failure = Some(error);
+                }
+            }
+        });
+        requests.tasks.push(task);
+    }
+    Ok(())
+}
+
 async fn respond_to_foreground_bridge_request(
     input: &DurablePyrunEvaluationInput,
     runner: &LaunchedRunner,
@@ -874,7 +942,11 @@ async fn observe_detachable_pyrun_evaluation(
     controller: DetachedJobLifecycleController,
     runner: LaunchedRunner,
 ) -> Result<AgentToolResult, HandlerError> {
-    let mut bridge_cursor = JsonLineCursor::new();
+    let mut bridge_requests = ForegroundBridgeRequests {
+        cursor: JsonLineCursor::new(),
+        failure: Arc::new(Mutex::new(None)),
+        tasks: Vec::new(),
+    };
     let mut output_cursor = JsonLineCursor::new();
     let mut result: Option<CanonicalPyrunEvalResult> = None;
     let mut terminal_agent: Option<AgentNode> = None;
@@ -914,11 +986,15 @@ async fn observe_detachable_pyrun_evaluation(
         loop {
             let ownership = detach_state.ownership();
             if ownership.is_none() {
-                let requests = read_new_json_lines(&runner.bridge_request_path, &mut bridge_cursor, None)
-                    .map_err(HandlerError::new)?;
-                for request in requests {
-                    respond_to_foreground_bridge_request(&input, &runner, &request).await?;
-                }
+                respond_to_pending_foreground_bridge_requests(&input, &runner, &mut bridge_requests, false).await?;
+            }
+            if let Some(error) = bridge_requests
+                .failure
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                return Err(error);
             }
             let artifact_read = read_json_line_chunk(
                 &runner.artifacts.output_path,
@@ -1032,7 +1108,9 @@ pub async fn run_durable_detachable_pyrun_evaluation(
         }
         Some(RestoredRunner::Resume(runner)) => *runner,
         None => {
-            launch_foreground_pyrun_runner(&input, &persistence, &controller, started_at).map_err(HandlerError::from)?
+            let socket_path = ensure_pyrun_session_proxy(&input).await?;
+            launch_foreground_pyrun_runner(&input, &persistence, &controller, started_at, socket_path)
+                .map_err(HandlerError::from)?
         }
     };
     observe_detachable_pyrun_evaluation(input, controller, runner).await

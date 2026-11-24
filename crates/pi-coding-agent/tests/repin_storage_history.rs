@@ -1,7 +1,7 @@
 use crate::shared_oracle as oracle;
 pub(super) use oracle::TsOracle;
 
-use pi_coding_agent::core::session_history::read_session_history_reverse;
+use pi_coding_agent::core::session_history::{read_session_file_history_reverse, read_session_history_reverse};
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
@@ -11,6 +11,38 @@ fn call(ts: &mut oracle::TsOracle, mut request: Value) -> Value {
     let response = ts.request(&request);
     assert_eq!(response["ok"], true, "{response}");
     response["output"].clone()
+}
+
+#[test]
+fn file_history_reads_only_the_persisted_leaf_ancestry_in_plain_and_archived_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
+    for archived in [false, true] {
+        let created = call(&mut ts, json!({"op":"create", "dir":dir, "cwd":dir, "compacted":true}));
+        let path = created["path"].as_str().unwrap();
+        let mut bytes = std::fs::read(path).unwrap();
+        bytes.extend_from_slice(b"{broken\n\n{partial");
+        std::fs::write(path, &bytes).unwrap();
+        let read_path = if archived {
+            call(&mut ts, json!({"op":"fileArchive","path":path}))
+                .as_str()
+                .unwrap()
+                .to_owned()
+        } else {
+            path.to_owned()
+        };
+        let expected = call(&mut ts, json!({"op":"fileHistory","path":read_path}));
+        let actual = read_session_file_history_reverse(JsString::from(read_path))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(serde_json::to_value(actual).unwrap(), expected);
+        assert_eq!(expected.as_array().unwrap().len(), 4);
+        assert_eq!(expected[0]["message"]["content"], json!("newest"));
+        assert_eq!(expected[1]["type"], json!("compaction"));
+        assert_eq!(expected[2]["message"]["content"], json!("kept"));
+        assert_eq!(expected[3]["message"]["content"], json!("hello 😀漢字"));
+    }
 }
 
 #[test]

@@ -198,17 +198,19 @@ fn cap_tool_result_entry(
     content: &[Value],
 ) -> Result<JsObject, Box<NativeNodeError>> {
     let capped_content = cap_serialized_content(&cap_text_content(content));
-    let initial = build_tool_result_candidate(entry, message, capped_content);
+    let initial = build_tool_result_candidate(entry, message, capped_content.clone());
     if entry_bytes(&initial) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
         return Ok(initial);
     }
     let mut without_details = message.clone();
     without_details.shift_remove("details");
-    for variant in [message, &without_details] {
-        let candidate = fit_tool_result_candidate(entry, variant, content);
-        if entry_bytes(&candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
-            return Ok(candidate);
-        }
+    let without_details_candidate = build_tool_result_candidate(entry, &without_details, capped_content);
+    if entry_bytes(&without_details_candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+        return Ok(without_details_candidate);
+    }
+    let candidate = fit_tool_result_candidate(entry, &without_details, content);
+    if entry_bytes(&candidate) <= MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES {
+        return Ok(candidate);
     }
     let mut minimal = JsObject::new();
     minimal.insert("role".into(), Value::String("toolResult".into()));

@@ -144,6 +144,51 @@ fn caps_single_line_tool_result_on_disk_without_changing_the_runtime_entry() {
 }
 
 #[test]
+fn drops_large_details_before_truncating_text_that_fits_after_resume() {
+    let dir = temp_dir("tool-output-details");
+    let dir = JsString::from(dir.to_str().expect("utf-8 test path"));
+    let original = "x".repeat(10_000);
+    let mut message = tool_result(&original);
+    let AgentMessage::ToolResult(result) = &mut message else {
+        unreachable!()
+    };
+    result.details = Some(js_json::parse_lossless(&format!(r#"{{"diff":"{}"}}"#, "d".repeat(1_040_000))).unwrap());
+
+    let mut session = SessionManager::create(&dir, Some(&dir), None).unwrap();
+    session.append_message(assistant_message("assistant")).unwrap();
+    let entry_id = session.append_message(message).unwrap();
+    let file = session.get_session_file().unwrap().to_owned();
+    let lines = fs::read_to_string(encode_node_utf8(&file)).unwrap();
+    let persisted = lines
+        .lines()
+        .filter_map(|line| js_json::parse_lossless(line).ok())
+        .find(|entry| entry["type"] == json!("message") && entry["message"]["role"] == json!("toolResult"))
+        .unwrap();
+    assert_eq!(persisted["message"]["content"][0]["text"], json!(original));
+    assert!(persisted["message"].get("details").is_none());
+
+    let runtime = session.get_entry(&entry_id).unwrap();
+    assert_eq!(text_from_tool_result(runtime), original);
+    let runtime_message = runtime.as_message().unwrap();
+    let AgentMessage::ToolResult(runtime_message) = runtime_message.message.as_ref() else {
+        unreachable!()
+    };
+    assert!(runtime_message.details.is_some());
+
+    let reopened = SessionManager::open(&file, Some(&dir), Some(&dir)).unwrap();
+    let reloaded = reopened
+        .get_entries()
+        .into_iter()
+        .find(|entry| {
+            entry
+                .as_message()
+                .is_some_and(|message| matches!(message.message.as_ref(), AgentMessage::ToolResult(_)))
+        })
+        .unwrap();
+    assert_eq!(text_from_tool_result(&reloaded), original);
+}
+
+#[test]
 fn persisted_details_use_javascript_key_order_and_numbers() {
     let mut message = tool_result("ok");
     let AgentMessage::ToolResult(result) = &mut message else {

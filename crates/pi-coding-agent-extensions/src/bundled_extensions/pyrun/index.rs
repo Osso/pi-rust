@@ -147,6 +147,7 @@ fn create_executor_state(
         let runner_options = PyrunRunnerOptions {
             command: Some(resolved.command),
             args: Some(resolved.args),
+            cwd: Some(cwd.clone()),
             env: Some(resolved.env.into_iter().collect()),
             ..Default::default()
         };
@@ -175,7 +176,7 @@ fn create_executor_state(
     );
     let wrapped = create_bwrap_runner_command(BwrapRunnerCommandOptions {
         bwrap_command: bwrap_command.to_owned(),
-        cwd,
+        cwd: cwd.clone(),
         extra_read_only_paths: None,
         profile,
         runner_args: resolved.args,
@@ -186,6 +187,7 @@ fn create_executor_state(
     let runner_options = PyrunRunnerOptions {
         args: Some(wrapped.args),
         command: Some(wrapped.command),
+        cwd: Some(cwd),
         detached: None,
         env: Some(wrapped.env.into_iter().collect()),
         inherit_env: Some(false),

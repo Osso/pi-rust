@@ -202,7 +202,7 @@ elif text == "terminating-tool":
     send({"type": "result", "subtype": "success", "result": "", "session_id": "11111111-1111-4111-8111-111111111111"})
 elif text in ["tool-round-trip", "steer-round-trip"]:
     manifest = control("mcp-init", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake-claude", "version": "1"}}})
-    assert manifest["result"]["capabilities"]["tools"] == {}, manifest
+    assert manifest["result"]["capabilities"]["tools"] == {"listChanged": True}, manifest
     tools = control("mcp-list", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     tool = next(item for item in tools["result"]["tools"] if item["name"] == "read")
     assert tool["inputSchema"]["type"] == "object", tool

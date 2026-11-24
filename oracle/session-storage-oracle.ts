@@ -46,7 +46,15 @@ async function main() {
 	const history = await import(
 		pathToFileURL(join(root, "session-history.ts")).href
 	);
+	const exporter = await import(
+		pathToFileURL(join(root, "session-export.ts")).href
+	);
 	async function handle(r: any) {
+		if (r.op === "export") {
+			const session = manager.SessionManager.open(r.path, r.cwd);
+			const output = exporter.exportSessionToJsonl(session, r.output);
+			return { path: output, contents: readFileSync(output).toString("base64") };
+		}
 		if (r.op === "create") {
 			const m = manager.SessionManager.create(r.cwd, r.dir, r.options);
 			if (r.db) m.setMetadataControlDbPath(r.db);
@@ -133,6 +141,13 @@ async function main() {
 				);
 			}
 			return { path: m.getSessionFile(), id: m.getSessionId() };
+		}
+		if (r.op === "fileHistory") {
+			const entries: unknown[] = [];
+			for await (const entry of history.readSessionFileHistoryReverse(r.path)) {
+				entries.push(entry);
+			}
+			return entries;
 		}
 		if (r.op === "historyAfterRemove" || r.op === "historyAfterRewrite") {
 			const session = manager.SessionManager.openReadOnly(r.path);

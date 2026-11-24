@@ -8,6 +8,7 @@ pub mod detached_runner;
 pub mod eval_tool;
 pub mod index;
 pub mod runner;
+pub mod session_proxy;
 
 pub use index::{PyrunExtensionOptions, install_pyrun_extension, pyrun_extension_factory};
 

@@ -16,7 +16,7 @@ use pi_js_compat::{
     callback_error::CallbackError,
     js_json::{self, JsString, JsValue},
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 pub(super) fn stream(
@@ -273,20 +273,10 @@ async fn run_summary(
     unprojected.system_prompt = None;
     unprojected.tools = None;
     let signal = options.stream.request.signal.clone().unwrap_or_default();
-    let mut pending: Option<VecDeque<String>> = None;
     let mut launch = match bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary") {
-        Err(e) if e.message == super::account_state::ACCOUNTS_EXHAUSTED => {
-            let profiles = bridge.recheck_accounts(&model.id, &signal).await?;
-            pending = (!profiles.is_empty()).then(|| profiles.into());
-            let name = pending.as_mut().and_then(VecDeque::pop_front);
-            bridge.launch_options_for_profile(
-                model,
-                &unprojected,
-                options,
-                cwd.clone(),
-                name.as_deref(),
-                "compact-summary",
-            )?
+        Err(error) if error.message == super::account_state::ACCOUNTS_EXHAUSTED => {
+            bridge.recheck_accounts(&model.id, &signal).await?;
+            bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary")?
         }
         other => other?,
     };
@@ -309,7 +299,6 @@ async fn run_summary(
             model.id,
             prompt.len()
         ))?;
-        let checked_at = (bridge.usage_runtime.now)() / 1000.0;
         let attempt = consume(&launch, &prompt, &signal, model, terminal_logged).await;
         if let Some(profile) = launch.cli_debug.as_ref().and_then(|d| d.profile.as_ref()) {
             let error = match &attempt {
@@ -341,11 +330,6 @@ async fn run_summary(
                     .map(|n| format!("retrying on {n}"))
                     .unwrap_or_else(|| "no account left".into())
             ))?;
-            let next = if let Some(pending) = &mut pending {
-                pending.pop_front()
-            } else {
-                next
-            };
             let next = match next {
                 Some(next) => next,
                 None => {
@@ -375,17 +359,6 @@ async fn run_summary(
                 .map_err(|e| e.clone())?
                 .debug(pi_js_compat::js_format!("compact summary: error {}", error))?;
             return Err(CallbackError::new(error));
-        }
-        if pending.is_some()
-            && let Some(name) = &launch.account_profile
-        {
-            let mut accounts = bridge
-                .accounts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(manager) = accounts.as_mut().map_err(|e| e.clone())? {
-                manager.recover(name, checked_at)?;
-            }
         }
         if attempt.text.trim().is_empty() {
             *terminal_logged = true;

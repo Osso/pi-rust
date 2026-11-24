@@ -23,6 +23,7 @@ const fixtures = [
 	"pyrun-registration-oracle.ts",
 	"pyrun-runner-queue-oracle.ts",
 	"pyrun-bridge-oracle.ts",
+	"coding-agent-pyrun-detached-oracle.ts",
 ].map((name) => join(root, "oracle", name));
 const temporary = mkdtempSync(join(tmpdir(), "bundled-ext-typecheck-"));
 try {

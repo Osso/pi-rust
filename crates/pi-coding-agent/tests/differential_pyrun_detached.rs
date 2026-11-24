@@ -10,6 +10,12 @@ use pi_coding_agent::bundled_extensions::pyrun::detached_runner::{
     DetachedPyrunLaunchManifestData, read_detached_pyrun_activation, read_detached_pyrun_launch_manifest,
     write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
 };
+use pi_coding_agent::bundled_extensions::pyrun::runner::{
+    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, PyrunRunnerOptions,
+};
+use pi_coding_agent::bundled_extensions::pyrun::session_proxy::{
+    PyrunSessionProxyTarget, ensure_pyrun_session_proxy_with_executable,
+};
 use pi_coding_agent::core::detached_job_runner::DetachedJobArtifacts;
 use pi_coding_agent::core::runtime_process::ProcessIdentity;
 use pi_coding_agent::core::session_control_db::{
@@ -70,6 +76,7 @@ fn manifest(directory: &str, code: &str, tool_call_id: Option<&str>) -> Detached
         runner_options: pi_coding_agent::bundled_extensions::pyrun::runner::PyrunRunnerOptions {
             args: Some(vec!["--flag".into()]),
             command: Some("pyrun-jsonl".into()),
+            cwd: Some(format!("{directory}/workspace").into()),
             detached: Some(false),
             env: Some([("PATH".into(), "/bin".into())].into()),
             inherit_env: Some(false),
@@ -81,6 +88,7 @@ fn manifest(directory: &str, code: &str, tool_call_id: Option<&str>) -> Detached
             incarnation: Some("run".into()),
         },
         session_path: format!("{directory}/session.jsonl").into(),
+        session_socket_path: Some(format!("{directory}/session.sock").into()),
         started_at: 1_700_000_000_000.0,
         supervisor_process_identity: ProcessIdentity {
             pid: 42,
@@ -126,14 +134,17 @@ fn write_via_oracle(
 fn manifests_and_activations_match_the_typescript_bytes() {
     let directory = TempDir::new().expect("temp dir");
     let variants = [
-        ("full", "6 * 7", Some("call-1"), 42, None),
-        ("legacy", "1 + 1", None, 43, Some("incarnated")),
-        ("unicode", "print('héllo — ✓')", Some("call-3"), 44, None),
+        ("full", "6 * 7", Some("call-1"), 42, None, true),
+        ("legacy", "1 + 1", None, 43, Some("incarnated"), false),
+        ("unicode", "print('héllo — ✓')", Some("call-3"), 44, None, true),
     ];
     let mut oracle = oracle();
-    for (name, code, tool_call_id, pid, incarnation) in variants {
+    for (name, code, tool_call_id, pid, incarnation, with_socket) in variants {
         let case_dir = directory.path().join(name);
-        let data = manifest(case_dir.to_str().expect("utf-8 test path"), code, tool_call_id);
+        let mut data = manifest(case_dir.to_str().expect("utf-8 test path"), code, tool_call_id);
+        if !with_socket {
+            data.session_socket_path = None;
+        }
         let case_identity = identity(pid, incarnation);
         let output = write_via_oracle(&mut oracle, &case_dir, &data, &case_identity);
 
@@ -191,13 +202,13 @@ fn invalid_manifests_throw_the_typescript_message() {
     let valid = output["content"].as_string().expect("oracle manifest").clone();
 
     let tampered: Vec<(&str, JsString)> = vec![
-        ("version", valid.replace("\"version\":3", "\"version\":2")),
+        ("version", valid.replace("\"version\":4", "\"version\":3")),
         ("checksum", valid.replace("\"checksum\":\"", "\"checksum\":\"0")),
         (
             "startedAt",
             valid.replace("\"startedAt\":1700000000000", "\"startedAt\":\"nope\""),
         ),
-        ("missing", "{\"version\":3}".into()),
+        ("missing", "{\"version\":4}".into()),
     ];
     for (name, content) in &tampered {
         let case_dir = directory.path().join(name);
@@ -245,4 +256,116 @@ fn truncated_manifests_throw_the_typescript_json_parse_error() {
     let error = read_detached_pyrun_launch_manifest(&JsString::from(manifest_path.to_str().expect("utf-8 test path")))
         .expect_err("invalid");
     assert_eq!(&error, expected);
+}
+
+#[test]
+fn runner_requests_results_and_session_keys_match_the_typescript_wire_format() {
+    let directory = TempDir::new().expect("temp dir");
+    let runner = directory.path().join("fake-pyrun");
+    crate::shared_executable_script::write_executable_script(
+        &runner,
+        "#!/usr/bin/env python3\nimport sys\nsys.stdin.readline()\n",
+    );
+    let target = PyrunSessionProxyTarget {
+        cwd: directory.path().to_str().expect("utf-8 test path").into(),
+        pyrun_session_id: "work".into(),
+        runner_options: PyrunRunnerOptions {
+            command: Some(runner.to_str().expect("utf-8 test path").into()),
+            args: Some(vec!["--flag".into()]),
+            ..Default::default()
+        },
+        session_path: directory
+            .path()
+            .join("session.jsonl")
+            .to_str()
+            .expect("utf-8 test path")
+            .into(),
+    };
+    let params = [
+        CanonicalPyrunEvalParams {
+            code: "null and omitted".into(),
+            pi: Some(Value::Null),
+            session_id: Some("work".into()),
+            ..Default::default()
+        },
+        CanonicalPyrunEvalParams {
+            code: "ordered numbers".into(),
+            pi: Some(json!({"custom": {"2": 2.0, "1": 1.0}})),
+            ..Default::default()
+        },
+        CanonicalPyrunEvalParams {
+            code: "failure".into(),
+            session_id: Some("".into()),
+            pi_bridge: Some(false),
+            ..Default::default()
+        },
+    ];
+    let results = [
+        r#"{"value":null,"type":"completed","executed":"null and omitted"}"#,
+        r#"{"executed":"ordered numbers","type":"completed","value":{"2":2.0,"1":1.0},"extra":true}"#,
+        r#"{"type":"error","error":"failed"}"#,
+    ];
+    let cases = params
+        .iter()
+        .zip(results)
+        .map(|(params, result)| {
+            json!({"params": js_json::to_value(params).expect("params"), "result": result, "target": js_json::to_value(&target).expect("target"), "piError": "bridge failed"})
+        })
+        .collect::<Vec<_>>();
+    let mut oracle = oracle();
+    let response = oracle.request(&json!({"id": 3, "operation": "runnerWire", "cases": cases}));
+    assert_eq!(response["ok"], json!(true), "{response:?}");
+    for (index, output) in response["output"].as_array().expect("outputs").iter().enumerate() {
+        let params_text = js_json::stringify_lossless(&js_json::to_value(&params[index]).expect("params"));
+        assert_eq!(
+            params_text,
+            output["params"].as_string().expect("params bytes").to_utf8().unwrap()
+        );
+        let parsed_params: CanonicalPyrunEvalParams =
+            js_json::from_value(&js_json::parse_lossless(output["params"].as_string().expect("params bytes")).unwrap())
+                .expect("parse params");
+        assert_eq!(
+            JsString::from(js_json::stringify_lossless(
+                &js_json::to_value(&parsed_params).expect("params")
+            )),
+            *output["params"].as_string().expect("params bytes")
+        );
+        let parsed_result: CanonicalPyrunEvalResult =
+            js_json::from_value(&js_json::parse_lossless(results[index]).unwrap()).expect("parse result");
+        assert_eq!(
+            JsString::from(serde_json::to_string(&parsed_result).expect("result bytes")),
+            *output["result"].as_string().expect("result bytes")
+        );
+        assert_eq!(
+            js_json::stringify_lossless(&json!({"result": null})),
+            output["piNull"].as_string().unwrap().to_utf8().unwrap()
+        );
+        assert_eq!(
+            js_json::stringify_lossless(&json!({"error": "bridge failed"})),
+            output["piError"].as_string().unwrap().to_utf8().unwrap()
+        );
+        assert_eq!(
+            js_json::stringify_lossless(&json!({})),
+            output["piUndefined"].as_string().unwrap().to_utf8().unwrap()
+        );
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let socket = runtime
+        .block_on(ensure_pyrun_session_proxy_with_executable(
+            target,
+            std::path::PathBuf::from(env!("CARGO_BIN_EXE_pi")),
+        ))
+        .expect("start proxy");
+    let expected = response["output"][0]["socketName"]
+        .as_string()
+        .expect("socket name")
+        .to_utf8()
+        .unwrap();
+    assert_eq!(
+        socket.file_name().and_then(|name| name.to_str()),
+        Some(expected.as_str())
+    );
 }

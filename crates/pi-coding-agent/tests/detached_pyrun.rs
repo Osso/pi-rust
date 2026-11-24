@@ -67,6 +67,7 @@ fn manifest(dir: &str) -> DetachedPyrunLaunchManifestData {
         runner_options: PyrunRunnerOptions {
             command: Some("pyrun-jsonl".into()),
             args: Some(Vec::new()),
+            cwd: Some(format!("{dir}/workspace").into()),
             detached: Some(false),
             env: Some([("PATH".into(), "/bin".into())].into()),
             inherit_env: Some(false),
@@ -78,6 +79,7 @@ fn manifest(dir: &str) -> DetachedPyrunLaunchManifestData {
             incarnation: None,
         },
         session_path: format!("{dir}/session.jsonl").into(),
+        session_socket_path: Some(format!("{dir}/session.sock").into()),
         started_at: 1_700_000_000_000.0,
         supervisor_process_identity: ProcessIdentity {
             pid: 42,
@@ -99,7 +101,7 @@ fn writes_and_reads_a_checksummed_launch_manifest() {
         js_json::to_value(&parsed.data).unwrap(),
         js_json::to_value(&data).unwrap()
     );
-    assert_eq!(parsed.version, 3.0);
+    assert_eq!(parsed.version, 4.0);
     assert_eq!(parsed.checksum.len(), 64);
 
     let content = std::fs::read_to_string(&path).unwrap();

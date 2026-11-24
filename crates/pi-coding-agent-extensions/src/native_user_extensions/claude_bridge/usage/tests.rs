@@ -172,7 +172,7 @@ async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch(
 }
 
 #[tokio::test]
-async fn claude_bridge_usage_throttling_permits_one_request_without_false_recovery() {
+async fn claude_bridge_usage_throttling_reports_exhaustion_without_false_recovery() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
@@ -196,11 +196,12 @@ async fn claude_bridge_usage_throttling_permits_one_request_without_false_recove
     manager.reject("b", None, 0.0).unwrap();
     *bridge.accounts.lock().unwrap() = Ok(Some(manager));
     let fetch = Arc::new(FixtureFetch::default());
-    fetch
-        .responses
-        .lock()
-        .unwrap()
-        .extend([(429, Some("9".into()), ""), (429, Some("9".into()), "")]);
+    fetch.responses.lock().unwrap().extend([
+        (429, Some("9".into()), ""),
+        (429, Some("9".into()), ""),
+        (429, Some("9".into()), ""),
+        (429, Some("9".into()), ""),
+    ]);
     let mut test_runtime = runtime(fetch.clone(), Arc::new(Mutex::new(Vec::new())));
     test_runtime.now = Arc::new(|| 1000.0);
     bridge.usage_runtime = test_runtime;
@@ -212,6 +213,10 @@ async fn claude_bridge_usage_throttling_permits_one_request_without_false_recove
     let mut options = pi_ai::request::SimpleStreamOptions::default();
     options.stream.cwd = Some(home.path().to_str().unwrap().into());
     options.stream.session_id = Some("quota-retry".into());
+    let expected = format!(
+        "{} Live quota recheck failed — a: Claude usage HTTP 429; retry after 9 seconds (1970-01-01T00:00:10.000Z); b: Claude usage HTTP 429; retry after 9 seconds (1970-01-01T00:00:10.000Z)",
+        super::super::account_state::ACCOUNTS_EXHAUSTED
+    );
     let first = bridge
         .stream(model.clone(), context.clone(), Some(options.clone()))
         .unwrap()
@@ -219,23 +224,17 @@ async fn claude_bridge_usage_throttling_permits_one_request_without_false_recove
         .await
         .unwrap();
     assert_eq!(first.stop_reason, pi_ai::types::StopReason::Error);
-    assert_ne!(
-        first.error_message.as_ref().unwrap(),
-        super::super::account_state::ACCOUNTS_EXHAUSTED
-    );
+    assert_eq!(first.error_message, Some(JsString::from(expected.as_str())));
     let second = bridge
         .stream(model, context, Some(options))
         .unwrap()
         .result()
         .await
         .unwrap();
-    assert_eq!(
-        second.stop_reason,
-        pi_ai::types::StopReason::Stop,
-        "{:?}",
-        second.error_message
-    );
-    assert_eq!(fetch.requests.lock().unwrap().len(), 2);
+    assert_eq!(second.stop_reason, pi_ai::types::StopReason::Error);
+    assert_eq!(second.error_message, Some(JsString::from(expected.as_str())));
+    assert_eq!(fetch.requests.lock().unwrap().len(), 4);
+    assert!(!home.path().join(".fixture-pid").exists());
     let mut managers = bridge.accounts.lock().unwrap();
     assert_eq!(
         managers
@@ -246,8 +245,157 @@ async fn claude_bridge_usage_throttling_permits_one_request_without_false_recove
             .select(2.0)
             .unwrap()
             .as_deref(),
-        Some("b")
+        None
     );
+}
+
+#[tokio::test]
+async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript() {
+    use std::path::Path;
+
+    use super::super::oracle_test_support::Oracle;
+    use pi_js_compat::js_json::JsValue;
+
+    let root = tempfile::tempdir().unwrap();
+    let source_home = root.path().join("source-home");
+    let native_home = root.path().join("native-home");
+    std::fs::create_dir_all(native_home.join(".claude")).unwrap();
+    std::fs::write(
+        native_home.join(".claude/a.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"fixture-token"}}"#,
+    )
+    .unwrap();
+    let mut oracle = Oracle::spawn(
+        "claude-bridge-usage-oracle.ts",
+        "packages/coding-agent/extensions/claude-bridge/src",
+    );
+    let request = |id: f64, op: &str, responses: JsValue| {
+        JsValue::object([
+            ("id", JsValue::Number(id)),
+            ("op", JsValue::String(op.into())),
+            ("home", JsValue::String(source_home.to_str().unwrap().into())),
+            ("name", JsValue::String("a".into())),
+            ("profile", JsValue::String("a".into())),
+            ("modelId", JsValue::String("claude-opus-5-5".into())),
+            ("args", JsValue::default()),
+            ("responses", responses),
+            ("now", JsValue::Number(0.0)),
+        ])
+    };
+    let wire = |requests: &[HttpRequest]| {
+        JsValue::Array(
+            requests
+                .iter()
+                .map(|request| {
+                    JsValue::object([
+                        ("url", JsValue::String(request.url.as_str().into())),
+                        (
+                            "headers",
+                            JsValue::Object(
+                                request
+                                    .headers
+                                    .iter()
+                                    .map(|(name, value)| (name.as_str().into(), JsValue::String(value.as_str().into())))
+                                    .collect(),
+                            ),
+                        ),
+                    ])
+                })
+                .collect(),
+        )
+    };
+
+    let source = oracle.request(&request(
+        1.0,
+        "all",
+        JsValue::Array(vec![JsValue::object([
+            ("status", JsValue::Number(200.0)),
+            ("body", JsValue::String(WINDOWS.into())),
+        ])]),
+    ));
+    assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+    let fetch = Arc::new(FixtureFetch::default());
+    fetch.responses.lock().unwrap().push_back((200, None, WINDOWS));
+    let bridge = BridgeProvider::new(
+        js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
+        Ok(Path::new("/unused-claude").into()),
+    );
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        super::super::account_state::AccountManager::new(native_home.clone(), vec!["a".into()]).unwrap(),
+    ));
+    let service = UsageService {
+        bridge,
+        home: native_home.clone(),
+        config_dir: None,
+        runtime: runtime(fetch.clone(), Arc::new(Mutex::new(Vec::new()))),
+    };
+    assert_eq!(service.all().await.unwrap(), source["result"]["result"]);
+    assert_eq!(wire(&fetch.requests.lock().unwrap()), source["result"]["requests"]);
+
+    let scripted = JsValue::Array(vec![
+        JsValue::object([("status", JsValue::Number(503.0)), ("body", JsValue::default())]),
+        JsValue::object([
+            ("status", JsValue::Number(429.0)),
+            ("retryAfter", JsValue::String("1".into())),
+            ("body", JsValue::default()),
+        ]),
+        JsValue::object([
+            ("status", JsValue::Number(200.0)),
+            ("body", JsValue::String(WINDOWS.into())),
+        ]),
+    ]);
+    let source = oracle.request(&request(2.0, "capacity", scripted));
+    assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+    let fetch = Arc::new(FixtureFetch::default());
+    fetch
+        .responses
+        .lock()
+        .unwrap()
+        .extend([(503, None, ""), (429, Some("1".into()), ""), (200, None, WINDOWS)]);
+    let sleeps = Arc::new(Mutex::new(Vec::new()));
+    let runtime = runtime(fetch.clone(), sleeps.clone());
+    let account = UsageAccount {
+        home: native_home.clone(),
+        name: "a".into(),
+        profile: Some("a".into()),
+        config_dir: None,
+    };
+    let bridge = BridgeProvider::new(
+        JsValue::Object(Default::default()),
+        Ok(Path::new("/unused-claude").into()),
+    );
+    let token = read_access_token(&account, &bridge, &runtime).await.unwrap();
+    let response = fetch_subscription(&token, &runtime).await.unwrap();
+    assert_eq!(
+        JsValue::Bool(has_capacity(&response, "claude-opus-5-5").unwrap()),
+        source["result"]["result"]
+    );
+    assert_eq!(
+        *sleeps.lock().unwrap(),
+        source["result"]["sleeps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_f64().unwrap())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(wire(&fetch.requests.lock().unwrap()), source["result"]["requests"]);
+
+    let source = oracle.request(&request(
+        3.0,
+        "report",
+        JsValue::Array(vec![JsValue::object([
+            ("status", JsValue::Number(200.0)),
+            ("body", JsValue::String(WINDOWS.into())),
+        ])]),
+    ));
+    assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+    let response = js_json::parse_lossless(WINDOWS).unwrap();
+    assert_eq!(
+        JsValue::String(render_subscription("a", &response).unwrap()),
+        source["result"]["reports"][0]
+    );
+    assert_eq!(source["result"]["notifications"], JsValue::Array(Vec::new()));
 }
 
 #[test]

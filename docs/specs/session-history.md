@@ -5,6 +5,7 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 ## What it must do
 
 - [x] Yield the retained branch newest first, then follow exact parent IDs through the physical transcript, skipping inactive records.
+- [x] For a session file owned by another runtime, start at the physical leaf and yield only its exact ancestors, newest first; skip inactive and malformed records and stop at the root.
 - [x] Stop without opening the transcript when the first retained parent is absent or empty.
 - [x] Read archived history without restoring or modifying the archive; bound memory by the read chunk and largest record; clean temporary plaintext after exhaustion or early drop.
 - [x] Preserve original Node open errors when the transcript disappears after manager creation.

@@ -7825,67 +7825,8 @@ impl AgentSession {
 
     /// Exports the current session branch to a JSONL file.
     pub fn export_to_jsonl(&self, output_path: Option<&JsString>) -> Result<JsString, AgentSessionError> {
-        let default_name: JsString = format!(
-            "session-{}.jsonl",
-            crate::utils::iso_time::now_iso_string().replace([':', '.'], "-")
-        )
-        .into();
-        let file_path =
-            crate::utils::paths::resolve_path(output_path.unwrap_or(&default_name), "", &Default::default())
-                .map_err(|path_error| error(path_error.message()))?;
-        let parent = crate::utils::paths::node_dirname(&file_path);
-        if !std::path::Path::new(&encode_node_utf8(&parent)).exists() {
-            std::fs::create_dir_all(encode_node_utf8(&parent)).map_err(|failure| {
-                pi_js_compat::node_error::NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
-                    &failure, "mkdir", &parent,
-                ))
-            })?;
-        }
-        let (session_id, cwd, branch_entries) = {
-            let manager = lock(&self.inner.session_manager);
-            (
-                manager.get_session_id().to_owned(),
-                manager.get_cwd().to_owned(),
-                manager.get_branch(None),
-            )
-        };
-        let mut header = JsObject::new();
-        header.insert("type".into(), JsValue::String("session".into()));
-        header.insert(
-            "version".into(),
-            JsValue::Number(crate::core::session_manager::CURRENT_SESSION_VERSION),
-        );
-        header.insert("id".into(), JsValue::String(session_id));
-        header.insert(
-            "timestamp".into(),
-            JsValue::String(crate::utils::iso_time::now_iso_string().into()),
-        );
-        header.insert("cwd".into(), JsValue::String(cwd));
-        let mut lines = vec![pi_js_compat::js_json::stringify_lossless(&JsValue::Object(header))];
-        let mut previous_id: Option<JsString> = None;
-        for entry in branch_entries {
-            let mut value =
-                pi_js_compat::js_json::to_value(&entry).map_err(|json_error| error(json_error.to_string()))?;
-            if let JsValue::Object(object) = &mut value {
-                object.insert(
-                    "parentId".into(),
-                    previous_id.clone().map(JsValue::String).unwrap_or(JsValue::Null),
-                );
-            }
-            previous_id = entry.id().cloned();
-            lines.push(pi_js_compat::js_json::stringify_lossless(&value));
-        }
-        let mut file = std::fs::File::create(encode_node_utf8(&file_path)).map_err(|failure| {
-            pi_js_compat::node_error::NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
-                &failure, "open", &file_path,
-            ))
-        })?;
-        std::io::Write::write_all(&mut file, format!("{}\n", lines.join("\n")).as_bytes()).map_err(|failure| {
-            pi_js_compat::node_error::NativeNodeError::from(pi_js_compat::node_fs::node_file_write_error_record(
-                &failure,
-            ))
-        })?;
-        Ok(file_path)
+        let manager = lock(&self.inner.session_manager);
+        crate::core::session_export::export_session_to_jsonl(&manager, output_path).map_err(AgentSessionError::from)
     }
 
     /// Exports the current session branch to an HTML file.
