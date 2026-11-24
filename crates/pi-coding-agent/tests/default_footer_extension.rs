@@ -427,7 +427,7 @@ async fn reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session
         session_manager: None,
         model: Some(test_model(false)),
         thinking_level: "off".into(),
-        context_usage: Some(ContextUsage {
+        context_usage: Some(pi_coding_agent::core::footer_data_provider::ContextUsage {
             tokens: None,
             context_window: 100_000.0,
             percent: Some(25.0),
@@ -851,12 +851,12 @@ async fn extension_registers_default_footer_factory_on_session_start() {
     let pi_agent_core::AgentMessage::Assistant(partial) = &update_message else {
         panic!("assistant update expected");
     };
-    let mut update_event = ExtensionEvent::MessageUpdate(MessageUpdateEvent {
+    let mut update_event = ExtensionEvent::MessageUpdate(Box::new(MessageUpdateEvent {
         message: update_message,
         assistant_message_event: pi_ai::types::AssistantMessageEvent::Start {
             partial: partial.as_ref().clone(),
         },
-    });
+    }));
     harness.runner.emit(&mut update_event).await;
     tokio::time::sleep(Duration::from_millis(10)).await;
     let mut end_event = ExtensionEvent::MessageEnd(MessageEndEvent {
