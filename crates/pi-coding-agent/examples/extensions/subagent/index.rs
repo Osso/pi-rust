@@ -483,7 +483,7 @@ async fn run_single(
     let cancel = signal.unwrap_or_default();
     let mut aborted = false;
     let mut escalation_checked = false;
-    let mut kill_deadline = tokio::time::sleep(Duration::ZERO);
+    let kill_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(kill_deadline);
     loop {
         bytes.clear();
