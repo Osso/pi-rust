@@ -1,6 +1,8 @@
 # coding-agent session-health traceability
 
-Pinned source: `packages/coding-agent/src/core/session-health.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/session-health.ts` at `258073c32` (current target; baseline `532f7d12cd19235081bd4d6e425bde185652d86f`).
+
+**VERIFIED:** Source commit `f0e146cf8` removes `SessionBroadcastResult`; the Rust-only `SessionBroadcastResult` and `SessionBroadcastOutcome` were deleted. The remaining health record and status behavior is unchanged.
 
 Differential proof: request `27008` runs the pinned module and the Rust port over the same fixtures: empty/sticky/eligible records, `endSessionHealth`, three `advanceGenerationForPid` transitions (new pid, same pid, zero generation), ten `parseGoalObjective` values, and 42 `deriveLiveStatus` timestamp cases covering UTC, offsets, `Z`-less date-only, `Date.parse` normalization (Feb 31 → Mar 3), hour 24, invalid fields, lowercase `t`/`z`, extended years, and RFC-2822/free-form strings. Focused tests: `crates/pi-coding-agent/tests/session_health.rs`, `crates/pi-coding-agent/tests/iso_time.rs`, and the shared parser proof in `crates/pi-js-compat/tests/{date,differential_date_parse}.rs`.
 
@@ -11,7 +13,6 @@ Differential proof: request `27008` runs the pinned module and the Rust port ove
 | `SESSION_CHECK_STALE_MS` | `5 * 60 * 1000` | `SESSION_CHECK_STALE_MS` |
 | `SessionHealthRecord` | camelCase record with nullable pid/timestamps/latency | `SessionHealthRecord` with `Option` fields; `builds_empty_health_records`, differential `27008` |
 | `SessionDirectoryEntry` | camelCase directory row | `SessionDirectoryEntry` |
-| `SessionBroadcastResult` | camelCase row with `outcome` union | `SessionBroadcastResult` + `SessionBroadcastOutcome` (`snake_case` wire names) |
 | `emptySessionHealth` | Zeroed record, `checkStatus: "never"`, `updatedAt = nowIso` | `empty_session_health`; differential `27008` |
 | `isStickyDead` | `dead` and `checkedGeneration === agentGeneration` | `is_sticky_dead` (also requires `checkedGeneration` to be present); differential `27008` |
 | `isSessionEligibleToReceive` | `ok` and not sticky dead | `is_session_eligible_to_receive`; differential `27008` |
