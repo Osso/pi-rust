@@ -7211,13 +7211,17 @@ impl AgentSession {
     }
 
     pub fn update_compaction_summary(&self, entry_id: &JsString, summary: &JsString) -> Result<(), AgentSessionError> {
-        let messages = {
+        let background_cache = {
             let mut manager = lock(&self.inner.session_manager);
             manager
                 .update_compaction_summary(entry_id, summary)
                 .map_err(|failure| error(failure.message().clone()))?;
-            manager.build_session_context_with_identities()
+            lock(&self.inner.background_compaction_cache).take()
         };
+        if let Some(cache) = background_cache {
+            cache.abort.abort(None);
+        }
+        let messages = lock(&self.inner.session_manager).build_session_context_with_identities();
         self.inner
             .agent
             .set_messages_with_identities(messages.0.messages, messages.1)?;

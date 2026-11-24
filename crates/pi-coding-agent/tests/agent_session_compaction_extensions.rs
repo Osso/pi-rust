@@ -1164,6 +1164,93 @@ async fn background_compaction_cache_uses_the_compaction_hook() {
 }
 
 #[tokio::test]
+async fn updating_compaction_summary_aborts_pending_background_cache() {
+    let signal_aborted = Arc::new(Mutex::new(Vec::new()));
+    let env = env_with(
+        json!({"keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        Some({
+            let signal_aborted = Arc::clone(&signal_aborted);
+            Arc::new(move |event: &CompactionEvent| {
+                signal_aborted
+                    .lock()
+                    .expect("signals")
+                    .push(event.signal.as_ref().is_some_and(|signal| signal.aborted()));
+                Some(CompactionEventResult {
+                    cancel: None,
+                    compaction: Some(extension_result("background summary", &event.preparation)),
+                })
+            })
+        }),
+    )
+    .await;
+    let background_start_gate = Arc::new(tokio::sync::Notify::new());
+    env.captured.lock().expect("captured").background_start_gate = Some(Arc::clone(&background_start_gate));
+    let compaction_id = {
+        let mut manager = env.session.session_manager();
+        let first_kept_entry_id = manager.get_leaf_id().cloned().expect("session leaf");
+        manager
+            .append_compaction(
+                &JsString::from("original summary"),
+                &first_kept_entry_id,
+                12_345.0,
+                Default::default(),
+            )
+            .expect("original compaction")
+    };
+
+    env.faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some("fatal".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+    append_usage_anchor(&env.session, 80_000.0);
+    env.session
+        .prompt("first", pi_coding_agent::core::agent_session::PromptOptions::default())
+        .await
+        .expect("first prompt");
+    for _ in 0..100 {
+        if env.captured.lock().expect("captured").background.last() == Some(&"background_compaction_start") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        env.captured.lock().expect("captured").background,
+        ["background_compaction_start"]
+    );
+
+    env.session
+        .update_compaction_summary(&compaction_id, &JsString::from("edited summary"))
+        .expect("edit compaction summary");
+    let expected_messages = lock_session_manager(&env.session.session_manager_handle())
+        .build_session_context()
+        .messages;
+    assert_eq!(env.session.messages(), expected_messages);
+    background_start_gate.notify_one();
+    for _ in 0..100 {
+        if env.captured.lock().expect("captured").background.last() == Some(&"background_compaction_end") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    assert_eq!(*signal_aborted.lock().expect("signals"), vec![true]);
+    let compaction = compaction_entry(&env.session)
+        .as_compaction()
+        .map(std::borrow::Cow::into_owned)
+        .expect("edited compaction");
+    assert_eq!(compaction.summary, "edited summary");
+    env.session.dispose();
+}
+
+#[tokio::test]
 async fn background_compaction_uses_configured_start_tokens() {
     let env = env_with(
         json!({"keepRecentMessages": 1, "reserveTokens": 0, "backgroundStartTokens": 50_000}),
