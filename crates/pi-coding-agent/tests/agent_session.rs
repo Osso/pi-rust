@@ -105,37 +105,6 @@ fn stream_fn(faux: &FauxProviderHandle) -> pi_agent_core::agent::types::StreamFn
     })
 }
 
-fn stream_fn_with_registry_pool_routing(
-    faux: &FauxProviderHandle,
-    registry: &ModelRegistry,
-) -> pi_agent_core::agent::types::StreamFn {
-    let provider = Arc::clone(&faux.provider);
-    let registry = registry.clone();
-    Arc::new(move |model: Model, context: Context, options: SimpleStreamOptions| {
-        let provider = Arc::clone(&provider);
-        let registry = registry.clone();
-        Box::pin(async move {
-            if model.provider == "pool" {
-                let member_provider = Arc::clone(&provider);
-                let member_stream = Arc::new(
-                    move |member: Model,
-                          context: Context,
-                          options: Option<SimpleStreamOptions>,
-                          _auth: pi_coding_agent::core::model_registry::ResolvedRequestAuth| {
-                        let provider = Arc::clone(&member_provider);
-                        Box::pin(async move { provider.stream_simple(member, context, options.unwrap_or_default()) })
-                    },
-                );
-                Ok(registry.stream_pool(model, context, Some(options), member_stream))
-            } else {
-                provider
-                    .stream_simple(model, context, options)
-                    .map_err(pi_agent_core::agent::AgentError::from)
-            }
-        })
-    })
-}
-
 fn assert_restriction_context(entry: &pi_coding_agent::core::session_manager::SessionEntry, request: &str) {
     let known = entry.known().expect("known restriction entry");
     let pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(context) = known.as_ref() else {
@@ -280,6 +249,7 @@ async fn fixture_with_multi_agent(
         models: Some(vec![definition]),
         ..Default::default()
     });
+    let uses_pool_config = model_pools.is_some();
     let runtime = if let Some(pools) = model_pools {
         let models_path = temp_dir.path().join("models.json");
         let config = json!({"providers": {}, "pools": pools});
@@ -289,6 +259,60 @@ async fn fixture_with_multi_agent(
         model_registry(&faux).await
     };
     let model = faux.get_model(None).expect("faux model");
+    let cwd = cwd_override.unwrap_or_else(|| JsString::from(temp_dir.path().display().to_string()));
+    let session_manager = session_manager_override.unwrap_or_else(|| {
+        if persist_session {
+            let session_dir = JsString::from(temp_dir.path().join("sessions").display().to_string());
+            SessionManager::create(&cwd, Some(&session_dir), None).expect("persisted session")
+        } else {
+            SessionManager::in_memory(Some(&cwd), None).expect("in-memory session")
+        }
+    });
+    let control_db_path =
+        control_db_override.unwrap_or_else(|| JsString::from(temp_dir.path().join("control.db").display().to_string()));
+    let settings_manager = Arc::new(std::sync::Mutex::new(SettingsManager::in_memory(
+        settings,
+        SettingsManagerCreateOptions::default(),
+    )));
+    let resource_loader = Arc::new(pi_coding_agent::core::resource_loader::StaticResourceLoader {
+        extensions,
+        ..Default::default()
+    });
+    if uses_pool_config {
+        let session =
+            pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {
+                no_supervisor: Some(no_supervisor.unwrap_or(true)),
+                cwd: Some(cwd.clone()),
+                agent_dir: Some(cwd.clone()),
+                model_registry: Some(runtime),
+                model: Some(model),
+                thinking_level: Some(ThinkingLevel::Off),
+                tools: allowed_tool_names,
+                base_tools,
+                custom_tool_definitions,
+                resource_loader: Some(resource_loader),
+                session_manager: Some(session_manager),
+                settings_manager: Some(settings_manager),
+                control_db_path: Some(control_db_path),
+                supervisor_decision_requester,
+                multi_agent_runtime_role,
+                multi_agent_store: multi_agent.as_ref().map(|(store, _)| Arc::clone(store)),
+                multi_agent_agent_id: multi_agent
+                    .as_ref()
+                    .map(|(_, agent_id)| agent_id.clone())
+                    .map(JsString::from),
+                multi_agent_requires_agent_id: multi_agent.is_some(),
+                ..Default::default()
+            })
+            .await
+            .expect("SDK fixture session")
+            .session;
+        return Fixture {
+            session,
+            faux,
+            _temp_dir: temp_dir,
+        };
+    }
     let agent = Agent::new(AgentOptions {
         initial_state: Some(AgentInitialState {
             model: Some(model),
@@ -301,28 +325,13 @@ async fn fixture_with_multi_agent(
         ..Default::default()
     })
     .expect("agent");
-    let cwd = cwd_override.unwrap_or_else(|| JsString::from(temp_dir.path().display().to_string()));
-    let session_manager = session_manager_override.unwrap_or_else(|| {
-        if persist_session {
-            let session_dir = JsString::from(temp_dir.path().join("sessions").display().to_string());
-            SessionManager::create(&cwd, Some(&session_dir), None).expect("persisted session")
-        } else {
-            SessionManager::in_memory(Some(&cwd), None).expect("in-memory session")
-        }
-    });
-    let control_db_path =
-        control_db_override.unwrap_or_else(|| JsString::from(temp_dir.path().join("control.db").display().to_string()));
-    let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
     let session = AgentSession::new(AgentSessionConfig {
         agent,
         session_manager: Arc::new(std::sync::Mutex::new(session_manager)),
-        settings_manager: Arc::new(std::sync::Mutex::new(settings_manager)),
+        settings_manager,
         cwd: cwd.clone(),
         scoped_models: Vec::new(),
-        resource_loader: Arc::new(pi_coding_agent::core::resource_loader::StaticResourceLoader {
-            extensions,
-            ..Default::default()
-        }),
+        resource_loader,
         model_registry: runtime,
         initial_active_tool_names,
         allowed_tool_names,
@@ -5861,9 +5870,6 @@ async fn idle_compaction_accepts_response_from_configured_pool_member() {
         .expect("configured pool model");
     fixture.session.set_model(pool_model).await.expect("set pool model");
     assert_eq!(fixture.session.model().provider, "pool");
-    let stream_fn = stream_fn_with_registry_pool_routing(&fixture.faux, fixture.session.model_registry());
-    fixture.session.agent().set_stream_fn(stream_fn);
-
     let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = reasons.clone();
     fixture.session.subscribe(Arc::new(move |event| {
