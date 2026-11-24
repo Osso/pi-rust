@@ -70,7 +70,7 @@ fn read_auth_json(auth_path: &Path) -> Option<JsObject> {
     read_json_record(auth_path).ok()
 }
 
-fn write_file_with_mode(path: &Path, contents: &str, mode: Option<u32>) -> std::io::Result<()> {
+fn write_file_with_mode(path: &Path, contents: &str, mode: Option<u32>) -> Result<(), (std::io::Error, &'static str)> {
     #[cfg(unix)]
     if let Some(mode) = mode {
         use std::io::Write;
@@ -81,30 +81,37 @@ fn write_file_with_mode(path: &Path, contents: &str, mode: Option<u32>) -> std::
             .create(true)
             .truncate(true)
             .mode(mode)
-            .open(path)?;
-        file.write_all(contents.as_bytes())?;
+            .open(path)
+            .map_err(|error| (error, "open"))?;
+        file.write_all(contents.as_bytes()).map_err(|error| (error, "write"))?;
         return Ok(());
     }
     let _ = mode;
-    fs::write(path, contents)
+    fs::write(path, contents).map_err(|error| (error, "open"))
+}
+
+fn migration_fs_error(error: &std::io::Error, syscall: &str, path: &Path) -> config::ConfigError {
+    let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+    pi_js_compat::node_error::NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(error, syscall, &path))
+        .into()
 }
 
 /// Migrate legacy `oauth.json` and `settings.json` `apiKeys` to `auth.json`.
 pub fn migrate_auth_to_auth_json() -> Result<Vec<JsString>, config::ConfigError> {
-    Ok(migrate_auth_to_auth_json_in(Path::new(&encode_node_utf8(
-        &config::get_agent_dir()?,
-    ))))
+    migrate_auth_to_auth_json_in(Path::new(&encode_node_utf8(&config::get_agent_dir()?)))
 }
 
-pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Vec<JsString> {
+pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Result<Vec<JsString>, config::ConfigError> {
     let auth_path = agent_dir.join("auth.json");
     let oauth_path = agent_dir.join("oauth.json");
     let settings_path = agent_dir.join("settings.json");
 
     let Some(mut migrated) = read_auth_json(&auth_path) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut providers = Vec::new();
+    let mut consume_oauth = false;
+    let mut settings_contents = None;
 
     if oauth_path.exists()
         && let Ok(oauth) = read_json_record(&oauth_path)
@@ -122,8 +129,7 @@ pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Vec<JsString> {
             migrated.insert(provider.clone(), JsValue::Object(entry));
             providers.push(provider);
         }
-        let migrated_path = PathBuf::from(format!("{}.migrated", oauth_path.display()));
-        let _ = fs::rename(&oauth_path, migrated_path);
+        consume_oauth = true;
     }
 
     if settings_path.exists()
@@ -144,25 +150,30 @@ pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Vec<JsString> {
             providers.push(provider);
         }
         settings.shift_remove("apiKeys");
-        let _ = write_file_with_mode(
-            &settings_path,
-            &js_json::stringify_lossless_pretty(&JsValue::Object(settings)),
-            None,
-        );
+        settings_contents = Some(js_json::stringify_lossless_pretty(&JsValue::Object(settings)));
     }
 
     if !providers.is_empty() {
         if let Some(parent) = auth_path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent).map_err(|error| migration_fs_error(&error, "mkdir", parent))?;
         }
-        let _ = write_file_with_mode(
+        write_file_with_mode(
             &auth_path,
             &js_json::stringify_lossless_pretty(&JsValue::Object(migrated)),
             Some(0o600),
-        );
+        )
+        .map_err(|(error, syscall)| migration_fs_error(&error, syscall, &auth_path))?;
     }
 
-    providers
+    if consume_oauth {
+        let migrated_path = PathBuf::from(format!("{}.migrated", oauth_path.display()));
+        let _ = fs::rename(&oauth_path, migrated_path);
+    }
+    if let Some(contents) = settings_contents {
+        let _ = write_file_with_mode(&settings_path, &contents, None);
+    }
+
+    Ok(providers)
 }
 
 /// `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`, as `session-manager.ts` names session directories.
@@ -415,14 +426,18 @@ async fn wait_for_deprecation_keypress() {
 
 /// Run all migrations. Called once on startup.
 pub fn run_migrations(cwd: &JsString) -> Result<MigrationResult, config::ConfigError> {
-    Ok(run_migrations_in(
+    run_migrations_in(
         Path::new(&encode_node_utf8(&config::get_agent_dir()?)),
         Path::new(&encode_node_utf8(&config::get_bin_dir()?)),
         cwd,
-    ))
+    )
 }
 
-pub fn run_migrations_in(agent_dir: &Path, bin_dir: &Path, cwd: &JsString) -> MigrationResult {
+pub fn run_migrations_in(
+    agent_dir: &Path,
+    bin_dir: &Path,
+    cwd: &JsString,
+) -> Result<MigrationResult, config::ConfigError> {
     run_migrations_with(agent_dir, bin_dir, cwd, &StdoutOutput)
 }
 
@@ -431,14 +446,14 @@ pub fn run_migrations_with(
     bin_dir: &Path,
     cwd: &JsString,
     output: &dyn MigrationOutput,
-) -> MigrationResult {
-    let migrated_auth_providers = migrate_auth_to_auth_json_in(agent_dir);
+) -> Result<MigrationResult, config::ConfigError> {
+    let migrated_auth_providers = migrate_auth_to_auth_json_in(agent_dir)?;
     migrate_sessions_from_agent_root_in(agent_dir);
     migrate_tools_to_bin_with(agent_dir, bin_dir, output);
     migrate_keybindings_config_file_in(agent_dir);
     let deprecation_warnings = migrate_extension_system(cwd, agent_dir, output);
-    MigrationResult {
+    Ok(MigrationResult {
         migrated_auth_providers,
         deprecation_warnings,
-    }
+    })
 }

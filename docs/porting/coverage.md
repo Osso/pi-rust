@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 630, `gap` 23, `partial` 31, `todo` 162.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 631, `gap` 23, `partial` 31, `todo` 161.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -686,7 +686,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/index.ts` | 434 | 22 | todo | `crates/pi-coding-agent/src/lib.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent/src/lib.rs`; Whole frozen forwarding audit: all 388 names mapped; external root import/runtime tests pass, including lossless auth/footer values. [Trace](traceability/coding-agent-index.md). |
 | `coding-agent/src/internal-runner.ts` | 24 | 19 | todo | `crates/pi-coding-agent/src/internal_runner.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent/src/internal_runner.rs`; Mode dispatch, manifest validation, `.runner-error` file (0o600), exit code; runner bodies owned by other slices ([traceability](traceability/internal-runner.md)).; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/main.ts` | 1420 | 22 | partial | `crates/pi-coding-agent/src/main.rs`, `crates/pi-coding-agent/src/bin/pi.rs` | Supervisor-session registration and removal of detached `supervisor` dispatch/worker flag ported. Other re-pin `main.ts` changes, including `periodic-checks`, remain open ([trace](traceability/main.md)). |
-| `coding-agent/src/migrations.ts` | 377 | 9 | todo | `crates/pi-coding-agent/src/migrations.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent/src/migrations.rs`; Auth/session/tools/keybindings/commands migrations, deprecation warnings, `runMigrations`; differential over fixture agent dirs. TTY keypress wait deferred.; re-run vs 4f9e6f8a4 pending |
+| `coding-agent/src/migrations.ts` | 377 | 9 | done | `crates/pi-coding-agent/src/migrations.rs` | Re-pin 258073c32: legacy auth sources remain available until `auth.json` writes successfully; Node filesystem failures propagate; frozen/native failure+retry comparison passes. Session migration rejects non-string/empty `cwd` values. TTY keypress wait remains deferred. [Traceability](traceability/migrations.md). |
 | `coding-agent/src/modes/index.ts` | 21 | 22 | done | `crates/pi-coding-agent/src/modes/mod.rs` | Whole frozen export surface mapped; RED restores missing ModelInfo/RpcEventListener forwards.  External modes ModelInfo round-trip/listener delivery GREEN. Warning-mode clippy PASS, no changed-line warnings. [Traceability](traceability/modes-index.md). |
 | `coding-agent/src/modes/interactive/components/agent-selection-banner.ts` | 36 | 18 | done | `crates/pi-coding-agent-ui/src/modes/interactive/components/agent_selection_banner.rs` | selected-agent banner; behavioral test against the ported store; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/modes/interactive/components/agent-switcher.ts` | 269 | 19 | done | `crates/pi-coding-agent-ui/src/modes/interactive/components/agent_switcher.rs` | Tree rows, closed-agent filtering/toggle, scrolling, inactive selection; differential `agent-switcher-*` (3 cases).; re-run vs 4f9e6f8a4 pending |

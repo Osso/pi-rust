@@ -21,7 +21,7 @@ fn migrates_oauth_json_and_renames_it() {
     )
     .unwrap();
 
-    let providers = migrate_auth_to_auth_json_in(temp.path());
+    let providers = migrate_auth_to_auth_json_in(temp.path()).unwrap();
 
     assert_eq!(providers, vec!["anthropic".to_owned()]);
     assert_eq!(
@@ -44,7 +44,7 @@ fn migrates_settings_api_keys_and_removes_the_field() {
     )
     .unwrap();
 
-    let providers = migrate_auth_to_auth_json_in(temp.path());
+    let providers = migrate_auth_to_auth_json_in(temp.path()).unwrap();
 
     assert_eq!(providers, vec!["openai".to_owned()]);
     assert_eq!(
@@ -71,7 +71,7 @@ fn keeps_existing_auth_entries_and_skips_them_in_the_provider_list() {
     )
     .unwrap();
 
-    let providers = migrate_auth_to_auth_json_in(temp.path());
+    let providers = migrate_auth_to_auth_json_in(temp.path()).unwrap();
 
     assert_eq!(providers, vec!["openai".to_owned()]);
     assert_eq!(
@@ -86,7 +86,7 @@ fn invalid_auth_json_aborts_without_touching_any_file() {
     fs::write(temp.path().join("auth.json"), "{not json").unwrap();
     fs::write(temp.path().join("oauth.json"), r#"{"openai":{"refresh":"r"}}"#).unwrap();
 
-    assert!(migrate_auth_to_auth_json_in(temp.path()).is_empty());
+    assert!(migrate_auth_to_auth_json_in(temp.path()).unwrap().is_empty());
     assert_eq!(read(&temp.path().join("auth.json")), "{not json");
     assert!(temp.path().join("oauth.json").exists());
 }
@@ -96,7 +96,7 @@ fn no_providers_does_not_create_auth_json() {
     let temp = TempDir::new().unwrap();
     fs::write(temp.path().join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
 
-    assert!(migrate_auth_to_auth_json_in(temp.path()).is_empty());
+    assert!(migrate_auth_to_auth_json_in(temp.path()).unwrap().is_empty());
     assert!(!temp.path().join("auth.json").exists());
 }
 
@@ -187,7 +187,8 @@ fn keybindings_file_is_rewritten_only_when_migration_applies() {
         temp.path(),
         &temp.path().join("bin"),
         &JsString::from(temp.path().to_str().unwrap()),
-    );
+    )
+    .unwrap();
 
     assert_eq!(
         read(&path),
@@ -204,7 +205,8 @@ fn keybindings_file_is_untouched_for_malformed_or_unchanged_content() {
         temp.path(),
         &temp.path().join("bin"),
         &JsString::from(temp.path().to_str().unwrap()),
-    );
+    )
+    .unwrap();
     assert_eq!(read(&path), "[1,2]");
 
     fs::write(&path, r#"{"tui.input.submit":"enter"}"#).unwrap();
@@ -212,7 +214,8 @@ fn keybindings_file_is_untouched_for_malformed_or_unchanged_content() {
         temp.path(),
         &temp.path().join("bin"),
         &JsString::from(temp.path().to_str().unwrap()),
-    );
+    )
+    .unwrap();
     assert_eq!(read(&path), r#"{"tui.input.submit":"enter"}"#);
 }
 
@@ -232,7 +235,8 @@ fn reports_deprecated_hook_and_tool_directories() {
         &agent_dir,
         &temp.path().join("bin"),
         &JsString::from(temp.path().to_str().unwrap()),
-    );
+    )
+    .unwrap();
 
     assert_eq!(
         result.deprecation_warnings,
@@ -255,7 +259,8 @@ fn migrates_commands_directories_for_agent_and_project() {
         &agent_dir,
         &temp.path().join("bin"),
         &JsString::from(temp.path().to_str().unwrap()),
-    );
+    )
+    .unwrap();
 
     assert!(agent_dir.join("prompts/a.md").exists());
     assert!(temp.path().join(".pi/prompts").is_dir());
