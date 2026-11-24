@@ -397,15 +397,26 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
         .await;
         assert!(mode.keybindings.get_error().is_some());
         assert!(!mode.keybindings.get_keys("app.model.select").contains(&JsString::from("ctrl+y")));
+        let render_chat = || {
+            let messages: Vec<_> = mode
+                .chat_container
+                .borrow_mut()
+                .render(120)
+                .into_iter()
+                .map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim())
+                .filter(|line| !line.is_empty())
+                .collect();
+            JsString::join(messages, " ")
+        };
 
         mode.init().await.unwrap();
-        let startup = JsString::join(mode.chat_container.borrow_mut().render(120), "\n");
+        let startup = render_chat();
         assert!(startup.contains("keybindings.json error:"), "{startup:?}");
         assert!(startup.contains("using default keybindings"), "{startup:?}");
 
         mode.chat_container.borrow_mut().clear();
         mode.handle_reload_command().await;
-        let reload_error = JsString::join(mode.chat_container.borrow_mut().render(120), "\n");
+        let reload_error = render_chat();
         assert!(reload_error.contains("keybindings.json error:"), "{reload_error:?}");
         assert!(reload_error.contains("using default keybindings"), "{reload_error:?}");
         assert!(!mode.keybindings.get_keys("app.model.select").contains(&JsString::from("ctrl+y")));
@@ -415,7 +426,7 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
         mode.handle_reload_command().await;
         assert_eq!(mode.keybindings.get_error(), None);
         assert_eq!(mode.keybindings.get_keys("app.model.select"), vec!["ctrl+y"]);
-        let recovered = JsString::join(mode.chat_container.borrow_mut().render(120), "\n");
+        let recovered = render_chat();
         assert!(!recovered.contains("keybindings.json error:"), "{recovered:?}");
         mode.stop().unwrap();
     })

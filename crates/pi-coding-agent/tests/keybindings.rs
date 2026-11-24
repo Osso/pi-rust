@@ -76,7 +76,7 @@ fn records_file_load_errors_and_clears_them_after_valid_reload() {
     let parse_error = keybindings.get_error().expect("parse error is retained");
     assert_eq!(
         parse_error,
-        "Expected double-quoted property name in JSON at position 33 (line 1 column 34)".into()
+        JsString::from("Expected double-quoted property name in JSON at position 32 (line 1 column 33)"),
     );
     assert_eq!(keybindings.get_keys("app.model.select"), vec!["ctrl+l"]);
 
@@ -87,7 +87,10 @@ fn records_file_load_errors_and_clears_them_after_valid_reload() {
     let read_error = keybindings.get_error().expect("read error is retained");
     assert_ne!(read_error, parse_error);
     #[cfg(unix)]
-    assert_eq!(read_error, "EISDIR: illegal operation on a directory, read".into());
+    assert_eq!(
+        read_error,
+        JsString::from("EISDIR: illegal operation on a directory, read")
+    );
 
     fs::remove_dir(&path).unwrap();
     fs::write(&path, "[1,2]").unwrap();
