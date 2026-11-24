@@ -185,8 +185,9 @@ async fn emit_agent_end(harness: &Harness, event: pi_js_compat::js_json::JsValue
         &json!({"messages": [], "sessionContinuation": event.get("sessionContinuation")}),
     )
     .unwrap();
-    let handler = harness.extension.read().handlers.agent_end[0].clone();
-    handler.call(event, harness.context()).await.unwrap();
+    if let Some(handler) = harness.extension.read().handlers.agent_end.first().cloned() {
+        handler.call(event, harness.context()).await.unwrap();
+    }
 }
 
 async fn emit_agent_settled(harness: &Harness) {
