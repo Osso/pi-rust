@@ -641,6 +641,87 @@ async fn agent_settled_marks_provider_aborted_message() {
 }
 
 #[tokio::test]
+async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
+    use pi_coding_agent::core::extensions::types::{AgentSettledEvent, ExtensionContext};
+    use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
+
+    let idle_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let idle_capture = Arc::clone(&idle_states);
+    let settled_started = Arc::new(tokio::sync::Notify::new());
+    let started_capture = Arc::clone(&settled_started);
+    let event_order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let extension_order = Arc::clone(&event_order);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let idle_capture = Arc::clone(&idle_capture);
+        let started_capture = Arc::clone(&started_capture);
+        let extension_order = Arc::clone(&extension_order);
+        api.on_agent_settled(move |_event: AgentSettledEvent, ctx: ExtensionContext| {
+            let idle_capture = Arc::clone(&idle_capture);
+            let started_capture = Arc::clone(&started_capture);
+            let extension_order = Arc::clone(&extension_order);
+            Box::pin(async move {
+                extension_order.lock().unwrap().push("extension_start");
+                idle_capture.lock().unwrap().push(ctx.is_idle()?);
+                started_capture.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    let response: pi_ai::providers::faux::FauxResponseFactory =
+        Arc::new(|_, _, _, _| Box::pin(async { Err(pi_ai::request::CallbackError::new("provider failed")) }));
+    fixture.faux.set_responses(vec![response.into()]);
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured_events = Arc::clone(&events);
+    let public_order = Arc::clone(&event_order);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            public_order.lock().unwrap().push("public");
+        }
+        captured_events
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("session event serializes"));
+    }));
+
+    let error = fixture
+        .session
+        .prompt("fail", PromptOptions::default())
+        .await
+        .expect_err("accepted provider failure must return an error");
+    assert!(
+        error.message().to_utf8().unwrap().contains("provider failed"),
+        "error: {:?}",
+        error.message()
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(1), settled_started.notified())
+        .await
+        .expect("extension agent_settled handler started");
+
+    assert_eq!(*idle_states.lock().unwrap(), vec![true]);
+    assert_eq!(*event_order.lock().unwrap(), vec!["extension_start", "public"]);
+    let events = events.lock().unwrap();
+    let settled_events = events
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("agent_settled"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(settled_events, vec![json!({"type": "agent_settled", "aborted": false})]);
+    assert_eq!(
+        events
+            .last()
+            .and_then(|event| event.get("type"))
+            .and_then(serde_json::Value::as_str),
+        Some("agent_settled")
+    );
+    drop(events);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn steering_and_follow_up_messages_are_tracked_and_queued() {
     let fixture = fixture().await;
     let events = record_events(&fixture.session);
