@@ -76,9 +76,13 @@ async function main(): Promise<void> {
 	const units = (text: string): number[] =>
 		Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
 	const snapshot = (): number[][] =>
-		editor
-			.render(40)
-			.map((line: string) => units(line.replace(/\x1b\[[0-9;]*m/g, "")));
+		editor.render(40).map((line: string) =>
+			units(
+				line
+					.replace(/\x1b\[[0-9;]*m/g, "")
+					.replace(/pi-extension-editor-\d+\.md/g, "pi-extension-editor-<time>.md"),
+			),
+		);
 	const before = snapshot();
 	editor.handleInput("\x07");
 	events.push("input-returned");
