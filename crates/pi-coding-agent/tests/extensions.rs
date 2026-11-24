@@ -1041,7 +1041,7 @@ fn test_model(id: &str) -> Model {
 
 #[test]
 fn boxed_before_provider_request_event_preserves_tagged_json_shape() {
-    let payload = pi_js_compat::js_json::from_value(&json!({"model":"model-a","tools":[]})).unwrap();
+    let payload = JsValue::from(json!({"model":"model-a","tools":[]}));
     let event = ExtensionEvent::BeforeProviderRequest(Box::new(BeforeProviderRequestEvent {
         payload: payload.clone(),
         model: test_model("model-a"),
