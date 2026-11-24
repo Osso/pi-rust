@@ -17,7 +17,7 @@ const PARENT_PROMPT: &str = "Spawn a worker";
 const CHILD_PROMPT: &str = "Work until closed";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ProviderEvent {
     ChildPending,
     ChildDisconnected,
@@ -275,17 +275,20 @@ async fn wait_for_rpc(
     }
 }
 
-async fn wait_for_provider_event(receiver: &mut UnboundedReceiver<ProviderEvent>, expected: ProviderEvent) {
-    loop {
+async fn wait_for_provider_events(receiver: &mut UnboundedReceiver<ProviderEvent>, expected: &[ProviderEvent]) {
+    let mut remaining = expected.to_vec();
+    while !remaining.is_empty() {
         let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv())
             .await
-            .unwrap_or_else(|_| panic!("timed out waiting for provider event {expected:?}"))
+            .unwrap_or_else(|_| panic!("timed out waiting for provider events {remaining:?}"))
             .expect("provider server remains active");
-        match event {
-            ProviderEvent::Unexpected(request) => panic!("unexpected provider request: {request}"),
-            event if event == expected => return,
-            _ => {}
+        if let ProviderEvent::Unexpected(request) = event {
+            panic!("unexpected provider request: {request}");
         }
+        let Some(index) = remaining.iter().position(|expected| expected == &event) else {
+            panic!("unexpected provider event while waiting for {remaining:?}: {event:?}");
+        };
+        remaining.remove(index);
     }
 }
 
@@ -445,9 +448,16 @@ async fn spawn_worker_and_wait_for_child(
     process
         .send(json!({"type":"prompt","id":"spawn","message":PARENT_PROMPT}))
         .await;
-    wait_for_provider_event(provider_events, ProviderEvent::ChildPending).await;
     let response = process.wait_for_response("spawn").await;
     assert_eq!(response["success"], true);
+    wait_for_provider_events(
+        provider_events,
+        &[ProviderEvent::ChildPending, ProviderEvent::ParentFinished],
+    )
+    .await;
+    process
+        .wait_for("parent agent end", |value| value["type"] == "agent_end")
+        .await;
     assert!(is_process_identity_alive(process_identity));
     assert_no_early_provider_event(provider_events);
 }
@@ -501,11 +511,7 @@ async fn delete_session_and_close_child(
         .await;
     let response = process.wait_for_response("delete").await;
     assert_eq!(response["success"], true);
-    wait_for_provider_event(provider_events, ProviderEvent::ChildDisconnected).await;
-    wait_for_provider_event(provider_events, ProviderEvent::ParentFinished).await;
-    process
-        .wait_for("parent agent end", |value| value["type"] == "agent_end")
-        .await;
+    wait_for_provider_events(provider_events, &[ProviderEvent::ChildDisconnected]).await;
 }
 
 fn assert_session_tree_deleted(control_db: &str, parent: &Path, child: &Path) {
