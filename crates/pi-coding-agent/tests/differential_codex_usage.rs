@@ -69,6 +69,7 @@ fn auth_for(provider: &str, token: &str) -> Option<pi_js_compat::js_json::JsObje
 async fn load(runtime: &ExtensionRuntime, fetch: Arc<StubFetch>, bridge: Option<JsValue>) -> Extension {
     let options = pi_coding_agent::bundled_extensions::codex_usage::CodexUsageOptions {
         fetch: Some(fetch as Arc<dyn pi_ai::request::Fetch>),
+        agent_dir: None,
     };
     support::extension(runtime, "/repo", "<first-party:codex-usage>", move |pi| {
         if let Some(bridge) = bridge {

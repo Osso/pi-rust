@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -299,6 +300,59 @@ async fn project_refusal_spawn_error_and_abort_use_private_children() {
     .await
     .unwrap();
     assert_eq!(result.is_error, Some(true));
+}
+
+#[tokio::test]
+async fn abort_escalates_to_sigkill_for_child_ignoring_sigterm() {
+    let temp = tempfile::tempdir().unwrap();
+    let (agent, _) = fixture(temp.path());
+    let script = temp.path().join("stubborn_child.py");
+    std::fs::write(
+        &script,
+        "import os, signal, time\nwith open('stubborn.pid', 'w') as f: f.write(str(os.getpid()))\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nfor event in ('null', '[]', '17'): print(event, flush=True)\ntime.sleep(120)\n",
+    )
+    .unwrap();
+    let runner = runner(
+        temp.path(),
+        agent,
+        PathBuf::from("python3"),
+        vec![script.to_str().expect("fixture script path must be UTF-8").to_owned()],
+        Arc::new(Ui::default()),
+    )
+    .await;
+    let tool = runner.get_tool_definition("subagent").unwrap();
+    let controller = pi_js_compat::abort::AbortController::new();
+    let signal = controller.signal();
+    let trigger = controller.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        trigger.abort(None);
+    });
+    let execution = tokio::time::timeout(
+        Duration::from_secs(8),
+        (tool.execute)(
+            "fixture".into(),
+            JsValue::from(json!({"agent":"scout","task":"ignore termination"})),
+            Some(signal),
+            None,
+            Some(runner.create_context()),
+        ),
+    )
+    .await;
+    if execution.is_err()
+        && let Ok(pid) = std::fs::read_to_string(temp.path().join("stubborn.pid"))
+        && let Ok(pid) = pid.parse::<i32>()
+        && let Some(pid) = rustix::process::Pid::from_raw(pid)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    let error = execution
+        .expect("aborted child must exit after SIGKILL escalation")
+        .unwrap_err();
+    assert_eq!(error.message, "Subagent was aborted");
+    let pid = std::fs::read_to_string(temp.path().join("stubborn.pid")).unwrap();
+    let process_path = PathBuf::from(format!("/proc/{pid}"));
+    assert!(!process_path.exists(), "child process {pid} must be reaped");
 }
 
 #[tokio::test]
