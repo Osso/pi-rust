@@ -3042,8 +3042,7 @@ async fn child_spawn_does_not_mirror_lifecycle_notifications_into_the_child_mail
             json!({"prompt": "work"}),
             None,
             None,
-            Some(ctx),
-            None
+            Some(ctx)
         )
         .await
         .is_err(),
