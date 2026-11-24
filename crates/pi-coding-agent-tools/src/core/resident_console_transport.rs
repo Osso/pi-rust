@@ -307,6 +307,10 @@ async fn handle_line<Entry, Event>(
         state.send_error(sender, "invalid_message", "Invalid resident console message", None);
         return;
     };
+    if message.as_object().is_none() {
+        state.send_error(sender, "invalid_message", "Invalid resident console message", None);
+        return;
+    }
     match message["type"].as_string() {
         Some(kind) if kind == "attach" || kind == "probe" => {
             if !validate_request(state, sender, &message) {
@@ -732,6 +736,10 @@ where
         state.finish(Some("Invalid resident console response".into()));
         return;
     };
+    if message.as_object().is_none() {
+        state.finish(Some("Invalid resident console response".into()));
+        return;
+    }
     match message["type"].as_string() {
         Some(kind) if kind == "event" && message["sequence"].as_u64().is_some() && message.get("event").is_some() => {
             let Ok(event) = js_json::from_value::<Event>(&message["event"]) else {
