@@ -4,6 +4,7 @@ import {
 	closeSync,
 	copyFileSync,
 	existsSync,
+	mkdirSync,
 	openSync,
 	readFileSync,
 	readlinkSync,
@@ -26,6 +27,24 @@ if (process.version !== reference.nodeVersion)
 	);
 const source = process.argv[2];
 if (!source) throw new Error("coding-agent source root required");
+
+function isolateSystemdUserEnvironment(root: string): void {
+	if (process.platform !== "linux") return;
+	const bin = join(root, "private-systemctl-bin");
+	mkdirSync(bin, { recursive: true });
+	const marker = join(root, "systemctl-arguments.txt");
+	const executable = join(bin, "systemctl");
+	writeFileSync(
+		executable,
+		String.raw`#!/bin/sh
+printf '%s' "$*" > "$PI_TEST_SYSTEMCTL_ARGUMENTS"
+exit 0
+`,
+	);
+	chmodSync(executable, 0o755);
+	process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+	process.env.PI_TEST_SYSTEMCTL_ARGUMENTS = marker;
+}
 const { AgentSessionRuntime } = await import(
 	pathToFileURL(`${source}/core/agent-session-runtime.ts`).href
 );
@@ -92,8 +111,9 @@ async function proveStdioExec(
 			await restartCurrentProcess(request, {
 				argv: [process.execPath, "X".repeat(200000)],
 				execArgv: [],
+				managerEnvironment: () => ({}),
 			});
-		else await restartCurrentProcess(request);
+		else await restartCurrentProcess(request, { managerEnvironment: () => ({}) });
 	} catch (error) {
 		const native = error as Error & {
 			code?: string;
@@ -240,7 +260,7 @@ async function proveUnobservedSpawnError(
 	chmodSync(process.execPath, 0o600);
 	const code = await spawnSelfRestart(
 		{ sessionFile: join(root, "session.jsonl") },
-		{ waitForExit: false },
+		{ waitForExit: false, managerEnvironment: () => ({}) },
 	);
 	writeFileSync(join(root, "returned.json"), JSON.stringify({ code }));
 	await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -291,10 +311,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 		}),
 	);
 	if (request.operation === "spawn-default") {
-		const code = await spawnSelfRestart({
-			sessionFile: manager.getSessionFile(),
-			prompt: JSON.stringify(proof),
-		});
+		const code = await spawnSelfRestart(
+			{
+				sessionFile: manager.getSessionFile(),
+				prompt: JSON.stringify(proof),
+			},
+			{ managerEnvironment: () => ({}) },
+		);
 		if (code !== 0) throw new Error(`source default spawn exited ${code}`);
 		process.exit(0);
 	}
@@ -319,6 +342,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			throw new Error("unexpected runtime factory");
 		},
 	);
+	isolateSystemdUserEnvironment(request.root);
 	await runtime.restart({ notice: JSON.stringify(proof), process: true });
 	throw new Error("source default process restarter returned");
 }

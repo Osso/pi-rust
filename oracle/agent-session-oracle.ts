@@ -207,7 +207,7 @@ async function run(request) {
 						"manual-cancel-events",
 						"auto-cancel-events",
 					].includes(request.operation)
-						? { thresholdPercent: 50, reserveTokens: 0 }
+						? { thresholdTokens: 500, reserveTokens: 0 }
 						: {}),
 				},
 			})

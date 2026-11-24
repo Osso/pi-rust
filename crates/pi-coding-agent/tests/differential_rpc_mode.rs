@@ -821,12 +821,10 @@ fn rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state() {
 }
 
 #[test]
-fn rpc_extension_shutdown_request_is_checked_after_the_next_command() {
+fn rpc_extension_shutdown_request_exits_after_prompt_finishes() {
     let (mut session, _root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"shutdownCommand":true}"#)]);
     session.send_both(r#"{"id":"shutdown","type":"prompt","message":"/rpc-shutdown-fixture"}"#);
     let (source, native) = session.response("shutdown");
-    session.assert_same(&source, &native);
-    let (source, native) = session.command(json!({"id":"exit-state","type":"get_state"}));
     session.assert_same(&source, &native);
     let normalizer = session.normalizer;
     let (source, source_code, source_error) = session.ts.finish_with_exit_deadline(std::time::Duration::from_secs(10));
