@@ -55,11 +55,21 @@ force `trueColor` capabilities and initialize the `dark` theme.
 | Sandbox scope cycle global→project→session and per-scope selection | `SandboxScope::next` + `selected_index_for_scope` | differential `sandbox-*` |
 | Sandbox session "inherit" option | `SESSION_INHERIT_OPTION` | differential `sandbox-session-override` |
 | Trust saved/inherited decision detection | `is_saved_option`, `format_decision` | differential `trust-*` |
-| User-message scrolling window and truncation | `UserMessageList::render` | differential `user-message-narrow` |
+| User-message scrolling window and text truncation | `UserMessageList::render` | differential `user-message-narrow` |
+| User-message position metadata fits terminal width | `UserMessageList::render` | `tests/components.rs::user_message_metadata_fits_the_available_width` |
 | Empty user-message auto-cancel (100 ms) | `poll_auto_cancel` | `tests/components.rs` |
 | Extension countdown title updates | `CountdownTimer` + `set_text` | `tests/components.rs` |
 | Extension `app.tools.expand` toggle | `on_toggle_tools_expanded` | `tests/components.rs` |
+| Extension long-list window and scrolled position label | `ExtensionSelectorComponent::update_list` | `tests/components.rs::extension_selector_windows_long_option_lists_around_the_selection` |
 | Search: quoted phrases, unclosed quotes, regex mode, name filter, recent/relevance/threaded | `parse_search_query`, `match_session`, `filter_and_sort_sessions` | differential search oracle (21 cases) |
+
+## Re-pin 258073c32
+
+The extension selector displays at most 10 options, centers the selected option
+when possible, and displays `(selected/total)` only when the list is windowed.
+The user-message selector truncates its `Message N of M` metadata with the same
+terminal width used to render each message. Native boundary tests cover long,
+short, empty, scrolled and narrow cases.
 
 ## Behavioral notes / deviations
 

@@ -18,7 +18,9 @@ use pi_coding_agent::modes::interactive::components::session_selector_search::{
     NameFilter, SortMode, filter_and_sort_sessions, has_session_messages, has_session_name, match_session,
     parse_search_query,
 };
-use pi_coding_agent::modes::interactive::components::user_message_selector::UserMessageSelectorComponent;
+use pi_coding_agent::modes::interactive::components::user_message_selector::{
+    UserMessageItem, UserMessageSelectorComponent,
+};
 use pi_coding_agent::modes::interactive::theme::{load_theme_from_path, set_theme_instance};
 use pi_tui::keybindings::{KeybindingsManager, set_keybindings, tui_keybindings};
 use pi_tui::tui::Component;
@@ -333,6 +335,114 @@ fn extension_selector_toggles_tools_on_expand_keybinding() {
     assert_eq!(toggles.get(), 1);
 
     set_keybindings(KeybindingsManager::new(tui_keybindings(), Vec::new()));
+}
+
+fn extension_options(selector: &mut ExtensionSelectorComponent) -> Vec<JsString> {
+    selector
+        .render(80)
+        .iter()
+        .map(pi_tui::utils::strip_terminal_sequences)
+        .filter(|line| line.contains("option-"))
+        .collect()
+}
+
+#[test]
+fn extension_selector_windows_long_option_lists_around_the_selection() {
+    install_dark_theme();
+    set_keybindings(KeybindingsManager::new(tui_keybindings(), Vec::new()));
+    let options = (1..=15)
+        .map(|index| JsString::from(format!("option-{index}")))
+        .collect();
+    let mut selector = ExtensionSelectorComponent::new(
+        &JsString::from("Choose"),
+        options,
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        ExtensionSelectorOptions::default(),
+    );
+
+    let visible = extension_options(&mut selector);
+    assert_eq!(visible.len(), 10);
+    assert!(visible[0].contains("option-1"));
+    assert!(visible[9].contains("option-10"));
+    for _ in 0..7 {
+        selector.handle_input(&JsString::from("\u{1b}[B"));
+    }
+    let visible = extension_options(&mut selector);
+    assert_eq!(visible.len(), 10);
+    assert!(visible[0].contains("option-3"));
+    assert!(visible[9].contains("option-12"));
+    assert!(visible.iter().any(|line| line.contains("→ option-8")));
+    for _ in 0..7 {
+        selector.handle_input(&JsString::from("\u{1b}[B"));
+    }
+    let visible = extension_options(&mut selector);
+    assert_eq!(visible.len(), 10);
+    assert!(visible[0].contains("option-6"));
+    assert!(visible[9].contains("option-15"));
+    assert!(visible.iter().any(|line| line.contains("→ option-15")));
+}
+
+#[test]
+fn extension_selector_short_and_empty_lists_have_no_scroll_indicator() {
+    install_dark_theme();
+    let mut short = ExtensionSelectorComponent::new(
+        &JsString::from("Choose"),
+        vec![
+            JsString::from("option-1"),
+            JsString::from("option-2"),
+            JsString::from("option-3"),
+        ],
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        ExtensionSelectorOptions::default(),
+    );
+    assert_eq!(extension_options(&mut short).len(), 3);
+    let short_lines = short
+        .render(80)
+        .iter()
+        .map(pi_tui::utils::strip_terminal_sequences)
+        .collect::<Vec<_>>();
+    assert!(!short_lines.iter().any(|line| line.contains("(1/3)")));
+
+    let mut empty = ExtensionSelectorComponent::new(
+        &JsString::from("Choose"),
+        Vec::new(),
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        ExtensionSelectorOptions::default(),
+    );
+    let empty_lines = empty
+        .render(80)
+        .iter()
+        .map(pi_tui::utils::strip_terminal_sequences)
+        .collect::<Vec<_>>();
+    assert!(empty_lines.iter().all(|line| !line.contains("→")));
+}
+
+#[test]
+fn user_message_metadata_fits_the_available_width() {
+    install_dark_theme();
+    let messages = (0..12)
+        .map(|index| UserMessageItem {
+            id: JsString::from(format!("m{index}")),
+            text: JsString::from(format!("Message text {index}")),
+        })
+        .collect();
+    let selector = UserMessageSelectorComponent::new(messages, Rc::new(|_| {}), Rc::new(|| {}), None);
+    let list = selector.get_message_list();
+    let rendered = list
+        .borrow_mut()
+        .render(12)
+        .iter()
+        .map(pi_tui::utils::strip_terminal_sequences)
+        .collect::<Vec<_>>();
+    let metadata = rendered
+        .iter()
+        .find(|line| line.starts_with("  Message ") && line.contains(" of "))
+        .expect("message metadata line");
+
+    assert!(metadata.len() <= 12, "metadata exceeds width: {metadata:?}");
 }
 
 #[test]
