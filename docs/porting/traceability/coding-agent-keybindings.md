@@ -1,6 +1,6 @@
 # Coding-agent keybindings
 
-Source: common pin `4f9e6f8a4`, `coding-agent/src/core/keybindings.ts`, all 444 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
+Source: current pin `258073c32`, `coding-agent/src/core/keybindings.ts`, all 455 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
 
 ## Whole-module map (2026-10-25)
 
@@ -9,9 +9,9 @@ Source: common pin `4f9e6f8a4`, `coding-agent/src/core/keybindings.ts`, all 444 
 | `AppKeybindings`, `AppKeybinding`, `KEYBINDINGS`, type reexports | App catalog layered after the TUI definitions; existing native key/config types | Complete ordered exported definition/default/description differential; background and agent-slot units |
 | Legacy table; `migrateKeybindingsConfig` renamed/unchanged/collision branches | `keybinding_name_migrations`, `migrate_keybindings_config` | Five concrete source migration fixtures; explicit namespaced value wins; values retained |
 | `orderKeybindingsConfig` known order, extras, JS numeric enumeration | `order_keybindings_config`, native UTF-16 comparison and JS object enumeration | Exact source entries for known/unknown/alphabetic/numeric ids; existing raw app-keybinding corpus |
-| `isRecord`, `toKeybindingsConfig`, `loadRawConfig`, `loadFromFile` | Existing object/string/string-array filter, lossless JSON loader and source catch behavior | Four source load cases: legacy/mixed/malformed/missing file; existing raw file fixtures |
+| `isRecord`, `toKeybindingsConfig`, `loadRawConfig`, `loadFromFile` | Existing object/string/string-array filter, lossless JSON loader and retained read/parse/non-object error state | Four source load cases: legacy/mixed/malformed/missing file; focused native manager test covers parse/read/non-object errors and recovery |
 | Constructor, `create(agentDir)`, config path, `getEffectiveConfig` | Manager around the existing shared TUI authority; Node path join and config-dir authority | Full loaded effective-id/key order snapshots; file-loading units |
-| `reload` with/without config path | Reload current file through the same TUI manager; no-path return | Eight source/native snapshots: new override, conflicting legacy override, deletion, duplicate/empty overrides; user/effective/conflict/match results and final unchanged file bytes |
+| `reload` with/without config path | Reload current file through the same TUI manager; no-path return; update the shared load-error state | Eight source/native snapshots: new override, conflicting legacy override, deletion, duplicate/empty overrides; user/effective/conflict/match results and final unchanged file bytes; startup/reload warning regression is written and awaits its focused run |
 | Inherited matching/conflict/user/resolved behavior | Delegated to the mapped TUI authority | Reload snapshots plus underlying registry proofs; scalar/array JS key unions normalize to native key lists |
 
 RED: `/tmp/repin-interactive-2-proof/keybindings-red.log` exposes the extra native `app.message.copy` id. Expanded RED `keybindings-definitions-red.log` compares the actual exported data, including every visible description. The port removes that old-only definition/action, the clipboard description suffix and the obsolete macOS fold/unfold ordering branch. Parent confirmed that old-only feature removal is the re-pin rule; `/copy` is unchanged. GREEN `keybindings-green.log` covers complete definitions, five migrations, four file loads and eight reload snapshots.
@@ -47,6 +47,10 @@ KeybindingsManager::create accepts Option<&JsString>; stored config_path remains
 Frozen default app keybindings omit app.message.copy; remove that extra native default. The loaded-config differential was RED on precisely that extra action ID. Explicit user mappings remain governed by the existing manager.
 
 Gap: Windows suspend/paste defaults are not executed on this Linux host; malformed UTF-8 configuration files and prototype-inherited lookups are pathological/runtime-oddity exclusions under the user-observable policy. No new proof matrix or carrier is introduced for them.
+
+## Retained load errors (re-pin `258073c32`)
+
+Source `KeybindingsManager.loadError` survives file read, JSON parse and non-object failures, and `getError()` exposes the latest result after startup or reload. Native `KeybindingsManager` now retains that error across manager clones so the existing interactive reload path can report it without changing the TUI registry representation. Defaults remain active after failure; a successful reload clears the error. The filesystem-backed startup/reload test is written and awaiting its focused run.
 
 ## File decoding (compat re-audit 2026-10-26)
 

@@ -52,6 +52,38 @@ fn defaults_bash_backgrounding_and_agent_slots() {
 }
 
 #[test]
+fn records_file_load_errors_and_clears_them_after_valid_reload() {
+    let temp = TempDir::new().unwrap();
+    let path = temp.path().join("keybindings.json");
+    fs::write(&path, r#"{ "app.model.select": "ctrl+y", }"#).unwrap();
+    let keybindings = KeybindingsManager::create(Some(&JsString::from(
+        temp.path().to_str().expect("fixture path must be UTF-8"),
+    )))
+    .unwrap();
+    let parse_error = keybindings.get_error().expect("parse error is retained");
+    assert!(parse_error.to_utf8().unwrap().contains("JSON"));
+    assert_eq!(keybindings.get_keys("app.model.select"), vec!["ctrl+l"]);
+
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let mut reloader = keybindings.clone();
+    reloader.reload();
+    let read_error = keybindings.get_error().expect("read error is retained");
+    assert_ne!(read_error, parse_error);
+
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, "[1,2]").unwrap();
+    reloader.reload();
+    assert_eq!(keybindings.get_error(), Some("expected a JSON object".into()));
+    assert_eq!(keybindings.get_keys("app.model.select"), vec!["ctrl+l"]);
+
+    fs::write(&path, r#"{ "app.model.select": "ctrl+y" }"#).unwrap();
+    reloader.reload();
+    assert_eq!(keybindings.get_error(), None);
+    assert_eq!(keybindings.get_keys("app.model.select"), vec!["ctrl+y"]);
+}
+
+#[test]
 fn reload_rereads_the_keybindings_file() {
     let temp = TempDir::new().unwrap();
     let path = temp.path().join("keybindings.json");

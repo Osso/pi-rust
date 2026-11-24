@@ -1,12 +1,13 @@
 # Coding-agent keybindings
 
-Match the user-visible catalog, migration and file-loading behavior of frozen `coding-agent/src/core/keybindings.ts` at `4f9e6f8a4`. [Module map](../porting/traceability/coding-agent-keybindings.md).
+Match the user-visible catalog, migration and file-loading behavior of frozen `coding-agent/src/core/keybindings.ts` at `258073c32`. [Module map](../porting/traceability/coding-agent-keybindings.md).
 
 ## What it must do
 
 - [x] Expose the complete frozen ordered TUI/app catalog with exact default keys and visible descriptions; do not add an `app.message.copy` action. Tree fold/unfold ordering is platform-independent.
 - [x] Rename legacy keys, preserve an explicitly configured namespaced value, retain unknown extra values and order keys like JavaScript objects.
 - [x] Load valid string/array overrides; absent, malformed or non-object files produce empty overrides as in the frozen loader.
+- [ ] Retain read, parse and non-object load errors; show the `keybindings.json error: …; using default keybindings` message on interactive startup and reload, then clear it when a later reload succeeds.
 - [x] Reload current file contents, including deletion and repeated keys, through the same registry. Without a configured file path, reload keeps existing bindings.
 - [x] Preserve source conflict ordering and key matching; never rewrite the configuration file while loading or migrating it in memory.
 
@@ -28,7 +29,7 @@ Match the user-visible catalog, migration and file-loading behavior of frozen `c
 
 ## Known gaps (current cycle)
 
-No realistic POSIX behavior gap is identified in this module. Excluded inputs/platforms are recorded once in the module map.
+- [ ] Verify retained keybindings load errors and interactive startup/reload warnings for the current re-pin.
 
 ## Out of scope
 
