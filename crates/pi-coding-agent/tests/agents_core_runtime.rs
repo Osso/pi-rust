@@ -315,14 +315,36 @@ fn seed_child_named(
     transcript_session: &str,
     display_name: &str,
 ) -> AgentSnapshot {
+    seed_child_named_under_parent(store, test, id, transcript_session, display_name, "main".into(), false)
+}
+
+fn seed_consultation(
+    store: &Arc<MultiAgentStore>,
+    test: &TestDir,
+    id: &str,
+    transcript_session: &str,
+    parent_id: JsString,
+) -> AgentSnapshot {
+    seed_child_named_under_parent(store, test, id, transcript_session, "Consultation", parent_id, true)
+}
+
+fn seed_child_named_under_parent(
+    store: &Arc<MultiAgentStore>,
+    test: &TestDir,
+    id: &str,
+    transcript_session: &str,
+    display_name: &str,
+    parent_id: JsString,
+    explore_consultation: bool,
+) -> AgentSnapshot {
     let coordinator =
         pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(store)
             .expect("coordinator");
-    let prepared = coordinator
+    let mut prepared = coordinator
         .prepare_child(
             &pi_coding_agent::core::lifecycle_coordinator::PrepareChildCommandInput {
                 spawn: pi_coding_agent::core::multi_agent_store::SpawnAgent {
-                    parent_id: Some("main".to_owned().into()),
+                    parent_id: Some(parent_id),
                     display_name: display_name.to_owned().into(),
                     agent_type: "explore".into(),
                     origin: None,
@@ -349,6 +371,9 @@ fn seed_child_named(
             },
         )
         .unwrap();
+    if explore_consultation {
+        pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation(&mut prepared);
+    }
     let created = coordinator
         .commit_running_child(
             &prepared,
@@ -1281,19 +1306,18 @@ async fn child_shutdown_does_not_invalidate_shared_parent_dispatches() {
 
 #[test]
 fn explore_consultation_marker_round_trips_through_frozen_typescript() {
-    use pi_coding_agent::bundled_extensions::agents_core::shared::{
-        is_explore_consultation, mark_explore_consultation,
-    };
+    use pi_coding_agent::bundled_extensions::agents_core::shared::is_explore_consultation;
 
     let test = test_dir();
     let store = store_with_persistence(&test);
     let requester = seed_child(&store, &test, "requester", "requester-session");
-    let mut native = seed_child(&store, &test, "native-consultation", "native-consultation-session");
-    native.parent_id = Some(requester.id.clone());
-    mark_explore_consultation(&mut native);
-    store
-        .publish_lifecycle_coordinator_snapshot(&native)
-        .expect("persist Rust consultation");
+    let native = seed_consultation(
+        &store,
+        &test,
+        "native-consultation",
+        "native-consultation-session",
+        requester.id.clone(),
+    );
 
     let mut ts = repin_oracle::TsOracle::spawn(
         "agents-core-repin-oracle.ts",
@@ -1322,6 +1346,7 @@ fn explore_consultation_marker_round_trips_through_frozen_typescript() {
         "action": "write",
         "db": test.control_db_path,
         "sessionPath": test.session_path,
+        "ownerSessionId": test.session_id,
         "agent": source_agent,
     }));
     assert_eq!(source_write["ok"], json!(true), "{source_write:?}");
@@ -1928,17 +1953,13 @@ async fn cancellation_uses_configured_timeout_and_propagates_dispatch_failure() 
 
 #[tokio::test]
 async fn recovery_resumes_explore_consultation_with_persisted_marker() {
-    use pi_coding_agent::bundled_extensions::agents_core::shared::{
-        AttachedSessionFactory, is_explore_consultation, mark_explore_consultation,
-    };
+    use pi_coding_agent::bundled_extensions::agents_core::shared::{AttachedSessionFactory, is_explore_consultation};
     use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{RecoverAgentsInput, recover_agents};
 
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
-    let mut agent = seed_child(&store, &test, "consultation", "saved-consultation");
-    mark_explore_consultation(&mut agent);
-    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    let agent = seed_consultation(&store, &test, "consultation", "saved-consultation", "main".into());
     let identity = pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::runtime_process_identity();
     pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
         &test.control_db_path,
@@ -3623,11 +3644,7 @@ async fn wait_agent_excludes_explore_consultations_before_and_after_completion()
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let handles = create_multi_agent_runtime_handles();
-    let mut consultation = seed_child(&store, &test, "consultation", "consultation-session");
-    pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation(&mut consultation);
-    store
-        .publish_lifecycle_coordinator_snapshot(&consultation)
-        .expect("persist active consultation");
+    let mut consultation = seed_consultation(&store, &test, "consultation", "consultation-session", "main".into());
 
     let active_wait = wait_agents(&store, &handles, None, Some(&ctx))
         .await

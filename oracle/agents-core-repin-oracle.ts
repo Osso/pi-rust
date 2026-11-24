@@ -435,39 +435,57 @@ async function readExploreConsultationMarker(request: Request): Promise<unknown>
 	if (typeof request.db !== "string" || typeof request.sessionPath !== "string" || typeof request.agentId !== "string") {
 		throw new Error("explore marker read requires db, sessionPath, and agentId strings");
 	}
-	const { readMultiAgentState } = await load<{
-		readMultiAgentState(db: string, sessionPath: string): { agents: Array<Record<string, unknown>> } | undefined;
+	const { readMultiAgentAgent } = await load<{
+		readMultiAgentAgent(
+			db: string,
+			sessionPath: string,
+			agentId: string,
+		): Record<string, unknown> | undefined;
 	}>("../../../src/core/session-control-db.ts");
-	const state = readMultiAgentState(request.db, request.sessionPath);
-	return state?.agents.find((agent) => agent.id === request.agentId) ?? null;
+	return readMultiAgentAgent(request.db, request.sessionPath, request.agentId) ?? null;
 }
 
 async function writeExploreConsultationMarker(request: Request): Promise<unknown> {
-	if (typeof request.db !== "string" || typeof request.sessionPath !== "string") {
-		throw new Error("explore marker write requires db and sessionPath strings");
+	if (
+		typeof request.db !== "string" ||
+		typeof request.sessionPath !== "string" ||
+		typeof request.ownerSessionId !== "string"
+	) {
+		throw new Error("explore marker write requires database, session, and owner IDs");
 	}
 	if (!request.agent || typeof request.agent !== "object") {
 		throw new Error("explore marker write requires an agent object");
 	}
-	const { SessionManager } = await load<{
-		SessionManager: {
-			open(path: string): { setMetadataControlDbPath(db: string): void };
-		};
-	}>("../../../src/core/session-manager.ts");
-	const { MultiAgentStore } = await load<{
-		MultiAgentStore: new () => {
-			setPersistenceSessionManager(manager: unknown): void;
-			restoreFromSessionManager(manager: unknown): void;
-			publishLifecycleCoordinatorSnapshot(agent: unknown): void;
-		};
-	}>("../../../src/core/multi-agent-store.ts");
-	const manager = SessionManager.open(request.sessionPath);
-	manager.setMetadataControlDbPath(request.db);
-	const store = new MultiAgentStore();
-	store.setPersistenceSessionManager(manager);
-	store.restoreFromSessionManager(manager);
-	store.publishLifecycleCoordinatorSnapshot(request.agent);
-	return readExploreConsultationMarker(request);
+	const agent = request.agent as Record<string, unknown>;
+	if (typeof agent.id !== "string") {
+		throw new Error("explore marker write requires an agent ID");
+	}
+	const { createMultiAgentChildWithRuntimeOwnership } = await load<{
+		createMultiAgentChildWithRuntimeOwnership(
+			db: string,
+			input: {
+				agent: object;
+				agentId: string;
+				nowIso: string;
+				owner: { sessionId: string; agentId: string | null };
+				processIdentity: { pid: number; startTimeTicks: number };
+				sessionPath: string;
+			},
+		): { ok: boolean; error?: string };
+	}>("../../../src/core/session-control-db.ts");
+	const { readProcessIdentity } = await load<{
+		readProcessIdentity(pid: number): { pid: number; startTimeTicks: number };
+	}>("../../../src/core/runtime-process.ts");
+	const result = createMultiAgentChildWithRuntimeOwnership(request.db, {
+		agent,
+		agentId: agent.id,
+		nowIso: new Date().toISOString(),
+		owner: { sessionId: request.ownerSessionId, agentId: null },
+		processIdentity: readProcessIdentity(process.pid),
+		sessionPath: request.sessionPath,
+	});
+	if (!result.ok) throw new Error(`Source consultation creation failed: ${result.error}`);
+	return readExploreConsultationMarker({ ...request, agentId: agent.id });
 }
 
 async function runExploreConsultationMarker(request: Request): Promise<unknown> {
