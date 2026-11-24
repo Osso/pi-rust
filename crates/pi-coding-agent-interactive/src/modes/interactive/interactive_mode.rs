@@ -114,7 +114,7 @@ use crate::modes::interactive::interactive_root_compositor::{
 };
 use crate::modes::interactive::login_options::get_login_provider_options;
 use crate::modes::interactive::login_options::get_logout_provider_options;
-use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates};
+use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates, list_selectable_models};
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with_error_handler};
 use crate::utils::git::parse_git_url;
@@ -5712,14 +5712,8 @@ impl InteractiveMode {
                 let session = self.session();
                 slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
                     let scoped = session.scoped_models();
-                    let models: Vec<Model> = if scoped.is_empty() {
-                        session
-                            .model_registry()
-                            .get_available()
-                            .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error))
-                    } else {
-                        scoped.into_iter().map(|scoped| scoped.model).collect()
-                    };
+                    let models = list_selectable_models(session.model_registry(), &scoped)
+                        .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
                     model_argument_completions(&models, prefix)
                 }));
             }
@@ -8413,12 +8407,9 @@ impl InteractiveMode {
     fn get_model_candidates(&self) -> Result<Vec<Model>, CallbackError> {
         let session = self.resolve_viewed_session_target()?;
         let scoped = session.scoped_models();
-        if !scoped.is_empty() {
-            return Ok(scoped.into_iter().map(|scoped| scoped.model).collect());
-        }
         // Frozen5965 is outside the getter-only catch at5966–5969.
         session.model_registry().refresh()?;
-        Ok(session.model_registry().get_available().unwrap_or_default()) // Frozen registry-only catch.
+        Ok(list_selectable_models(session.model_registry(), &scoped).unwrap_or_default()) // Frozen registry-only catch.
     }
 
     fn show_model_selector(&self, initial_search: Option<&JsString>) -> Result<(), CallbackError> {
@@ -15239,6 +15230,144 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn model_completions_and_exact_lookup_share_selectable_models() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let temp = tempfile::tempdir().unwrap();
+                let models_path = temp.path().join("models.json");
+                let models_config = |disabled: &[&str]| {
+                    serde_json::json!({
+                        "providers": {
+                            "faux": {
+                                "api": "openai-completions",
+                                "baseUrl": "https://fixture.invalid/v1",
+                                "apiKey": "fixture-key",
+                                "disabledModels": disabled,
+                                "models": [
+                                    {
+                                        "id": "faux-1",
+                                        "name": "Faux Model",
+                                        "reasoning": true,
+                                        "input": ["text"],
+                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                                        "contextWindow": 4096,
+                                        "maxTokens": 1024
+                                    },
+                                    {
+                                        "id": "faux-2",
+                                        "name": "Blocked Model",
+                                        "reasoning": false,
+                                        "input": ["text"],
+                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                                        "contextWindow": 4096,
+                                        "maxTokens": 1024
+                                    }
+                                ]
+                            }
+                        }
+                    })
+                };
+                std::fs::write(&models_path, models_config(&[]).to_string()).unwrap();
+                let registry = ModelRegistry::create(
+                    AuthStorage::in_memory([] as [(&str, Value); 0]),
+                    Some(models_path.display().to_string().into()),
+                )
+                .unwrap();
+                let blocked_model = registry.find("faux", "faux-2").unwrap();
+                let enabled_model = registry.find("faux", "faux-1").unwrap();
+                std::fs::write(&models_path, models_config(&["faux-2"]).to_string()).unwrap();
+                registry.refresh().unwrap();
+
+                let setup = TestModeSetup {
+                    model_registry: Some(registry),
+                    ..Default::default()
+                };
+                let (mode, _terminal, _faux, _mode_temp) = build_mode_with_extra_providers(
+                    StaticResourceLoader::new(),
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(),
+                    serde_json::Map::new(),
+                    false,
+                    setup,
+                )
+                .await;
+                let provider = mode.create_base_autocomplete_provider();
+                let read_completions = |provider: Rc<dyn AutocompleteProvider>| async move {
+                    let line = JsString::from("/model faux/");
+                    provider
+                        .get_suggestions(
+                            vec![line.clone()],
+                            0,
+                            line.len(),
+                            pi_tui::autocomplete::AutocompleteOptions {
+                                signal: Default::default(),
+                                force: true,
+                            },
+                        )
+                        .await
+                        .unwrap()
+                        .items
+                        .into_iter()
+                        .map(|item| item.label.to_utf8().unwrap())
+                        .collect::<Vec<_>>()
+                };
+
+                let available_candidates = mode.get_model_candidates().unwrap();
+                assert_eq!(
+                    available_candidates
+                        .iter()
+                        .map(|model| model.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["faux-1"]
+                );
+                assert_eq!(read_completions(provider.clone()).await, ["faux-1"]);
+
+                let mut stale_model = enabled_model.clone();
+                stale_model.id = "stale-model".into();
+                stale_model.name = "Stale scoped value".into();
+                mode.session().set_scoped_models(vec![
+                    crate::core::model_resolver::ScopedModel {
+                        model: blocked_model,
+                        thinking_level: None,
+                    },
+                    crate::core::model_resolver::ScopedModel {
+                        model: enabled_model,
+                        thinking_level: None,
+                    },
+                    crate::core::model_resolver::ScopedModel {
+                        model: stale_model,
+                        thinking_level: None,
+                    },
+                ]);
+                let scoped_candidates = mode.get_model_candidates().unwrap();
+                let scoped_ids = scoped_candidates
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>();
+                assert_eq!(scoped_ids, ["faux-1", "stale-model"]);
+                assert_eq!(read_completions(provider).await, ["faux-1", "stale-model"]);
+                assert!(
+                    crate::core::model_resolver::find_exact_model_reference_match(
+                        &JsString::from("faux/faux-2"),
+                        &scoped_candidates
+                    )
+                    .is_none()
+                );
+                assert_eq!(
+                    crate::core::model_resolver::find_exact_model_reference_match(
+                        &JsString::from("faux/stale-model"),
+                        &scoped_candidates
+                    )
+                    .map(|model| model.name),
+                    Some(JsString::from("Stale scoped value"))
+                );
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

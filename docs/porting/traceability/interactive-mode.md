@@ -2,6 +2,10 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Re-pin 258073c32: shared model selection
+
+`/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. A focused test checks both paths against the same fixture. [Helper trace](interactive-model-search.md).
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
