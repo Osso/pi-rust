@@ -160,15 +160,17 @@ fn detached_completion_session_data(session: &SessionManager) -> JsValue {
     session
         .get_entries()
         .into_iter()
-        .find_map(|entry| match entry {
-            pi_coding_agent::core::session_manager::SessionEntry::Known(
-                pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom),
-            ) if custom.custom_type
-                == pi_coding_agent::core::agent_session::DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE =>
-            {
-                custom.data
+        .find_map(|entry| {
+            let known = entry.known()?;
+            match known.as_ref() {
+                pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom)
+                    if custom.custom_type
+                        == pi_coding_agent::core::agent_session::DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE =>
+                {
+                    custom.data.clone()
+                }
+                _ => None,
             }
-            _ => None,
         })
         .expect("detached completion custom entry")
 }
@@ -307,7 +309,7 @@ async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() 
                 "id": message_id,
                 "kind": "message",
                 "status": "pending",
-                "toAgentId": "main"
+                "toAgentId": "agent_1"
             }),
         )
         .expect("persist mailbox message");
@@ -317,7 +319,7 @@ async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() 
                 recipient_host: None,
                 kind: RuntimeMailboxMessageKind::Message,
                 recipient: RuntimeMailboxAddress {
-                    agent_id: None,
+                    agent_id: Some("agent_1".into()),
                     session_id: session_id(&env),
                 },
                 sender: RuntimeMailboxAddress {
