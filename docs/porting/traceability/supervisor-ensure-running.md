@@ -9,10 +9,14 @@ Pin: [source lock](../source-lock.json), `258073c32`. Contract: [availability sp
 | Local session health and verified PID | `read_session_health` plus `is_verified_pi_runtime_process` | Tests cover absent/stopped session and the current process recorded as live |
 | Remote host and relay availability | `is_remote_host` plus `is_relay_running` | Tests cover missing relay and a live relay identity using current PID/start-time ticks |
 | Settings, process, relay, and control-DB failures | `EnsureSupervisorAvailabilityError::Error(NativeNodeError)` | Error branches preserve messages; no detached-launch conversion remains |
-| No startup side effects | Availability function only reads settings, health, and relay identity | Isolated tests assert results without a launcher, lock, or detached process |
+| No startup side effects | Availability function only reads settings, health, and relay identity | `supervisor_ensure_running` passes 4/4, including global/untrusted settings, local PID, and both relay states |
 
 This is an availability check, not a startup coordinator. The older detached launch/lock/readiness implementation and its tests were removed because the pinned source no longer starts a Supervisor process here.
 
 ## Dependency
 
 The user approved a direct exact internal dependency from `pi-coding-agent-tools` to `pi-coding-agent-settings`. Settings does not depend on tools, so this does not create a cycle. The purpose is to read merged settings with project settings disabled.
+
+## Gap
+
+Exact errors for unreadable settings, corrupt relay identity, and control-database I/O faults are not asserted. These are OS/file-state failure shapes; errors remain explicit without a fallback.

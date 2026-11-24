@@ -5,21 +5,21 @@ The client submits a decision request to the configured Supervisor session and r
 ## What it must do
 
 ### Startup and routing
-- [ ] Check an already-aborted signal before availability checks and again before submission.
-- [ ] Return a startup error without submitting when Supervisor configuration or relay availability fails.
-- [ ] Submit one durable request to the configured local or remote session. Route the reply to the sender session and optional agent ID.
-- [ ] Consume the reply from the sender's runtime mailbox. Do not poll the Supervisor request row for a response.
+- [x] Check an already-aborted signal before availability checks and again before submission.
+- [x] Return a startup error without submitting when Supervisor configuration or relay availability fails.
+- [x] Submit one durable request to the configured local or remote session. Route the reply to the sender session and optional agent ID.
+- [x] Consume the reply from the sender's runtime mailbox. Do not poll the Supervisor request row for a response.
 
 ### Waiting and cancellation
-- [ ] Accept a reply from a local session during its restart grace. On grace expiry, return the not-running error and leave the request pending.
-- [ ] Accept a reply delivered through a remote relay. A remote not-running notice starts the same restart grace.
-- [ ] On request timeout, return an error and leave the durable request pending. Do not retry or create another request.
-- [ ] On abort, cancel the submitted request and return `Supervisor request cancelled`, regardless of the signal reason.
-- [ ] Reject a session-inspection reply as an invalid decision response.
+- [x] Accept a reply from a local session during its restart grace. On grace expiry, return the not-running error and leave the request pending.
+- [x] Accept a reply delivered through a remote relay. A remote not-running notice starts the same restart grace.
+- [x] On request timeout, return an error and leave the durable request pending. Do not retry or create another request.
+- [x] On abort, cancel the submitted request and return `Supervisor request cancelled`, regardless of the signal reason.
+- [x] Reject a session-inspection reply as an invalid decision response.
 
 ### JavaScript timing
-- [ ] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors.
-- [ ] Normalize timeout values like Node timers. Timeout expiry does not cancel the request.
+- [x] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors.
+- [x] Normalize timeout values like Node timers. Timeout expiry does not cancel the request.
 
 ## How it works
 - [Supervisor routing](../wiki/systems/supervisor.md)
@@ -39,7 +39,7 @@ The client submits a decision request to the configured Supervisor session and r
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
 
 ## Known gaps (current cycle)
-- [ ] Verify the updated client and availability tests against the current pin.
+None.
 
 ## Out of scope
 - Launching, replacing, or stopping a detached Supervisor process. Availability checks must not start a process.

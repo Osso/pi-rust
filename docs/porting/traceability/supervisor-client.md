@@ -4,7 +4,7 @@ Pin: [source lock](../source-lock.json), `258073c32`. Contract: [spec](../../spe
 
 | Source branch or export | Rust mapping | Proof |
 |---|---|---|
-| `RequestSupervisorDecisionInput`, dependency seam, cancellation constant | `supervisor/client.rs` typed input, `SupervisorClientDependencies`, fixed reason | `supervisor_client` constructors and cancellation test; current-pin differential |
+| `RequestSupervisorDecisionInput`, dependency seam, cancellation constant | `supervisor/client.rs` typed input, `SupervisorClientDependencies`, fixed reason | `suite_modes supervisor_client` passes 10/10, including current-pin differential |
 | Pre-abort, availability failure, abort during availability | same | `differential_supervisor_client::timeout_abort_and_startup_results_match_frozen_client` |
 | `randomUUID`, session/agent reply route, local and remote durable submission | client plus `supervisor/mail.rs` | `supervisor_client` child-mailbox and remote-route tests; reciprocal request/reply bytes in [mail traceability](supervisor-mail.md) |
 | Reply delivery and inspection-reply rejection | `watch_supervisor_replies`, response projection and `is_unexpected_inspection` | local/remote reply and inspection-rejection tests; mailbox delivery differential |

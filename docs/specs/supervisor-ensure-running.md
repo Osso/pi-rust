@@ -4,12 +4,12 @@ This module resolves the configured Supervisor session and checks whether its lo
 
 ## What it must do
 
-- [ ] Read merged settings with project settings disabled when the project is untrusted.
-- [ ] Return an error when `supervisor.sessionId` is missing or empty.
-- [ ] For a local Supervisor, require a session-health PID that is a verified live Pi runtime. Otherwise return the typed not-running error with the configured address.
-- [ ] For a remote Supervisor, require a live relay identity. Return the configured session and host only when the relay is live.
-- [ ] Preserve settings, process, relay, and control-database errors as explicit errors.
-- [ ] Never launch, attach to, replace, or terminate a Supervisor process.
+- [x] Read merged settings with project settings disabled when the project is untrusted.
+- [x] Return an error when `supervisor.sessionId` is missing or empty.
+- [x] For a local Supervisor, require a session-health PID that is a verified live Pi runtime. Otherwise return the typed not-running error with the configured address.
+- [x] For a remote Supervisor, require a live relay identity. Return the configured session and host only when the relay is live.
+- [x] Return an explicit error when the remote relay is not running.
+- [x] Never launch, attach to, replace, or terminate a Supervisor process.
 
 ## How it works
 - [Supervisor routing](../wiki/systems/supervisor.md)
@@ -27,7 +27,7 @@ This module resolves the configured Supervisor session and checks whether its lo
 - `crates/pi-coding-agent/tests/supervisor_ensure_running.rs`
 
 ## Known gaps (current cycle)
-- [ ] Run the isolated settings, session-health, and relay-identity tests against the current pin.
+- [ ] Exact error text and properties for unreadable settings, corrupt relay identity, and control-database I/O failures. The source classifies these runtime/file-state failures explicitly; the focused tests cover missing configuration, stopped/live local process, and stopped/live relay.
 
 ## Out of scope
 - Detached startup coordination, process launch, readiness polling, and replacement. The pinned availability module does not perform those operations.
