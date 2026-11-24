@@ -13,6 +13,8 @@ mod html_renderers;
 #[path = "agent_session_interrupt.rs"]
 mod interrupt;
 use crate::shared_image_fixtures as image_fixtures;
+#[path = "support/extensions.rs"]
+mod extension_support;
 #[path = "support/idle_compaction_restart.rs"]
 mod idle_compaction_restart;
 #[path = "agent_session_management_lifecycle.rs"]
@@ -3256,6 +3258,120 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
         JsValue::String("ask to echo".into())
     );
     assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input_rewrites() {
+    use pi_coding_agent::core::extensions::types::{
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let other_path = temp.path().join("other.ts").display().to_string();
+    let authority_path = temp.path().join("authority.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let other_calls = Arc::clone(&calls);
+    let other = extension_support::extension(&runtime, &cwd, &other_path, move |api| {
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&other_calls);
+            Box::pin(async move {
+                calls.lock().unwrap().push("other".to_owned());
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let first_calls = Arc::clone(&calls);
+    let second_calls = Arc::clone(&calls);
+    let authority = extension_support::extension(&runtime, &cwd, &authority_path, move |api| {
+        api.on_tool_call(move |event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&first_calls);
+            Box::pin(async move {
+                calls.lock().unwrap().push("first".to_owned());
+                let mut input = event.input;
+                input.insert(JsString::from("text"), JsValue::String("rewritten".into()));
+                Ok(Some(ToolCallEventResult {
+                    input: Some(input),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.on_tool_call(move |event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&second_calls);
+            Box::pin(async move {
+                calls.lock().unwrap().push("second".to_owned());
+                assert_eq!(
+                    event.input.get("text").and_then(JsValue::as_string),
+                    Some(&JsString::from("rewritten"))
+                );
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await;
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("never")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("never-ask-deny")));
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool {
+            executed: Arc::clone(&executed),
+        })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![other, authority],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            permission_tool_call("original"),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+    assert_eq!(*executed.lock().unwrap(), ["rewritten"]);
     fixture.session.dispose();
 }
 
