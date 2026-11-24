@@ -186,10 +186,10 @@ async fn interrupt_combines_queued_text_images_and_explicit_text_in_order() {
     fixture
         .session
         .agent()
-        .follow_up(AgentMessage::Assistant(faux_assistant_message(
+        .follow_up(AgentMessage::Assistant(Box::new(faux_assistant_message(
             "discarded assistant queue entry",
             FauxAssistantMessageOptions::default(),
-        )));
+        ))));
     fixture
         .session
         .follow_up("Include their colors", &[])
