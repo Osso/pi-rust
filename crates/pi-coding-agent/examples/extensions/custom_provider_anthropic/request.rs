@@ -144,6 +144,9 @@ fn messages(context: &Context, oauth: bool) -> Vec<Value> {
     if let Some(last) = params.last_mut()
         && last["role"] == json!("user")
         && let Some(block) = last["content"].as_array_mut().and_then(|blocks| blocks.last_mut())
+        && !block["type"]
+            .as_string()
+            .is_some_and(|kind| kind == "thinking" || kind == "redacted_thinking")
     {
         block["cache_control"] = json!({"type":"ephemeral"});
     }
