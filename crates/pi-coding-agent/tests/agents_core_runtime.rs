@@ -1495,7 +1495,7 @@ fn explore_consultation_marker_round_trips_through_frozen_typescript() {
     let restored = read_multi_agent_agent(
         &test.control_db_path,
         &test.session_path,
-        &JsString::from("typescript-consultation"),
+        JsString::from("typescript-consultation"),
     )
     .expect("read TypeScript consultation")
     .expect("persisted TypeScript consultation");
