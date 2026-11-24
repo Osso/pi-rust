@@ -1,5 +1,6 @@
 use super::*;
 
+use pi_js_compat::js_json::JsObject;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::ToolError;
