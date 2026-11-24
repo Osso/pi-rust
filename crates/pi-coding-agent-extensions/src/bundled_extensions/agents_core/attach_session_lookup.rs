@@ -67,7 +67,7 @@ pub(super) fn find_attach_sessions_by_id(
 
     let mut visited = Vec::<JsString>::new();
     for directory in directories {
-        if visited.iter().any(|path| *path == directory) {
+        if visited.contains(&directory) {
             continue;
         }
         visited.push(directory.clone());
