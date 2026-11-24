@@ -224,6 +224,17 @@ Source commit `ab81ea03b` moves the registration and session-health helper block
 
 The source extraction adds no tests. Focused Rust proof passes: listener path 1/1, runtime-probe rejection 1/1, health/generation 1/1, live-agent lookup 1/1, legacy identity 1/1, live-owner refusal 1/1, same-PID generation replacement 1/1, and `repin_control_mailbox` 18/18. Touched storage/coding-agent Clippy passes with `-D warnings` (`/tmp/pi-rust-repin2/storage3/clippy-mailbox-registration.log`). Snapshot-race retry/exhaustion and several process-identity variants are not separately exercised; the source commit itself changes no behavior.
 
+## Runtime coordination
+
+`0de85ba8c` moves `assertMainSessionRuntimeAvailable` and `resolveOwnMainRuntimeCoordinationRecipient` from the parent into this child module. The source test block for recipient resolution is byte-identical at both ends of the re-pin range. `67cdeaa4f` adds an explicit undefined-row error after checking `rows.length === 1` for `noUncheckedIndexedAccess`; **INFERRED:** this branch is unreachable for the ordinary array returned by SQLite. Rust maps both exports in `mailbox.rs`.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Check that a main-session runtime can use its persisted listener without replacing a live owner | `assert_main_session_runtime_available`, `assert_runtime_replacement_allowed` | `repin_control_exports::runtime_coordination_exports_use_the_exact_asserted_main_listener` calls the frozen and Rust exports with no owner and with each runtime's current owner. `live_runtime_owner_replacement_refusal_matches_frozen_and_preserves_state` covers the refusal path through the shared replacement guard. |
+| Resolve exactly one current-process main listener with a freshly asserted path; reject child, foreign-identity, missing, or unasserted rows | `resolve_own_main_runtime_coordination_recipient` | The pinned `session-control-db.test.ts` cases cover main-over-child selection, foreign process identity, unasserted path, and no listener; these cases are unchanged from `4f9e6f8a4`. The Rust test seeds TypeScript and native rows in one DB, checks that each resolver selects its own main row, excludes child rows, returns no result for unasserted rows, and compares reciprocal listener listings. |
+
+The focused Rust test `repin_control_exports::runtime_coordination_exports_use_the_exact_asserted_main_listener` is added and pending execution. The source commits add no new runtime behavior; AgentSession pending-steer detachment remains outside this row.
+
 ## Runtime mailbox status and types
 
 `9b2d3e951` extracts the 157-line status/list/read/update module without a behavior change. `a47cd475b` adds optional `threadId` to the TypeScript `RuntimeMailboxMessage` type and to the canonical-row projection; the waiting-for-input notice must remain pending when coordination delivery filters ordinary mail. Rust represents the field as `Option<JsString>` and includes it in the serialized runtime message.

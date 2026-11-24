@@ -1,5 +1,6 @@
 use crate::shared_oracle as oracle;
 use crate::shared_repin_fixture_process as fixture_process;
+use pi_coding_agent::core::runtime_process::ProcessIdentity;
 use pi_coding_agent::core::session_control_db::*;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue as Value;
@@ -256,6 +257,169 @@ fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() 
         pi_coding_agent::core::session_health::SessionCheckStatus::Dead
     );
 }
+#[test]
+fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
+    let temp = tempfile::tempdir().unwrap();
+    let shared_db = temp
+        .path()
+        .join("shared.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let source_unasserted_db = temp
+        .path()
+        .join("source-unasserted.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_unasserted_db = temp
+        .path()
+        .join("native-unasserted.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let source_runtime_id = call(&mut ts, "getRuntimeProcessInstanceId", json!([]))
+        .as_string()
+        .expect("source runtime identity")
+        .to_string();
+    let source_identity: ProcessIdentity = serde_json::from_str(&source_runtime_id).unwrap();
+    let native_runtime_id = get_runtime_process_instance_id().unwrap().to_owned();
+    let native_pid = std::process::id();
+    let source_main = RuntimeMailboxAddress {
+        session_id: "source-main".into(),
+        agent_id: None,
+    };
+    let native_main = RuntimeMailboxAddress {
+        session_id: "native-main".into(),
+        agent_id: None,
+    };
+    let source_path = JsString::from("/fixture/source-main.jsonl");
+    let native_path = JsString::from("/fixture/native-main.jsonl");
+
+    call(
+        &mut ts,
+        "registerRuntimeMailboxListener",
+        json!([
+            shared_db.clone(),
+            source_main.clone(),
+            source_identity.pid,
+            source_path,
+            {"runtimeInstanceId": source_runtime_id}
+        ]),
+    );
+    call(
+        &mut ts,
+        "registerRuntimeMailboxListener",
+        json!([shared_db.clone(), {"sessionId":"source-main","agentId":"child"}, source_identity.pid]),
+    );
+    register_runtime_mailbox_listener(
+        &shared_db,
+        &native_main,
+        native_pid,
+        Some(&native_path),
+        RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(native_runtime_id),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let native_child = RuntimeMailboxAddress {
+        session_id: native_main.session_id.clone(),
+        agent_id: Some("child".into()),
+    };
+    register_runtime_mailbox_listener(
+        &shared_db,
+        &native_child,
+        native_pid,
+        None,
+        RuntimeMailboxRegistrationOptions::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        call(
+            &mut ts,
+            "resolveOwnMainRuntimeCoordinationRecipient",
+            json!([shared_db.clone()]),
+        ),
+        json!({"agentId":null,"sessionId":"source-main"})
+    );
+    assert_eq!(
+        resolve_own_main_runtime_coordination_recipient(&shared_db).unwrap(),
+        Some(native_main.clone())
+    );
+    call(
+        &mut ts,
+        "assertMainSessionRuntimeAvailable",
+        json!([shared_db.clone(), source_main.session_id.clone()]),
+    );
+    assert_main_session_runtime_available(&shared_db, &native_main.session_id).unwrap();
+    assert_eq!(
+        js_json::to_value(&list_runtime_mailbox_listeners(&shared_db).unwrap()).unwrap(),
+        call(&mut ts, "listRuntimeMailboxListeners", json!([shared_db.clone()]))
+    );
+
+    call(
+        &mut ts,
+        "assertMainSessionRuntimeAvailable",
+        json!([source_unasserted_db.clone(), "source-unasserted"]),
+    );
+    assert_main_session_runtime_available(&native_unasserted_db, &JsString::from("native-unasserted")).unwrap();
+    assert!(
+        resolve_own_main_runtime_coordination_recipient(&source_unasserted_db)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        call(
+            &mut ts,
+            "resolveOwnMainRuntimeCoordinationRecipient",
+            json!([source_unasserted_db.clone()]),
+        )
+        .is_null()
+    );
+    call(
+        &mut ts,
+        "registerRuntimeMailboxListener",
+        json!([source_unasserted_db.clone(), {"sessionId":"source-unasserted","agentId":null}]),
+    );
+    assert!(
+        call(
+            &mut ts,
+            "resolveOwnMainRuntimeCoordinationRecipient",
+            json!([source_unasserted_db]),
+        )
+        .is_null()
+    );
+
+    let native_unasserted = RuntimeMailboxAddress {
+        session_id: "native-unasserted".into(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &native_unasserted_db,
+        &native_unasserted,
+        native_pid,
+        None,
+        RuntimeMailboxRegistrationOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        resolve_own_main_runtime_coordination_recipient(&native_unasserted_db)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        call(
+            &mut ts,
+            "resolveOwnMainRuntimeCoordinationRecipient",
+            json!([native_unasserted_db]),
+        )
+        .is_null()
+    );
+}
+
 #[test]
 fn transaction_enqueue_rolls_back_collision_and_publishes_only_committed_rows() {
     let t = tempfile::tempdir().unwrap();
