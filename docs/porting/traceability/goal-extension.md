@@ -60,7 +60,7 @@ The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings 
 
 ## Re-pin management and mission audit (2026-11-24)
 
-The complete frozen index and new `mission.ts`/`goal-work.ts` modules were compared with the native command, tool, lifecycle, persistence, and handoff paths. The 52 focused tests cover goal management outputs, mission lifecycle and continuous completion, one-prompt coordination, user-goal handoff, compacted/reopened mission restore, and mailbox review evidence. `mission_history_custom_entries_match_frozen_source` compares the persisted `mission` custom-entry payloads for set, pause, resume, and clear against the pinned TypeScript module; pause timestamps are checked as ISO strings and normalized for comparison. `mission_history_restores_from_a_compacted_reopened_transcript` and `paused_and_cleared_missions_survive_a_compacted_reopen` exercise persistence through a real Rust session compaction and reopen.
+The complete frozen index and new `mission.ts`/`goal-work.ts` modules were compared with the native command, tool, lifecycle, persistence, and handoff paths. The 52 focused tests cover goal management outputs, mission lifecycle and continuous completion, one-prompt coordination, user-goal handoff, compacted/reopened mission restore, and mailbox review evidence. `mission_history_custom_entries_match_frozen_source` compares the persisted `mission` custom-entry payloads for set, pause, resume, and clear against the pinned TypeScript module; pause timestamps are checked for a UTC suffix and normalized for comparison. `mission_history_restores_from_a_compacted_reopened_transcript` and `paused_and_cleared_missions_survive_a_compacted_reopen` exercise persistence through a real Rust session compaction and reopen.
 
 The goal renderer now matches the pinned no-spacer layout. The resident Supervisor request uses the pinned 15-minute timeout with no retry-attempt wrapper. The existing frozen resident-review tests cover cancellation registration and cleanup; they do not wait for the 15-minute deadline.
 
@@ -69,4 +69,4 @@ The goal renderer now matches the pinned no-spacer layout. The resident Supervis
 | Node process/stdio fault shapes, pathological JSON and independent scheduler races | gap: repository parity policy; not pursued |
 | Exact elapsed 15-minute Supervisor timeout and full 55-minute mission completion-wait handoff | source-audited; no long wall-clock test |
 
-Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 passed), `/tmp/pi-rust-repin2/ext-b/goal-clippy-final2.log`, and `/tmp/pi-rust-repin2/ext-b/goal-mission-persistence-differential.log`.
+Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 passed), `/tmp/pi-rust-repin2/ext-b/goal-clippy-final2.log`, and `/tmp/pi-rust-repin2/ext-b/goal-mission-differential-final.log`.
