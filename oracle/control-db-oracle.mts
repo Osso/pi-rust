@@ -105,6 +105,11 @@ async function main(): Promise<void> {
 			const [path, recipient, limit] = step.args as [string, unknown, number];
 			return api.takeRuntimeMailboxMessagesForDelivery(path, recipient, () => true, limit);
 		}
+		if (step.op === "takeCoordination") {
+			const [path, recipient, limit] = step.args as [string, unknown, number];
+			const isCoordinationMessage = api.isRuntimeCoordinationMailboxMessage as (message: unknown) => boolean;
+			return api.takeRuntimeMailboxMessagesForDelivery(path, recipient, isCoordinationMessage, limit);
+		}
 		if (step.op === "hasPendingSteer") {
 			const [path, recipient] = step.args as [string, unknown];
 			return api.hasPendingRuntimeMailboxMessage(

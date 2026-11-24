@@ -167,6 +167,9 @@ pub struct RuntimeMailboxMessage {
     pub sender_host: Option<JsString>,
     pub kind: RuntimeMailboxMessageKind,
     pub body: JsString,
+    /// Stored thread identity; lifecycle notices use `agent-completed:`, `agent-failed:` and `agent-waiting-for-input:`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_refs: Option<JsValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1136,6 +1139,15 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
     let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
     let text = |key: &str| require_native_string_field(message, key, &context);
     let optional_text = |key: &str| message.get(key).and_then(JsValue::as_string).cloned();
+    let thread_id = match message.get("threadId") {
+        Some(value) => {
+            let Some(thread_id) = value.as_string() else {
+                return Err(ControlDbError::new(js_format!("Invalid threadId at {}", context)));
+            };
+            Some(thread_id.clone())
+        }
+        None => None,
+    };
     Ok(RuntimeMailboxMessage {
         id: row.id,
         recipient: RuntimeMailboxAddress {
@@ -1149,6 +1161,7 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
         sender_host: optional_text("senderHost"),
         kind: to_runtime_mailbox_message_kind(&require_native_string_field(message, "kind", &context)?),
         body: text("body")?,
+        thread_id,
         file_refs: parse_file_refs(message.get("fileRefs"), &context)?
             .map(|refs| js_json::to_value(&refs))
             .transpose()

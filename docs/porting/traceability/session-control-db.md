@@ -197,6 +197,19 @@ The 206-line current child module was extracted from the old parent in `6ccf3ad3
 
 The new eligibility test passes 1/1 (`/tmp/pi-rust-repin2/storage3/pending-mailbox-check-green.log`); the current source zero-limit case and reciprocal claim/delete tests remain the persistence proof. The separate AgentSession caller that uses the pending query to detach running tools is outside this storage row and is tracked by the session-runtime lane.
 
+## Runtime mailbox status and types
+
+`9b2d3e951` extracts the 157-line status/list/read/update module without a behavior change. `a47cd475b` adds optional `threadId` to the TypeScript `RuntimeMailboxMessage` type and to the canonical-row projection; the waiting-for-input notice must remain pending when coordination delivery filters ordinary mail. Rust represents the field as `Option<JsString>` and includes it in the serialized runtime message.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Read by row ID; update only a locally claimed payload; release to pending, fail with the original error, or delete local delivery | `read_runtime_mailbox_message`, `update_claimed_canonical_mailbox_message`, `release_runtime_mailbox_message_claim`, `fail_runtime_mailbox_message`, `mark_runtime_mailbox_message_delivered` | Existing `repin_control_mailbox` status/CAS tests and `repin_control_reciprocal::fresh_rust_mailbox_survives_ts_init_claim_fail_and_explicit_delete`. |
+| Project canonical rows with their optional `threadId`; use it to keep waiting-for-input notices out of coordination mail | `RuntimeMailboxMessage.thread_id`, `runtime_mailbox_message_from_canonical_row`, `is_runtime_coordination_mailbox_message` | `repin_control_mailbox::lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take` is added; verification pending. It compares TypeScript/Rust writes and reads, then takes ordinary mail while the waiting notice stays pending. |
+| List addressed rows for one session path, in insertion order and across statuses | `list_runtime_mailbox_messages_for_session` | `repin_control_mailbox::session_scoped_mailbox_listing_matches_frozen_both_ways` is added; verification pending. |
+| Reject a present non-string `threadId` with the frozen field/context error | Explicit optional-string validation in `runtime_mailbox_message_from_canonical_row` | `repin_control_mailbox::invalid_thread_id_error_matches_frozen_source` is added; verification pending. |
+
+The source's `runtime-mailbox.test.ts` also asserts that a waiting-for-input notice is not taken as coordination mail. `wait-agent-notifications.test.ts` covers the separate aborted-agent wait path; that behavior remains owned by the wait/lifecycle rows. The source classifier's `storeRef.messageId` projection is tracked separately under the `shared-channel.ts` row; this proof covers the `threadId` path.
+
 ## Session-name revision write delta (91f3a0265)
 
 `session_metadata.name_revision` defaults to 0 and is added to existing v15 tables. A metadata snapshot with `name` omitted preserves both the stored name and its revision; a snapshot with a name changes the stored value and increments the revision. `writeSessionName(name, expectedRevision?)` writes unconditionally when the revision is omitted, compares against `name IS NULL` for explicit `null`, and compares the numeric revision otherwise. It returns `{name, hasStoredValue, written, revision}`; a stale write returns current stored state without updating the row. A missing metadata row retains the frozen error.

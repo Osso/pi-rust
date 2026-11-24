@@ -191,6 +191,313 @@ fn pending_runtime_mailbox_check_matches_frozen_without_claiming() {
     }
 }
 #[test]
+fn lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take() {
+    let t = tempfile::tempdir().unwrap();
+    let source_db = t
+        .path()
+        .join("source.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_db = t
+        .path()
+        .join("native.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let thread_id = JsString::from("agent-waiting-for-input:child");
+    let mut waiting = input("waiting-notice");
+    waiting["message"]["kind"] = json!("system");
+    waiting["message"]["body"] = json!("Worker is waiting for input.");
+    waiting["message"]["threadId"] = js_json::to_value(&thread_id).unwrap();
+    let mut ordinary = input("ordinary-message");
+    ordinary["message"]["body"] = json!("Ordinary coordination mail");
+
+    let source_waiting_id = call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([source_db.clone(), waiting.clone()]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let source_ordinary_id = call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([source_db.clone(), ordinary.clone()]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let native_waiting_id =
+        enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(&waiting).unwrap()).unwrap();
+    let native_ordinary_id =
+        enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(&ordinary).unwrap()).unwrap();
+
+    let source_written_notice = call(
+        &mut ts,
+        "readRuntimeMailboxMessage",
+        json!([source_db.clone(), source_waiting_id]),
+    );
+    let rust_read_notice = read_runtime_mailbox_message(&source_db, source_waiting_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        source_written_notice["threadId"],
+        js_json::to_value(&thread_id).unwrap()
+    );
+    assert_eq!(rust_read_notice.thread_id.as_ref(), Some(&thread_id));
+    assert!(!is_runtime_coordination_mailbox_message(&rust_read_notice));
+    assert_eq!(
+        call(
+            &mut ts,
+            "isRuntimeCoordinationMailboxMessage",
+            json!([source_written_notice.clone()]),
+        ),
+        json!(false)
+    );
+
+    let native_written_notice = read_runtime_mailbox_message(&native_db, native_waiting_id)
+        .unwrap()
+        .unwrap();
+    let ts_read_notice = call(
+        &mut ts,
+        "readRuntimeMailboxMessage",
+        json!([native_db.clone(), native_waiting_id]),
+    );
+    assert_eq!(native_written_notice.thread_id.as_ref(), Some(&thread_id));
+    assert_eq!(ts_read_notice["threadId"], js_json::to_value(&thread_id).unwrap());
+    assert!(!is_runtime_coordination_mailbox_message(&native_written_notice));
+    assert_eq!(
+        call(&mut ts, "isRuntimeCoordinationMailboxMessage", json!([ts_read_notice])),
+        json!(false)
+    );
+
+    let source_ordinary = call(
+        &mut ts,
+        "readRuntimeMailboxMessage",
+        json!([source_db.clone(), source_ordinary_id]),
+    );
+    let rust_read_ordinary = read_runtime_mailbox_message(&source_db, source_ordinary_id)
+        .unwrap()
+        .unwrap();
+    let native_ordinary = read_runtime_mailbox_message(&native_db, native_ordinary_id)
+        .unwrap()
+        .unwrap();
+    let ts_read_ordinary = call(
+        &mut ts,
+        "readRuntimeMailboxMessage",
+        json!([native_db.clone(), native_ordinary_id]),
+    );
+    assert!(source_ordinary.get("threadId").is_none());
+    assert!(ts_read_ordinary.get("threadId").is_none());
+    assert!(rust_read_ordinary.thread_id.is_none());
+    assert!(native_ordinary.thread_id.is_none());
+    assert!(is_runtime_coordination_mailbox_message(&rust_read_ordinary));
+    assert!(is_runtime_coordination_mailbox_message(&native_ordinary));
+    assert_eq!(
+        call(&mut ts, "isRuntimeCoordinationMailboxMessage", json!([source_ordinary]),),
+        json!(true)
+    );
+    assert_eq!(
+        call(
+            &mut ts,
+            "isRuntimeCoordinationMailboxMessage",
+            json!([ts_read_ordinary]),
+        ),
+        json!(true)
+    );
+
+    step(&mut ts, "registerSelf", json!([source_db.clone(), address(), null]));
+    register_runtime_mailbox_listener(&native_db, &address(), std::process::id(), None, Default::default()).unwrap();
+    let source_taken = step(&mut ts, "takeCoordination", json!([source_db.clone(), address(), 10]));
+    assert_eq!(source_taken.as_array().unwrap().len(), 1);
+    assert_eq!(source_taken[0]["body"], json!("Ordinary coordination mail"));
+    let native_taken = take_runtime_mailbox_messages_for_delivery(
+        &native_db,
+        &address(),
+        |message| Ok(is_runtime_coordination_mailbox_message(message)),
+        10,
+    )
+    .unwrap();
+    assert_eq!(native_taken.len(), 1);
+    assert_eq!(native_taken[0].body, JsString::from("Ordinary coordination mail"));
+
+    let source_rows = call(&mut ts, "listRuntimeMailboxMessages", json!([source_db]));
+    let source_rows = source_rows.as_array().unwrap();
+    let source_notice = source_rows
+        .iter()
+        .find(|message| message["threadId"] == js_json::to_value(&thread_id).unwrap())
+        .unwrap();
+    let source_ordinary = source_rows
+        .iter()
+        .find(|message| message["storeRef"]["messageId"] == json!("ordinary-message"))
+        .unwrap();
+    assert_eq!(source_notice["status"], json!("pending"));
+    assert_eq!(source_ordinary["status"], json!("claimed"));
+
+    let native_rows = list_runtime_mailbox_messages(&native_db).unwrap();
+    let native_notice = native_rows
+        .iter()
+        .find(|message| message.thread_id.as_ref() == Some(&thread_id))
+        .unwrap();
+    let native_ordinary = native_rows
+        .iter()
+        .find(|message| message.store_ref.message_id == JsString::from("ordinary-message"))
+        .unwrap();
+    assert_eq!(native_notice.status, RuntimeMailboxMessageStatus::Pending);
+    assert_eq!(native_ordinary.status, RuntimeMailboxMessageStatus::Claimed);
+}
+#[test]
+fn session_scoped_mailbox_listing_matches_frozen_both_ways() {
+    let t = tempfile::tempdir().unwrap();
+    let source_db = t
+        .path()
+        .join("source.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let native_db = t
+        .path()
+        .join("native.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let own_path = JsString::from("/fixture/own.jsonl");
+    let other_path = JsString::from("/fixture/other.jsonl");
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    let mut own_pending = input("own-pending");
+    own_pending["storeRef"]["sessionPath"] = js_json::to_value(&own_path).unwrap();
+    let mut own_failed = input("own-failed");
+    own_failed["storeRef"]["sessionPath"] = js_json::to_value(&own_path).unwrap();
+    own_failed["message"]["status"] = json!("failed");
+    own_failed["message"]["error"] = json!("fixture failure");
+    let mut unrelated = input("unrelated");
+    unrelated["storeRef"]["sessionPath"] = js_json::to_value(&other_path).unwrap();
+    let records = [own_pending, own_failed, unrelated];
+
+    for data in &records {
+        call(
+            &mut ts,
+            "enqueueStoredRuntimeMailboxMessage",
+            json!([source_db.clone(), data.clone()]),
+        );
+        enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(data).unwrap()).unwrap();
+    }
+
+    step(&mut ts, "registerSelf", json!([source_db.clone(), address(), null]));
+    register(&native_db, None);
+    let source_claimed = call(
+        &mut ts,
+        "claimRuntimeMailboxMessages",
+        json!([source_db.clone(), address(), 1]),
+    );
+    assert_eq!(source_claimed.as_array().unwrap().len(), 1);
+    assert_eq!(
+        claim_runtime_mailbox_messages(&native_db, &address(), 1).unwrap().len(),
+        1
+    );
+
+    let source_rows = call(
+        &mut ts,
+        "listRuntimeMailboxMessagesForSession",
+        json!([source_db.clone(), own_path.clone()]),
+    );
+    let source_ids = source_rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["storeRef"]["messageId"].as_string().unwrap().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        source_ids,
+        vec![JsString::from("own-pending"), JsString::from("own-failed")]
+    );
+    assert_eq!(source_rows[0]["status"], json!("claimed"));
+    assert_eq!(source_rows[1]["status"], json!("failed"));
+
+    let rust_rows_from_source = list_runtime_mailbox_messages_for_session(&source_db, own_path.clone()).unwrap();
+    assert_eq!(
+        rust_rows_from_source
+            .iter()
+            .map(|message| message.store_ref.message_id.clone())
+            .collect::<Vec<_>>(),
+        vec![JsString::from("own-pending"), JsString::from("own-failed")]
+    );
+    assert_eq!(rust_rows_from_source[0].status, RuntimeMailboxMessageStatus::Claimed);
+    assert_eq!(rust_rows_from_source[1].status, RuntimeMailboxMessageStatus::Failed);
+
+    let rust_rows = list_runtime_mailbox_messages_for_session(&native_db, own_path.clone()).unwrap();
+    let ts_rows_from_native = call(
+        &mut ts,
+        "listRuntimeMailboxMessagesForSession",
+        json!([native_db, own_path]),
+    );
+    let rust_ids = rust_rows
+        .iter()
+        .map(|message| message.store_ref.message_id.clone())
+        .collect::<Vec<_>>();
+    let ts_ids = ts_rows_from_native
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["storeRef"]["messageId"].as_string().unwrap().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(rust_ids, ts_ids);
+    assert_eq!(
+        rust_ids,
+        vec![JsString::from("own-pending"), JsString::from("own-failed")]
+    );
+    assert_eq!(rust_rows[0].status, RuntimeMailboxMessageStatus::Claimed);
+    assert_eq!(rust_rows[1].status, RuntimeMailboxMessageStatus::Failed);
+    assert_eq!(ts_rows_from_native[0]["status"], json!("claimed"));
+    assert_eq!(ts_rows_from_native[1]["status"], json!("failed"));
+}
+#[test]
+fn invalid_thread_id_error_matches_frozen_source() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t
+        .path()
+        .join("control.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let id = call(
+        &mut ts,
+        "enqueueStoredRuntimeMailboxMessage",
+        json!([db.clone(), input("invalid-thread")]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let updated = step(
+        &mut ts,
+        "fixtureSql",
+        json!([
+            db.clone(),
+            "UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.threadId',42) WHERE rowid=? RETURNING rowid",
+            [id]
+        ]),
+    );
+    assert_eq!(updated.as_array().unwrap().len(), 1);
+
+    let source_response = ts.request(&json!({
+        "id": 1,
+        "steps": [{"op":"call","args":["readRuntimeMailboxMessage",[db.clone(),id]]}]
+    }));
+    assert_eq!(source_response["output"][0]["ok"], json!(false));
+    let source_error = source_response["output"][0]["error"]["message"]
+        .as_string()
+        .unwrap()
+        .clone();
+    let rust_error = read_runtime_mailbox_message(&db, id).unwrap_err();
+    assert_eq!(rust_error.message(), &source_error);
+    assert_eq!(
+        source_error,
+        JsString::from("Invalid threadId at multi_agent_mailbox_messages:/fixture/source.jsonl#invalid-thread")
+    );
+}
+#[test]
 fn foreign_host_cannot_claim_or_consume_local_session_collision() {
     let t = tempfile::tempdir().unwrap();
     let db = t
