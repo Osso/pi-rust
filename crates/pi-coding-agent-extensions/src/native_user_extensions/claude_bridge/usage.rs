@@ -450,12 +450,11 @@ impl UsageService {
         }
         Ok(JsValue::Array(results))
     }
-    pub(super) async fn recheck(&self, model: &str, signal: &AbortSignal) -> Result<Vec<String>, JsString> {
+    pub(super) async fn recheck(&self, model: &str, signal: &AbortSignal) -> Result<(), JsString> {
         let names = self
             .configured_names()?
             .ok_or_else(|| JsString::from(super::account_state::ACCOUNTS_EXHAUSTED))?;
         let mut failures = Vec::new();
-        let mut throttled = Vec::new();
         for name in names {
             assert_recheck_active(signal)?;
             let checked_at = (self.runtime.now)() / 1000.0;
@@ -474,14 +473,11 @@ impl UsageService {
                     if let Some(manager) = accounts.as_mut().map_err(|e| e.message.clone())?
                         && manager.recover(&name, checked_at).map_err(|e| e.message)?
                     {
-                        return Ok(Vec::new());
+                        return Ok(());
                     }
                 }
                 Ok(false) => {}
                 Err(error) => {
-                    if error.status == Some(429) {
-                        throttled.push(name.clone());
-                    }
                     failures.push(pi_js_compat::js_format!(
                         "{}: {}",
                         name,
@@ -489,9 +485,6 @@ impl UsageService {
                     ));
                 }
             }
-        }
-        if !throttled.is_empty() {
-            return Ok(throttled);
         }
         let detail = if failures.is_empty() {
             JsString::default()

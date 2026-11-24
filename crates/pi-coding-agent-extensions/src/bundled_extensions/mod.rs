@@ -191,8 +191,10 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
             Box::pin(async move { result })
         }),
     );
-    let mut supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions::default();
-    supervisor_due_tasks.fetch = options.fetch.clone().unwrap_or_else(pi_ai::http::default_fetch);
+    let supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions {
+        fetch: options.fetch.clone().unwrap_or_else(pi_ai::http::default_fetch),
+        ..Default::default()
+    };
     registry.register("<first-party:supervisor-session>", {
         Arc::new(move |pi| {
             let result = supervisor_session::supervisor_session_extension(pi, supervisor_due_tasks.clone());

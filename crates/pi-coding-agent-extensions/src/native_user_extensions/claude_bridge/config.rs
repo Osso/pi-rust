@@ -101,6 +101,74 @@ mod tests {
     }
 
     #[test]
+    fn claude_bridge_config_files_round_trip_with_frozen_typescript() {
+        use std::path::PathBuf;
+
+        use super::super::oracle_test_support::Oracle;
+        use pi_js_compat::js_json::JsValue;
+
+        let root = tempfile::tempdir().unwrap();
+        let source_agent = root.path().join("source-agent");
+        let native_agent = root.path().join("native-agent");
+        let cwd = root.path().join("project");
+        let initial = r#"{"other":"\udfff","provider":{"plan":"max"}}"#;
+        let mut oracle = Oracle::spawn(
+            "claude-bridge-config-oracle.ts",
+            "packages/coding-agent/extensions/claude-bridge/src",
+        );
+        let request = JsValue::object([
+            ("id", JsValue::Number(1.0)),
+            ("op", JsValue::String("writeNotice".into())),
+            ("agentDir", JsValue::String(source_agent.to_str().unwrap().into())),
+            ("initial", JsValue::String(initial.into())),
+        ]);
+        let source = oracle.request(&request);
+        assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+        let source_content = source["result"]["content"].as_string().unwrap();
+        let date = source["result"]["date"].as_string().unwrap();
+
+        std::fs::create_dir_all(&native_agent).unwrap();
+        std::fs::write(native_agent.join("claude-bridge.json"), initial).unwrap();
+        let native_path = write_startup_notice(&native_agent, &date.to_utf8().unwrap()).unwrap();
+        assert_eq!(
+            PathBuf::from(native_path.to_utf8().unwrap()),
+            native_agent.join("claude-bridge.json")
+        );
+        assert_eq!(
+            std::fs::read_to_string(native_agent.join("claude-bridge.json")).unwrap(),
+            source_content.to_utf8().unwrap()
+        );
+
+        let read_native = oracle.request(&JsValue::object([
+            ("id", JsValue::Number(2.0)),
+            ("op", JsValue::String("load".into())),
+            ("agentDir", JsValue::String(native_agent.to_str().unwrap().into())),
+            ("cwd", JsValue::String(cwd.to_str().unwrap().into())),
+        ]));
+        assert_eq!(read_native["ok"], JsValue::Bool(true), "{read_native:?}");
+        assert_eq!(
+            read_native["result"]["startupNoticeShown"],
+            JsValue::String(date.clone())
+        );
+        assert_eq!(read_native["result"]["provider"]["plan"], JsValue::String("max".into()));
+
+        let global = r#"{"startupNoticeShown":"2026-10-01","provider":{"plan":"max","strictMcpConfig":true}}"#;
+        let project =
+            r#"{"startupNoticeShown":null,"provider":{"strictMcpConfig":false,"pathToClaudeCodeExecutable":"\ud800"}}"#;
+        let load_request = JsValue::object([
+            ("id", JsValue::Number(3.0)),
+            ("op", JsValue::String("load".into())),
+            ("agentDir", JsValue::String(source_agent.to_str().unwrap().into())),
+            ("cwd", JsValue::String(cwd.to_str().unwrap().into())),
+            ("global", JsValue::String(global.into())),
+            ("project", JsValue::String(project.into())),
+        ]);
+        let source = oracle.request(&load_request);
+        assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+        assert_eq!(load_config(&source_agent, &cwd, ".pi"), source["result"].clone());
+    }
+
+    #[test]
     fn claude_bridge_notice_preserves_unknown_utf16_and_does_not_destroy_invalid_config() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claude-bridge.json");
