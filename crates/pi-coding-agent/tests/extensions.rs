@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::types::{Model, TextContent, TextOrImageContent};
+use pi_coding_agent::core::event_bus::EventBus;
 use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::keybindings::KeybindingsManager;
 use pi_coding_agent::core::model_registry::ProviderConfigInput;
@@ -2524,6 +2525,104 @@ async fn extension_event_bus_uses_shared_logging_without_runtime_reporter() {
     assert_eq!(errors[0].channel, JsString::from("session"));
     assert_eq!(errors[0].error.message, JsString::from("listener failed"));
     assert_eq!(*later_calls.lock().unwrap(), ["later"]);
+}
+
+fn register_factory_side_effects(api: &ExtensionApi, listener_calls: Arc<Mutex<Vec<String>>>) {
+    api.register_flag("factory-flag", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))
+        .expect("register flag");
+    api.register_provider("factory-provider", provider_config())
+        .expect("register provider");
+    api.events
+        .on(
+            &JsString::from("factory-channel"),
+            Arc::new(move |_| {
+                listener_calls.lock().unwrap().push("factory".to_owned());
+                Ok(())
+            }),
+        )
+        .expect("register event listener");
+}
+
+#[tokio::test]
+async fn failed_factory_rolls_back_flags_providers_and_event_listeners() {
+    let cwd = JsString::from("/tmp");
+    let runtime = support::runtime();
+    runtime.set_flag_value("existing-flag", FlagValue::String("kept".to_owned()));
+    runtime
+        .register_provider(
+            "existing-provider",
+            provider_config(),
+            Some(&JsString::from("<existing>")),
+        )
+        .unwrap();
+    let bus = Arc::new(pi_coding_agent::core::event_bus::EventBusController::new());
+    let existing_calls = Arc::new(Mutex::new(Vec::new()));
+    let existing_sink = Arc::clone(&existing_calls);
+    bus.on_handler(&JsString::from("factory-channel"), move |_| {
+        existing_sink.lock().unwrap().push("existing".to_owned());
+        Ok(())
+    });
+    let factory_calls = Arc::new(Mutex::new(Vec::new()));
+    let factory_sink = Arc::clone(&factory_calls);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        register_factory_side_effects(api, Arc::clone(&factory_sink));
+        Box::pin(async { Err(HandlerError::new("factory failed")) })
+    });
+
+    let error = match load_extension_from_factory(
+        factory,
+        &cwd,
+        bus.clone(),
+        runtime.clone(),
+        &JsString::from("<failed-factory>"),
+    )
+    .await
+    {
+        Ok(_) => panic!("factory must fail"),
+        Err(error) => error,
+    };
+
+    assert_eq!(error.message, JsString::from("factory failed"));
+    assert_eq!(
+        runtime.flag_values().into_iter().collect::<Vec<_>>(),
+        vec![("existing-flag".to_owned(), FlagValue::String("kept".to_owned()))]
+    );
+    let providers = runtime.pending_provider_registrations();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0].name, "existing-provider");
+    assert!(bus.emit(&JsString::from("factory-channel"), JsValue::Null).is_empty());
+    assert_eq!(*existing_calls.lock().unwrap(), ["existing"]);
+    assert!(factory_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn successful_factory_keeps_flags_providers_and_event_listeners() {
+    let cwd = JsString::from("/tmp");
+    let runtime = support::runtime();
+    let bus = Arc::new(pi_coding_agent::core::event_bus::EventBusController::new());
+    let listener_calls = Arc::new(Mutex::new(Vec::new()));
+    let listener_sink = Arc::clone(&listener_calls);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        register_factory_side_effects(api, Arc::clone(&listener_sink));
+        Box::pin(async { Ok(()) })
+    });
+
+    load_extension_from_factory(
+        factory,
+        &cwd,
+        bus.clone(),
+        runtime.clone(),
+        &JsString::from("<successful-factory>"),
+    )
+    .await
+    .expect("factory succeeds");
+
+    assert_eq!(runtime.flag_value("factory-flag"), Some(FlagValue::Boolean(true)));
+    let providers = runtime.pending_provider_registrations();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0].name, "factory-provider");
+    assert!(bus.emit(&JsString::from("factory-channel"), JsValue::Null).is_empty());
+    assert_eq!(*listener_calls.lock().unwrap(), ["factory"]);
 }
 
 // Shared support is compiled once per integration target.

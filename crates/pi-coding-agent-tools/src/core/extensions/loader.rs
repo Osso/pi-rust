@@ -23,7 +23,7 @@ use crate::utils::paths::{
     resolve_path,
 };
 
-use super::extension_runtime::{ExtensionRuntime, create_extension_runtime};
+use super::extension_runtime::{ExtensionRuntime, FactoryRegistrationRollback, create_extension_runtime};
 use super::types::{
     BoxFuture, CommandHandler, Extension, ExtensionApi, ExtensionEventBus, ExtensionHandlers, ExtensionLoadError,
     ExtensionShortcut, ExtensionState, HandlerError, LoadExtensionsResult, RegisteredCommand, RegisteredTool,
@@ -196,8 +196,12 @@ pub async fn load_extension_from_factory(
 ) -> Result<Extension, HandlerError> {
     let extension = create_extension(extension_path, extension_path);
     let resolved_cwd = resolve_against_process_cwd(cwd, &default_path_options())?;
+    let rollback = FactoryRegistrationRollback::capture(runtime.clone());
     let api = ExtensionApi::new(extension.clone(), runtime, resolved_cwd, event_bus);
-    factory(&api).await?;
+    if let Err(error) = factory(&api).await {
+        rollback.rollback();
+        return Err(error);
+    }
     time(&js_format!("{} factory", extension_path), TimingLabel::Extensions);
     Ok(extension)
 }
