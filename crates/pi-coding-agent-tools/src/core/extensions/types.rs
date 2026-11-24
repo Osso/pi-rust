@@ -3622,20 +3622,16 @@ impl ExtensionApi {
         self.runtime.assert_active()?;
         let mut extension = self.extension_lock();
         let extension_path = extension.path.clone();
-        extension.flags.insert(
-            name.to_owned(),
-            ExtensionFlag {
-                name: name.to_owned(),
-                description,
-                flag_type,
-                default: default.clone(),
-                extension_path,
-            },
-        );
+        let flag = ExtensionFlag {
+            name: name.to_owned(),
+            description,
+            flag_type,
+            default,
+            extension_path,
+        };
+        extension.flags.insert(name.to_owned(), flag.clone());
         drop(extension);
-        if let Some(default) = default {
-            self.runtime.set_default_flag_value(name, default);
-        }
+        self.runtime.register_flag_definition(&flag);
         Ok(())
     }
 

@@ -2653,6 +2653,100 @@ async fn successful_factory_keeps_flags_providers_and_event_listeners() {
     assert_eq!(*listener_calls.lock().unwrap(), ["factory"]);
 }
 
+#[tokio::test]
+async fn first_flag_registration_owns_default_even_without_a_value() {
+    let runtime = support::runtime();
+    let _first = support::extension(&runtime, "/tmp", "<first-flag>", |api| {
+        api.register_flag("owned-flag", None, FlagType::Boolean, None).unwrap();
+    })
+    .await;
+    let _second = support::extension(&runtime, "/tmp", "<second-flag>", |api| {
+        api.register_flag("owned-flag", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))
+            .unwrap();
+    })
+    .await;
+
+    assert_eq!(runtime.flag_value("owned-flag"), None);
+}
+
+#[tokio::test]
+async fn failed_factory_releases_flag_name_ownership() {
+    let runtime = support::runtime();
+    let bus = Arc::new(pi_coding_agent::core::event_bus::EventBusController::new());
+    let failed: ExtensionFactory = Arc::new(|api| {
+        api.register_flag(
+            "rolled-back-flag",
+            None,
+            FlagType::Boolean,
+            Some(FlagValue::Boolean(true)),
+        )
+        .unwrap();
+        Box::pin(async { Err(HandlerError::new("factory failed")) })
+    });
+    let error = load_extension_from_factory(
+        failed,
+        &JsString::from("/tmp"),
+        bus.clone(),
+        runtime.clone(),
+        &JsString::from("<failed-flag-factory>"),
+    )
+    .await;
+    assert!(error.is_err());
+
+    let succeeded: ExtensionFactory = Arc::new(|api| {
+        api.register_flag(
+            "rolled-back-flag",
+            None,
+            FlagType::Boolean,
+            Some(FlagValue::Boolean(false)),
+        )
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let result = load_extension_from_factory(
+        succeeded,
+        &JsString::from("/tmp"),
+        bus,
+        runtime.clone(),
+        &JsString::from("<successful-flag-factory>"),
+    )
+    .await;
+    assert!(result.is_ok());
+
+    assert_eq!(runtime.flag_value("rolled-back-flag"), Some(FlagValue::Boolean(false)));
+}
+
+#[tokio::test]
+async fn flag_defaults_recompute_first_owner_and_delete_absent_defaults() {
+    let runtime = support::runtime();
+    runtime.set_flag_value("ordered-flag", FlagValue::Boolean(true));
+    runtime.set_flag_value("unrelated-flag", FlagValue::String("kept".to_owned()));
+    let first = support::extension(&runtime, "/tmp", "<first-default>", |api| {
+        api.register_flag("ordered-flag", None, FlagType::Boolean, None)
+            .unwrap();
+    })
+    .await;
+    let second = support::extension(&runtime, "/tmp", "<second-default>", |api| {
+        api.register_flag("ordered-flag", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))
+            .unwrap();
+    })
+    .await;
+
+    apply_flag_defaults_in_order(&[first.clone(), second.clone()], &runtime);
+    assert_eq!(runtime.flag_value("ordered-flag"), None);
+    assert_eq!(
+        runtime.flag_value("unrelated-flag"),
+        Some(FlagValue::String("kept".to_owned()))
+    );
+
+    runtime.set_flag_value("ordered-flag", FlagValue::Boolean(true));
+    apply_flag_defaults_in_order(&[first, second.clone()], &runtime);
+    assert_eq!(runtime.flag_value("ordered-flag"), None);
+
+    apply_flag_defaults_in_order(&[second], &runtime);
+    assert_eq!(runtime.flag_value("ordered-flag"), Some(FlagValue::Boolean(true)));
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;

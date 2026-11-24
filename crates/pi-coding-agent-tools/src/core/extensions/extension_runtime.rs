@@ -1,6 +1,7 @@
 //! Extension runtime state (`core/extensions/extension-runtime.ts`).
 
 use pi_js_compat::js_json::JsString;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, RwLock};
 
 use indexmap::IndexMap;
@@ -35,6 +36,7 @@ pub struct ProviderHandlers {
 pub struct RuntimeInner {
     stale_message: Mutex<Option<String>>,
     flag_values: Mutex<IndexMap<String, FlagValue>>,
+    registered_flag_names: Mutex<HashSet<String>>,
     pending_provider_registrations: Mutex<Vec<PendingProviderRegistration>>,
     actions: RwLock<ExtensionActions>,
     provider_handlers: RwLock<Option<ProviderHandlers>>,
@@ -47,6 +49,7 @@ pub struct RuntimeInner {
 pub(crate) struct FactoryRegistrationRollback {
     runtime: ExtensionRuntime,
     flag_values: IndexMap<String, FlagValue>,
+    registered_flag_names: HashSet<String>,
     pending_provider_registrations: Vec<PendingProviderRegistration>,
     previous_event_bus_unsubscribers: Vec<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -54,8 +57,10 @@ pub(crate) struct FactoryRegistrationRollback {
 impl FactoryRegistrationRollback {
     pub(crate) fn capture(runtime: ExtensionRuntime) -> Self {
         let previous_event_bus_unsubscribers = lock(&runtime.inner.event_bus_unsubscribers).clone();
+        let registered_flag_names = lock(&runtime.inner.registered_flag_names).clone();
         Self {
             flag_values: runtime.flag_values(),
+            registered_flag_names,
             pending_provider_registrations: runtime.pending_provider_registrations(),
             previous_event_bus_unsubscribers,
             runtime,
@@ -84,6 +89,7 @@ impl FactoryRegistrationRollback {
             unsubscribe();
         }
         *lock(&self.runtime.inner.flag_values) = self.flag_values;
+        *lock(&self.runtime.inner.registered_flag_names) = self.registered_flag_names;
         *lock(&self.runtime.inner.pending_provider_registrations) = self.pending_provider_registrations;
     }
 }
@@ -134,6 +140,7 @@ impl ExtensionRuntime {
             inner: Arc::new(RuntimeInner {
                 stale_message: Mutex::new(None),
                 flag_values: Mutex::new(IndexMap::new()),
+                registered_flag_names: Mutex::new(HashSet::new()),
                 pending_provider_registrations: Mutex::new(Vec::new()),
                 actions: RwLock::new(uninitialized_actions()),
                 provider_handlers: RwLock::new(None),
@@ -210,6 +217,10 @@ impl ExtensionRuntime {
         lock(&self.inner.flag_values).insert(name.to_owned(), value);
     }
 
+    pub fn remove_flag_value(&self, name: &str) {
+        lock(&self.inner.flag_values).shift_remove(name);
+    }
+
     pub fn set_default_flag_value(&self, name: &str, value: FlagValue) {
         let mut values = lock(&self.inner.flag_values);
         if !values.contains_key(name) {
@@ -222,6 +233,11 @@ impl ExtensionRuntime {
     }
 
     pub fn register_flag_definition(&self, flag: &ExtensionFlag) {
+        let mut names = lock(&self.inner.registered_flag_names);
+        if !names.insert(flag.name.clone()) {
+            return;
+        }
+        drop(names);
         if let Some(default) = &flag.default {
             self.set_default_flag_value(&flag.name, default.clone());
         }
