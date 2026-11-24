@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 676, `gap` 24, `partial` 18, `todo` 128.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 677, `gap` 24, `partial` 18, `todo` 127.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -372,7 +372,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/session-verify.ts` | 50 | — | done | `session_verify.rs`, `sessions.rs` | Current-pin frozen proof covers missing/unreadable files, record counts, session-ID drift, malformed JSONL and UTF-16 byte counts; warnings reach debug, diagnostics and UI without rejecting the save. |
 | `coding-agent/extensions/claude-bridge/src/skills.ts` | 16 | — | done | `prompt_capture.rs::render_skills` | Calls the coding-agent formatter, replaces only the first read-tool instruction with `mcp__custom-tools__read`, and omits empty/no-reader blocks. |
 | `coding-agent/extensions/claude-bridge/src/stream-dispatch.ts` | 119 | — | todo | — | new on master |
-| `coding-agent/extensions/claude-bridge/src/stream-events.ts` | 595 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/stream-events.ts` | 595 | — | done | `stream.rs` | Current-pin audit: initial text/thinking/signature in `content_block_start` is retained; complete assistant text is not repeated from the result frame; Bash arguments keep only model-supplied timeouts. Focused behavior tests cover all three deltas. |
 | `coding-agent/extensions/claude-bridge/src/ui-state.ts` | 8 | — | done | `provider.rs::SharedUi`, `lifecycle.rs` | Session-start UI binding and all warning/notice consumers use the shared native UI handle; fake-process tests observe the notifications. |
 | `coding-agent/extensions/claude-bridge/src/usage.ts` | 56 | — | done | `stream.rs::update_usage`, `logging_stream.rs::debug_usage` | Partial counters, reasoning, cache percentage and supplied-model cost are covered by stream/debug tests. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-memory-enrich/src/index.ts` | 303 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_enrich.rs` | Re-pin 258073c32 audit: type/import-order/formatting-only TS delta; existing runtime tests remain applicable; Re-pin whole-module audit at 4f9e6f8a4; per-extension serial queue, shutdown wait, 75s deadline, SIGTERM/1s SIGKILL grace and exact abort errors. Frozen registration/result differential and real-child queue/shutdown tests pass; [traceability](traceability/claude-memory-enrich.md). |

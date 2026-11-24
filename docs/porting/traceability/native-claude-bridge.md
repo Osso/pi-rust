@@ -34,6 +34,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `claude-usage.ts` | `usage.rs`; frozen bidirectional HTTP/report proof, bounded retry, refresh, cancellation and sanitized-error tests | None found |
 | `config.ts` | `config.rs`, `startup_notice.rs`; frozen bidirectional config/notice bytes, merge and malformed-file tests | None found |
 | `convert.ts` | `convert.rs`; frozen conversion/dropped-stats differential, parallel-result hoist, image and served-tool-casing tests | None found |
+| `stream-events.ts` | `stream.rs`; block-start text/thinking/signature, duplicate result text and Bash timeout behavior tests | None found |
 | `extract-tool-results.ts` | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content`; `claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs`; `claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_error` | Content normalization, empty `toolCallId` warning/ignore, and out-of-call-order response dispatch have behavior tests; the handshake proof is closed under `mcp-server.ts` above |
 | `index.ts` | `mod.rs`, `provider.rs`, `process.rs`, `sessions.rs`, `summaries.rs`, `lifecycle.rs`; 53 offline bridge tests plus real-binary startup | See open requirements below |
 | `log-paths.ts` | `logging.rs::debug_path`, `logging.rs::diag`; dynamic path and diagnostic fan-out tests | None found |
