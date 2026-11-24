@@ -3,8 +3,10 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use pi_coding_agent::core::runtime_process::{is_process_identity_alive, read_process_identity};
-use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata, read_session_metadata};
-use pi_js_compat::js_json::JsString;
+use pi_coding_agent::core::session_control_db::{
+    get_control_db_path, list_session_metadata, read_multi_agent_state, read_session_metadata,
+};
+use pi_js_compat::js_json::{JsString, JsValue};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{TcpListener, TcpStream};
@@ -463,6 +465,15 @@ async fn read_session_transcripts(
     assert!(parent_file.exists(), "parent transcript must exist before delete");
     let child_file = child_transcript(control_db, &parent_file);
     assert!(child_file.exists(), "child transcript must exist before delete");
+    let persisted = read_multi_agent_state(control_db, JsString::from(parent_file.display().to_string()))
+        .expect("read persisted child state")
+        .expect("child state is persisted");
+    assert_eq!(persisted.agents.len(), 1, "one child is persisted");
+    assert_eq!(persisted.agents[0]["lifecycle"], JsValue::String("running".into()));
+    assert_eq!(
+        persisted.agents[0]["transcript"]["path"],
+        JsValue::String(JsString::from(child_file.display().to_string()))
+    );
     assert_no_early_provider_event(provider_events);
     (parent_file, child_file)
 }
