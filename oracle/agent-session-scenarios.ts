@@ -380,7 +380,7 @@ async function runBackgroundScenario(request, context) {
 			if (request.operation === "background-cancel-wait") await gate;
 		}
 	};
-	session._startBackgroundCompaction(80000, 100000);
+	session._backgroundCompaction.start(80000, 100000);
 	if (request.operation === "background-ancestor") {
 		await started;
 		await session.sendCustomMessage({
@@ -414,7 +414,7 @@ async function runBackgroundScenario(request, context) {
 		return result;
 	}
 	if (request.operation === "background-cancel-wait") {
-		const cancelling = session._cancelBackgroundCompaction();
+		const cancelling = session._backgroundCompaction.cancel();
 		const completedBeforeEnd = await Promise.race([
 			cancelling.then(() => true),
 			new Promise((resolve) => setTimeout(() => resolve(false), 100)),
