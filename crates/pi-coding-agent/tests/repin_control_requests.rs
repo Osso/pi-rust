@@ -503,7 +503,16 @@ fn cancelled_peer_request_stays_cancelled_and_rejects_completion() {
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let deadline =
         pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000);
-    let id=call(&mut ts,"postSupervisorRequest",json!([db,{"senderSessionId":"sender","projectId":"p","kind":"supervisor_advisory","payload":{},"deadlineAt":deadline}])).as_f64().unwrap() as i64;
+    let route = json!({"sessionId":"sender","agentId":null,"requestId":"peer-request"});
+    call(
+        &mut ts,
+        "postSupervisorRequest",
+        json!([db.clone(), {"senderSessionId":"sender","projectId":"p","kind":"supervisor_advisory","payload":{},"replyTo":route.clone(),"deadlineAt":deadline}]),
+    );
+    let id = rusqlite::Connection::open(&db)
+        .unwrap()
+        .query_row("SELECT id FROM supervisor_requests", [], |row| row.get::<_, i64>(0))
+        .unwrap();
     let claim = claim_next_supervisor_request(&db, &JsString::from("claim"))
         .unwrap()
         .unwrap();
@@ -512,7 +521,7 @@ fn cancelled_peer_request_stays_cancelled_and_rejects_completion() {
         call(
             &mut ts,
             "cancelSupervisorRequest",
-            json!([db, id, "sender", "cancel reason"])
+            json!([db.clone(), route, "cancel reason"])
         ),
         json!(true)
     );
