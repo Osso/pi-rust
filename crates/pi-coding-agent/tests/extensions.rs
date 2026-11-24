@@ -2596,6 +2596,34 @@ async fn failed_factory_rolls_back_flags_providers_and_event_listeners() {
 }
 
 #[tokio::test]
+async fn failed_path_factory_rolls_back_shared_registrations() {
+    let cwd = JsString::from("/tmp");
+    let extension_path = JsString::from("/tmp/failed-path-extension.ts");
+    let runtime = support::runtime();
+    let bus = Arc::new(pi_coding_agent::core::event_bus::EventBusController::new());
+    let listener_calls = Arc::new(Mutex::new(Vec::new()));
+    let listener_sink = Arc::clone(&listener_calls);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        register_factory_side_effects(api, Arc::clone(&listener_sink));
+        Box::pin(async { Err(HandlerError::new("path factory failed")) })
+    });
+    let mut registry = ExtensionRegistry::new();
+    registry.register(extension_path.clone(), factory);
+
+    let result = registry
+        .load_extensions(&[extension_path], &cwd, Some(bus.clone()), Some(runtime.clone()))
+        .await
+        .unwrap();
+
+    assert!(result.extensions.is_empty());
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(runtime.flag_value("factory-flag"), None);
+    assert!(runtime.pending_provider_registrations().is_empty());
+    assert!(bus.emit(&JsString::from("factory-channel"), JsValue::Null).is_empty());
+    assert!(listener_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn successful_factory_keeps_flags_providers_and_event_listeners() {
     let cwd = JsString::from("/tmp");
     let runtime = support::runtime();

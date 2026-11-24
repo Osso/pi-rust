@@ -20,7 +20,7 @@ An extension factory can register flags, providers, and event listeners. A facto
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/extensions.rs`: `failed_factory_rolls_back_flags_providers_and_event_listeners` and `successful_factory_keeps_flags_providers_and_event_listeners`; the full target passes 34/34.
+- `crates/pi-coding-agent/tests/extensions.rs`: inline and path factory rollback tests plus the success control; the full target passes 35/35.
 
 ## Known gaps (current cycle)
 
