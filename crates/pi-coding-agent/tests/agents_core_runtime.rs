@@ -948,6 +948,7 @@ async fn child_can_start_one_explore_consultation_and_retry_after_it_finishes() 
 #[tokio::test]
 async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes() {
     use pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation;
+    use pi_coding_agent::core::lifecycle_coordinator::{FinalizeChildCommandInput, LifecycleCommandResult};
 
     let test = test_dir();
     let store = store_with_persistence(&test);
@@ -958,12 +959,16 @@ async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes(
         let store = Arc::clone(&store);
         let cwd = test.cwd.clone();
         let owner_session_id = test.session_id.clone();
+        let control_db_path = test.control_db_path.clone();
+        let session_path = test.session_path.clone();
         let drain_calls = Arc::clone(&drain_calls);
         move |input| {
             let parent_id = input.agent.id.clone();
             let store = Arc::clone(&store);
             let cwd = cwd.clone();
             let owner_session_id = owner_session_id.clone();
+            let control_db_path = control_db_path.clone();
+            let session_path = session_path.clone();
             let drain_calls = Arc::clone(&drain_calls);
             Box::pin(async move {
                 let mut session = FakeSession::new("requester completed", Some("requester-session"));
@@ -972,10 +977,34 @@ async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes(
                     let mut consultation =
                         seed_child_under_parent(&store, &parent_id, "completed-consultation", &owner_session_id, &cwd);
                     mark_explore_consultation(&mut consultation);
-                    consultation.lifecycle = AgentLifecycle::Completed;
-                    consultation.revision += 1;
+                    let ownership =
+                        read_multi_agent_runtime_ownership(&control_db_path, &session_path, &consultation.id)
+                            .expect("read consultation ownership")
+                            .expect("consultation ownership");
+                    let coordinator =
+                        pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(
+                            &store,
+                        )
+                        .expect("coordinator");
+                    let completed = coordinator
+                        .finalize_child(&FinalizeChildCommandInput {
+                            agent: consultation,
+                            ownership,
+                            error: None,
+                            result: Some(AgentResult {
+                                summary: Some("consultation report".into()),
+                                file_refs: None,
+                                duration_ms: None,
+                                tool_call_id: None,
+                            }),
+                            terminal_lifecycle: "completed".into(),
+                        })
+                        .expect("finalize consultation");
+                    let LifecycleCommandResult::Ok { agent: completed } = completed else {
+                        panic!("consultation completion failed: {completed:?}");
+                    };
                     store
-                        .publish_terminal_outbox_snapshot(&consultation)
+                        .publish_terminal_outbox_snapshot(&completed)
                         .expect("publish completed consultation");
                 }));
                 Ok(Arc::new(session) as Arc<dyn ChildAgentSession>)
