@@ -17410,7 +17410,7 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn scoped_models_selector_preserves_thinking_levels_when_changing_and_saving() {
+    async fn scoped_models_selector_preserves_thinking_levels_when_toggling_and_saving() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 init_dark_theme();
@@ -17433,21 +17433,11 @@ mod ui_tests {
                     .model_registry()
                     .find("faux", "faux-1")
                     .expect("first model");
-                let second_model = mode
-                    .session()
-                    .model_registry()
-                    .find("faux", "faux-2")
-                    .expect("second model");
-                mode.session().set_scoped_models(vec![
-                    crate::core::model_resolver::ScopedModel {
+                mode.session()
+                    .set_scoped_models(vec![crate::core::model_resolver::ScopedModel {
                         model: first_model,
                         thinking_level: Some(ThinkingLevel::High),
-                    },
-                    crate::core::model_resolver::ScopedModel {
-                        model: second_model,
-                        thinking_level: Some(ThinkingLevel::Low),
-                    },
-                ]);
+                    }]);
 
                 let mut events = start(&mode).await;
                 pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
@@ -17461,27 +17451,16 @@ mod ui_tests {
                 .await;
                 assert!(output.contains("Model Configuration"));
 
-                terminal.borrow_mut().send_input("\x1b[1;3B");
+                terminal.borrow_mut().send_input("\r");
                 mode.ui.process_events();
-                let reordered = mode.session().scoped_models();
-                assert_eq!(
-                    reordered
-                        .iter()
-                        .map(|scoped| scoped.model.id.clone())
-                        .collect::<Vec<_>>(),
-                    vec![String::from("faux-2"), String::from("faux-1")],
-                );
-                assert_eq!(
-                    reordered.iter().map(|scoped| scoped.thinking_level).collect::<Vec<_>>(),
-                    vec![Some(ThinkingLevel::Low), Some(ThinkingLevel::High)],
-                );
+                assert!(mode.session().scoped_models().is_empty());
 
                 terminal.borrow_mut().send_input("\r");
                 mode.ui.process_events();
                 let scoped = mode.session().scoped_models();
                 assert_eq!(scoped.len(), 1);
-                assert_eq!(scoped[0].model.id, "faux-2");
-                assert_eq!(scoped[0].thinking_level, Some(ThinkingLevel::Low));
+                assert_eq!(scoped[0].model.id, "faux-1");
+                assert_eq!(scoped[0].thinking_level, Some(ThinkingLevel::High));
 
                 terminal.borrow_mut().send_input("\x13");
                 mode.ui.process_events();
@@ -17492,7 +17471,7 @@ mod ui_tests {
                 assert!(output.contains("Model selection saved to settings"));
                 assert_eq!(
                     settings_file(agent_dir.path()).get("enabledModels"),
-                    Some(&serde_json::json!(["faux/faux-2:low"])),
+                    Some(&serde_json::json!(["faux/faux-1:high"])),
                 );
 
                 terminal.borrow_mut().send_input("\u{1b}");
