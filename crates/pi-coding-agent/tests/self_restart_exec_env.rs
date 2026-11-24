@@ -40,7 +40,13 @@ fn non_unicode_environment_child() {
         .build()
         .unwrap();
     let exit_code = executor
-        .block_on(spawn_self_restart(&request(), &SelfRestartDependencies::default()))
+        .block_on(spawn_self_restart(
+            &request(),
+            &SelfRestartDependencies {
+                manager_environment: Some(Arc::new(RestartEnvironment::new)),
+                ..Default::default()
+            },
+        ))
         .expect("restart must spawn");
     assert_eq!(exit_code, 0.0);
 }

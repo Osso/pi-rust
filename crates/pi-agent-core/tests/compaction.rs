@@ -703,6 +703,36 @@ fn estimates_tokens_and_context_usage_across_supported_message_roles() {
 }
 
 #[test]
+fn hidden_bash_output_after_usage_does_not_inflate_context_estimation() {
+    let hidden_bash: AgentMessage = serde_json::from_value(json!({
+        "role": "bashExecution",
+        "command": "cat huge.log",
+        "output": "x".repeat(400_000),
+        "exitCode": 0,
+        "cancelled": false,
+        "truncated": false,
+        "excludeFromContext": true,
+        "timestamp": 2
+    }))
+    .expect("hidden bash message must deserialize");
+    let estimate = estimate_context_tokens(&[
+        user_message("Hello"),
+        assistant_message("Hi", usage(900.0, 100.0, 0.0, 0.0)),
+        hidden_bash,
+    ]);
+
+    assert_eq!(
+        estimate,
+        ContextUsageEstimate {
+            tokens: 1_000.0,
+            usage_tokens: 1_000.0,
+            trailing_tokens: 0.0,
+            last_usage_index: Some(1.0),
+        }
+    );
+}
+
+#[test]
 fn builds_session_context_with_a_compaction_entry() {
     let mut factory = EntryFactory::new();
     let u1 = factory.message(user_message("1"), None);

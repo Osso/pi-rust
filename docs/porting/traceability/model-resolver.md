@@ -1,23 +1,24 @@
 # Model resolver
 
-Frozen: `packages/coding-agent/src/core/model-resolver.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`; all705 lines audited against `pi-coding-agent-models/src/core/model_resolver.rs`.
+Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073c32` (740 lines). The resolver uses the registry's ordered model lists and auth/disabled-model queries; it does not issue provider requests.
 
-| Exports / branches | Proof |
-| --- | --- |
-| `defaultModelPerProvider`: ordered36-entry table | Actual-source defaults comparison, no old-only providers |
-| `findExactModelReferenceMatch`: trim/casefold, canonical then split provider/id then bare id; ambiguity rejected | Actual-source exact matrix |
-| `parseModelPattern`, isAlias, tryMatchModel: exact/fuzzy human name/id, alias/date locale order, recursive colon suffix, strict rejection/warning precedence | Actual-source parse matrix plus native concrete fixtures |
-| `resolveModelScopeWithDiagnostics`, `resolveModelScope`: glob detection/minimatch, optional valid suffix, id/canonical matching, duplicate suppression, warning records/printing | Actual-source scope matrix; native helpers and shared default-Chalk stdout styling for console.warn |
-| `resolveCliModel`, buildFallbackModel: all-model registry, provider last-wins casefold map, provider inference/raw-id/auth alternatives, suffix/default fallback and reasoning override | Actual-source CLI matrix, empty/blank model/provider and provider-collision cases; native full-registry auth/default control |
-| `findInitialModel`: truthy CLI pair, scoped unless continuing, configured saved default, ordered provider defaults then first available/none | Actual-source initial matrix; added RED for empty CLI provider wrongly overriding scoped selection; native priority/default fixtures |
-| `restoreModelFromSession`: restored+auth; missing/unauth warning; current fallback; preferred/first available; no available; print toggle | Actual-source full-model/fallback/stdout/stderr comparison across6 scenarios ×2 print settings ×2 color modes in private native processes |
+| Behavior | Rust representation | Proof |
+|---|---|---|
+| Ordered provider defaults | `DEFAULT_MODEL_PER_PROVIDER` | VERIFIED: frozen defaults comparison in `differential_model_resolver`; native catalog test |
+| Exact references and duplicate IDs | canonical provider/id, explicit split, then unique bare ID; duplicate exact IDs use auth-aware CLI selection or an ambiguity error | VERIFIED: frozen exact/CLI comparisons; native duplicate, authenticated-provider, and thinking-suffix cases |
+| Fuzzy model selection | provider-prefixed matching precedes cross-provider fuzzy matching; an authenticated provider can disambiguate fuzzy results | VERIFIED: frozen parse/CLI comparisons; native provider-prefix and authenticated-fuzzy cases |
+| Scope matching | minimatch treats `/` as a literal part of the reference; literal model IDs ending in a valid thinking-like suffix are matched before suffix parsing; result order and deduplication are retained | VERIFIED: frozen scope comparison; native slash, suffix-precedence, duplicate-ID, and invalid-suffix diagnostics cases |
+| Scope catalog choice | default scope uses available models; callers can request all models, including unauthenticated entries | VERIFIED: native runtime test covers both options and the empty-pattern result |
+| Disabled models | explicit disabled provider/model references return not-found diagnostics rather than resolving another model | VERIFIED: native CLI test; registry predicates are shared with the model registry |
+| CLI and initial selection | provider flags, custom IDs, inferred provider, auth, defaults, scope, and continuation rules | VERIFIED: frozen CLI/initial comparisons and native registry-backed selection test |
+| Session restoration | `restoreModelFromSession` is absent from the pinned resolver; session restoration belongs to the AgentSession path | VERIFIED: no resolver export at pin `258073c32`; the retired helper is not kept as a compatibility path |
 
-`ModelResolverRegistry` borrows the four frozen-used methods; ModelRegistry is its sole production implementation. Parent accepted this structural test seam on2026-10-23. The oracle uses real frozen in-memory ModelRegistry/AuthStorage, fills its exposed backing model array, and overrides only getAvailable to select deterministic fixtures. No live provider calls.
+`ModelResolverRegistry` is a testable read surface implemented by `ModelRegistry`; it exposes catalog/availability, exact lookup, auth, and disabled-model queries. `ResolveModelScopeOptions::include_unauthenticated` maps the source option. The CLI enables it when `--api-key` is nonempty so the supplied key can be used with an otherwise unauthenticated scoped model.
 
-RED `/tmp/settings-models-resolver-red.log`: restore success went to stderr instead of stdout; empty CLI provider selected gpt-4o instead of the scoped gpt-5.5. Native restore now uses stdout/dim, warnings stderr/yellow, with the default Chalk stdout color authority as frozen does. Source full-model values and fallback text are not stripped in the new restore proof. Console fixtures are standalone because they self-spawn.
+## Test commands and results
 
-`findInitialModel` returns a native Error instead of directly terminating the embedding process; the CLI owns error reporting/termination. Owned model returns and opaque scalar provider/id boundaries retain the common approvals. Pathological input/runtime/stack-format oddities are outside the parity bar; no new carrier or fallback behavior is introduced.
+- `cargo test -p pi-coding-agent --test suite_modes model_resolver::` — VERIFIED: 46 passed, 0 failed, 177 filtered.
+- `cargo test -p pi-coding-agent --test differential_model_resolver` — VERIFIED: 11 passed, 1 ignored child-process probe.
+- `cargo test -p pi-coding-agent --test main runtime_factory_api_key_scope_runs_in_an_isolated_process` — VERIFIED: the real runtime factory selects `anthropic/claude-opus-4-8` from scope with empty stored auth, applies `fixture-key`, and makes no provider request.
 
-Focused GREEN and warning-mode clippy are recorded after the implementation commit in `/tmp/settings-models-proof-ledger.md`.
-
-Current lane GREEN: 11 actual-source groups (24 restore/color process vectors), /tmp/settings-models-resolver-green.log;41 native cases, /tmp/settings-models-resolver-native.log. Targeted warning-mode clippy passes (`/tmp/settings-models-oauth-order-clippy.log`); no warnings on changed lines. Manual changed Rust/TS readability audit found no in-scope violations.
+The frozen oracle imports the pinned resolver, registry, and AuthStorage. It uses in-memory fixture models and does not call live providers. The native list-model color and runtime API-key probes run in isolated child processes. Adversarial runtime/type shapes remain outside the accepted parity bar.

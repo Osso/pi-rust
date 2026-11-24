@@ -3026,7 +3026,7 @@ pub struct ExtensionLoadError {
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionError {
     pub extension_path: JsString,
-    pub event: String,
+    pub event: JsString,
     pub error: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
@@ -3160,11 +3160,24 @@ pub type ProviderStreamSimple = crate::core::model_registry::StreamSimpleFn;
 pub struct ExtensionEventBus {
     bus: Arc<dyn EventBus>,
     runtime: ExtensionRuntime,
+    extension_path: JsString,
+}
+
+fn extension_handler_stack(error: &CallbackError) -> Option<String> {
+    error
+        .original
+        .as_ref()
+        .and_then(|source| source.downcast_ref::<HandlerError>())
+        .and_then(|handler| handler.stack.clone())
 }
 
 impl ExtensionEventBus {
-    pub fn new(bus: Arc<dyn EventBus>, runtime: ExtensionRuntime) -> Self {
-        Self { bus, runtime }
+    pub fn new(bus: Arc<dyn EventBus>, runtime: ExtensionRuntime, extension_path: JsString) -> Self {
+        Self {
+            bus,
+            runtime,
+            extension_path,
+        }
     }
 
     pub fn emit(
@@ -3201,7 +3214,26 @@ impl ExtensionEventBus {
         handler: Arc<crate::core::event_bus::Handler>,
     ) -> Result<Arc<dyn Fn() + Send + Sync>, JsString> {
         self.runtime.assert_active().map_err(JsString::from)?;
-        let subscription = self.bus.on(channel, handler);
+        let runtime = self.runtime.clone();
+        let extension_path = self.extension_path.clone();
+        let channel_name = channel.clone();
+        let wrapped_handler: Arc<crate::core::event_bus::Handler> = Arc::new(move |data| {
+            let Err(error) = handler(data) else {
+                return Ok(());
+            };
+            if !runtime.has_error_reporter() {
+                return Err(error);
+            }
+            let message = error.error_or_string_message()?;
+            runtime.report_error(ExtensionError {
+                extension_path: extension_path.clone(),
+                event: JsString::from("events:") + channel_name.clone(),
+                error: message,
+                stack: extension_handler_stack(&error),
+            });
+            Ok(())
+        });
+        let subscription = self.bus.on(channel, wrapped_handler);
         Ok(self.runtime.track_event_bus_subscription(subscription))
     }
 }
@@ -3222,11 +3254,12 @@ impl ExtensionApi {
         cwd: JsString,
         event_bus: Arc<dyn EventBus>,
     ) -> Self {
+        let extension_path = extension.read().path.clone();
         Self {
             extension,
             runtime: runtime.clone(),
             cwd,
-            events: ExtensionEventBus::new(event_bus, runtime),
+            events: ExtensionEventBus::new(event_bus, runtime, extension_path),
         }
     }
 

@@ -46,6 +46,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Sweep expired retained-connection messages on the source minute timer; default null birth once and project unknown runtime status to failed.
 - [x] Consume direct steering or atomically claim runtime steering with its lifecycle advance; roll back both writes on message CAS failure.
 - [x] Honor suppression in detached finalization/dead recovery and preserve finalization replay after outbox deletion; persist same-lifecycle cancellation suppression without duplicate commands.
+- [x] After detached finalization commits a terminal notification, wake the registered owner listener instead of waiting for its idle poll.
 - [x] Filter delivered legacy outbox rows, migrate missing parent/obsolete search columns, merge legacy counters, strip artifact fields and enforce live-owner migration quiescence.
 - [x] Match SQLite cleanup at controlled exactly24h/24h−1ms and expire missing/null/non-text/invalid births.
 - [x] Preserve legacy live process identities without incarnation; supersession requires both nonces.
@@ -95,7 +96,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/repin_control_{schema,sessions,channel,requests,mailbox}.rs`, `repin_runtime_mailbox_transcript.rs`, `approved_mailbox_deltas.rs`.
+`crates/pi-coding-agent/tests/repin_control_{schema,sessions,channel,requests,mailbox}.rs`, `repin_runtime_mailbox_transcript.rs`, `approved_mailbox_deltas.rs`, `repin_storage_control_finalization.rs`, and `repin_storage_terminal_matrix.rs`.
 
 ## Known gaps (current cycle)
 

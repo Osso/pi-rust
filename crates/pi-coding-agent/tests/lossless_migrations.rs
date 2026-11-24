@@ -20,6 +20,7 @@ fn run(agent: &std::path::Path, project: &std::path::Path) -> Vec<JsString> {
         &JsString::from(project.to_str().unwrap()),
         &SilentOutput,
     )
+    .unwrap()
     .migrated_auth_providers
 }
 

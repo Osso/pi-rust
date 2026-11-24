@@ -120,7 +120,7 @@ async fn socket_prompt_preserves_unpaired_units_and_correlates_raw_id() {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     write
-        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"supervisor\"}\n")
+        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n")
         .await
         .unwrap();
     let attached = lines.next_line().await.unwrap().unwrap();

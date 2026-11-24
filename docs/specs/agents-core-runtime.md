@@ -1,6 +1,6 @@
 # Agents-core runtime
 
-The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at frozen `4f9e6f8a4`; re-pin additions at `258073c32` are recorded in its [module trace](../porting/traceability/agents-core.md). The trace maps source declarations, branches and proof.
+The orchestration runtime follows `extensions/agents-core/src/` at frozen `258073c32`; the `4f9e6f8a4` source map and current extracted-module audit are recorded in its [module trace](../porting/traceability/agents-core.md). The trace maps source declarations, branches and proof.
 
 ## What it must do
 
@@ -56,7 +56,8 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ## How it works
 
-- [Frozen symbol/branch trace and proof ledger](../porting/traceability/agents-core.md), [child explore consultations](../porting/traceability/child-explore-consultation.md).
+- [Frozen symbol/branch trace and proof ledger](../porting/traceability/agents-core.md), including the completed current-pin audit for `contracts.ts`, `dispatch-pipeline.ts`, `dispatch.ts`, `messaging.ts`, `runtime.ts`, `session-factories.ts`, and `wait.ts`.
+- [Child explore consultations](../porting/traceability/child-explore-consultation.md).
 - [`rename_agent` trace](../porting/traceability/agent-name-tool.md), [store persistence trace](../porting/traceability/multi-agent-store.md), [`end_design` trace](../porting/traceability/end-design-tool.md), and [parent-history search trace](../porting/traceability/search-current-session-history.md).
 - [Wait slice](agent-wait-slice.md), [mailbox tools](agent-mailbox-tools.md), [runtime acceptance](../porting/traceability/runtime-mailbox-acceptance.md).
 

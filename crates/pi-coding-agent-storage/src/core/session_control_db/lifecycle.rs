@@ -200,9 +200,14 @@ pub fn finalize_detached_job(
             match plan {
                 FinalizePreflight::Result(result) => return Ok(*result),
                 FinalizePreflight::Plan(plan) => {
-                    if let Some(result) = persist_detached_job_finalization(db, &input.terminal, &plan)? {
-                        return Ok(result);
+                    let Some(result) = persist_detached_job_finalization(db, &input.terminal, &plan)? else {
+                        continue;
+                    };
+                    if let Some(transport) = &plan.terminal_transport {
+                        let listener = super::read_runtime_mailbox_listener_row(db, transport.recipient())?;
+                        super::mailbox::notify_runtime_mailbox_listener(listener.as_ref());
                     }
+                    return Ok(result);
                 }
             }
         }

@@ -1423,7 +1423,7 @@ fn notify_local_runtime_mailbox_listener(
     }
 }
 
-fn notify_runtime_mailbox_listener(listener: Option<&RuntimeMailboxListenerRow>) {
+pub(super) fn notify_runtime_mailbox_listener(listener: Option<&RuntimeMailboxListenerRow>) {
     let Some(listener) = listener else {
         return;
     };

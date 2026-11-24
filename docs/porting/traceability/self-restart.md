@@ -137,3 +137,17 @@ VERIFIED: bidirectional tests pass with pinned TypeScript source and Node v26.11
 VERIFIED: the direct `self_restart_process` test binary passes 15/16; its only failure is `stdio_cloexec_success_failure_and_fcntl_boundary_matches_frozen`, where the source child aborts with `uv__close` assertion `fd > STDERR_FILENO` after stdout is closed. The direct Node v26.11.1 reproduction is `/tmp/pi-rust-repin2/storage2/diag-stdio-closed/stdio-2`; suite output is `/tmp/pi-rust-repin2/storage2/direct-self_restart_process-official-node-26.11.1.log`. INFERRED: this existing closed-descriptor boundary is separate from the interrupted-run marker, whose environment-order case passes. The active-session producer and continuation consumer belong to the separate `agent-session-runtime` lane.
 
 VERIFIED: `cargo clippy -p pi-coding-agent-storage`, `-p pi-coding-agent-core`, `-p pi-coding-agent-tools`, and `-p pi-coding-agent` all pass with `--all-targets -- -D warnings` after the cleanup test warning fix. Formatting and source inventory pass.
+
+## Re-pin 258073c32: systemd environment and restart session start
+
+Source history: `5cce2a602` adds systemd user-manager environment merging; `ee258b90f` adds `selfRestartSessionStartEvent` and the Linux SIGHUP held-turn regression.
+
+VERIFIED: `parseSystemdEnvironment` splits at the first `=`, keeps empty values, and decodes the tested C escapes. Rust `parse_systemd_environment` matches those values. Manager overrides replace ordinary launch values and do not replace `PATH`, `HOME`, `USER`, `LOGNAME`, or `SHELL`; tests use an isolated child and fixed environment values, not the host user manager.
+
+VERIFIED: startup maps a consumed `SelfRestartHandoff` to `SessionStartReason::Restart` with the handoff session file, and maps no handoff to no restart event. `main.rs` passes this event to `create_agent_session_runtime`.
+
+VERIFIED: `self_restart` passes 25/25 (`/tmp/pi-rust-repin2/storage5/self-restart-self-restart.log`); the startup event helper passes 1/1 (`self-restart-main-event.log`); and the native default runtime reads the exact `--user show-environment` command through a private executable stub while preserving interrupted-run state (1/1, `self-restart-runtime-manager-env-stub.log`).
+
+UNVERIFIED: the source/native default exec-in-place comparison did not reach its assertions because the frozen oracle requires Node v26.11.1 and this host ran v26.13.0 (`self-restart-self-restart-process-env.log`). No behavior claim follows from that environment failure.
+
+GAP: the new pinned SIGHUP held-turn end-to-end regression is not mirrored as a native interactive-process test. Existing marker persistence, continuation predicates, RPC restored-session continuation and default process-restart tests do not prove that exact interactive signal path. Keep the `self-restart.ts` row partial until that path is audited or classified.

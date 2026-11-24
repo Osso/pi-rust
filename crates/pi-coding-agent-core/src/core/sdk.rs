@@ -8,8 +8,9 @@ use crate::core::messages::convert_to_llm;
 use pi_agent_core::agent::types::{AgentError, AgentMessage, ConvertToLlm, StreamFn, TransformContext};
 use pi_agent_core::agent::{Agent, AgentInitialState, AgentOptions};
 use pi_agent_core::harness::types::ThinkingLevel;
-use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{Message, Model, TextContent, TextOrImageContent, UserContent};
+use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions};
+use pi_ai::types::{Context, Message, Model, TextContent, TextOrImageContent, UserContent};
+use pi_ai::utils::event_stream::AssistantMessageEventStream;
 use pi_js_compat::js_json::JsString;
 
 use crate::config::get_agent_dir;
@@ -22,7 +23,7 @@ use crate::core::auth_storage::AuthStorage;
 use crate::core::defaults::DEFAULT_THINKING_LEVEL;
 use crate::core::extensions::runner::ExtensionRunner;
 use crate::core::extensions::types::{AfterProviderResponseEvent, ExtensionEvent};
-use crate::core::model_registry::{ModelRegistry, ResolvedRequestAuth};
+use crate::core::model_registry::{ModelRegistry, PoolMemberStream, ResolvedRequestAuth};
 use crate::core::model_resolver::{FindInitialModelOptions, find_initial_model};
 use crate::core::resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader, RulesScope,
@@ -59,6 +60,16 @@ pub enum NoTools {
 
 /// Provider retry notifier captured by the stream wrapper.
 type RetryNotifier = Arc<dyn Fn(pi_ai::types::ProviderRetryEvent) + Send + Sync>;
+type SdkStreamModel = Arc<
+    dyn Fn(
+            Model,
+            Context,
+            SimpleStreamOptions,
+            Option<ResolvedRequestAuth>,
+        ) -> BoxFuture<'static, Result<AssistantMessageEventStream, CallbackError>>
+        + Send
+        + Sync,
+>;
 
 /// `CreateAgentSessionOptions`.
 #[derive(Default)]
@@ -361,26 +372,26 @@ async fn create_agent_session_internal(
 
     let extension_runner_ref: Arc<Mutex<Option<ExtensionRunner>>> = Arc::new(Mutex::new(None));
 
-    let stream_fn: StreamFn = {
+    let stream_model: SdkStreamModel = {
         let settings = Arc::clone(&settings);
         let model_registry = model_registry.clone();
         let cwd = cwd.clone();
         let session_ref = Arc::clone(&session_ref);
         let extension_runner_ref = Arc::clone(&extension_runner_ref);
-        Arc::new(move |model: Model, context, mut options: SimpleStreamOptions| {
+        Arc::new(move |model, context, mut options, member_auth| {
             let settings = Arc::clone(&settings);
             let model_registry = model_registry.clone();
             let cwd = cwd.clone();
             let session_ref = Arc::clone(&session_ref);
             let extension_runner_ref = Arc::clone(&extension_runner_ref);
             Box::pin(async move {
-                let auth = model_registry
-                    .get_api_key_and_headers(&model)
-                    .await
-                    .map_err(AgentError::from)?;
+                let auth = match member_auth {
+                    Some(auth) => auth,
+                    None => model_registry.get_api_key_and_headers(&model).await?,
+                };
                 let (api_key, headers, env) = match auth {
                     ResolvedRequestAuth::Ok { api_key, headers, env } => (api_key, headers, env),
-                    ResolvedRequestAuth::Err { error } => return Err(AgentError::new(error)),
+                    ResolvedRequestAuth::Err { error } => return Err(CallbackError::new(error)),
                 };
                 let env = match (env, options.stream.request.env.take()) {
                     (None, None) => None,
@@ -403,7 +414,7 @@ async fn create_agent_session_internal(
                 let provider_retry = lock(&settings).get_provider_retry_settings();
                 let http_idle_timeout_ms = lock(&settings)
                     .get_http_idle_timeout_ms()
-                    .map_err(|error| AgentError::new(error.message().clone()))?;
+                    .map_err(|error| CallbackError::new(error.message().clone()))?;
                 let effective_timeout_ms = if http_idle_timeout_ms == 0 {
                     2_147_483_647
                 } else {
@@ -419,7 +430,7 @@ async fn create_agent_session_internal(
                     Some(timeout) => Some(timeout),
                     None => lock(&settings)
                         .get_websocket_connect_timeout_ms()
-                        .map_err(|error| AgentError::new(error.message().clone()))?
+                        .map_err(|error| CallbackError::new(error.message().clone()))?
                         .map(|timeout| timeout as f64),
                 };
                 options.stream.request.timeout_ms = Some(timeout_ms);
@@ -474,8 +485,33 @@ async fn create_agent_session_internal(
                         Ok(())
                     },
                 ));
-                pi_ai::compat::stream_simple(model, context, options).map_err(AgentError::from)
+                pi_ai::compat::stream_simple(model, context, options)
             })
+        })
+    };
+
+    let stream_fn: StreamFn = {
+        let stream_model = Arc::clone(&stream_model);
+        let model_registry = model_registry.clone();
+        Arc::new(move |model, context, options| {
+            if model.provider == "pool" {
+                let stream_model = Arc::clone(&stream_model);
+                let member_stream: PoolMemberStream = Arc::new(move |member, context, options, auth| {
+                    let stream_model = Arc::clone(&stream_model);
+                    Box::pin(
+                        async move { stream_model(member, context, options.unwrap_or_default(), Some(auth)).await },
+                    )
+                });
+                let model_registry = model_registry.clone();
+                Box::pin(async move { Ok(model_registry.stream_pool(model, context, Some(options), member_stream)) })
+            } else {
+                let stream_model = Arc::clone(&stream_model);
+                Box::pin(async move {
+                    stream_model(model, context, options, None)
+                        .await
+                        .map_err(AgentError::from)
+                })
+            }
         })
     };
 

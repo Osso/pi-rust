@@ -1,7 +1,6 @@
 //! `core/self-restart.ts` behavioral tests.
 
-use pi_js_compat::js_json::JsString;
-use pi_js_compat::js_json::JsValue;
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
@@ -14,8 +13,8 @@ use pi_coding_agent::core::self_restart::{
     ENV_SELF_RESTART_INTERRUPTED_RUN, ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST,
     ENV_SELF_RESTART_SESSION, RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest,
     SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request, build_self_restart_env,
-    consume_self_restart_request, get_self_restart_args, restart_current_process, spawn_self_restart,
-    wait_for_self_restart_parent_exit,
+    consume_self_restart_request, get_self_restart_args, parse_systemd_environment, restart_current_process,
+    spawn_self_restart, wait_for_self_restart_parent_exit,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, load_entries_from_file};
 
@@ -23,6 +22,7 @@ use crate::shared_oracle as oracle;
 use tempfile::TempDir;
 
 const TEST_EXEC_MARKER: &str = "PI_TEST_SELF_RESTART_EXEC_DIR";
+const MANAGER_ENV_CAPTURE: &str = "PI_TEST_SELF_RESTART_MANAGER_ENV_CAPTURE";
 
 fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -398,6 +398,7 @@ fn builds_restart_environment_with_the_requested_values() {
             interrupted_run: Some(true),
         },
         &RestartEnvironment::from([("KEEP".into(), "value".into())]),
+        &RestartEnvironment::new(),
         777,
     );
     assert_eq!(environment["KEEP"], "value");
@@ -406,6 +407,107 @@ fn builds_restart_environment_with_the_requested_values() {
     assert_eq!(environment[ENV_SELF_RESTART_PROMPT], "Restarted.");
     assert_eq!(environment[ENV_SELF_RESTART_OLD_PID], "777");
     assert_eq!(environment[ENV_SELF_RESTART_INTERRUPTED_RUN], "1");
+}
+
+#[test]
+fn parses_systemd_environment_values_with_c_escapes() {
+    let environment = parse_systemd_environment(
+        "TMPDIR=/var/tmp/osso\nGREETING=$'two\\nlines \\'quoted\\' \\x41'\nEMPTY=\nNO_SEPARATOR\n=EMPTY_KEY\n",
+    );
+    assert_eq!(environment["TMPDIR"], "/var/tmp/osso");
+    assert_eq!(environment["GREETING"], "two\nlines 'quoted' A");
+    assert_eq!(environment["EMPTY"], "");
+    assert!(!environment.contains_key(""));
+}
+
+#[test]
+fn self_restart_manager_environment_child() {
+    let Ok(capture_path) = std::env::var(MANAGER_ENV_CAPTURE) else {
+        return;
+    };
+    let capture_path = std::path::PathBuf::from(capture_path);
+    let manager_environment = RestartEnvironment::from([
+        ("TMPDIR".into(), "/manager/tmp".into()),
+        ("PATH".into(), "/manager/bin".into()),
+        ("HOME".into(), "/manager/home".into()),
+        ("USER".into(), "manager-user".into()),
+        ("LOGNAME".into(), "manager-login".into()),
+        ("SHELL".into(), "/manager/shell".into()),
+        ("CUSTOM".into(), "manager-value".into()),
+    ]);
+    let dependencies = SelfRestartDependencies {
+        manager_environment: Some(Arc::new(move || manager_environment.clone())),
+        execve: Some(Arc::new(move |_, _, environment| {
+            let value = serde_json::json!({
+                "TMPDIR": encode_node_utf8(&environment["TMPDIR"]),
+                "PATH": encode_node_utf8(&environment["PATH"]),
+                "HOME": encode_node_utf8(&environment["HOME"]),
+                "USER": encode_node_utf8(&environment["USER"]),
+                "LOGNAME": encode_node_utf8(&environment["LOGNAME"]),
+                "SHELL": encode_node_utf8(&environment["SHELL"]),
+                "CUSTOM": encode_node_utf8(&environment["CUSTOM"]),
+                "request": encode_node_utf8(&environment[ENV_SELF_RESTART_REQUEST]),
+                "session": encode_node_utf8(&environment[ENV_SELF_RESTART_SESSION]),
+            });
+            fs::write(&capture_path, value.to_string()).expect("write restart environment");
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let error = executor
+        .block_on(restart_current_process(
+            SelfRestartRequest {
+                session_file: "/tmp/session.jsonl".into(),
+                prompt: None,
+                old_pid: None,
+                interrupted_run: None,
+            },
+            &dependencies,
+        ))
+        .expect_err("the injected execve must return");
+    assert!(error.message.contains("execve returned"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn manager_environment_overrides_non_launch_variables_and_keeps_launch_values() {
+    let directory = TempDir::new().expect("private directory");
+    let capture_path = directory.path().join("environment.json");
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .current_dir(directory.path())
+        .args(["--exact", "self_restart_manager_environment_child", "--nocapture"])
+        .env_clear()
+        .env("PATH", "/launch/path")
+        .env("HOME", "/launch/home")
+        .env("USER", "launch-user")
+        .env("LOGNAME", "launch-login")
+        .env("SHELL", "/launch/shell")
+        .env("TMPDIR", "/launch/tmp")
+        .env("CUSTOM", "launch-value")
+        .env(MANAGER_ENV_CAPTURE, &capture_path)
+        .output()
+        .expect("manager environment child");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let actual: serde_json::Value =
+        serde_json::from_slice(&fs::read(capture_path).expect("captured environment")).expect("JSON");
+    assert_eq!(
+        actual,
+        serde_json::json!({
+            "TMPDIR": "/manager/tmp",
+            "PATH": "/launch/path",
+            "HOME": "/launch/home",
+            "USER": "launch-user",
+            "LOGNAME": "launch-login",
+            "SHELL": "/launch/shell",
+            "CUSTOM": "manager-value",
+            "request": "1",
+            "session": "/tmp/session.jsonl",
+        })
+    );
 }
 
 fn flush_session(session: &mut SessionManager) {
@@ -447,6 +549,7 @@ fn self_restart_exec_entry() {
     }
     let dependencies = SelfRestartDependencies {
         argv0: Some("pi".into()),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         ..Default::default()
     };
     let executor = tokio::runtime::Builder::new_current_thread()
@@ -549,6 +652,7 @@ async fn spawns_a_replacement_process_and_waits_for_its_exit() {
             "self_restart_spawn_entry".into(),
             "--nocapture".into(),
         ]),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         ..Default::default()
     };
     let exit_code = spawn_self_restart(
@@ -579,6 +683,7 @@ async fn can_return_immediately_after_spawning_the_restarted_child() {
             "self_restart_delayed_entry".into(),
             "--nocapture".into(),
         ]),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         wait_for_exit: Some(false),
         ..Default::default()
     };

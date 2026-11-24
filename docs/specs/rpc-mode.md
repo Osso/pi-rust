@@ -21,7 +21,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ### Extension UI
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
 - [x] Preserve dialog response/abort/timeout notification order, cancellation precedence and empty-reply defaults; ignore unsupported factories and reject both theme-setter overloads consistently.
-- [x] Emit exact fire-and-forget UI requests without retaining editor state; poll asynchronous shutdown requests after the next input, preserving the classified discrepancy.
+- [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
 
 ## How it works
 - [Source/branch traceability](../porting/traceability/rpc-mode.md)

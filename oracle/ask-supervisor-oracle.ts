@@ -31,6 +31,12 @@ async function loadSibling(relative: string): Promise<unknown> {
 }
 
 void runOracle(async (module, request) => {
+	const requestContext = {
+		cwd: request.cwd,
+		controlDbPath: request.controlDbPath,
+		sender: request.sender,
+	};
+	process.stderr.write(`ask-supervisor oracle received ${JSON.stringify(requestContext)}\n`);
 	const sessions = (await loadSibling("../session-manager.ts")) as SessionApi;
 	const updates: unknown[] = [];
 	const context = {
@@ -47,7 +53,9 @@ void runOracle(async (module, request) => {
 		{ sessionId: request.sender as string, agentId: null },
 		process.pid,
 	);
+	process.stderr.write("ask-supervisor oracle registered requester mailbox\n");
 	try {
+		process.stderr.write("ask-supervisor oracle executing tool\n");
 		const result = await (module as unknown as ToolApi)
 			.createAskSupervisorToolDefinition()
 			.execute(
@@ -57,6 +65,7 @@ void runOracle(async (module, request) => {
 				(value) => updates.push(value),
 				context,
 			);
+		process.stderr.write("ask-supervisor oracle tool returned\n");
 		return { ok: true, result, updates };
 	} catch (error) {
 		if (!(error instanceof Error)) throw error;

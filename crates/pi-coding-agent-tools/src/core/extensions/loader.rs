@@ -583,8 +583,12 @@ where
 }
 
 /// Re-exported event-bus constructor for extension factories.
-pub fn extension_event_bus(runtime: ExtensionRuntime, bus: Arc<dyn EventBus>) -> ExtensionEventBus {
-    ExtensionEventBus::new(bus, runtime)
+pub fn extension_event_bus(
+    runtime: ExtensionRuntime,
+    bus: Arc<dyn EventBus>,
+    extension_path: JsString,
+) -> ExtensionEventBus {
+    ExtensionEventBus::new(bus, runtime, extension_path)
 }
 
 /// Re-exported placeholder for extension command metadata.

@@ -89,7 +89,8 @@ fn run_case(name: &str, files: &[(&str, &str)]) {
         &rust_agent.join("bin"),
         &JsString::from(rust_cwd.to_str().unwrap()),
         &output_sink,
-    );
+    )
+    .unwrap();
     let output = &response["output"];
     assert_eq!(
         output["migratedAuthProviders"],
@@ -116,6 +117,80 @@ fn run_case(name: &str, files: &[(&str, &str)]) {
         json!(snapshot(&rust_cwd.join(".pi"))),
         "project tree differs for {name}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn auth_write_failure_preserves_legacy_credentials_for_retry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    fn seed(agent: &Path, cwd: &Path, auth_mode: u32) {
+        if agent.exists() {
+            fs::remove_dir_all(agent).unwrap();
+        }
+        let project_data = cwd.join(".pi");
+        if project_data.exists() {
+            fs::remove_dir_all(project_data).unwrap();
+        }
+        fs::create_dir_all(agent).unwrap();
+        fs::create_dir_all(cwd).unwrap();
+        let auth = agent.join("auth.json");
+        fs::write(&auth, "{}").unwrap();
+        fs::write(agent.join("oauth.json"), r#"{"openai-codex":{"access":"legacy"}}"#).unwrap();
+        fs::write(agent.join("settings.json"), r#"{"apiKeys":{"openai":"openai-key"}}"#).unwrap();
+        fs::set_permissions(&auth, fs::Permissions::from_mode(auth_mode)).unwrap();
+    }
+
+    let temp = TempDir::new().unwrap();
+    let agent = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    seed(&agent, &cwd, 0o400);
+
+    let mut oracle = TsOracle::spawn_with_environment(
+        "migrations-oracle.ts",
+        "packages/coding-agent/src/migrations.ts",
+        &[("PI_CODING_AGENT_DIR", agent.clone().into_os_string())],
+    );
+    let request = |id| {
+        json!({
+            "id": id,
+            "cwd": cwd.to_string_lossy(),
+            "roots": [agent.to_string_lossy(), cwd.join(".pi").to_string_lossy()]
+        })
+    };
+    let source_failure = oracle.request(&request("auth-write-failure"));
+    assert_eq!(source_failure["ok"], false);
+    assert!(source_failure["error"]["message"].as_str().unwrap().contains("EACCES"));
+
+    let cwd_text = JsString::from(cwd.to_str().unwrap());
+    let rust_failure =
+        run_migrations_with(&agent, &agent.join("bin"), &cwd_text, &RecordingOutput::default()).unwrap_err();
+    assert_eq!(source_failure["error"]["name"].as_str(), Some(rust_failure.label()));
+    let rust_message = rust_failure.message().to_utf8_lossy();
+    assert_eq!(source_failure["error"]["message"].as_str(), Some(rust_message.as_ref()));
+    assert!(agent.join("oauth.json").exists());
+    assert!(!agent.join("oauth.json.migrated").exists());
+    assert_eq!(
+        fs::read_to_string(agent.join("settings.json")).unwrap(),
+        r#"{"apiKeys":{"openai":"openai-key"}}"#
+    );
+    assert_eq!(fs::read_to_string(agent.join("auth.json")).unwrap(), "{}");
+
+    seed(&agent, &cwd, 0o600);
+    let output_sink = RecordingOutput::default();
+    let rust = run_migrations_with(&agent, &agent.join("bin"), &cwd_text, &output_sink).unwrap();
+    let rust_agent_tree = snapshot(&agent);
+    let rust_project_tree = snapshot(&cwd.join(".pi"));
+
+    seed(&agent, &cwd, 0o600);
+    let source_success = oracle.request(&request("auth-write-retry"));
+    assert_eq!(source_success["ok"], true, "source retry failed: {source_success}");
+    let output = &source_success["output"];
+    assert_eq!(output["migratedAuthProviders"], json!(rust.migrated_auth_providers));
+    assert_eq!(output["deprecationWarnings"], json!(rust.deprecation_warnings));
+    assert_eq!(output["consoleLog"], json!(output_sink.0.borrow().clone()));
+    assert_eq!(output["trees"][0]["entries"], json!(rust_agent_tree));
+    assert_eq!(output["trees"][1]["entries"], json!(rust_project_tree));
 }
 
 #[test]
@@ -173,6 +248,11 @@ fn differential_agent_root_sessions() {
             ),
             ("not-session.jsonl", "{\"type\":\"message\"}\n"),
             ("blank.jsonl", "\n"),
+            ("number-cwd.jsonl", "{\"type\":\"session\",\"cwd\":42}\n"),
+            ("object-cwd.jsonl", "{\"type\":\"session\",\"cwd\":{}}\n"),
+            ("array-cwd.jsonl", "{\"type\":\"session\",\"cwd\":[]}\n"),
+            ("null-cwd.jsonl", "{\"type\":\"session\",\"cwd\":null}\n"),
+            ("empty-cwd.jsonl", "{\"type\":\"session\",\"cwd\":\"\"}\n"),
             ("nested/data.jsonl", "{\"type\":\"session\",\"cwd\":\"/nested\"}\n"),
         ],
     );

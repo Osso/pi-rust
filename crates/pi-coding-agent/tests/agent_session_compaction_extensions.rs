@@ -62,6 +62,8 @@ fn settings(compaction: serde_json::Value) -> Settings {
 struct Captured {
     before: Vec<SessionBeforeCompactEvent>,
     compaction: Vec<CompactionEvent>,
+    compaction_started: Option<Arc<tokio::sync::Notify>>,
+    compaction_release: Option<Arc<tokio::sync::Notify>>,
     background: Vec<&'static str>,
     background_start_gate: Option<Arc<tokio::sync::Notify>>,
     background_end_gate: Option<Arc<tokio::sync::Notify>>,
@@ -76,6 +78,8 @@ impl Captured {
         Arc::new(Mutex::new(Self {
             before: Vec::new(),
             compaction: Vec::new(),
+            compaction_started: None,
+            compaction_release: None,
             background: Vec::new(),
             background_start_gate: None,
             background_end_gate: None,
@@ -240,11 +244,17 @@ async fn env_with(
                 let compaction_capture = Arc::clone(&compaction_capture);
                 let compaction_hook = compaction_hook.clone();
                 Box::pin(async move {
-                    compaction_capture
-                        .lock()
-                        .expect("captured")
-                        .compaction
-                        .push(event.clone());
+                    let (started, release) = {
+                        let mut captured = compaction_capture.lock().expect("captured");
+                        captured.compaction.push(event.clone());
+                        (captured.compaction_started.clone(), captured.compaction_release.clone())
+                    };
+                    if let Some(started) = started {
+                        started.notify_one();
+                    }
+                    if let Some(release) = release {
+                        release.notified().await;
+                    }
                     Ok(compaction_hook.as_ref().and_then(|hook| hook(&event)))
                 })
                     as pi_coding_agent::core::extensions::BoxFuture<
@@ -735,10 +745,100 @@ async fn overflow_recovery_resets_when_the_next_user_request_starts_like_frozen(
 }
 
 #[tokio::test]
-async fn percentage_threshold_counts_messages_after_the_usage_anchor_like_frozen() {
+async fn zero_output_length_response_does_not_repeat_overflow_compaction() {
+    let env = env_with(
+        json!({"enabled":true,"keepRecentMessages":1,"reserveTokens":5000}),
+        None,
+        Some(Arc::new(|event| {
+            Some(CompactionEventResult {
+                cancel: None,
+                compaction: Some(extension_result("overflow summary", &event.preparation)),
+            })
+        })),
+    )
+    .await;
+    use pi_ai::types::{
+        AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, StopReason, TextContent,
+    };
+
+    env.session.set_auto_retry_enabled(false);
+    let model = env.session.model();
+    let mut overflow_response =
+        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 0.0);
+    overflow_response.stop_reason = StopReason::Error;
+    overflow_response.error_message = Some("Your input exceeds the context window of this model".into());
+    let mut length_response = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 0.0);
+    length_response.stop_reason = StopReason::Length;
+    length_response.usage.input = 200_000.0;
+    length_response.usage.total_tokens = 200_000.0;
+    let mut unexpected_response =
+        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 0.0);
+    unexpected_response.content = vec![AssistantContent::Text(TextContent::new("unexpected completion"))];
+    let responses = Arc::new(vec![overflow_response, length_response, unexpected_response]);
+    let provider_calls = Arc::new(Mutex::new(0_usize));
+    let observed_calls = Arc::clone(&provider_calls);
+    let observed_responses = Arc::clone(&responses);
+    env.session
+        .agent()
+        .set_stream_fn(Arc::new(move |_model, _context, _options| {
+            let index = {
+                let mut calls = observed_calls.lock().expect("provider call count");
+                let index = *calls;
+                *calls += 1;
+                index
+            };
+            let message = observed_responses
+                .get(index)
+                .or_else(|| observed_responses.last())
+                .expect("scripted provider response")
+                .clone();
+            let reason = match message.stop_reason {
+                StopReason::Length => DoneReason::Length,
+                StopReason::ToolUse => DoneReason::ToolUse,
+                StopReason::Error => DoneReason::Error,
+                StopReason::Stop | StopReason::Aborted => DoneReason::Stop,
+            };
+            let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+            sender.push(AssistantMessageEvent::Start {
+                partial: message.clone(),
+            });
+            sender.push(AssistantMessageEvent::Done { reason, message });
+            Box::pin(async move { Ok(stream) })
+        }));
+
+    env.session
+        .prompt("continue the work", Default::default())
+        .await
+        .expect("bounded overflow recovery completes");
+
+    let provider_calls = *provider_calls.lock().unwrap();
+    let compaction_calls = env.captured.lock().unwrap().compaction.len();
+    assert_eq!(provider_calls, 2);
+    assert_eq!(compaction_calls, 1);
+    let events = env.events.lock().unwrap();
+    let compaction_ends = events
+        .iter()
+        .filter(|event| matches!(event, AgentSessionEvent::CompactionEnd(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(compaction_ends.len(), 2);
+    assert!(matches!(
+        compaction_ends[0],
+        AgentSessionEvent::CompactionEnd(event)
+            if event.reason == "overflow" && event.will_retry && !event.aborted
+    ));
+    assert!(matches!(
+        compaction_ends[1],
+        AgentSessionEvent::CompactionEnd(event)
+            if event.reason == "overflow" && !event.will_retry && !event.aborted && event.error_message.is_some()
+    ));
+    env.session.dispose();
+}
+
+#[tokio::test]
+async fn token_threshold_counts_messages_after_the_usage_anchor_like_frozen() {
     use pi_coding_agent::core::agent_session::PromptOptions;
     let env = env_with(
-        json!({"enabled": false, "thresholdTokens": 50, "reserveTokens": 0, "keepRecentMessages": 1}),
+        json!({"enabled": false, "thresholdTokens": 500, "reserveTokens": 0, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -824,10 +924,10 @@ async fn percentage_threshold_counts_messages_after_the_usage_anchor_like_frozen
 }
 
 #[tokio::test]
-async fn next_turn_refresh_compacts_percentage_context_before_returning_snapshot_like_frozen() {
+async fn next_turn_refresh_compacts_token_threshold_context_before_returning_snapshot_like_frozen() {
     use pi_agent_core::agent::types::{AgentContext, AgentMessage, PrepareNextTurnContext};
     let env = env_with(
-        json!({"enabled": false, "thresholdTokens": 50, "reserveTokens": 0, "keepRecentMessages": 1}),
+        json!({"enabled": false, "thresholdTokens": 500, "reserveTokens": 0, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -1164,7 +1264,7 @@ async fn background_compaction_cache_uses_the_compaction_hook() {
 }
 
 #[tokio::test]
-async fn updating_compaction_summary_aborts_pending_background_cache() {
+async fn editing_summary_during_background_generation_prevents_stale_installation() {
     let signal_aborted = Arc::new(Mutex::new(Vec::new()));
     let env = env_with(
         json!({"keepRecentMessages": 1, "reserveTokens": 0}),
@@ -1178,20 +1278,25 @@ async fn updating_compaction_summary_aborts_pending_background_cache() {
                     .push(event.signal.as_ref().is_some_and(|signal| signal.aborted()));
                 Some(CompactionEventResult {
                     cancel: None,
-                    compaction: Some(extension_result("background summary", &event.preparation)),
+                    compaction: Some(extension_result("Merged: Destination is Paris.", &event.preparation)),
                 })
             })
         }),
     )
     .await;
-    let background_start_gate = Arc::new(tokio::sync::Notify::new());
-    env.captured.lock().expect("captured").background_start_gate = Some(Arc::clone(&background_start_gate));
+    let compaction_started = Arc::new(tokio::sync::Notify::new());
+    let compaction_release = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut captured = env.captured.lock().expect("captured");
+        captured.compaction_started = Some(Arc::clone(&compaction_started));
+        captured.compaction_release = Some(Arc::clone(&compaction_release));
+    }
     let compaction_id = {
         let mut manager = env.session.session_manager();
         let first_kept_entry_id = manager.get_leaf_id().cloned().expect("session leaf");
         manager
             .append_compaction(
-                &JsString::from("original summary"),
+                &JsString::from("Destination is Paris."),
                 &first_kept_entry_id,
                 12_345.0,
                 Default::default(),
@@ -1215,25 +1320,18 @@ async fn updating_compaction_summary_aborts_pending_background_cache() {
         .prompt("first", pi_coding_agent::core::agent_session::PromptOptions::default())
         .await
         .expect("first prompt");
-    for _ in 0..100 {
-        if env.captured.lock().expect("captured").background.last() == Some(&"background_compaction_start") {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert_eq!(
-        env.captured.lock().expect("captured").background,
-        ["background_compaction_start"]
-    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), compaction_started.notified())
+        .await
+        .expect("background summary generation started");
 
     env.session
-        .update_compaction_summary(&compaction_id, &JsString::from("edited summary"))
+        .update_compaction_summary(&compaction_id, &JsString::from("Destination is Oslo."))
         .expect("edit compaction summary");
     let expected_messages = lock_session_manager(&env.session.session_manager_handle())
         .build_session_context()
         .messages;
     assert_eq!(env.session.messages(), expected_messages);
-    background_start_gate.notify_one();
+    compaction_release.notify_one();
     for _ in 0..100 {
         if env.captured.lock().expect("captured").background.last() == Some(&"background_compaction_end") {
             break;
@@ -1246,7 +1344,16 @@ async fn updating_compaction_summary_aborts_pending_background_cache() {
         .as_compaction()
         .map(std::borrow::Cow::into_owned)
         .expect("edited compaction");
-    assert_eq!(compaction.summary, "edited summary");
+    assert_eq!(compaction.summary, "Destination is Oslo.");
+    let branch = env.session.session_manager().get_branch(None);
+    let summaries = branch
+        .iter()
+        .filter_map(|entry| entry.as_compaction().map(|entry| entry.summary.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(summaries, ["Destination is Oslo."]);
+    let active_messages = serde_json::to_value(env.session.messages()).expect("active session messages");
+    assert!(active_messages.to_string().contains("Destination is Oslo."));
+    assert!(!active_messages.to_string().contains("Paris"));
     env.session.dispose();
 }
 
@@ -1530,7 +1637,7 @@ async fn assert_auto_compaction_hook_matches_frozen(operation: &str) {
     let target: Arc<Mutex<Option<AgentSession>>> = Arc::new(Mutex::new(None));
     let hook_target = Arc::clone(&target);
     let env = env_with(
-        json!({"enabled": false, "thresholdTokens": 50, "reserveTokens": 0}),
+        json!({"enabled": false, "thresholdTokens": 500, "reserveTokens": 0, "keepRecentMessages": 1}),
         None,
         Some(Arc::new(move |event| {
             if abort {

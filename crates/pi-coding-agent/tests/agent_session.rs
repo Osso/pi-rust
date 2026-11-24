@@ -91,6 +91,12 @@ async fn model_registry(faux: &FauxProviderHandle) -> ModelRegistry {
     runtime
 }
 
+fn model_registry_with_pool_config(faux: &FauxProviderHandle, models_path: JsString) -> ModelRegistry {
+    let runtime = ModelRegistry::create(AuthStorage::in_memory(auth_data()), Some(models_path)).unwrap();
+    scripted_registry::register_scripted_provider(&runtime, Arc::clone(&faux.provider));
+    runtime
+}
+
 fn stream_fn(faux: &FauxProviderHandle) -> pi_agent_core::agent::types::StreamFn {
     let provider = Arc::clone(&faux.provider);
     Arc::new(move |model: Model, context: Context, options: SimpleStreamOptions| {
@@ -399,6 +405,217 @@ fn retry_completion_response() -> pi_ai::types::AssistantMessage {
         )],
         FauxAssistantMessageOptions::default(),
     )
+}
+
+struct LargeBackgroundResultTool;
+
+impl pi_agent_core::agent::types::AgentTool for LargeBackgroundResultTool {
+    fn name(&self) -> &str {
+        "large_tool"
+    }
+
+    fn description(&self) -> JsString {
+        "Return a large result".into()
+    }
+
+    fn parameters(&self) -> &serde_json::Value {
+        static PARAMETERS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+        PARAMETERS.get_or_init(|| json!({"type":"object","properties":{}}))
+    }
+
+    fn label(&self) -> JsString {
+        "Large Tool".into()
+    }
+
+    fn execute(
+        &self,
+        _tool_call_id: String,
+        _params: JsValue,
+        _signal: Option<pi_js_compat::abort::AbortSignal>,
+        _on_update: pi_agent_core::agent::types::AgentToolUpdateCallback,
+        _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
+    ) -> pi_ai::request::BoxFuture<
+        'static,
+        Result<pi_agent_core::agent::types::AgentToolResult, pi_agent_core::ToolError>,
+    > {
+        Box::pin(async {
+            Ok(pi_agent_core::agent::types::AgentToolResult {
+                content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                    "x".repeat(10_000),
+                ))],
+                details: None,
+                is_error: None,
+                terminate: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn large_tool_result_starts_background_compaction_before_next_provider_request() {
+    use pi_ai::providers::faux::{faux_text, faux_tool_call};
+    use pi_ai::types::{AssistantMessageEvent, DoneReason, StopReason};
+    use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
+    use pi_coding_agent::core::extensions::types::{CompactionEventResult, HandlerError, LoadExtensionsResult};
+    use pi_coding_agent::core::extensions::{ExtensionFactory, create_extension_runtime, load_extension_from_factory};
+    use std::sync::Mutex;
+    use tokio::sync::Notify;
+
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let provider_calls_for_start = Arc::clone(&provider_calls);
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let starts_capture = Arc::clone(&starts);
+    let release_background_start = Arc::new(Notify::new());
+    let release_start_capture = Arc::clone(&release_background_start);
+    let start_handler_finished = Arc::new(AtomicBool::new(false));
+    let start_finished_capture = Arc::clone(&start_handler_finished);
+    let background_ended = Arc::new(Notify::new());
+    let ended_capture = Arc::clone(&background_ended);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let provider_calls = Arc::clone(&provider_calls_for_start);
+        let starts = Arc::clone(&starts_capture);
+        let release_start = Arc::clone(&release_start_capture);
+        let start_finished = Arc::clone(&start_finished_capture);
+        let ended = Arc::clone(&ended_capture);
+        api.on_background_compaction_start(move |_event, _ctx| {
+            let provider_calls = Arc::clone(&provider_calls);
+            let starts = Arc::clone(&starts);
+            let release_start = Arc::clone(&release_start);
+            let start_finished = Arc::clone(&start_finished);
+            Box::pin(async move {
+                starts.lock().unwrap().push(provider_calls.load(Ordering::SeqCst));
+                release_start.notified().await;
+                start_finished.store(true, Ordering::SeqCst);
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        api.on_background_compaction_end(move |_event, _ctx| {
+            let ended = Arc::clone(&ended);
+            Box::pin(async move {
+                ended.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        api.on_compaction(|_event, _ctx| {
+            Box::pin(async {
+                Ok(Some(CompactionEventResult {
+                    cancel: Some(true),
+                    compaction: None,
+                }))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) }) as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
+    });
+    let runtime = create_extension_runtime();
+    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
+    let extension = load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        bus,
+        runtime.clone(),
+        &"/tmp/background-compaction-tool-result.ts".into(),
+    )
+    .await
+    .unwrap();
+    let settings = serde_json::from_value(json!({
+        "compaction": {
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "backgroundStartTokens": 2_500,
+            "thresholdTokens": 70_000
+        }
+    }))
+    .unwrap();
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(LargeBackgroundResultTool)],
+        Some(vec!["large_tool".to_owned(), "end_turn".to_owned()]),
+        None,
+        FixtureOverrides {
+            extensions: Some(LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let request_number = Arc::clone(&provider_calls);
+    let request_number_for_stream = Arc::clone(&request_number);
+    let model = fixture.session.model();
+    let stream_fn: pi_agent_core::agent::types::StreamFn = Arc::new(move |_, _, _| {
+        let request_number = request_number_for_stream.fetch_add(1, Ordering::SeqCst);
+        let model = model.clone();
+        Box::pin(async move {
+            let end_turn_args = pi_js_compat::js_json!({"reason":"done"})
+                .as_object()
+                .expect("end-turn arguments")
+                .clone();
+            let (tool_name, arguments, call_id) = if request_number == 1 {
+                ("large_tool", pi_js_compat::js_json::JsObject::new(), "large-result")
+            } else {
+                ("end_turn", end_turn_args, "finish-turn")
+            };
+            let mut message = faux_assistant_message(
+                vec![
+                    faux_text("done"),
+                    faux_tool_call(tool_name, arguments, Some(call_id.to_owned())),
+                ],
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(StopReason::ToolUse),
+                    ..Default::default()
+                },
+            );
+            message.api = model.api.clone();
+            message.provider = model.provider.clone();
+            message.model = model.id.clone();
+            let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+            sender.push(AssistantMessageEvent::Done {
+                reason: DoneReason::ToolUse,
+                message,
+            });
+            Ok(stream)
+        })
+    });
+    fixture.session.agent().set_stream_fn(stream_fn);
+
+    fixture
+        .session
+        .prompt("older question", PromptOptions::default())
+        .await
+        .unwrap();
+    fixture
+        .session
+        .prompt("run the tool", PromptOptions::default())
+        .await
+        .unwrap();
+    let context_usage = fixture.session.get_context_usage();
+    assert_eq!(
+        request_number.load(Ordering::SeqCst),
+        3,
+        "the scripted tool call and follow-up must both complete; messages={:?}",
+        fixture.session.messages()
+    );
+    assert!(
+        context_usage.as_ref().is_some_and(|usage| usage.tokens >= 2_500.0),
+        "tool result must exceed the configured start threshold: {context_usage:?}"
+    );
+    assert_eq!(*starts.lock().unwrap(), [2]);
+    assert!(
+        !start_handler_finished.load(Ordering::SeqCst),
+        "the foreground prompt must not wait for the background-start handler"
+    );
+    release_background_start.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), background_ended.notified())
+        .await
+        .expect("background compaction finishes");
+    assert!(start_handler_finished.load(Ordering::SeqCst));
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -1356,6 +1573,460 @@ async fn navigate_tree_current_leaf_is_noop_during_streaming_like_frozen() {
     );
     assert_eq!(actual, expected["value"]);
     assert_eq!(leaf_after_navigation.as_ref(), Some(&target));
+}
+
+#[tokio::test]
+async fn persists_completed_thinking_before_streaming_queued_steering() {
+    use pi_ai::types::{
+        AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, StopReason, TextContent,
+    };
+    use pi_ai::types::{Message, ThinkingContent};
+    use tokio::sync::Notify;
+
+    let fixture = fixture().await;
+    let thinking_started = Arc::new(Notify::new());
+    let thinking_started_listener = Arc::clone(&thinking_started);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::Message(message) = event
+            && let pi_agent_core::agent::types::AgentEvent::MessageUpdate {
+                assistant_message_event,
+                ..
+            } = &message.event
+            && matches!(
+                assistant_message_event.as_ref(),
+                AssistantMessageEvent::ThinkingStart { .. }
+            )
+        {
+            thinking_started_listener.notify_one();
+        }
+    }));
+
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<(
+        Context,
+        Option<pi_js_compat::abort::AbortSignal>,
+    )>::new()));
+    let requests_capture = Arc::clone(&requests);
+    let release_thinking = Arc::new(Notify::new());
+    let release_stream = Arc::clone(&release_thinking);
+    let model = fixture.session.model();
+    let api = model.api.clone();
+    let provider = model.provider.clone();
+    let model_id = model.id.clone();
+    let stream_fn: pi_agent_core::agent::types::StreamFn = Arc::new(move |_model, context, options| {
+        let call = {
+            let mut requests = requests_capture.lock().unwrap();
+            requests.push((context, options.stream.request.signal.clone()));
+            requests.len()
+        };
+        let (api, provider, model_id) = (api.clone(), provider.clone(), model_id.clone());
+        let release_thinking = Arc::clone(&release_stream);
+        Box::pin(async move {
+            let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+            if call == 1 {
+                tokio::spawn(async move {
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: AssistantMessage::empty(api.clone(), provider.clone(), model_id.clone(), 0.0),
+                    });
+                    let mut open = AssistantMessage::empty(api.clone(), provider.clone(), model_id.clone(), 0.0);
+                    open.content = vec![AssistantContent::Thinking(ThinkingContent::new("Plan A"))];
+                    sender.push(AssistantMessageEvent::ThinkingStart {
+                        content_index: 0,
+                        partial: open.clone(),
+                    });
+                    sender.push(AssistantMessageEvent::ThinkingDelta {
+                        content_index: 0,
+                        delta: "Plan A".into(),
+                        partial: open,
+                    });
+                    release_thinking.notified().await;
+
+                    let mut signed = ThinkingContent::new("Plan A");
+                    signed.thinking_signature = Some("sig-a".to_owned());
+                    let mut closed = AssistantMessage::empty(api, provider, model_id, 0.0);
+                    closed.content = vec![AssistantContent::Thinking(signed)];
+                    sender.push(AssistantMessageEvent::ThinkingEnd {
+                        content_index: 0,
+                        content: "Plan A".into(),
+                        partial: closed.clone(),
+                    });
+                    sender.push(AssistantMessageEvent::TextStart {
+                        content_index: 1,
+                        partial: closed,
+                    });
+                });
+            } else {
+                let mut response = AssistantMessage::empty(api, provider, model_id, 0.0);
+                response.content = vec![
+                    AssistantContent::Text(TextContent::new("Steered")),
+                    pi_ai::providers::faux::faux_tool_call(
+                        "end_turn",
+                        pi_js_compat::js_json::JsObject::from_iter([(
+                            "reason".into(),
+                            pi_js_compat::js_json::JsValue::String("done".into()),
+                        )]),
+                        Some("finish-thinking-steer".to_owned()),
+                    ),
+                ];
+                response.stop_reason = StopReason::ToolUse;
+                sender.push(AssistantMessageEvent::Done {
+                    reason: DoneReason::ToolUse,
+                    message: response,
+                });
+            }
+            Ok(stream)
+        })
+    });
+    fixture.session.agent().set_stream_fn(stream_fn);
+
+    let prompt_session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { prompt_session.prompt("First message", PromptOptions::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), thinking_started.notified())
+        .await
+        .expect("thinking block started");
+    let first_signal = requests.lock().unwrap()[0].1.clone().expect("provider signal");
+    fixture
+        .session
+        .steer("Steering message", &[])
+        .await
+        .expect("queue steering message");
+    assert!(!first_signal.aborted());
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
+    release_thinking.notify_one();
+    prompt.await.expect("prompt task").expect("prompt succeeds");
+
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let Message::Assistant(interrupted) = &requests[1].0.messages[1] else {
+        panic!("second request must include the interrupted assistant message");
+    };
+    let mut signed = ThinkingContent::new("Plan A");
+    signed.thinking_signature = Some("sig-a".to_owned());
+    assert_eq!(interrupted.stop_reason, StopReason::Stop);
+    assert_eq!(
+        interrupted.content,
+        vec![
+            AssistantContent::Thinking(signed),
+            AssistantContent::Text(TextContent::new(pi_agent_core::agent::STEERING_INTERRUPTION_NOTE)),
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(&requests[1].0.messages[2]).expect("steering request message")["content"][0]["text"],
+        "Steering message"
+    );
+
+    let entries = fixture.session.session_manager().get_entries();
+    let messages = entries
+        .iter()
+        .filter_map(|entry| entry.as_message())
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 5);
+    assert_eq!(
+        messages[..4]
+            .iter()
+            .map(|entry| entry.message.role())
+            .collect::<Vec<_>>(),
+        ["user", "assistant", "user", "assistant"]
+    );
+    assert!(matches!(messages[4].message.as_ref(), AgentMessage::ToolResult(_)));
+    let AgentMessage::Assistant(persisted_interruption) = messages[1].message.as_ref() else {
+        panic!("stored second entry must be the interrupted assistant message");
+    };
+    assert_eq!(persisted_interruption.content, interrupted.content);
+    assert_eq!(
+        serde_json::to_value(messages[2].message.as_ref()).expect("stored steering message")["content"][0]["text"],
+        "Steering message"
+    );
+    fixture.session.dispose();
+}
+
+fn append_context_user(manager: &mut SessionManager, text: impl Into<JsString>) -> JsString {
+    manager
+        .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text(text.into()),
+            input_source: None,
+            provider_native: None,
+            timestamp: 0.0,
+        }))
+        .expect("user message")
+}
+
+fn append_context_assistant(manager: &mut SessionManager, text: &str, input_tokens: f64) -> JsString {
+    let mut message = faux_assistant_message(text, Default::default());
+    message.usage.input = input_tokens;
+    message.usage.total_tokens = input_tokens;
+    manager
+        .append_message(AgentMessage::Assistant(Box::new(message)))
+        .expect("assistant message")
+}
+
+fn append_tree_navigation_history(session: &AgentSession) -> (JsString, JsString, JsString) {
+    let mut manager = session.session_manager();
+    let first_user_id = manager
+        .append_message(AgentMessage::User(pi_ai::UserMessage {
+            role: pi_ai::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text("first user".into()),
+            input_source: None,
+            provider_native: None,
+            timestamp: 0.0,
+        }))
+        .expect("first user");
+    let first_assistant_id = manager
+        .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+            "first assistant",
+            Default::default(),
+        ))))
+        .expect("first assistant");
+    manager
+        .append_message(AgentMessage::User(pi_ai::UserMessage {
+            role: pi_ai::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text("second user".into()),
+            input_source: None,
+            provider_native: None,
+            timestamp: 0.0,
+        }))
+        .expect("second user");
+    let original_leaf_id = manager
+        .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+            "second assistant",
+            Default::default(),
+        ))))
+        .expect("second assistant");
+    let messages = manager.build_session_context().messages;
+    drop(manager);
+    session.agent().set_messages(messages);
+    (first_user_id, first_assistant_id, original_leaf_id)
+}
+
+#[tokio::test]
+async fn context_usage_after_compaction_estimates_messages_until_fresh_usage() {
+    let fixture = fixture().await;
+    let messages = {
+        let mut manager = fixture.session.session_manager();
+        append_context_user(&mut manager, "first");
+        append_context_assistant(&mut manager, "response before compaction", 180_000.0);
+        let kept_user = append_context_user(&mut manager, "second");
+        append_context_assistant(&mut manager, "latest pre-compaction response", 195_000.0);
+        manager
+            .append_compaction(&"summary".into(), &kept_user, 195_000.0, Default::default())
+            .expect("compaction entry");
+        append_context_user(&mut manager, "x".repeat(6_000));
+        manager.build_session_context().messages
+    };
+    fixture.session.agent().set_messages(messages);
+
+    let expected = fixture
+        .session
+        .messages()
+        .iter()
+        .map(pi_agent_core::harness::compaction::estimate_tokens)
+        .sum::<f64>();
+    let usage = fixture.session.get_context_usage().expect("context usage");
+
+    assert_eq!(usage.tokens, expected);
+    assert!(
+        usage.tokens < 10_000.0,
+        "stale pre-compaction usage was reused: {}",
+        usage.tokens
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail() {
+    let fixture = fixture().await;
+    let messages = {
+        let mut manager = fixture.session.session_manager();
+        append_context_user(&mut manager, "first");
+        append_context_assistant(&mut manager, "response before compaction", 180_000.0);
+        let kept_user = append_context_user(&mut manager, "second");
+        append_context_assistant(&mut manager, "latest pre-compaction response", 195_000.0);
+        manager
+            .append_compaction(&"summary".into(), &kept_user, 195_000.0, Default::default())
+            .expect("compaction entry");
+        append_context_user(&mut manager, "third");
+        append_context_assistant(&mut manager, "post-compaction response", 25_000.0);
+        manager.build_session_context().messages
+    };
+    fixture.session.agent().set_messages(messages);
+
+    assert_eq!(
+        fixture.session.get_context_usage().expect("context usage").tokens,
+        25_000.0
+    );
+    {
+        let mut manager = fixture.session.session_manager();
+        append_context_user(&mut manager, "continue");
+        append_context_assistant(&mut manager, "zero-usage response", 0.0);
+        let messages = manager.build_session_context().messages;
+        drop(manager);
+        fixture.session.agent().set_messages(messages);
+    }
+    let usage = fixture.session.get_context_usage().expect("context usage");
+    assert!(
+        usage.tokens > 25_000.0,
+        "post-compaction usage anchor was lost: {}",
+        usage.tokens
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn navigate_tree_rejects_during_manual_compaction() {
+    use pi_coding_agent::core::extensions::types::{HandlerError, SessionBeforeCompactResult};
+
+    let compaction_started = Arc::new(tokio::sync::Notify::new());
+    let compaction_released = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&compaction_started);
+    let released = Arc::clone(&compaction_released);
+    let factory = Arc::new(move |api: &pi_coding_agent::core::extensions::types::ExtensionApi| {
+        let started = Arc::clone(&started);
+        let released = Arc::clone(&released);
+        let registration = api.on_session_before_compact(move |_event, _context| {
+            let started = Arc::clone(&started);
+            let released = Arc::clone(&released);
+            Box::pin(async move {
+                started.notify_one();
+                released.notified().await;
+                Ok(None)
+            })
+                as pi_ai::request::BoxFuture<'static, Result<Option<SessionBeforeCompactResult>, HandlerError>>
+        });
+        Box::pin(async move { registration.map_err(HandlerError::new) })
+            as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
+    });
+    let fixture = fixture_with_timeout_extension_settings(
+        factory,
+        json!({"retry":{"enabled":false},"compaction":{"enabled":true,"keepRecentMessages":1}}),
+    )
+    .await;
+    let (navigation_target, _, original_leaf) = append_tree_navigation_history(&fixture.session);
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("history summary", Default::default()).into(),
+        faux_assistant_message("turn prefix summary", Default::default()).into(),
+    ]);
+
+    let session = fixture.session.clone();
+    let compaction = tokio::spawn(async move { session.compact(None).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), compaction_started.notified())
+        .await
+        .expect("manual compaction reaches preflight");
+
+    let error = fixture
+        .session
+        .navigate_tree(&navigation_target, NavigateTreeOptions::default())
+        .await
+        .expect_err("navigation must not change the active branch during compaction");
+    assert_eq!(
+        error.message(),
+        "Wait for the current compaction or tree navigation to finish before navigating the session tree."
+    );
+    assert_eq!(fixture.session.session_manager().get_leaf_id(), Some(&original_leaf));
+
+    compaction_released.notify_one();
+    compaction.await.expect("compaction task").expect("compaction succeeds");
+    let entries = fixture.session.session_manager().get_entries();
+    let compaction_entry = entries.last().expect("saved compaction");
+    assert_eq!(compaction_entry.entry_type(), "compaction");
+    assert_eq!(compaction_entry.parent_id(), Some(&original_leaf));
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn navigate_tree_rejects_overlap_and_holds_the_turn_start_lock_for_prompts() {
+    use pi_coding_agent::core::extensions::types::{HandlerError, SessionBeforeTreeResult};
+
+    let navigation_started = Arc::new(tokio::sync::Notify::new());
+    let navigation_released = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&navigation_started);
+    let released = Arc::clone(&navigation_released);
+    let factory = Arc::new(move |api: &pi_coding_agent::core::extensions::types::ExtensionApi| {
+        let started = Arc::clone(&started);
+        let released = Arc::clone(&released);
+        let registration = api.on_session_before_tree(move |_event, _context| {
+            let started = Arc::clone(&started);
+            let released = Arc::clone(&released);
+            Box::pin(async move {
+                started.notify_one();
+                released.notified().await;
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<SessionBeforeTreeResult>, HandlerError>>
+        });
+        Box::pin(async move { registration.map_err(HandlerError::new) })
+            as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    let (second_target, first_target, original_leaf) = append_tree_navigation_history(&fixture.session);
+    let session = fixture.session.clone();
+    let target = first_target.clone();
+    let first_navigation =
+        tokio::spawn(async move { session.navigate_tree(&target, NavigateTreeOptions::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), navigation_started.notified())
+        .await
+        .expect("first navigation reaches its extension hook");
+
+    let error = tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        fixture
+            .session
+            .navigate_tree(&second_target, NavigateTreeOptions::default()),
+    )
+    .await
+    .expect("overlapping navigation must be rejected promptly")
+    .expect_err("overlapping navigation must be rejected");
+    assert_eq!(
+        error.message(),
+        "Wait for the current compaction or tree navigation to finish before navigating the session tree."
+    );
+    assert_eq!(fixture.session.session_manager().get_leaf_id(), Some(&original_leaf));
+
+    fixture
+        .faux
+        .set_responses(vec![completed_text_response("after navigation")]);
+    let prompt_started = Arc::new(tokio::sync::Notify::new());
+    let prompt_started_capture = Arc::clone(&prompt_started);
+    let prompt_session = fixture.session.clone();
+    let prompt = tokio::spawn(async move {
+        prompt_session
+            .prompt(
+                "prompt during navigation",
+                PromptOptions {
+                    preflight_result: Some(Arc::new(move |accepted| {
+                        if accepted {
+                            prompt_started_capture.notify_one();
+                        }
+                    })),
+                    ..Default::default()
+                },
+            )
+            .await
+    });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), prompt_started.notified())
+            .await
+            .is_err(),
+        "prompt preflight must wait for the selected leaf"
+    );
+
+    navigation_released.notify_one();
+    first_navigation
+        .await
+        .expect("navigation task")
+        .expect("first navigation succeeds");
+    tokio::time::timeout(std::time::Duration::from_secs(5), prompt_started.notified())
+        .await
+        .expect("prompt starts after the leaf is installed");
+    prompt.await.expect("prompt task").expect("prompt succeeds");
+
+    let branch = fixture.session.session_manager().get_branch(None);
+    let branch_ids = branch
+        .iter()
+        .filter_map(|entry| entry.id().cloned())
+        .collect::<Vec<_>>();
+    assert!(branch_ids.contains(&first_target));
+    assert!(!branch_ids.contains(&original_leaf));
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -5060,6 +5731,53 @@ async fn idle_fixture(api: &str, settings: serde_json::Value) -> Fixture {
     .await
 }
 
+async fn idle_pool_fixture() -> Fixture {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let mut definition = faux_model();
+    definition.context_window = Some(2_000_000.0);
+    let faux = faux_provider(RegisterFauxProviderOptions {
+        provider: Some("faux".to_owned()),
+        api: Some("faux".to_owned()),
+        models: Some(vec![definition]),
+        ..Default::default()
+    });
+    let models_path = temp_dir.path().join("models.json");
+    let config = json!({"providers": {}, "pools": {"flash": ["faux/faux-1"]}});
+    std::fs::write(&models_path, serde_json::to_vec(&config).unwrap()).expect("write pool config");
+    let runtime = model_registry_with_pool_config(&faux, JsString::from(models_path.to_string_lossy().as_ref()));
+    let model = faux.get_model(None).expect("faux model");
+    let cwd = JsString::from(temp_dir.path().display().to_string());
+    let control_db_path = JsString::from(temp_dir.path().join("control.db").display().to_string());
+    let session_manager = SessionManager::in_memory(Some(&cwd), None).expect("in-memory session");
+    let settings = serde_json::from_value(ensure_idle_compaction_fixture_settings(json!({}))).unwrap();
+    let settings_manager = Arc::new(std::sync::Mutex::new(SettingsManager::in_memory(
+        settings,
+        SettingsManagerCreateOptions::default(),
+    )));
+    let session =
+        pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {
+            no_supervisor: Some(true),
+            cwd: Some(cwd.clone()),
+            agent_dir: Some(cwd),
+            model_registry: Some(runtime),
+            model: Some(model),
+            thinking_level: Some(ThinkingLevel::Off),
+            resource_loader: Some(pi_coding_agent::core::resource_loader::StaticResourceLoader::new()),
+            session_manager: Some(session_manager),
+            settings_manager: Some(settings_manager),
+            control_db_path: Some(control_db_path),
+            ..Default::default()
+        })
+        .await
+        .expect("SDK idle pool session")
+        .session;
+    Fixture {
+        session,
+        faux,
+        _temp_dir: temp_dir,
+    }
+}
+
 fn idle_compaction_count(fixture: &Fixture) -> usize {
     fixture
         .session
@@ -5126,6 +5844,50 @@ async fn idle_compaction_runs_once_at_provider_cache_deadline() {
         assert_eq!(idle_compaction_count(&fixture), 1);
         fixture.session.dispose();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_compaction_accepts_response_from_configured_pool_member() {
+    let fixture = idle_pool_fixture().await;
+    let pool_model = fixture
+        .session
+        .model_registry()
+        .find("pool", "flash")
+        .expect("configured pool model");
+    fixture.session.set_model(pool_model).await.expect("set pool model");
+    assert_eq!(fixture.session.model().provider, "pool");
+    let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = reasons.clone();
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(event) = event {
+            sink.lock().unwrap().push((event.reason.clone(), event.aborted));
+        }
+    }));
+    idle_conversation(&fixture, true).await;
+
+    let messages = fixture.session.messages();
+    let response = messages
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            AgentMessage::Assistant(message) => Some(message.as_ref()),
+            _ => None,
+        })
+        .expect("pool member response");
+    assert_eq!(response.provider, "faux");
+    assert_eq!(response.model, "faux-1");
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(response)
+        .expect("member response must have enough context for an idle deadline");
+    assert_eq!(due_at, response.timestamp + DEFAULT_IDLE_DUE_MS as f64);
+
+    tokio::time::advance(std::time::Duration::from_millis(DEFAULT_IDLE_DUE_MS - 1_000)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(idle_compaction_count(&fixture), 0);
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    wait_for_idle_compaction(&fixture).await;
+    assert_eq!(idle_compaction_count(&fixture), 1);
+    assert_eq!(*reasons.lock().unwrap(), vec![("idle".to_owned(), false)]);
+    fixture.session.dispose();
 }
 
 #[tokio::test(start_paused = true)]
@@ -5231,6 +5993,54 @@ async fn idle_compaction_replaces_deadline_with_latest_request_timestamp() {
         "old request timer must be cancelled"
     );
     tokio::time::advance(std::time::Duration::from_secs(240)).await;
+    wait_for_idle_compaction(&fixture).await;
+    assert_eq!(idle_compaction_count(&fixture), 1);
+    fixture.session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_compaction_rearms_for_the_branch_selected_with_tree_navigation() {
+    let fixture = idle_fixture("openai-codex-responses", json!({})).await;
+    let now = pi_ai::request::now_millis() as f64;
+    let due_delay_ms = CODEX_IDLE_DUE_MS as f64;
+    fixture.faux.set_responses(vec![
+        end_turn_at("first", now - due_delay_ms + 60_000.0),
+        end_turn_at("second", now - due_delay_ms + 1_800_000.0),
+        end_turn_at("late answer", now),
+        faux_assistant_message("idle summary", Default::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt("x".repeat(410_000), Default::default())
+        .await
+        .unwrap();
+    fixture.session.prompt("follow-up", Default::default()).await.unwrap();
+    let branch_leaf_id = fixture
+        .session
+        .session_manager()
+        .get_leaf_id()
+        .cloned()
+        .expect("branch leaf after follow-up");
+
+    tokio::time::advance(std::time::Duration::from_secs(20 * 60)).await;
+    fixture
+        .session
+        .prompt("late prompt on another branch", Default::default())
+        .await
+        .unwrap();
+    fixture
+        .session
+        .navigate_tree(
+            &branch_leaf_id,
+            NavigateTreeOptions {
+                summarize: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    tokio::time::advance(std::time::Duration::from_secs(31 * 60)).await;
     wait_for_idle_compaction(&fixture).await;
     assert_eq!(idle_compaction_count(&fixture), 1);
     fixture.session.dispose();

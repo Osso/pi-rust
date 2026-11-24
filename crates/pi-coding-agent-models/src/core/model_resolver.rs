@@ -1,24 +1,20 @@
 //! Port of `packages/coding-agent/src/core/model-resolver.ts`.
 //!
 //! Model reference resolution: exact/canonical/fuzzy matching, `:thinking`
-//! suffix parsing, scope globs, CLI flag resolution, and initial/restore
-//! selection. Console warnings go to stderr; `findInitialModel` returns the
-//! CLI error instead of calling `process.exit`.
+//! suffix parsing, scope globs, CLI flag resolution, and initial selection.
+//! Console warnings go to stderr; `findInitialModel` returns the CLI error
+//! instead of calling `process.exit`.
 
 use indexmap::IndexMap;
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::models::models_are_equal;
 use pi_ai::types::Model;
 use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
-use pi_js_compat::{
-    js_format,
-    js_json::{JsString, encode_node_utf8},
-};
+use pi_js_compat::{js_format, js_json::JsString};
 
 use crate::cli::args::is_valid_thinking_level;
 use crate::core::defaults::DEFAULT_THINKING_LEVEL;
 use crate::core::model_registry::ModelRegistry;
-use crate::utils::chalk::Chalk;
 
 /// Default model IDs for each known provider.
 pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
@@ -113,6 +109,8 @@ pub trait ModelResolverRegistry: Send + Sync {
     fn get_available(&self) -> Result<Vec<Model>, NativeNodeError>;
     fn find(&self, provider: &str, model_id: &str) -> Option<Model>;
     fn has_configured_auth(&self, model: &Model) -> Result<bool, NativeNodeError>;
+    fn is_model_disabled(&self, provider: &str, model_id: &str) -> bool;
+    fn has_disabled_model_id(&self, model_id: &str) -> bool;
 }
 impl ModelResolverRegistry for ModelRegistry {
     fn get_all(&self) -> Vec<Model> {
@@ -127,6 +125,18 @@ impl ModelResolverRegistry for ModelRegistry {
     fn has_configured_auth(&self, model: &Model) -> Result<bool, NativeNodeError> {
         ModelRegistry::has_configured_auth(self, model)
     }
+    fn is_model_disabled(&self, provider: &str, model_id: &str) -> bool {
+        ModelRegistry::is_model_disabled(self, provider, model_id)
+    }
+    fn has_disabled_model_id(&self, model_id: &str) -> bool {
+        ModelRegistry::has_disabled_model_id(self, model_id)
+    }
+}
+
+/// Optional scope behavior matching `resolveModelScopeWithDiagnostics`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ResolveModelScopeOptions {
+    pub include_unauthenticated: bool,
 }
 
 /// `isAlias`: no `-YYYYMMDD` suffix, or an explicit `-latest` alias.
@@ -216,14 +226,38 @@ fn try_match_model(model_pattern: &JsString, available_models: &[Model]) -> Opti
     if let Some(exact) = find_exact_model_reference_match(model_pattern, available_models) {
         return Some(exact);
     }
+    if let Some(slash_index) = model_pattern.find_from('/', 0) {
+        let provider = model_pattern.slice(0, slash_index).to_lowercase();
+        let provider_models: Vec<Model> = available_models
+            .iter()
+            .filter(|model| JsString::from(&model.provider).to_lowercase() == provider)
+            .cloned()
+            .collect();
+        if !provider_models.is_empty()
+            && let Some(match_in_provider) = try_match_model(
+                &model_pattern.slice(slash_index + 1, model_pattern.len()),
+                &provider_models,
+            )
+        {
+            return Some(match_in_provider);
+        }
+    }
     let needle = model_pattern.to_lowercase();
-    let matches: Vec<&Model> = available_models
+    let exact_ids: Vec<&Model> = available_models
         .iter()
-        .filter(|model| {
-            JsString::from(&model.id).to_lowercase().contains(&needle)
-                || JsString::from(&model.name).to_lowercase().contains(&needle)
-        })
+        .filter(|model| JsString::from(&model.id).to_lowercase() == needle)
         .collect();
+    let matches: Vec<&Model> = if exact_ids.is_empty() {
+        available_models
+            .iter()
+            .filter(|model| {
+                JsString::from(&model.id).to_lowercase().contains(&needle)
+                    || JsString::from(&model.name).to_lowercase().contains(&needle)
+            })
+            .collect()
+    } else {
+        exact_ids
+    };
     if matches.is_empty() {
         return None;
     }
@@ -326,6 +360,21 @@ fn glob_matches(path: impl Into<JsString>, pattern: &JsString) -> bool {
     )
 }
 
+fn matches_model_glob(reference: &JsString, pattern: &JsString) -> bool {
+    glob_matches(reference.replace("/", "\0"), &pattern.replace("/", "\0"))
+}
+
+fn matching_glob_models<'a>(models: &'a [Model], pattern: &JsString) -> Vec<&'a Model> {
+    models
+        .iter()
+        .filter(|model| {
+            let model_id = JsString::from(model.id.as_str());
+            matches_model_glob(&js_format!("{}/{}", model.provider, model.id), pattern)
+                || matches_model_glob(&model_id, pattern)
+        })
+        .collect()
+}
+
 /// Resolves scope patterns against a fixed model list.
 pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) -> ResolveModelScopeResult {
     let mut scoped_models: Vec<ScopedModel> = Vec::new();
@@ -333,14 +382,28 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
 
     for pattern in patterns {
         if contains_glob_characters(pattern) {
-            let (glob_pattern, thinking_level) = split_glob_thinking_suffix(pattern);
-            let matching: Vec<&Model> = models
-                .iter()
-                .filter(|model| {
-                    glob_matches(js_format!("{}/{}", model.provider, model.id), &glob_pattern)
-                        || glob_matches(&model.id, &glob_pattern)
-                })
-                .collect();
+            let mut matching = matching_glob_models(models, pattern);
+            let mut thinking_level = None;
+            if matching.is_empty()
+                && let Some(colon_index) = pattern.units().iter().rposition(|unit| *unit == b':' as u16)
+            {
+                let suffix = pattern.slice(colon_index + 1, pattern.len());
+                matching = matching_glob_models(models, &pattern.slice(0, colon_index));
+                if !matching.is_empty() {
+                    thinking_level = parse_thinking_level(&suffix);
+                    if thinking_level.is_none() {
+                        diagnostics.push(ModelScopeDiagnostic {
+                            diagnostic_type: "warning",
+                            message: js_format!(
+                                "Invalid thinking level \"{}\" in pattern \"{}\". Using default instead.",
+                                suffix,
+                                pattern
+                            ),
+                            pattern: pattern.clone(),
+                        });
+                    }
+                }
+            }
             if matching.is_empty() {
                 diagnostics.push(no_match_diagnostic(pattern));
                 continue;
@@ -371,17 +434,6 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
     }
 }
 
-fn split_glob_thinking_suffix(pattern: &JsString) -> (JsString, Option<ThinkingLevel>) {
-    let Some(colon_index) = pattern.units().iter().rposition(|unit| *unit == b':' as u16) else {
-        return (pattern.clone(), None);
-    };
-    let suffix = pattern.slice(colon_index + 1, pattern.len());
-    match parse_thinking_level(&suffix) {
-        Some(level) => (pattern.slice(0, colon_index), Some(level)),
-        None => (pattern.clone(), None),
-    }
-}
-
 fn no_match_diagnostic(pattern: &JsString) -> ModelScopeDiagnostic {
     ModelScopeDiagnostic {
         diagnostic_type: "warning",
@@ -400,26 +452,32 @@ fn push_unique(scoped_models: &mut Vec<ScopedModel>, model: Model, thinking_leve
     scoped_models.push(ScopedModel { model, thinking_level });
 }
 
-/// Resolves scope patterns against the registry's available models.
+/// Resolves scope patterns against available models, or the full catalog when requested.
 pub async fn resolve_model_scope_with_diagnostics(
     patterns: &[JsString],
     registry: &dyn ModelResolverRegistry,
+    options: Option<ResolveModelScopeOptions>,
 ) -> Result<ResolveModelScopeResult, NativeNodeError> {
-    let models = registry.get_available()?;
+    if patterns.is_empty() {
+        return Ok(ResolveModelScopeResult::default());
+    }
+    let models = if options.is_some_and(|options| options.include_unauthenticated) {
+        registry.get_all()
+    } else {
+        registry.get_available()?
+    };
     Ok(resolve_model_scope_from_models(patterns, &models))
 }
 
-/// Resolves scope patterns and prints each diagnostic like the CLI.
+/// Resolves scope patterns without printing; startup owns diagnostic presentation.
 pub async fn resolve_model_scope(
     patterns: &[JsString],
     registry: &dyn ModelResolverRegistry,
+    options: Option<ResolveModelScopeOptions>,
 ) -> Result<Vec<ScopedModel>, NativeNodeError> {
-    let result = resolve_model_scope_with_diagnostics(patterns, registry).await?;
-    for diagnostic in &result.diagnostics {
-        let message = Chalk::stdout().yellow(js_format!("Warning: {}", diagnostic.message));
-        eprintln!("{}", encode_node_utf8(&message));
-    }
-    Ok(result.scoped_models)
+    Ok(resolve_model_scope_with_diagnostics(patterns, registry, options)
+        .await?
+        .scoped_models)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -438,6 +496,116 @@ pub struct ResolveCliModelOptions {
     pub cli_thinking: Option<ThinkingLevel>,
 }
 
+fn choose_exact_model(
+    cli_model: &JsString,
+    exact_matches: &[Model],
+    registry: &dyn ModelResolverRegistry,
+) -> Result<(Option<Model>, Option<JsString>), NativeNodeError> {
+    if exact_matches.len() <= 1 {
+        return Ok((exact_matches.first().cloned(), None));
+    }
+    let mut authenticated = Vec::new();
+    for model in exact_matches {
+        if registry.has_configured_auth(model)? {
+            authenticated.push(model.clone());
+        }
+    }
+    if authenticated.len() == 1 {
+        return Ok((authenticated.pop(), None));
+    }
+    let mut names: Vec<String> = exact_matches
+        .iter()
+        .map(|model| format!("{}/{}", model.provider, model.id))
+        .collect();
+    names.sort_by(|left, right| pi_js_compat::locale_compare(left, right));
+    let names: Vec<JsString> = names.into_iter().map(JsString::from).collect();
+    let hint = if authenticated.is_empty() {
+        "No matching provider is authenticated."
+    } else {
+        "More than one matching provider is authenticated."
+    };
+    Ok((
+        None,
+        Some(js_format!(
+            "Model \"{}\" is ambiguous across providers: {}. {} Use --provider or provider/model.",
+            cli_model,
+            JsString::join(names, ", "),
+            hint
+        )),
+    ))
+}
+
+fn not_found_cli_model(display: JsString, warning: Option<JsString>) -> ResolveCliModelResult {
+    ResolveCliModelResult {
+        model: None,
+        thinking_level: None,
+        warning,
+        error: Some(js_format!(
+            "Model \"{}\" not found. Use --list-models to see available models.",
+            display
+        )),
+    }
+}
+
+fn disabled_model_ids(model_id: &JsString) -> Vec<JsString> {
+    let Some(colon) = model_id.units().iter().rposition(|unit| *unit == b':' as u16) else {
+        return vec![model_id.clone()];
+    };
+    if parse_thinking_level(&model_id.slice(colon + 1, model_id.len())).is_none() {
+        return vec![model_id.clone()];
+    }
+    vec![model_id.clone(), model_id.slice(0, colon)]
+}
+
+fn is_disabled_thinking_base_id(provider: &str, model_id: &JsString, registry: &dyn ModelResolverRegistry) -> bool {
+    let Some(colon) = model_id.units().iter().rposition(|unit| *unit == b':' as u16) else {
+        return false;
+    };
+    if parse_thinking_level(&model_id.slice(colon + 1, model_id.len())).is_none() {
+        return false;
+    }
+    let base_id = model_id.slice(0, colon);
+    let Ok(base_id) = base_id.to_utf8() else {
+        return false;
+    };
+    if !registry.is_model_disabled(provider, &base_id) {
+        return false;
+    }
+    let provider = JsString::from(provider).to_lowercase();
+    let literal_id = model_id.to_lowercase();
+    registry.get_all().iter().any(|model| {
+        JsString::from(&model.provider).to_lowercase() == provider
+            && JsString::from(&model.id).to_lowercase() == literal_id
+    })
+}
+
+fn starts_with_case_insensitive(value: &JsString, prefix: &JsString) -> bool {
+    value.to_lowercase().starts_with(prefix.to_lowercase())
+}
+
+fn find_disabled_explicit_cli_model(
+    cli_provider: Option<&str>,
+    cli_model: &JsString,
+    registry: &dyn ModelResolverRegistry,
+) -> Option<JsString> {
+    let (provider, model_id) = if let Some(provider) = cli_provider {
+        let prefix = js_format!("{}/", provider);
+        if starts_with_case_insensitive(cli_model, &prefix) {
+            (provider.to_owned(), cli_model.slice(prefix.len(), cli_model.len()))
+        } else {
+            (provider.to_owned(), cli_model.clone())
+        }
+    } else {
+        let slash = cli_model.find_from('/', 0)?;
+        let provider = cli_model.slice(0, slash).to_utf8().ok()?;
+        (provider, cli_model.slice(slash + 1, cli_model.len()))
+    };
+    let model_id = model_id.to_utf8().ok()?;
+    let disabled = registry.is_model_disabled(&provider, &model_id)
+        || is_disabled_thinking_base_id(&provider, &JsString::from(&model_id), registry);
+    disabled.then(|| js_format!("{}/{}", provider.to_lowercase(), model_id))
+}
+
 /// Resolves a single model from CLI flags (`--provider`, `--model`, `--thinking`).
 pub fn resolve_cli_model(
     options: &ResolveCliModelOptions,
@@ -446,6 +614,9 @@ pub fn resolve_cli_model(
     let Some(cli_model) = options.cli_model.as_ref().filter(|model| !model.is_empty()) else {
         return Ok(ResolveCliModelResult::default());
     };
+    if let Some(display) = find_disabled_explicit_cli_model(options.cli_provider.as_deref(), cli_model, registry) {
+        return Ok(not_found_cli_model(display, None));
+    }
     let available_models = registry.get_all();
     if available_models.is_empty() {
         return Ok(ResolveCliModelResult {
@@ -470,13 +641,13 @@ pub fn resolve_cli_model(
         });
     }
 
-    let mut pattern = cli_model.to_owned();
+    let mut pattern = cli_model.clone();
     let mut inferred_provider = false;
     if provider.is_none()
-        && let Some(slash_index) = cli_model.find('/')
+        && let Some(slash_index) = cli_model.find_from('/', 0)
     {
-        let maybe_provider = &cli_model.slice(0, slash_index);
-        if let Some(canonical) = find_provider(&provider_map, maybe_provider) {
+        let maybe_provider = cli_model.slice(0, slash_index);
+        if let Some(canonical) = find_provider(&provider_map, &maybe_provider) {
             provider = Some(canonical);
             pattern = cli_model.slice(slash_index + 1, cli_model.len());
             inferred_provider = true;
@@ -485,14 +656,45 @@ pub fn resolve_cli_model(
 
     if provider.is_none() {
         let lower = cli_model.to_lowercase();
-        if let Some(exact) = available_models.iter().find(|model| {
-            JsString::from(&model.id).to_lowercase() == lower
-                || js_format!("{}/{}", model.provider, model.id).to_lowercase() == lower
-        }) {
+        let find_exact = |id: &JsString| -> Vec<Model> {
+            available_models
+                .iter()
+                .filter(|model| {
+                    JsString::from(&model.id).to_lowercase() == *id
+                        || js_format!("{}/{}", model.provider, model.id).to_lowercase() == *id
+                })
+                .cloned()
+                .collect()
+        };
+        let mut exact_matches = find_exact(&lower);
+        let colon = lower.units().iter().rposition(|unit| *unit == b':' as u16);
+        let by_base_id = exact_matches.is_empty()
+            && colon.is_some_and(|colon| parse_thinking_level(&lower.slice(colon + 1, lower.len())).is_some());
+        if by_base_id && let Some(colon) = colon {
+            exact_matches = find_exact(&lower.slice(0, colon));
+        }
+        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry)?;
+        if let Some(model) = choice {
+            if !by_base_id {
+                return Ok(ResolveCliModelResult {
+                    model: Some(model),
+                    ..Default::default()
+                });
+            }
+            provider = Some(model.provider);
+        } else if let Some(error) = choice_error {
             return Ok(ResolveCliModelResult {
-                model: Some(exact.clone()),
+                error: Some(error),
                 ..Default::default()
             });
+        } else {
+            for id in disabled_model_ids(cli_model) {
+                if let Ok(id) = id.to_utf8()
+                    && registry.has_disabled_model_id(&id)
+                {
+                    return Ok(not_found_cli_model(cli_model.clone(), None));
+                }
+            }
         }
     }
 
@@ -500,7 +702,7 @@ pub fn resolve_cli_model(
         && let Some(provider) = &provider
     {
         let prefix = js_format!("{}/", provider);
-        if cli_model.to_lowercase().starts_with(prefix.to_lowercase()) {
+        if starts_with_case_insensitive(cli_model, &prefix) {
             pattern = cli_model.slice(prefix.len(), cli_model.len());
         }
     }
@@ -513,20 +715,49 @@ pub fn resolve_cli_model(
             .collect(),
         None => available_models.clone(),
     };
-    let parsed = parse_model_pattern(
-        &pattern,
-        &candidates,
-        ParseModelPatternOptions {
-            allow_invalid_thinking_level_fallback: Some(false),
-        },
-    );
+    let parse = |models: &[Model]| {
+        parse_model_pattern(
+            &pattern,
+            models,
+            ParseModelPatternOptions {
+                allow_invalid_thinking_level_fallback: Some(false),
+            },
+        )
+    };
+    let parsed = if provider.is_none() {
+        let mut authenticated = Vec::new();
+        for model in &candidates {
+            if registry.has_configured_auth(model)? {
+                authenticated.push(model.clone());
+            }
+        }
+        let usable = parse(&authenticated);
+        if usable.model.is_some() {
+            usable
+        } else {
+            parse(&candidates)
+        }
+    } else {
+        parse(&candidates)
+    };
     let warning = parsed.warning.clone();
     if let Some(model) = parsed.model {
         if inferred_provider {
+            let raw_id = if parsed.thinking_level.is_some() {
+                cli_model
+                    .units()
+                    .iter()
+                    .rposition(|unit| *unit == b':' as u16)
+                    .map(|colon| cli_model.slice(0, colon))
+                    .unwrap_or_else(|| cli_model.clone())
+            } else {
+                cli_model.clone()
+            };
+            let raw_id = raw_id.to_lowercase();
             let raw_exact_matches: Vec<&Model> = available_models
                 .iter()
                 .filter(|candidate| {
-                    JsString::from(&candidate.id).to_lowercase() == cli_model.to_lowercase()
+                    JsString::from(&candidate.id).to_lowercase() == raw_id
                         && !models_are_equal(Some(candidate), Some(&model))
                 })
                 .collect();
@@ -539,8 +770,10 @@ pub fn resolve_cli_model(
                 }
                 if authenticated.len() == 1 {
                     return Ok(ResolveCliModelResult {
-                        model: Some((**authenticated[0]).clone()),
-                        ..Default::default()
+                        model: Some((*authenticated[0]).clone()),
+                        thinking_level: parsed.thinking_level,
+                        warning: None,
+                        error: None,
                     });
                 }
             }
@@ -555,13 +788,21 @@ pub fn resolve_cli_model(
 
     if inferred_provider {
         let lower = cli_model.to_lowercase();
-        if let Some(exact) = available_models.iter().find(|candidate| {
-            JsString::from(&candidate.id).to_lowercase() == lower
-                || js_format!("{}/{}", candidate.provider, candidate.id).to_lowercase() == lower
-        }) {
+        let exact_matches: Vec<Model> = available_models
+            .iter()
+            .filter(|candidate| {
+                JsString::from(&candidate.id).to_lowercase() == lower
+                    || js_format!("{}/{}", candidate.provider, candidate.id).to_lowercase() == lower
+            })
+            .cloned()
+            .collect();
+        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry)?;
+        if choice.is_some() || choice_error.is_some() {
             return Ok(ResolveCliModelResult {
-                model: Some(exact.clone()),
-                ..Default::default()
+                model: choice,
+                warning: None,
+                thinking_level: None,
+                error: choice_error,
             });
         }
         let fallback = parse_model_pattern(
@@ -625,17 +866,9 @@ pub fn resolve_cli_model(
 
     let display = match &provider {
         Some(provider) => js_format!("{}/{}", provider, pattern),
-        None => cli_model.to_owned(),
+        None => cli_model.clone(),
     };
-    Ok(ResolveCliModelResult {
-        model: None,
-        thinking_level: None,
-        warning,
-        error: Some(js_format!(
-            "Model \"{}\" not found. Use --list-models to see available models.",
-            display
-        )),
-    })
+    Ok(not_found_cli_model(display, warning))
 }
 
 fn find_provider(provider_map: &IndexMap<JsString, String>, requested: impl Into<JsString>) -> Option<String> {
@@ -756,79 +989,4 @@ fn preferred_available_model(available: &[Model]) -> Option<Model> {
         }
     }
     available.first().cloned()
-}
-
-fn print_dimmed_model(prefix: &str, provider: &str, id: &str) {
-    let message = Chalk::stdout().dim(format!("{prefix}: {provider}/{id}"));
-    println!("{}", encode_node_utf8(&message));
-}
-
-/// Restores a model from session state, falling back to an available model.
-pub async fn restore_model_from_session(
-    saved_provider: &str,
-    saved_model_id: &str,
-    current_model: Option<&Model>,
-    should_print_messages: bool,
-    registry: &dyn ModelResolverRegistry,
-) -> Result<(Option<Model>, Option<JsString>), NativeNodeError> {
-    let restored = registry.find(saved_provider, saved_model_id);
-    let has_configured_auth = match restored.as_ref() {
-        Some(model) => registry.has_configured_auth(model)?,
-        None => false,
-    };
-    if let Some(model) = &restored
-        && has_configured_auth
-    {
-        if should_print_messages {
-            print_dimmed_model("Restored model", saved_provider, saved_model_id);
-        }
-        return Ok((Some(model.clone()), None));
-    }
-
-    let reason = if restored.is_none() {
-        "model no longer exists"
-    } else {
-        "no auth configured"
-    };
-    if should_print_messages {
-        let message = Chalk::stdout().yellow(format!(
-            "Warning: Could not restore model {saved_provider}/{saved_model_id} ({reason})."
-        ));
-        eprintln!("{}", encode_node_utf8(&message));
-    }
-    if let Some(current) = current_model {
-        if should_print_messages {
-            print_dimmed_model("Falling back to", &current.provider, &current.id);
-        }
-        return Ok((
-            Some(current.clone()),
-            Some(js_format!(
-                "Could not restore model {}/{} ({}). Using {}/{}.",
-                saved_provider,
-                saved_model_id,
-                reason,
-                current.provider,
-                current.id
-            )),
-        ));
-    }
-
-    let available = registry.get_available()?;
-    if let Some(model) = preferred_available_model(&available) {
-        if should_print_messages {
-            print_dimmed_model("Falling back to", &model.provider, &model.id);
-        }
-        return Ok((
-            Some(model.clone()),
-            Some(js_format!(
-                "Could not restore model {}/{} ({}). Using {}/{}.",
-                saved_provider,
-                saved_model_id,
-                reason,
-                model.provider,
-                model.id
-            )),
-        ));
-    }
-    Ok((None, None))
 }

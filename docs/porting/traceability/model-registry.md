@@ -105,6 +105,12 @@ Frozen-absent behavior now remains only unknown ordered metadata: completions su
 - Cached models with wrongly typed optional known fields fail explicitly under the approved2026-10-22 catalog-cache gap; valid fields/unknown properties/order stay exact. This does not weaken models.json schema acceptance.
 - JS/V8 stack text is omitted, never fabricated. Existing native async scheduling/event-snapshot exclusions remain; tested request-auth read ordering and synchronous acquisition boundaries are not relaxed.
 
+## Re-pin: disabled providers and model pools (258073c32)
+
+- `providers.<id>.disabled: true` hides provider models from lookup/availability, makes auth unavailable, and returns a request-auth error. The schema permits a disabled-only provider record. Behavioral test: `model_registry::disabled_provider_is_hidden_and_rejects_request_auth`.
+- Top-level `pools` maps names to ordered provider/model references. Registry refresh builds synthetic pool models from the enabled catalog and retains the pool diagnostic. Pool construction and member auth/attribution are covered by `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth`; stream and SDK request behavior is tracked in [pool traceability](model-pool.md).
+- VERIFIED: `cargo test -p pi-coding-agent --test model_registry` passes 17 tests; `pool_stream_cases_run_in_isolated_processes` runs 11 child probes for rotation, cooldowns, abort, partial output, terminal errors, unavailable members, and registry ownership. The SDK member-path test passes separately. Child isolation is required because registry refresh mutates the process-global provider API registry.
+
 ## Acceptance isolation (2026-10-25)
 
 Parent independent acceptance found `model_registry_agent_stream_throw` racing: its two parallel tests use distinct API ids, but `unregister_provider` calls `refresh`, which clears the process-global API registry (frozen :381–396). Reproduced on the third parallel run. These fixtures now retain their private registrations until process exit; no global reset can remove the peer's callback. Lifecycle cleanup remains covered by the dedicated single-test `model_registry_dispatch_lifecycle` target, not by incidental cleanup in rejection fixtures. No serialization, retries, or weaker rejection assertions.
