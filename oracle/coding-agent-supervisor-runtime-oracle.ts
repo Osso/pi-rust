@@ -4,11 +4,15 @@ import { runOracle } from "./coding-agent-utils-oracle-support.ts";
 void runOracle(async (api, request) => {
     const database = request.database as string;
     const scenario = request.scenario as string;
+    const isCancellationScenario = scenario.startsWith("cancel");
     const moduleUrl = pathToFileURL(process.argv[2]);
     const db = await import(new URL("../core/session-control-db.ts", moduleUrl).href);
     const kind = scenario.startsWith("preempt") ? "goal_idle_review" : "approval_review";
+    const requestRoute = { sessionId: "main", agentId: null, requestId: "fixture-request" };
     const requestId = db.postSupervisorRequest(database, {
-        senderSessionId: "main", projectId: "pi", kind, payload: {}, deadlineAt: "2099-01-01T00:00:00.000Z",
+        senderSessionId: "main", projectId: "pi", kind, payload: {},
+        ...(isCancellationScenario ? { replyTo: requestRoute } : {}),
+        deadlineAt: "2099-01-01T00:00:00.000Z",
     });
     const claimed = db.claimNextSupervisorRequest(database, "runtime");
     if (scenario === "deadline_settled") claimed.deadlineAt = "2000-01-01T00:00:00.000Z";
@@ -16,8 +20,10 @@ void runOracle(async (api, request) => {
     const evaluate = (_prompt: string, signal: AbortSignal) => {
         trace.push("evaluate");
         signal.addEventListener("abort", () => trace.push("abort"), { once: true });
-        if (scenario.startsWith("cancel")) {
-            db.cancelSupervisorRequest(database, requestId, "main", "fixture cancelled");
+        if (isCancellationScenario) {
+            if (!db.cancelSupervisorRequest(database, requestRoute, "fixture cancelled")) {
+                throw new Error("fixture cancellation did not match the request");
+            }
             trace.push("cancel");
         }
         if (scenario.startsWith("preempt")) {
@@ -33,7 +39,8 @@ void runOracle(async (api, request) => {
         if (scenario.endsWith("pending")) {
             return new Promise(resolve => signal.addEventListener("abort", () => {
                 setTimeout(() => {
-                    trace.push(`cleanup:${db.readSupervisorRequest(database, requestId).status}`);
+                    const status = db.readSupervisorRequest(database, requestId).status;
+                    trace.push(`cleanup:${status}`);
                     resolve(response);
                 }, 20);
             }, { once: true }));

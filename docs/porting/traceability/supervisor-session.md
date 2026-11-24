@@ -24,6 +24,6 @@ Pinned source: `packages/coding-agent/extensions/supervisor-session/src/` at `25
 
 ## Proof and limits
 
-The extension depends on session state, runtime mail, UI hooks, and HTTP. It has focused Rust behavior tests rather than one full TypeScript extension oracle. Due-task HTTP tests bind a local server and inject the existing Fetch implementation; no live tracker or credentials are used. The core request-evaluation, mail, wake, and inspection modules retain their own current-pin tests.
+Post-merge verification after merging `master` at `cc5a1cb42` passes: session integration 10/10, extension unit tests 9/9, Supervisor core differentials 19/19, Supervisor client tests 10/10, Supervisor mail and inspection tests 15/15, host-relay tests 30/30, and Architect console tests 2/2, 3/3, and 26/26. `cargo check -p pi-coding-agent` passes. The six-case runtime differential is included in the 19 Supervisor core tests; its cancellation case now uses the pinned persisted reply-route API in the local oracle fixture.
 
-Verification is pending for this change set. No behavior is marked complete until the focused tests and affected-target compilation pass.
+The extension has focused Rust behavior tests rather than one full TypeScript extension oracle. Due-task HTTP tests bind a local server and inject the existing Fetch implementation; no live tracker or credentials are used. The escalated-question UI and extension-level remote `inspect_session` dispatch remain end-to-end proof gaps. Shared question-answer mapping and bidirectional relay inspection have tests.
