@@ -120,7 +120,7 @@ Proof: configured 17ms timeout/rejection regression, owned cancellation and deta
 
 Store resolution, stop-dispatch cleanup, exported register/default functions and lifecycle hooks map to `runtime.rs` and `registration.rs`. Main model_request_start records the clock; agent_end/session_start clears it. Main session_start binds the mirror then recovers. Shutdown always disposes the mirror, but reload/child shutdown does not stop shared parent dispatches. Main quit invalidates generations, aborts owned/unowned handles, closes waiting notifications and clears handles/dispatches. Tool and command registration order, exact metadata, mailbox/question/model adapters and shared store are retained; registration failures propagate immediately.
 
-Proof: full existing registration differential; real frozen/native child/reload/main shutdown test; model-request wait-slice test; late-registration rejection test. Frozen `src/index.ts` remains the core-only factory/export facade; runtime's default registers core+viewer+mailbox. Native package entrypoints preserve that split.
+Proof: full existing registration differential; real frozen/native child/reload/main shutdown test; model-request wait-slice test; late-registration rejection test. Re-pin 258073c32 keeps `src/index.ts` as the export facade, then calls `registerRenameAgentTool` after the runtime default. Rust `multi_agent_extension` registers core, viewer, mailbox, then rename; `registration_exposes_the_source_tools_and_commands` asserts the full tool set and that `rename_agent` is last. The `mod.rs` public modules and `runtime` exports provide the native API surface.
 
 ## Removed source-absent surface
 

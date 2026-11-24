@@ -1,5 +1,7 @@
 # Question relay tools
 
+Re-pin audit for `258073c32`: the delta from `4f9e6f8a4` changes import ordering only. No source branch or runtime contract changed; the proof below remains applicable.
+
 Frozen `packages/coding-agent/extensions/agents-core/src/question-relay-tools.ts` at `4f9e6f8a4`; native `bundled_extensions/agents_core/question_relay_tools.rs`.
 
 | Frozen symbols / branches | Native | Proof |
