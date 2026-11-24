@@ -75,9 +75,7 @@ fn eligibility_rejection_preserves_original_error_and_leaves_all_rows_unclaimed(
 #[test]
 fn live_runtime_owner_replacement_refusal_matches_frozen_and_preserves_state() {
     use pi_coding_agent::core::runtime_process::ProcessIdentity;
-    use pi_coding_agent::core::session_control_db::{
-        RuntimeMailboxRegistrationOptions, read_runtime_mailbox_listener, read_session_health,
-    };
+    use pi_coding_agent::core::session_control_db::{read_runtime_mailbox_listener, read_session_health};
     use std::sync::Arc;
 
     let root = tempfile::tempdir().unwrap();
