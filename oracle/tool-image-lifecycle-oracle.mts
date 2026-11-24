@@ -67,23 +67,24 @@ async function main(): Promise<void> {
 			events: [...events],
 			requests: [...requests],
 		});
+		const kind = request.kind ?? "gif";
 		const data =
-			request.kind === "png"
+			kind === "png"
 				? png
-				: request.kind === "invalid"
+				: kind === "invalid"
 					? "AAAA"
-					: request.kind === "empty"
+					: kind === "empty"
 						? ""
 						: gif;
-		const mime = request.kind === "png" ? "image/png" : "image/gif";
+		const mime = kind === "png" ? "image/png" : "image/gif";
 		component.updateResult(result(data, mime), true);
 		const output = [snapshot("first-sync")];
 		if (request.replace) component.updateResult(result(png, "image/png"), true);
 		else component.updateResult(result(data, mime), true);
 		output.push(snapshot("second-sync"));
 		if (request.drop) component = undefined;
-		const expected =
-			request.kind && request.kind !== "gif" ? 0 : request.replace ? 1 : 2;
+		const shouldQueueConversions = kind === "gif" && !request.replace;
+		const expected = shouldQueueConversions ? 2 : 0;
 		if (expected === 0) await new Promise((resolve) => setTimeout(resolve, 20));
 		const deadline = Date.now() + 3000;
 		while (requests.length < expected && Date.now() < deadline)
