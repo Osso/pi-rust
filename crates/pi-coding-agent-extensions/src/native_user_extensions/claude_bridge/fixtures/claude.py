@@ -226,6 +226,31 @@ elif text in ["tool-round-trip", "steer-round-trip"]:
     with open(".fixture-tool-delivered", "w", encoding="ascii") as delivered:
         json.dump(result["result"]["content"][0]["text"], delivered, ensure_ascii=True)
     answer(result["result"]["content"][0]["text"], "final-msg")
+elif text == "tool-order-round-trip":
+    control("order-init", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake-claude", "version": "1"}}})
+    listed = control("order-list", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert [tool["name"] for tool in listed["result"]["tools"]] == ["read", "write"], listed
+    event({"type": "message_start", "message": {"id": "tool-order-msg"}})
+    for index, (tool_id, name) in enumerate([("tool-a", "read"), ("tool-b", "write")]):
+        event({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": tool_id, "name": f"mcp__custom-tools__{name}", "input": {}}})
+        event({"type": "content_block_stop", "index": index})
+    event({"type": "message_delta", "delta": {"stop_reason": "tool_use"}})
+    event({"type": "message_stop"})
+    for request_id, rpc_id, name, tool_id in [("mcp-call-a", "rpc-a", "read", "tool-a"), ("mcp-call-b", "rpc-b", "write", "tool-b")]:
+        call = {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/call", "params": {"name": name, "arguments": {}, "_meta": {"claudecode/toolUseId": tool_id}}}
+        send({"type": "control_request", "request_id": request_id, "request": {"subtype": "mcp_message", "server_name": "custom-tools", "message": call}})
+    with open(".fixture-tool-order-waiting", "w", encoding="ascii") as marker:
+        marker.write("waiting")
+    response_pairs = []
+    for _ in range(2):
+        response = read()
+        assert response["type"] == "control_response", response
+        mcp_response = response["response"]["response"]["mcp_response"]
+        response_pairs.append([mcp_response["id"], mcp_response["result"]["content"][0]["text"]])
+    with open(".fixture-tool-response-order.json", "w", encoding="utf-8") as result_file:
+        json.dump(response_pairs, result_file)
+    answer("order complete", "order-final-msg")
+    send({"type": "result", "subtype": "success"})
 elif text in ["shape-fallback", "shape-parked"]:
     if text == "shape-parked":
         event({"type": "message_start", "message": {"id": "msg_parked"}})

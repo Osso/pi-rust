@@ -503,6 +503,73 @@ async fn claude_bridge_steers_all_trailing_user_messages_before_releasing_tool_r
 }
 
 #[tokio::test]
+async fn claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.logs.as_mut().unwrap().enabled = true;
+    *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
+        dir.path().join("cc-tool-order"),
+        dir.path().join("agent-tool-order"),
+    ));
+    let mut context = context("tool-order-round-trip");
+    context.tools = Some(vec![
+        Tool::new("read", "Read fixture", serde_json::json!({"type":"object"})),
+        Tool::new("write", "Write fixture", serde_json::json!({"type":"object"})),
+    ]);
+    let options = options(&dir);
+    let first = bridge
+        .stream(model(&config), context.clone(), Some(options.clone()))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.stop_reason, StopReason::ToolUse);
+    let module = bridge.logs.as_ref().unwrap().module_id.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap_or_default();
+            if log.matches(&format!("[{module}] mcp handler:")).count() >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both MCP calls must be parked before Pi returns their results");
+
+    context.messages.push(Message::Assistant(Box::new(first)));
+    for (tool_call_id, tool_name, text) in [("tool-b", "write", "result-b"), ("tool-a", "read", "result-a")] {
+        context.messages.push(Message::ToolResult(ToolResultMessage {
+            role: ToolResultRole::Tag,
+            tool_call_id: tool_call_id.into(),
+            tool_name: tool_name.into(),
+            content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
+                text.into(),
+            ))],
+            details: None,
+            is_error: false,
+            timestamp: 3.0,
+        }));
+    }
+    let output = bridge
+        .stream(model(&config), context, Some(options))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    let response_pairs: Vec<Vec<String>> =
+        serde_json::from_slice(&std::fs::read(dir.path().join(".fixture-tool-response-order.json")).unwrap()).unwrap();
+    assert_eq!(
+        response_pairs,
+        vec![
+            vec!["rpc-b".into(), "result-b".into()],
+            vec!["rpc-a".into(), "result-a".into()]
+        ]
+    );
+}
+
+#[tokio::test]
 async fn claude_bridge_concurrent_sessions_do_not_cross_route_identical_tool_ids() {
     let (dir, config, _) = setup().await;
     let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
