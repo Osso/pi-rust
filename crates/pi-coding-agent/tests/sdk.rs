@@ -11,13 +11,17 @@ use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
     faux_assistant_message, faux_provider,
 };
+use pi_ai::types::{
+    AssistantMessage, AssistantMessageEvent, DoneReason, ErrorReason, ProviderEnv, ProviderHeaders, StopReason,
+};
+use pi_ai::utils::event_stream::create_assistant_message_event_stream;
 use pi_coding_agent::core::agent_session::PromptOptions;
 use pi_coding_agent::core::agent_session_services::{
     CreateAgentSessionFromServicesOptions, CreateAgentSessionServicesOptions, create_agent_session_from_services,
     create_agent_session_services,
 };
 use pi_coding_agent::core::auth_storage::AuthStorage;
-use pi_coding_agent::core::model_registry::ModelRegistry;
+use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput};
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
 use pi_coding_agent::core::sdk::CreateAgentSessionOptions;
 use pi_coding_agent::core::session_manager::SessionManager;
@@ -560,6 +564,165 @@ async fn stream_function_merges_auth_request_environment_headers_and_cwd_like_fr
         json!({"id":1,"cwd":options.stream.cwd,"headers":options.stream.request.headers,"env":options.stream.request.env,"apiKey":options.stream.request.api_key}),
         expected
     );
+}
+
+#[tokio::test]
+async fn pool_members_use_the_sdk_auth_headers_and_session_path() {
+    use pi_ai::request::SimpleStreamOptions;
+
+    const API: &str = "sdk-pool-fixture-api";
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    let models_path = temp.path().join("models.json");
+    std::fs::write(
+        &models_path,
+        json!({
+            "providers": {
+                "pool-first": {
+                    "api": API,
+                    "baseUrl": "https://first.example.test/v1",
+                    "headers": {"x-member": "first-header"},
+                    "models": [{"id": "first-model"}]
+                },
+                "pool-second": {
+                    "api": API,
+                    "baseUrl": "https://second.example.test/v1",
+                    "headers": {"x-member": "second-header"},
+                    "models": [{"id": "second-model"}]
+                }
+            },
+            "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let auth_storage = AuthStorage::in_memory(serde_json::Map::from_iter([
+        (
+            "pool-first".to_owned(),
+            json!({"type":"api_key","key":"first-key","env":{"MEMBER":"first","SHARED":"member"}}),
+        ),
+        (
+            "pool-second".to_owned(),
+            json!({"type":"api_key","key":"second-key","env":{"MEMBER":"second","SHARED":"member"}}),
+        ),
+    ]));
+    let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
+    let captured: Arc<
+        Mutex<
+            Vec<(
+                String,
+                Option<JsString>,
+                Option<ProviderHeaders>,
+                Option<ProviderEnv>,
+                Option<JsString>,
+            )>,
+        >,
+    > = Arc::new(Mutex::new(Vec::new()));
+    let capture_calls = Arc::clone(&captured);
+    registry
+        .register_provider(
+            "sdk-pool-capture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, options| {
+                    let options = options.unwrap_or_default();
+                    capture_calls.lock().unwrap().push((
+                        model.provider.clone(),
+                        options.stream.request.api_key.clone(),
+                        options.stream.request.headers.clone(),
+                        options.stream.request.env.clone(),
+                        options.stream.session_id.clone(),
+                    ));
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    if model.provider == "pool-first" {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("insufficient_quota".into());
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let pool = registry.find("pool", "flash").unwrap();
+    let session_manager = SessionManager::in_memory(Some(&cwd), None).unwrap();
+    let session = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        no_supervisor: Some(true),
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(registry),
+        model: Some(pool.clone()),
+        resource_loader: Some(StaticResourceLoader::new()),
+        session_manager: Some(session_manager),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+
+    let mut options = SimpleStreamOptions::default();
+    options.stream.session_id = Some("pool-session".into());
+    options.stream.request.headers = Some([("x-caller".to_owned(), Some("caller".into()))].into());
+    options.stream.request.env = Some(
+        [
+            ("SHARED".to_owned(), "caller".into()),
+            ("CALLER".to_owned(), "caller".into()),
+        ]
+        .into(),
+    );
+    let stream = (session.agent().stream_fn())(
+        pool,
+        pi_ai::types::Context {
+            system_prompt: None,
+            messages: Vec::new(),
+            tools: None,
+        },
+        options,
+    )
+    .await
+    .unwrap();
+    let result = stream.result().await.unwrap();
+
+    assert_eq!(result.provider, "pool-second");
+    let calls = captured.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, "pool-first");
+    assert_eq!(calls[0].1.as_ref(), Some(&JsString::from("first-key")));
+    assert_eq!(calls[1].0, "pool-second");
+    assert_eq!(calls[1].1.as_ref(), Some(&JsString::from("second-key")));
+    for call in calls.iter() {
+        assert_eq!(
+            call.2.as_ref().and_then(|headers| headers.get("x-caller")),
+            Some(&Some("caller".into()))
+        );
+        assert!(call.2.as_ref().is_some_and(|headers| headers.contains_key("x-member")));
+        assert_eq!(
+            call.3.as_ref().and_then(|env| env.get("SHARED")),
+            Some(&JsString::from("caller"))
+        );
+        assert!(call.3.as_ref().is_some_and(|env| env.contains_key("MEMBER")));
+        assert_eq!(
+            call.3.as_ref().and_then(|env| env.get("CALLER")),
+            Some(&JsString::from("caller"))
+        );
+        assert_eq!(call.4.as_ref(), Some(&JsString::from("pool-session")));
+    }
+    drop(calls);
+    session.dispose();
 }
 
 #[tokio::test]

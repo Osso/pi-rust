@@ -4,9 +4,9 @@ use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::Model;
 use pi_coding_agent::core::model_resolver::{
     DEFAULT_MODEL_PER_PROVIDER, FindInitialModelOptions, ModelResolverRegistry, ParseModelPatternOptions,
-    ResolveCliModelOptions, ScopedModel, default_model_for_provider, find_exact_model_reference_match,
-    find_initial_model, parse_model_pattern, resolve_cli_model, resolve_model_scope_from_models,
-    restore_model_from_session,
+    ResolveCliModelOptions, ResolveModelScopeOptions, ScopedModel, default_model_for_provider,
+    find_exact_model_reference_match, find_initial_model, parse_model_pattern, resolve_cli_model,
+    resolve_model_scope_from_models, resolve_model_scope_with_diagnostics,
 };
 use pi_js_compat::js_json::JsString;
 use serde_json::json;
@@ -292,6 +292,88 @@ fn scope_deduplicates_models() {
 }
 
 #[test]
+fn scope_globs_treat_slashes_literally_and_match_literal_thinking_tags_first() {
+    let models = vec![
+        model("scope-fixture", "sonnet-simple", "Sonnet Simple"),
+        model("scope-fixture", "vendor/sonnet-large", "Sonnet Large"),
+        model("ollama", "qwen3:high", "Qwen High"),
+        model("ollama", "qwen3:low", "Qwen Low"),
+    ];
+    let result = resolve_model_scope_from_models(&["*sonnet*".into()], &models);
+    assert_eq!(
+        result
+            .scoped_models
+            .iter()
+            .map(|scoped| scoped.model.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["sonnet-simple", "vendor/sonnet-large"]
+    );
+    let result = resolve_model_scope_from_models(&["scope-fixture/vendor/sonnet-?arge".into()], &models);
+    assert_eq!(result.scoped_models[0].model.id, "vendor/sonnet-large");
+
+    let literal = resolve_model_scope_from_models(&["ollama/qwen*:high".into()], &models);
+    assert_eq!(literal.scoped_models.len(), 1);
+    assert_eq!(literal.scoped_models[0].model.id, "qwen3:high");
+    assert_eq!(literal.scoped_models[0].thinking_level, None);
+
+    let level = resolve_model_scope_from_models(&["ollama/qwen*:medium".into()], &models);
+    assert_eq!(level.scoped_models.len(), 2);
+    assert!(
+        level
+            .scoped_models
+            .iter()
+            .all(|scoped| scoped.thinking_level == Some(ThinkingLevel::Medium))
+    );
+
+    let invalid = resolve_model_scope_from_models(&["*simple*:hgih".into()], &models);
+    assert_eq!(invalid.scoped_models[0].thinking_level, None);
+    assert_eq!(
+        invalid.diagnostics[0].message,
+        "Invalid thinking level \"hgih\" in pattern \"*simple*:hgih\". Using default instead."
+    );
+}
+
+#[test]
+fn scope_keeps_exact_duplicate_ids_ahead_of_longer_partial_matches() {
+    let mut models = vec![];
+    for provider in ["alpha-provider", "beta-provider"] {
+        models.push(model(provider, "gpt-x", "GPT X"));
+        models.push(model(provider, "gpt-x-pro", "GPT X Pro"));
+    }
+    let result = resolve_model_scope_from_models(&["gpt-x:high".into()], &models);
+    assert_eq!(result.scoped_models.len(), 1);
+    assert_eq!(result.scoped_models[0].model.id, "gpt-x");
+    assert_eq!(result.scoped_models[0].thinking_level, Some(ThinkingLevel::High));
+}
+
+#[tokio::test]
+async fn scope_can_include_unauthenticated_models_and_empty_patterns_skip_registry_queries() {
+    let models = mock_models();
+    let mut runtime = stub(models.clone(), vec![]);
+    runtime.available = Some(Vec::new());
+    let authenticated = resolve_model_scope_with_diagnostics(&["sonnet".into()], &runtime, None)
+        .await
+        .unwrap();
+    assert!(authenticated.scoped_models.is_empty());
+
+    let unfiltered = resolve_model_scope_with_diagnostics(
+        &["sonnet".into()],
+        &runtime,
+        Some(ResolveModelScopeOptions {
+            include_unauthenticated: true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unfiltered.scoped_models.len(), 1);
+    assert_eq!(unfiltered.scoped_models[0].model.id, "claude-sonnet-4-5");
+
+    let empty = resolve_model_scope_with_diagnostics(&[], &runtime, None).await.unwrap();
+    assert!(empty.scoped_models.is_empty());
+    assert!(empty.diagnostics.is_empty());
+}
+
+#[test]
 fn defaults_match_the_source_catalog() {
     assert_eq!(default_model_for_provider("openai"), Some("gpt-5.5"));
     assert_eq!(default_model_for_provider("openai-codex"), Some("gpt-5.5"));
@@ -352,7 +434,10 @@ async fn full_registry_resolves_authenticated_default_and_unconfigured_explicit_
 
 struct StubRuntime {
     models: Vec<Model>,
+    available: Option<Vec<Model>>,
     authenticated: Vec<&'static str>,
+    disabled_models: Vec<(String, String)>,
+    disabled_model_ids: Vec<String>,
 }
 
 impl ModelResolverRegistry for StubRuntime {
@@ -361,7 +446,7 @@ impl ModelResolverRegistry for StubRuntime {
     }
 
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError> {
-        Ok(self.models.clone())
+        Ok(self.available.clone().unwrap_or_else(|| self.models.clone()))
     }
 
     fn find(&self, provider: &str, model_id: &str) -> Option<Model> {
@@ -375,10 +460,28 @@ impl ModelResolverRegistry for StubRuntime {
         let provider = model.provider.as_str();
         Ok(self.authenticated.contains(&provider))
     }
+
+    fn is_model_disabled(&self, provider: &str, model_id: &str) -> bool {
+        self.disabled_models
+            .iter()
+            .any(|(disabled_provider, disabled_id)| disabled_provider == provider && disabled_id == model_id)
+    }
+
+    fn has_disabled_model_id(&self, model_id: &str) -> bool {
+        self.disabled_model_ids
+            .iter()
+            .any(|disabled_id| disabled_id == model_id)
+    }
 }
 
 fn stub(models: Vec<Model>, authenticated: Vec<&'static str>) -> StubRuntime {
-    StubRuntime { models, authenticated }
+    StubRuntime {
+        models,
+        available: None,
+        authenticated,
+        disabled_models: Vec::new(),
+        disabled_model_ids: Vec::new(),
+    }
 }
 
 fn cli(
@@ -504,7 +607,7 @@ fn cli_reports_no_models() {
 }
 
 #[test]
-fn cli_uses_first_exact_catalog_match_even_when_another_provider_has_auth() {
+fn cli_prefers_the_only_authenticated_exact_provider() {
     let models = vec![
         model("azure-openai-responses", "gpt-5.6-sol", "GPT 5.6 Sol"),
         model("openai-codex", "gpt-5.6-sol", "GPT 5.6 Sol"),
@@ -517,13 +620,13 @@ fn cli_uses_first_exact_catalog_match_even_when_another_provider_has_auth() {
         },
         &runtime,
     );
-    assert_eq!(provider.as_deref(), Some("azure-openai-responses"));
+    assert_eq!(provider.as_deref(), Some("openai-codex"));
     assert_eq!(id.as_deref(), Some("gpt-5.6-sol"));
     assert_eq!(error, None);
 }
 
 #[test]
-fn cli_uses_first_exact_catalog_match_without_configured_auth() {
+fn cli_requires_a_provider_for_ambiguous_unauthed_exact_ids() {
     let models = vec![
         model("azure-openai-responses", "gpt-5.6-sol", "GPT 5.6 Sol"),
         model("openai-codex", "gpt-5.6-sol", "GPT 5.6 Sol"),
@@ -536,9 +639,13 @@ fn cli_uses_first_exact_catalog_match_without_configured_auth() {
         },
         &runtime,
     );
-    assert_eq!(provider.as_deref(), Some("azure-openai-responses"));
-    assert_eq!(id.as_deref(), Some("gpt-5.6-sol"));
-    assert_eq!(error, None);
+    assert_eq!(provider, None);
+    assert_eq!(id, None);
+    let error = error.unwrap();
+    assert!(error.contains("Model \"gpt-5.6-sol\" is ambiguous across providers"));
+    assert!(error.contains("azure-openai-responses/gpt-5.6-sol"));
+    assert!(error.contains("openai-codex/gpt-5.6-sol"));
+    assert!(error.contains("Use --provider or provider/model"));
 }
 
 #[test]
@@ -594,6 +701,117 @@ fn cli_resolves_provider_prefixed_fuzzy_patterns() {
     assert_eq!(provider.as_deref(), Some("openrouter"));
     assert_eq!(id.as_deref(), Some("qwen/qwen3-coder:exacto"));
     assert_eq!(error, None);
+}
+
+#[test]
+fn cli_prefers_fuzzy_matches_on_authenticated_providers() {
+    let mut models = vec![model("amazon-bedrock", "us.claude-sonnet-5", "Claude Sonnet 5")];
+    models.extend(mock_models());
+    let runtime = stub(models, vec!["anthropic"]);
+    let (provider, id, thinking, error) = cli(
+        ResolveCliModelOptions {
+            cli_model: Some("sonnet:high".into()),
+            ..Default::default()
+        },
+        &runtime,
+    );
+    assert_eq!(provider.as_deref(), Some("anthropic"));
+    assert_eq!(id.as_deref(), Some("claude-sonnet-4-5"));
+    assert_eq!(thinking, Some(ThinkingLevel::High));
+    assert_eq!(error, None);
+}
+
+#[test]
+fn cli_requires_a_unique_authenticated_provider_for_bare_exact_ids_with_thinking() {
+    let shared = |provider: &str| model(provider, "gpt-5.6-sol", "GPT 5.6 Sol");
+    let models = vec![shared("openai"), shared("openai-codex")];
+    let both = stub(models.clone(), vec!["openai", "openai-codex"]);
+    let ambiguous = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_model: Some("gpt-5.6-sol:high".into()),
+            ..Default::default()
+        },
+        &both,
+    )
+    .unwrap();
+    assert!(ambiguous.model.is_none());
+    assert!(ambiguous.error.unwrap().contains("is ambiguous across providers"));
+
+    let one = stub(models, vec!["openai-codex"]);
+    let selected = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_model: Some("gpt-5.6-sol:high".into()),
+            ..Default::default()
+        },
+        &one,
+    )
+    .unwrap();
+    assert_eq!(selected.model.unwrap().provider, "openai-codex");
+    assert_eq!(selected.thinking_level, Some(ThinkingLevel::High));
+}
+
+#[test]
+fn cli_disambiguates_a_raw_id_that_starts_with_a_known_provider() {
+    let mut models = vec![model("openai", "gpt-4o", "GPT-4o")];
+    models.push(model("openrouter", "openai/gpt-4o:extended", "Gateway model"));
+    models.push(model(
+        "custom-gateway",
+        "openai/gpt-4o:extended",
+        "Custom gateway model",
+    ));
+    let runtime = stub(models, vec!["custom-gateway"]);
+    let (provider, id, _, error) = cli(
+        ResolveCliModelOptions {
+            cli_model: Some("openai/gpt-4o:extended".into()),
+            ..Default::default()
+        },
+        &runtime,
+    );
+    assert_eq!(provider.as_deref(), Some("custom-gateway"));
+    assert_eq!(id.as_deref(), Some("openai/gpt-4o:extended"));
+    assert_eq!(error, None);
+}
+
+#[test]
+fn cli_preserves_thinking_level_when_falling_back_to_authenticated_raw_id() {
+    let mut models = vec![model("commandcode", "xiaomi/mimo-v2.5-pro", "MiMo gateway")];
+    models.push(model("xiaomi", "mimo-v2.5-pro", "MiMo"));
+    let runtime = stub(models, vec!["commandcode"]);
+    let (provider, id, thinking, error) = cli(
+        ResolveCliModelOptions {
+            cli_model: Some("xiaomi/mimo-v2.5-pro:high".into()),
+            ..Default::default()
+        },
+        &runtime,
+    );
+    assert_eq!(provider.as_deref(), Some("commandcode"));
+    assert_eq!(id.as_deref(), Some("xiaomi/mimo-v2.5-pro"));
+    assert_eq!(thinking, Some(ThinkingLevel::High));
+    assert_eq!(error, None);
+}
+
+#[test]
+fn cli_reports_disabled_explicit_models_as_not_found() {
+    let mut runtime = stub(vec![model("openai", "gpt-4o", "GPT-4o")], vec!["openai"]);
+    runtime
+        .disabled_models
+        .push(("anthropic".to_owned(), "claude-sonnet-4-5".to_owned()));
+    runtime.disabled_model_ids.push("claude-sonnet-4-5".to_owned());
+
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_provider: Some("anthropic".to_owned()),
+            cli_model: Some("claude-sonnet-4-5".into()),
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+    assert!(result.model.is_none());
+    assert_eq!(
+        result.error.unwrap(),
+        "Model \"anthropic/claude-sonnet-4-5\" not found. Use --list-models to see available models."
+    );
 }
 
 fn neuralwatt_models() -> Vec<Model> {
@@ -806,6 +1024,14 @@ async fn initial_model_ignores_unauthenticated_saved_default() {
             let provider = model.provider.as_str();
             Ok(provider == "spark-two")
         }
+
+        fn is_model_disabled(&self, _provider: &str, _model_id: &str) -> bool {
+            false
+        }
+
+        fn has_disabled_model_id(&self, _model_id: &str) -> bool {
+            false
+        }
     }
     let runtime = LocalRuntime { saved, local };
     let result = find_initial_model(
@@ -853,49 +1079,4 @@ async fn initial_model_uses_first_scoped_model_unless_continuing() {
     .await
     .unwrap();
     assert_eq!(result.model.unwrap().id, "claude-sonnet-4-5");
-}
-
-#[tokio::test]
-async fn restore_falls_back_when_auth_is_missing() {
-    let runtime = stub(
-        vec![model("anthropic", "claude-sonnet-4-5", "Claude Sonnet 4.5")],
-        vec![],
-    );
-    let (model, message) = restore_model_from_session("anthropic", "claude-sonnet-4-5", None, false, &runtime)
-        .await
-        .unwrap();
-    let model = model.unwrap();
-    assert_eq!(model.id, "claude-sonnet-4-5");
-    assert_eq!(
-        message.as_ref(),
-        Some(&JsString::from(
-            "Could not restore model anthropic/claude-sonnet-4-5 (no auth configured). Using anthropic/claude-sonnet-4-5."
-        ))
-    );
-}
-
-#[tokio::test]
-async fn restore_keeps_current_model_as_fallback() {
-    let runtime = stub(vec![], vec![]);
-    let current = model("openai", "gpt-4o", "GPT-4o");
-    let (model, message) = restore_model_from_session("anthropic", "missing", Some(&current), false, &runtime)
-        .await
-        .unwrap();
-    assert_eq!(model.unwrap().id, "gpt-4o");
-    assert_eq!(
-        message.as_ref(),
-        Some(&JsString::from(
-            "Could not restore model anthropic/missing (model no longer exists). Using openai/gpt-4o."
-        ))
-    );
-}
-
-#[tokio::test]
-async fn restore_returns_none_when_nothing_is_available() {
-    let runtime = stub(vec![], vec![]);
-    let (model, message) = restore_model_from_session("anthropic", "missing", None, false, &runtime)
-        .await
-        .unwrap();
-    assert_eq!(model, None);
-    assert_eq!(message, None);
 }

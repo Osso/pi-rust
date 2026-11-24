@@ -7,6 +7,8 @@ Port `packages/coding-agent/src/core/model-registry.ts` at the [common pin](../p
 - [x] Registry availability, configured-auth and OAuth checks observe live AuthStorage mutations without an asynchronous snapshot refresh.
 - [x] OAuth key callbacks preserve exact Error branding/properties and arbitrary thrown values. Request-auth catches use Error.message or shared JS String conversion; a throw from String conversion remains a rejected Result, distinct from the auth-error union.
 - [x] Read `providers.<provider>.disabledModels` from `models.json` as an optional list of non-empty globs. Match provider names and full model IDs case-insensitively; treat `/` as an ordinary ID character and leading `!`/`#` as literal. Hide matches from `getAll`, `find`, and `getAvailable`; `hasConfiguredAuth` returns false. Expose `is_model_disabled(provider, id)` and `has_disabled_model_id(id)` for consumers. An empty list is valid, and a provider may use this field without `models`.
+- [x] A provider with `disabled: true` is hidden from model lookup and availability, has no configured auth, and rejects request-auth resolution. It may be configured without model definitions.
+- [ ] Read top-level `pools` as an ordered map of named member references and expose the configured synthetic pool models in the registry.
 - [ ] `create(AuthStorage, optional models path)` and `in_memory(AuthStorage)` synchronously load models; `refresh()` reloads auth/config and reapplies registered providers synchronously.
 - [ ] Custom model validation, default fields, replacement order, provider/model overrides, headers and compat merges match frozen behavior; human strings and unknown model fields remain lossless.
 - [ ] Request auth uses AuthStorage before provider config; provider/model/static header precedence, authHeader errors, status labels and display names match frozen behavior.
@@ -38,15 +40,15 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Implementation inventory
 
-`crates/pi-coding-agent-models/src/core/model_registry.rs` and internal `model_registry/schema.rs`: catalog, configuration (including per-provider disabled-model globs), request auth and extension registration. Session/services/SDK expose the same registry and storage to consumers.
+`crates/pi-coding-agent-models/src/core/model_registry.rs`, `model_registry/schema.rs`, and `model_pool.rs`: catalog, configuration, pool models, request auth and extension registration. `crates/pi-coding-agent-core/src/core/sdk.rs` routes pool members through the normal per-model SDK path; `crates/pi-ai/src/types/model_properties.rs` stores runtime pool ownership.
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/model_registry_frozen.rs`, `model_registry_auth_drift.rs`, `model_registry_repin.rs` and the configuration/registration/auth/reentry/throw matrices use actual frozen modules. `model_registry_dispatch_lifecycle` compares full positive dispatch and reset/upsert/unregister/OAuth states. `differential_catalog_startup` now compares a fresh frozen main --list-models process against the actual native binary, requiring the cache-only ID and exact output plus unchanged cache bytes. Final symbol/branch reconciliation and checkpoint gates remain open.
+`crates/pi-coding-agent/tests/model_registry_frozen.rs`, `model_registry_auth_drift.rs`, `model_registry_repin.rs`, `model_registry.rs`, and `sdk.rs` cover frozen registry behavior, disabled providers, pool member authentication/failover, and SDK request options. `model_registry_dispatch_lifecycle` compares full positive dispatch and reset/upsert/unregister/OAuth states. `differential_catalog_startup` compares a fresh frozen main --list-models process against the native binary. Pool cooldown/abort/error-stream cases remain open in [the pool spec](model-pools.md).
 
 ## Known gaps (current cycle)
 
-Implementation/consumer migration and configuration/registration/auth/cache matrices are present; the [complete symbol/branch map](../porting/traceability/model-registry.md) records exact proof levels and approved exclusions. Current parent-merge verification and independent acceptance remain open. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
+Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md). Pool stream failure coverage remains open in [model pools](model-pools.md). Parent-merge verification and independent acceptance remain open. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
 
 ## Out of scope
 

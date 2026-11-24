@@ -1,30 +1,38 @@
-# Frozen model resolution
+# Model resolution
 
-Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` at the [common pin](../porting/source-lock.json).
+Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` at the [common pin](../porting/source-lock.json). Model resolution uses the model registry and does not make provider requests.
 
 ## What it must do
 
-- [ ] Provider defaults match the frozen record exactly, including absence of old-only providers.
-- [ ] Exact/canonical/fuzzy matching, bracket handling and thinking suffixes select the same model or emit the same native warning/error.
-- [ ] Scope globs use frozen minimatch behavior, preserve order/deduplication and emit only type=warning, message and pattern diagnostics.
-- [ ] CLI, initial and restored model choices use the frozen registry catalog/configured-auth/available semantics.
+- [x] Match the ordered provider-default table in the pinned source.
+- [x] Resolve exact, canonical, provider-prefixed fuzzy, and cross-provider model references with the same precedence; reject ambiguous bare exact IDs unless configured auth identifies one provider.
+- [x] Parse thinking suffixes, preserve custom IDs, and report invalid suffixes through the frozen diagnostic path.
+- [x] Resolve scope globs with literal slash handling, suffix precedence, result ordering, deduplication, and structured warnings.
+- [x] Use available models for normal scope resolution and allow callers to include unauthenticated models.
+- [x] Return not-found for explicitly disabled model references.
+- [x] Apply frozen CLI and initial-model selection, including continuation and configured default rules.
+- [ ] Verify the CLI `--api-key` path selects a scoped model that has no stored authentication.
 
 ## How it works
 
-- [Traceability and the read-only Rust structural test seam](../porting/traceability/model-resolver.md).
+- [Traceability and test results](../porting/traceability/model-resolver.md).
+- [Registry behavior](../porting/traceability/model-registry.md).
 
 ## Implementation inventory
 
-`crates/pi-coding-agent-models/src/core/model_resolver.rs`: matching, scopes and model selection. ModelRegistry is the sole production implementation of its four-method read surface.
+- `crates/pi-coding-agent-models/src/core/model_resolver.rs` — matching, scope resolution, CLI resolution, and initial selection.
+- `crates/pi-coding-agent-models/src/core/model_registry.rs` — model availability, auth, and disabled-model predicates.
+- `crates/pi-coding-agent/src/main.rs` — CLI scope options and diagnostics.
 
 ## Tests asserting this spec
 
-`tests/model_resolver.rs` and `tests/differential_model_resolver/mod.rs` under pi-coding-agent, with `oracle/model-resolver-oracle.ts`. The oracle uses the actual pinned resolver and registry; one Rust control uses the unmodified full registry.
+- `crates/pi-coding-agent/tests/model_resolver.rs`, included by `tests/suite_modes.rs`.
+- `crates/pi-coding-agent/tests/differential_model_resolver.rs` and `tests/differential_model_resolver/mod.rs`, using `oracle/model-resolver-oracle.ts`.
 
 ## Known gaps (current cycle)
 
-- [ ] Close current frozen REDs and complete targeted proof before marking this module done.
+- [ ] Add the `--api-key` scoped-model integration test listed above.
 
 ## Out of scope
 
-Network discovery and old runtime/snapshot/store APIs.
+Provider discovery and network requests. The pinned resolver no longer exports `restoreModelFromSession`; session restoration is handled by the AgentSession path.

@@ -60,7 +60,10 @@ use crate::core::model_catalog_cache::{
     load_openrouter_catalog_at_startup,
 };
 use crate::core::model_registry::ModelRegistry;
-use crate::core::model_resolver::{ResolveCliModelOptions, ScopedModel, resolve_cli_model, resolve_model_scope};
+use crate::core::model_resolver::{
+    ResolveCliModelOptions, ResolveModelScopeOptions, ScopedModel, resolve_cli_model,
+    resolve_model_scope_with_diagnostics,
+};
 use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
 use crate::core::output_guard::{restore_stdout, take_over_stdout};
 use crate::core::project_trust::{AppMode, ResolveProjectTrustedOptions, resolve_project_trusted};
@@ -668,9 +671,27 @@ async fn create_runtime(
                 .get_enabled_models()
         });
     let scoped_models = match model_patterns.filter(|patterns| !patterns.is_empty()) {
-        Some(patterns) => resolve_model_scope(&patterns, &model_registry)
+        Some(patterns) => {
+            let scope = resolve_model_scope_with_diagnostics(
+                &patterns,
+                &model_registry,
+                Some(ResolveModelScopeOptions {
+                    include_unauthenticated: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
+                }),
+            )
             .await
-            .map_err(|error| error.message)?,
+            .map_err(|error| error.message)?;
+            diagnostics.extend(
+                scope
+                    .diagnostics
+                    .into_iter()
+                    .map(|diagnostic| AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: diagnostic.diagnostic_type.to_owned(),
+                        message: diagnostic.message,
+                    }),
+            );
+            scope.scoped_models
+        }
         None => Vec::new(),
     };
 

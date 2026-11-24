@@ -4,10 +4,12 @@
 use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use pi_ai::types::Model;
+use pi_ai::request::SimpleStreamOptions;
+use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason};
+use pi_ai::utils::event_stream::create_assistant_message_event_stream;
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ProviderConfigInput;
 use pi_coding_agent::core::model_registry::{ModelRegistry, ResolvedRequestAuth};
@@ -277,4 +279,244 @@ async fn refresh_reloads_custom_models_from_disk() {
 async fn get_api_key_for_provider_swallows_resolution_errors() {
     let registry = registry(storage_with(&[]), None).await;
     assert_eq!(registry.get_api_key_for_provider("unknown").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
+    let dir = temp_dir("pool-metadata");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({
+            "providers": {},
+            "pools": {"flash": ["anthropic/claude-opus-4-8", "openai/gpt-5.5"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let registry = registry(
+        storage_with(&[("anthropic", json!({"type": "api_key", "key": "anthropic-key"}))]),
+        Some(path.display().to_string()),
+    )
+    .await;
+
+    let pool = registry.find("pool", "flash").expect("configured pool model");
+    assert_eq!(pool.name, "Pool flash");
+    assert_eq!(pool.provider, "pool");
+    assert_eq!(pool.api, "pool");
+    let members = [
+        registry.find("anthropic", "claude-opus-4-8").unwrap(),
+        registry.find("openai", "gpt-5.5").unwrap(),
+    ];
+    assert_eq!(
+        pool.context_window,
+        members
+            .iter()
+            .map(|member| member.context_window)
+            .fold(f64::INFINITY, f64::min)
+    );
+    assert_eq!(
+        pool.max_tokens,
+        members
+            .iter()
+            .map(|member| member.max_tokens)
+            .fold(f64::INFINITY, f64::min)
+    );
+    assert!(registry.has_configured_auth(&pool).unwrap());
+    assert!(registry.get_available().unwrap().contains(&pool));
+    let member_message = AssistantMessage::empty("anthropic", "anthropic", "claude-opus-4-8", 1.0);
+    assert!(registry.is_message_from_model(&member_message, &pool));
+    assert!(!registry.is_message_from_model(&member_message, &registry.find("openai", "gpt-5.5").unwrap()));
+    assert!(matches!(
+        registry.get_api_key_and_headers(&pool).await.unwrap(),
+        ResolvedRequestAuth::Ok { api_key: Some(key), .. } if key == "pool"
+    ));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_stream_rotates_on_quota_before_output_and_uses_member_auth() {
+    const API: &str = "pool-fixture-api";
+    let dir = temp_dir("pool-stream");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({
+            "providers": {
+                "pool-first": {
+                    "api": API,
+                    "baseUrl": "https://first.example.test/v1",
+                    "apiKey": "first-member-key",
+                    "models": [{"id": "first-model"}]
+                },
+                "pool-second": {
+                    "api": API,
+                    "baseUrl": "https://second.example.test/v1",
+                    "apiKey": "second-member-key",
+                    "models": [{"id": "second-model"}]
+                }
+            },
+            "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    registry
+        .register_provider(
+            "pool-stream-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, options| {
+                    captured.lock().unwrap().push((
+                        model.provider.clone(),
+                        options
+                            .as_ref()
+                            .and_then(|options| options.stream.request.api_key.clone()),
+                    ));
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    if model.provider == "pool-first" {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("insufficient_quota".into());
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let pool = registry.find("pool", "flash").unwrap();
+    let mut options = SimpleStreamOptions::default();
+    options.stream.request.api_key = Some("pool-key-must-not-leak".into());
+    let stream = pi_ai::compat::stream_simple(
+        pool,
+        Context {
+            system_prompt: None,
+            messages: Vec::new(),
+            tools: None,
+        },
+        options,
+    )
+    .unwrap();
+    let result = stream.result().await.unwrap();
+
+    assert_eq!(result.provider, "pool-second");
+    assert_eq!(result.model, "second-model");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            ("pool-first".to_owned(), Some("first-member-key".into())),
+            ("pool-second".to_owned(), Some("second-member-key".into()))
+        ]
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn partial_provider_registration_keeps_existing_api_key_and_models() {
+    let registry = registry(storage_with(&[]), None).await;
+    registry
+        .register_provider(
+            "partial-provider",
+            ProviderConfigInput {
+                base_url: Some("https://partial.example.test/v1".into()),
+                api_key: Some("retained-key".into()),
+                api: Some("openai-completions".to_owned()),
+                models: Some(vec![test_model("partial-model").into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    registry
+        .register_provider(
+            "partial-provider",
+            ProviderConfigInput {
+                headers: Some([("x-proxy".to_owned(), "enabled".into())].into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let model = registry.find("partial-provider", "partial-model").unwrap();
+    assert!(registry.get_available().unwrap().contains(&model));
+    assert!(matches!(
+        registry.get_api_key_and_headers(&model).await.unwrap(),
+        ResolvedRequestAuth::Ok { api_key: Some(key), headers: Some(headers), .. }
+            if key == "retained-key" && headers.get("x-proxy") == Some(&Some("enabled".into()))
+    ));
+}
+
+#[tokio::test]
+async fn stored_auth_entry_that_resolves_to_no_key_does_not_use_models_json_key() {
+    let dir = temp_dir("credential-owns-provider");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({"providers": {"credential-owner": {
+            "api": "openai-completions",
+            "baseUrl": "https://credential-owner.example.test/v1",
+            "apiKey": "fallback-key",
+            "models": [{"id": "credential-model"}]
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let registry = registry(
+        storage_with(&[(
+            "credential-owner",
+            json!({"type": "api_key", "key": "$PI_TEST_UNSET_AUTH_OWNER_KEY"}),
+        )]),
+        Some(path.display().to_string()),
+    )
+    .await;
+    let model = registry.find("credential-owner", "credential-model").unwrap();
+
+    assert_eq!(
+        registry.get_api_key_and_headers(&model).await.unwrap().error(),
+        Some(&JsString::from(
+            "Credential for \"credential-owner\" in auth.json resolved to no API key"
+        ))
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn disabled_provider_is_hidden_and_rejects_request_auth() {
+    let dir = temp_dir("disabled-provider");
+    let path = dir.join("models.json");
+    let stored_auth = storage_with(&[("anthropic", json!({"type": "api_key", "key": "anthropic-key"}))]);
+    let enabled = registry(Arc::clone(&stored_auth), Some(path.display().to_string())).await;
+    let model = enabled.find("anthropic", "claude-opus-4-8").unwrap();
+    fs::write(
+        &path,
+        json!({"providers": {"anthropic": {"disabled": true}}}).to_string(),
+    )
+    .unwrap();
+    let disabled = registry(stored_auth, Some(path.display().to_string())).await;
+
+    assert!(disabled.get_error().is_none());
+    assert!(disabled.find("anthropic", "claude-opus-4-8").is_none());
+    assert!(!disabled.has_configured_auth(&model).unwrap());
+    assert_eq!(
+        disabled.get_api_key_and_headers(&model).await.unwrap().error(),
+        Some(&JsString::from("Provider \"anthropic\" is disabled in models.json"))
+    );
+    fs::remove_dir_all(dir).unwrap();
 }

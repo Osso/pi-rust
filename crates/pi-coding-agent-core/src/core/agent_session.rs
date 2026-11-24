@@ -3953,7 +3953,7 @@ impl AgentSession {
             return Ok(());
         }
         let model = self.inner.agent.model();
-        if message.provider != model.provider || message.model != model.id {
+        if !self.inner.model_registry.is_message_from_model(message, &model) {
             return Ok(());
         }
         let context_window = model.context_window;
@@ -5502,7 +5502,7 @@ impl AgentSession {
         let Some(enabled_models) = enabled_models.filter(|models| !models.is_empty()) else {
             return Ok(Vec::new());
         };
-        let resolved = resolve_model_scope(&enabled_models, &self.inner.model_registry).await?;
+        let resolved = resolve_model_scope(&enabled_models, &self.inner.model_registry, None).await?;
         self.filter_narrow_model_scope(resolved).await
     }
 
@@ -6743,7 +6743,7 @@ impl AgentSession {
             return None;
         }
         let model = self.inner.agent.model();
-        if message.provider != model.provider || message.model != model.id {
+        if !self.inner.model_registry.is_message_from_model(&message, &model) {
             return None;
         }
         if self.idle_message_precedes_compaction(&message, &identity) {
@@ -6820,7 +6820,10 @@ impl AgentSession {
         }
         let model = self.inner.agent.model();
         let context_window = model.context_window;
-        let same_model = assistant_message.provider == model.provider && assistant_message.model == model.id;
+        let same_model = self
+            .inner
+            .model_registry
+            .is_message_from_model(assistant_message, &model);
         let branch = lock(&self.inner.session_manager).get_branch(None);
         let compaction_entry = get_latest_compaction_entry(&branch).cloned();
         let assistant_entry_id =
