@@ -608,6 +608,21 @@ async function main(): Promise<void> {
 				serializedModels: JSON.stringify(registry.getAll()),
 			};
 		}
+		if (request.operation === "disabled_models_snapshot") {
+			const providers = request.providers as string[];
+			const selectIds = (models: Array<{ provider: string; id: string }>) =>
+				models
+					.filter((model) => providers.includes(model.provider))
+					.map((model) => `${model.provider}/${model.id}`);
+			return {
+				error: registry.getError() ?? null,
+				all: selectIds(registry.getAll()),
+				available: selectIds(registry.getAvailable()),
+				disabled: request.queries.map(({ provider, id }) =>
+					registry.isModelDisabled(provider, id),
+				),
+			};
+		}
 		if (request.operation === "register_custom_auth") {
 			const provider = "ordered-custom";
 			const model = {
