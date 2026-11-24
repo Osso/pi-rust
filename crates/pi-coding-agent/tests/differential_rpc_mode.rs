@@ -249,8 +249,16 @@ fn rpc_interrupt_preserves_queued_images_like_frozen() {
         .wait_for(|line| is_agent_end_with_stop_reason(line, "stop"));
     assert_eq!(source_requests.len(), 2);
     assert_eq!(native_requests.len(), 2);
+    let normalize_context = |context: &Value| {
+        let encoded = serde_json::to_string(context).expect("provider context JSON");
+        serde_json::from_str::<Value>(&session.normalizer.normalize(&encoded))
+            .expect("normalized provider context JSON")
+    };
     for (source_request, native_request) in source_requests.iter().zip(&native_requests) {
-        assert_eq!(source_request["context"], native_request["context"]);
+        assert_eq!(
+            normalize_context(&source_request["context"]),
+            normalize_context(&native_request["context"])
+        );
     }
     assert_eq!(
         normalized_value(&source_replacement),
