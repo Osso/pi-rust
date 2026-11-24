@@ -31,7 +31,7 @@ Frozen interactive-mode.ts:6154–6186 refreshes before construction; change cal
 
 The pinned changes filter configured IDs against the available-model map once during construction, then preserve only the remaining IDs for counts, mutations and persistence. Filtered reorder refreshes the list, finds the moved model by its full ID, selects that row and renders again. `app.clear` clears only a nonempty query; cancellation is controlled only by `tui.select.cancel`.
 
-Current proof: `differential_components::scoped_models_selector_matches_typescript` 1/1; `differential_scoped_models_selector` 4/4, including 16 state sequences and successful source/native filtered-reorder process boundary. New native tests verify stale IDs are removed before callback/persistence and configured clear/cancel behavior. UI/agent Clippy, `cargo check`, fmt and source inventory pass.
+Current proof: `differential_components::scoped_models_selector_matches_typescript` 1/1; `differential_scoped_models_selector` 4/4, including 16 state sequences and successful source/native filtered-reorder process boundary. New native tests verify stale IDs are removed before callback/persistence and configured clear/cancel behavior. UI/agent Clippy, `cargo check`, and fmt pass. Source inventory passes with 846 rows, done 535 / gap 23 / partial 10 / todo 278.
 
 ## Old-only refresh removal
 
