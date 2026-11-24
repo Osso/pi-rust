@@ -393,7 +393,7 @@ fn seed_child_named_under_parent(
     agent
 }
 
-fn seed_child_under_parent(
+fn seed_explore_consultation_under_parent(
     store: &Arc<MultiAgentStore>,
     parent_id: &JsString,
     id: &str,
@@ -403,7 +403,7 @@ fn seed_child_under_parent(
     let coordinator =
         pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(store)
             .expect("coordinator");
-    let prepared = coordinator
+    let mut prepared = coordinator
         .prepare_child(
             &pi_coding_agent::core::lifecycle_coordinator::PrepareChildCommandInput {
                 spawn: pi_coding_agent::core::multi_agent_store::SpawnAgent {
@@ -431,6 +431,7 @@ fn seed_child_under_parent(
             },
         )
         .expect("prepare consultation");
+    pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation(&mut prepared);
     let created = coordinator
         .commit_running_child(
             &prepared,
@@ -947,7 +948,6 @@ async fn child_can_start_one_explore_consultation_and_retry_after_it_finishes() 
 
 #[tokio::test]
 async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes() {
-    use pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation;
     use pi_coding_agent::core::lifecycle_coordinator::{FinalizeChildCommandInput, LifecycleCommandResult};
 
     let test = test_dir();
@@ -974,9 +974,13 @@ async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes(
                 let mut session = FakeSession::new("requester completed", Some("requester-session"));
                 session.drain_calls = Some(drain_calls);
                 session.on_prompt = Some(Arc::new(move || {
-                    let mut consultation =
-                        seed_child_under_parent(&store, &parent_id, "completed-consultation", &owner_session_id, &cwd);
-                    mark_explore_consultation(&mut consultation);
+                    let consultation = seed_explore_consultation_under_parent(
+                        &store,
+                        &parent_id,
+                        "completed-consultation",
+                        &owner_session_id,
+                        &cwd,
+                    );
                     let ownership = pi_coding_agent::core::session_control_db::read_multi_agent_runtime_ownership(
                         &control_db_path,
                         &session_path,
