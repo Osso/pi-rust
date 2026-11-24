@@ -50,6 +50,7 @@ use crate::core::agent_session_services::{
 use crate::core::auth_guidance::format_no_models_available_message;
 use crate::core::export_html::{ExportOptions, export_from_file};
 use crate::core::extensions::loader::{ExtensionFactory, ExtensionRegistry};
+use crate::core::extensions::types::{SessionStartEvent, SessionStartReason};
 use crate::core::external_session_importer::{
     ExternalSessionImportOptions, import_external_session_alias, is_external_session_alias,
 };
@@ -67,8 +68,8 @@ use crate::core::project_trust::{AppMode, ResolveProjectTrustedOptions, resolve_
 use crate::core::resource_loader::{DefaultResourceLoaderOptions, InlineExtension, ResourceLoader};
 use crate::core::sdk::{CreateAgentSessionOptions, NoTools};
 use crate::core::self_restart::{
-    SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request, consume_self_restart_request,
-    resolve_restart_interrupted_tool_calls, wait_for_self_restart_parent_exit,
+    SelfRestartHandoff, SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request,
+    consume_self_restart_request, resolve_restart_interrupted_tool_calls, wait_for_self_restart_parent_exit,
 };
 use crate::core::session_control_db::{
     claim_latest_incoming_message, get_control_db_path, prepare_control_db_for_self_restart,
@@ -1787,6 +1788,14 @@ fn reject_invalid_standalone_worker_startup(args: &[String]) -> bool {
     true
 }
 
+fn self_restart_session_start_event(handoff: Option<&SelfRestartHandoff>) -> Option<SessionStartEvent> {
+    let handoff = handoff?;
+    Some(SessionStartEvent {
+        reason: SessionStartReason::Restart,
+        previous_session_file: Some(handoff.session_file.clone()),
+    })
+}
+
 async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<i32>, CallbackError> {
     if args == ["relay", "serve"] {
         crate::core::host_relay::run_relay_serve().await?;
@@ -2159,7 +2168,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         &agent_dir,
         session_manager,
         parsed.no_supervisor,
-        None,
+        self_restart_session_start_event(handoff.as_ref()),
     )
     .await?;
     let runtime = runtime;
@@ -2394,4 +2403,28 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     stop_theme_watcher();
     restore_stdout();
     Ok((result != 0).then_some(result))
+}
+
+#[cfg(test)]
+mod self_restart_session_start_event_tests {
+    use super::{SessionStartEvent, SessionStartReason, self_restart_session_start_event};
+    use crate::core::self_restart::SelfRestartHandoff;
+
+    #[test]
+    fn restart_handoff_sets_reason_and_previous_session_file() {
+        assert_eq!(self_restart_session_start_event(None), None);
+        let handoff = SelfRestartHandoff {
+            session_file: "/tmp/session.jsonl".into(),
+            prompt: None,
+            old_pid: Some(123),
+            interrupted_run: Some(true),
+        };
+        assert_eq!(
+            self_restart_session_start_event(Some(&handoff)),
+            Some(SessionStartEvent {
+                reason: SessionStartReason::Restart,
+                previous_session_file: Some("/tmp/session.jsonl".into()),
+            })
+        );
+    }
 }

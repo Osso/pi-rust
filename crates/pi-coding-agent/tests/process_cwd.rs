@@ -169,7 +169,12 @@ fn consumer_error(consumer: &str) -> pi_ai::request::CallbackError {
                     old_pid: None,
                     interrupted_run: None,
                 },
-                &pi_coding_agent::core::self_restart::SelfRestartDependencies::default(),
+                &pi_coding_agent::core::self_restart::SelfRestartDependencies {
+                    manager_environment: Some(std::sync::Arc::new(
+                        pi_coding_agent::core::self_restart::RestartEnvironment::new,
+                    )),
+                    ..Default::default()
+                },
             ))
             .unwrap_err(),
         "architect" => runtime

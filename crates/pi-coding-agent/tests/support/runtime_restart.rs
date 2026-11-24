@@ -6,6 +6,34 @@ mod oracle {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));
 }
 
+fn configure_systemctl_stub(root: &std::path::Path, command: &mut std::process::Command) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = root.join("private-systemctl-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let executable = bin.join("systemctl");
+        let marker = root.join("systemctl-arguments.txt");
+        std::fs::write(
+            &executable,
+            r#"#!/bin/sh
+printf '%s' "$*" > "$PI_TEST_SYSTEMCTL_ARGUMENTS"
+exit 0
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        command.env("PATH", &bin).env("PI_TEST_SYSTEMCTL_ARGUMENTS", &marker);
+        Some(marker)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (root, command);
+        None
+    }
+}
+
 // Frozen runtime:327 and :373 forward the supplied context after teardown;
 // relocation also mutates the outgoing manager observed by shutdown consumers.
 #[tokio::test]
@@ -271,7 +299,8 @@ fn default_process_restart_preserves_interrupted_run_state() {
         json!({"pid":std::process::id(),"cwd":root.path()}).to_string(),
     )
     .unwrap();
-    let output = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .current_dir(root.path())
         .args([
             "--exact",
@@ -283,13 +312,16 @@ fn default_process_restart_preserves_interrupted_run_state() {
         .env_remove("PI_SELF_RESTART_SESSION")
         .env_remove("PI_SELF_RESTART_PROMPT")
         .env_remove("PI_SELF_RESTART_OLD_PID")
-        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN")
-        .output()
-        .unwrap();
+        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN");
+    let systemctl_marker = configure_systemctl_stub(root.path(), &mut command);
+    let output = command.output().unwrap();
     assert!(output.status.success(), "native child: {output:?}");
     let actual: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.path().join("after.json")).unwrap()).unwrap();
     assert_eq!(actual["interruptedRun"], true);
+    if let Some(marker) = systemctl_marker {
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "--user show-environment");
+    }
 }
 
 // Actual source constructor default + actual native default: no injected
@@ -320,11 +352,17 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
     .unwrap();
     let output = source.wait_with_output().unwrap();
     assert!(output.status.success(), "source: {output:?}");
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        std::fs::read_to_string(source_root.join("systemctl-arguments.txt")).unwrap(),
+        "--user show-environment"
+    );
     let mut expected: serde_json::Value =
         serde_json::from_slice(&std::fs::read(source_root.join("after.json")).unwrap()).unwrap();
     assert_eq!(expected["samePid"], true, "source default must exec, not spawn");
     expected.as_object_mut().unwrap().remove("pid");
-    let child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .current_dir(&native_root)
         .args([
             "--exact",
@@ -336,7 +374,9 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
         .env_remove("PI_SELF_RESTART_SESSION")
         .env_remove("PI_SELF_RESTART_PROMPT")
         .env_remove("PI_SELF_RESTART_OLD_PID")
-        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN")
+        .env_remove("PI_SELF_RESTART_INTERRUPTED_RUN");
+    let systemctl_marker = configure_systemctl_stub(&native_root, &mut command);
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -359,6 +399,9 @@ fn default_runtime_process_restart_execs_in_place_like_frozen() {
     actual.as_object_mut().unwrap().remove("interruptedRun");
     actual.as_object_mut().unwrap().remove("pid");
     assert_eq!(actual, expected);
+    if let Some(marker) = systemctl_marker {
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "--user show-environment");
+    }
 }
 
 const RELOCATION_CHILD: &str = "PI_RUNTIME_RELOCATION_REPAIR_CHILD";
