@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{AssistantMessageEvent, Context, Message, Model, StopReason, Tool};
+use pi_ai::types::{AssistantMessageEvent, Context, Model, StopReason, Tool};
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventSender, create_assistant_message_event_stream};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -1535,7 +1535,7 @@ impl QueryActor {
             &self.pending_results,
         )?;
         let (results, _) = super::logging_tools::tail_results(context);
-        for result in results.into_iter().rev() {
+        for result in results {
             let id = &result.tool_call_id;
             if id.is_empty() {
                 self.logs
