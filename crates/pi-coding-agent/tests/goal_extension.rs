@@ -1302,7 +1302,7 @@ async fn session_start_restores_running_goal_and_requests_continuation() {
 }
 
 #[tokio::test]
-async fn idle_review_with_wait_schedules_a_five_minute_review_status() {
+async fn idle_review_with_wait_schedules_a_fifty_five_minute_review_status() {
     let harness = harness(
         "wait",
         GoalSupervisorResponse::Wait {
