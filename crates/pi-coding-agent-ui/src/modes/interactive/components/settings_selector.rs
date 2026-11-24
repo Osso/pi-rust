@@ -1088,7 +1088,9 @@ fn base_items(
         SettingItem {
             id: "hide-tool-output".into(),
             label: "Hide tool output".into(),
-            description: Some("Hide tool results in the transcript; tool calls stay visible".into()),
+            description: Some(
+                "Hide tool results, Bash commands, and Pyrun code; these tools keep only their name and timing".into(),
+            ),
             current_value: bool_value(config.hide_tool_output).into(),
             values: Some(bool_values()),
             submenu: None,

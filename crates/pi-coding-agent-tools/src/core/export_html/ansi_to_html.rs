@@ -53,35 +53,68 @@ impl TextStyle {
     }
 }
 
-/// Converts ANSI-escaped text to HTML with inline styles.
+/// Converts ANSI-escaped text to HTML with inline styles and safe OSC 8 links.
 pub fn ansi_to_html(text: &JsString) -> JsString {
     let units = text.units();
     let mut style = TextStyle::default();
     let mut result = JsString::default();
     let mut last_index = 0;
     let mut in_span = false;
+    let mut in_link = false;
 
-    for (start, end) in escape_sequences(units) {
-        push_escaped(&mut result, &units[last_index..start]);
-        if in_span {
-            result.push_str("</span>");
-            in_span = false;
+    for sequence in escape_sequences(units) {
+        push_visible_text(&mut result, &units[last_index..sequence.start]);
+        match sequence.kind {
+            EscapeKind::Sgr {
+                params_start,
+                params_end,
+            } => render_sgr_escape(&mut result, &mut style, &mut in_span, &units[params_start..params_end]),
+            EscapeKind::Osc {
+                payload_start,
+                payload_end,
+            } => render_osc_escape(
+                &mut result,
+                &style,
+                &mut in_span,
+                &mut in_link,
+                &units[payload_start..payload_end],
+            ),
+            EscapeKind::Other => {}
         }
-        apply_sgr(&parse_params(&units[start + 2..end]), &mut style);
-        if !style.is_empty() {
-            result.push_str("<span style=\"");
-            result.push_str(style.to_inline_css());
-            result.push_str("\">");
-            in_span = true;
-        }
-        last_index = end + 1;
+        last_index = sequence.end;
     }
 
-    push_escaped(&mut result, &units[last_index..]);
-    if in_span {
-        result.push_str("</span>");
-    }
+    push_visible_text(&mut result, &units[last_index..]);
+    close_span(&mut result, &mut in_span);
+    close_link(&mut result, &mut in_link);
     result
+}
+
+fn render_sgr_escape(output: &mut JsString, style: &mut TextStyle, in_span: &mut bool, params: &[u16]) {
+    close_span(output, in_span);
+    apply_sgr(&parse_params(params), style);
+    open_span(output, style, in_span);
+}
+
+fn render_osc_escape(
+    output: &mut JsString,
+    style: &TextStyle,
+    in_span: &mut bool,
+    in_link: &mut bool,
+    payload: &[u16],
+) {
+    let Some(target) = read_hyperlink_target(payload) else {
+        return;
+    };
+    close_span(output, in_span);
+    close_link(output, in_link);
+    if !target.is_empty() {
+        output.push_str("<a href=\"");
+        push_escaped(output, target.units());
+        output.push_str("\">");
+        *in_link = true;
+    }
+    open_span(output, style, in_span);
 }
 
 /// Converts ANSI-escaped lines to `<div class="ansi-line">` elements without extra whitespace.
@@ -100,42 +133,193 @@ pub fn ansi_lines_to_html(lines: &[JsString]) -> JsString {
     result
 }
 
-/// `text.replace(/\x1b\[[\d;]*m/g, "")`.
-pub fn strip_sgr_sequences(text: &JsString) -> JsString {
+/// Removes ANSI control sequences supported by the HTML converter and stray ESC units.
+pub fn strip_ansi_escapes(text: &JsString) -> JsString {
     let units = text.units();
     let mut result = JsString::default();
     let mut last_index = 0;
-    for (start, end) in escape_sequences(units) {
-        result.push_str(JsString::from_utf16(units[last_index..start].to_vec()));
-        last_index = end + 1;
+    for sequence in escape_sequences(units) {
+        push_without_escape(&mut result, &units[last_index..sequence.start]);
+        last_index = sequence.end;
     }
-    result.push_str(JsString::from_utf16(units[last_index..].to_vec()));
+    push_without_escape(&mut result, &units[last_index..]);
     result
 }
 
-/// Returns `(start, m_index)` for each `ESC [ params m` sequence, where `params` spans `start + 2..m_index`.
-fn escape_sequences(units: &[u16]) -> Vec<(usize, usize)> {
+#[derive(Clone, Copy)]
+struct EscapeSequence {
+    start: usize,
+    end: usize,
+    kind: EscapeKind,
+}
+
+#[derive(Clone, Copy)]
+enum EscapeKind {
+    Sgr { params_start: usize, params_end: usize },
+    Osc { payload_start: usize, payload_end: usize },
+    Other,
+}
+
+fn escape_sequences(units: &[u16]) -> Vec<EscapeSequence> {
     let mut sequences = Vec::new();
     let mut index = 0;
     while index < units.len() {
-        if units[index] == ESCAPE && units.get(index + 1) == Some(&u16::from(b'[')) {
-            let mut cursor = index + 2;
-            while units.get(cursor).is_some_and(|unit| is_param_unit(*unit)) {
-                cursor += 1;
-            }
-            if units.get(cursor) == Some(&u16::from(b'm')) {
-                sequences.push((index, cursor));
-                index = cursor + 1;
-                continue;
-            }
+        if units[index] != ESCAPE {
+            index += 1;
+            continue;
         }
-        index += 1;
+        let Some(sequence) = parse_escape_sequence(units, index) else {
+            index += 1;
+            continue;
+        };
+        index = sequence.end;
+        sequences.push(sequence);
     }
     sequences
 }
 
-fn is_param_unit(unit: u16) -> bool {
-    unit == u16::from(b';') || (u16::from(b'0')..=u16::from(b'9')).contains(&unit)
+fn parse_escape_sequence(units: &[u16], start: usize) -> Option<EscapeSequence> {
+    match units.get(start + 1).copied()? {
+        unit if unit == u16::from(b'[') => parse_csi(units, start),
+        unit if unit == u16::from(b']') => parse_string_control(units, start, false),
+        unit if unit == u16::from(b'_') => parse_string_control(units, start, true),
+        _ => None,
+    }
+}
+
+fn parse_csi(units: &[u16], start: usize) -> Option<EscapeSequence> {
+    let params_start = start + 2;
+    let mut params_end = params_start;
+    while units.get(params_end).is_some_and(is_sgr_param_unit) {
+        params_end += 1;
+    }
+    if units.get(params_end) == Some(&u16::from(b'm')) {
+        return Some(EscapeSequence {
+            start,
+            end: params_end + 1,
+            kind: EscapeKind::Sgr {
+                params_start,
+                params_end,
+            },
+        });
+    }
+
+    let mut cursor = params_start;
+    while units.get(cursor).is_some_and(|unit| (0x30..=0x3f).contains(unit)) {
+        cursor += 1;
+    }
+    while units.get(cursor).is_some_and(|unit| (0x20..=0x2f).contains(unit)) {
+        cursor += 1;
+    }
+    units
+        .get(cursor)
+        .is_some_and(|unit| (0x40..=0x7e).contains(unit))
+        .then_some(EscapeSequence {
+            start,
+            end: cursor + 1,
+            kind: EscapeKind::Other,
+        })
+}
+
+fn parse_string_control(units: &[u16], start: usize, apc: bool) -> Option<EscapeSequence> {
+    let payload_start = start + 2;
+    let mut cursor = payload_start;
+    while let Some(unit) = units.get(cursor).copied() {
+        if unit == 0x07 {
+            return Some(EscapeSequence {
+                start,
+                end: cursor + 1,
+                kind: string_control_kind(apc, payload_start, cursor),
+            });
+        }
+        if unit == ESCAPE {
+            if units.get(cursor + 1) == Some(&u16::from(b'\\')) {
+                return Some(EscapeSequence {
+                    start,
+                    end: cursor + 2,
+                    kind: string_control_kind(apc, payload_start, cursor),
+                });
+            }
+            return None;
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn string_control_kind(apc: bool, payload_start: usize, payload_end: usize) -> EscapeKind {
+    if apc {
+        EscapeKind::Other
+    } else {
+        EscapeKind::Osc {
+            payload_start,
+            payload_end,
+        }
+    }
+}
+
+fn is_sgr_param_unit(unit: &u16) -> bool {
+    *unit == u16::from(b';') || (u16::from(b'0')..=u16::from(b'9')).contains(unit)
+}
+
+fn read_hyperlink_target(payload: &[u16]) -> Option<JsString> {
+    if payload.len() < 2 || payload[0] != u16::from(b'8') || payload[1] != u16::from(b';') {
+        return None;
+    }
+    let parameter_end = payload[2..].iter().position(|unit| *unit == u16::from(b';'))? + 2;
+    let raw_url = JsString::from_utf16(payload[parameter_end + 1..].to_vec()).trim();
+    let url = JsString::from_utf16(
+        raw_url
+            .units()
+            .iter()
+            .copied()
+            .filter(|unit| !(0x00..=0x1f).contains(unit) && *unit != 0x7f)
+            .collect(),
+    );
+    let safe_scheme = ["http:", "https:", "mailto:"].iter().any(|scheme| {
+        url.units().get(..scheme.len()).is_some_and(|prefix| {
+            prefix
+                .iter()
+                .zip(scheme.bytes())
+                .all(|(unit, byte)| *unit == u16::from(byte) || *unit == u16::from(byte.to_ascii_uppercase()))
+        })
+    });
+    Some(if safe_scheme { url } else { JsString::default() })
+}
+
+fn close_span(output: &mut JsString, in_span: &mut bool) {
+    if *in_span {
+        output.push_str("</span>");
+        *in_span = false;
+    }
+}
+
+fn open_span(output: &mut JsString, style: &TextStyle, in_span: &mut bool) {
+    if !style.is_empty() {
+        output.push_str("<span style=\"");
+        output.push_str(style.to_inline_css());
+        output.push_str("\">");
+        *in_span = true;
+    }
+}
+
+fn close_link(output: &mut JsString, in_link: &mut bool) {
+    if *in_link {
+        output.push_str("</a>");
+        *in_link = false;
+    }
+}
+
+fn push_visible_text(output: &mut JsString, units: &[u16]) {
+    for unit in units.iter().copied().filter(|unit| *unit != ESCAPE) {
+        push_escaped(output, &[unit]);
+    }
+}
+
+fn push_without_escape(output: &mut JsString, units: &[u16]) {
+    for unit in units.iter().copied().filter(|unit| *unit != ESCAPE) {
+        output.push_unit(unit);
+    }
 }
 
 /// `params` holds only ASCII digits and `;` (see `escape_sequences`).

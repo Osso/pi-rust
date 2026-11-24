@@ -307,7 +307,7 @@ pub struct ResourceList {
     filtered_items: Vec<FlatEntry>,
     selected_index: usize,
     search_input: Input,
-    max_visible: usize,
+    get_terminal_rows: Rc<dyn Fn() -> usize>,
     settings_manager: Rc<RefCell<SettingsManager>>,
     cwd: JsString,
     agent_dir: JsString,
@@ -325,18 +325,16 @@ impl ResourceList {
         settings_manager: Rc<RefCell<SettingsManager>>,
         cwd: &JsString,
         agent_dir: &JsString,
-        terminal_height: Option<usize>,
+        get_terminal_rows: Rc<dyn Fn() -> usize>,
     ) -> Result<Self, pi_js_compat::node_error::NativeNodeError> {
         let groups = build_groups(&resolved_paths, agent_dir)?;
-        let chrome = 8;
-        let max_visible = terminal_height.unwrap_or(24).saturating_sub(chrome).max(5);
         let mut list = Self {
             groups,
             flat_items: Vec::new(),
             filtered_items: Vec::new(),
             selected_index: 0,
             search_input: Input::new(InputOptions::default()),
-            max_visible,
+            get_terminal_rows,
             settings_manager,
             cwd: cwd.clone(),
             agent_dir: agent_dir.clone(),
@@ -350,6 +348,11 @@ impl ResourceList {
         list.build_flat_list();
         list.filtered_items = list.flat_items.clone();
         Ok(list)
+    }
+
+    fn max_visible(&self) -> usize {
+        const RESERVED_ROWS: usize = 11;
+        (self.get_terminal_rows)().saturating_sub(RESERVED_ROWS).max(1)
     }
 
     fn groups(&self) -> &[ResourceGroup] {
@@ -485,10 +488,11 @@ impl ResourceList {
             return lines;
         }
 
-        let start_index = (self.selected_index as i64 - (self.max_visible / 2) as i64)
-            .min(self.filtered_items.len() as i64 - self.max_visible as i64)
+        let max_visible = self.max_visible();
+        let start_index = (self.selected_index as i64 - (max_visible / 2) as i64)
+            .min(self.filtered_items.len() as i64 - max_visible as i64)
             .max(0) as usize;
-        let end_index = (start_index + self.max_visible).min(self.filtered_items.len());
+        let end_index = (start_index + max_visible).min(self.filtered_items.len());
 
         for index in start_index..end_index {
             let entry = self.filtered_items[index];
@@ -574,7 +578,7 @@ impl ResourceList {
             return;
         }
         if keybindings.matches(data, "tui.select.pageUp") {
-            let mut target = self.selected_index.saturating_sub(self.max_visible);
+            let mut target = self.selected_index.saturating_sub(self.max_visible());
             while target < self.filtered_items.len() && !matches!(self.filtered_items[target], FlatEntry::Item(_, _, _))
             {
                 target += 1;
@@ -588,7 +592,8 @@ impl ResourceList {
             if self.filtered_items.is_empty() {
                 return;
             }
-            let mut target = (self.selected_index + self.max_visible).min(self.filtered_items.len().saturating_sub(1));
+            let mut target =
+                (self.selected_index + self.max_visible()).min(self.filtered_items.len().saturating_sub(1));
             while !matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
                 if target == 0 {
                     break;
@@ -624,9 +629,12 @@ impl ResourceList {
             }
             return;
         }
+        let previous_query = self.search_input.get_value().clone();
         self.search_input.handle_input(data);
         let query = self.search_input.get_value().clone();
-        self.filter_items(&query);
+        if query != previous_query {
+            self.filter_items(&query);
+        }
     }
 
     fn toggle_resource(&mut self, item: &ResourceItem, enabled: bool) {
@@ -871,7 +879,7 @@ pub struct ConfigSelectorOptions {
     pub on_close: Rc<dyn Fn()>,
     pub on_exit: Rc<dyn Fn()>,
     pub request_render: Rc<dyn Fn()>,
-    pub terminal_height: Option<usize>,
+    pub get_terminal_rows: Rc<dyn Fn() -> usize>,
 }
 
 impl ConfigSelectorComponent {
@@ -884,9 +892,10 @@ impl ConfigSelectorComponent {
             on_close,
             on_exit,
             request_render,
-            terminal_height,
+            get_terminal_rows,
         } = options;
-        let mut resource_list = ResourceList::new(resolved_paths, settings_manager, &cwd, &agent_dir, terminal_height)?;
+        let mut resource_list =
+            ResourceList::new(resolved_paths, settings_manager, &cwd, &agent_dir, get_terminal_rows)?;
         resource_list.on_cancel = Some(on_close);
         resource_list.on_exit = Some(on_exit);
         resource_list.on_toggle = Some({

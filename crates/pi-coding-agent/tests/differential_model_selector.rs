@@ -33,6 +33,11 @@ fn catalog(name: &str, count: usize) -> String {
     let models:Vec<_>=(0..count).map(|index|json!({"id":format!("model-{index:02}"),"name":format!("{name} {index}"),"reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":4096,"maxTokens":1024})).collect();
     serde_json::to_string(&json!({"providers":{"zeta":{"baseUrl":"https://example.test/v1","api":"openai-completions","apiKey":"fixture","models":models},"alpha":{"baseUrl":"https://example.test/v1","api":"openai-completions","apiKey":"fixture","models":[{"id":"first","name":"Alpha refreshed"}]}}})).unwrap()
 }
+fn disable_models(catalog: &str, provider: &str, model_ids: &[&str]) -> String {
+    let mut catalog: Value = serde_json::from_str(catalog).unwrap();
+    catalog["providers"][provider]["disabledModels"] = json!(model_ids);
+    serde_json::to_string(&catalog).unwrap()
+}
 fn text(step: &Value) -> JsString {
     if let Some(units) = step["units"].as_array() {
         JsString::from_utf16(units.iter().map(|n| n.as_u64().unwrap() as u16).collect())
@@ -137,6 +142,53 @@ async fn model_selector_refresh_loading_input_and_render_match_frozen_registry()
   let mut cleared=base.clone();cleared["name"]=json!("clear-before-constructor-continuation");cleared["steps"]=json!([{"op":"clear"},{"op":"settle"},{"op":"focus","value":true},{"op":"inputKey","value":"\r"}]);compare(&mut source,cleared).await;
   let mut empty=base.clone();empty["name"]=json!("empty-models-no-match");empty["scoped"]=json!([]);empty["refreshed"]=json!("{\"providers\":{}}");empty["steps"]=json!([{"op":"settle"},{"op":"key","value":"\x1b[A"},{"op":"key","value":"\x1b[B"},{"op":"key","value":"\r"},{"op":"key","value":"\x1b"}]);compare(&mut source,empty).await;
   let mut raw=base.clone();raw["name"]=json!("raw-refreshed-model-display-name");raw["refreshed"]=json!(catalog("Updated",13).replace("Updated 8","Updated \\ud800 8"));raw["steps"]=json!([{"op":"settle"},{"op":"key","value":"\r"},{"op":"width","value":0}]);compare(&mut source,raw).await;
+  let mut reset = base.clone();
+  reset["name"] = json!("search-selects-first-match");
+  reset["current"] = json!({"provider": "zeta", "id": "model-01"});
+  reset["scoped"] = json!([
+      {"provider": "zeta", "id": "model-03"},
+      {"provider": "zeta", "id": "model-08"},
+      {"provider": "zeta", "id": "model-01"}
+  ]);
+  reset["steps"] = json!([
+      {"op": "settle"},
+      {"op": "key", "value": "model"}
+  ]);
+  compare(&mut source, reset).await;
+  let mut cursor = base.clone();
+  cursor["name"] = json!("unchanged-query-preserves-selection");
+  cursor["scoped"] = json!([]);
+  cursor["steps"] = json!([
+      {"op": "settle"},
+      {"op": "key", "value": "model"},
+      {"op": "key", "value": "\x1b[B"},
+      {"op": "key", "value": "\x1b[D"}
+  ]);
+  compare(&mut source, cursor).await;
+  let mut disabled = base.clone();
+  disabled["name"] = json!("disabled-scoped-model-is-dropped");
+  disabled["scoped"] = json!([
+      {"provider": "zeta", "id": "model-08"},
+      {"provider": "zeta", "id": "model-03"}
+  ]);
+  let refreshed = disable_models(disabled["refreshed"].as_str().unwrap(), "zeta", &["model-08"]);
+  disabled["refreshed"] = json!(refreshed);
+  disabled["steps"] = json!([
+      {"op": "settle"},
+      {"op": "key", "value": "\r"}
+  ]);
+  compare(&mut source, disabled).await;
+  let mut no_scoped = base.clone();
+  no_scoped["name"] = json!("disabled-all-scoped-still-switches-scope");
+  no_scoped["scoped"] = json!([{"provider": "zeta", "id": "model-08"}]);
+  let refreshed = disable_models(no_scoped["refreshed"].as_str().unwrap(), "zeta", &["model-08"]);
+  no_scoped["refreshed"] = json!(refreshed);
+  no_scoped["steps"] = json!([
+      {"op": "settle"},
+      {"op": "key", "value": "\t"},
+      {"op": "key", "value": "\r"}
+  ]);
+  compare(&mut source, no_scoped).await;
   let mut error=base;error["name"]=json!("load-error-still-shows-scoped");error["refreshed"]=json!("{");error["steps"]=json!([{"op":"settle"},{"op":"key","value":"\t"},{"op":"key","value":"\r"}]);compare(&mut source,error).await;
  }).await;
 }

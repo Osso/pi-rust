@@ -10,6 +10,10 @@ Async backend rejects a compromised lock before callback, after callback and aft
 
 Successful OAuth refresh spends the old credential. The source attempts locked persistence, then fresh-storage rescue preserving unrelated providers. Public refresh/get_api_key follows the frozen module plus approved 2026-10-21 delta `0c9f0390` (locked checkout `26c8050f`). If locked write, rescue set, and reload all fail, memory retains the rotated credential but get_api_key returns None, or throws the authentication wrapper with the persistence error as cause when requested. Only successful reload can prove another instance persisted a usable credential. No same-provider newer-token arbitration is approved.
 
+## OAuth refresh settlement
+
+`AuthStorage.settled()` snapshots the refreshes pending when the method is called. It resolves after each captured refresh finishes its credential write or failure path. A refresh that starts later does not extend that wait. Canceling the lookup caller does not cancel the tracked refresh; a later `settled()` call can wait for it.
+
 In-memory async callbacks are not serialized: overlapping expired refreshes both read the current A credential before either callback persists B, matching frozen InMemoryAuthStorageBackend. File-backed callbacks retain their lock policy.
 
 Malformed auth JSON retains its SyntaxError constructor and message. Caught non-Error refresh failures are recorded as `new Error(String(value))`; native Error identity/properties survive. String conversion can itself throw before reload or the optional authentication wrapper. Wrapper reasons use Error.message or String(value), preserving exact UTF-16.

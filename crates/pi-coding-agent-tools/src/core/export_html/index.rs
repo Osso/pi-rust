@@ -430,19 +430,28 @@ fn basename(path: &JsString, suffix: &str) -> JsString {
     name.strip_suffix(suffix).unwrap_or(name)
 }
 
-fn output_path_or_default(output_path: Option<JsString>, input_path: &JsString) -> Result<JsString, ExportError> {
-    let normalized = match output_path {
-        Some(path) if !path.is_empty() => normalize_path(path, &PathInputOptions::default())?,
-        _ => JsString::default(),
-    };
-    if !normalized.is_empty() {
-        return Ok(normalized);
-    }
-    Ok(js_format!(
+fn default_output_path(input_path: &JsString) -> JsString {
+    js_format!(
         "{}-session-{}.html",
         package_config().app_name,
         basename(input_path, ".jsonl")
-    ))
+    )
+}
+
+fn output_path_or_default(output_path: Option<JsString>, input_path: &JsString) -> Result<JsString, ExportError> {
+    match output_path {
+        Some(path) if !path.is_empty() => Ok(normalize_path(path, &PathInputOptions::default())?),
+        _ => Ok(default_output_path(input_path)),
+    }
+}
+
+fn session_output_path(
+    output_path: Option<JsString>,
+    cwd: &JsString,
+    input_path: &JsString,
+) -> Result<JsString, ExportError> {
+    let output_path = output_path.unwrap_or_else(|| default_output_path(input_path));
+    Ok(resolve_path(output_path, cwd.clone(), &PathInputOptions::default())?)
 }
 
 fn path_exists(path: &JsString) -> bool {
@@ -500,7 +509,7 @@ pub async fn export_session_to_html(
 
     let html = generate_html(&session_data, options.theme_name.as_ref())?;
 
-    let output_path = output_path_or_default(options.output_path, &session_file)?;
+    let output_path = session_output_path(options.output_path, sm.get_cwd(), &session_file)?;
     write_html(&output_path, html)?;
     Ok(output_path)
 }

@@ -236,6 +236,7 @@ fn provider_config_schema() -> Value {
             "headers": record(json!({"type": "string"})),
             "compat": provider_compat_schema(),
             "authHeader": {"type": "boolean"},
+            "disabledModels": {"type": "array", "items": {"type": "string", "minLength": 1}},
             "models": {"type": "array", "items": model_definition_schema()},
             "modelOverrides": record(model_override_schema())
         }

@@ -74,7 +74,7 @@ impl CustomMessageComponent {
 
         let mut message_box = BoxComponent::new(
             1,
-            1,
+            0,
             Some(Rc::new(|text: &JsString| {
                 crate::modes::interactive::theme::with_theme(|theme| theme.bg(ThemeBg::CustomMessageBg, text))
             })),
@@ -87,7 +87,6 @@ impl CustomMessageComponent {
             )
         });
         message_box.add_child(component(Text::new(label, 0, 0)));
-        message_box.add_child(component(Spacer::new(1)));
 
         let text = match &self.message.content {
             CustomMessageContent::Text(text) => text.clone(),

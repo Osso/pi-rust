@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider,
+    faux_assistant_message, faux_provider, faux_tool_call,
 };
 use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionEvent};
 use pi_coding_agent::core::auth_storage::AuthStorage;
@@ -163,6 +163,26 @@ fn append_usage_anchor(session: &AgentSession, tokens: f64) -> pi_ai::AssistantM
     let id = manager.append_message(message).expect("anchor");
     manager.bind_message_identity(&id, identity).expect("anchor identity");
     anchor
+}
+
+fn background_tool_use_response() -> pi_ai::AssistantMessage {
+    let mut response = faux_assistant_message(
+        vec![faux_tool_call(
+            "end_turn",
+            pi_js_compat::js_json!({"reason": "done"})
+                .as_object()
+                .expect("end-turn arguments")
+                .clone(),
+            Some("background-compaction-trigger".to_owned()),
+        )],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    response.usage.input = 80_000.0;
+    response.usage.total_tokens = 80_000.0;
+    response
 }
 
 type BeforeHook = Arc<dyn Fn(&SessionBeforeCompactEvent) -> Option<SessionBeforeCompactResult> + Send + Sync>;
@@ -1146,7 +1166,7 @@ async fn background_compaction_cache_uses_the_compaction_hook() {
 #[tokio::test]
 async fn cancelled_background_compaction_still_emits_the_final_end_event() {
     let env = env_with(
-        json!({"enabled": false, "reserveTokens": 0}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|_| {
             Some(CompactionEventResult {
@@ -1157,17 +1177,7 @@ async fn cancelled_background_compaction_still_emits_the_final_end_event() {
     )
     .await;
     append_usage_anchor(&env.session, 80000.0);
-    env.faux.set_responses(vec![
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::StopReason::Error),
-                error_message: Some("fatal".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-    ]);
+    env.faux.set_responses(vec![background_tool_use_response().into()]);
     env.session.prompt("first", Default::default()).await.expect("prompt");
     for _ in 0..100 {
         if env.captured.lock().unwrap().background.last() == Some(&"background_compaction_end") {
@@ -1199,19 +1209,14 @@ async fn cancelled_background_compaction_still_emits_the_final_end_event() {
 
 #[tokio::test]
 async fn disabled_background_generation_without_extension_result_never_calls_provider_like_frozen() {
-    let env = env_with(json!({"enabled": false, "reserveTokens": 0}), None, None).await;
+    let env = env_with(
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        None,
+    )
+    .await;
     append_usage_anchor(&env.session, 80000.0);
-    env.faux.set_responses(vec![
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::StopReason::Error),
-                error_message: Some("fatal".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-    ]);
+    env.faux.set_responses(vec![background_tool_use_response().into()]);
     env.session.prompt("first", Default::default()).await.expect("prompt");
     for _ in 0..100 {
         if env.captured.lock().unwrap().background.last() == Some(&"background_compaction_end") {
@@ -1236,7 +1241,7 @@ async fn disabled_background_generation_without_extension_result_never_calls_pro
 #[tokio::test]
 async fn cancelling_background_compaction_waits_for_final_handler_settlement_like_frozen() {
     let env = env_with(
-        json!({"enabled": false, "reserveTokens": 0}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|_| {
             Some(CompactionEventResult {
@@ -1249,17 +1254,7 @@ async fn cancelling_background_compaction_waits_for_final_handler_settlement_lik
     let gate = Arc::new(tokio::sync::Notify::new());
     env.captured.lock().unwrap().background_end_gate = Some(Arc::clone(&gate));
     append_usage_anchor(&env.session, 80000.0);
-    env.faux.set_responses(vec![
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::StopReason::Error),
-                error_message: Some("fatal".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-    ]);
+    env.faux.set_responses(vec![background_tool_use_response().into()]);
     env.session.prompt("first", Default::default()).await.expect("prompt");
     for _ in 0..100 {
         if env.captured.lock().unwrap().background.last() == Some(&"background_compaction_end") {
@@ -1297,7 +1292,7 @@ async fn cancelling_background_compaction_waits_for_final_handler_settlement_lik
 #[tokio::test]
 async fn ready_background_cache_installs_from_an_ancestor_and_preserves_new_tail_like_frozen() {
     let env = env_with(
-        json!({"enabled": false, "reserveTokens": 0}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
         None,
         Some(Arc::new(|event| {
             Some(CompactionEventResult {
@@ -1310,17 +1305,7 @@ async fn ready_background_cache_installs_from_an_ancestor_and_preserves_new_tail
     let gate = Arc::new(tokio::sync::Notify::new());
     env.captured.lock().unwrap().background_start_gate = Some(Arc::clone(&gate));
     append_usage_anchor(&env.session, 80000.0);
-    env.faux.set_responses(vec![
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::StopReason::Error),
-                error_message: Some("fatal".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-    ]);
+    env.faux.set_responses(vec![background_tool_use_response().into()]);
     env.session.prompt("first", Default::default()).await.expect("prompt");
     for _ in 0..100 {
         if env.captured.lock().unwrap().background.last() == Some(&"background_compaction_start") {

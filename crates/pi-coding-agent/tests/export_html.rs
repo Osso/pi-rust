@@ -327,3 +327,6 @@ use crate::shared_scripted_registry as scripted_registry;
 // Shared support is compiled once per integration target.
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
+
+#[path = "export_html_template.rs"]
+mod template_behavior;

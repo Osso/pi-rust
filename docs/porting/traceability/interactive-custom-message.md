@@ -5,7 +5,7 @@ Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_message
 
 | Symbol / branch | Rust item | Proof |
 |---|---|---|
-| constructor; fixed default box padding 1/1 | `new` | native default rendering; differential text/blocks |
+| constructor; fixed default box padding 1/1 at 4f9e6f8a4 | `new` | native default rendering; differential text/blocks |
 | `setExpanded`; invalidate rebuild | `set_expanded`; `invalidate` | native renderer expansion and throw/rebuild tests |
 | custom renderer first, own styling | renderer arm | custom-renderer differential |
 | undefined renderer result → default | fallthrough | default differential cases |
@@ -21,6 +21,14 @@ Frozen constructor (:20–24) has three arguments; renderer options contain only
 Frozen `rebuild` catches custom renderer exceptions and renders the default box. Rust now catches callback unwinding at the same boundary; rendering errors outside that callback are not caught. RED `test-custom-message-throw-red.log` reproduced the uncaught callback panic before implementation. No renderer exception exclusion remains for this component.
 
 `differential_interactive_components::custom_messages_match_the_pinned_typescript_source` isolates all custom-message variants so unrelated component failures do not hide this module's results. Existing aggregate helper test no longer duplicates those cases.
+
+## Re-pin 258073c32
+
+The default-rendered box now uses `Box(1, 0)` and does not add a spacer between
+the label and Markdown content. This removes the extra vertical rows in the
+current source. `differential_interactive_components::custom_messages_match_the_pinned_typescript_source`
+passes 1/1; `cargo clippy -p pi-coding-agent-ui --all-targets -- -D warnings`
+passes.
 
 ## Lossless content
 

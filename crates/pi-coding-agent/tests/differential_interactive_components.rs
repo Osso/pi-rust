@@ -594,7 +594,7 @@ fn config_selector_case(
         on_close: callback("close"),
         on_exit: callback("exit"),
         request_render: callback("render"),
-        terminal_height: Some(height),
+        get_terminal_rows: Rc::new(move || height),
     })
     .unwrap();
     let mut renders = vec![selector.render(width)];

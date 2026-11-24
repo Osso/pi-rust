@@ -3,7 +3,7 @@ use crate::shared_oracle as oracle;
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_js_compat::{js_json, js_json::JsValue};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn empty_auth() -> AuthStorage {
     AuthStorage::in_memory(Vec::<(String, Value)>::new())
@@ -161,4 +161,148 @@ async fn frozen_configuration_schema_defaults_merge_and_error_snapshots_match() 
         failures.len(),
         log.display()
     );
+}
+
+#[tokio::test]
+async fn disabled_model_globs_filter_catalogs_like_frozen() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "model-registry-oracle.ts",
+        "packages/coding-agent/src/core/model-registry.ts",
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("models.json");
+    let config = json!({
+        "providers": {
+            "fixture-google": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "disabledModels": ["gemini-2.*", "gemini-3-*", "gemini-3.[0-8]-*", "!literal", "#literal"],
+                "models": [
+                    {"id": "gemini-2.5-pro"},
+                    {"id": "gemini-3-pro-preview"},
+                    {"id": "gemini-3.8-pro"},
+                    {"id": "x-gemini-3.8-pro-preview"},
+                    {"id": "gemini-4-neon"},
+                    {"id": "!literal"},
+                    {"id": "#literal"}
+                ]
+            },
+            "fixture-openrouter": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "disabledModels": ["google/gemini-3.[0-8]-*"],
+                "models": [{"id": "google/gemini-3.8-pro"}]
+            },
+            "other-gateway": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "models": [{"id": "gemini-3.8-pro"}]
+            },
+            "literal-models": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "disabledModels": ["gemini-3.8-pro"],
+                "models": [{"id": "gemini-3.8-pro:high"}]
+            }
+        }
+    });
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let providers = [
+        "fixture-google",
+        "fixture-openrouter",
+        "other-gateway",
+        "literal-models",
+    ];
+    let queries = json!([
+        {"provider":"fixture-google","id":"gemini-2.5-pro"},
+        {"provider":"FIXTURE-GOOGLE","id":"GEMINI-3.8-PRO"},
+        {"provider":"fixture-google","id":"gemini-3.9-pro"},
+        {"provider":"fixture-google","id":"x-gemini-3.8-pro-preview"},
+        {"provider":"fixture-openrouter","id":"google/gemini-3.8-pro"},
+        {"provider":"other-gateway","id":"gemini-3.8-pro"},
+        {"provider":"literal-models","id":"gemini-3.8-pro:high"},
+        {"provider":"fixture-google","id":"!literal"},
+        {"provider":"fixture-google","id":"#literal"}
+    ]);
+    let expected: JsValue = oracle.request(&js_json!({
+        "id": "disabled-model-globs",
+        "operation": "disabled_models_snapshot",
+        "modelsPath": path.to_str().unwrap(),
+        "providers": providers,
+        "queries": queries.clone()
+    }));
+    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    assert_eq!(
+        expected["output"]["disabled"],
+        js_json!([true, true, false, false, true, false, false, true, true])
+    );
+
+    let registry = ModelRegistry::create(empty_auth(), Some(path.to_str().unwrap().into())).unwrap();
+    let all = registry
+        .get_all()
+        .into_iter()
+        .filter(|model| providers.contains(&model.provider.as_str()))
+        .map(|model| format!("{}/{}", model.provider, model.id))
+        .collect::<Vec<_>>();
+    let available = registry
+        .get_available()
+        .unwrap()
+        .into_iter()
+        .filter(|model| providers.contains(&model.provider.as_str()))
+        .map(|model| format!("{}/{}", model.provider, model.id))
+        .collect::<Vec<_>>();
+    let disabled = queries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|query| registry.is_model_disabled(query["provider"].as_str().unwrap(), query["id"].as_str().unwrap()))
+        .collect::<Vec<_>>();
+    let disabled_ids = [
+        "gemini-3.8-pro",
+        "google/gemini-3.8-pro",
+        "gemini-4-neon",
+        "GEMINI-3.8-PRO",
+    ]
+    .map(|id| registry.has_disabled_model_id(id));
+    let actual = js_json!({"error":registry.get_error(),"all":all,"available":available,"disabled":disabled,"disabledIds":disabled_ids});
+    assert_eq!(actual, expected["output"]);
+}
+
+#[tokio::test]
+async fn disabled_model_glob_config_validation_matches_frozen() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "model-registry-oracle.ts",
+        "packages/coding-agent/src/core/model-registry.ts",
+    );
+    let directory = tempfile::tempdir().unwrap();
+    for (name, config) in [
+        (
+            "disabled-only",
+            json!({"providers":{"local":{"disabledModels":["old-*"]}}}),
+        ),
+        (
+            "disabled-empty-list",
+            json!({"providers":{"local":{"disabledModels":[]}}}),
+        ),
+        (
+            "disabled-empty-pattern",
+            json!({"providers":{"local":{"disabledModels":[""]}}}),
+        ),
+    ] {
+        let path = directory.path().join(format!("{name}.json"));
+        std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let expected: JsValue = oracle.request(&js_json!({
+            "id": name,
+            "operation": "config_snapshot",
+            "modelsPath": path.to_str().unwrap()
+        }));
+        assert_eq!(expected["ok"], JsValue::Bool(true), "{name}: {expected:?}");
+        let registry = ModelRegistry::create(empty_auth(), Some(path.to_str().unwrap().into())).unwrap();
+        let actual_error = registry.get_error().map(JsValue::String).unwrap_or(JsValue::Null);
+        assert_eq!(actual_error, expected["output"]["error"], "{name}");
+    }
 }

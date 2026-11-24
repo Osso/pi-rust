@@ -92,7 +92,7 @@ impl Component for UserMessageList {
                 };
             lines.push(message_line);
 
-            let metadata = js_format!("  Message {} of {}", index + 1, length);
+            let metadata = truncate_to_width(&js_format!("  Message {} of {}", index + 1, length), width);
             lines.push(with_theme(|theme| theme.fg(ThemeColor::Muted, &metadata)));
             lines.push(JsString::default());
         }
