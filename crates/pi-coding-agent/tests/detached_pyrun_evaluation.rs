@@ -3,6 +3,7 @@
 //! cancelling-job settlement through a real control database.
 
 use crate::shared_executable_script as executable_script;
+use crate::shared_oracle as oracle;
 #[path = "support/bundled_extensions.rs"]
 #[allow(dead_code)]
 mod support;
@@ -678,6 +679,54 @@ async fn resumes_a_live_runner_and_reports_its_terminal_result() {
         std::fs::read_to_string(artifact.directory.join("foreground-completed")).expect("completion"),
         "completed\n"
     );
+}
+
+#[tokio::test]
+async fn live_artifact_reader_drains_a_record_larger_than_one_mebibyte() {
+    const VALUE_BYTES: usize = 1_048_576 + 128;
+    let fixture = fixture("large-live-artifact").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("large-call"), "large artifact", "");
+    let script = format!(
+        "import json, pathlib, time\nstart = pathlib.Path(r'''OUTPUT_PATH''').with_name('start')\nwhile not start.exists():\n    time.sleep(0.01)\nrecord = {{'kind': 'result', 'result': {{'type': 'completed', 'executed': 'large artifact', 'value': 'x' * {VALUE_BYTES}}}}}\nwith open(r'''OUTPUT_PATH''', 'a') as output:\n    output.write(json.dumps(record, separators=(',', ':')) + '\\n')\n"
+    );
+    let mut runner = spawn_live_runner(&artifact, &script);
+    set_runner_process_identity(&artifact, read_process_identity(runner.id()).expect("runner identity"));
+    let registry = Arc::new(ToolDetachRegistry::new());
+    let mut input = evaluation_input(&fixture, "pyrun_1", "large artifact", Some("large-call"));
+    input.detach_registry = Arc::clone(&registry);
+    let evaluation = tokio::spawn(run_durable_detachable_pyrun_evaluation(input));
+    wait_for(|| registry.has_running(), "foreground observer").await;
+    std::fs::write(artifact.directory.join("start"), "start").unwrap();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), evaluation)
+        .await
+        .expect("large artifact must finish")
+        .expect("join observer")
+        .expect("completed result");
+    runner.wait().expect("reap runner");
+
+    let mut ts = oracle::TsOracle::spawn(
+        "pyrun-artifact-reader-oracle.ts",
+        "packages/coding-agent/extensions/pyrun/src/detached-evaluation-artifacts.ts",
+    );
+    let expected = ts.request(&json!({
+        "id": 1,
+        "cases": [{"path": artifact.output_path.to_str().expect("utf-8 test path")}]
+    }));
+    assert_eq!(expected["ok"], json!(true), "{expected:?}");
+    let source_read = &expected["output"][0];
+    let unread_states = source_read["unreadStates"].as_array().expect("read status sequence");
+    assert!(unread_states.len() >= 2);
+    assert_eq!(unread_states.first(), Some(&json!(true)));
+    assert_eq!(unread_states.last(), Some(&json!(false)));
+    assert_eq!(
+        source_read["records"],
+        json!([{"kind":"result","valueLength":VALUE_BYTES}])
+    );
+    let native_value = result.details.as_ref().expect("details")["value"]
+        .as_string()
+        .expect("large value");
+    assert_eq!(native_value.len(), VALUE_BYTES);
+    assert_eq!(native_value, &JsString::from("x".repeat(VALUE_BYTES)));
 }
 
 #[tokio::test]
