@@ -40,8 +40,8 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Known gaps (current cycle)
 
-- [ ] The escalated-question UI panel is not exercised end to end because the shared panel sends a desktop notification; answer mapping has unit coverage.
-- [ ] The extension tool's remote-host dispatch is not covered end to end; shared relay inspection passes in `supervisor_inspect_session.rs`.
+- [ ] The extension-level TUI cancellation regression is added, but the targeted test has not run yet; answer mapping has unit coverage.
+- [ ] The extension-level remote-host dispatch regression is added, but the targeted test has not run yet; shared relay inspection passes in `supervisor_inspect_session.rs`.
 
 ## Out of scope
 

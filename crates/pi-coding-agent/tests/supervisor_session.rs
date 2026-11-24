@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::shared_extensions as extension_support;
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::http::{FetchClientOptions, fetch_with_options};
+use pi_ai::request::BoxFuture;
 use pi_ai::types::{AssistantContent, AssistantMessage, StopReason, ToolCall};
 use pi_coding_agent::bundled_extensions::supervisor_session::due_tasks::DueTaskOptions;
 use pi_coding_agent::bundled_extensions::supervisor_session::server::{
@@ -16,10 +17,12 @@ use pi_coding_agent::bundled_extensions::supervisor_session::supervisor_session_
 use pi_coding_agent::core::extensions::runner::emit_session_shutdown_event;
 use pi_coding_agent::core::extensions::types::{
     AgentSettledEvent, BeforeAgentStartEvent, CustomMessageContent, CustomMessagePayload, ExtensionEvent,
-    ExtensionMode, ExtensionUiContext, NotifyType, RuntimeMailboxEvent, SessionShutdownEvent, SessionShutdownReason,
-    SessionStartEvent, SessionStartReason, ToolCallEvent, ToolName,
+    ExtensionMode, ExtensionUiContext, ExtensionUiCustomFactory, ExtensionUiCustomOptions, NotifyType,
+    RuntimeMailboxEvent, SessionShutdownEvent, SessionShutdownReason, SessionStartEvent, SessionStartReason,
+    ToolCallEvent, ToolName,
 };
 use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime};
+use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
     RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest, SupervisorRequestKind,
@@ -28,6 +31,7 @@ use pi_coding_agent::core::session_control_db::{
 use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::supervisor::request_wake::notify_supervisor_request;
+use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -38,9 +42,24 @@ const DUE_TASK_JSON: &str = r#"[{"id":"lt-7ccc","title":"Review pool order","des
 
 struct TestUi {
     notifications: Arc<Mutex<Vec<JsString>>>,
+    question_panels: Arc<AtomicUsize>,
 }
 
 impl ExtensionUiContext for TestUi {
+    fn custom<'a>(
+        &'a self,
+        _factory: ExtensionUiCustomFactory,
+        _options: Option<ExtensionUiCustomOptions>,
+    ) -> BoxFuture<'a, Result<Option<JsValue>, pi_js_compat::callback_error::CallbackError>> {
+        self.question_panels.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(Some(JsValue::object([
+                ("answers", JsValue::Object(JsObject::new())),
+                ("cancelled", JsValue::Bool(true)),
+            ])))
+        })
+    }
+
     fn notify(
         &self,
         message: &JsString,
@@ -59,6 +78,7 @@ struct Harness {
     messages: Arc<Mutex<Vec<CustomMessagePayload>>>,
     message_receiver: mpsc::UnboundedReceiver<CustomMessagePayload>,
     notifications: Arc<Mutex<Vec<JsString>>>,
+    question_panels: Arc<AtomicUsize>,
     abort_count: Arc<AtomicUsize>,
     idle: Arc<AtomicBool>,
     persist_reminders: Arc<AtomicBool>,
@@ -160,6 +180,7 @@ async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_o
     })
     .await;
     let notifications = Arc::new(Mutex::new(Vec::new()));
+    let question_panels = Arc::new(AtomicUsize::new(0));
     let messages = Arc::new(Mutex::new(Vec::new()));
     let (message_sender, message_receiver) = mpsc::unbounded_channel();
     let abort_count = Arc::new(AtomicUsize::new(0));
@@ -176,6 +197,7 @@ async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_o
     runner.set_ui_context(
         Some(Arc::new(TestUi {
             notifications: Arc::clone(&notifications),
+            question_panels: Arc::clone(&question_panels),
         })),
         ExtensionMode::Tui,
     );
@@ -221,6 +243,7 @@ async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_o
         messages,
         message_receiver,
         notifications,
+        question_panels,
         abort_count,
         idle,
         persist_reminders,
@@ -607,6 +630,104 @@ async fn inspect_session_tool_returns_a_local_session_description() {
         })
         .expect("inspection returns text");
     assert!(description.contains("No session missing-session"));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    harness.set_responses([fauxAssistantMessage("I cannot decide without user input.")]);
+    let payload = pi_js_compat::js_json::parse_lossless(
+        r#"{"questions":[{"question":"Which path should I use?","header":"Path","options":[{"label":"Local"},{"label":"Remote"}]}]}"#,
+    )
+    .unwrap()
+    .as_object()
+    .unwrap()
+    .clone();
+    let reply_to = JsValue::object([
+        ("sessionId", JsValue::String("asking-session".into())),
+        ("agentId", JsValue::Null),
+        ("requestId", JsValue::String("question-reply-1".into())),
+    ]);
+    let id = post_supervisor_request(
+        harness.control_db_path.clone(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "asking-session".into(),
+            project_id: "pi".into(),
+            kind: SupervisorRequestKind::Question,
+            payload,
+            reply_to: Some(reply_to),
+            deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .unwrap();
+    notify_supervisor_request(&harness.control_db_path);
+    wait_for_completed_request(&harness.control_db_path, id).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while harness.question_panels.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("escalated question is sent to the TUI panel");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let messages = list_runtime_mailbox_messages(harness.control_db_path.clone()).unwrap();
+    assert_eq!(harness.question_panels.load(Ordering::SeqCst), 1);
+    assert!(!messages.iter().any(|message| {
+        message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
+    }));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn inspect_session_tool_dispatches_remote_host_requests_through_the_relay() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    let tool = harness
+        .runner
+        .get_tool_definition("inspect_session")
+        .expect("configured Supervisor registers inspect_session");
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    let execute = Arc::clone(&tool.execute);
+    let control_db_path = harness.control_db_path.clone();
+    let context = harness.runner.create_context();
+    let task = tokio::spawn(async move {
+        execute(
+            "inspect-remote-call".to_owned(),
+            JsValue::object([
+                ("sessionId", JsValue::String("worker-session".into())),
+                ("host", JsValue::String("remote-fixture.invalid".into())),
+            ]),
+            Some(signal),
+            None,
+            Some(context),
+        )
+        .await
+    });
+    let request = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(message) =
+                next_relay_mailbox(&control_db_path, &JsString::from("remote-fixture.invalid")).unwrap()
+            {
+                break message;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("remote inspection is queued for the requested host");
+
+    assert!(request.message_id.starts_with("supervisor_inspect:"));
+    controller.abort(None);
+    let error = tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .expect("aborted remote inspection settles")
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Session inspection cancelled");
     harness.shutdown().await;
 }
 
