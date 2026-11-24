@@ -14,7 +14,6 @@ use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
 use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::keybindings::get_keybindings;
-use pi_tui::keys::matches_key;
 use pi_tui::tui::{Component, ComponentRef, Container, Focusable, component};
 
 use super::super::model_search::{ModelSearchItem, get_model_search_candidates};
@@ -166,6 +165,14 @@ impl ScopedModelsSelectorComponent {
             let full_id = js_format!("{}/{}", model.provider, model.id);
             selector.models_by_id.insert(full_id.clone(), model);
             selector.all_ids.push(full_id);
+        }
+        if let Some(enabled_ids) = selector.enabled_ids.take() {
+            selector.enabled_ids = Some(
+                enabled_ids
+                    .into_iter()
+                    .filter(|id| selector.models_by_id.contains_key(id))
+                    .collect(),
+            );
         }
         selector.filtered_items = selector.build_items();
 
@@ -392,8 +399,13 @@ impl ScopedModelsSelectorComponent {
         let full_id = item.full_id.clone();
         self.enabled_ids = move_id(&self.enabled_ids, &full_id, delta);
         self.is_dirty = true;
-        self.selected_index += delta;
         self.refresh();
+        self.selected_index = self
+            .filtered_items
+            .iter()
+            .position(|item| item.full_id == full_id)
+            .unwrap_or(0) as isize;
+        self.update_list();
         self.notify_change();
     }
 
@@ -531,13 +543,9 @@ impl Component for ScopedModelsSelectorComponent {
             return;
         }
 
-        if matches_key(data, "ctrl+c") {
-            if !self.search_input.borrow().get_value().is_empty() {
-                self.search_input.borrow_mut().set_value(JsString::default());
-                self.refresh();
-            } else {
-                (self.callbacks.on_cancel)();
-            }
+        if keybindings.matches(data, "app.clear") && !self.search_input.borrow().get_value().is_empty() {
+            self.search_input.borrow_mut().set_value(JsString::default());
+            self.refresh();
             return;
         }
 

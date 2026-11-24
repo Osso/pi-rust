@@ -211,10 +211,70 @@ fn request(models: Vec<Value>, enabled: Option<Vec<&str>>, steps: Vec<Value>) ->
     json!({"models":models,"enabled":enabled.map(|ids| ids.into_iter().map(|id| id.encode_utf16().collect::<Vec<_>>()).collect::<Vec<_>>()),"width":80,"steps":steps,"bindings":{},"mutateCallbacks":true})
 }
 #[test]
+fn unavailable_scoped_models_are_pruned_before_reorder_and_persist() {
+    let request = request(
+        vec![fixture("a", "Alpha"), fixture("b", "Beta"), fixture("c", "Gamma")],
+        Some(vec!["provider/a", "provider/logged-out", "provider/b"]),
+        vec![key("\u{1b}[1;3B"), key("\u{1b}[27;5;13~")],
+    );
+    let snapshots = native(&request, false);
+    let frame = JsString::join(snapshots[0]["lines"].as_array().unwrap().iter().map(units), "\n")
+        .to_utf8()
+        .unwrap();
+    assert!(frame.contains("2/3 enabled"), "{frame:?}");
+
+    let persisted_ids = snapshots.last().unwrap()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "persist")
+        .unwrap()["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(units)
+        .collect::<Vec<_>>();
+    assert_eq!(persisted_ids, vec!["provider/b".into(), "provider/a".into()]);
+}
+
+#[test]
+fn configured_clear_and_cancel_bindings_control_search_and_exit() {
+    let mut request = request(
+        vec![fixture("a", "Alpha"), fixture("b", "Beta")],
+        None,
+        vec![
+            search("Beta"),
+            key("\u{11}"),
+            key("\u{3}"),
+            key("\u{1b}"),
+            key("\u{1b}[21~"),
+        ],
+    );
+    request["bindings"] = json!({"app.clear":["ctrl+q"],"tui.select.cancel":["f10"]});
+
+    let snapshots = native(&request, false);
+    assert_eq!(units(&snapshots[1]["search"]).to_utf8().unwrap(), "Beta");
+    assert!(units(&snapshots[2]["search"]).is_empty());
+    assert_eq!(snapshots[3]["events"], json!([]));
+    assert_eq!(snapshots[4]["events"], json!([]));
+    assert_eq!(snapshots[5]["events"], json!([{"kind":"cancel"}]));
+}
+
+#[test]
 fn scoped_model_public_state_and_failure_sequences_match_frozen() {
     let base = vec![fixture("a", "Alpha"), fixture("b", "Beta")];
-    let mut custom_cancel = request(base.clone(), None, vec![key("\u{1b}"), key("\u{11}")]);
-    custom_cancel["bindings"] = json!({"tui.select.cancel":["ctrl+q"]});
+    let mut custom_cancel = request(
+        base.clone(),
+        None,
+        vec![
+            search("Beta"),
+            key("\u{11}"),
+            key("\u{3}"),
+            key("\u{1b}"),
+            key("\u{1b}[21~"),
+        ],
+    );
+    custom_cancel["bindings"] = json!({"app.clear":["ctrl+q"],"tui.select.cancel":["f10"]});
     let mut inherited = request(
         base.clone(),
         None,
@@ -385,7 +445,7 @@ fn scoped_model_public_state_and_failure_sequences_match_frozen() {
 }
 
 #[test]
-fn filtered_reorder_uncaught_failure_matches_frozen_process_boundary() {
+fn filtered_reorder_matches_frozen_process_boundary() {
     use std::{path::PathBuf, process::Command};
     const CHILD: &str = "PI_SCOPED_UNCAUGHT_NATIVE";
     if std::env::var_os(CHILD).is_some() {
@@ -429,7 +489,7 @@ fn filtered_reorder_uncaught_failure_matches_frozen_process_boundary() {
     let native_output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "filtered_reorder_uncaught_failure_matches_frozen_process_boundary",
+            "filtered_reorder_matches_frozen_process_boundary",
             "--nocapture",
         ])
         .env(CHILD, "1")
@@ -438,7 +498,7 @@ fn filtered_reorder_uncaught_failure_matches_frozen_process_boundary() {
     for (name, output) in [("source", &source_output), ("native", &native_output)] {
         assert_eq!(
             output.status.code(),
-            Some(1),
+            Some(0),
             "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -447,18 +507,12 @@ fn filtered_reorder_uncaught_failure_matches_frozen_process_boundary() {
             .lines()
             .filter(|line| matches!(*line, "before" | "after" | "change" | "persist"))
             .collect();
-        assert_eq!(events, ["before"], "{name} must fail before callbacks and continuation");
+        assert_eq!(
+            events,
+            ["before", "change", "after"],
+            "{name} must finish the reorder and callback"
+        );
     }
-    let source_stderr = std::str::from_utf8(&source_output.stderr).unwrap();
-    let diagnostic = source_stderr
-        .lines()
-        .find(|line| line.starts_with("TypeError:"))
-        .expect("frozen TypeError diagnostic");
-    assert_eq!(
-        diagnostic,
-        "TypeError: Cannot read properties of undefined (reading 'model')"
-    );
-    assert_eq!(std::str::from_utf8(&native_output.stderr).unwrap().trim(), diagnostic);
 }
 
 // Shared support is compiled once per integration target.
