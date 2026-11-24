@@ -187,7 +187,9 @@ impl PeriodicChecks {
                     error.message,
                     cause
                 );
-                let _ = notify(&ctx, &message, NotifyType::Error);
+                if let Err(error) = notify(&ctx, &message, NotifyType::Error) {
+                    crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+                }
             }
         }
     }
@@ -343,25 +345,29 @@ impl PeriodicChecks {
             .await
             .map_err(|error| encode_node_string(&error.message))
             .and_then(|result| assert_audit_dispatched(&result));
-        if self.is_current_audit(&ctx, &audit) {
+        let notification_error = if self.is_current_audit(&ctx, &audit) {
             match outcome {
-                Ok(()) if manual => {
-                    let _ = notify(&ctx, "Periodic audit started", NotifyType::Info);
-                }
-                Ok(()) => {}
+                Ok(()) if manual => notify(&ctx, "Periodic audit started", NotifyType::Info).err(),
+                Ok(()) => None,
                 Err(reason) => {
                     let message = format!(
                         "Periodic audit spawn_agent failed for session {} at {}: {reason}",
                         encode_node_string(&audit.session_id),
                         audit.checklist.display()
                     );
-                    let _ = notify(&ctx, &message, NotifyType::Error);
+                    notify(&ctx, &message, NotifyType::Error).err()
                 }
             }
-        }
+        } else {
+            None
+        };
         let mut state = self.lock();
         if state.generation == audit.generation {
             state.in_flight = false;
+        }
+        drop(state);
+        if let Some(error) = notification_error {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
         }
     }
 
@@ -670,7 +676,11 @@ fn query_project_root(cwd: &JsString) -> Result<PathBuf, RootQueryError> {
 
 fn run_git_rev_parse(cwd: &Path) -> Result<GitOutput, String> {
     let program = find_git_program(cwd).ok_or_else(|| "spawn git ENOENT".to_owned())?;
-    let mut child = Command::new(&program)
+    run_git_program(cwd, &program)
+}
+
+fn run_git_program(cwd: &Path, program: &Path) -> Result<GitOutput, String> {
+    let mut child = Command::new(program)
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .env_clear()
@@ -774,26 +784,47 @@ fn capture_stream<R: Read + Send + 'static>(
     })
 }
 
+fn kill_and_reap_git(child: &mut Child) -> Result<(), String> {
+    if let Err(kill_error) = child.kill() {
+        return match child.try_wait() {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(format!("failed to terminate Git process: {kill_error}")),
+            Err(wait_error) => Err(format!(
+                "failed to terminate Git process: {kill_error}; status check failed: {wait_error}"
+            )),
+        };
+    }
+    child
+        .wait()
+        .map(|_| ())
+        .map_err(|error| format!("failed to reap Git process: {error}"))
+}
+
+fn append_cleanup_error(reason: &str, cleanup: Result<(), String>) -> String {
+    match cleanup {
+        Ok(()) => reason.to_owned(),
+        Err(error) => format!("{reason}; {error}"),
+    }
+}
+
 fn wait_for_git(child: &mut Child, overflow: &AtomicBool) -> Result<std::process::ExitStatus, String> {
     let deadline = StdInstant::now() + GIT_TIMEOUT;
     loop {
         if overflow.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("spawnSync git ENOBUFS".to_owned());
+            let cleanup = kill_and_reap_git(child);
+            return Err(append_cleanup_error("spawnSync git ENOBUFS", cleanup));
         }
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if StdInstant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("spawnSync git ETIMEDOUT".to_owned());
+                let cleanup = kill_and_reap_git(child);
+                return Err(append_cleanup_error("spawnSync git ETIMEDOUT", cleanup));
             }
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("spawnSync git {error}"));
+                let reason = format!("spawnSync git {error}");
+                let cleanup = kill_and_reap_git(child);
+                return Err(append_cleanup_error(&reason, cleanup));
             }
         }
     }
@@ -833,6 +864,48 @@ mod tests {
             ),
             Ok(60_000)
         );
+        assert_eq!(
+            parse_checklist_interval(
+                "---\ntype: >-\n  Custom Checks\ninterval_seconds: &delay 60\nfuture: {copied_delay: *delay, tags: [one, two]}\nnotes: |\n  Unknown multiline metadata\n---\nbody\n"
+            ),
+            Ok(60_000)
+        );
+        for content in [
+            "---\ntype: First\ntype: Second\ninterval_seconds: 60\n---\n",
+            "---\ntype: checks\ninterval_seconds: 60\ninterval_seconds: 1800\n---\n",
+            "---\n- checks\n- 60\n---\n",
+        ] {
+            assert!(parse_checklist_interval(content).is_err(), "accepted {content:?}");
+        }
+    }
+
+    #[test]
+    fn captured_git_output_is_bounded() {
+        let overflow = Arc::new(AtomicBool::new(false));
+        let bytes = vec![b'x'; GIT_MAX_BUFFER + 1];
+        let reader = capture_stream(std::io::Cursor::new(bytes), Arc::clone(&overflow));
+        let captured = reader.join().unwrap().unwrap();
+        assert_eq!(captured.len(), GIT_MAX_BUFFER);
+        assert!(overflow.load(Ordering::Relaxed));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_query_timeout_kills_the_child_and_reports_etimedout() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let program = directory.path().join("git");
+        std::fs::write(&program, "#!/bin/sh\\nexec sleep 10\\n").expect("timeout script");
+        let mut permissions = std::fs::metadata(&program).expect("script metadata").permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&program, permissions).expect("executable script");
+
+        let started = StdInstant::now();
+        let result = run_git_program(directory.path(), &program);
+        assert_eq!(result.err().as_deref(), Some("spawnSync git ETIMEDOUT"));
+        assert!(started.elapsed() >= GIT_TIMEOUT);
+        assert!(started.elapsed() < GIT_TIMEOUT + Duration::from_secs(1));
     }
 
     #[test]
