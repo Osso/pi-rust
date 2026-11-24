@@ -11,6 +11,8 @@ mod headless_lifecycle;
 #[path = "agent_session_html_renderers.rs"]
 mod html_renderers;
 use crate::shared_image_fixtures as image_fixtures;
+#[path = "support/idle_compaction_restart.rs"]
+mod idle_compaction_restart;
 #[path = "agent_session_management_lifecycle.rs"]
 mod management_lifecycle;
 #[path = "agent_session_manual_tool_compaction.rs"]
@@ -185,6 +187,9 @@ async fn fixture_with(
 struct FixtureOverrides {
     multi_agent: Option<(Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>, String)>,
     persist_session: bool,
+    session_manager: Option<SessionManager>,
+    cwd: Option<JsString>,
+    control_db_path: Option<JsString>,
     supervisor_decision_requester: Option<pi_coding_agent::core::agent_session::SupervisorDecisionRequester>,
     thinking_phase_timeout_ms: Option<f64>,
     faux_api: Option<String>,
@@ -205,6 +210,9 @@ async fn fixture_with_multi_agent(
     let FixtureOverrides {
         multi_agent,
         persist_session,
+        session_manager: session_manager_override,
+        cwd: cwd_override,
+        control_db_path: control_db_override,
         supervisor_decision_requester,
         thinking_phase_timeout_ms,
         faux_api,
@@ -239,20 +247,23 @@ async fn fixture_with_multi_agent(
         ..Default::default()
     })
     .expect("agent");
-    let cwd = temp_dir.path().display().to_string();
-    let session_manager = if persist_session {
-        let session_dir = temp_dir.path().join("sessions").display().to_string();
-        SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
-            .expect("persisted session")
-    } else {
-        SessionManager::in_memory(Some(&JsString::from(&cwd)), None).expect("in-memory session")
-    };
+    let cwd = cwd_override.unwrap_or_else(|| JsString::from(temp_dir.path().display().to_string()));
+    let session_manager = session_manager_override.unwrap_or_else(|| {
+        if persist_session {
+            let session_dir = JsString::from(temp_dir.path().join("sessions").display().to_string());
+            SessionManager::create(&cwd, Some(&session_dir), None).expect("persisted session")
+        } else {
+            SessionManager::in_memory(Some(&cwd), None).expect("in-memory session")
+        }
+    });
+    let control_db_path =
+        control_db_override.unwrap_or_else(|| JsString::from(temp_dir.path().join("control.db").display().to_string()));
     let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
     let session = AgentSession::new(AgentSessionConfig {
         agent,
         session_manager: Arc::new(std::sync::Mutex::new(session_manager)),
         settings_manager: Arc::new(std::sync::Mutex::new(settings_manager)),
-        cwd: JsString::from(temp_dir.path().display().to_string()),
+        cwd: cwd.clone(),
         scoped_models: Vec::new(),
         resource_loader: Arc::new(pi_coding_agent::core::resource_loader::StaticResourceLoader {
             extensions,
@@ -263,8 +274,8 @@ async fn fixture_with_multi_agent(
         allowed_tool_names,
         excluded_tool_names: None,
         permission_prompt_tool: None,
-        agent_dir: Some(JsString::from(temp_dir.path().display().to_string())),
-        control_db_path: Some(JsString::from(temp_dir.path().join("control.db").display().to_string())),
+        agent_dir: Some(cwd.clone()),
+        control_db_path: Some(control_db_path),
         base_tools,
         custom_tool_definitions,
         custom_tools: Vec::<ToolDefinition>::new(),

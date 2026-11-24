@@ -193,6 +193,79 @@ async fn repeated_rate_limited_auto_compaction_stops_after_three_failures() {
 }
 
 #[tokio::test]
+async fn aborted_auto_compaction_does_not_count_toward_rate_limit_cap() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let request_count = Arc::new(AtomicUsize::new(0));
+    let stream_started = Arc::new(tokio::sync::Notify::new());
+    let release_stream = Arc::new(tokio::sync::Semaphore::new(0));
+    let request_count_for_stream = Arc::clone(&request_count);
+    let stream_started_for_stream = Arc::clone(&stream_started);
+    let release_stream_for_stream = Arc::clone(&release_stream);
+    let stream_fn: StreamFn = Arc::new(move |_, _, _| {
+        let request_count = Arc::clone(&request_count_for_stream);
+        let stream_started = Arc::clone(&stream_started_for_stream);
+        let release_stream = Arc::clone(&release_stream_for_stream);
+        Box::pin(async move {
+            let attempt = request_count.fetch_add(1, Ordering::SeqCst);
+            if attempt == 0 {
+                stream_started.notify_one();
+                release_stream
+                    .acquire()
+                    .await
+                    .expect("release aborted compaction stream")
+                    .forget();
+            }
+            Err(AgentError::new(
+                "Summarization failed: 429 Too Many Requests; try again in 0.001s",
+            ))
+        })
+    });
+    session.agent().set_stream_fn(stream_fn);
+    let aborted_results = Arc::new(Mutex::new(Vec::new()));
+    let results = Arc::clone(&aborted_results);
+    session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event
+            && end.reason == "threshold"
+        {
+            results.lock().expect("compaction results").push(end.aborted);
+        }
+    }));
+
+    let first_session = session.clone();
+    let first_attempt = tokio::spawn(async move { first_session.run_auto_compaction("threshold", false, false).await });
+    stream_started.notified().await;
+    session.abort_compaction();
+    release_stream.add_permits(1);
+    assert!(
+        !first_attempt
+            .await
+            .expect("aborted compaction task")
+            .expect("aborted automatic compaction")
+    );
+    assert_eq!(request_count.load(Ordering::SeqCst), 1);
+    assert_eq!(*aborted_results.lock().expect("compaction results"), [true]);
+
+    tokio::time::sleep(RETRY_EXPIRY_WAIT).await;
+    for expected_requests in 2_usize..=4 {
+        assert!(
+            !session
+                .run_auto_compaction("threshold", false, false)
+                .await
+                .expect("rate-limited automatic compaction")
+        );
+        assert_eq!(request_count.load(Ordering::SeqCst), expected_requests);
+        if expected_requests < 4 {
+            tokio::time::sleep(RETRY_EXPIRY_WAIT).await;
+        }
+    }
+    assert_eq!(
+        *aborted_results.lock().expect("compaction results"),
+        [true, false, false, false]
+    );
+    session.dispose();
+}
+
+#[tokio::test]
 async fn transient_background_failure_waits_before_restarting() {
     let (session, _directory) = create_compaction_retry_session().await;
     let request_count = Arc::new(AtomicUsize::new(0));

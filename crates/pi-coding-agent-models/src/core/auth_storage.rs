@@ -458,22 +458,25 @@ pub struct AuthStatus {
 pub struct AuthStorage {
     storage: Arc<dyn AuthStorageBackend>,
     source_state: Arc<Mutex<SourceAuthState>>,
-    pending_refreshes: watch::Sender<usize>,
+    pending_refreshes: Arc<Mutex<PendingRefreshes>>,
+}
+
+#[derive(Default)]
+struct PendingRefreshes {
+    next_id: u64,
+    active: std::collections::HashMap<u64, watch::Receiver<bool>>,
 }
 
 struct PendingRefreshGuard {
-    pending_refreshes: watch::Sender<usize>,
+    pending_refreshes: Arc<Mutex<PendingRefreshes>>,
+    id: u64,
+    completion: watch::Sender<bool>,
 }
 
 impl Drop for PendingRefreshGuard {
     fn drop(&mut self) {
-        self.pending_refreshes.send_modify(|count| {
-            debug_assert!(
-                *count > 0,
-                "OAuth refresh count must be positive while a refresh is active"
-            );
-            *count = (*count).saturating_sub(1);
-        });
+        let _ = self.completion.send(true);
+        lock(&self.pending_refreshes).active.remove(&self.id);
     }
 }
 
@@ -486,7 +489,7 @@ impl AuthStorage {
         Ok(Self::from_storage(Arc::new(FileAuthStorageBackend::new(&path)?)))
     }
     pub fn from_storage(storage: Arc<dyn AuthStorageBackend>) -> Self {
-        let (pending_refreshes, _) = watch::channel(0);
+        let pending_refreshes = Arc::new(Mutex::new(PendingRefreshes::default()));
         let store = Self {
             storage,
             source_state: Arc::new(Mutex::new(SourceAuthState::default())),
@@ -495,12 +498,20 @@ impl AuthStorage {
         store.reload();
         store
     }
-    /// Waits until each OAuth refresh started so far has finished its credential write.
-    pub async fn settled(&self) {
-        let mut pending_refreshes = self.pending_refreshes.subscribe();
-        while *pending_refreshes.borrow_and_update() > 0 {
-            if pending_refreshes.changed().await.is_err() {
-                return;
+    /// Snapshots pending OAuth refreshes at call time and waits for their credential writes.
+    pub fn settled(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let pending = lock(&self.pending_refreshes)
+            .active
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        async move {
+            for mut refresh in pending {
+                while !*refresh.borrow_and_update() {
+                    if refresh.changed().await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -512,10 +523,21 @@ impl AuthStorage {
     ) -> oneshot::Receiver<Result<Option<JsString>, StorageError>> {
         let storage = self.clone();
         let pending_refreshes = self.pending_refreshes.clone();
-        pending_refreshes.send_modify(|count| *count += 1);
+        let (completion, waiter) = watch::channel(false);
+        let id = {
+            let mut pending = lock(&pending_refreshes);
+            let id = pending.next_id;
+            pending.next_id = pending.next_id.wrapping_add(1);
+            pending.active.insert(id, waiter);
+            id
+        };
         let (sender, receiver) = oneshot::channel();
         tokio::spawn(async move {
-            let _pending = PendingRefreshGuard { pending_refreshes };
+            let _pending = PendingRefreshGuard {
+                pending_refreshes,
+                id,
+                completion,
+            };
             let result = storage
                 .get_api_key_after_oauth_refresh(&provider_id, provider, options)
                 .await;
