@@ -134,6 +134,13 @@ async function main() {
 			}
 			return { path: m.getSessionFile(), id: m.getSessionId() };
 		}
+		if (r.op === "fileHistory") {
+			const entries: unknown[] = [];
+			for await (const entry of history.readSessionFileHistoryReverse(r.path)) {
+				entries.push(entry);
+			}
+			return entries;
+		}
 		if (r.op === "historyAfterRemove" || r.op === "historyAfterRewrite") {
 			const session = manager.SessionManager.openReadOnly(r.path);
 			if (r.op === "historyAfterRemove") unlinkSync(r.path);
