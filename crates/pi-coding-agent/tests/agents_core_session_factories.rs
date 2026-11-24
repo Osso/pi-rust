@@ -912,7 +912,7 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
         .await
         .expect("child session");
     child
-        .prompt("Handle isolated task".to_owned().into())
+        .prompt("Handle isolated task".to_owned().into(), true)
         .await
         .expect("prompt");
 
@@ -1005,7 +1005,7 @@ async fn inherited_child_forks_the_parent_prefix() {
         JsString::from(MISSING_CHILD_RESPONSE_ERROR)
     );
     child
-        .prompt("Continue integrated task".to_owned().into())
+        .prompt("Continue integrated task".to_owned().into(), true)
         .await
         .expect("prompt");
     assert_eq!(
@@ -1067,7 +1067,7 @@ async fn inherited_child_copies_only_the_active_tool_call_branch() {
 
     let child = factory.call(input).await.expect("child session");
     child
-        .prompt("Continue active branch".to_owned().into())
+        .prompt("Continue active branch".to_owned().into(), true)
         .await
         .expect("prompt");
 
@@ -1565,8 +1565,9 @@ async fn explore_consultation_rejects_forced_write_and_process_tools() {
                 stop_reason: Some(StopReason::ToolUse),
                 ..Default::default()
             },
-        ),
-        faux_assistant_message("Consultation complete.", FauxAssistantMessageOptions::default()),
+        )
+        .into(),
+        faux_assistant_message("Consultation complete.", FauxAssistantMessageOptions::default()).into(),
     ]);
 
     let captured = Arc::new(Captured::default());

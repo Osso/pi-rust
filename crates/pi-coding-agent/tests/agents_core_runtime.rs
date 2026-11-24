@@ -992,7 +992,7 @@ async fn parent_child_drains_runtime_coordination_after_a_consultation_finishes(
         )
         .expect("consultation notification");
     assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].message.to_agent_id, parent.id);
+    assert_eq!(notices[0].to_agent_id, parent.id);
 }
 
 use crate::shared_oracle as repin_oracle;
@@ -1329,7 +1329,7 @@ fn explore_consultation_marker_round_trips_through_frozen_typescript() {
     let restored = read_multi_agent_agent(
         &test.control_db_path,
         &test.session_path,
-        &"typescript-consultation".into(),
+        &JsString::from("typescript-consultation"),
     )
     .expect("read TypeScript consultation")
     .expect("persisted TypeScript consultation");
