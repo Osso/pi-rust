@@ -1,9 +1,10 @@
 //! Bundled `loop` extension (`packages/coding-agent/extensions/loop/src/index.ts`).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use pi_agent_core::AgentToolResult;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
+use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::number::js_number_to_string;
 use pi_js_compat::string::js_trim;
 use regex::Regex;
@@ -11,10 +12,12 @@ use serde_json::json;
 
 use crate::core::extensions::types::{
     AgentEndEvent, BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionCommandContext,
-    ExtensionContext, HandlerError, MessageDelivery, NotifyType, SendMessageOptions, ToolDefinition,
+    ExtensionContext, HandlerError, MessageDelivery, MessageEndEvent, MessageEndEventResult, NotifyType,
+    SendMessageOptions, ToolDefinition,
 };
 
 const MINIMUM_INTERVAL_MS: f64 = 1_000.0;
+const MAXIMUM_INTERVAL_MS: f64 = 2_147_483_647.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopAction {
@@ -66,6 +69,7 @@ pub struct ActiveLoop {
     pub deferred: bool,
     pub generation: u64,
     pub in_flight: bool,
+    pub started: bool,
     pub session_id: JsString,
 }
 
@@ -151,6 +155,7 @@ impl LoopController {
             deferred: false,
             generation,
             in_flight: false,
+            started: false,
             session_id,
         };
         let task = self.spawn_interval(interval_ms, generation, ctx.clone());
@@ -193,7 +198,17 @@ impl LoopController {
         self.send_loop_prompt(message)
     }
 
-    pub fn handle_agent_end(&self, event: &AgentEndEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
+    pub fn handle_message_end(&self, message: &pi_agent_core::agent::AgentMessage) {
+        let mut state = self.lock();
+        let Some(active) = state.active.as_mut() else {
+            return;
+        };
+        if is_loop_prompt(message, active) {
+            active.started = true;
+        }
+    }
+
+    pub fn handle_agent_end(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         let mut state = self.lock();
         let Some(active) = state.active.as_mut() else {
             return Ok(());
@@ -201,12 +216,9 @@ impl LoopController {
         if active.session_id != ctx.session_manager()?.get_session_id() {
             return Ok(());
         }
-        if event
-            .messages
-            .iter()
-            .any(|message| includes_loop_prompt(message, active))
-        {
+        if active.started {
             active.in_flight = false;
+            active.started = false;
         }
         if !active.deferred || active.in_flight || ctx.has_pending_messages()? {
             return Ok(());
@@ -227,7 +239,7 @@ impl LoopController {
     }
 }
 
-fn includes_loop_prompt(message: &pi_agent_core::agent::AgentMessage, active: &ActiveLoop) -> bool {
+fn is_loop_prompt(message: &pi_agent_core::agent::AgentMessage, active: &ActiveLoop) -> bool {
     let pi_agent_core::agent::AgentMessage::Custom(message) = message else {
         return false;
     };
@@ -276,7 +288,7 @@ pub fn parse_interval_ms(value: &str) -> Option<f64> {
         _ => 3_600_000.0,
     };
     let interval_ms = (amount * multiplier).floor();
-    (interval_ms >= MINIMUM_INTERVAL_MS).then_some(interval_ms)
+    (interval_ms >= MINIMUM_INTERVAL_MS && interval_ms <= MAXIMUM_INTERVAL_MS).then_some(interval_ms)
 }
 
 pub fn format_interval(interval_ms: f64) -> String {
@@ -293,7 +305,8 @@ pub fn format_interval(interval_ms: f64) -> String {
 }
 
 pub fn parse_loop_command(args: impl Into<JsString>) -> ParsedLoopCommand {
-    let trimmed = args.into().trim();
+    let args = args.into();
+    let trimmed = args.trim();
     if trimmed.is_empty() || trimmed == "status" {
         return ParsedLoopCommand::Status;
     }
@@ -301,21 +314,25 @@ pub fn parse_loop_command(args: impl Into<JsString>) -> ParsedLoopCommand {
         return ParsedLoopCommand::Stop;
     }
 
-    let parts = trimmed
-        .units()
-        .split(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
-        .filter(|part| !part.is_empty())
-        .map(|part| JsString::from_utf16(part.to_vec()))
-        .collect::<Vec<_>>();
-    let interval_ms = parts
-        .first()
-        .and_then(|part| part.to_utf8().ok())
+    static COMMAND_PATTERN: OnceLock<JsRegex> = OnceLock::new();
+    let pattern =
+        COMMAND_PATTERN.get_or_init(|| JsRegex::new(r"^(\S+)(?:[ \t]+|\n|$)([\s\S]*)$").expect("loop command pattern"));
+    let Some(captures) = pattern.captures(args.trim_start()) else {
+        return ParsedLoopCommand::Error(
+            "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)".to_owned(),
+        );
+    };
+    let interval_ms = captures
+        .get(1)
+        .and_then(|capture| capture.text().to_utf8().ok())
         .and_then(|text| parse_interval_ms(&text));
     let Some(interval_ms) = interval_ms else {
-        return ParsedLoopCommand::Error("Usage: /loop <interval> <prompt> | /loop status | /loop stop".to_owned());
+        return ParsedLoopCommand::Error(
+            "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)".to_owned(),
+        );
     };
-    let prompt = JsString::join(parts.iter().skip(1), " ").trim();
-    if prompt.is_empty() {
+    let prompt = captures.get(2).map_or_else(JsString::default, |capture| capture.text());
+    if prompt.trim().is_empty() {
         return ParsedLoopCommand::Error("Loop prompt is required.".to_owned());
     }
     ParsedLoopCommand::Start { interval_ms, prompt }
@@ -433,8 +450,8 @@ fn execute_loop_tool(
     let prompt = params
         .get("prompt")
         .and_then(Value::as_string)
-        .map(JsString::trim)
-        .filter(|prompt| !prompt.is_empty());
+        .cloned()
+        .filter(|prompt| !prompt.trim().is_empty());
     let interval_ms = params
         .get("intervalSeconds")
         .and_then(Value::as_f64)
@@ -442,7 +459,7 @@ fn execute_loop_tool(
 
     let Some(interval_ms) = interval_ms else {
         return Ok(text_result(
-            "intervalSeconds must be at least 1.".to_owned(),
+            "intervalSeconds must be between 1 and 2147483 (about 24.8 days).".to_owned(),
             LoopToolDetails {
                 action: LoopAction::Start,
                 active: false,
@@ -464,14 +481,14 @@ fn execute_loop_tool(
     };
 
     let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-    let active = controller.start(interval_ms, prompt.to_owned(), &ctx)?;
+    let active = controller.start(interval_ms, prompt.clone(), &ctx)?;
     Ok(text_result(
         JsString::from(format!("Loop started every {}: ", format_interval(active.interval_ms))) + &prompt,
         LoopToolDetails {
             action: LoopAction::Start,
             active: true,
             interval_ms: Some(active.interval_ms),
-            prompt: Some(prompt.to_owned()),
+            prompt: Some(prompt),
         },
     ))
 }
@@ -492,13 +509,25 @@ pub fn loop_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     )
     .map_err(HandlerError::from)?;
 
+    pi.on_message_end({
+        let controller = controller.clone();
+        move |event: MessageEndEvent, _ctx| -> BoxFuture<'static, Result<Option<MessageEndEventResult>, HandlerError>> {
+            let controller = controller.clone();
+            Box::pin(async move {
+                controller.handle_message_end(&event.message);
+                Ok(None)
+            })
+        }
+    })
+    .map_err(HandlerError::new)?;
+
     pi.on_agent_end({
         let controller = controller.clone();
         move |event: AgentEndEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let controller = controller.clone();
             Box::pin(async move {
                 if event.session_continuation.is_none() {
-                    controller.handle_agent_end(&event, &ctx)?;
+                    controller.handle_agent_end(&ctx)?;
                 }
                 Ok(None)
             })
@@ -573,5 +602,11 @@ mod lossless_tests {
         }
         .to_value();
         assert_eq!(details["prompt"].as_string(), Some(&raw));
+    }
+
+    #[test]
+    fn interval_is_limited_to_node_timer_range() {
+        assert_eq!(parse_interval_ms("2147483647ms"), Some(MAXIMUM_INTERVAL_MS));
+        assert_eq!(parse_interval_ms("2147483648ms"), None);
     }
 }

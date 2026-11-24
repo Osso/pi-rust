@@ -264,6 +264,102 @@ async fn loop_shutdown_clears_timer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn loop_command_preserves_prompt_spacing_and_newlines() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let command = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("loop"))
+        .expect("loop command")
+        .handler
+        .clone();
+    let prompt = JsString::from("\n    Check exact  spacing\n  ");
+
+    command(JsString::from("1s ") + &prompt, harness.command_context())
+        .await
+        .expect("start loop");
+    tokio::time::advance(std::time::Duration::from_millis(1_000)).await;
+    tokio::task::yield_now().await;
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, CustomMessageContent::Text(prompt));
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_tool_preserves_prompt_spacing_and_newlines() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let loop_tool = tool(&extension, "loop");
+    let prompt = JsString::from("  print(\"ready\")\n");
+    let result = (loop_tool.execute)(
+        "loop-call".to_owned(),
+        json!({"action": "start", "intervalSeconds": 1, "prompt": prompt.clone()}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .expect("start loop");
+    assert_eq!(
+        result.details.as_ref().expect("details")["prompt"].as_string(),
+        Some(&prompt)
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(1_000)).await;
+    tokio::task::yield_now().await;
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, CustomMessageContent::Text(prompt));
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_rejects_intervals_above_node_timer_limit() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let command = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("loop"))
+        .expect("loop command")
+        .handler
+        .clone();
+
+    command("720h review".into(), harness.command_context())
+        .await
+        .expect("invalid interval command");
+    assert_eq!(
+        harness.ui.last_notification(),
+        Some((
+            JsString::from(
+                "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)"
+            ),
+            Some(NotifyType::Error)
+        ))
+    );
+    let result = (tool(&extension, "loop").execute)(
+        "loop-call".to_owned(),
+        json!({"action": "start", "intervalSeconds": 2_592_000, "prompt": "review"}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .expect("invalid interval tool result");
+    assert_eq!(
+        text(&result),
+        "intervalSeconds must be between 1 and 2147483 (about 24.8 days)."
+    );
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    assert!(harness.actions.messages.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn loop_command_reports_usage_and_missing_prompt() {
     let runtime = create_extension_runtime();
     let extension = load_loop(&runtime, "/repo").await;
@@ -282,7 +378,9 @@ async fn loop_command_reports_usage_and_missing_prompt() {
     assert_eq!(
         harness.ui.last_notification(),
         Some((
-            JsString::from("Usage: /loop <interval> <prompt> | /loop status | /loop stop"),
+            JsString::from(
+                "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)"
+            ),
             Some(NotifyType::Error)
         ))
     );
