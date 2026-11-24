@@ -17,7 +17,7 @@ This contract covers `packages/coding-agent/src/supervisor/request-evaluation.ts
 
 ### Completion and reply
 - [x] Store evaluator failures as typed error responses. Send a reply only for a completed request with both a response and a reply route.
-- [ ] Do not send a reply for cancelled, preempted, or otherwise incomplete requests; verify the cancellation boundary against the current TypeScript module.
+- [x] Do not send a reply for cancelled, preempted, or otherwise incomplete requests; verify the cancellation boundary against the current TypeScript module.
 
 ## How it works
 - [Supervisor request policy and parsing](supervisor-service.md)
@@ -35,7 +35,7 @@ This contract covers `packages/coding-agent/src/supervisor/request-evaluation.ts
 - `crates/pi-coding-agent/tests/differential_supervisor_service.rs`
 
 ## Known gaps (current cycle)
-- [ ] Finish the cancelled-request differential added to `differential_supervisor_instruction_veto.rs`.
+None.
 
 ## Out of scope
 - Extension lifecycle registration and request polling are tracked as separate Supervisor-session behavior.
