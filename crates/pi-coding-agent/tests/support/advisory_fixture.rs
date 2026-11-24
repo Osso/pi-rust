@@ -154,7 +154,8 @@ async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
         }
         assert!(
             started.elapsed() < Duration::from_secs(5),
-            "advisory request was never posted"
+            "advisory request was never posted; first row: {:?}",
+            read_supervisor_request(path.clone(), 1).unwrap()
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
