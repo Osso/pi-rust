@@ -4,6 +4,7 @@
 //! `packages/coding-agent/test/goal-extension.test.ts` against the real
 //! `ExtensionRunner` boundary.
 
+use crate::shared_oracle as oracle;
 use pi_js_compat::js_json::JsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -709,6 +710,47 @@ async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
         records.notifications.last().unwrap(),
         &("Mission set: maintain the compiler".into(), Some(NotifyType::Info))
     );
+}
+
+#[tokio::test]
+async fn mission_history_custom_entries_match_frozen_source() {
+    let actions = ["set maintain the compiler", "pause", "resume", "clear"];
+    let mut ts = oracle::TsOracle::spawn(
+        "goal-mission-oracle.ts",
+        "packages/coding-agent/extensions/goal/src/mission.ts",
+    );
+    let expected = ts.request(&json!({"id": 1, "cases": actions}));
+    assert_eq!(expected["ok"], json!(true), "{expected:?}");
+
+    let harness = harness(
+        "mission-persistence-differential",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    for action in actions {
+        assert!(harness.run_named_command("mission", action).await);
+    }
+
+    let records = harness.records.lock().unwrap();
+    let actual = records
+        .entries
+        .iter()
+        .map(|(custom_type, data)| {
+            let mut data = data.clone().unwrap_or(Value::Null);
+            if let Value::Object(record) = &mut data
+                && let Some(Value::String(timestamp)) = record.get("pausedAt")
+            {
+                assert!(timestamp.to_utf8().unwrap().ends_with('Z'));
+                record.insert("pausedAt".into(), Value::String("<timestamp>".into()));
+            }
+            json!({"customType": custom_type, "data": data})
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(json!(actual), expected["output"]["entries"]);
 }
 
 #[tokio::test]
