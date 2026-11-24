@@ -104,8 +104,6 @@ pub mod lossless_rule_store;
 pub mod lossless_runtime_identity;
 #[path = "lossless_settings.rs"]
 pub mod lossless_settings;
-#[path = "lossless_supervisor_main.rs"]
-pub mod lossless_supervisor_main;
 #[path = "lossless_supervisor_project.rs"]
 pub mod lossless_supervisor_project;
 #[path = "lossless_supervisor_wake.rs"]

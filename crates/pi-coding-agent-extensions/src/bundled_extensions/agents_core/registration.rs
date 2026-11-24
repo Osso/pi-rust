@@ -320,8 +320,10 @@ fn register_spawn_agent_tool(
             let handles = Some(Arc::clone(&handles));
             let mirror = mirror.clone();
             Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                mirror.bind(&ctx)?;
+                let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+                if !is_child_agent_runtime(&ctx)? {
+                    mirror.bind(&ctx)?;
+                }
                 spawn_agent(SpawnAgentRuntimeInput {
                     active_tool_call_id: Some(tool_call_id),
                     create_child_session,

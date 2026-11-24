@@ -170,7 +170,15 @@ async fn advisory_request_and_decisions_match_frozen() {
         let options = RequestCodexRestrictionRescopeOptions {
             requester: Arc::new(move |input| {
                 let signal_forwarded = input.signal.as_ref() == Some(&request_controller.signal());
-                captured.lock().unwrap().push(json!({"controlDbPath":input.control_db_path,"kind":input.kind,"payload":JsValue::Object(input.payload),"projectId":input.project_id,"senderSessionId":input.sender_session_id,"timeoutMs":input.timeout_ms,"maxAttempts":input.max_attempts,"signalForwarded":signal_forwarded}));
+                captured.lock().unwrap().push(json!({
+                    "controlDbPath": input.control_db_path,
+                    "kind": input.kind,
+                    "payload": JsValue::Object(input.payload),
+                    "projectId": input.project_id,
+                    "senderSessionId": input.sender_session_id,
+                    "timeoutMs": input.timeout_ms,
+                    "signalForwarded": signal_forwarded
+                }));
                 let case = request_case.clone();
                 let controller = request_controller.clone();
                 Box::pin(async move {

@@ -7,11 +7,11 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
 |---|---|---|
 | `default` factory with `CodexFastOptions.authority` | `codex_fast_extension`, `CodexFastOptions`, `register` | `bundled_commands.rs::fast_toggles_priority_and_updates_status`; differential `toggle` |
 | `FastModeAuthority` shared across runtimes | `FastModeAuthority` (`Arc<Mutex<Option<FastServiceTier>>>`) | `fast_shares_authority_and_blocks_child_commands`; differential `child` |
-| `supportsFastMode` (`openai-codex`, `openai-codex-gc`, `openai-codex-team`) | `supports_fast_mode` | differential `team-provider`, `unsupported`, `openai-provider`, `missing-model` |
+| `supportsFastMode` (three Codex providers, plus non-built-in providers using `openai-responses`) | `supports_fast_mode` | differential built-in cases; targeted custom-relay API/provider matrix |
 | `requestedFastMode` (`""`, `on`, `ultra`, `off`, invalid) | `requested_fast_mode` | differential `toggle`, `explicit`, `ultra`; behavioral command tests |
 | `fastModeLabel` | `fast_mode_label` | differential notifications/statuses |
 | `parsePersistedServiceTier` (`null`, `priority`, `ultrafast`, other) | `parse_persisted_service_tier` | differential `restore-ultrafast`, `persisted-null-over-config` |
-| `readPersistedFastMode` (last custom entry wins) | `read_persisted_fast_mode` | differential `restore-ultrafast`, `persisted-null-over-config` |
+| `readPersistedFastMode` (newest valid custom entry wins, including compacted ancestors) | `read_persisted_fast_mode` | differential `restore-ultrafast`, `persisted-null-over-config`; compacted-session test added |
 | `readConfiguredFastMode` (`defaultCodexFastMode`) | `read_configured_fast_mode` | differential `restore-configured` |
 | `persistFastMode` (`codex-fast-mode`, `{serviceTier}`) | `persist_fast_mode` | differential `explicit`, `ultra` |
 | `updateFastStatus` (`fast`, `fast ultra`, unset) | `update_fast_status` | differential statuses; `codex_fast_status_reads_current_authority_and_display_override` checks live authority and supported/unsupported/missing display model |
@@ -26,6 +26,10 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
   `serviceTier: null` match.
 - Settings are read through `SettingsManager::get_merged_settings` (the Rust
   equivalent of `getMergedSettings`).
+
+## Re-pin to `258073c32` (2026-11-24)
+
+Custom providers are supported only when `model.api == "openai-responses"` and the provider ID is not in `pi_ai::compat::get_providers()`; built-in OpenAI remains unsupported. Persisted mode restore now uses `read_session_history_reverse` to find the newest valid entry before a compacted loaded slice. `fast_supports_custom_responses_relays_but_not_other_providers_or_apis` checks the custom Responses relay, another API, and built-in OpenAI; `fast_restores_mode_from_a_compacted_ancestor` checks the older persisted tier in a reopened transcript. Both pass, as does the 14-case frozen differential.
 
 ## Baseline display re-pin (2026-10-25)
 

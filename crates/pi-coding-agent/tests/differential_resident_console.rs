@@ -18,7 +18,7 @@ type Listeners = Arc<Mutex<Vec<(u64, Arc<dyn Fn(Value) + Send + Sync>)>>>;
 
 fn snapshot() -> ResidentConsoleSnapshot<Value> {
     ResidentConsoleSnapshot {
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         session_id: "supervisor".into(),
         cwd: "/resident".into(),
         generation: 9,
@@ -94,7 +94,7 @@ async fn typescript_client_attaches_prompts_and_receives_rust_server_events() {
     let host = CrossHost::new();
     let server = ResidentConsoleServer::new(ResidentConsoleServerOptions {
         socket_path: path.clone().into(),
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         host: Arc::clone(&host) as Arc<dyn ResidentConsoleHost<Value, Value>>,
     });
     server.start().await.unwrap();
@@ -114,7 +114,7 @@ async fn typescript_client_attaches_prompts_and_receives_rust_server_events() {
     assert_eq!(
         output["snapshot"],
         json!({
-            "service": "supervisor",
+            "service": "architect",
             "sessionId": "supervisor",
             "cwd": "/resident",
             "generation": 9,
@@ -147,7 +147,7 @@ async fn rust_client_attaches_prompts_and_receives_typescript_server_events() {
         "cases": [],
         "socketPath": path,
         "snapshot": {
-            "service": "supervisor",
+            "service": "architect",
             "sessionId": "typescript",
             "cwd": "/ts",
             "generation": 3,
@@ -157,7 +157,7 @@ async fn rust_client_attaches_prompts_and_receives_typescript_server_events() {
     assert_eq!(started["ok"], json!(true), "oracle failed: {started}");
 
     let client: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .expect("Rust client must attach to the TypeScript server");
     assert_eq!(client.snapshot().session_id, "typescript");

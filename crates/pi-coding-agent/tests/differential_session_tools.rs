@@ -8,13 +8,10 @@ use std::path::Path;
 
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, archive_session, get_control_db_path,
-    list_pending_architect_requests, list_runtime_mailbox_listeners, list_runtime_mailbox_messages,
-    list_session_health, list_shared_channel_messages_after, read_shared_channel_cursor,
+    list_pending_architect_requests, list_shared_channel_messages_after, read_shared_channel_cursor,
     register_runtime_mailbox_listener, write_session_goal, write_session_health, write_session_metadata,
 };
-use pi_coding_agent::core::session_directory::{
-    BroadcastSessionFilters, BroadcastSessionsInput, SessionDirectoryOptions, broadcast_to_sessions, list_sessions,
-};
+use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions};
 use pi_coding_agent::core::session_health::SessionHealthRecord;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use pi_js_compat::{js_json, js_json as json};
@@ -210,56 +207,6 @@ fn stable_sessions(sessions: &[pi_coding_agent::core::session_health::SessionDir
     )
 }
 
-fn listener_state(control_db_path: &str) -> Value {
-    Value::Array(
-        list_runtime_mailbox_listeners(control_db_path)
-            .expect("listeners")
-            .into_iter()
-            .map(|listener| {
-                let mut entry = js_json::JsObject::new();
-                entry.insert("sessionId".into(), Value::String(listener.session_id));
-                entry.insert(
-                    "agentId".into(),
-                    listener.agent_id.map(Value::String).unwrap_or(Value::Null),
-                );
-                entry.insert("pid".into(), json!(listener.pid));
-                if let Some(session_path) = listener.session_path {
-                    entry.insert("sessionPath".into(), Value::String(session_path.into()));
-                }
-                entry.insert("updatedAt".into(), Value::String(listener.updated_at.into()));
-                Value::Object(entry)
-            })
-            .collect(),
-    )
-}
-
-fn health_state(control_db_path: &str) -> Value {
-    Value::Array(
-        list_session_health(control_db_path)
-            .expect("health")
-            .into_iter()
-            .map(|health| js_json::to_value(&health).expect("health serializes"))
-            .collect(),
-    )
-}
-
-fn mailbox_state(control_db_path: &str) -> Value {
-    Value::Array(
-        list_runtime_mailbox_messages(control_db_path)
-            .expect("messages")
-            .into_iter()
-            .map(|message| {
-                json!({
-                    "recipient": message.recipient,
-                    "sender": message.sender,
-                    "kind": message.kind,
-                    "body": message.body,
-                })
-            })
-            .collect(),
-    )
-}
-
 fn directory_scenarios() -> Vec<(&'static str, Vec<Value>, Value)> {
     vec![
         (
@@ -416,124 +363,6 @@ fn session_directory_list_differential() {
 
         let sessions = list_sessions(&JsString::from(&rust_db), &directory_options(&options)).expect("list sessions");
         let rust = json!({ "sessions": stable_sessions(&sessions) });
-        assert_eq!(response["output"], rust, "{name}");
-    }
-}
-
-fn broadcast_scenarios() -> Vec<(&'static str, Vec<Value>, Value, Value)> {
-    let base = json!({
-        "message": "please restart",
-        "senderSessionId": "sender-session",
-        "senderSessionPath": "/sessions/sender.jsonl",
-        "senderAgentId": null
-    });
-    vec![
-        (
-            "empty",
-            vec![],
-            base.clone(),
-            json!({ "nowIso": "2026-01-01T00:12:00.000Z", "alivePids": [] }),
-        ),
-        (
-            "ended",
-            vec![
-                json!({ "op": "metadata", "sessionPath": "/sessions/ended.jsonl", "id": "ended", "cwd": "/repo/ended" }),
-                json!({
-                    "op": "health",
-                    "record": {
-                        "sessionId": "ended",
-                        "agentGeneration": 1,
-                        "pid": 999999,
-                        "lastActiveAt": null,
-                        "lastCheckedAt": "2026-01-01T00:01:00.000Z",
-                        "checkStatus": "dead",
-                        "checkedGeneration": 1,
-                        "checkLatencyMs": 0,
-                        "updatedAt": "2026-01-01T00:01:00.000Z"
-                    }
-                }),
-            ],
-            base.clone(),
-            json!({ "nowIso": "2026-01-01T00:12:00.000Z", "alivePids": [] }),
-        ),
-        (
-            "sent-and-filtered",
-            vec![
-                json!({ "op": "metadata", "sessionPath": "/sessions/live.jsonl", "id": "live", "cwd": "/repo/live", "name": "Live", "modifiedAt": "2026-01-01T00:10:00.000Z" }),
-                json!({ "op": "metadata", "sessionPath": "/sessions/other.jsonl", "id": "other", "cwd": "/repo/other", "name": "Other", "modifiedAt": "2026-01-01T00:09:00.000Z" }),
-                json!({ "op": "listener", "sessionId": "live", "pid": 4242, "updatedAt": "2026-01-01T00:10:00.000Z" }),
-                json!({ "op": "listener", "sessionId": "other", "pid": 4243, "updatedAt": "2026-01-01T00:09:00.000Z" }),
-            ],
-            json!({
-                "message": "  please restart  ",
-                "filters": { "sessionIds": ["live"] },
-                "senderSessionId": "sender-session",
-                "senderSessionPath": "/sessions/sender.jsonl",
-                "senderAgentId": null
-            }),
-            json!({ "nowIso": "2026-01-01T00:12:00.000Z", "alivePids": [4242, 4243] }),
-        ),
-    ]
-}
-
-#[test]
-fn session_directory_broadcast_differential() {
-    let mut oracle = Oracle::new();
-    for (name, setup, broadcast, options) in broadcast_scenarios() {
-        let rust_dir = temp_root("pi-session-broadcast-rs-");
-        let rust_db = get_control_db_path(pi_js_compat::node_fs::decode_node_path((rust_dir.path()).as_os_str()))
-            .to_utf8()
-            .expect("fixture control path is scalar");
-        apply_setup(&rust_db, &setup);
-        let ts_dir = temp_root("pi-session-broadcast-ts-");
-        let ts_db = get_control_db_path(pi_js_compat::node_fs::decode_node_path((ts_dir.path()).as_os_str()))
-            .to_utf8()
-            .expect("fixture control path is scalar");
-
-        let mut ts_request = json!({
-            "operation": "session-directory:broadcast",
-            "controlDbPath": ts_db,
-            "setup": setup,
-            "broadcast": broadcast,
-        });
-        for (key, value) in options.as_object().expect("options") {
-            ts_request.as_object_mut().unwrap().insert(key.clone(), value.clone());
-        }
-        let response = oracle.request(ts_request);
-        assert_eq!(response["ok"], json!(true), "{name}: {:?}", response["error"]);
-
-        let rust_results = broadcast_to_sessions(
-            &JsString::from(&rust_db),
-            &BroadcastSessionsInput {
-                message: broadcast["message"].as_string().expect("message").to_owned(),
-                filters: Some(BroadcastSessionFilters {
-                    session_ids: broadcast["filters"]["sessionIds"]
-                        .as_array()
-                        .map(|ids| ids.iter().map(|id| id.as_string().expect("id").to_owned()).collect()),
-                    cwd: broadcast["filters"]["cwd"].as_string().cloned(),
-                    name: broadcast["filters"]["name"].as_string().cloned(),
-                    status: None,
-                }),
-                sender_session_id: broadcast["senderSessionId"]
-                    .as_string()
-                    .expect("senderSessionId")
-                    .to_owned(),
-                sender_session_path: broadcast["senderSessionPath"]
-                    .as_string()
-                    .expect("senderSessionPath")
-                    .to_owned(),
-                sender_agent_id: broadcast["senderAgentId"].as_string().cloned(),
-            },
-            &directory_options(&options),
-        )
-        .expect("broadcast");
-
-        let rust = json!({
-            "results": rust_results,
-            "listeners": listener_state(&rust_db),
-            "health": health_state(&rust_db),
-            "messages": mailbox_state(&rust_db),
-        });
         assert_eq!(response["output"], rust, "{name}");
     }
 }

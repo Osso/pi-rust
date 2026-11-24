@@ -8,6 +8,7 @@ use pi_coding_agent::bundled_extensions::bwrap::{
 use pi_coding_agent::core::{
     extensions::{create_extension_runtime, types::NotifyType},
     settings_manager::Settings,
+    system_prompt::BuildSystemPromptOptions,
     tools::bash::BashExecOptions,
 };
 use pi_js_compat::js_json::JsString;
@@ -53,6 +54,36 @@ async fn status_command_reports_unavailable_sandbox_but_not_full_access() {
             ))
         );
     }
+}
+
+#[tokio::test]
+async fn sandbox_prompt_says_registered_user_skills_are_read_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let runtime = create_extension_runtime();
+    let extension = support::extension(&runtime, &cwd, "<bwrap-test>", |api| {
+        install_bwrap_extension(api, BwrapExtensionOptions::default()).unwrap()
+    })
+    .await;
+    let mut options = bundled::HarnessOptions::new(&cwd);
+    options.settings =
+        Some(serde_json::from_value::<Settings>(serde_json::json!({"sandboxProfile":"read-only"})).unwrap());
+    let harness = bundled::Harness::new(vec![extension], runtime, options).await;
+
+    let result = harness
+        .runner
+        .emit_before_agent_start(
+            &"prompt".into(),
+            None,
+            &"Base system prompt".into(),
+            BuildSystemPromptOptions::default(),
+        )
+        .await
+        .unwrap();
+    let expected = format!(
+        "Base system prompt\n\nCurrent working directory: {cwd} (Linux bubblewrap sandbox, profile read-only; HOME is fake, only runtime paths plus workspace are mounted by default; read can open registered user skill files read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)"
+    );
+    assert_eq!(result.system_prompt.unwrap().to_utf8().unwrap(), expected);
 }
 
 #[tokio::test]

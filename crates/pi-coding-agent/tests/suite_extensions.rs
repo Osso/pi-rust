@@ -91,6 +91,8 @@ pub mod raw_extension_dialogs;
 pub mod raw_extension_ui_types;
 #[path = "session_autoname.rs"]
 pub mod session_autoname;
+#[path = "supervisor_session.rs"]
+pub mod supervisor_session;
 
 // Shared support is compiled once per integration target.
 #[path = "support/bundled.rs"]

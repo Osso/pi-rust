@@ -2437,6 +2437,7 @@ dependencies = [
  "pi-coding-agent-data",
  "pi-coding-agent-models",
  "pi-coding-agent-packages",
+ "pi-coding-agent-settings",
  "pi-coding-agent-storage",
  "pi-coding-agent-tool-support",
  "pi-js-compat",

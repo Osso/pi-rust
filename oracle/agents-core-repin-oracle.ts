@@ -431,6 +431,83 @@ async function runChildResponse(request: Request): Promise<unknown> {
 	return readCurrentChildAssistantText(messages, previous) ?? null;
 }
 
+async function readExploreConsultationMarker(request: Request): Promise<unknown> {
+	if (typeof request.db !== "string" || typeof request.sessionPath !== "string" || typeof request.agentId !== "string") {
+		throw new Error("explore marker read requires db, sessionPath, and agentId strings");
+	}
+	const { readMultiAgentAgent } = await load<{
+		readMultiAgentAgent(
+			db: string,
+			sessionPath: string,
+			agentId: string,
+		): Record<string, unknown> | undefined;
+	}>("../../../src/core/session-control-db.ts");
+	return readMultiAgentAgent(request.db, request.sessionPath, request.agentId) ?? null;
+}
+
+type ExploreConsultationWriteInput = {
+	agent: Record<string, unknown>;
+	agentId: string;
+	db: string;
+	ownerSessionId: string;
+	sessionPath: string;
+};
+
+function requireExploreConsultationWriteInput(request: Request): ExploreConsultationWriteInput {
+	const { db, ownerSessionId, sessionPath } = request;
+	if (typeof db !== "string" || typeof ownerSessionId !== "string" || typeof sessionPath !== "string") {
+		throw new Error("explore marker write requires database, session, and owner IDs");
+	}
+	if (!request.agent || typeof request.agent !== "object") {
+		throw new Error("explore marker write requires an agent object");
+	}
+	const agent = request.agent as Record<string, unknown>;
+	if (typeof agent.id !== "string") {
+		throw new Error("explore marker write requires an agent ID");
+	}
+	return { agent, agentId: agent.id, db, ownerSessionId, sessionPath };
+}
+
+async function persistSourceExploreConsultation(input: ExploreConsultationWriteInput): Promise<void> {
+	const { createMultiAgentChildWithRuntimeOwnership } = await load<{
+		createMultiAgentChildWithRuntimeOwnership(
+			db: string,
+			input: {
+				agent: object;
+				agentId: string;
+				nowIso: string;
+				owner: { sessionId: string; agentId: string | null };
+				processIdentity: { pid: number; startTimeTicks: number };
+				sessionPath: string;
+			},
+		): { ok: boolean; error?: string };
+	}>("../../../src/core/session-control-db.ts");
+	const { readProcessIdentity } = await load<{
+		readProcessIdentity(pid: number): { pid: number; startTimeTicks: number };
+	}>("../../../src/core/runtime-process.ts");
+	const result = createMultiAgentChildWithRuntimeOwnership(input.db, {
+		agent: input.agent,
+		agentId: input.agentId,
+		nowIso: new Date().toISOString(),
+		owner: { sessionId: input.ownerSessionId, agentId: null },
+		processIdentity: readProcessIdentity(process.pid),
+		sessionPath: input.sessionPath,
+	});
+	if (!result.ok) throw new Error(`Source consultation creation failed: ${result.error}`);
+}
+
+async function writeExploreConsultationMarker(request: Request): Promise<unknown> {
+	const input = requireExploreConsultationWriteInput(request);
+	await persistSourceExploreConsultation(input);
+	return readExploreConsultationMarker({ ...request, agentId: input.agentId });
+}
+
+async function runExploreConsultationMarker(request: Request): Promise<unknown> {
+	return request.action === "write"
+		? writeExploreConsultationMarker(request)
+		: readExploreConsultationMarker(request);
+}
+
 async function runDetachedMemory(request: Request): Promise<unknown> {
 	const api = await load<DetachedModule>("detached-runtime-cancellation.ts");
 	const store = {
@@ -623,6 +700,8 @@ async function execute(request: Request): Promise<unknown> {
 			return runDetachedMemory(request);
 		case "isDetached":
 			return runIsDetached(request);
+		case "exploreConsultationMarker":
+			return runExploreConsultationMarker(request);
 		default:
 			throw new Error(`Unknown operation ${request.op}`);
 	}

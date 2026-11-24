@@ -210,7 +210,11 @@ impl ChildAgentSession for NoDispatchSession {
     fn messages(&self) -> Vec<Arc<pi_agent_core::AgentMessage>> {
         Vec::new()
     }
-    fn prompt(&self, _text: JsString) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
+    fn prompt(
+        &self,
+        _text: JsString,
+        _expand_prompt_templates: bool,
+    ) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
         Box::pin(async { Err("dispatch must not be reached".into()) })
     }
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {
@@ -355,7 +359,11 @@ impl ChildAgentSession for ControlledCompletionSession {
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {
         None
     }
-    fn prompt(&self, _text: JsString) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
+    fn prompt(
+        &self,
+        _text: JsString,
+        _expand_prompt_templates: bool,
+    ) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
         self.started.notify_one();
         let complete = self.complete.clone();
         Box::pin(async move {

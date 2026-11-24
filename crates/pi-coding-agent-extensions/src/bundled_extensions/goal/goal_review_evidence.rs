@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::core::extensions::types::{
-    BoxFuture, ExtensionContext, HandlerError, InputEvent, InputSource, ToolResultEvent,
+    BoxFuture, ExtensionContext, HandlerError, InputEvent, InputSource, RuntimeMailboxEvent, ToolResultEvent,
 };
+use crate::core::tools::ask_questions::{read_queued_question_answers, read_queued_question_request_id};
 
 use super::goal_state::{load_or_migrate_active_goal, save_goal};
 use super::goal_types::{
@@ -19,13 +20,21 @@ pub struct GoalReviewEvidenceController {
     sessions: SharedUserEvidence,
 }
 
+const MAX_USER_MESSAGES: usize = 20;
+
 #[derive(Clone, Default)]
-struct UserEvidence {
-    request: Option<JsString>,
-    answers: Vec<JsString>,
+struct UserReviewContext {
+    messages: Vec<JsString>,
+    open_questions: Vec<OpenQuestionRequest>,
 }
 
-type SharedUserEvidence = Arc<Mutex<HashMap<JsString, UserEvidence>>>;
+#[derive(Debug, Clone, PartialEq)]
+struct OpenQuestionRequest {
+    request_id: JsString,
+    questions: Vec<JsString>,
+}
+
+type SharedUserEvidence = Arc<Mutex<HashMap<JsString, UserReviewContext>>>;
 
 fn append_evidence(ctx: &ExtensionContext, evidence: GoalReviewEvidenceEvent) -> Result<(), HandlerError> {
     let cwd = ctx.cwd()?;
@@ -83,10 +92,16 @@ fn answered_questions_text(event: &ToolResultEvent) -> Option<JsString> {
         return None;
     }
     let details = event.details.as_ref()?;
-    if !pi_js_compat::js_json::is_truthy(details)
-        || details.get("cancelled").is_some_and(pi_js_compat::js_json::is_truthy)
-        || details.get("queued").is_some_and(pi_js_compat::js_json::is_truthy)
-    {
+    let details_are_present = pi_js_compat::js_json::is_truthy(details);
+    let was_cancelled = details.get("cancelled").is_some_and(pi_js_compat::js_json::is_truthy);
+    let was_queued = details.get("queued").is_some_and(pi_js_compat::js_json::is_truthy);
+    let was_answered_by_supervisor = details
+        .get("answeredBy")
+        .and_then(JsValue::as_string)
+        .is_some_and(|answerer| answerer == "supervisor");
+    let is_not_a_user_answer = !details_are_present || was_cancelled;
+    let is_not_blocking_user_input = was_queued || was_answered_by_supervisor;
+    if is_not_a_user_answer || is_not_blocking_user_input {
         return None;
     }
     let text = JsString::join(
@@ -125,19 +140,56 @@ fn consume_evidence(ctx: &ExtensionContext, reviewed_goal: &Goal, evidence_count
     )
 }
 
+fn queued_question_request(event: &ToolResultEvent) -> Option<OpenQuestionRequest> {
+    if event.tool_name.as_str() != "ask_questions" || event.is_error {
+        return None;
+    }
+    let details = event.details.as_ref()?;
+    if !details.get("queued").is_some_and(pi_js_compat::js_json::is_truthy) {
+        return None;
+    }
+    let request_id = details.get("requestId")?.as_string()?.clone();
+    if request_id.is_empty() {
+        return None;
+    }
+    let questions = details
+        .get("questions")?
+        .as_array()?
+        .iter()
+        .filter_map(|entry| entry.get("question")?.as_string().cloned())
+        .collect();
+    Some(OpenQuestionRequest { request_id, questions })
+}
+
+fn open_questions_value(requests: Vec<OpenQuestionRequest>) -> JsValue {
+    let questions = requests
+        .into_iter()
+        .map(|request| {
+            let mut question = JsObject::new();
+            question.insert("requestId".into(), JsValue::String(request.request_id));
+            question.insert(
+                "questions".into(),
+                JsValue::Array(request.questions.into_iter().map(JsValue::String).collect()),
+            );
+            JsValue::Object(question)
+        })
+        .collect();
+    JsValue::Array(questions)
+}
+
 fn assemble_review_payload(
     mut payload: JsObject,
-    user: UserEvidence,
+    user: UserReviewContext,
     events: &[GoalReviewEvidenceEvent],
 ) -> Result<JsObject, HandlerError> {
-    if let Some(request) = user.request {
-        payload.insert("userRequest".into(), JsValue::String(request));
-    }
-    if !user.answers.is_empty() {
+    if !user.messages.is_empty() {
         payload.insert(
-            "userAnswers".into(),
-            JsValue::Array(user.answers.into_iter().map(JsValue::String).collect()),
+            "userMessages".into(),
+            JsValue::Array(user.messages.into_iter().map(JsValue::String).collect()),
         );
+    }
+    if !user.open_questions.is_empty() {
+        payload.insert("openQuestions".into(), open_questions_value(user.open_questions));
     }
     if !events.is_empty() {
         payload.insert(
@@ -191,35 +243,58 @@ pub fn create_goal_review_evidence_controller(review_goal: GoalSupervisorReview)
 impl GoalReviewEvidenceController {
     pub fn append_input(&self, event: &InputEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         if event.source != InputSource::Extension && !event.text.is_empty() {
-            let session_id = ctx.session_manager()?.get_session_id();
-            self.sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(
-                    session_id,
-                    UserEvidence {
-                        request: Some(event.text.clone()),
-                        answers: Vec::new(),
-                    },
-                );
+            let session_id = ctx.session_manager()?.get_session_id().clone();
+            self.record_user_message(session_id, event.text.clone());
         }
         append_input_evidence(event, ctx)
     }
 
     pub fn append_tool_result(&self, event: &ToolResultEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         append_end_turn_evidence(event, ctx)?;
+        let session_id = ctx.session_manager()?.get_session_id().clone();
+        if let Some(request) = queued_question_request(event) {
+            self.sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(session_id.clone())
+                .or_default()
+                .open_questions
+                .push(request);
+        }
         let Some(answers) = answered_questions_text(event) else {
             return Ok(());
         };
-        let session_id = ctx.session_manager()?.get_session_id();
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(session_id)
-            .or_default()
-            .answers
-            .push(answers.clone());
+        self.record_user_message(session_id, answers.clone());
         append_evidence(ctx, GoalReviewEvidenceEvent::User { text: answers })
+    }
+
+    pub fn append_mailbox_message(
+        &self,
+        event: &RuntimeMailboxEvent,
+        ctx: &ExtensionContext,
+    ) -> Result<(), HandlerError> {
+        let session_id = ctx.session_manager()?.get_session_id().clone();
+        if let Some(request_id) = read_queued_question_request_id(&event.message, &session_id) {
+            let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(session) = sessions.get_mut(&session_id) {
+                session
+                    .open_questions
+                    .retain(|request| request.request_id != request_id);
+            }
+        }
+        let Some(answers) = read_queued_question_answers(&event.message, &session_id) else {
+            return Ok(());
+        };
+        self.record_user_message(session_id, answers.clone());
+        append_evidence(ctx, GoalReviewEvidenceEvent::User { text: answers })
+    }
+
+    fn record_user_message(&self, session_id: JsString, message: JsString) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let messages = &mut sessions.entry(session_id).or_default().messages;
+        messages.push(message);
+        let excess = messages.len().saturating_sub(MAX_USER_MESSAGES);
+        messages.drain(..excess);
     }
 
     pub fn consume(

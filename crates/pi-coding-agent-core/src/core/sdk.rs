@@ -445,12 +445,12 @@ async fn create_agent_session_internal(
                 );
                 let runner_for_payload = Arc::clone(&extension_runner_ref);
                 options.stream.request.on_payload = Some(Arc::new(
-                    move |payload: pi_js_compat::js_json::JsValue, _model: Model| {
+                    move |payload: pi_js_compat::js_json::JsValue, model: Model| {
                         let runner = lock(&runner_for_payload).clone();
                         Box::pin(async move {
                             match runner {
                                 Some(runner) if runner.has_handlers("before_provider_request") => {
-                                    Ok(Some(runner.emit_before_provider_request(payload).await))
+                                    Ok(Some(runner.emit_before_provider_request(payload, model).await))
                                 }
                                 _ => Ok(None),
                             }

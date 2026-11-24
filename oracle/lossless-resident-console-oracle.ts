@@ -40,7 +40,7 @@ async function main() {
 		let listener: ((event: unknown) => void) | undefined;
 		const server = new module.ResidentConsoleServer({
 			socketPath: input.socketPath,
-			service: "supervisor",
+			service: "architect",
 			getSnapshot: () => input.snapshot,
 			enqueuePrompt: (text: string, id: string) => {
 				prompts.push([id, text]);
@@ -57,12 +57,12 @@ async function main() {
 				if (!listener) throw new Error("Missing event subscription");
 				listener(event);
 			};
-			const client = await module.ResidentConsoleClient.connect({ socketPath: input.socketPath, service: "supervisor" });
+			const client = await module.ResidentConsoleClient.connect({ socketPath: input.socketPath, service: "architect" });
 			if (input.kind) {
 				try {
 					const result = input.kind === "identity"
 						? { snapshot: client.snapshot }
-						: { probe: { type: "probed", version: 1, ...await module.probeResidentConsole({ socketPath: input.socketPath, service: "supervisor" }) } };
+						: { probe: { type: "probed", version: 1, ...await module.probeResidentConsole({ socketPath: input.socketPath, service: "architect" }) } };
 					if (input.kind === "probe") await client.prompt("still-owner", "accepted");
 					process.stdout.write(`${JSON.stringify(result)}\n`);
 				} finally { await client.close(); }

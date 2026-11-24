@@ -1,0 +1,740 @@
+//! Behavioral tests for the pinned `supervisor-session` extension.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::shared_extensions as extension_support;
+use pi_agent_core::agent::AgentMessage;
+use pi_ai::http::{FetchClientOptions, fetch_with_options};
+use pi_ai::types::{AssistantContent, AssistantMessage, StopReason, ToolCall};
+use pi_coding_agent::bundled_extensions::supervisor_session::due_tasks::DueTaskOptions;
+use pi_coding_agent::bundled_extensions::supervisor_session::server::{
+    SUPERVISOR_SESSION_TOOL_NAMES, before_supervisor_agent_start,
+};
+use pi_coding_agent::bundled_extensions::supervisor_session::supervisor_session_extension;
+use pi_coding_agent::core::extensions::runner::emit_session_shutdown_event;
+use pi_coding_agent::core::extensions::types::{
+    AgentSettledEvent, BeforeAgentStartEvent, CustomMessageContent, CustomMessagePayload, ExtensionEvent,
+    ExtensionMode, ExtensionUiContext, NotifyType, RuntimeMailboxEvent, SessionShutdownEvent, SessionShutdownReason,
+    SessionStartEvent, SessionStartReason, ToolCallEvent, ToolName,
+};
+use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime};
+use pi_coding_agent::core::session_control_db::{
+    PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
+    RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest, SupervisorRequestKind,
+    SupervisorRequestStatus, get_control_db_path, post_supervisor_request, read_supervisor_request,
+};
+use pi_coding_agent::core::session_manager::SharedSessionManager;
+use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use pi_coding_agent::supervisor::request_wake::notify_supervisor_request;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+const DUE_TASK_JSON: &str = r#"[{"id":"lt-7ccc","title":"Review pool order","description":"Move open-grove after paid members.","due_at":"2026-11-15T02:00:00Z"}]"#;
+
+struct TestUi {
+    notifications: Arc<Mutex<Vec<JsString>>>,
+}
+
+impl ExtensionUiContext for TestUi {
+    fn notify(
+        &self,
+        message: &JsString,
+        _notify_type: Option<NotifyType>,
+    ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
+        self.notifications.lock().unwrap().push(message.clone());
+        Ok(())
+    }
+}
+
+struct Harness {
+    _directory: TempDir,
+    runner: Arc<ExtensionRunner>,
+    session: SharedSessionManager,
+    control_db_path: JsString,
+    messages: Arc<Mutex<Vec<CustomMessagePayload>>>,
+    message_receiver: mpsc::UnboundedReceiver<CustomMessagePayload>,
+    notifications: Arc<Mutex<Vec<JsString>>>,
+    abort_count: Arc<AtomicUsize>,
+    idle: Arc<AtomicBool>,
+    persist_reminders: Arc<AtomicBool>,
+}
+
+impl Harness {
+    async fn start(&self) {
+        let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+            reason: SessionStartReason::Startup,
+            previous_session_file: None,
+        });
+        self.runner.emit(&mut event).await;
+    }
+
+    async fn settle(&self) {
+        let mut event = ExtensionEvent::AgentSettled(AgentSettledEvent {});
+        self.runner.emit(&mut event).await;
+    }
+
+    async fn shutdown(&self) {
+        emit_session_shutdown_event(
+            self.runner.as_ref(),
+            SessionShutdownEvent {
+                reason: SessionShutdownReason::Quit,
+                target_session_file: None,
+                close_transcript: None,
+            },
+        )
+        .await;
+    }
+
+    async fn receive_message(&mut self, custom_type: &str) -> CustomMessagePayload {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let message = self.message_receiver.recv().await.expect("message sender remains open");
+                if message.custom_type == custom_type {
+                    return message;
+                }
+            }
+        })
+        .await
+        .expect("extension message arrives")
+    }
+
+    fn append_response(&self, arguments: JsObject) {
+        let mut assistant = AssistantMessage::empty("anthropic-messages", "fixture", "fixture", 1.0);
+        assistant.content = vec![AssistantContent::ToolCall(ToolCall::new(
+            "supervisor-response-call",
+            "supervisor_response",
+            arguments,
+        ))];
+        assistant.stop_reason = StopReason::ToolUse;
+        self.session
+            .lock()
+            .unwrap()
+            .append_message(AgentMessage::Assistant(Box::new(assistant)))
+            .unwrap();
+    }
+
+    fn post_approval_request(&self) -> i64 {
+        let request_id = post_supervisor_request(
+            self.control_db_path.clone(),
+            &PostSupervisorRequestInput {
+                sender_session_id: "asking-session".into(),
+                project_id: "pi".into(),
+                kind: SupervisorRequestKind::ApprovalReview,
+                payload: JsObject::from([("toolName".into(), JsValue::String("read".into()))]),
+                reply_to: None,
+                deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+            },
+        )
+        .unwrap();
+        notify_supervisor_request(&self.control_db_path);
+        request_id
+    }
+}
+
+async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_options: DueTaskOptions) -> Harness {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let session = extension_support::session_manager(&cwd);
+    let session_id = session.lock().unwrap().get_session_id().clone();
+    let control_db_path = get_control_db_path(directory.path().to_str().unwrap());
+    let settings = supervisor_settings(
+        if supervisor {
+            session_id
+        } else {
+            "another-session".into()
+        },
+        tasks_url,
+    );
+    let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
+        settings,
+        SettingsManagerCreateOptions::default(),
+    )));
+    let runtime = create_extension_runtime();
+    let extension = extension_support::extension(&runtime, &cwd, "<first-party:supervisor-session>", move |api| {
+        supervisor_session_extension(api, due_task_options.clone()).unwrap();
+    })
+    .await;
+    let notifications = Arc::new(Mutex::new(Vec::new()));
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let (message_sender, message_receiver) = mpsc::unbounded_channel();
+    let abort_count = Arc::new(AtomicUsize::new(0));
+    let idle = Arc::new(AtomicBool::new(true));
+    let persist_reminders = Arc::new(AtomicBool::new(true));
+    let mut runner = ExtensionRunner::new(
+        vec![extension],
+        runtime,
+        cwd,
+        Arc::clone(&session),
+        extension_support::model_registry().await,
+        Some(settings_manager),
+    );
+    runner.set_ui_context(
+        Some(Arc::new(TestUi {
+            notifications: Arc::clone(&notifications),
+        })),
+        ExtensionMode::Tui,
+    );
+
+    let mut actions = extension_support::actions();
+    let session_for_messages = Arc::clone(&session);
+    let recorded_messages = Arc::clone(&messages);
+    let persist_reminders_for_messages = Arc::clone(&persist_reminders);
+    actions.send_message = Arc::new(move |message, _options| {
+        let persist_entry = message.custom_type != "reminder" || persist_reminders_for_messages.load(Ordering::SeqCst);
+        if persist_entry {
+            session_for_messages
+                .lock()
+                .unwrap()
+                .append_custom_message_entry(
+                    &message.custom_type,
+                    message.content.clone(),
+                    message.display,
+                    message.details.clone(),
+                )
+                .map_err(|error| pi_coding_agent::core::extensions::types::HandlerError::new(error.to_string()))?;
+        }
+        recorded_messages.lock().unwrap().push(message.clone());
+        let _ = message_sender.send(message);
+        Ok(())
+    });
+    let mut context_actions = extension_support::context_actions();
+    let database_path = control_db_path.clone();
+    context_actions.get_control_db_path = Some(Arc::new(move || Some(database_path.clone())));
+    let idle_state = Arc::clone(&idle);
+    context_actions.is_idle = Arc::new(move || idle_state.load(Ordering::SeqCst));
+    let aborted = Arc::clone(&abort_count);
+    context_actions.abort = Arc::new(move || {
+        aborted.fetch_add(1, Ordering::SeqCst);
+    });
+    runner.bind_core(actions, context_actions, None).unwrap();
+
+    Harness {
+        _directory: directory,
+        runner: Arc::new(runner),
+        session,
+        control_db_path,
+        messages,
+        message_receiver,
+        notifications,
+        abort_count,
+        idle,
+        persist_reminders,
+    }
+}
+
+fn supervisor_settings(session_id: JsString, tasks_url: Option<JsString>) -> JsObject {
+    let mut supervisor = JsObject::new();
+    supervisor.insert("sessionId".into(), JsValue::String(session_id));
+    if let Some(tasks_url) = tasks_url {
+        supervisor.insert("tasksUrl".into(), JsValue::String(tasks_url));
+    }
+    JsObject::from([("supervisor".into(), JsValue::Object(supervisor))])
+}
+
+fn tool_call_event(name: &str) -> ToolCallEvent {
+    ToolCallEvent {
+        tool_name: ToolName::parse(name),
+        tool_call_id: "fixture-call".to_owned(),
+        bypass_permissions: false,
+        input: JsObject::new(),
+    }
+}
+
+fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMailboxMessage {
+    let reply_to = JsValue::object([
+        ("sessionId", JsValue::String("asking-session".into())),
+        ("agentId", JsValue::Null),
+        ("requestId", JsValue::String("mail-request-1".into())),
+    ]);
+    let body = JsValue::object([
+        ("kind", JsValue::String("supervisor_advisory".into())),
+        (
+            "payload",
+            JsValue::object([("question", JsValue::String("Is this pinned?".into()))]),
+        ),
+        ("projectId", JsValue::String("pi".into())),
+        ("deadlineAt", JsValue::String("2099-01-01T00:00:00.000Z".into())),
+        ("replyTo", reply_to),
+    ]);
+    RuntimeMailboxMessage {
+        id: 1,
+        recipient: RuntimeMailboxAddress {
+            session_id: recipient_session_id,
+            agent_id: None,
+        },
+        sender: RuntimeMailboxAddress {
+            session_id: "asking-session".into(),
+            agent_id: None,
+        },
+        sender_host: None,
+        kind: RuntimeMailboxMessageKind::Message,
+        body: pi_js_compat::js_json::stringify_lossless(&body).into(),
+        thread_id: None,
+        file_refs: None,
+        target_checkpoint: None,
+        store_ref: RuntimeMailboxStoreRef {
+            message_id: "supervisor_request:mail-request-1".into(),
+            session_path: "/asking-session.jsonl".into(),
+        },
+        status: RuntimeMailboxMessageStatus::Claimed,
+        created_at: "2026-11-24T00:00:00.000Z".into(),
+        updated_at: "2026-11-24T00:00:00.000Z".into(),
+        claimed_at: None,
+        error: None,
+    }
+}
+
+async fn wait_for_completed_request(db: &JsString, request_id: i64) -> SupervisorRequest {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(request) = read_supervisor_request(db.clone(), request_id).unwrap()
+                && request.status == SupervisorRequestStatus::Completed
+            {
+                return request;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Supervisor request completes")
+}
+
+#[tokio::test]
+async fn configured_session_serves_a_request_and_gates_supervisor_response() {
+    let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    assert!(harness.runner.get_tool_definition("inspect_session").is_some());
+    assert!(harness.runner.get_tool_definition("supervisor_response").is_some());
+
+    let blocked = harness
+        .runner
+        .emit_tool_gates(&mut tool_call_event("supervisor_response"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocked.block, Some(true));
+    assert!(
+        blocked
+            .reason
+            .unwrap()
+            .contains("Answer the user's message in plain text")
+    );
+    assert!(
+        harness
+            .runner
+            .emit_tool_gates(&mut tool_call_event("read"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let blocked_bash = harness
+        .runner
+        .emit_tool_gates(&mut tool_call_event("bash"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocked_bash.block, Some(true));
+    assert!(blocked_bash.reason.unwrap().contains("cannot use bash"));
+
+    let request_id = harness.post_approval_request();
+    let request_message = harness.receive_message("supervisor_request").await;
+    assert!(matches!(request_message.content, CustomMessageContent::Text(_)));
+    assert!(
+        harness
+            .runner
+            .emit_tool_gates(&mut tool_call_event("supervisor_response"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    harness.append_response(JsObject::from([
+        ("kind".into(), JsValue::String("approve".into())),
+        ("reason".into(), JsValue::String("bounded read".into())),
+    ]));
+    harness.settle().await;
+    let completed = wait_for_completed_request(&harness.control_db_path, request_id).await;
+    assert_eq!(
+        completed.response.unwrap().get("kind").and_then(JsValue::as_string),
+        Some(&JsString::from("approve"))
+    );
+    let blocked_after_turn = harness
+        .runner
+        .emit_tool_gates(&mut tool_call_event("supervisor_response"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocked_after_turn.block, Some(true));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn other_session_keeps_its_tools_and_does_not_start_the_supervisor_server() {
+    let harness = build_harness(false, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    assert!(harness.runner.get_tool_definition("inspect_session").is_none());
+    assert!(
+        harness
+            .runner
+            .emit_tool_gates(&mut tool_call_event("bash"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(harness.messages.lock().unwrap().is_empty());
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn request_policy_is_added_only_to_the_configured_session_prompt() {
+    let supervisor = build_harness(true, None, DueTaskOptions::default()).await;
+    let event = BeforeAgentStartEvent {
+        prompt: "Hello".into(),
+        images: None,
+        system_prompt: "base prompt".into(),
+        system_prompt_options: Default::default(),
+    };
+    let result = before_supervisor_agent_start(event, &supervisor.runner.create_context())
+        .unwrap()
+        .unwrap();
+    assert!(result.system_prompt.unwrap().contains("# Supervisor requests"));
+
+    let other = build_harness(false, None, DueTaskOptions::default()).await;
+    let event = BeforeAgentStartEvent {
+        prompt: "Hello".into(),
+        images: None,
+        system_prompt: "base prompt".into(),
+        system_prompt_options: Default::default(),
+    };
+    assert!(
+        before_supervisor_agent_start(event, &other.runner.create_context())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn approval_request_interrupts_chat_and_resumes_after_the_queue_drains() {
+    let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.idle.store(false, Ordering::SeqCst);
+    harness.start().await;
+    let request_id = harness.post_approval_request();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while harness.abort_count.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("running chat turn is aborted");
+
+    harness.idle.store(true, Ordering::SeqCst);
+    harness.settle().await;
+    let _request_message = harness.receive_message("supervisor_request").await;
+    harness.append_response(JsObject::from([
+        ("kind".into(), JsValue::String("reject".into())),
+        ("reason".into(), JsValue::String("outside scope".into())),
+    ]));
+    harness.settle().await;
+    let completed = wait_for_completed_request(&harness.control_db_path, request_id).await;
+    assert_eq!(
+        completed.response.unwrap().get("kind").and_then(JsValue::as_string),
+        Some(&JsString::from("reject"))
+    );
+    let _resume_message = harness.receive_message("supervisor_resume").await;
+    assert_eq!(
+        harness
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|message| message.custom_type == "supervisor_resume")
+            .count(),
+        1
+    );
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn due_tasks_are_delivered_and_acknowledged_through_a_local_server() {
+    let stub = TasksStub::start(DUE_TASK_JSON, 204).await;
+    let options = due_options(20);
+    let mut harness = build_harness(true, Some(stub.url.clone()), options).await;
+    harness.start().await;
+    let reminder = harness.receive_message("reminder").await;
+    let CustomMessageContent::Text(content) = reminder.content else {
+        panic!("reminder content is text");
+    };
+    assert!(content.contains("Reminder due: lt-7ccc Review pool order"));
+    assert!(content.contains("Move open-grove after paid members."));
+    assert!(content.contains("context, not authorization"));
+
+    harness.settle().await;
+    stub.wait_for_acknowledgement().await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let requests = stub.requests.lock().unwrap();
+    let acknowledgements = requests.iter().filter(|request| request.starts_with("POST ")).count();
+    let reminders = harness
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|message| message.custom_type == "reminder")
+        .count();
+    assert_eq!(acknowledgements, 1);
+    assert_eq!(reminders, 1);
+    assert!(requests.iter().any(|request| {
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer local-test-token")
+    }));
+    assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"inspect_session"));
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.ends_with("{\"due_at\":\"2026-11-15T02:00:00Z\"}"))
+    );
+    drop(requests);
+    harness.shutdown().await;
+    stub.stop();
+}
+
+#[tokio::test]
+async fn dropped_reminder_is_released_at_settle_and_delivered_again() {
+    let stub = TasksStub::start(DUE_TASK_JSON, 204).await;
+    let mut harness = build_harness(true, Some(stub.url.clone()), due_options(20)).await;
+    harness.persist_reminders.store(false, Ordering::SeqCst);
+    harness.start().await;
+    let _dropped = harness.receive_message("reminder").await;
+
+    harness.persist_reminders.store(true, Ordering::SeqCst);
+    harness.settle().await;
+    let _redelivered = harness.receive_message("reminder").await;
+    harness.settle().await;
+    stub.wait_for_acknowledgement().await;
+
+    let reminder_count = harness
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|message| message.custom_type == "reminder")
+        .count();
+    assert_eq!(reminder_count, 2);
+    harness.shutdown().await;
+    stub.stop();
+}
+
+#[tokio::test]
+async fn stale_due_task_acknowledgement_is_accepted_without_retry_or_error() {
+    let stub = TasksStub::start(DUE_TASK_JSON, 409).await;
+    let mut harness = build_harness(true, Some(stub.url.clone()), due_options(20)).await;
+    harness.start().await;
+    let _reminder = harness.receive_message("reminder").await;
+    harness.settle().await;
+    stub.wait_for_acknowledgement().await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    let acknowledgements = stub
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.starts_with("POST "))
+        .count();
+    assert_eq!(acknowledgements, 1);
+    assert!(harness.notifications.lock().unwrap().is_empty());
+    harness.shutdown().await;
+    stub.stop();
+}
+
+#[tokio::test]
+async fn supervisor_mailbox_request_is_ingested_and_served() {
+    let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    let session_id = harness.session.lock().unwrap().get_session_id().clone();
+    let result = harness
+        .runner
+        .emit_runtime_mailbox(RuntimeMailboxEvent {
+            message: incoming_supervisor_request_mail(session_id),
+        })
+        .await
+        .unwrap();
+    assert!(result.handled);
+
+    let _request_message = harness.receive_message("supervisor_request").await;
+    let request_id = 1;
+    harness.append_response(JsObject::from([
+        ("kind".into(), JsValue::String("advisory".into())),
+        ("answer".into(), JsValue::String("The pinned contract matches.".into())),
+    ]));
+    harness.settle().await;
+    let completed = wait_for_completed_request(&harness.control_db_path, request_id).await;
+    assert_eq!(
+        completed.response.unwrap().get("kind").and_then(JsValue::as_string),
+        Some(&JsString::from("advisory"))
+    );
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn inspect_session_tool_returns_a_local_session_description() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    let tool = harness
+        .runner
+        .get_tool_definition("inspect_session")
+        .expect("configured Supervisor registers inspect_session");
+    let result = (tool.execute)(
+        "inspect-call".to_owned(),
+        JsValue::object([("sessionId", JsValue::String("missing-session".into()))]),
+        None,
+        None,
+        Some(harness.runner.create_context()),
+    )
+    .await
+    .unwrap();
+    let description = result
+        .content
+        .iter()
+        .find_map(|content| match content {
+            pi_ai::types::TextOrImageContent::Text(content) => Some(content.text.clone()),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        })
+        .expect("inspection returns text");
+    assert!(description.contains("No session missing-session"));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn due_tasks_do_not_poll_outside_the_configured_session() {
+    let stub = TasksStub::start(DUE_TASK_JSON, 204).await;
+    let harness = build_harness(false, Some(stub.url.clone()), due_options(10)).await;
+    harness.start().await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(stub.requests.lock().unwrap().is_empty());
+    assert!(harness.messages.lock().unwrap().is_empty());
+    harness.shutdown().await;
+    stub.stop();
+}
+
+fn due_options(interval_ms: u64) -> DueTaskOptions {
+    let fetch = fetch_with_options(FetchClientOptions {
+        http1_only: true,
+        idle_timeout: Some(Duration::from_secs(2)),
+    })
+    .unwrap();
+    DueTaskOptions {
+        interval_ms,
+        fetch,
+        read_token: Arc::new(|| Ok("local-test-token".into())),
+    }
+}
+
+struct TasksStub {
+    url: JsString,
+    requests: Arc<Mutex<Vec<String>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl TasksStub {
+    async fn start(due_tasks: &str, ack_status: u16) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&requests);
+        let delivered = Arc::new(AtomicBool::new(false));
+        let delivered_state = Arc::clone(&delivered);
+        let due_tasks = due_tasks.to_owned();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let request = read_http_request(&mut stream).await;
+                let is_due_read = request.starts_with("GET /tasks/due ");
+                recorded.lock().unwrap().push(request.clone());
+                let response = if is_due_read && !delivered_state.load(Ordering::SeqCst) {
+                    http_response(200, "OK", &due_tasks)
+                } else if is_due_read {
+                    http_response(200, "OK", "[]")
+                } else {
+                    delivered_state.store(true, Ordering::SeqCst);
+                    if ack_status == 204 {
+                        http_response(204, "No Content", "")
+                    } else {
+                        http_response(ack_status, "Conflict", "{\"error\":\"stale\"}")
+                    }
+                };
+                if stream.write_all(&response).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            url: format!("http://{address}/").into(),
+            requests,
+            server,
+        }
+    }
+
+    async fn wait_for_acknowledgement(&self) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if self
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.starts_with("POST "))
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("due task acknowledgement reaches local server");
+    }
+
+    fn stop(self) {
+        self.server.abort();
+    }
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 1024];
+    loop {
+        let count = stream.read(&mut chunk).await.unwrap();
+        assert_ne!(count, 0);
+        bytes.extend_from_slice(&chunk[..count]);
+        let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = String::from_utf8(bytes[..header_end].to_vec()).unwrap();
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
+        if bytes.len() >= header_end + 4 + content_length {
+            return String::from_utf8(bytes).unwrap();
+        }
+    }
+}
+
+fn http_response(status: u16, reason: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}

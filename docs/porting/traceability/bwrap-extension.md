@@ -69,3 +69,13 @@ Proof log/revision mapping: [lane ledger](../bundled-ext-b-proof.md). Both backe
 | Frozen source | Contract | Native proof |
 |---|---|---|
 | `extensions/bwrap/src/fs-worker.cjs:182,285` | `readFile(..., "utf8")` replaces invalid bytes for grep/readText; adjacent text survives | `bwrap::worker::utf8_tests::{grep_lines_replace_invalid_utf8,read_text_replaces_invalid_utf8}`; RED `/tmp/utf8-bwrap-red.log`, GREEN `/tmp/utf8-bwrap-green.log` |
+
+## Re-pin 258073c32 delta audit (2026-11-24)
+
+| TS delta | Rust match | Proof |
+|---|---|---|
+| `backend.ts`: import ordering and formatting only | No backend runtime change. | VERIFIED: current-pin profile/environment/invocation differentials and the fake-shell process test pass. |
+| `fs-worker.cjs`: `..notes` is a workspace component; recursive `find`/`grep` include symlinks only when their real target stays inside the workspace; grep removes the trailing synthetic empty line and merges overlapping context windows. | `worker::is_inside_workspace` already handles `..notes` by path components; `read_files_recursively`, `normalize_grep_lines`, and `format_grep_matches` now match the new symlink and output behavior. | VERIFIED: `differential_bwrap::worker_find_and_grep_skip_external_symlinks_but_keep_internal_symlinks`, `worker_grep_deduplicates_context_and_drops_the_trailing_empty_line`, and `worker_reads_a_workspace_filename_starting_with_two_dots` compare against the real pinned Node worker. All 8 `differential_bwrap` tests pass. |
+| `fs-worker.cjs`/`index.ts`: one registered user-scope skill file outside CWD can be read; sibling files and writes stay denied. The index resolves the real path, adds it as an extra read-only mount, maps the requested skill path to that real path, and updates the system prompt. | `find_external_user_skill`, `SandboxReadOperations`, `build_sandbox_worker_invocation`, and the worker's `readOnlySkill` check implement the exact-file path. | VERIFIED: `registered_user_skill_is_read_only_and_uses_its_real_path` checks serialized key order, the `--ro-bind` target, the Rust worker result, frozen Node consumption of the Rust-generated payload, sibling refusal, and unchanged file bytes. `sandbox_prompt_says_registered_user_skills_are_read_only` checks the exact prompt. `bwrap_repin` passes 3/3 tests. |
+
+The read-only skill tests use private temporary files and do not start a real bubblewrap sandbox. They compare the worker protocol with the pinned Node worker and assert the invocation's read-only bind arguments; existing sandbox availability and full-access lifecycle proofs remain separate. Canonical path bytes cross into `JsString` through `pi_js_compat::node_fs::decode_node_path`, matching the Node filesystem path boundary.

@@ -159,6 +159,7 @@ async fn test_env() -> TestEnv {
 fn agent(id: &str, agent_type: &str, lifecycle: AgentLifecycle) -> AgentSnapshot {
     AgentSnapshot {
         key_order: Vec::new(),
+        copy_extras: Vec::new(),
         id: JsString::from(id.to_owned()),
         parent_id: Some(JsString::from("main")),
         display_name: JsString::from(format!("Agent {id}")),
@@ -260,7 +261,7 @@ async fn resolve_selected_session_mutation_target_requires_a_live_mutable_sessio
         fn messages(&self) -> Vec<std::sync::Arc<pi_agent_core::agent::types::AgentMessage>> {
             Vec::new()
         }
-        fn prompt(&self, _text: JsString) -> BoxFuture<'static, Result<(), JsString>> {
+        fn prompt(&self, _text: JsString, _expand_prompt_templates: bool) -> BoxFuture<'static, Result<(), JsString>> {
             Box::pin(async { Ok(()) })
         }
         fn transcript(&self) -> Option<pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata> {

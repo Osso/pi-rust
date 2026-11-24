@@ -1,5 +1,7 @@
 # agent-model-tool.ts
 
+Re-pin audit for `258073c32`: the delta from `4f9e6f8a4` changes formatting only. No source branch or runtime contract changed; the proof below remains applicable.
+
 ## Current lane closure — 2026-10-25
 
 Whole frozen file re-audited against `agent_model_tool.rs`; all source symbols/branches below retain their differential and real-runtime proof. All nine `set_agent_model` tests pass on the current integrated lane (`/tmp/agents-core-model-focused.log`), including both directions of persisted process-owned SQLite mutation. Production bound children now retain this live surface instead of losing it at the transcript wrapper; actual SDK child model/effort/registry/cycle RED→GREEN is recorded in [child-session](child-session.md). Workspace all-target check passes with zero warnings at the child-session checkpoint. This closes this module, not whole agent-session or runtime.ts parity.

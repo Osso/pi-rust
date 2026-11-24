@@ -196,6 +196,12 @@ fn matches_typescript_goal_parsing_args_presentation_and_turn_classification() {
             "pausedAt": "2026-01-02T00:00:00.000Z",
             "pauseReason": "  blocked  "
         }),
+        json!({
+            "objective": "maintain the compiler",
+            "branch": "main",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "mission": true
+        }),
     ];
     let output = oracle.request(&json!({
         "id": 5,
@@ -271,7 +277,8 @@ fn matches_typescript_goal_goal_value_serialization() {
         "continuationTurns": 0,
         "pausedAt": "2026-01-03T00:00:00.000Z",
         "pauseReason": "blocked",
-        "reviewEvidence": [{"kind": "user", "text": "hello"}]
+        "reviewEvidence": [{"kind": "user", "text": "hello"}],
+        "mission": true
     });
     let output = oracle.request(&json!({
         "id": 1,

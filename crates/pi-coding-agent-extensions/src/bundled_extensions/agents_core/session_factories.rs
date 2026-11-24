@@ -27,7 +27,7 @@ use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR
 
 use super::shared::{
     AttachedSessionDispatchInput, AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession,
-    ChildAgentSessionFactory,
+    ChildAgentSessionFactory, is_explore_consultation,
 };
 
 pub const MAX_GOAL_OBJECTIVE_CHARS: usize = 10_000;
@@ -99,6 +99,16 @@ const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 5] = [
     "end_turn",
     "spawn_agent",
 ];
+const EXPLORE_CONSULTATION_TOOLS: [&str; 8] = [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "outline",
+    "symbol",
+    "references",
+    "end_turn",
+];
 
 /// `extensionFactories?: ExtensionFactory[] | (() => ExtensionFactory[])`.
 #[derive(Clone)]
@@ -164,11 +174,18 @@ impl ChildAgentSession for AgentSessionChildSession {
     fn prompt(
         &self,
         text: pi_js_compat::js_json::JsString,
+        expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
         let session = self.session.clone();
         Box::pin(async move {
             session
-                .prompt(&text, PromptOptions::default())
+                .prompt(
+                    &text,
+                    PromptOptions {
+                        expand_prompt_templates: Some(expand_prompt_templates),
+                        ..Default::default()
+                    },
+                )
                 .await
                 .map_err(|error| error.message().to_owned())
         })
@@ -613,7 +630,21 @@ fn provider_tool_name(name: &JsString) -> Result<String, JsString> {
     })
 }
 
-fn resolve_child_agent_tools(agent_type: &JsString, tools: Option<Vec<String>>) -> Option<Vec<String>> {
+fn resolve_child_agent_tools(agent: &AgentSnapshot, tools: Option<Vec<String>>) -> Option<Vec<String>> {
+    if is_explore_consultation(agent) {
+        return Some(
+            EXPLORE_CONSULTATION_TOOLS
+                .iter()
+                .filter(|name| {
+                    tools
+                        .as_ref()
+                        .is_none_or(|configured| configured.iter().any(|tool| tool == **name))
+                })
+                .map(|name| (*name).to_owned())
+                .collect(),
+        );
+    }
+    let agent_type = &agent.agent_type;
     let tools = tools?;
     let mut resolved: Vec<String> = Vec::new();
     for name in tools
@@ -710,7 +741,7 @@ fn create_child_agent_session_options(
             &input.options,
             profile.implement_as.as_ref(),
         )?,
-        tools: resolve_child_agent_tools(&input.agent.agent_type, profile.tools),
+        tools: resolve_child_agent_tools(&input.agent, profile.tools),
         multi_agent_agent_id: Some(input.agent.id.clone()),
         multi_agent_parent_session_id: Some(parent_session_id),
         multi_agent_requires_agent_id: true,
@@ -772,8 +803,9 @@ impl ChildAgentSession for TranscriptChildSession {
     fn prompt(
         &self,
         text: pi_js_compat::js_json::JsString,
+        expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
-        self.inner.prompt(text)
+        self.inner.prompt(text, expand_prompt_templates)
     }
 
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {

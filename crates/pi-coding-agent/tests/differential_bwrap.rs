@@ -7,6 +7,7 @@
 
 use crate::shared_oracle as oracle;
 
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 
@@ -281,4 +282,133 @@ fn worker_write_and_mkdir_round_trip() {
     mkdir["path"] = json!("another");
     assert_eq!(run_operation_json("mkdir", &mkdir).unwrap(), json!({"ok": true}));
     assert!(Path::new(&workspace).join("another").is_dir());
+}
+
+fn worker_success_pair(operation: &str, payload: &Value, workspace: &str) -> (Value, Value) {
+    let mut rust_payload = payload.clone();
+    rust_payload["workspace"] = Value::String(workspace.into());
+    let rust = run_operation_json(operation, &rust_payload)
+        .unwrap_or_else(|error| panic!("Rust {operation} failed: {error:?}"));
+    let (node_code, node_stdout, node_stderr) = run_node_worker(operation, payload, workspace);
+    assert_eq!(node_code, 0, "Node {operation} failed: {node_stderr}");
+    let node = js_json::parse_lossless(&node_stdout)
+        .unwrap_or_else(|error| panic!("Node {operation} returned invalid JSON: {error}"));
+    (rust, node)
+}
+
+fn worker_error_pair(operation: &str, payload: &Value, workspace: &str) -> (String, String) {
+    let mut rust_payload = payload.clone();
+    rust_payload["workspace"] = Value::String(workspace.into());
+    let rust = run_operation_json(operation, &rust_payload)
+        .expect_err("Rust worker must reject this path")
+        .message
+        .to_utf8()
+        .expect("fixture worker error is UTF-8");
+    let (node_code, _node_stdout, node_stderr) = run_node_worker(operation, payload, workspace);
+    assert_ne!(node_code, 0, "Node {operation} unexpectedly accepted the path");
+    (rust, node_stderr)
+}
+
+#[test]
+fn worker_find_and_grep_skip_external_symlinks_but_keep_internal_symlinks() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace");
+    std::fs::create_dir(&workspace_path).unwrap();
+    let workspace = workspace_path.to_str().unwrap();
+    let outside = directory.path().join("outside.txt");
+    std::fs::write(&outside, "needle outside\n").unwrap();
+    std::fs::write(workspace_path.join("inside.txt"), "needle inside\n").unwrap();
+    symlink(&outside, workspace_path.join("outside-link.txt")).unwrap();
+    symlink(
+        workspace_path.join("inside.txt"),
+        workspace_path.join("inside-link.txt"),
+    )
+    .unwrap();
+
+    let find_payload = json!({"cwd": workspace, "limit": 100, "pattern": "*.txt"});
+    let (rust_find, node_find) = worker_success_pair("find", &find_payload, workspace);
+    let mut rust_paths: Vec<_> = rust_find["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_string().unwrap().clone())
+        .collect();
+    let mut node_paths: Vec<_> = node_find["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_string().unwrap().clone())
+        .collect();
+    rust_paths.sort();
+    node_paths.sort();
+    assert_eq!(rust_paths, node_paths);
+    assert_eq!(rust_paths, vec!["inside-link.txt", "inside.txt"]);
+
+    let grep_payload = json!({"limit": 100, "path": workspace, "pattern": "needle"});
+    let (rust_grep, node_grep) = worker_success_pair("grep", &grep_payload, workspace);
+    let mut rust_lines: Vec<_> = rust_grep["text"].as_string().unwrap().split('\n').collect();
+    let mut node_lines: Vec<_> = node_grep["text"].as_string().unwrap().split('\n').collect();
+    rust_lines.sort();
+    node_lines.sort();
+    assert_eq!(rust_lines, node_lines);
+    assert_eq!(
+        rust_lines,
+        vec!["inside-link.txt:1: needle inside", "inside.txt:1: needle inside"]
+    );
+}
+
+#[test]
+fn worker_grep_deduplicates_context_and_drops_the_trailing_empty_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace");
+    std::fs::create_dir(&workspace_path).unwrap();
+    let workspace = workspace_path.to_str().unwrap();
+    std::fs::write(workspace_path.join("overlap.txt"), "needle line\nother\nneedle again\n").unwrap();
+    let payload = json!({"context": 1, "path": "overlap.txt", "pattern": "needle"});
+
+    let (rust, node) = worker_success_pair("grep", &payload, workspace);
+
+    assert_eq!(rust, node);
+    assert_eq!(
+        rust["text"],
+        json!("overlap.txt:1: needle line\noverlap.txt-2- other\noverlap.txt:3: needle again")
+    );
+}
+
+#[test]
+fn worker_reads_a_workspace_filename_starting_with_two_dots() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace");
+    std::fs::create_dir(&workspace_path).unwrap();
+    let workspace = workspace_path.to_str().unwrap();
+    std::fs::write(workspace_path.join("..notes.txt"), "workspace-only content").unwrap();
+    let payload = json!({"path": workspace_path.join("..notes.txt").to_str().unwrap()});
+
+    let (rust, node) = worker_success_pair("readText", &payload, workspace);
+
+    assert_eq!(rust, node);
+    assert_eq!(rust, json!({"text": "workspace-only content"}));
+}
+
+#[test]
+fn worker_allows_only_the_external_skill_file_named_in_the_payload() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace");
+    std::fs::create_dir(&workspace_path).unwrap();
+    let workspace = workspace_path.to_str().unwrap();
+    let skill_path = directory.path().join("SKILL.md");
+    let sibling_path = directory.path().join("notes.md");
+    std::fs::write(&skill_path, "registered skill content").unwrap();
+    std::fs::write(&sibling_path, "unregistered sibling content").unwrap();
+    let skill = skill_path.to_str().unwrap();
+
+    let skill_payload = json!({"path": skill, "readOnlySkill": skill});
+    let (rust, node) = worker_success_pair("readText", &skill_payload, workspace);
+    assert_eq!(rust, node);
+    assert_eq!(rust, json!({"text": "registered skill content"}));
+
+    let sibling_payload = json!({"path": sibling_path.to_str().unwrap(), "readOnlySkill": skill});
+    let (rust_error, node_error) = worker_error_pair("readText", &sibling_payload, workspace);
+    assert!(rust_error.contains("escapes workspace"));
+    assert!(node_error.contains("escapes workspace"));
 }

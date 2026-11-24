@@ -44,21 +44,32 @@ pub fn goal_view_message(goal: &Goal) -> JsString {
 
 /// `goalSystemBlock`.
 pub fn goal_system_block(goal: &Goal) -> JsString {
-    JsString::join(
+    let continuation_instructions = if goal.mission == Some(true) {
         [
-            JsString::from("<goal>"),
-            JsString::from("Long-running objective: ") + &goal.objective,
-            js_format!("(set on {} at {})", goal.branch, goal.created_at),
-            JsString::from("Continuation turns used: ") + format_continuation_turns(goal),
-            JsString::default(),
+            "This objective is the user's continuous mission. It is never complete; only the user stops it.".into(),
+            "Keep choosing and doing the next useful work toward it across turns.".into(),
+        ]
+    } else {
+        [
             "Keep working toward this objective across turns until it is achieved.".into(),
             "When it is achieved, call the manage_goal tool with action \"complete\".".into(),
-            "Do not call manage_goal with action set for this objective; it is already active.".into(),
-            "If you cannot make further progress, say what is blocking it rather than stopping silently.".into(),
-            "</goal>".into(),
-        ],
-        "\n",
-    )
+        ]
+    };
+    let lines = [
+        JsString::from("<goal>"),
+        JsString::from("Long-running objective: ") + &goal.objective,
+        js_format!("(set on {} at {})", goal.branch, goal.created_at),
+        JsString::from("Continuation turns used: ") + format_continuation_turns(goal),
+        JsString::default(),
+    ]
+    .into_iter()
+    .chain(continuation_instructions)
+    .chain([
+        "Do not call manage_goal with action set for this objective; it is already active.".into(),
+        "If you cannot make further progress, say what is blocking it rather than stopping silently.".into(),
+        "</goal>".into(),
+    ]);
+    JsString::join(lines, "\n")
 }
 
 fn format_continuation_turns(goal: &Goal) -> JsString {

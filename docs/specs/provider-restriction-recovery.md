@@ -3,7 +3,7 @@
 Frozen sources: `core/provider-restriction-recovery.ts` and `core/agent-session-restriction-recovery.ts` at the [common pin](../porting/source-lock.json).
 
 - Advisory requests require nonblank original request and refusal text, preserve evidence without truncation, and reject JSON contexts beyond 8000 UTF-16 units.
-- Forward the caller's signal to the shared Supervisor requester, timeout 45000ms, one attempt. Cancellation before or after the requester blocks recovery.
+- Forward the caller's signal to the shared Supervisor requester with the pinned 900000ms timeout and one request. Cancellation before or after the requester blocks recovery.
 - Accept only strict blocked/rescope objects. Reject normalized original-task repetitions and non-substring authorization quotes. Supervisor advice grants no execution permission.
 - Format the literal tool-free main-model validation prompt, including text-only failure evidence and the full proposal.
 - Validation requires normal stop, no nonempty error or tool content, strict four-field JSON, exact task equality and a nonblank exact authorization quote for allowed decisions. Denials retain their reason.

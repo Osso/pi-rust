@@ -1,11 +1,15 @@
 //! Differential: supervisor response parsing against the pinned TypeScript module.
 
 use crate::shared_oracle as oracle;
-pub(crate) use oracle::TsOracle;
 use pi_js_compat::js_json::{JsObject, JsString};
 
-use pi_coding_agent::core::session_control_db::{SupervisorRequestKind, SupervisorResponse};
-use pi_coding_agent::supervisor::service::{parse_supervisor_response, parse_supervisor_response_with_payload};
+use pi_coding_agent::core::session_control_db::{
+    SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse,
+};
+use pi_coding_agent::supervisor::service::{
+    SUPERVISOR_REQUEST_POLICY, build_supervisor_prompt, parse_supervisor_response,
+    parse_supervisor_response_with_payload,
+};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsValue as Value;
 
@@ -13,6 +17,84 @@ const SOURCE_MODULE: &str = "packages/coding-agent/src/supervisor/service.ts";
 
 fn stringify_supervisor_response(response: &SupervisorResponse) -> String {
     json::stringify_lossless(&json::to_value(response).expect("Supervisor response serializes"))
+}
+
+#[test]
+fn request_policy_and_prompts_match_the_pinned_typescript_module() {
+    let prompt_cases = [
+        (
+            "approval",
+            SupervisorRequestKind::ApprovalReview,
+            json!({"toolName":"read","input":{"path":"README.md"}}),
+        ),
+        (
+            "goal-set",
+            SupervisorRequestKind::GoalSetReview,
+            json!({"currentObjective":"ship","proposedObjective":"test"}),
+        ),
+        (
+            "goal-idle",
+            SupervisorRequestKind::GoalIdleReview,
+            json!({"objective":"finish","openQuestions":[]}),
+        ),
+        (
+            "goal-completion",
+            SupervisorRequestKind::GoalCompletionReview,
+            json!({"objective":"finish","userMessages":["ship"]}),
+        ),
+        (
+            "question",
+            SupervisorRequestKind::Question,
+            json!({"questions":[{"question":"Which runner?"}]}),
+        ),
+        (
+            "advisory",
+            SupervisorRequestKind::SupervisorAdvisory,
+            json!({"question":"Is this safe?"}),
+        ),
+    ];
+    let mut cases = vec![json!({"kind":"policy","name":"policy"})];
+    let mut actual = vec![json!({"name":"policy","value":SUPERVISOR_REQUEST_POLICY})];
+    for (name, kind, payload) in prompt_cases {
+        let payload = payload.as_object().expect("request payload object").clone();
+        let request = SupervisorRequest {
+            id: 7,
+            sender_session_id: "session-7".into(),
+            project_id: "pi".into(),
+            kind: kind.clone(),
+            payload: payload.clone(),
+            deadline_at: "2026-11-15T01:20:00.000Z".into(),
+            status: SupervisorRequestStatus::Claimed,
+            created_at: "2026-11-15T01:05:00.000Z".into(),
+            claimed_at: Some("2026-11-15T01:05:01.000Z".into()),
+            claim_token: Some("claim-7".into()),
+            completed_at: None,
+            response: None,
+            reply_to: None,
+        };
+        cases.push(json!({
+            "kind":"prompt",
+            "name":name,
+            "request":{
+                "deadlineAt":request.deadline_at.clone(),
+                "kind":kind.clone(),
+                "payload":Value::Object(payload.clone()),
+                "projectId":request.project_id.clone(),
+                "senderSessionId":request.sender_session_id.clone(),
+            }
+        }));
+        actual.push(json!({"name":name,"value":build_supervisor_prompt(&request)}));
+    }
+    let mut ts = oracle::TsOracle::spawn("coding-agent-supervisor-service-oracle.ts", SOURCE_MODULE);
+    let expected = ts.request(&json!({"id": 1, "operation": "supervisor", "cases": cases}));
+    assert_eq!(expected["ok"], Value::Bool(true), "{expected:?}");
+    assert_eq!(
+        actual,
+        expected["output"]["results"]
+            .as_array()
+            .expect("source results")
+            .clone()
+    );
 }
 
 #[test]

@@ -1,5 +1,7 @@
 // Process-local integration fixtures; process-sensitive fixtures keep standalone targets.
 
+pub static SUPERVISOR_CLIENT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[path = "export_terminal.rs"]
 pub mod export_terminal;
 
@@ -62,8 +64,6 @@ pub mod rpc_jsonl_errors;
 pub mod rpc_types;
 #[path = "supervisor_client.rs"]
 pub mod supervisor_client;
-#[path = "supervisor_client_cancellation.rs"]
-pub mod supervisor_client_cancellation;
 
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]

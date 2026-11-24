@@ -17,17 +17,11 @@ fn non_console_commands_are_not_handled() {
     assert_eq!(parse_resident_console_args(&[]), Ok(None));
     assert_eq!(parse_resident_console_args(&args(&["--help"])), Ok(None));
     assert_eq!(parse_resident_console_args(&args(&["--supervisors"])), Ok(None));
+    assert_eq!(parse_resident_console_args(&args(&["--supervisor"])), Ok(None));
 }
 
 #[test]
-fn service_flags_map_to_their_services() {
-    assert_eq!(
-        parse_resident_console_args(&args(&["--supervisor"])),
-        Ok(Some(ResidentConsoleCommand {
-            service: ResidentConsoleService::Supervisor,
-            initial_prompt: None,
-        }))
-    );
+fn architect_flag_maps_to_its_service() {
     assert_eq!(
         parse_resident_console_args(&args(&["--architect"])),
         Ok(Some(ResidentConsoleCommand {
@@ -46,21 +40,10 @@ fn prompt_parts_are_joined_and_trimmed() {
             initial_prompt: Some("hello world".to_owned()),
         }))
     );
-    assert_eq!(
-        parse_resident_console_args(&args(&["--supervisor", "   "])),
-        Ok(Some(ResidentConsoleCommand {
-            service: ResidentConsoleService::Supervisor,
-            initial_prompt: None,
-        }))
-    );
 }
 
 #[test]
 fn normal_cli_flags_are_rejected_with_the_service_name() {
-    assert_eq!(
-        parse_resident_console_args(&args(&["--supervisor", "prompt", "--model", "x"])),
-        Err("--supervisor cannot be combined with normal Pi CLI flags".into())
-    );
     assert_eq!(
         parse_resident_console_args(&args(&["--architect", "-l"])),
         Err("--architect cannot be combined with normal Pi CLI flags".into())
@@ -69,7 +52,7 @@ fn normal_cli_flags_are_rejected_with_the_service_name() {
 
 fn snapshot(cwd: &str, branch: Vec<SessionEntry>) -> ResidentConsoleSnapshot<SessionEntry> {
     ResidentConsoleSnapshot {
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         session_id: "session-1".into(),
         cwd: cwd.into(),
         generation: 7,
@@ -105,11 +88,11 @@ fn rendered(console: &ResidentConsoleUi) -> String {
 fn console_renders_the_header_and_snapshot_branch() {
     init_theme_once();
     let console = ResidentConsoleUi::new(
-        ResidentConsoleService::Supervisor,
+        ResidentConsoleService::Architect,
         &snapshot("/tmp/project", vec![user_entry("hello from snapshot")]),
     );
     let output = rendered(&console);
-    assert!(output.contains("supervisor resident console"), "{output}");
+    assert!(output.contains("architect resident console"), "{output}");
     assert!(output.contains("/tmp/project · pid 7"), "{output}");
     assert!(output.contains("hello from snapshot"), "{output}");
 }
@@ -149,7 +132,7 @@ fn console_skips_duplicate_turn_guard_messages() {
 #[test]
 fn console_removes_duplicate_turn_assistant_messages() {
     init_theme_once();
-    let console = ResidentConsoleUi::new(ResidentConsoleService::Supervisor, &snapshot("/tmp", Vec::new()));
+    let console = ResidentConsoleUi::new(ResidentConsoleService::Architect, &snapshot("/tmp", Vec::new()));
     let assistant = json!({
         "role": "assistant",
         "content": [{ "type": "text", "text": "same answer" }],
@@ -178,26 +161,6 @@ fn console_removes_duplicate_turn_assistant_messages() {
         ),
     });
     assert!(!rendered(&console).contains("same answer"));
-}
-
-#[test]
-fn console_renders_supervisor_response_tool_results_as_plain_text() {
-    init_theme_once();
-    let console = ResidentConsoleUi::new(ResidentConsoleService::Supervisor, &snapshot("/tmp", Vec::new()));
-    let message = serde_json::from_value(json!({
-        "role": "toolResult",
-        "toolCallId": "call-1",
-        "toolName": "supervisor_response",
-        "content": [{ "type": "text", "text": "decision recorded" }],
-        "isError": false,
-        "timestamp": 5,
-    }))
-    .expect("tool result");
-    console.handle_event(ResidentConsoleEvent::MessageStart {
-        message,
-        runtime_message_marker: None,
-    });
-    assert!(rendered(&console).contains("decision recorded"));
 }
 
 #[test]
@@ -239,7 +202,7 @@ fn console_header_keeps_lone_surrogates_from_the_snapshot_cwd() {
     init_theme_once();
     let mut lone = snapshot("/tmp/", Vec::new());
     lone.cwd = JsString::from_utf16(vec![0x2f, 0x77, 0xd800]);
-    let console = ResidentConsoleUi::new(ResidentConsoleService::Supervisor, &lone);
+    let console = ResidentConsoleUi::new(ResidentConsoleService::Architect, &lone);
     let header = console
         .render(80)
         .into_iter()

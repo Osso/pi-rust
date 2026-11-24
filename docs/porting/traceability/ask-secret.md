@@ -53,6 +53,10 @@ Revisions and invalidation: `/tmp/repin-baseline-triage-ledger.md`.
 Owned callback arguments follow the existing native-owned-value approval; JS
 mutation-through-retained callback references is not a separate native API.
 
+## Re-pin 258073c32 audit
+
+The TS delta changes import ordering and formatting only. It adds no runtime behavior; the existing schema, process, UI, and persistence proofs remain applicable.
+
 ## Final checkpoint evidence
 
 At `0929b3053` (includes requested parent `561184afa`), the five tool/UI/file

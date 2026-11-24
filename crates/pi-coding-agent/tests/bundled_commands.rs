@@ -4,18 +4,28 @@ use crate::shared_bundled as bundled;
 use crate::shared_extensions as support;
 use pi_js_compat::js_json::JsString;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::TextOrImageContent;
 use pi_coding_agent::core::extensions::types::{
     CustomMessageContent, ExtensionEvent, MessageDelivery, NotifyType, SessionShutdownEvent, SessionStartEvent,
-    SessionStartReason, ThinkingLevelSelectEvent,
+    SessionStartReason, SessionTreeEvent, ThinkingLevelSelectEvent,
 };
 use pi_coding_agent::core::extensions::{Extension, ExtensionRuntime, create_extension_runtime};
 use pi_coding_agent::core::system_prompt::BuildSystemPromptOptions;
 use pi_js_compat::js_json as json;
+
+async fn load_exit(runtime: &ExtensionRuntime, cwd: &str) -> Extension {
+    support::extension(runtime, cwd, "<first-party:exit-command>", |pi| {
+        pi_coding_agent::bundled_extensions::exit_command::exit_command_extension(pi).expect("exit command")
+    })
+    .await
+}
 
 async fn load_loop(runtime: &ExtensionRuntime, cwd: &str) -> Extension {
     support::extension(runtime, cwd, "<first-party:loop>", |pi| {
@@ -59,6 +69,36 @@ fn text(result: &pi_agent_core::AgentToolResult) -> JsString {
         panic!("text result");
     };
     text.text.clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn exit_command_requests_one_graceful_shutdown() {
+    let runtime = create_extension_runtime();
+    let extension = load_exit(&runtime, "/repo").await;
+    let shutdown_count = Arc::new(AtomicUsize::new(0));
+    let shutdown_calls = Arc::clone(&shutdown_count);
+    let mut context_actions = support::context_actions();
+    context_actions.shutdown = Arc::new(move || {
+        shutdown_calls.fetch_add(1, Ordering::SeqCst);
+    });
+    let mut harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    harness
+        .runner
+        .bind_core(support::actions(), context_actions, None)
+        .unwrap();
+    let command = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("exit"))
+        .expect("exit command")
+        .handler
+        .clone();
+
+    command("ignored args".into(), harness.command_context())
+        .await
+        .expect("graceful shutdown");
+
+    assert_eq!(shutdown_count.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -264,6 +304,102 @@ async fn loop_shutdown_clears_timer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn loop_command_preserves_prompt_spacing_and_newlines() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let command = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("loop"))
+        .expect("loop command")
+        .handler
+        .clone();
+    let prompt = JsString::from("\n    Check exact  spacing\n  ");
+
+    command(JsString::from("1s ") + &prompt, harness.command_context())
+        .await
+        .expect("start loop");
+    tokio::time::advance(std::time::Duration::from_millis(1_000)).await;
+    tokio::task::yield_now().await;
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, CustomMessageContent::Text(prompt));
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_tool_preserves_prompt_spacing_and_newlines() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let loop_tool = tool(&extension, "loop");
+    let prompt = JsString::from("  print(\"ready\")\n");
+    let result = (loop_tool.execute)(
+        "loop-call".to_owned(),
+        json!({"action": "start", "intervalSeconds": 1, "prompt": prompt.clone()}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .expect("start loop");
+    assert_eq!(
+        result.details.as_ref().expect("details")["prompt"].as_string(),
+        Some(&prompt)
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(1_000)).await;
+    tokio::task::yield_now().await;
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, CustomMessageContent::Text(prompt));
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_rejects_intervals_above_node_timer_limit() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let command = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("loop"))
+        .expect("loop command")
+        .handler
+        .clone();
+
+    command("720h review".into(), harness.command_context())
+        .await
+        .expect("invalid interval command");
+    assert_eq!(
+        harness.ui.last_notification(),
+        Some((
+            JsString::from(
+                "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)"
+            ),
+            Some(NotifyType::Error)
+        ))
+    );
+    let result = (tool(&extension, "loop").execute)(
+        "loop-call".to_owned(),
+        json!({"action": "start", "intervalSeconds": 2_592_000, "prompt": "review"}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .expect("invalid interval tool result");
+    assert_eq!(
+        text(&result),
+        "intervalSeconds must be between 1 and 2147483 (about 24.8 days)."
+    );
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    assert!(harness.actions.messages.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn loop_command_reports_usage_and_missing_prompt() {
     let runtime = create_extension_runtime();
     let extension = load_loop(&runtime, "/repo").await;
@@ -282,7 +418,9 @@ async fn loop_command_reports_usage_and_missing_prompt() {
     assert_eq!(
         harness.ui.last_notification(),
         Some((
-            JsString::from("Usage: /loop <interval> <prompt> | /loop status | /loop stop"),
+            JsString::from(
+                "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)"
+            ),
             Some(NotifyType::Error)
         ))
     );
@@ -395,7 +533,7 @@ async fn fast_ultra_adds_service_tier_until_disabled() {
     assert_eq!(
         harness
             .runner
-            .emit_before_provider_request(json!({"model": "test-model"}))
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
             .await,
         json!({"model": "test-model", "service_tier": "ultrafast"})
     );
@@ -406,7 +544,7 @@ async fn fast_ultra_adds_service_tier_until_disabled() {
     assert_eq!(
         harness
             .runner
-            .emit_before_provider_request(json!({"model": "test-model"}))
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
             .await,
         json!({"model": "test-model"})
     );
@@ -446,6 +584,58 @@ async fn fast_rejects_unsupported_providers() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn fast_supports_custom_responses_relays_but_not_other_providers_or_apis() {
+    for (provider, api, supported) in [
+        ("proxy", "openai-completions", false),
+        ("proxy", "openai-responses", true),
+        ("openai", "openai-responses", false),
+    ] {
+        let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
+        let runtime = create_extension_runtime();
+        let extension = load_fast(&runtime, "/repo", &authority).await;
+        let mut model = test_model(false);
+        model.provider = provider.to_owned();
+        model.api = api.to_owned();
+        model.id = "gpt-6.2-sol".to_owned();
+        let mut options = HarnessOptions::new("/repo");
+        options.model = Some(model.clone());
+        let harness = build_harness(extension.clone(), runtime, options).await;
+        let command = extension
+            .read()
+            .commands
+            .get(&JsString::from("fast"))
+            .expect("fast command")
+            .handler
+            .clone();
+
+        command("on".into(), harness.command_context())
+            .await
+            .expect("enable fast mode");
+        if supported {
+            assert_eq!(
+                harness.ui.last_notification(),
+                Some((JsString::from("Fast mode: on"), Some(NotifyType::Info)))
+            );
+            assert_eq!(
+                harness
+                    .runner
+                    .emit_before_provider_request(json!({"model": "gpt-6.2-sol"}), model)
+                    .await,
+                json!({"model": "gpt-6.2-sol", "service_tier": "priority"})
+            );
+        } else {
+            assert_eq!(
+                harness.ui.last_notification(),
+                Some((
+                    JsString::from("Fast mode requires a Codex provider"),
+                    Some(NotifyType::Warning)
+                ))
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn fast_skips_non_object_payload_without_losing_mode() {
     let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
     let runtime = create_extension_runtime();
@@ -465,7 +655,10 @@ async fn fast_skips_non_object_payload_without_losing_mode() {
         .expect("on");
 
     assert_eq!(
-        harness.runner.emit_before_provider_request(json!("unexpected")).await,
+        harness
+            .runner
+            .emit_before_provider_request(json!("unexpected"), test_model(true))
+            .await,
         json!("unexpected")
     );
     assert_eq!(
@@ -505,7 +698,7 @@ async fn fast_shares_authority_and_blocks_child_commands() {
     assert_eq!(
         child
             .runner
-            .emit_before_provider_request(json!({"model": "test-model"}))
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
             .await,
         json!({"model": "test-model", "service_tier": "priority"})
     );
@@ -568,6 +761,50 @@ async fn fast_restores_persisted_and_configured_modes() {
     assert_eq!(
         authority.service_tier(),
         Some(pi_coding_agent::bundled_extensions::codex_fast::FastServiceTier::Priority)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn fast_restores_mode_from_a_compacted_ancestor() {
+    let temp = tempfile::tempdir().expect("temporary session directory");
+    let cwd = JsString::from(temp.path().to_str().expect("UTF-8 test path"));
+    let entry_type = JsString::from("codex-fast-mode");
+    let session =
+        bundled::compacted_session_with_custom_entry(&cwd, &entry_type, Some(json!({"serviceTier": "ultrafast"})));
+    let branch = session.lock().unwrap().get_branch(None);
+    assert!(branch.iter().all(|entry| {
+        !matches!(
+            entry.known().as_deref(),
+            Some(pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom))
+                if custom.custom_type == "codex-fast-mode"
+        )
+    }));
+
+    let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
+    let runtime = create_extension_runtime();
+    let extension = load_fast(&runtime, &cwd.to_utf8().expect("UTF-8 test path"), &authority).await;
+    let mut model = test_model(true);
+    model.id = "gpt-6-sol".to_owned();
+    let mut options = HarnessOptions::new(&cwd.to_utf8().expect("UTF-8 test path"));
+    options.model = Some(model.clone());
+    options.session_manager = session;
+    let harness = build_harness(extension, runtime, options).await;
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Resume,
+        previous_session_file: None,
+    });
+    harness.runner.emit(&mut event).await;
+
+    assert_eq!(
+        authority.service_tier(),
+        Some(pi_coding_agent::bundled_extensions::codex_fast::FastServiceTier::Ultrafast)
+    );
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(json!({"model": "gpt-6-sol"}), model)
+            .await,
+        json!({"model": "gpt-6-sol", "service_tier": "ultrafast"})
     );
 }
 
@@ -804,6 +1041,64 @@ async fn effort_restores_mode_from_branch() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
+    let temp = tempfile::tempdir().expect("temporary session directory");
+    let cwd = JsString::from(temp.path().to_str().expect("UTF-8 test path"));
+    let entry_type = JsString::from("multi-agent-mode");
+    let session = bundled::compacted_session_with_custom_entry(&cwd, &entry_type, Some(json!({"mode": "disabled"})));
+    let branch = session.lock().unwrap().get_branch(None);
+    assert!(branch.iter().all(|entry| {
+        !matches!(
+            entry.known().as_deref(),
+            Some(pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom))
+                if custom.custom_type == "multi-agent-mode"
+        )
+    }));
+
+    let runtime = create_extension_runtime();
+    let extension = load_effort(&runtime, &cwd.to_utf8().expect("UTF-8 test path")).await;
+    let mut options = HarnessOptions::new(&cwd.to_utf8().expect("UTF-8 test path"));
+    options.model = Some(test_model(true));
+    options.thinking_level = ThinkingLevel::Ultra;
+    options.session_manager = session;
+    let harness = build_harness(extension, runtime, options).await;
+    *harness.actions.active_tools.lock().unwrap() =
+        vec!["spawn_agent".to_owned(), "rename_agent".to_owned(), "read".to_owned()];
+
+    let mut start = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Resume,
+        previous_session_file: None,
+    });
+    harness.runner.emit(&mut start).await;
+    assert_eq!(*harness.thinking.lock().unwrap(), ThinkingLevel::Max);
+    assert_eq!(harness.actions.active_tools.lock().unwrap().as_slice(), ["read"]);
+    let prompt = harness
+        .runner
+        .emit_before_agent_start(
+            &JsString::from("continue"),
+            None,
+            &JsString::from("base"),
+            BuildSystemPromptOptions::default(),
+        )
+        .await
+        .expect("before_agent_start result");
+    assert_eq!(prompt.system_prompt.expect("system prompt"), "base");
+
+    *harness.thinking.lock().unwrap() = ThinkingLevel::Ultra;
+    *harness.actions.active_tools.lock().unwrap() =
+        vec!["spawn_agent".to_owned(), "rename_agent".to_owned(), "read".to_owned()];
+    let mut tree = ExtensionEvent::SessionTree(SessionTreeEvent {
+        new_leaf_id: None,
+        old_leaf_id: None,
+        summary_entry: None,
+        from_extension: None,
+    });
+    harness.runner.emit(&mut tree).await;
+    assert_eq!(*harness.thinking.lock().unwrap(), ThinkingLevel::Max);
+    assert_eq!(harness.actions.active_tools.lock().unwrap().as_slice(), ["read"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn effort_ultra_activates_proactive_and_maps_thinking() {
     let runtime = create_extension_runtime();
     let extension = load_effort(&runtime, "/repo").await;
@@ -959,4 +1254,136 @@ async fn effort_status_dims_only_the_prefix() {
             ""
         ))
     );
+}
+
+struct ViewedThinkingTarget {
+    model: pi_ai::types::Model,
+    level: std::sync::Mutex<ThinkingLevel>,
+    registry: Arc<pi_coding_agent::core::model_registry::ModelRegistry>,
+}
+
+impl pi_coding_agent::core::extensions::types::SessionMutationTarget for ViewedThinkingTarget {
+    fn model(&self) -> Option<pi_ai::types::Model> {
+        Some(self.model.clone())
+    }
+
+    fn thinking_level(&self) -> ThinkingLevel {
+        *self.level.lock().unwrap()
+    }
+
+    fn set_model(
+        &self,
+        _model: pi_ai::types::Model,
+    ) -> pi_coding_agent::core::extensions::types::BoxFuture<
+        'static,
+        Result<bool, pi_coding_agent::core::extensions::types::HandlerError>,
+    > {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn set_thinking_level(
+        &self,
+        level: ThinkingLevel,
+    ) -> Result<(), pi_coding_agent::core::extensions::types::HandlerError> {
+        *self.level.lock().unwrap() = level;
+        Ok(())
+    }
+}
+
+impl pi_coding_agent::core::extensions::types::ViewedSessionMutationTarget for ViewedThinkingTarget {
+    fn cycle_model(
+        &self,
+        _direction: pi_coding_agent::core::agent_session::CycleDirection,
+    ) -> pi_coding_agent::core::extensions::types::BoxFuture<
+        'static,
+        Result<
+            Option<pi_coding_agent::core::agent_session::ModelCycleResult>,
+            pi_coding_agent::core::extensions::types::HandlerError,
+        >,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn set_model_with_thinking_level(
+        &self,
+        _model: pi_ai::types::Model,
+        _thinking_level: Option<ThinkingLevel>,
+    ) -> pi_coding_agent::core::extensions::types::BoxFuture<
+        'static,
+        Result<bool, pi_coding_agent::core::extensions::types::HandlerError>,
+    > {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn model_registry(&self) -> Arc<pi_coding_agent::core::model_registry::ModelRegistry> {
+        Arc::clone(&self.registry)
+    }
+
+    fn scoped_models(&self) -> Vec<pi_coding_agent::core::model_resolver::ScopedModel> {
+        Vec::new()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn effort_uses_owner_thinking_level_when_command_targets_a_viewed_child() {
+    let runtime = create_extension_runtime();
+    let extension = load_effort(&runtime, "/repo").await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(test_model(true));
+    let harness = build_harness(extension.clone(), runtime, options).await;
+    let concrete_target = Arc::new(ViewedThinkingTarget {
+        model: test_model(true),
+        level: std::sync::Mutex::new(ThinkingLevel::High),
+        registry: support::model_registry().await,
+    });
+    let target: Arc<dyn pi_coding_agent::core::extensions::types::ViewedSessionMutationTarget> =
+        concrete_target.clone();
+    let resolver: pi_coding_agent::core::extensions::types::ViewedSessionMutationTargetResolver = {
+        let target = Arc::clone(&target);
+        Arc::new(move || Ok(Some(Arc::clone(&target))))
+    };
+    let viewed_context = pi_coding_agent::core::extensions::ExtensionCommandContext {
+        context: harness
+            .command_context()
+            .context
+            .with_viewed_session_mutation_target(resolver),
+    };
+    let multi_agent = extension
+        .read()
+        .commands
+        .get(&JsString::from("multi-agent"))
+        .expect("multi-agent command")
+        .handler
+        .clone();
+    let effort = extension
+        .read()
+        .commands
+        .get(&JsString::from("effort"))
+        .expect("effort command")
+        .handler
+        .clone();
+
+    multi_agent("disabled".into(), viewed_context.clone())
+        .await
+        .expect("disable main delegation");
+    harness.actions.entries.lock().unwrap().clear();
+    effort("ultra".into(), viewed_context.clone())
+        .await
+        .expect("set viewed child's effort");
+
+    assert_eq!(target.thinking_level(), ThinkingLevel::Ultra);
+    assert_eq!(*harness.thinking.lock().unwrap(), ThinkingLevel::Off);
+    assert!(harness.actions.entries.lock().unwrap().is_empty());
+    assert_eq!(
+        harness.ui.last_notification(),
+        Some((JsString::from("Effort: ultra"), Some(NotifyType::Info)))
+    );
+
+    *concrete_target.level.lock().unwrap() = ThinkingLevel::Ultra;
+    *harness.thinking.lock().unwrap() = ThinkingLevel::High;
+    multi_agent("disabled".into(), viewed_context)
+        .await
+        .expect("disable mode while viewing child");
+    assert_eq!(target.thinking_level(), ThinkingLevel::Ultra);
+    assert_eq!(*harness.thinking.lock().unwrap(), ThinkingLevel::High);
 }

@@ -12,13 +12,13 @@ use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::core::event_bus::EventBus;
 use pi_coding_agent::core::extensions::types::{
-    BoxFuture, CloseTranscriptHandler, ExtensionEvent, HandlerError, NotifyType, SessionShutdownEvent,
-    SessionShutdownReason,
+    BoxFuture, CloseTranscriptHandler, ExtensionEvent, ExtensionMode, HandlerError, NotifyType, SessionShutdownEvent,
+    SessionShutdownReason, SessionStartEvent, SessionStartReason,
 };
 use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, read_session_metadata, write_session_metadata,
 };
-use pi_coding_agent::core::session_manager::{SessionManager, SetMetadataControlDbPathOptions};
+use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, SetMetadataControlDbPathOptions};
 use pi_js_compat::js_json as json;
 use support::{Calls, Harness, RecordingUi, calls_json};
 use tempfile::TempDir;
@@ -406,6 +406,47 @@ async fn debug_matches_typescript() {
 }
 
 #[tokio::test]
+async fn t3_code_delegates_approval_only_in_rpc_mode() {
+    const ENV_NAME: &str = "T3_PI_MCP_EXTENSION_PATH";
+    const EXTENSION_PATH: &str = "/repo/extensions/t3-mcp";
+
+    let previous = pi_js_compat::process_env::get(ENV_NAME);
+    pi_js_compat::process_env::set(ENV_NAME, EXTENSION_PATH);
+
+    let ui = Arc::new(RecordingUi::default());
+    let tui_harness = Harness::load("/tmp", Arc::clone(&ui), |api| {
+        pi_coding_agent::bundled_extensions::t3_code::t3_code_extension(api)
+    })
+    .await;
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Startup,
+        previous_session_file: None,
+    });
+    tui_harness.runner.emit(&mut event).await;
+    assert_eq!(tui_harness.extension.read().tool_approval_authority, None);
+
+    let mut rpc_harness = Harness::load("/tmp", ui, |api| {
+        pi_coding_agent::bundled_extensions::t3_code::t3_code_extension(api)
+    })
+    .await;
+    rpc_harness.runner.set_ui_context(None, ExtensionMode::Rpc);
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Startup,
+        previous_session_file: None,
+    });
+    rpc_harness.runner.emit(&mut event).await;
+    assert_eq!(
+        rpc_harness.extension.read().tool_approval_authority,
+        Some(EXTENSION_PATH.into())
+    );
+
+    match previous {
+        Some(value) => pi_js_compat::process_env::set(ENV_NAME, &value),
+        None => pi_js_compat::process_env::remove(ENV_NAME),
+    }
+}
+
+#[tokio::test]
 async fn registers_all_small_extensions_under_source_ids() {
     let mut registry = pi_coding_agent::core::extensions::loader::ExtensionRegistry::new();
     pi_coding_agent::bundled_extensions::register_small_extensions(
@@ -439,6 +480,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:docs-tree-context>",
         "<first-party:default-footer>",
         "<first-party:effort>",
+        "<first-party:exit-command>",
         "<first-party:loop>",
         "<first-party:run-plan>",
         "<first-party:safe>",
@@ -447,6 +489,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:session-autoname>",
         "<first-party:self-restart>",
         "<first-party:session-id>",
+        "<first-party:t3-code>",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -461,7 +504,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         )
         .await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(extensions.len(), 23);
+    assert_eq!(extensions.len(), 25);
     let tool_names: Vec<String> = extensions
         .iter()
         .flat_map(|extension| extension.read().tools.keys().cloned().collect::<Vec<_>>())
@@ -497,6 +540,7 @@ async fn registers_all_small_extensions_under_source_ids() {
             "debug",
             "multi-agent",
             "effort",
+            "exit",
             "loop",
             "run-plan",
             "safe",
@@ -570,6 +614,25 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         .unwrap();
     let session_path = manager.get_session_file().unwrap().clone();
     let session_id = manager.get_session_id().to_owned();
+    let mut child_manager = SessionManager::create(
+        &JsString::from(cwd),
+        Some(&JsString::from(cwd)),
+        Some(NewSessionOptions {
+            parent_session: Some(session_path.clone()),
+            is_subagent: true,
+            subagent_name: Some("Worker".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    child_manager
+        .set_metadata_control_db_path(Some(&JsString::from(&db)), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    child_manager.persist_for_recovery().unwrap();
+    let child_session_path = child_manager.get_session_file().unwrap().to_utf8().unwrap();
+    let child_session_id = child_manager.get_session_id().to_utf8().unwrap();
+    drop(child_manager);
+    let child_session_path_value = JsString::from(child_session_path.as_str());
     let manager = Arc::new(Mutex::new(manager));
 
     let store = Arc::new(MultiAgentStore::new(Default::default()));
@@ -577,7 +640,7 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         "id":"worker","displayName":"Worker","agentType":"explore","lifecycle":"running","revision":1,
         "createdAt":"2026-10-21T00:00:00.000Z","updatedAt":"2026-10-21T00:00:00.000Z","cwd":"/tmp",
         "permission":{"policy":"on-request","narrowed":true},
-        "transcript":{"sessionId":"worker-session","path":"/tmp/worker-session.jsonl"}
+        "transcript":{"sessionId":child_session_id,"path":child_session_path}
     }))
     .unwrap();
     store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
@@ -591,6 +654,8 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         }]
     }));
     assert_eq!(frozen["ok"], pi_js_compat::js_json::JsValue::Bool(true), "{frozen:?}");
+    assert!(std::path::Path::new(&child_session_path).exists());
+    assert!(read_session_metadata(&db, &child_session_path_value).unwrap().is_some());
 
     let ui = Arc::new(RecordingUi::default());
     *ui.confirmed.lock().unwrap() = true;
@@ -656,6 +721,7 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
     );
     assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
     assert!(std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+    assert!(std::path::Path::new(&child_session_path).exists());
 
     let close_transcript: CloseTranscriptHandler = Arc::new(|| Box::pin(async {}));
     let mut event = ExtensionEvent::SessionShutdown(SessionShutdownEvent {
@@ -666,6 +732,9 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
     runner.emit(&mut event).await;
     drop(subscription);
     assert!(!std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+    assert!(!std::path::Path::new(&child_session_path).exists());
+    assert!(read_session_metadata(&db, &session_path).unwrap().is_none());
+    assert!(read_session_metadata(&db, &child_session_path_value).unwrap().is_none());
 }
 
 #[tokio::test]

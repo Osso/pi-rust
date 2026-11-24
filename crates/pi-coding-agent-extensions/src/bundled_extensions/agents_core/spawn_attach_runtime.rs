@@ -16,12 +16,14 @@ use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::{OwnedLifecycleCommandInput, PrepareChildCommandInput};
 use crate::core::model_resolver::find_exact_model_reference_match;
 use crate::core::multi_agent_store::{
-    AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, MultiAgentStore, SpawnAgent,
+    AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, ExploreConsultationReservation,
+    MultiAgentStore, SpawnAgent, is_active_lifecycle,
 };
 use crate::core::runtime_process::is_process_identity_alive;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
-use crate::core::session_manager::{SessionInfo, SessionManager};
+use crate::core::session_manager::SessionManager;
 
+use super::attach_session_lookup::{AttachSessionInfo, find_attach_sessions_by_id, read_stored_session_model};
 use super::control_runtime::OwnedAgentRuntime;
 use super::dispatch_runtime::{
     ActiveAgentDispatches, BackgroundSessionHandles, StartToolDispatchInput, WaitingDesktopNotificationHandles,
@@ -33,11 +35,15 @@ use super::session_factories::{
 };
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentDispatchInput, ChildAgentSession,
-    ChildAgentSessionFactory, SpawnContext, empty_agent, is_child_agent_runtime, is_in_flight_lifecycle,
+    ChildAgentSessionFactory, SpawnContext, empty_agent, is_child_agent_runtime, is_explore_consultation,
+    is_in_flight_lifecycle, mark_explore_consultation,
 };
 use super::tool_results::tool_result;
 
 const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from where it left off without asking the user any further questions. Resume directly from the saved session context.";
+const ACTIVE_EXPLORE_CONSULTATION_ERROR: &str = "This child already has an active explore consultation.";
+const EXPLORE_CONSULTATION_TYPE_ERROR: &str = "Child agents can only spawn explore consultations.";
+const EXPLORE_CONSULTATION_PARENT_ERROR: &str = "Explore consultations must belong to the requesting child.";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +116,11 @@ pub struct SpawnAgentRuntimeInput<'a> {
     pub _marker: std::marker::PhantomData<&'a ()>,
 }
 
+struct ConsultationAdmission {
+    parent_id: Option<JsString>,
+    reservation: Option<ExploreConsultationReservation>,
+}
+
 struct ValidSpawnInput {
     active_tool_call_id: Option<String>,
     create_child_session: ChildAgentSessionFactory,
@@ -119,6 +130,8 @@ struct ValidSpawnInput {
     handles: Option<BackgroundSessionHandles>,
     ownerships: Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
     params: SpawnAgentParams,
+    consultation_parent: Option<JsString>,
+    consultation_reservation: Option<ExploreConsultationReservation>,
     store: Arc<MultiAgentStore>,
     waiting_desktop_notifications: WaitingDesktopNotificationHandles,
 }
@@ -150,8 +163,8 @@ pub struct ResolvedAgentProfile {
 }
 
 pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolResult, HandlerError> {
-    let valid = match validate_spawn_input(input)? {
-        SpawnValidation::Valid(valid) => valid,
+    let mut valid = match validate_spawn_input(input)? {
+        SpawnValidation::Valid(valid) => *valid,
         SpawnValidation::Error(result) => return Ok(*result),
     };
     let prepared = match prepare_spawn(&valid)? {
@@ -169,7 +182,26 @@ pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolR
         SpawnCommit::Rejected(result) => return Ok(*result),
     };
     record_runtime_ownership(&valid, &committed);
-    dispatch_spawned_agent(&valid, committed)
+    let (result, dispatched_agent_id) = dispatch_spawned_agent(&valid, committed)?;
+    drop(valid.consultation_reservation.take());
+    wait_for_consultation_dispatch(&valid, &dispatched_agent_id).await?;
+    Ok(result)
+}
+
+async fn wait_for_consultation_dispatch(input: &ValidSpawnInput, agent_id: &JsString) -> Result<(), HandlerError> {
+    if input.consultation_parent.is_none() {
+        return Ok(());
+    }
+    let dispatch = input
+        .dispatches
+        .lock()
+        .map_err(|_| HandlerError::new("Explore consultation dispatch state is unavailable"))?
+        .get(agent_id)
+        .cloned();
+    if let Some(dispatch) = dispatch {
+        dispatch.await.map_err(HandlerError::new)?;
+    }
+    Ok(())
 }
 
 enum SpawnValidation {
@@ -179,6 +211,10 @@ enum SpawnValidation {
 
 fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValidation, HandlerError> {
     let params = require_spawn_agent_params(&input.params)?;
+    let ConsultationAdmission {
+        parent_id: consultation_parent,
+        reservation: consultation_reservation,
+    } = reserve_consultation_admission(&input.store, &input.ctx, &params)?;
     if let Some(unavailable) = validate_spawn_availability(&input, &params) {
         return Ok(SpawnValidation::Error(Box::new(unavailable)));
     }
@@ -197,6 +233,8 @@ fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValida
         handles: input.handles,
         ownerships: input.ownerships,
         params,
+        consultation_parent,
+        consultation_reservation,
         store: input.store,
         waiting_desktop_notifications: input.waiting_desktop_notifications,
     })))
@@ -222,13 +260,90 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))
 }
 
+fn reserve_consultation_admission(
+    store: &Arc<MultiAgentStore>,
+    ctx: &ExtensionContext,
+    params: &SpawnAgentParams,
+) -> Result<ConsultationAdmission, HandlerError> {
+    let Some(parent_id) = require_consultation_parent(store, ctx, params)? else {
+        return Ok(ConsultationAdmission {
+            parent_id: None,
+            reservation: None,
+        });
+    };
+    let active = store
+        .list_active_agents()
+        .into_iter()
+        .any(|agent| agent.parent_id.as_ref() == Some(&parent_id) && is_explore_consultation(&agent));
+    if active {
+        return Err(HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR));
+    }
+    let reservation = store
+        .reserve_explore_consultation(&parent_id)
+        .map_err(|error| HandlerError::new(error.message))?
+        .ok_or_else(|| HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR))?;
+    Ok(ConsultationAdmission {
+        parent_id: Some(parent_id),
+        reservation: Some(reservation),
+    })
+}
+
+fn require_consultation_parent(
+    store: &MultiAgentStore,
+    ctx: &ExtensionContext,
+    params: &SpawnAgentParams,
+) -> Result<Option<JsString>, HandlerError> {
+    let Some(parent) = require_active_consultation_parent(store, ctx)? else {
+        return Ok(None);
+    };
+    validate_consultation_request(params, &parent)?;
+    Ok(Some(parent.id))
+}
+
+fn require_active_consultation_parent(
+    store: &MultiAgentStore,
+    ctx: &ExtensionContext,
+) -> Result<Option<AgentSnapshot>, HandlerError> {
+    if !is_child_agent_runtime(ctx)? {
+        return Ok(None);
+    }
+    let Some(parent_id) = ctx.multi_agent_agent_id()? else {
+        return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
+    };
+    let Some(parent) = store.get_agent(&parent_id) else {
+        return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
+    };
+    let requester_is_unavailable = is_explore_consultation(&parent)
+        || !is_active_lifecycle(parent.lifecycle)
+        || parent.lifecycle == AgentLifecycle::Cancelling;
+    if requester_is_unavailable {
+        return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
+    }
+    Ok(Some(parent))
+}
+
+fn validate_consultation_request(params: &SpawnAgentParams, parent: &AgentSnapshot) -> Result<(), HandlerError> {
+    if !params
+        .agent_type
+        .as_ref()
+        .is_some_and(|agent_type| agent_type.trim() == "explore")
+    {
+        return Err(HandlerError::new(EXPLORE_CONSULTATION_TYPE_ERROR));
+    }
+    if params
+        .parent_id
+        .as_ref()
+        .is_some_and(|requested_parent| requested_parent != &parent.id)
+    {
+        return Err(HandlerError::new(EXPLORE_CONSULTATION_PARENT_ERROR));
+    }
+    Ok(())
+}
+
 fn validate_spawn_availability(
     input: &SpawnAgentRuntimeInput<'_>,
     params: &SpawnAgentParams,
 ) -> Option<AgentToolResult> {
-    if is_child_agent_runtime(&input.ctx).unwrap_or(false) {
-        return Some(spawn_error(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, &params.prompt));
-    }
     if let Some(factory) = input.create_child_session.as_ref()
         && is_production_child_session_factory(factory)
     {
@@ -290,10 +405,13 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
         ))));
     };
     let model = spawn_model_metadata(&profile, &input.ctx)?;
-    let prepared = coordinator
+    let mut prepared = coordinator
         .prepare_child(&PrepareChildCommandInput {
             spawn: SpawnAgent {
-                parent_id: input.params.parent_id.clone(),
+                parent_id: input
+                    .consultation_parent
+                    .clone()
+                    .or_else(|| input.params.parent_id.clone()),
                 display_name,
                 agent_type,
                 origin: None,
@@ -316,10 +434,19 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
             result: None,
         })
         .map_err(|error| HandlerError::new(error.message()))?;
+    if input.consultation_parent.is_some() {
+        mark_explore_consultation(&mut prepared);
+    }
     let context = match input.params.context.as_deref() {
         Some("fresh") => SpawnContext::Fresh,
         Some("inherit") => SpawnContext::Inherit,
-        _ => profile.context.unwrap_or(SpawnContext::Inherit),
+        _ => profile.context.unwrap_or_else(|| {
+            if input.consultation_parent.is_some() {
+                SpawnContext::Fresh
+            } else {
+                SpawnContext::Inherit
+            }
+        }),
     };
     Ok(PrepareResult::Prepared(Box::new(PreparedSpawn {
         abort_controller: pi_js_compat::abort::AbortController::default(),
@@ -445,7 +572,10 @@ fn record_runtime_ownership(input: &ValidSpawnInput, committed: &CommittedSpawn)
         .insert(committed.running_agent.id.clone(), Arc::clone(&committed.runtime));
 }
 
-fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> Result<AgentToolResult, HandlerError> {
+fn dispatch_spawned_agent(
+    input: &ValidSpawnInput,
+    spawn: CommittedSpawn,
+) -> Result<(AgentToolResult, JsString), HandlerError> {
     let restore_generation = input.store.get_restore_generation();
     let store = Arc::clone(&input.store);
     let factory = input.create_child_session.clone();
@@ -478,16 +608,20 @@ fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> Res
         waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
     });
     release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &agent.id);
-    Ok(tool_result(
-        JsString::from("Spawned ")
-            + &agent.display_name
-            + js_format!(
-                " ({}) [type: {}, context: {}]",
-                agent.id,
-                agent.agent_type,
-                context_name(spawn.spawn.prepared.context)
-            ),
-        json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
+    let dispatched_agent_id = agent.id.clone();
+    Ok((
+        tool_result(
+            JsString::from("Spawned ")
+                + &agent.display_name
+                + js_format!(
+                    " ({}) [type: {}, context: {}]",
+                    agent.id,
+                    agent.agent_type,
+                    context_name(spawn.spawn.prepared.context)
+                ),
+            json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
+        ),
+        dispatched_agent_id,
     ))
 }
 
@@ -635,8 +769,11 @@ fn create_attached_agent(
         .filter(|value| !value.is_empty())
         .or_else(|| target.name.clone())
         .unwrap_or_else(|| JsString::from("Session ") + &target.session_id);
-    let model = resolve_configured_agent_profile(&agent_type, ctx)?
-        .and_then(|profile| profile.model_metadata)
+    let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
+    let control_db_path = ctx.control_db_path()?;
+    let stored_model = read_stored_session_model(control_db_path.as_ref(), &target.path)?;
+    let model = stored_model
+        .or(profile_model)
         .or_else(|| parent.as_ref().and_then(|parent| parent.model.clone()));
     let attached = coordinator
         .create_attachment(&SpawnAgent {
@@ -729,8 +866,11 @@ fn load_attach_session_target(
         let restored_path = match control_db_path.as_ref() {
             Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
                 .map_err(|error| HandlerError::new(error.message().clone()))?,
-            None => path,
+            None => path.clone(),
         };
+        if std::fs::metadata(pi_js_compat::js_json::encode_node_utf8(&restored_path)).is_err() {
+            return Ok(Err(js_format!("Could not attach session: no transcript at {}.", path)));
+        }
         let session = SessionManager::open(&restored_path, Some(&session_dir), None)
             .map_err(|error| HandlerError::new(error.message().clone()))?;
         let path = session.get_session_file().unwrap_or(&restored_path).clone();
@@ -750,13 +890,21 @@ fn load_attach_session_target(
         }));
     }
     let control_db_path = ctx.control_db_path()?;
-    let local_sessions = SessionManager::list(&ctx.cwd()?, Some(&session_dir), None, control_db_path.as_ref())
-        .map_err(|error| HandlerError::new(error.to_string()))?;
-    let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
-        .map_err(|error| HandlerError::new(error.to_string()))?;
-    let mut sessions = local_sessions;
-    sessions.extend(all_sessions);
-    let sessions = dedupe_sessions_by_path(sessions);
+    let sessions = if let Some(session_id) = selectors.2.as_ref() {
+        find_attach_sessions_by_id(session_id, Some(&session_dir), control_db_path.as_ref())?
+    } else {
+        let local_sessions = SessionManager::list(&ctx.cwd()?, Some(&session_dir), None, control_db_path.as_ref())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        dedupe_sessions_by_path(
+            local_sessions
+                .into_iter()
+                .chain(all_sessions)
+                .map(AttachSessionInfo::from)
+                .collect(),
+        )
+    };
     Ok(
         match find_matching_session(&sessions, selectors.0.as_ref(), selectors.2.as_ref()) {
             SessionMatch::Found(session) => Ok(session_info_to_target(session)),
@@ -769,13 +917,13 @@ fn load_attach_session_target(
 }
 
 enum SessionMatch<'a> {
-    Found(&'a SessionInfo),
+    Found(&'a AttachSessionInfo),
     Ambiguous(JsString),
     NotFound,
 }
 
-fn dedupe_sessions_by_path(sessions: Vec<SessionInfo>) -> Vec<SessionInfo> {
-    let mut deduped: indexmap::IndexMap<JsString, SessionInfo> = indexmap::IndexMap::new();
+fn dedupe_sessions_by_path(sessions: Vec<AttachSessionInfo>) -> Vec<AttachSessionInfo> {
+    let mut deduped: indexmap::IndexMap<JsString, AttachSessionInfo> = indexmap::IndexMap::new();
     for session in sessions {
         deduped.insert(session.path.clone(), session);
     }
@@ -783,16 +931,16 @@ fn dedupe_sessions_by_path(sessions: Vec<SessionInfo>) -> Vec<SessionInfo> {
 }
 
 fn find_matching_session<'a>(
-    sessions: &'a [SessionInfo],
+    sessions: &'a [AttachSessionInfo],
     name: Option<&JsString>,
     session_id: Option<&JsString>,
 ) -> SessionMatch<'a> {
     if let Some(session_id) = session_id {
         return find_matching_session_id(sessions, session_id);
     }
-    let matches: Vec<&SessionInfo> = sessions
+    let matches: Vec<&AttachSessionInfo> = sessions
         .iter()
-        .filter(|session| session.name.as_ref().map(JsString::from).as_ref() == name)
+        .filter(|session| session.name.as_ref() == name)
         .collect();
     if matches.len() > 1 {
         return SessionMatch::Ambiguous(name.cloned().unwrap_or_else(|| "name".into()));
@@ -803,15 +951,15 @@ fn find_matching_session<'a>(
     }
 }
 
-fn find_matching_session_id<'a>(sessions: &'a [SessionInfo], session_id: &JsString) -> SessionMatch<'a> {
-    let exact: Vec<&SessionInfo> = sessions.iter().filter(|session| session.id == *session_id).collect();
+fn find_matching_session_id<'a>(sessions: &'a [AttachSessionInfo], session_id: &JsString) -> SessionMatch<'a> {
+    let exact: Vec<&AttachSessionInfo> = sessions.iter().filter(|session| session.id == *session_id).collect();
     if exact.len() > 1 {
         return SessionMatch::Ambiguous(session_id.into());
     }
     if let Some(session) = exact.first() {
         return SessionMatch::Found(session);
     }
-    let prefix: Vec<&SessionInfo> = sessions
+    let prefix: Vec<&AttachSessionInfo> = sessions
         .iter()
         .filter(|session| session.id.starts_with(session_id))
         .collect();
@@ -824,7 +972,7 @@ fn find_matching_session_id<'a>(sessions: &'a [SessionInfo], session_id: &JsStri
     }
 }
 
-fn session_info_to_target(session: &SessionInfo) -> AttachSessionTarget {
+fn session_info_to_target(session: &AttachSessionInfo) -> AttachSessionTarget {
     AttachSessionTarget {
         cwd: session.cwd.clone(),
         name: session.name.clone(),

@@ -12,6 +12,7 @@ use crate::core::extensions::types::{
     BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi, ExtensionCommandContext,
     ExtensionContext, HandlerError, NotifyType, SessionTreeEvent, ThinkingLevelSelectEvent,
 };
+use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 use crate::modes::interactive::theme::ThemeColor;
 
@@ -21,12 +22,13 @@ const POLICY_START: &str = "<multi_agent_mode>";
 const POLICY_END: &str = "</multi_agent_mode>";
 
 const PROACTIVE_POLICY: &str = "Proactive multi-agent delegation is active. Use sub-agents when parallel work would materially improve speed or quality. This mode remains active until a later multi-agent mode message changes it.";
-const SUBAGENT_TOOLS: [&str; 10] = [
+const SUBAGENT_TOOLS: [&str; 11] = [
     "spawn_agent",
     "list_agents",
     "attach_session_agent",
     "wait_agent",
     "close_agent",
+    "rename_agent",
     "steer_agent",
     "agent_viewer",
     "send_agent_message",
@@ -124,9 +126,10 @@ fn clear_editor(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
 }
 
 fn restore_delegation_mode(state: &DelegationState, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-    state.set_mode(MultiAgentMode::Proactive);
     let session_manager = ctx.session_manager()?;
-    for entry in session_manager.get_branch(None) {
+    let history = read_session_history_reverse(session_manager.get_branch(None), session_manager.get_session_file());
+    for entry in history {
+        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();
         let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
             continue;
@@ -144,7 +147,9 @@ fn restore_delegation_mode(state: &DelegationState, ctx: &ExtensionContext) -> R
             continue;
         };
         state.set_mode(mode);
+        return Ok(());
     }
+    state.set_mode(MultiAgentMode::Proactive);
     Ok(())
 }
 
@@ -273,8 +278,8 @@ fn set_delegation_mode(
     state: &DelegationState,
     mode: MultiAgentMode,
 ) -> Result<(), HandlerError> {
-    if mode == MultiAgentMode::Disabled && ctx.get_thinking_level()? == ThinkingLevel::Ultra {
-        ctx.set_thinking_level(ThinkingLevel::Max)?;
+    if mode == MultiAgentMode::Disabled && pi.get_thinking_level()? == ThinkingLevel::Ultra {
+        pi.set_thinking_level(ThinkingLevel::Max)?;
     }
     apply_delegation_mode(pi, ctx, state, mode)?;
     ctx.ui()?.notify(
@@ -352,6 +357,9 @@ fn restore_and_update_delegation_mode(
         return Ok(());
     }
     restore_delegation_mode(state, ctx)?;
+    if state.mode() == MultiAgentMode::Disabled && pi.get_thinking_level()? == ThinkingLevel::Ultra {
+        pi.set_thinking_level(ThinkingLevel::Max)?;
+    }
     update_delegation_tools(pi, state)?;
     update_delegation_status(ctx, state)
 }
@@ -362,11 +370,12 @@ fn set_effort(
     state: &DelegationState,
     effort: ThinkingLevel,
 ) -> Result<(), HandlerError> {
-    let activates_proactive_delegation = effort == ThinkingLevel::Ultra && !is_child_runtime(ctx)?;
+    ctx.set_thinking_level(effort)?;
+    let activates_proactive_delegation =
+        effort == ThinkingLevel::Ultra && !is_child_runtime(ctx)? && pi.get_thinking_level()? == ThinkingLevel::Ultra;
     if activates_proactive_delegation {
         apply_delegation_mode(pi, ctx, state, MultiAgentMode::Proactive)?;
     }
-    ctx.set_thinking_level(effort)?;
     let label = if activates_proactive_delegation {
         "ultra (max + active)".to_owned()
     } else {

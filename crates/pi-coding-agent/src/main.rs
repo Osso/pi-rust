@@ -136,7 +136,7 @@ pub struct MainOptions {
     pub extension_factories: Vec<InlineExtension>,
 }
 
-/// Every `<first-party:...>` factory registered by `main.ts`, in source order.
+/// Rust first-party factories in pinned-source order for implemented entries.
 pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "approval-controls",
     "ask-secret",
@@ -161,6 +161,7 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "bwrap",
     "pyrun",
     "loop",
+    "supervisor-session",
     "run-plan",
     "safe",
     "spec-validation",
@@ -1784,7 +1785,7 @@ fn reject_invalid_standalone_worker_startup(args: &[String]) -> bool {
     if parsed.no_supervisor != Some(true) {
         return false;
     }
-    let requests_console = args.iter().any(|arg| arg == "--supervisor" || arg == "--architect");
+    let requests_console = args.iter().any(|arg| arg == "--architect");
     let has_errors = parsed
         .diagnostics
         .iter()
@@ -1837,14 +1838,6 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         crate::architect::run_architect_service().await?;
         return Ok(None);
     }
-    if args.len() == 1 && args[0] == "supervisor" {
-        load_openrouter_catalog_at_startup()
-            .await
-            .map_err(CallbackError::from)?;
-        crate::supervisor::run_supervisor_service().await?;
-        return Ok(None);
-    }
-
     reset_timings(TimingLabel::Main);
     let package_command_extension_factories = options.extension_factories.clone();
     let offline_mode = offline_mode_from_env(args);
