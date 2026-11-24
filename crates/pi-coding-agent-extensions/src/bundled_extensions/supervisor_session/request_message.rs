@@ -299,7 +299,6 @@ mod tests {
     use super::*;
     use crate::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme};
     use pi_ai::types::{TextContent, TextOrImageContent};
-    use pi_tui::tui::Component;
 
     fn test_theme() -> Theme {
         let colors = REQUIRED_COLORS
@@ -312,7 +311,7 @@ mod tests {
     #[test]
     fn formats_request_fields_and_hides_private_payload_fields() {
         let prompt = JsString::from(
-            "Supervisor instructions\n\nRequest:\n{\"kind\":\"goal_idle_review\",\"projectId\":\"pi\",\"senderSessionId\":\"01a1dc13-c862\",\"deadlineAt\":\"2026-11-15T01:20:00.000Z\",\"payload\":{\"objective\":\"Ship the relay\\nwith tests\",\"userMessages\":[\"secret chat line\"],\"recentTools\":[{\"toolName\":\"bash\",\"isError\":false}]}}",
+            "Supervisor instructions\nRequest:\n{\"kind\":\"goal_idle_review\",\"projectId\":\"pi\",\"senderSessionId\":\"01a1dc13-c862\",\"deadlineAt\":\"2026-11-15T01:20:00.000Z\",\"payload\":{\"objective\":\"Ship the relay\\nwith tests\",\"userMessages\":[\"secret chat line\"],\"recentTools\":[{\"toolName\":\"bash\",\"isError\":false}]}}",
         );
 
         let display = format_supervisor_request_prompt(&prompt);
@@ -338,7 +337,7 @@ mod tests {
     #[test]
     fn formats_question_options_as_nested_bullets() {
         let prompt = JsString::from(
-            "Policy\n\nRequest:\n{\"kind\":\"question\",\"payload\":{\"blocking\":true,\"questions\":[{\"question\":\"Which runner?\",\"options\":[{\"label\":\"vitest\"}]}]}}",
+            "Policy\nRequest:\n{\"kind\":\"question\",\"payload\":{\"blocking\":true,\"questions\":[{\"question\":\"Which runner?\",\"options\":[{\"label\":\"vitest\"}]}]}}",
         );
 
         let display = format_supervisor_request_prompt(&prompt);
@@ -362,7 +361,7 @@ mod tests {
 
     #[test]
     fn preserves_instruction_and_raw_request_when_json_is_invalid() {
-        let display = format_supervisor_request_prompt(&"Policy\n\nRequest:\n{invalid".into());
+        let display = format_supervisor_request_prompt(&"Policy\nRequest:\n{invalid".into());
         assert_eq!(display.instructions, "Policy");
         assert_eq!(display.title, DEFAULT_TITLE);
         assert_eq!(display.body, "{invalid");
@@ -374,7 +373,7 @@ mod tests {
         let message = CustomMessageValue {
             custom_type: "supervisor_request".into(),
             content: CustomMessageContent::Text(
-                "Policy\n\nRequest:\n{\"kind\":\"approval_review\",\"payload\":{\"toolName\":\"read\"}}".into(),
+                "Policy\nRequest:\n{\"kind\":\"approval_review\",\"payload\":{\"toolName\":\"read\"}}".into(),
             ),
             display: true,
             details: None,
