@@ -527,7 +527,7 @@ impl<'de> Deserialize<'de> for PackageFilter {
 #[serde(untagged)]
 pub enum PackageSource {
     Name(JsString),
-    Filter(PackageFilter),
+    Filter(Box<PackageFilter>),
 }
 
 const PACKAGE_SOURCE_MISMATCH: &str = "data did not match any variant of untagged enum PackageSource";
@@ -544,6 +544,7 @@ fn package_source_from_value(value: &Value) -> Result<PackageSource, &'static st
     match value {
         Value::String(name) => Ok(PackageSource::Name(name.clone())),
         Value::Object(_) => js_json::from_value(value)
+            .map(Box::new)
             .map(PackageSource::Filter)
             .map_err(|_| PACKAGE_SOURCE_MISMATCH),
         _ => Err(PACKAGE_SOURCE_MISMATCH),

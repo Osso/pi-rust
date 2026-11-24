@@ -698,13 +698,13 @@ impl ResourceList {
     fn ensure_filter(package: &mut PackageSource) -> &mut PackageFilter {
         if matches!(package, PackageSource::Name(_)) {
             let source = package.source().clone();
-            *package = PackageSource::Filter(PackageFilter {
+            *package = PackageSource::Filter(Box::new(PackageFilter {
                 source,
                 ..Default::default()
-            });
+            }));
         }
         match package {
-            PackageSource::Filter(filter) => filter,
+            PackageSource::Filter(filter) => filter.as_mut(),
             PackageSource::Name(_) => unreachable!("converted above"),
         }
     }
