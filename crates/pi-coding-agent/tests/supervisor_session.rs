@@ -313,7 +313,7 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
 
     let blocked = harness
         .runner
-        .emit_tool_call(&mut tool_call_event("supervisor_response"))
+        .emit_tool_gates(&mut tool_call_event("supervisor_response"))
         .await
         .unwrap()
         .unwrap();
@@ -327,14 +327,14 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
     assert!(
         harness
             .runner
-            .emit_tool_call(&mut tool_call_event("read"))
+            .emit_tool_gates(&mut tool_call_event("read"))
             .await
             .unwrap()
             .is_none()
     );
     let blocked_bash = harness
         .runner
-        .emit_tool_call(&mut tool_call_event("bash"))
+        .emit_tool_gates(&mut tool_call_event("bash"))
         .await
         .unwrap()
         .unwrap();
@@ -347,7 +347,7 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
     assert!(
         harness
             .runner
-            .emit_tool_call(&mut tool_call_event("supervisor_response"))
+            .emit_tool_gates(&mut tool_call_event("supervisor_response"))
             .await
             .unwrap()
             .is_none()
@@ -365,7 +365,7 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
     );
     let blocked_after_turn = harness
         .runner
-        .emit_tool_call(&mut tool_call_event("supervisor_response"))
+        .emit_tool_gates(&mut tool_call_event("supervisor_response"))
         .await
         .unwrap()
         .unwrap();
@@ -381,7 +381,7 @@ async fn other_session_keeps_its_tools_and_does_not_start_the_supervisor_server(
     assert!(
         harness
             .runner
-            .emit_tool_call(&mut tool_call_event("bash"))
+            .emit_tool_gates(&mut tool_call_event("bash"))
             .await
             .unwrap()
             .is_none()
