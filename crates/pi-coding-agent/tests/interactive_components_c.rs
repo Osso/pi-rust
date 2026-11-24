@@ -1141,6 +1141,28 @@ fn armin_animates_and_renders_message() {
 }
 
 #[test]
+fn armin_advances_once_per_due_poll_after_a_delay() {
+    theme();
+    let renders = std::rc::Rc::new(std::cell::Cell::new(0));
+    let render_count = renders.clone();
+    let mut component = ArminComponent::new(std::rc::Rc::new(move || render_count.set(render_count.get() + 1)));
+    let first_deadline = component.next_deadline().expect("animation is scheduled");
+    let delayed_now = first_deadline + std::time::Duration::from_secs(3);
+
+    assert!(component.poll(delayed_now));
+    assert_eq!(renders.get(), 1);
+    assert!(component.is_running());
+
+    let frame_interval = if component.effect() == "glitch" {
+        std::time::Duration::from_secs_f64(1.0 / 60.0)
+    } else {
+        std::time::Duration::from_secs_f64(1.0 / 30.0)
+    };
+    assert_eq!(component.next_deadline(), Some(first_deadline + frame_interval));
+    component.dispose();
+}
+
+#[test]
 fn daxnuts_advances_once_per_due_poll_after_a_delay() {
     const MAX_TICKS: usize = 25;
     const LATE_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
