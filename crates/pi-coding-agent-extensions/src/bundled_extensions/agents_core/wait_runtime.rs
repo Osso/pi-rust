@@ -615,6 +615,10 @@ mod tracked_read_failure_tests {
             .unwrap();
         }
         drop(db);
+        let tracked_ids = agents.iter().map(|agent| agent.id.clone()).collect::<Vec<_>>();
+        let stored_agents = read_multi_agent_agents(&db_path, &session_path, &tracked_ids).unwrap();
+        assert_eq!(stored_agents.len(), agents.len(), "fixture agents must be persisted");
+        assert!(stored_agents.iter().all(|agent| !is_active_lifecycle(agent.lifecycle)));
         for _ in 0..16 {
             agents.reverse();
             let watcher = WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
