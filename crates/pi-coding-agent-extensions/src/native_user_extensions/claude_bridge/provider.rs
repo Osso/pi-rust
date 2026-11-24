@@ -260,6 +260,13 @@ impl BridgeProvider {
                     .any(|id| results.contains(id))
         });
         if let Some(owner) = owner {
+            let cursor = context.messages.len();
+            self.sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_mut()
+                .map_err(|error| error.clone())?
+                .advance_cursor(&session_key, cursor);
             owner
                 .sender
                 .send(QueryCommand::Resume { sender, context })

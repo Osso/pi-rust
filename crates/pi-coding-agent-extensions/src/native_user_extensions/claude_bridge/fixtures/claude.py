@@ -258,6 +258,15 @@ elif text == "tool-order-round-trip":
         response_pairs.append([mcp_response["id"], mcp_response["result"]["content"][0]["text"]])
     with open(".fixture-tool-response-order.json", "w", encoding="utf-8") as result_file:
         json.dump(response_pairs, result_file)
+    with open(".fixture-tool-order-responses-ready", "w", encoding="ascii") as marker:
+        marker.write("ready")
+    import time
+    for _ in range(1000):
+        if os.path.exists(".fixture-tool-order-release"):
+            break
+        time.sleep(0.005)
+    else:
+        raise RuntimeError("test did not release the tool-order query")
     answer("order complete", "order-final-msg")
     send({"type": "result", "subtype": "success"})
 elif text == "image-prompt":

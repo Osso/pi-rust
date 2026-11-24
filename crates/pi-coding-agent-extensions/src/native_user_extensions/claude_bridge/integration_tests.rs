@@ -637,7 +637,8 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
         Tool::new("read", "Read fixture", serde_json::json!({"type":"object"})),
         Tool::new("write", "Write fixture", serde_json::json!({"type":"object"})),
     ]);
-    let options = options(&dir);
+    let mut options = options(&dir);
+    options.stream.session_id = Some("tool-order-session".into());
     let first = bridge
         .stream(model(&config), context.clone(), Some(options.clone()))
         .unwrap()
@@ -657,6 +658,15 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     })
     .await
     .expect("both MCP calls must be parked before Pi returns their results");
+    let session_key = JsString::from("tool-order-session");
+    bridge
+        .sessions
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .record(&session_key, "12345678".to_owned(), 1, dir.path())
+        .unwrap();
 
     context.messages.push(Message::Assistant(Box::new(first)));
     for (tool_call_id, tool_name, text) in [
@@ -676,12 +686,27 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
             timestamp: 3.0,
         }));
     }
-    let output = bridge
-        .stream(model(&config), context, Some(options))
-        .unwrap()
-        .result()
-        .await
-        .unwrap();
+    let continuation = bridge.stream(model(&config), context, Some(options)).unwrap();
+    let responses_ready = dir.path().join(".fixture-tool-order-responses-ready");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !responses_ready.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("fixture receives both tool results before query completion");
+    let cursor = js_json::stringify_lossless(
+        &bridge
+            .sessions
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .debug_shared_session(&session_key),
+    );
+    std::fs::write(dir.path().join(".fixture-tool-order-release"), "release").unwrap();
+    assert_eq!(cursor, r#"{"sessionId":"12345678","cursor":5}"#);
+    let output = continuation.result().await.unwrap();
     assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
     let response_pairs: Vec<Vec<String>> =
         serde_json::from_slice(&std::fs::read(dir.path().join(".fixture-tool-response-order.json")).unwrap()).unwrap();
