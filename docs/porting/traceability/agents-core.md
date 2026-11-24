@@ -8,7 +8,7 @@ The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter
 
 | Current TypeScript module | Rust mapping | Behavioral proof |
 | --- | --- | --- |
-| `contracts.ts` | `shared.rs`, `registration.rs`, `runtime.rs`, `session_factories.rs`, `wait_runtime.rs` | `registration_metadata_matches_the_pinned_typescript_registration`; factory/runtime/wait tests below |
+| `contracts.ts` | `shared.rs`, `registration.rs`, `runtime.rs`, `session_factories.rs`, `wait_runtime.rs` | `registration_metadata_matches_the_pinned_typescript_registration`; factory/runtime/wait tests below. The deterministic oracle now imports helpers from their current split modules and no longer tests the removed `errorResult` helper. |
 | `dispatch-pipeline.ts` | `dispatch_runtime.rs`, `lifecycle_runtime.rs` | `parent_child_drains_runtime_coordination_after_a_consultation_finishes`; terminal-outbox, cancellation, dispatch and waiting-notification tests below |
 | `dispatch.ts` | `spawn_attach_runtime.rs`, `dispatch_runtime.rs` | `child_can_start_one_explore_consultation_and_retry_after_it_finishes`; completed/cancelling requester rejection; background/profile/spawn tests below |
 | `messaging.ts` | `mailbox_runtime.rs`, `session_message_route.rs` | `send_agent_message_rejects_completed_direct_child_without_queueing`; `main_route_rejects_attached_child_session_and_keeps_direct_child_delivery`; reciprocal store/IPC proofs linked above |
@@ -16,7 +16,7 @@ The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter
 | `session-factories.ts` | `session_factories.rs`, `spawn_attach_runtime.rs` | factory suite; `explore_consultation_rejects_forced_write_and_process_tools`; fresh/attached prompt-template tests |
 | `wait.ts` | `wait_runtime.rs`, `dispatch_runtime.rs` | wait behavior suite; terminal-outbox projection, aborted notice, consultation isolation, thread-ID reciprocal/filter, performance and ordered-wake tests below |
 
-The source extraction itself adds no separate Rust boundary. The changed TypeScript behavior is represented in the mapped Rust modules; persistence and IPC claims continue to use their reciprocal proofs, not this lighter module audit.
+The source extraction itself adds no separate Rust boundary. The changed TypeScript behavior is represented in the mapped Rust modules; persistence and IPC claims continue to use their reciprocal proofs, not this lighter module audit. The current-pin differential resolves `validateGoalObjective`, tool results and runtime registration from their extracted source modules rather than treating `runtime.ts` as the old aggregator.
 
 ## Re-pin delta: `control.ts` and close-all IPC (258073c32)
 
