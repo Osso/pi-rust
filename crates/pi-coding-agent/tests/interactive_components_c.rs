@@ -374,7 +374,7 @@ fn assistant_renders_length_stop_with_hidden_thinking_label() {
 }
 
 #[test]
-fn assistant_renders_each_nonempty_hidden_thinking_slot() {
+fn assistant_collapses_consecutive_hidden_thinking_slots() {
     theme();
     let message = assistant_message(
         vec![
@@ -389,7 +389,7 @@ fn assistant_renders_each_nonempty_hidden_thinking_slot() {
     let rendered = plain(&component.render(80));
     assert_eq!(
         (rendered.len() - rendered.replace("Thinking...", "").len()) / "Thinking...".len(),
-        2
+        1
     );
     assert!(rendered.contains("answer"));
 }
