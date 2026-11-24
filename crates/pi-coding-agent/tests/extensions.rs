@@ -317,7 +317,8 @@ async fn dispatch(temp_dir: &str) -> Value {
             exclude_from_context: false,
             cwd: JsString::from(temp_dir.to_owned()),
         })
-        .await;
+        .await
+        .expect("dispatch scenario user_bash handler succeeds");
     let user_bash = user_bash.map(|result| match result.result {
         Some(result) => json!({"result": result}),
         None => json!({}),

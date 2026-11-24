@@ -25,6 +25,33 @@ use crate::utils::paths::resolve_path;
 use super::extension_runtime::ExtensionRuntime;
 use super::types::*;
 
+fn is_valid_user_bash_event_result(result: &UserBashEventResult) -> bool {
+    match (&result.operations, &result.result) {
+        (Some(_), None) => true,
+        (None, Some(result)) => is_valid_user_bash_result(result),
+        _ => false,
+    }
+}
+
+fn is_valid_user_bash_result(result: &JsValue) -> bool {
+    if !result.is_object() {
+        return false;
+    }
+    if !matches!(result.get("output"), Some(JsValue::String(_))) {
+        return false;
+    }
+    if !matches!(result.get("exitCode"), None | Some(JsValue::Number(_))) {
+        return false;
+    }
+    if !matches!(result.get("cancelled"), Some(JsValue::Bool(_))) {
+        return false;
+    }
+    if !matches!(result.get("truncated"), Some(JsValue::Bool(_))) {
+        return false;
+    }
+    matches!(result.get("fullOutputPath"), None | Some(JsValue::String(_)))
+}
+
 fn lock_settings(settings: &Mutex<SettingsManager>) -> std::sync::MutexGuard<'_, SettingsManager> {
     settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -1568,7 +1595,7 @@ impl ExtensionRunner {
         Ok(None)
     }
 
-    pub async fn emit_user_bash(&self, event: &UserBashEvent) -> Option<UserBashEventResult> {
+    pub async fn emit_user_bash(&self, event: &UserBashEvent) -> Result<Option<UserBashEventResult>, HandlerError> {
         let ctx = self.create_context();
         for extension in &self.extensions {
             let mut callback_index = 0;
@@ -1577,14 +1604,25 @@ impl ExtensionRunner {
                 registration.handlers.user_bash.get(callback_index).cloned()
             } {
                 callback_index += 1;
-                match handler.call(event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => return Some(handler_result),
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "user_bash", error),
+                let result = match handler.call(event.clone(), ctx.clone()).await {
+                    Ok(Some(result)) => result,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        self.emit_handler_error(extension, "user_bash", error.clone());
+                        return Err(error);
+                    }
+                };
+                if is_valid_user_bash_event_result(&result) {
+                    return Ok(Some(result));
                 }
+                let error = HandlerError::new(
+                    "Invalid user_bash handler result: return undefined for local execution or exactly one valid { operations } or { result } object",
+                );
+                self.emit_handler_error(extension, "user_bash", error.clone());
+                return Err(error);
             }
         }
-        None
+        Ok(None)
     }
 
     pub async fn emit_context(
