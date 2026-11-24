@@ -29,6 +29,16 @@ struct PeriodicHarness {
 
 impl PeriodicHarness {
     async fn load(root: &Path, mode: ExtensionMode, store: Option<Arc<MultiAgentStore>>, tools: &[&str]) -> Self {
+        Self::load_with_dispatch_result(root, mode, store, tools, true).await
+    }
+
+    async fn load_with_dispatch_result(
+        root: &Path,
+        mode: ExtensionMode,
+        store: Option<Arc<MultiAgentStore>>,
+        tools: &[&str],
+        dispatched: bool,
+    ) -> Self {
         let cwd = root.to_str().expect("UTF-8 test path");
         let runtime = shared_extensions::runtime();
         let extension = shared_extensions::extension(&runtime, cwd, "<test:periodic-checks>", |api: &ExtensionApi| {
@@ -49,11 +59,13 @@ impl PeriodicHarness {
                     calls.push(params);
                     calls.len() - 1
                 };
-                if let Some(store) = &spawned_agents {
-                    publish_audit_agent(store, AgentLifecycle::Running, ordinal);
+                if dispatched {
+                    if let Some(store) = &spawned_agents {
+                        publish_audit_agent(store, AgentLifecycle::Running, ordinal);
+                    }
                 }
             }
-            Box::pin(async { Ok(dispatched_tool_result()) })
+            Box::pin(async move { Ok(spawn_agent_tool_result(dispatched)) })
         });
         let mut context = shared_extensions::context_actions();
         let context_store = store.clone();
@@ -303,6 +315,44 @@ async fn only_supported_main_runtime_with_store_and_both_tools_arms() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn failed_manual_spawn_reports_context_and_releases_the_lock_without_moving_deadline() {
+    let directory = project_with_checklist(60);
+    let harness = PeriodicHarness::load_with_dispatch_result(
+        directory.path(),
+        ExtensionMode::Tui,
+        Some(Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()))),
+        &["spawn_agent", "send_agent_message"],
+        false,
+    )
+    .await;
+    harness.start(SessionStartReason::Startup).await.unwrap();
+    harness.command("status").await.unwrap();
+    let original_status = harness.last_notice();
+
+    harness.command("run").await.unwrap();
+    assert_eq!(harness.call_count(), 1, "manual dispatch starts before yielding");
+    assert_eq!(harness.last_notice(), "Periodic audit starting");
+    harness.advance(0).await;
+    let error = harness.last_notice();
+    let parent_session_id = harness
+        .runner
+        .create_context()
+        .session_manager()
+        .unwrap()
+        .get_session_id()
+        .clone();
+    assert!(error.contains("spawn_agent failed"));
+    assert!(error.contains(&pi_js_compat::js_json::encode_node_utf8(&parent_session_id)));
+    assert!(error.contains(&directory.path().join("periodic-checks.md").display().to_string()));
+    assert!(error.contains("Policy refused audit"));
+
+    harness.command("status").await.unwrap();
+    assert_eq!(harness.last_notice(), original_status);
+    harness.command("run").await.unwrap();
+    assert_eq!(harness.call_count(), 2, "a failed spawn releases the pending lock");
+}
+
+#[tokio::test(start_paused = true)]
 async fn restart_keeps_the_countdown_from_the_latest_audit_start() {
     let directory = project_with_checklist(1800);
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
@@ -397,13 +447,17 @@ fn publish_agent(store: &MultiAgentStore, id: &str, lifecycle: AgentLifecycle, c
     store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
 }
 
-fn dispatched_tool_result() -> AgentToolResult {
+fn spawn_agent_tool_result(dispatched: bool) -> AgentToolResult {
     AgentToolResult {
         content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
-            "Spawned audit",
+            if dispatched {
+                "Spawned audit"
+            } else {
+                "Policy refused audit"
+            },
         ))],
-        details: Some(pi_js_compat::js_json!({"dispatched":true})),
-        is_error: None,
+        details: Some(pi_js_compat::js_json!({"dispatched":dispatched})),
+        is_error: (!dispatched).then_some(true),
         terminate: None,
     }
 }

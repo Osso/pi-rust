@@ -25,7 +25,14 @@ const MILLIS_PER_SECOND: u64 = 1_000;
 const MILLIS_PER_MINUTE: u64 = 60_000;
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const GIT_MAX_BUFFER: usize = 64 * 1024;
+const GIT_READ_BUFFER_SIZE: usize = 8 * 1024;
 const COMMAND_DESCRIPTION: &str = "Show periodic checklist scheduler status or run an audit";
+
+struct ChecklistSchedule {
+    project_root: PathBuf,
+    checklist: PathBuf,
+    interval_ms: u64,
+}
 
 #[derive(Clone)]
 struct ScheduledAudit {
@@ -89,26 +96,53 @@ impl PeriodicChecks {
     }
 
     fn start_timer(&self, ctx: ExtensionContext) -> Result<(), HandlerError> {
-        let now_millis = {
-            let mut state = self.lock();
-            state.stop_timer("Session starting");
-            let (origin, wall_millis) = state
-                .clock_origin
-                .get_or_insert_with(|| (Instant::now(), js_now_millis()));
-            *wall_millis + Instant::now().duration_since(*origin).as_millis() as f64
-        };
-        let disabled_reason = audit_disabled_reason(&self.api, &ctx)?;
-        {
-            let mut state = self.lock();
-            state.checklist = None;
-            state.disabled_reason = disabled_reason.clone().unwrap_or_else(|| "No checklist".to_owned());
+        let now_millis = self.stop_timer_and_read_epoch_millis();
+        let result = self.start_session_timer(ctx, now_millis);
+        if let Err(error) = &result {
+            self.lock().disabled_reason = encode_node_string(&error.message);
         }
-        if disabled_reason.is_some() {
+        result
+    }
+
+    fn start_session_timer(&self, ctx: ExtensionContext, now_millis: f64) -> Result<(), HandlerError> {
+        let Some(checklist) = self.discover_checklist(&ctx)? else {
             return Ok(());
+        };
+        let session_id = ctx.session_manager()?.get_session_id().clone();
+        let previous_start = query_latest_audit_start(&ctx)?;
+        let delay = first_tick_delay(now_millis, previous_start, checklist.interval_ms);
+        let audit = ScheduledAudit {
+            project_root: checklist.project_root,
+            checklist: checklist.checklist,
+            session_id,
+            generation: self.lock().generation,
+        };
+        self.arm_timer(ctx, audit, checklist.interval_ms, delay)
+    }
+
+    fn stop_timer_and_read_epoch_millis(&self) -> f64 {
+        let mut state = self.lock();
+        state.stop_timer("Session starting");
+        state.checklist = None;
+        let (origin, wall_millis) = state
+            .clock_origin
+            .get_or_insert_with(|| (Instant::now(), js_now_millis()));
+        *wall_millis + Instant::now().duration_since(*origin).as_millis() as f64
+    }
+
+    fn discover_checklist(&self, ctx: &ExtensionContext) -> Result<Option<ChecklistSchedule>, HandlerError> {
+        let disabled_reason = read_audit_disabled_reason(&self.api, ctx)?;
+        self.lock().disabled_reason = disabled_reason.clone().unwrap_or_else(|| "No checklist".to_owned());
+        if disabled_reason.is_some() {
+            return Ok(None);
         }
 
         let cwd = ctx.cwd()?;
-        let project_root = match query_project_root(&cwd) {
+        self.read_project_checklist_schedule(&cwd)
+    }
+
+    fn read_project_checklist_schedule(&self, cwd: &JsString) -> Result<Option<ChecklistSchedule>, HandlerError> {
+        let project_root = match query_project_root(cwd) {
             Ok(root) => root,
             Err(error) => {
                 self.lock().disabled_reason = error.message.clone();
@@ -118,7 +152,7 @@ impl PeriodicChecks {
         let checklist = project_root.join(CHECKLIST_NAME);
         self.lock().checklist = Some(checklist.clone());
         if !checklist.exists() {
-            return Ok(());
+            return Ok(None);
         }
 
         let interval_ms = match read_checklist_interval(&checklist) {
@@ -128,25 +162,29 @@ impl PeriodicChecks {
                 return Err(HandlerError::new(reason));
             }
         };
-        let session_id = ctx.session_manager()?.get_session_id().clone();
-        let previous_start = latest_audit_start(&ctx)?;
-        let delay = first_tick_delay(now_millis, previous_start, interval_ms);
-        let generation = self.lock().generation;
-        let audit = ScheduledAudit {
+        Ok(Some(ChecklistSchedule {
             project_root,
             checklist,
-            session_id,
-            generation,
-        };
+            interval_ms,
+        }))
+    }
+
+    fn arm_timer(
+        &self,
+        ctx: ExtensionContext,
+        audit: ScheduledAudit,
+        interval_ms: u64,
+        delay: Duration,
+    ) -> Result<(), HandlerError> {
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|error| HandlerError::new(format!("Cannot arm periodic checks timer: {error}")))?;
         {
             let mut state = self.lock();
             state.interval_ms = Some(interval_ms);
             state.next_tick = Some(Instant::now() + delay);
             state.scheduled_audit = Some(audit.clone());
         }
-
-        let runtime = tokio::runtime::Handle::try_current()
-            .map_err(|error| HandlerError::new(format!("Cannot arm periodic checks timer: {error}")))?;
+        let generation = audit.generation;
         let periodic = self.clone();
         let task_ctx = ctx.clone();
         let timer = runtime.spawn(async move { periodic.run_timer(task_ctx, audit).await });
@@ -160,37 +198,39 @@ impl PeriodicChecks {
     }
 
     async fn run_timer(&self, ctx: ExtensionContext, audit: ScheduledAudit) {
-        loop {
-            let next_tick = {
-                let state = self.lock();
-                if state.generation != audit.generation {
-                    return;
-                }
-                let Some(next_tick) = state.next_tick else {
-                    return;
-                };
-                next_tick
-            };
+        while let Some(next_tick) = self.scheduled_tick(audit.generation) {
             tokio::time::sleep_until(next_tick).await;
             if !self.is_current_generation(audit.generation) {
                 return;
             }
             if let Err(error) = self.dispatch_audit_tick(ctx.clone(), audit.clone()) {
-                let cause = error
-                    .cause
-                    .as_deref()
-                    .map(|cause| format!(": {cause}"))
-                    .unwrap_or_default();
-                let message = format!(
-                    "Periodic audit refused for session {}: {}{}",
-                    encode_node_string(&audit.session_id),
-                    error.message,
-                    cause
-                );
-                if let Err(error) = notify(&ctx, &message, NotifyType::Error) {
-                    crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
-                }
+                self.notify_refused_audit(&ctx, &audit, error);
             }
+        }
+    }
+
+    fn scheduled_tick(&self, generation: u64) -> Option<Instant> {
+        let state = self.lock();
+        if state.generation != generation {
+            return None;
+        }
+        state.next_tick
+    }
+
+    fn notify_refused_audit(&self, ctx: &ExtensionContext, audit: &ScheduledAudit, error: RootQueryError) {
+        let cause = error
+            .cause
+            .as_deref()
+            .map(|cause| format!(": {cause}"))
+            .unwrap_or_default();
+        let message = format!(
+            "Periodic audit refused for session {}: {}{}",
+            encode_node_string(&audit.session_id),
+            error.message,
+            cause
+        );
+        if let Err(error) = notify(ctx, &message, NotifyType::Error) {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
         }
     }
 
@@ -215,9 +255,9 @@ impl PeriodicChecks {
             return;
         }
         let interval = Duration::from_millis(interval_ms);
-        let elapsed = now.duration_since(next_tick).as_millis() / u128::from(interval_ms) + 1;
-        let elapsed = u32::try_from(elapsed).unwrap_or(u32::MAX);
-        state.next_tick = Some(next_tick + interval.saturating_mul(elapsed));
+        let elapsed_intervals = now.duration_since(next_tick).as_millis() / u128::from(interval_ms) + 1;
+        let elapsed_intervals = u32::try_from(elapsed_intervals).unwrap_or(u32::MAX);
+        state.next_tick = Some(next_tick + interval.saturating_mul(elapsed_intervals));
     }
 
     fn dispatch_audit(
@@ -259,17 +299,7 @@ impl PeriodicChecks {
         if state.in_flight {
             return Ok(Some("Audit already starting".to_owned()));
         }
-        let current_session_id = ctx
-            .session_manager()
-            .map_err(|error| RootQueryError::new(encode_node_string(&error.message)))?
-            .get_session_id()
-            .clone();
-        if current_session_id != audit.session_id {
-            return Ok(Some("Session identity changed".to_owned()));
-        }
-        if let Some(reason) = audit_disabled_reason(&self.api, ctx)
-            .map_err(|error| RootQueryError::new(encode_node_string(&error.message)))?
-        {
+        if let Some(reason) = session_dispatch_reason(&self.api, ctx, audit)? {
             return Ok(Some(reason));
         }
         let cwd = ctx
@@ -278,7 +308,7 @@ impl PeriodicChecks {
         if query_project_root(&cwd)? != audit.project_root {
             return Ok(Some("Project changed".to_owned()));
         }
-        if has_live_audit(ctx).map_err(|error| RootQueryError::new(encode_node_string(&error.message)))? {
+        if query_live_audit(ctx).map_err(|error| RootQueryError::new(encode_node_string(&error.message)))? {
             return Ok(Some("Audit already live".to_owned()));
         }
         state.in_flight = true;
@@ -345,29 +375,41 @@ impl PeriodicChecks {
             .await
             .map_err(|error| encode_node_string(&error.message))
             .and_then(|result| assert_audit_dispatched(&result));
-        let notification_error = if self.is_current_audit(&ctx, &audit) {
-            match outcome {
-                Ok(()) if manual => notify(&ctx, "Periodic audit started", NotifyType::Info).err(),
-                Ok(()) => None,
-                Err(reason) => {
-                    let message = format!(
-                        "Periodic audit spawn_agent failed for session {} at {}: {reason}",
-                        encode_node_string(&audit.session_id),
-                        audit.checklist.display()
-                    );
-                    notify(&ctx, &message, NotifyType::Error).err()
-                }
-            }
-        } else {
-            None
-        };
-        let mut state = self.lock();
-        if state.generation == audit.generation {
-            state.in_flight = false;
-        }
-        drop(state);
+        let notification_error = self.spawn_notification(&ctx, &audit, manual, outcome);
+        self.release_in_flight(audit.generation);
         if let Some(error) = notification_error {
             crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+        }
+    }
+
+    fn spawn_notification(
+        &self,
+        ctx: &ExtensionContext,
+        audit: &ScheduledAudit,
+        manual: bool,
+        outcome: Result<(), String>,
+    ) -> Option<HandlerError> {
+        if !self.is_current_audit(ctx, audit) {
+            return None;
+        }
+        match outcome {
+            Ok(()) if manual => notify(ctx, "Periodic audit started", NotifyType::Info).err(),
+            Ok(()) => None,
+            Err(reason) => {
+                let message = format!(
+                    "Periodic audit spawn_agent failed for session {} at {}: {reason}",
+                    encode_node_string(&audit.session_id),
+                    audit.checklist.display()
+                );
+                notify(ctx, &message, NotifyType::Error).err()
+            }
+        }
+    }
+
+    fn release_in_flight(&self, generation: u64) {
+        let mut state = self.lock();
+        if state.generation == generation {
+            state.in_flight = false;
         }
     }
 
@@ -447,7 +489,7 @@ fn notify(ctx: &ExtensionContext, message: &str, notify_type: NotifyType) -> Res
         .map_err(HandlerError::from)
 }
 
-fn audit_disabled_reason(pi: &ExtensionApi, ctx: &ExtensionContext) -> Result<Option<String>, HandlerError> {
+fn read_audit_disabled_reason(pi: &ExtensionApi, ctx: &ExtensionContext) -> Result<Option<String>, HandlerError> {
     let child_id = ctx.multi_agent_agent_id()?;
     if child_id.is_some_and(|id| !id.is_empty()) || ctx.multi_agent_requires_agent_id()? {
         return Ok(Some("Child session".to_owned()));
@@ -471,6 +513,22 @@ fn audit_disabled_reason(pi: &ExtensionApi, ctx: &ExtensionContext) -> Result<Op
     }
 }
 
+fn session_dispatch_reason(
+    pi: &ExtensionApi,
+    ctx: &ExtensionContext,
+    audit: &ScheduledAudit,
+) -> Result<Option<String>, RootQueryError> {
+    let session_id = ctx
+        .session_manager()
+        .map_err(|error| RootQueryError::new(encode_node_string(&error.message)))?
+        .get_session_id()
+        .clone();
+    if session_id != audit.session_id {
+        return Ok(Some("Session identity changed".to_owned()));
+    }
+    read_audit_disabled_reason(pi, ctx).map_err(|error| RootQueryError::new(encode_node_string(&error.message)))
+}
+
 fn extension_mode_name(mode: ExtensionMode) -> &'static str {
     match mode {
         ExtensionMode::Tui => "tui",
@@ -480,7 +538,7 @@ fn extension_mode_name(mode: ExtensionMode) -> &'static str {
     }
 }
 
-fn has_live_audit(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+fn query_live_audit(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     Ok(ctx.multi_agent_store()?.is_some_and(|store| {
         store.list_agents().iter().any(|agent| {
             agent.display_name == AUDIT_NAME
@@ -494,7 +552,7 @@ fn has_live_audit(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     }))
 }
 
-fn latest_audit_start(ctx: &ExtensionContext) -> Result<Option<f64>, HandlerError> {
+fn query_latest_audit_start(ctx: &ExtensionContext) -> Result<Option<f64>, HandlerError> {
     let Some(store) = ctx.multi_agent_store()? else {
         return Ok(None);
     };
@@ -584,7 +642,7 @@ fn extract_frontmatter_yaml(content: &str) -> Option<&str> {
 
 fn audit_prompt(checklist: &Path, parent_session_id: &JsString) -> String {
     let checklist = stringify_js_string(&checklist.display().to_string());
-    let parent_session_id = stringify_js_string(&encode_node_string(parent_session_id));
+    let parent_session_id = pi_js_compat::js_json::stringify_lossless(&JsValue::String(parent_session_id.clone()));
     [
         format!("Perform one read-only, bounded project audit. Reread the current project's checklist at {checklist} for this audit. Follow only the checklist; do not invent unrelated task scope."),
         "Report this project's worktree/disk/build/error/delegation state and host headroom only as requested by the checklist. Count other agents and resource usage when requested. Report missing checklist or unavailable evidence explicitly.".to_owned(),
@@ -650,6 +708,14 @@ fn query_project_root(cwd: &JsString) -> Result<PathBuf, RootQueryError> {
         message: format!("Cannot discover Git project root at {}", encode_node_string(cwd)),
         cause: Some(cause),
     })?;
+    project_root_from_git_output(cwd, cwd_path, output)
+}
+
+fn project_root_from_git_output(
+    cwd: &JsString,
+    cwd_path: PathBuf,
+    output: GitOutput,
+) -> Result<PathBuf, RootQueryError> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     if output.status.success() {
         let root = stdout.trim();
@@ -659,19 +725,21 @@ fn query_project_root(cwd: &JsString) -> Result<PathBuf, RootQueryError> {
     if stderr.contains("not a git repository") {
         return Ok(cwd_path);
     }
-    let reason = stderr.trim();
-    let reason = if reason.is_empty() {
-        match output.status.code() {
-            Some(status) => format!("git exited with status {status}"),
-            None => "git exited with status null".to_owned(),
-        }
-    } else {
-        reason.to_owned()
-    };
+    let reason = git_failure_reason(&output.status, stderr.trim());
     Err(RootQueryError::new(format!(
         "Cannot discover Git project root at {}: {reason}",
         encode_node_string(cwd)
     )))
+}
+
+fn git_failure_reason(status: &std::process::ExitStatus, stderr: &str) -> String {
+    if !stderr.is_empty() {
+        return stderr.to_owned();
+    }
+    match status.code() {
+        Some(status) => format!("git exited with status {status}"),
+        None => "git exited with status null".to_owned(),
+    }
 }
 
 fn run_git_rev_parse(cwd: &Path) -> Result<GitOutput, String> {
@@ -680,7 +748,12 @@ fn run_git_rev_parse(cwd: &Path) -> Result<GitOutput, String> {
 }
 
 fn run_git_program(cwd: &Path, program: &Path) -> Result<GitOutput, String> {
-    let mut child = Command::new(program)
+    let child = spawn_git_child(cwd, program)?;
+    read_git_output(child)
+}
+
+fn spawn_git_child(cwd: &Path, program: &Path) -> Result<Child, String> {
+    Command::new(program)
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .env_clear()
@@ -690,29 +763,32 @@ fn run_git_program(cwd: &Path, program: &Path) -> Result<GitOutput, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("spawn git {error}"))?;
+        .map_err(|error| format!("spawn git {error}"))
+}
+
+fn read_git_output(mut child: Child) -> Result<GitOutput, String> {
     let overflow = Arc::new(AtomicBool::new(false));
-    let stdout = capture_stream(
-        child.stdout.take().ok_or_else(|| "git stdout unavailable".to_owned())?,
-        overflow.clone(),
-    );
-    let stderr = capture_stream(
-        child.stderr.take().ok_or_else(|| "git stderr unavailable".to_owned())?,
-        overflow.clone(),
-    );
+    let stdout = child.stdout.take().ok_or_else(|| "git stdout unavailable".to_owned())?;
+    let stderr = child.stderr.take().ok_or_else(|| "git stderr unavailable".to_owned())?;
+    let stdout = capture_stream(stdout, overflow.clone());
+    let stderr = capture_stream(stderr, overflow.clone());
     let status = wait_for_git(&mut child, &overflow)?;
-    let stdout = stdout
-        .join()
-        .map_err(|_| "git stdout reader failed".to_owned())?
-        .map_err(|error| error.to_string())?;
-    let stderr = stderr
-        .join()
-        .map_err(|_| "git stderr reader failed".to_owned())?
-        .map_err(|error| error.to_string())?;
+    let stdout = join_git_output(stdout, "stdout")?;
+    let stderr = join_git_output(stderr, "stderr")?;
     if overflow.load(Ordering::Relaxed) {
         return Err("spawnSync git ENOBUFS".to_owned());
     }
     Ok(GitOutput { status, stdout, stderr })
+}
+
+fn join_git_output(
+    reader: thread::JoinHandle<Result<Vec<u8>, std::io::Error>>,
+    stream: &str,
+) -> Result<Vec<u8>, String> {
+    reader
+        .join()
+        .map_err(|_| format!("git {stream} reader failed"))?
+        .map_err(|error| format!("git {stream}: {error}"))
 }
 
 fn find_git_program(cwd: &Path) -> Option<PathBuf> {
@@ -769,7 +845,7 @@ fn capture_stream<R: Read + Send + 'static>(
 ) -> thread::JoinHandle<Result<Vec<u8>, std::io::Error>> {
     thread::spawn(move || {
         let mut output = Vec::new();
-        let mut buffer = [0_u8; 8 * 1024];
+        let mut buffer = [0_u8; GIT_READ_BUFFER_SIZE];
         loop {
             let count = stream.read(&mut buffer)?;
             if count == 0 {
@@ -926,6 +1002,10 @@ mod tests {
         );
         assert!(prompt.contains("checklist at \"/repo/a\\\"b/periodic-checks.md\""));
         assert!(prompt.contains("toSessionId \"main\\nchild\""));
+        let unpaired = JsString::from_utf16(vec![0xd800]);
+        let unpaired_json = pi_js_compat::js_json::stringify_lossless(&JsValue::String(unpaired.clone()));
+        let prompt = audit_prompt(Path::new("/repo/periodic-checks.md"), &unpaired);
+        assert!(prompt.contains(&format!("toSessionId {unpaired_json}")));
     }
 
     #[test]
