@@ -18,6 +18,8 @@ use crate::core::extensions::types::{
 
 const MINIMUM_INTERVAL_MS: f64 = 1_000.0;
 const MAXIMUM_INTERVAL_MS: f64 = 2_147_483_647.0;
+const LOOP_COMMAND_USAGE: &str =
+    "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopAction {
@@ -318,18 +320,14 @@ pub fn parse_loop_command(args: impl Into<JsString>) -> ParsedLoopCommand {
     let pattern =
         COMMAND_PATTERN.get_or_init(|| JsRegex::new(r"^(\S+)(?:[ \t]+|\n|$)([\s\S]*)$").expect("loop command pattern"));
     let Some(captures) = pattern.captures(args.trim_start()) else {
-        return ParsedLoopCommand::Error(
-            "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)".to_owned(),
-        );
+        return ParsedLoopCommand::Error(LOOP_COMMAND_USAGE.to_owned());
     };
     let interval_ms = captures
         .get(1)
         .and_then(|capture| capture.text().to_utf8().ok())
         .and_then(|text| parse_interval_ms(&text));
     let Some(interval_ms) = interval_ms else {
-        return ParsedLoopCommand::Error(
-            "Usage: /loop <interval> <prompt> | /loop status | /loop stop (interval from 1s to 24.8 days)".to_owned(),
-        );
+        return ParsedLoopCommand::Error(LOOP_COMMAND_USAGE.to_owned());
     };
     let prompt = captures.get(2).map_or_else(JsString::default, |capture| capture.text());
     if prompt.trim().is_empty() {
