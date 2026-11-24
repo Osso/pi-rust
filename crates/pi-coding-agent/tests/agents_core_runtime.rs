@@ -766,6 +766,53 @@ async fn child_spawn_requires_a_stored_active_requester() {
 }
 
 #[tokio::test]
+async fn cancelling_child_cannot_start_explore_consultation() {
+    let test = test_dir();
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let mut requester = empty_agent("cancelling-requester");
+    requester.lifecycle = AgentLifecycle::Cancelling;
+    store
+        .publish_lifecycle_coordinator_snapshot(&requester)
+        .expect("publish cancelling requester");
+
+    let (_runner, ctx) = test_context_with_store(
+        &test,
+        Some(Arc::clone(&store)),
+        Some(requester.id.to_utf8().expect("requester ID")),
+        true,
+    )
+    .await;
+    let handles = create_multi_agent_runtime_handles();
+    let factory_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let factory = ChildAgentSessionFactory::new({
+        let factory_calls = Arc::clone(&factory_calls);
+        move |_| {
+            factory_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async {
+                Ok(Arc::new(FakeSession::new("unexpected", Some("unexpected-session"))) as Arc<dyn ChildAgentSession>)
+            })
+        }
+    });
+
+    let error = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        ctx,
+        &handles,
+        factory,
+        json!({"agentType": "explore", "prompt": "inspect the source"}),
+    ))
+    .await
+    .expect_err("cancelling requester cannot start a consultation");
+
+    assert_eq!(
+        error.message,
+        "Agent orchestration is unavailable from child agent runtimes."
+    );
+    assert_eq!(factory_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(store.list_agents().len(), 1);
+}
+
+#[tokio::test]
 async fn terminal_child_cannot_start_explore_consultation() {
     let test = test_dir();
     let store = store_with_persistence(&test);
