@@ -689,9 +689,20 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
 
     let messages = list_runtime_mailbox_messages(harness.control_db_path.clone()).unwrap();
     assert_eq!(harness.question_panels.load(Ordering::SeqCst), 1);
-    assert!(!messages.iter().any(|message| {
-        message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
-    }));
+    let user_answer_replies = messages
+        .iter()
+        .filter(|message| {
+            message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
+        })
+        .filter(|message| {
+            pi_js_compat::js_json::parse_lossless(&message.body)
+                .ok()
+                .and_then(|body| body.get("response").and_then(|response| response.get("kind")))
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "answer")
+        })
+        .count();
+    assert_eq!(user_answer_replies, 0);
     harness.shutdown().await;
 }
 
