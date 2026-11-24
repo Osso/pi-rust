@@ -8,6 +8,7 @@ async function main(): Promise<void> {
 		stopError?: boolean;
 		resumeError?: boolean;
 		tmpdir?: string;
+		renderWidth: number;
 	} = JSON.parse(requestJson!);
 	const { ExtensionEditorComponent } = await import(
 		pathToFileURL(`${source}/modes/interactive/components/extension-editor.ts`)
@@ -77,7 +78,7 @@ async function main(): Promise<void> {
 		Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
 	const snapshot = (): number[][] => {
 		let inTemporaryName = false;
-		return editor.render(40).map((line: string) => {
+		return editor.render(request.renderWidth).map((line: string) => {
 			const plain = line.replace(/\x1b\[[0-9;]*m/g, "");
 			inTemporaryName ||= plain.includes("pi-extension-editor-");
 			const normalized = inTemporaryName ? plain.replace(/\d/g, "0") : plain;

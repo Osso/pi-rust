@@ -13,6 +13,7 @@ type Request = {
 	input: number[];
 	skipWait: boolean;
 	paste?: string;
+	renderWidth?: number;
 };
 
 async function main(): Promise<void> {
@@ -95,7 +96,7 @@ async function main(): Promise<void> {
 		editor.focused = true;
 		const snapshot = (): number[][] =>
 			editor
-				.render(40)
+				.render(request.renderWidth ?? 40)
 				.map((line: string) => units(line.replace(/\x1b\[[0-9;]*m/g, "")));
 		const before = snapshot();
 		if (request.nextCommand !== undefined)

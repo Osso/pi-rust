@@ -107,6 +107,8 @@ struct ProcessCase {
     prefill: Vec<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     paste: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    render_width: Option<usize>,
     environment: std::collections::BTreeMap<String, Option<String>>,
     bindings: std::collections::BTreeMap<String, Vec<String>>,
     input: Vec<u16>,
@@ -122,6 +124,7 @@ impl ProcessCase {
             explicit,
             prefill: EXTENSION_EDITOR_PREFILL.to_vec(),
             paste: None,
+            render_width: None,
             environment: Default::default(),
             bindings: Default::default(),
             input: vec![7],
@@ -130,14 +133,14 @@ impl ProcessCase {
     }
 }
 
-fn capture_editor_frame(editor: &mut ExtensionEditorComponent) -> Vec<Vec<u16>> {
+fn capture_editor_frame(editor: &mut ExtensionEditorComponent, width: usize) -> Vec<Vec<u16>> {
     let colors = pi_js_compat::js_regex::JsRegex::with_flags("\\x1b\\[[0-9;]*m", "g").unwrap();
     let digits = pi_js_compat::js_regex::JsRegex::with_flags(r"\d", "g").unwrap();
     let temporary_marker = JsString::from("pi-extension-editor-");
     let temporary_extension = JsString::from(".md");
     let mut in_temporary_name = false;
     editor
-        .render(40)
+        .render(width)
         .into_iter()
         .map(|line| {
             let plain = colors.replace_all(line, "");
@@ -188,11 +191,12 @@ async fn native_case(request: &ProcessCase) -> Value {
     if let Some(paste) = &request.paste {
         editor.handle_input(&JsString::from(format!("\u{1b}[200~{paste}\u{1b}[201~")));
     }
+    let frame_width = request.render_width.unwrap_or(40);
     let focused = editor.as_focusable_mut().map(|editor| {
         editor.set_focused(true);
         editor.focused()
     });
-    let before = capture_editor_frame(&mut editor);
+    let before = capture_editor_frame(&mut editor, frame_width);
     if let Some(next) = &request.next_command {
         pi_js_compat::process_env::set("VISUAL", next);
     }
@@ -212,7 +216,7 @@ async fn native_case(request: &ProcessCase) -> Value {
     }
     // A pre-await failure can finish synchronously, but its rejection runs later.
     tokio::task::yield_now().await;
-    let after = capture_editor_frame(&mut editor);
+    let after = capture_editor_frame(&mut editor, frame_width);
     editor.handle_input(&"\r".into());
     let report = if request.report.exists() {
         let mut report: Value = serde_json::from_slice(&std::fs::read(&request.report).unwrap()).unwrap();
@@ -234,16 +238,10 @@ async fn extension_editor_failure_hints_match_frozen_process() {
     if let Some(request) = failure_request() {
         let command = request["command"].as_str().unwrap();
         install_theme();
+        let mut process = ProcessCase::new(command, None, std::path::Path::new("unused-after-failed-read"), true);
+        process.render_width = request["renderWidth"].as_u64().map(|width| width as usize);
         let output = tokio::task::LocalSet::new()
-            .run_until(async {
-                native_case(&ProcessCase::new(
-                    command,
-                    None,
-                    std::path::Path::new("unused-after-failed-read"),
-                    true,
-                ))
-                .await
-            })
+            .run_until(async { native_case(&process).await })
             .await;
         let trace = std::env::var("PI_EXTENSION_EDITOR_FAILURE_TRACE").expect("trace path");
         std::fs::write(trace, serde_json::to_vec(&output).unwrap()).unwrap();
@@ -257,7 +255,7 @@ async fn extension_editor_failure_hints_match_frozen_process() {
     )
     .unwrap();
     let command = format!("python3 {}", script.display());
-    let cases = [
+    let mut cases = [
         ("read", json!({"command":command})),
         ("stop", json!({"command":command,"stopError":true})),
         ("resume", json!({"command":command,"resumeError":true})),
@@ -269,6 +267,9 @@ async fn extension_editor_failure_hints_match_frozen_process() {
         ("nul-file", json!({"command":"bad\0name"})),
         ("nul-arg", json!({"command":"python3 a\0b"})),
     ];
+    for (_, request) in &mut cases {
+        request["renderWidth"] = json!(200);
+    }
     let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
     let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
     let head = std::process::Command::new("git")
