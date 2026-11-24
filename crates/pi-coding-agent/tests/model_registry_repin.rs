@@ -23,6 +23,18 @@ fn configuration_cases() -> Vec<(&'static str, &'static str)> {
             r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"local-one"}]}}}"#,
         ),
         (
+            "disabled-models",
+            r#"{"providers":{"fixture-google":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","disabledModels":["gemini-3.[0-8]-*"],"models":[{"id":"gemini-3.8-pro"},{"id":"gemini-4-neon"}]}}}"#,
+        ),
+        (
+            "disabled-models-only",
+            r#"{"providers":{"local":{"disabledModels":["old-*"]}}}"#,
+        ),
+        (
+            "disabled-models-empty-pattern",
+            r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","disabledModels":[""]}}}"#,
+        ),
+        (
             "custom-endpoint-required",
             r#"{"providers":{"local":{"api":"openai-completions","models":[{"id":"local-one","baseUrl":"https://fixture.invalid"}]}}}"#,
         ),
