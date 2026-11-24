@@ -53,15 +53,18 @@ fn replace_tabs(text: &JsString) -> JsString {
     text.replace("\t", "   ")
 }
 
-/// Diff raw text so whitespace and tab replacements remain visible as changes.
-fn render_intra_line_diff(old_content: &JsString, new_content: &JsString) -> (JsString, JsString) {
-    let old_indent = leading_whitespace(old_content);
-    let shared_indent_length = old_indent
+fn shared_indentation_length(old_content: &JsString, new_content: &JsString) -> usize {
+    leading_whitespace(old_content)
         .units()
         .iter()
         .zip(new_content.units())
         .take_while(|(old, new)| old == new)
-        .count();
+        .count()
+}
+
+/// Diff raw text so whitespace and tab replacements remain visible as changes.
+fn render_intra_line_diff(old_content: &JsString, new_content: &JsString) -> (JsString, JsString) {
+    let shared_indent_length = shared_indentation_length(old_content, new_content);
     let shared_indent = replace_tabs(&old_content.slice(0, shared_indent_length));
     let old_text = old_content.slice(shared_indent_length, old_content.len());
     let new_text = new_content.slice(shared_indent_length, new_content.len());
