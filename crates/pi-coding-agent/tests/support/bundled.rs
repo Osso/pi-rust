@@ -392,6 +392,7 @@ pub fn compacted_session_with_custom_entry(
     }))
     .expect("valid later message");
     manager.append_message(after).expect("append later message");
+    manager.persist_for_recovery().expect("persist compacted test session");
     let session_file = manager.get_session_file().cloned().expect("persisted session path");
     let reopened = SessionManager::open(&session_file, None, None).expect("reopen compacted session");
     let history = pi_coding_agent::core::session_history::read_session_history_reverse(
