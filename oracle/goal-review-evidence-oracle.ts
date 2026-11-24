@@ -3,7 +3,7 @@ import { requireCases, runOracle } from "./coding-agent-utils-oracle-support.ts"
 type Step = { op: string; event?: unknown; goal?: unknown; payload?: Record<string, unknown>; count?: number };
 type Input = { ctx: unknown; payload: Record<string, unknown>; kind: string };
 type Reviewed = { decision: unknown; evidenceCount: number };
-type Controller = { appendInput(event: unknown, ctx: unknown): void; appendToolResult(event: unknown, ctx: unknown): void; consume(ctx: unknown, goal: unknown, count: number): void; review(input: Input): Promise<Reviewed> };
+type Controller = { appendInput(event: unknown, ctx: unknown): void; appendToolResult(event: unknown, ctx: unknown): void; appendMailboxMessage(event: unknown, ctx: unknown): void; consume(ctx: unknown, goal: unknown, count: number): void; review(input: Input): Promise<Reviewed> };
 type Store = { loadActiveGoal(ctx: unknown): unknown; saveGoal(ctx: unknown, goal: unknown): void };
 type Create = (store: Store, review: (input: Input) => Promise<unknown>) => Controller;
 
@@ -23,6 +23,7 @@ async function runCase(create: Create, steps: Step[]): Promise<unknown> {
 		if (step.op === "goal") goal = step.goal ?? null;
 		if (step.op === "input") controller.appendInput(step.event, ctx);
 		if (step.op === "tool") controller.appendToolResult(step.event, ctx);
+		if (step.op === "mailbox") controller.appendMailboxMessage(step.event, ctx);
 		if (step.op === "review") {
 			reviewedGoal = goal;
 			review = await controller.review({ ctx, kind: "goal_idle_review", payload: step.payload ?? {} });

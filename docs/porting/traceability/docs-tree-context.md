@@ -19,3 +19,7 @@ Notes:
 - Symlinks are skipped because `DirEntry::file_type` reports them as neither file nor
   directory, matching `Dirent.isFile()`.
 - Relative paths use `utils::paths::relative_path` + portable separator.
+
+## Re-pin 258073c32 audit
+
+The TS delta changes import ordering only. It adds no runtime behavior; the existing filesystem/context differential remains applicable.

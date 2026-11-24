@@ -78,6 +78,40 @@ fn snapshot_copy_rejects_relative_nested_paths_before_state_or_clock_changes() {
 }
 
 #[test]
+fn snapshot_copy_preserves_unknown_fields_in_spread_copied_metadata() {
+    let mut source = oracle::TsOracle::spawn(
+        "storage-store-copy-oracle.mts",
+        "packages/coding-agent/src/core/multi-agent-store.ts",
+    );
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    for (field, value) in [
+        ("error", json!({"message":"failed","futureError":{"code":"E"}})),
+        (
+            "currentActivity",
+            json!({"phase":"thinking","startedAt":now,"futureActivity":["value"]}),
+        ),
+        (
+            "lastActivity",
+            json!({"description":"reading","futureActivity":"value"}),
+        ),
+        (
+            "model",
+            json!({"providerId":"provider","modelId":"model","futureModel":true}),
+        ),
+        (
+            "permission",
+            json!({"policy":"on-request","narrowed":true,"futurePermission":"value"}),
+        ),
+        ("slot", json!({"index":1,"pinned":true,"futureSlot":1})),
+        ("worktree", json!({"path":"/fixture/worktree","futureWorktree":"value"})),
+    ] {
+        let mut agent = snapshot();
+        agent[field] = value;
+        compare(&mut source, "snapshot", agent, json!([]));
+    }
+}
+
+#[test]
 fn steering_copy_validates_and_canonicalizes_file_reference_objects() {
     let mut source = oracle::TsOracle::spawn(
         "storage-store-copy-oracle.mts",

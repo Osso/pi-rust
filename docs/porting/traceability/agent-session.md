@@ -10,7 +10,9 @@ Historical Q15 correction (2026-10-23) applied to `4f9e6f8a4`: `agent_settled` w
 
 Frozen `agent-session.ts:2183–2203` calls `_finishThinkingTimeoutDispatch` from `finally`, after `_continuePostAgentRuns` completes or fails. The finalizer reports retry completion, rejects a stale dispatch, resets dispatch state, flushes pending run messages, and schedules idle compaction. It starts the extension event `{type: "agent_settled"}`; the first handler runs through its synchronous prefix before the public `{type: "agent_settled", aborted}` event, while later handler work remains fire-and-forget. `aborted` is true when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
 
-Rust `run_thinking_timeout_dispatch` calls `finish_thinking_timeout_dispatch` after `continue_post_agent_runs`. The finalizer starts the first extension handler before it emits the public event, then lets handler completion continue without blocking the prompt. `thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery` checks the event order, non-blocking completion, one public event after recovery and the queued correction, and idle extension context; it passed 1/1. `agent_settled_extension_event_matches_frozen_wire_shape` passed 1/1. `rpc_emits_agent_settled_after_agent_end` passed 1/1 through the actual frozen/native JSONL harness. The full `agent_session` target reported 93 passed, 8 failed, and 2 ignored; the failures were outside AgentSettled assertions and were not baseline-compared.
+Rust `run_thinking_timeout_dispatch` calls `finish_thinking_timeout_dispatch` after `continue_post_agent_runs`. The finalizer starts the first extension handler before it emits the public event, then lets handler completion continue without blocking the prompt. `thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery` checks the event order, non-blocking completion, one public event after recovery and the queued correction, and idle extension context; it passed 1/1. `agent_settled_extension_event_matches_frozen_wire_shape` passed 1/1. `rpc_emits_agent_settled_after_agent_end` passed 1/1 through the actual frozen/native JSONL harness.
+
+**VERIFIED:** `agent_settled_reports_final_error_after_dispatch_cleanup` changes the compaction threshold from the provider response factory after dispatch starts, then returns an aborted assistant message. Post-run validation fails. The test asserts that `prompt()` returns the error, the last assistant message remains aborted, the extension context is idle, and the only public settled event is `{"type":"agent_settled","aborted":false}` after dispatch start and as the final public event. It passes 1/1. This proves that a final error takes precedence over the aborted stop reason and that cleanup completes before settlement.
 
 Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs` (module `core::agent_session`).
 
@@ -187,7 +189,15 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
   SIGUSR2 signal wake with the keepalive guard, dynamic metadata control-db
   resolution, steering delivery acknowledgement, and runtime-mailbox steering turn
   finalization (including deferred terminal results for active descendants).
-  Proof: `agent_session_runtime_mailbox` (5), `agent_session_signal_wake` (1).
+  VERIFIED re-pin branch: frozen `agent-session.ts:2756–2818` detaches registered running
+  tools on the streaming/no-checkpoint path only when an eligible pending steer is not
+  targeted at `when_waiting`; it then returns without delivering or claiming the row.
+  Native uses the non-claiming mailbox query and existing detach registry. Tests assert
+  detachment plus an unchanged pending row, and the `when_waiting` exclusion.
+  Proof: `agent_session_runtime_mailbox` 14/14, including
+  `detach::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
+  and `detach::when_waiting_steer_does_not_detach_tools_during_streaming`; the signal-wake
+  target has separate coverage.
 - Background compaction: speculative cache generated during tool turns at 70% of the
   context window, reused by the next threshold compaction, invalidated on session/model/
   prompt/settings drift. The cache snapshots branch entries and the extension runner

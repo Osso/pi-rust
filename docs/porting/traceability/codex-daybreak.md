@@ -5,7 +5,7 @@ Source: `packages/coding-agent/extensions/codex-daybreak/src/index.ts` at common
 | Frozen symbol / branches | Rust | Proof |
 |---|---|---|
 | factory, command description, handlers, per-extension state | `codex_daybreak_extension` and startup registry | `suite_extensions::codex_daybreak::codex_daybreak_matches_frozen_handlers_and_wire_payloads` |
-| object classification, three providers, four Blue model ids | `apply_request`, `codex_fast::supports_fast_mode`, `applies_to` | frozen differential supported base/gc/team and unsupported provider/model cases |
+| object classification, three providers, four Blue model ids | `apply_request`, `is_codex_provider`, `applies_to` | frozen differential supported base/gc/team and unsupported provider/model cases |
 | child id (including empty), requires-agent-id gate | `is_child_runtime` | child/empty/required cases |
 | status off/active/inactive and selection info/warning | `update_status`, `notify_selection` | command, session-start and model-select outputs |
 | persisted latest recognized blue/null, skip wrong type/customType/invalid data | `read_persisted_program` | restore-blue with unrelated and invalid later entries; explicit-null override |
@@ -19,5 +19,9 @@ Source: `packages/coding-agent/extensions/codex-daybreak/src/index.ts` at common
 - RED: `/tmp/bundled-daybreak-red.log`: missing first-party registration after invoking the real frozen oracle.
 - Tests use private in-memory session branches and no provider calls. The oracle loads unmodified frozen source.
 - Gap: pathological input shapes/runtime races/OS faults follow the shared user-observable parity bar; ordinary object payloads remain exact UTF-16 and insertion ordered.
+
+## Re-pin to `258073c32` (2026-11-24)
+
+`readPersistedProgram` uses `readSessionHistoryReverse`, so it can find the newest `codex-daybreak` entry before a compacted loaded slice. The Rust reader uses `core::session_history::read_session_history_reverse`; `is_codex_provider` remains limited to the three source providers and does not inherit codex-fast's new custom Responses support. The expanded 14-case frozen handler differential verifies that custom providers remain rejected. `codex_daybreak_restores_an_entry_before_a_compacted_loaded_slice` reopens a compacted transcript whose loaded branch omits the saved entry and checks the resulting request payload; both tests pass.
 
 - GREEN at `013dbdc71`: all 13 frozen differential cases pass (`/tmp/bundled-daybreak-green.log`). Both new TS oracles pass strict no-emit with the pinned compiler inside the mandatory sandbox (`/tmp/bundled-new-oracles-types.log`). New Rust/TS lines reviewed against the readability checklists. The first-party registration assertion exposed its missing expected `/daybreak` name; its expected list is updated without changing production behavior.

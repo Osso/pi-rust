@@ -266,6 +266,10 @@ name = "bundled_extensions_run_plan"
 path = "tests/bundled_extensions_run_plan.rs"
 
 [[test]]
+name = "bundled_extensions_periodic_checks"
+path = "tests/bundled_extensions_periodic_checks.rs"
+
+[[test]]
 name = "change_working_directory_tool"
 path = "tests/change_working_directory_tool.rs"
 
@@ -941,6 +945,10 @@ path = "tests/self_restart_process.rs"
 [[test]]
 name = "session_delete"
 path = "tests/session_delete.rs"
+
+[[test]]
+name = "session_delete_process"
+path = "tests/session_delete_process.rs"
 
 [[test]]
 name = "session_executable_availability"

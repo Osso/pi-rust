@@ -167,6 +167,7 @@ function createFastHarness(
 					type: "custom",
 					...entry,
 				})),
+			getSessionFile: () => undefined,
 			isSubagentSession: () => false,
 		},
 		settingsManager: {
@@ -289,6 +290,7 @@ async function runEffortCase(
 					type: "custom",
 					...entry,
 				})),
+			getSessionFile: () => undefined,
 			isSubagentSession: () => false,
 		},
 		ui: {

@@ -478,5 +478,8 @@ fn handler_names(extension: &Extension) -> Vec<&'static str> {
     if !handlers.agent_end.is_empty() {
         names.push("agent_end");
     }
+    if !handlers.agent_settled.is_empty() {
+        names.push("agent_settled");
+    }
     names
 }

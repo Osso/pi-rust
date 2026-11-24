@@ -37,7 +37,8 @@ use pi_coding_agent::core::multi_agent_store::{
     MultiAgentStore, MultiAgentStoreOptions, SessionPersistence,
 };
 use pi_coding_agent::core::session_control_db::{
-    get_control_db_path, list_runtime_mailbox_messages, read_multi_agent_agent, write_session_metadata,
+    bootstrap_multi_agent_agent, get_control_db_path, list_runtime_mailbox_messages, read_multi_agent_agent,
+    write_session_metadata,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, SharedSessionManager};
 use pi_js_compat::callback_error::CallbackError;
@@ -3377,6 +3378,54 @@ async fn rename_agent_tool_trims_name_and_preserves_child_identity() {
         notifications[0].body.as_ref(),
         Some(&JsString::from("Renamed task completed: Finished"))
     );
+}
+
+#[test]
+fn renaming_terminal_agent_preserves_completion_age_and_restores_name() {
+    let test = test_dir();
+    let persistence = TestPersistence {
+        control_db_path: test.control_db_path.clone(),
+        session_path: test.session_path.clone(),
+    };
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let agent_id = JsString::from("agent_terminal_rename");
+    let terminal_agent = json!({
+        "id": agent_id,
+        "parentId": "main",
+        "displayName": "Completed task",
+        "agentType": "implement",
+        "lifecycle": "completed",
+        "revision": 2,
+        "createdAt": now,
+        "updatedAt": now,
+        "cwd": test.cwd,
+        "permission": {"policy": "on-request", "narrowed": true},
+        "result": {"summary": "done"}
+    });
+    bootstrap_multi_agent_agent(&test.control_db_path, &test.session_path, &agent_id, &terminal_agent)
+        .expect("persist terminal agent");
+    let store = MultiAgentStore::from_session_manager(&persistence, MultiAgentStoreOptions::default())
+        .expect("restore terminal agent");
+    let before = store.get_agent(&agent_id).expect("terminal agent");
+
+    let result = store.rename_agent(&agent_id, &JsString::from("  Renamed task  "));
+    let AgentTranscriptCommandResult::Ok(renamed) = result.expect("rename terminal agent") else {
+        panic!("terminal agent was not renamed");
+    };
+    assert_eq!(renamed.display_name, "Renamed task");
+    assert_eq!(renamed.lifecycle, before.lifecycle);
+    assert_eq!(renamed.created_at, before.created_at);
+    assert_eq!(renamed.updated_at, before.updated_at);
+    assert_eq!(renamed.result, before.result);
+
+    let persisted = read_multi_agent_agent(&test.control_db_path, &test.session_path, &agent_id)
+        .expect("read persisted terminal agent")
+        .expect("persisted terminal agent");
+    assert_eq!(persisted.display_name, renamed.display_name);
+    assert_eq!(persisted.updated_at, before.updated_at);
+    let restored = MultiAgentStore::from_session_manager(&persistence, MultiAgentStoreOptions::default())
+        .expect("restore renamed terminal agent");
+    assert_eq!(restored.get_agent(&agent_id).expect("restored agent"), *renamed);
 }
 
 #[test]

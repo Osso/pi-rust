@@ -186,8 +186,8 @@ runOracle(async (api, request) => {
 			},
 		});
 		const timer = [...timers.values()][0];
-		if (!timer || timer.at !== now + 1_500_000)
-			throw new Error("missing twenty-five-minute agent-wait review timer");
+		if (!timer || timer.at !== now + 3_300_000)
+			throw new Error("missing fifty-five-minute agent-wait review timer");
 		now = timer.at;
 		timer.tick();
 		for (let index = 0; index < 10; index++) await Promise.resolve();

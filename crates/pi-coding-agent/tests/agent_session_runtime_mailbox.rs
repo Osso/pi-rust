@@ -3,6 +3,8 @@
 
 #[path = "agent_session_runtime_mailbox_delivery.rs"]
 mod delivery;
+#[path = "agent_session_runtime_mailbox_detach.rs"]
+mod detach;
 #[path = "agent_session_runtime_mailbox_finalize.rs"]
 mod finalize;
 

@@ -7,17 +7,17 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use crate::core::extensions::types::{ExtensionApi, ExtensionContext, UserMessageContent};
+use crate::core::extensions::types::{ExtensionContext, HandlerError};
 
 use super::stale_context::is_stale_context_error;
 
 const EMPTY_RESPONSE_RETRY_DELAY_MS: u64 = 1_000;
 
+pub type StartGoalWork = Arc<dyn Fn(&ExtensionContext) -> Result<(), HandlerError> + Send + Sync>;
+
 pub struct EmptyResponseSchedulingOptions<TGoal> {
-    pub pi: ExtensionApi,
-    pub is_same_running_goal: Arc<
-        dyn Fn(ExtensionContext, TGoal) -> Result<bool, crate::core::extensions::types::HandlerError> + Send + Sync,
-    >,
+    pub start_goal_work: StartGoalWork,
+    pub is_same_running_goal: Arc<dyn Fn(ExtensionContext, TGoal) -> Result<bool, HandlerError> + Send + Sync>,
 }
 
 #[derive(Clone)]
@@ -75,10 +75,8 @@ where
                 scheduler.schedule(ctx, goal);
                 return;
             }
-            if let Err(error) = scheduler.options.pi.send_user_message(
-                UserMessageContent::Text("Continue working toward the active goal.".to_owned().into()),
-                None,
-            ) && !is_stale_context_error(&error.to_string())
+            if let Err(error) = (scheduler.options.start_goal_work)(&ctx)
+                && !is_stale_context_error(&error.to_string())
             {
                 crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.to_string());
             }

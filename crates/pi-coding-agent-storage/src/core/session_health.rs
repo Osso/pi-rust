@@ -79,40 +79,6 @@ pub struct SessionDirectoryEntry {
     pub eligible_to_receive: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionBroadcastOutcome {
-    Sent,
-    SkippedDead,
-    SkippedFilter,
-    CheckFailed,
-    SendFailed,
-    Timeout,
-}
-
-impl SessionBroadcastOutcome {
-    /// Returns the exact TypeScript source literal.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sent => "sent",
-            Self::SkippedDead => "skipped_dead",
-            Self::SkippedFilter => "skipped_filter",
-            Self::CheckFailed => "check_failed",
-            Self::SendFailed => "send_failed",
-            Self::Timeout => "timeout",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionBroadcastResult {
-    pub session_id: JsString,
-    pub outcome: SessionBroadcastOutcome,
-    pub check_status: SessionCheckStatus,
-    pub error: Option<JsString>,
-}
-
 pub fn empty_session_health(session_id: impl Into<JsString>, now_iso: &str) -> SessionHealthRecord {
     SessionHealthRecord {
         session_id: session_id.into(),

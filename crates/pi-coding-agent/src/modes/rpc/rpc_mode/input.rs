@@ -229,9 +229,8 @@ async fn dispatch_prompting(
         }
         "abort" => session.abort().await?,
         "interrupt" => {
-            let (steering, follow_up) = session.clear_queue();
-            let message = JsString::join(steering.into_iter().chain(follow_up), "\n\n");
             let session = session.clone();
+            let message = JsString::default();
             tokio::task::spawn_local(async move {
                 if let Err(error) = session.interrupt(&message, InputSource::Rpc).await {
                     eprintln!("RPC interrupt failed: {}", encode_node_utf8(error.message()));

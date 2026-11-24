@@ -23,3 +23,7 @@ Gaps:
 - `SessionManager::set_session_sandbox_profile` is a new faithful port used by
   `AgentSession::set_sandbox_profile` (persist recovery, metadata snapshot,
   write/clear control-db profile).
+
+## Re-pin 258073c32 audit
+
+The TS delta only formats `SANDBOX_USAGE`; command behavior is unchanged. The existing differential remains applicable.

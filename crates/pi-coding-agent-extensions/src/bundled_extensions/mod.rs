@@ -30,10 +30,12 @@ pub mod debug;
 pub mod default_footer;
 pub mod docs_tree_context;
 pub mod effort;
+pub mod exit_command;
 pub mod goal;
 mod hosted_deadline;
 #[path = "loop/mod.rs"]
 pub mod r#loop;
+pub mod periodic_checks;
 pub mod pyrun;
 pub mod run_plan;
 pub mod safe;
@@ -43,6 +45,7 @@ pub mod session_autoname;
 pub mod session_id;
 pub mod spec_validation;
 pub mod supervisor_session;
+pub mod t3_code;
 
 use debug::DebugReplControllerProvider;
 
@@ -175,6 +178,13 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
         }),
     );
     registry.register(
+        "<first-party:exit-command>",
+        Arc::new(|pi| {
+            let result = exit_command::exit_command_extension(pi);
+            Box::pin(async move { result })
+        }),
+    );
+    registry.register(
         "<first-party:loop>",
         Arc::new(|pi| {
             let result = r#loop::loop_extension(pi);
@@ -235,6 +245,13 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
         "<first-party:session-id>",
         Arc::new(|pi| {
             let result = session_id::session_id_extension(pi);
+            Box::pin(async move { result })
+        }),
+    );
+    registry.register(
+        "<first-party:t3-code>",
+        Arc::new(|pi| {
+            let result = t3_code::t3_code_extension(pi);
             Box::pin(async move { result })
         }),
     );

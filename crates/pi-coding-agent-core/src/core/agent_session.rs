@@ -67,6 +67,7 @@ const BUILT_IN_COMPACTION_DISABLED_MESSAGE: &str =
 const DUPLICATE_TURN_GUARD_PROMPT: &str =
     "You repeated the same response. Stop looping. Call `end_turn` with a concise reason describing the current state.";
 const THINKING_PHASE_TIMEOUT_MS: f64 = 20.0 * 60.0 * 1000.0;
+const SUPERVISOR_APPROVAL_TIMEOUT_MS: f64 = 5.0 * 60.0 * 1000.0;
 const RUNTIME_MAILBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const RUNTIME_MAILBOX_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -174,6 +175,41 @@ impl From<AgentError> for AgentSessionError {
 
 fn error(message: impl Into<JsString>) -> AgentSessionError {
     AgentSessionError::new(message)
+}
+
+fn collect_interrupted_user_input(
+    queued_messages: &[AgentMessage],
+    message: &JsString,
+) -> Result<(JsString, Vec<ImageContent>), AgentSessionError> {
+    let queued_content = pi_agent_core::harness::messages::convert_to_llm(queued_messages)?
+        .into_iter()
+        .filter_map(|message| match message {
+            pi_ai::types::Message::User(user) => Some(user.content),
+            _ => None,
+        })
+        .flat_map(|content| match content {
+            UserContent::Text(text) => vec![TextOrImageContent::Text(TextContent::new(text))],
+            UserContent::Blocks(blocks) => blocks,
+        })
+        .collect::<Vec<_>>();
+    let text_parts = queued_content
+        .iter()
+        .filter_map(|content| match content {
+            TextOrImageContent::Text(text) => Some(&text.text),
+            TextOrImageContent::Image(_) => None,
+        })
+        .cloned()
+        .chain(std::iter::once(message.clone()))
+        .filter(|part| !part.trim().is_empty());
+    let text = JsString::join(text_parts, "\n\n").trim();
+    let images = queued_content
+        .into_iter()
+        .filter_map(|content| match content {
+            TextOrImageContent::Text(_) => None,
+            TextOrImageContent::Image(image) => Some(image),
+        })
+        .collect();
+    Ok((text, images))
 }
 
 fn handler_error_to_agent_error(error: crate::core::extensions::types::HandlerError) -> AgentError {
@@ -1242,9 +1278,9 @@ pub const DETACHED_TOOL_CALL_COMPLETION_CUSTOM_TYPE: &str = "detached_tool_call_
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetachedToolCallCompletionEntryData {
-    pub tool_call_id: JsString,
     pub agent_id: JsString,
     pub lifecycle: String,
+    pub tool_call_id: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1270,9 +1306,9 @@ pub fn build_detached_tool_call_completion_entry(
         _ => return None,
     };
     Some(DetachedToolCallCompletionEntryData {
-        tool_call_id,
         agent_id: agent.id.clone(),
         lifecycle: lifecycle.to_owned(),
+        tool_call_id,
         summary: agent.result.as_ref().and_then(|result| result.summary.clone()),
         error: agent.error.as_ref().map(|error| error.message.clone()),
     })
@@ -2134,6 +2170,7 @@ impl AgentSession {
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         use crate::core::permissions::orchestrator::{ApprovalOrchestratorOptions, orchestrate_tool_approval};
 
+        self.clear_thinking_phase_deadline();
         if self.inner.no_supervisor
             && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&context.tool_call.name.as_str())
         {
@@ -2146,7 +2183,7 @@ impl AgentSession {
             }));
         }
         let runner = self.runner();
-        let event = ToolCallEvent {
+        let mut event = ToolCallEvent {
             tool_name: crate::core::extensions::types::ToolName::Custom(context.tool_call.name.clone()),
             tool_call_id: context.tool_call.id.clone(),
             bypass_permissions: crate::core::permissions::presets::approval_preset_to_bypass_permissions(
@@ -2155,14 +2192,23 @@ impl AgentSession {
             input: context.args_snapshot().as_object().cloned().unwrap_or_default(),
         };
         if runner.has_tool_gates() {
-            let mut gated = event.clone();
             if let Some(result) = runner
-                .emit_tool_gates(&mut gated)
+                .emit_tool_gates(&mut event)
                 .await
                 .map_err(handler_error_to_agent_error)?
             {
+                write_back_tool_input(&context.args, &event.input);
                 return Ok(Some(tool_call_result_to_before(result)));
             }
+            write_back_tool_input(&context.args, &event.input);
+        }
+        if let Some(result) = runner
+            .emit_tool_approval_authority(&mut event)
+            .await
+            .map_err(handler_error_to_agent_error)?
+        {
+            write_back_tool_input(&context.args, &event.input);
+            return Ok(Some(tool_call_result_to_before(result)));
         }
 
         let approval_required = self
@@ -2457,6 +2503,17 @@ impl AgentSession {
                 })
             }));
         }
+        let settings = lock(&self.inner.settings_manager).get_merged_settings();
+        let session_id = self.session_id();
+        let is_supervisor_session = settings
+            .get("supervisor")
+            .and_then(JsValue::as_object)
+            .and_then(|supervisor| supervisor.get("sessionId"))
+            .and_then(JsValue::as_string)
+            .is_some_and(|supervisor_session_id| supervisor_session_id == &session_id);
+        if is_supervisor_session {
+            return None;
+        }
         let session = self.clone();
         let event = event.clone();
         Some(Arc::new(move || {
@@ -2489,14 +2546,12 @@ impl AgentSession {
                                 }
                             };
                             let mut payload = JsObject::new();
-                            payload.insert(
-                                "activeGoal".into(),
-                                active_goal.map(JsValue::String).unwrap_or(JsValue::Null),
-                            );
-                            payload.insert(
-                                "currentUserRequest".into(),
-                                current_user_request.map(JsValue::String).unwrap_or(JsValue::Null),
-                            );
+                            if let Some(active_goal) = active_goal {
+                                payload.insert("activeGoal".into(), JsValue::String(active_goal));
+                            }
+                            if let Some(current_user_request) = current_user_request {
+                                payload.insert("currentUserRequest".into(), JsValue::String(current_user_request));
+                            }
                             payload.insert("input".into(), JsValue::Object(event.input.clone()));
                             payload.insert("preset".into(), JsValue::String(approval_preset.as_str().into()));
                             payload.insert("toolCallId".into(), JsValue::String(event.tool_call_id.clone().into()));
@@ -2508,7 +2563,7 @@ impl AgentSession {
                                 project_id,
                                 sender_session_id: session.session_id(),
                                 sender_agent_id: None,
-                                timeout_ms: 30_000.0,
+                                timeout_ms: SUPERVISOR_APPROVAL_TIMEOUT_MS,
                                 signal: None,
                             };
                             let requester = Arc::clone(&session.inner.supervisor_decision_requester);
@@ -2742,6 +2797,31 @@ impl AgentSession {
         }
     }
 
+    fn detach_running_tools_for_pending_steer(&self) -> Result<(), AgentSessionError> {
+        if !self.has_detachable_tool() {
+            return Ok(());
+        }
+        let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
+            return Ok(());
+        };
+        let recipient = self.runtime_mailbox_recipient();
+        let steer_pending = crate::core::session_control_db::has_pending_runtime_mailbox_message(
+            control_db_path,
+            &recipient,
+            |message| {
+                Ok(
+                    message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::Steer
+                        && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting),
+                )
+            },
+        )
+        .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        if steer_pending {
+            self.detach_all_running_tools()?;
+        }
+        Ok(())
+    }
+
     async fn drain_runtime_mailbox_messages(
         &self,
         options: DrainCoordinationOptions,
@@ -2749,6 +2829,7 @@ impl AgentSession {
         let can_steer_active_turn = self.is_streaming() && options.checkpoint.is_some();
         if self.is_streaming() {
             if !can_steer_active_turn {
+                self.detach_running_tools_for_pending_steer()?;
                 return Ok(false);
             }
         } else if !options.trigger_if_idle {
@@ -5268,8 +5349,9 @@ impl AgentSession {
 
     /// Aborts the current operation, then submits preserved user input.
     pub async fn interrupt(&self, message: &JsString, source: InputSource) -> Result<(), AgentSessionError> {
-        let trimmed = message.trim();
-        if trimmed.is_empty() {
+        let queued_messages = self.inner.agent.clear_all_queues();
+        let (text, images) = collect_interrupted_user_input(&queued_messages, message)?;
+        if text.is_empty() && images.is_empty() {
             return self.abort().await;
         }
         let release = self.reserve_external_user_input();
@@ -5277,10 +5359,10 @@ impl AgentSession {
             self.abort().await?;
             let release_for_preflight = release.clone();
             self.prompt(
-                trimmed,
+                &text,
                 PromptOptions {
                     expand_prompt_templates: None,
-                    images: None,
+                    images: Some(images.clone()),
                     streaming_behavior: Some(StreamingBehavior::Steer),
                     source: Some(source),
                     preflight_result: Some(Arc::new(move |accepted| {
@@ -7182,13 +7264,17 @@ impl AgentSession {
     }
 
     pub fn update_compaction_summary(&self, entry_id: &JsString, summary: &JsString) -> Result<(), AgentSessionError> {
-        let messages = {
+        let background_cache = {
             let mut manager = lock(&self.inner.session_manager);
             manager
                 .update_compaction_summary(entry_id, summary)
                 .map_err(|failure| error(failure.message().clone()))?;
-            manager.build_session_context_with_identities()
+            lock(&self.inner.background_compaction_cache).take()
         };
+        if let Some(cache) = background_cache {
+            cache.abort.abort(None);
+        }
+        let messages = lock(&self.inner.session_manager).build_session_context_with_identities();
         self.inner
             .agent
             .set_messages_with_identities(messages.0.messages, messages.1)?;
@@ -8909,7 +8995,10 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
             let weak = weak.clone();
             move || weak.upgrade().is_some_and(|inner| inner.multi_agent_requires_agent_id)
         })),
-        get_multi_agent_store: None,
+        get_multi_agent_store: Some(Arc::new({
+            let weak = weak.clone();
+            move || weak.upgrade().and_then(|inner| inner.multi_agent_store.clone())
+        })),
         get_tool_detach_registry: Some(Arc::new({
             let weak = weak.clone();
             move || weak.upgrade().and_then(|inner| inner.tool_detach_registry.clone())
@@ -9036,6 +9125,17 @@ impl AgentSession {
         signal: Option<AbortSignal>,
         active_tool_call_id: Option<String>,
     ) -> Result<pi_agent_core::agent::types::AgentToolResult, crate::core::extensions::types::HandlerError> {
+        let tool = self.resolve_active_tool_for_programmatic_call(tool_name)?;
+        let tool_call_id = active_tool_call_id.unwrap_or_else(|| format!("pyrun:{tool_name}:{}", now_millis()));
+        let before_context = self.prepare_active_tool_call(tool_name, &tool_call_id, params, tool.as_ref())?;
+        self.execute_active_tool_call(tool, tool_call_id, signal, before_context)
+            .await
+    }
+
+    fn resolve_active_tool_for_programmatic_call(
+        &self,
+        tool_name: &str,
+    ) -> Result<Arc<dyn pi_agent_core::agent::types::AgentTool>, crate::core::extensions::types::HandlerError> {
         if self.inner.no_supervisor
             && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&tool_name)
         {
@@ -9054,57 +9154,138 @@ impl AgentSession {
                 "pyrun_eval cannot call itself through pi.tools.call",
             ));
         }
-        let tool = lock(&self.inner.tool_registry).get(tool_name).cloned().ok_or_else(|| {
+        lock(&self.inner.tool_registry).get(tool_name).cloned().ok_or_else(|| {
             crate::core::extensions::types::HandlerError::new(format!("Tool is not registered: {tool_name}"))
-        })?;
-        let tool_call_id = active_tool_call_id.unwrap_or_else(|| format!("pyrun:{tool_name}:{}", now_millis()));
-        let arguments = params.as_object().cloned().unwrap_or_else(|| {
-            let mut object = JsObject::new();
-            object.insert("value".into(), params.clone());
-            object
-        });
-        let tool_call = AgentToolCall {
-            r#type: pi_ai::types::ToolCallTag::Tag,
-            id: tool_call_id.clone(),
-            name: tool_name.to_owned(),
-            arguments,
-            index: None,
-            partial_json: None,
-            partial_args: None,
-            stream_index: None,
-            execution: None,
-            thought_signature: None,
-            arguments_error: None,
-            namespace: None,
-        };
+        })
+    }
+
+    fn prepare_active_tool_call(
+        &self,
+        tool_name: &str,
+        tool_call_id: &str,
+        params: JsValue,
+        tool: &dyn pi_agent_core::agent::types::AgentTool,
+    ) -> Result<BeforeToolCallContext, crate::core::extensions::types::HandlerError> {
+        let tool_call = create_synthetic_tool_call(tool_name, tool_call_id, params, tool)?;
         let tool_spec = pi_ai::types::Tool::new(tool_name, tool.description(), tool.parameters().clone());
         let validated = pi_ai::utils::validation::validate_tool_arguments(&tool_spec, &tool_call)
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
+        let assistant_message = synthetic_tool_call_assistant_message(&self.model(), &tool_call);
+        let context = pi_agent_core::agent::types::AgentContext {
+            system_prompt: self.system_prompt(),
+            messages: self.messages(),
+            tools: Some(self.inner.agent.tools()),
+        };
+        Ok(BeforeToolCallContext {
+            assistant_message,
+            tool_call,
+            args: Arc::new(Mutex::new(validated)),
+            context,
+        })
+    }
+
+    async fn execute_active_tool_call(
+        &self,
+        tool: Arc<dyn pi_agent_core::agent::types::AgentTool>,
+        tool_call_id: String,
+        signal: Option<AbortSignal>,
+        before_context: BeforeToolCallContext,
+    ) -> Result<pi_agent_core::agent::types::AgentToolResult, crate::core::extensions::types::HandlerError> {
         let before = self
-            .before_tool_call(BeforeToolCallContext {
-                assistant_message: synthetic_tool_call_assistant_message(&self.model(), &tool_call),
-                tool_call: tool_call.clone(),
-                args: Arc::new(Mutex::new(validated.clone())),
-                context: pi_agent_core::agent::types::AgentContext {
-                    system_prompt: self.system_prompt(),
-                    messages: self.messages(),
-                    tools: Some(self.inner.agent.tools()),
-                },
-            })
+            .before_tool_call(before_context.clone())
             .await
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
         if before.as_ref().and_then(|result| result.block) == Some(true) {
             let reason = before
                 .and_then(|result| result.reason)
                 .unwrap_or_else(|| "Tool execution was blocked".to_owned().into());
-            return Ok(pi_agent_core::agent::types::AgentToolResult::text(reason));
+            return Ok(create_tool_call_error_result(reason));
         }
-        let result = tool
-            .execute(tool_call_id, validated.clone(), signal, Arc::new(|_| Ok(())), None)
+        let args = before_context.args_snapshot();
+        let result = match tool
+            .execute(tool_call_id, args.clone(), signal, Arc::new(|_| Ok(())), None)
             .await
-            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message))?;
-        Ok(result)
+        {
+            Ok(result) => result,
+            Err(error) => create_tool_call_error_result(error.message),
+        };
+        Ok(self.apply_after_tool_call_result(before_context, args, result).await)
     }
+
+    async fn apply_after_tool_call_result(
+        &self,
+        before_context: BeforeToolCallContext,
+        args: JsValue,
+        mut result: pi_agent_core::agent::types::AgentToolResult,
+    ) -> pi_agent_core::agent::types::AgentToolResult {
+        let after_result = self
+            .after_tool_call(pi_agent_core::agent::types::AfterToolCallContext {
+                assistant_message: before_context.assistant_message,
+                tool_call: before_context.tool_call,
+                args,
+                is_error: result.is_error.unwrap_or(false),
+                result: result.clone(),
+                context: before_context.context,
+            })
+            .await;
+        if let Some(after_result) = after_result {
+            if let Some(content) = after_result.content {
+                result.content = content;
+            }
+            if let Some(details) = after_result.details {
+                result.details = Some(details);
+            }
+            if let Some(is_error) = after_result.is_error {
+                result.is_error = Some(is_error);
+            }
+            if let Some(terminate) = after_result.terminate {
+                result.terminate = Some(terminate);
+            }
+        }
+        result
+    }
+}
+
+fn create_synthetic_tool_call(
+    tool_name: &str,
+    tool_call_id: &str,
+    params: JsValue,
+    tool: &dyn pi_agent_core::agent::types::AgentTool,
+) -> Result<AgentToolCall, crate::core::extensions::types::HandlerError> {
+    let mut tool_call = AgentToolCall {
+        r#type: pi_ai::types::ToolCallTag::Tag,
+        id: tool_call_id.to_owned(),
+        name: tool_name.to_owned(),
+        arguments: synthetic_tool_call_arguments(params),
+        index: None,
+        partial_json: None,
+        partial_args: None,
+        stream_index: None,
+        execution: None,
+        thought_signature: None,
+        arguments_error: None,
+        namespace: None,
+    };
+    let prepared_arguments = tool
+        .prepare_arguments(JsValue::Object(tool_call.arguments.clone()))
+        .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message))?;
+    tool_call.arguments = synthetic_tool_call_arguments(prepared_arguments);
+    Ok(tool_call)
+}
+
+fn synthetic_tool_call_arguments(params: JsValue) -> JsObject {
+    params.as_object().cloned().unwrap_or_else(|| {
+        let mut object = JsObject::new();
+        object.insert("value".into(), params);
+        object
+    })
+}
+
+fn create_tool_call_error_result(message: impl Into<JsString>) -> pi_agent_core::agent::types::AgentToolResult {
+    let mut result = pi_agent_core::agent::types::AgentToolResult::text(message);
+    result.details = None;
+    result.is_error = Some(true);
+    result
 }
 
 fn synthetic_tool_call_assistant_message(model: &Model, tool_call: &AgentToolCall) -> AssistantMessage {

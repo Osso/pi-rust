@@ -162,6 +162,131 @@ fn rpc_prompt_images_preserve_absent_empty_and_populated_extension_input() {
     assert_eq!(normalize(source), normalize(native));
 }
 
+fn is_agent_end_with_stop_reason(line: &str, stop_reason: &str) -> bool {
+    let event = serde_json::from_str::<Value>(line).expect("RPC event must be valid JSON");
+    event["type"] == "agent_end"
+        && event["messages"]
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|message| message["stopReason"] == stop_reason))
+}
+
+fn last_user_message_event(lines: &[String]) -> Value {
+    let events = lines
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).expect("RPC event must be valid JSON"))
+        .collect::<Vec<_>>();
+    events
+        .into_iter()
+        .rev()
+        .find(|event| event["type"] == "message_start" && event["message"]["role"] == "user")
+        .expect("replacement user message event")
+}
+
+fn wait_for_context_requests(path: &Path, count: usize, runtime: &str) -> Vec<Value> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let log = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("failed to read {runtime} provider context log: {error}"));
+        let requests = log
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("provider context line must be valid JSON"))
+            .collect::<Vec<_>>();
+        if requests.len() >= count {
+            return requests;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{runtime} RPC interrupt must submit queued content; expected {count} provider requests"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn rpc_interrupt_preserves_queued_images_like_frozen() {
+    let image = json!({
+        "type": "image",
+        "mimeType": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8ioAAAAASUVORK5CYII="
+    });
+    let (mut session, root) = Session::start_with_responses(
+        &[("PI_HARNESS_PRINT_FIXTURE", "{}")],
+        r#"[{"pending":true},{"text":"resumed","endTurn":"finished","toolId":"call-2"}]"#,
+    );
+
+    session.send_both(r#"{"id":"start","type":"prompt","message":"Start a long response"}"#);
+    let (source, native) = session.response("start");
+    session.assert_same(&source, &native);
+    for runtime in ["ts", "rust"] {
+        let ready = root.path().join(runtime).join("state/print-ready.json");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !ready.exists() {
+            assert!(std::time::Instant::now() < deadline, "{runtime} provider must start");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    let (source, native) = session.command(json!({
+        "id":"queued-image",
+        "type":"follow_up",
+        "message":"",
+        "images":[image.clone()]
+    }));
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"interrupt","type":"interrupt"}));
+    session.assert_same(&source, &native);
+    let source_aborted = session
+        .ts
+        .wait_for(|line| is_agent_end_with_stop_reason(line, "aborted"));
+    let native_aborted = session
+        .rust
+        .wait_for(|line| is_agent_end_with_stop_reason(line, "aborted"));
+    let normalized_value = |line: &str| serde_json::from_str::<Value>(&session.normalizer.normalize(line)).unwrap();
+    assert_eq!(normalized_value(&source_aborted), normalized_value(&native_aborted));
+
+    let source_replacement = session.ts.wait_for(|line| is_agent_end_with_stop_reason(line, "stop"));
+    let source_requests = wait_for_context_requests(&session.context_logs[0], 2, "source");
+    let native_requests = wait_for_context_requests(&session.context_logs[1], 2, "native");
+    let native_replacement = session
+        .rust
+        .wait_for(|line| is_agent_end_with_stop_reason(line, "stop"));
+    assert_eq!(source_requests.len(), 2);
+    assert_eq!(native_requests.len(), 2);
+    let normalize_context_messages = |messages: &Value| {
+        let encoded = serde_json::to_string(messages).expect("provider messages JSON");
+        serde_json::from_str::<Value>(&session.normalizer.normalize(&encoded))
+            .expect("normalized provider messages JSON")
+    };
+    for (source_request, native_request) in source_requests.iter().zip(&native_requests) {
+        assert_eq!(
+            normalize_context_messages(&source_request["context"]["messages"]),
+            normalize_context_messages(&native_request["context"]["messages"])
+        );
+    }
+    assert_eq!(
+        normalized_value(&source_replacement),
+        normalized_value(&native_replacement)
+    );
+
+    let expected_content = json!([{"type":"text","text":""}, image]);
+    for contexts in [&source_requests, &native_requests] {
+        let messages = contexts[1]["context"]["messages"].as_array().unwrap();
+        assert_eq!(messages.last().unwrap()["content"], expected_content);
+    }
+    for event in [
+        last_user_message_event(&session.ts.collected),
+        last_user_message_event(&session.rust.collected),
+    ] {
+        assert_eq!(event["message"]["inputSource"], "rpc");
+        assert_eq!(event["message"]["content"], expected_content);
+    }
+    let normalizer = session.normalizer.clone();
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!((source_code, native_code), (0, 0));
+    assert_eq!(normalizer.normalize(&source_error), normalizer.normalize(&native_error));
+}
+
 #[test]
 fn done_error_matches_frozen_rpc_session_events() {
     let (mut session, _root) =

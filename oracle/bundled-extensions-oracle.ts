@@ -27,6 +27,7 @@ type Step = {
 	entries?: Array<Record<string, unknown>>;
 	controlDbPath?: string | null;
 	cwd?: string;
+	preserveProcessCwd?: boolean;
 	renameError?: string;
 	aborted?: boolean;
 	abortOnReady?: string;
@@ -243,6 +244,7 @@ function createHarness(module: Record<string, unknown>, extension: string, calls
 			signal: undefined,
 			sessionManager: {
 				getEntries: () => step.entries ?? [],
+				getBranch: () => step.entries ?? [],
 				getSessionFile: () => step.sessionFile ?? undefined,
 				getSessionId: () => step.sessionId ?? "test-session-id",
 			},
@@ -316,11 +318,11 @@ async function executeStep(
 			if (!get) return null;
 			const cwd = step.cwd ?? process.cwd();
 			const previous = process.cwd();
-			process.chdir(cwd);
+			if (!step.preserveProcessCwd) process.chdir(cwd);
 			try {
 				return get(step.prefix ?? "") ?? null;
 			} finally {
-				process.chdir(previous);
+				if (!step.preserveProcessCwd) process.chdir(previous);
 			}
 		}
 		case "env": {

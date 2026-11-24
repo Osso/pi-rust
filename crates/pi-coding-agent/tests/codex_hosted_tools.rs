@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_ai::types::{ImageContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::codex_image_generation::{
-    ImageGenerationToolOptions, RunImageGeneration, add_image_generation_tool_to_payload,
+    ImageGenerationRequest, ImageGenerationToolOptions, RunImageGeneration, add_image_generation_tool_to_payload,
     is_openai_hosted_image_generation_model,
 };
 use pi_coding_agent::bundled_extensions::codex_web_search::{
-    RunWebSearch, WebSearchRequest, WebSearchToolOptions, add_web_search_tool_to_payload,
-    is_openai_hosted_web_search_model,
+    RunWebSearch, WebSearchRequest, WebSearchToolOptions, add_anthropic_web_search_tool_to_payload,
+    add_web_search_tool_to_payload, is_openai_hosted_web_search_model,
 };
 use pi_coding_agent::core::extensions::ExtensionRuntime;
 use pi_coding_agent::core::extensions::{Extension, create_extension_runtime};
@@ -63,6 +63,50 @@ fn model_with(api: &str, provider: &str) -> pi_ai::types::Model {
     model
 }
 
+type SelectedImageModelCapture = Arc<Mutex<Option<(String, String, Option<JsString>)>>>;
+
+async fn selected_image_model(settings: json::JsValue) -> (String, String, Option<JsString>) {
+    let selected: SelectedImageModelCapture = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&selected);
+    let run_generation: RunImageGeneration = Arc::new(move |request: ImageGenerationRequest, _ctx| {
+        *capture.lock().unwrap() = Some((request.model.provider, request.model.id, request.api_key));
+        Box::pin(async { Ok(ImageContent::new("aW1hZ2U=", "image/png")) })
+    });
+    let output = tempfile::tempdir().expect("temporary image directory");
+    let runtime = create_extension_runtime();
+    let extension = load_image_gen(
+        &runtime,
+        ImageGenerationToolOptions {
+            run_generation: Some(run_generation),
+            timeout_ms: None,
+        },
+    )
+    .await;
+    let mut options = HarnessOptions::new(output.path().to_str().expect("utf-8 temporary directory"));
+    options.model = Some(model_with("anthropic-messages", "anthropic"));
+    options.settings = Some(settings.as_object().expect("settings object").clone());
+    options.auth = oauth_auth("openai-codex", "test-key");
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let tool = extension
+        .read()
+        .tools
+        .get("image_gen")
+        .expect("image_gen tool")
+        .definition
+        .clone();
+
+    (tool.execute)(
+        "call-1".to_owned(),
+        json!({"prompt": "A simple blue circle"}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .expect("execute image generation");
+    selected.lock().unwrap().clone().expect("selected request model")
+}
+
 #[test]
 fn web_search_payload_injection_matches_source() {
     assert_eq!(
@@ -97,6 +141,12 @@ fn web_search_payload_injection_matches_source() {
         }))
     );
     assert_eq!(add_web_search_tool_to_payload(&json!("no")), None);
+    assert_eq!(
+        add_anthropic_web_search_tool_to_payload(&json!({
+            "tools": [{"type": "web_search_20250305", "name": "web_search"}]
+        })),
+        None
+    );
 }
 
 #[test]
@@ -188,11 +238,71 @@ async fn web_search_registers_tool_and_payload_handler() {
     assert_eq!(
         harness
             .runner
-            .emit_before_provider_request(json!({
-                "tools": [{"type": "function", "name": "web_search"}]
-            }))
+            .emit_before_provider_request(
+                json!({
+                    "tools": [{"type": "function", "name": "web_search"}]
+                }),
+                model_with("openai-responses", "openai"),
+            )
             .await,
         json!({"tools": [{"type": "web_search", "external_web_access": true}]})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn web_search_uses_the_serving_pool_member_for_openai_and_anthropic() {
+    let runtime = create_extension_runtime();
+    let extension = load_web_search(&runtime, WebSearchToolOptions::default()).await;
+    let mut pool = test_model(false);
+    pool.api = "pool".to_owned();
+    pool.provider = "pool".to_owned();
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(pool);
+    let harness = Harness::new(vec![extension], runtime, options).await;
+
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(
+                json!({
+                    "model": "gpt-6.1-terra",
+                    "tools": [
+                        {"type": "function", "name": "read"},
+                        {"type": "function", "name": "web_search"}
+                    ]
+                }),
+                model_with("openai-responses", "openai"),
+            )
+            .await,
+        json!({
+            "model": "gpt-6.1-terra",
+            "tools": [
+                {"type": "function", "name": "read"},
+                {"type": "web_search", "external_web_access": true}
+            ]
+        })
+    );
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(
+                json!({
+                    "model": "claude-opus-5-5",
+                    "tools": [
+                        {"name": "read", "input_schema": {}},
+                        {"type": "custom", "name": "web_search", "input_schema": {}}
+                    ]
+                }),
+                model_with("anthropic-messages", "anthropic"),
+            )
+            .await,
+        json!({
+            "model": "claude-opus-5-5",
+            "tools": [
+                {"name": "read", "input_schema": {}},
+                {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
+            ]
+        })
     );
 }
 
@@ -486,6 +596,40 @@ async fn image_generation_saves_png_and_returns_content() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn image_generation_prefers_the_configured_default_codex_model() {
+    assert_eq!(
+        selected_image_model(json!({
+            "defaultProvider": "openai-codex",
+            "defaultModel": "gpt-6-astra",
+            "enabledModels": ["openai-codex/gpt-6.1-terra"]
+        }))
+        .await,
+        (
+            "openai-codex".to_owned(),
+            "gpt-6-astra".to_owned(),
+            Some(JsString::from("test-key"))
+        )
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn image_generation_uses_the_first_enabled_codex_model_when_default_is_other_provider() {
+    assert_eq!(
+        selected_image_model(json!({
+            "defaultProvider": "anthropic",
+            "defaultModel": "claude-opus-5-5",
+            "enabledModels": ["anthropic/claude-opus-5-5", "openai-codex/gpt-6.1-terra"]
+        }))
+        .await,
+        (
+            "openai-codex".to_owned(),
+            "gpt-6.1-terra".to_owned(),
+            Some(JsString::from("test-key"))
+        )
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn image_generation_validates_prompt_and_model() {
     let run_generation: RunImageGeneration =
         Arc::new(|_request, _ctx| Box::pin(async { Ok(ImageContent::new("aQ==", "image/png")) }));
@@ -518,7 +662,10 @@ async fn image_generation_validates_prompt_and_model() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.message, "image_gen requires a Codex provider model");
+    assert_eq!(
+        error.message,
+        "image_gen needs a logged-in Codex model as defaultModel or in enabledModels (pi login openai-codex)"
+    );
 
     let error = (tool.execute)(
         "call-1".to_owned(),

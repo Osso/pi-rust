@@ -69,6 +69,7 @@ pub fn parse_goal(value: &Value) -> Option<Goal> {
         paused_at: optional_string(value.get("pausedAt")),
         pause_reason,
         review_evidence: parse_review_evidence(value.get("reviewEvidence")),
+        mission: (value.get("mission").and_then(Value::as_bool) == Some(true)).then_some(true),
     })
 }
 

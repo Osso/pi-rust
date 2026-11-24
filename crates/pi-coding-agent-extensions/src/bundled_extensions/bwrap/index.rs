@@ -4,6 +4,7 @@
 //! executable's `--internal-bwrap-fs-worker` mode instead of Node
 //! `fs-worker.cjs`; operations and protocol are identical.
 
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 
@@ -22,15 +23,17 @@ use tokio::process::Command;
 
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
-    BoxFuture, ExtensionApi, ExtensionContext, HandlerError, NotifyType, ToolDefinition, UserBashEvent,
-    UserBashEventResult,
+    BoxFuture, ExtensionApi, ExtensionContext, HandlerError, NotifyType, SlashCommandInfo, SlashCommandSource,
+    ToolDefinition, UserBashEvent, UserBashEventResult,
 };
 use crate::core::permissions::presets::SandboxProfileName;
+use crate::core::source_info::SourceScope;
 use crate::core::tools::bash::create_bash_tool_definition;
 use crate::core::tools::edit::{EditOperations, EditToolOptions, create_edit_tool_definition};
 use crate::core::tools::find::{FindOperations, FindToolOptions, create_find_tool_definition};
 use crate::core::tools::grep::{GrepToolOptions, create_grep_tool_definition};
 use crate::core::tools::ls::{LsOperations, LsToolOptions, create_ls_tool_definition};
+use crate::core::tools::path_utils::resolve_to_cwd;
 use crate::core::tools::read::{ReadOperations, ReadRange, ReadToolOptions, create_read_tool_definition};
 use crate::core::tools::write::{WriteOperations, WriteToolOptions, create_write_tool_definition};
 use crate::internal_runner::BWRAP_FS_WORKER_MODE;
@@ -85,6 +88,66 @@ struct SandboxParams {
     profile: BwrapSandboxProfile,
 }
 
+#[derive(Clone)]
+struct ExternalUserSkill {
+    path: JsString,
+    real_path: JsString,
+}
+
+fn find_external_user_skill(
+    commands: &[SlashCommandInfo],
+    requested_path: &JsString,
+    cwd: &JsString,
+) -> Result<Option<ExternalUserSkill>, HandlerError> {
+    let is_registered = commands.iter().any(|command| {
+        command.source == SlashCommandSource::Skill
+            && command.source_info.scope == SourceScope::User
+            && command.source_info.path == *requested_path
+    });
+    if !is_registered {
+        return Ok(None);
+    }
+    let Some(real_path) = find_external_skill_real_path(requested_path, cwd)? else {
+        return Ok(None);
+    };
+    Ok(Some(ExternalUserSkill {
+        path: requested_path.clone(),
+        real_path,
+    }))
+}
+
+fn find_external_skill_real_path(requested_path: &JsString, cwd: &JsString) -> Result<Option<JsString>, HandlerError> {
+    let requested_native_path = encode_node_utf8(requested_path);
+    let requested_native_path = Path::new(&requested_native_path);
+    if !requested_native_path.exists() {
+        return Ok(None);
+    }
+    let real_path =
+        std::fs::canonicalize(requested_native_path).map_err(|error| HandlerError::new(error.to_string()))?;
+    let real_cwd =
+        std::fs::canonicalize(encode_node_utf8(cwd)).map_err(|error| HandlerError::new(error.to_string()))?;
+    if real_path.starts_with(&real_cwd) {
+        return Ok(None);
+    }
+    let real_path = pi_js_compat::node_fs::decode_node_path(real_path.as_os_str());
+    Ok(Some(real_path))
+}
+
+fn path_for_registered_skill(path: &JsString, skill: Option<&ExternalUserSkill>) -> JsString {
+    match skill {
+        Some(skill) if skill.path == *path => skill.real_path.clone(),
+        _ => path.clone(),
+    }
+}
+
+fn sandbox_read_path_payload(path: &JsString, skill: Option<&ExternalUserSkill>) -> Map {
+    let mut payload = path_payload(&path_for_registered_skill(path, skill));
+    if let Some(skill) = skill {
+        payload.insert("readOnlySkill".into(), Value::String(skill.real_path.clone()));
+    }
+    payload
+}
+
 fn read_sandbox_params(
     ctx: &ExtensionContext,
     bwrap_command: &JsString,
@@ -110,8 +173,16 @@ fn build_sandbox_worker_invocation(
     operation: &str,
     payload: &Map,
 ) -> Result<crate::bundled_extensions::bwrap::backend::BwrapInvocation, JsString> {
-    let mut worker_payload = payload.clone();
+    let mut worker_payload = Map::new();
+    for (key, value) in payload {
+        if key != "readOnlySkill" {
+            worker_payload.insert(key.clone(), value.clone());
+        }
+    }
     worker_payload.insert("workspace".into(), Value::String(params.cwd.clone()));
+    if let Some(read_only_skill) = payload.get("readOnlySkill") {
+        worker_payload.insert("readOnlySkill".into(), read_only_skill.clone());
+    }
     let worker = worker_path()?;
     let command = vec![
         worker.clone(),
@@ -119,7 +190,10 @@ fn build_sandbox_worker_invocation(
         operation.into(),
         js_json::stringify_lossless(&Value::Object(worker_payload)).into(),
     ];
-    let extra_read_only_paths = vec![node_dirname(&worker)];
+    let mut extra_read_only_paths = vec![node_dirname(&worker)];
+    if let Some(read_only_skill) = payload.get("readOnlySkill").and_then(Value::as_string) {
+        extra_read_only_paths.push(read_only_skill.clone());
+    }
     build_bwrap_invocation(&BwrapInvocationOptions {
         bwrap_command: params.bwrap_command.clone(),
         command,
@@ -233,14 +307,20 @@ fn path_payload(path: &JsString) -> Map {
 
 struct SandboxReadOperations {
     params: SandboxParams,
+    external_skill: Option<ExternalUserSkill>,
 }
 
 impl ReadOperations for SandboxReadOperations {
     fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<Vec<u8>>> {
         Box::pin(async move {
-            let value = run_sandbox_operation(&self.params, "readFile", path_payload(absolute_path), None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
+            let value = run_sandbox_operation(
+                &self.params,
+                "readFile",
+                sandbox_read_path_payload(absolute_path, self.external_skill.as_ref()),
+                None,
+            )
+            .await
+            .map_err(crate::core::tools::node_fs::operation_error)?;
             Ok(pi_js_compat::base64::buffer_from_base64(
                 value
                     .get("data")
@@ -256,8 +336,14 @@ impl ReadOperations for SandboxReadOperations {
             Box::pin(async move {
                 let mut payload = Map::new();
                 payload.insert("end".into(), json!(end));
-                payload.insert("path".into(), Value::String(absolute_path.into()));
+                payload.insert(
+                    "path".into(),
+                    Value::String(path_for_registered_skill(absolute_path, self.external_skill.as_ref())),
+                );
                 payload.insert("start".into(), json!(start));
+                if let Some(skill) = &self.external_skill {
+                    payload.insert("readOnlySkill".into(), Value::String(skill.real_path.clone()));
+                }
                 let value = run_sandbox_operation(&self.params, "readRange", payload, None)
                     .await
                     .map_err(crate::core::tools::node_fs::operation_error)?;
@@ -274,19 +360,29 @@ impl ReadOperations for SandboxReadOperations {
 
     fn stat<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<Option<f64>>> {
         Box::pin(async move {
-            let value = run_sandbox_operation(&self.params, "stat", path_payload(absolute_path), None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
+            let value = run_sandbox_operation(
+                &self.params,
+                "stat",
+                sandbox_read_path_payload(absolute_path, self.external_skill.as_ref()),
+                None,
+            )
+            .await
+            .map_err(crate::core::tools::node_fs::operation_error)?;
             Ok(value.get("size").and_then(Value::as_f64))
         })
     }
 
     fn access<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<()>> {
         Box::pin(async move {
-            run_sandbox_operation(&self.params, "access", path_payload(absolute_path), None)
-                .await
-                .map(|_| ())
-                .map_err(crate::core::tools::node_fs::operation_error)
+            run_sandbox_operation(
+                &self.params,
+                "access",
+                sandbox_read_path_payload(absolute_path, self.external_skill.as_ref()),
+                None,
+            )
+            .await
+            .map(|_| ())
+            .map_err(crate::core::tools::node_fs::operation_error)
         })
     }
 
@@ -647,26 +743,54 @@ fn register_sandboxed_tool(
     pi.register_tool(definition)
 }
 
+fn create_sandboxed_read_tool_definition(
+    extension_api: &ExtensionApi,
+    cwd: &JsString,
+    params: SandboxParams,
+    tool_params: &Value,
+) -> Result<ToolDefinition, HandlerError> {
+    let external_skill = if let Some(path) = tool_params.get("path").and_then(Value::as_string) {
+        let requested_path = resolve_to_cwd(path, cwd).map_err(|error| HandlerError::new(error.message().clone()))?;
+        let commands = extension_api.get_commands()?;
+        find_external_user_skill(&commands, &requested_path, cwd)?
+    } else {
+        None
+    };
+    Ok(create_read_tool_definition(
+        cwd,
+        ReadToolOptions {
+            operations: Some(Arc::new(SandboxReadOperations { params, external_skill })),
+            ..Default::default()
+        },
+    ))
+}
+
+fn register_sandboxed_read_tool(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
+    let mut read_tool = create_read_tool_definition(&runtime.local_cwd, ReadToolOptions::default());
+    let extension_api = pi.clone();
+    let bwrap_command = runtime.bwrap_command.clone();
+    read_tool.execute = Arc::new(move |id, tool_params, signal, on_update, ctx| {
+        let extension_api = extension_api.clone();
+        let bwrap_command = bwrap_command.clone();
+        Box::pin(async move {
+            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+            let cwd = ctx.cwd()?;
+            let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
+            let tool = match sandbox {
+                Some(params) => create_sandboxed_read_tool_definition(&extension_api, &cwd, params, &tool_params)?,
+                None => create_read_tool_definition(&cwd, ReadToolOptions::default()),
+            };
+            (tool.execute)(id, tool_params, signal, on_update, Some(ctx)).await
+        })
+    });
+    pi.register_tool(read_tool)
+}
+
 fn register_standard_sandboxed_tools(
     pi: &ExtensionApi,
     runtime: &BwrapRuntime,
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
-    let local_read = create_read_tool_definition(&runtime.local_cwd, ReadToolOptions::default());
-    register_sandboxed_tool(
-        pi,
-        local_read,
-        runtime,
-        Arc::new(|cwd| create_read_tool_definition(cwd, ReadToolOptions::default())),
-        Arc::new(|cwd, params| {
-            create_read_tool_definition(
-                cwd,
-                ReadToolOptions {
-                    operations: Some(Arc::new(SandboxReadOperations { params: params.clone() })),
-                    ..Default::default()
-                },
-            )
-        }),
-    )?;
+    register_sandboxed_read_tool(pi, runtime)?;
     let local_write = create_write_tool_definition(&runtime.local_cwd, WriteToolOptions::default());
     register_sandboxed_tool(
         pi,
@@ -693,7 +817,10 @@ fn register_standard_sandboxed_tools(
                 cwd,
                 EditToolOptions {
                     operations: Some(Arc::new(SandboxEditOperations {
-                        read: SandboxReadOperations { params: params.clone() },
+                        read: SandboxReadOperations {
+                            params: params.clone(),
+                            external_skill: None,
+                        },
                         write: SandboxWriteOperations { params: params.clone() },
                     })),
                 },
@@ -830,7 +957,7 @@ fn register_before_agent_start_handler(pi: &ExtensionApi) -> Result<(), String> 
             let cwd = ctx.cwd()?;
             let local_line = js_format!("Current working directory: {}", cwd);
             let sandbox_line = js_format!(
-                "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted, and Pyrun executes inside the sandbox without Pi bridge capabilities)",
+                "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; read can open registered user skill files read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
                 cwd, profile.as_str()
             );
             let system_prompt = if event.system_prompt.contains(&local_line) {

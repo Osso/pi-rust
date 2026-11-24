@@ -113,6 +113,7 @@ void runOracle(async (api, request) => {
 			const ctx = {
 				model: model(input.model),
 				modelRegistry: {
+					getAvailable: () => [],
 					getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test-key" }),
 				},
 				cwd: input.cwd,
