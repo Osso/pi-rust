@@ -41,6 +41,7 @@ The source adds explicit checks for undefined array elements while joining chunk
 Proof artifacts:
 - `/tmp/pi-rust-repin2/interactive/bash-execution-differential-green.log`: current-pin differential 1/1 across 8 frames.
 - `/tmp/pi-rust-repin2/interactive/bash-execution-native-green.log`: native BashExecution tests 4/4.
+- `/tmp/pi-rust-repin2/interactive/bash-execution-clippy.log`: `cargo clippy -p pi-coding-agent-ui -p pi-coding-agent --all-targets -- -D warnings` passes; `cargo fmt --all -- --check` passes; source inventory passes with 846 rows, done 524 / gap 23 / partial 10 / todo 289.
 
 ## Q18 native UTF-16
 
