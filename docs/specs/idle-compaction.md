@@ -9,6 +9,7 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 - [x] Schedule after dispatch finalization; compact once at the due time with reason `idle`, without retrying the turn.
 - [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference.
 - [x] Schedule restored contexts at session-start/reload and skip observers/errors; aborted messages remain eligible, matching the source's error-only exclusion.
+- [x] Treat responses from configured pool members as messages from the active pool model for idle scheduling, while calculating the deadline from the member response's own model/API metadata.
 - [x] Defer across busy tools and replace the deadline from the latest request timestamp.
 - [x] Re-arm idle compaction for a persisted session after a new process resumes it.
 
@@ -26,7 +27,7 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/differential_idle_compaction.rs`: actual-frozen API/model/token/timestamp/total-token cases.
-- `crates/pi-coding-agent/tests/agent_session.rs`: ordinary idle lifecycle tests, real compaction/state changes with paused timers and owned cleanup, including `idle_compaction_restart::persisted_session_rearms_idle_compaction_after_process_restart`.
+- `crates/pi-coding-agent/tests/agent_session.rs`: ordinary idle lifecycle tests, real compaction/state changes with paused timers and owned cleanup, including `idle_compaction_accepts_response_from_configured_pool_member` and `idle_compaction_restart::persisted_session_rearms_idle_compaction_after_process_restart`.
 
 ## Known gaps (current cycle)
 

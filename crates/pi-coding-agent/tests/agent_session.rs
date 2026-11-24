@@ -91,6 +91,12 @@ async fn model_registry(faux: &FauxProviderHandle) -> ModelRegistry {
     runtime
 }
 
+fn model_registry_with_pool_config(faux: &FauxProviderHandle, models_path: JsString) -> ModelRegistry {
+    let runtime = ModelRegistry::create(AuthStorage::in_memory(auth_data()).unwrap(), Some(models_path)).unwrap();
+    scripted_registry::register_scripted_provider(&runtime, Arc::clone(&faux.provider));
+    runtime
+}
+
 fn stream_fn(faux: &FauxProviderHandle) -> pi_agent_core::agent::types::StreamFn {
     let provider = Arc::clone(&faux.provider);
     Arc::new(move |model: Model, context: Context, options: SimpleStreamOptions| {
@@ -202,6 +208,7 @@ struct FixtureOverrides {
     faux_api: Option<String>,
     faux_provider_id: Option<String>,
     context_window: Option<f64>,
+    model_pools: Option<serde_json::Value>,
     multi_agent_runtime_role: Option<pi_coding_agent::core::agent_session::MultiAgentRuntimeRole>,
     custom_tool_definitions: Vec<pi_coding_agent::core::extensions::types::ToolDefinition>,
     extensions: Option<pi_coding_agent::core::extensions::types::LoadExtensionsResult>,
@@ -226,6 +233,7 @@ async fn fixture_with_multi_agent(
         faux_api,
         faux_provider_id,
         context_window,
+        model_pools,
         multi_agent_runtime_role,
         custom_tool_definitions,
         extensions,
@@ -241,7 +249,14 @@ async fn fixture_with_multi_agent(
         models: Some(vec![definition]),
         ..Default::default()
     });
-    let runtime = model_registry(&faux).await;
+    let runtime = if let Some(pools) = model_pools {
+        let models_path = temp_dir.path().join("models.json");
+        let config = json!({"providers": {}, "pools": pools});
+        std::fs::write(&models_path, serde_json::to_vec(&config).unwrap()).expect("write pool config");
+        model_registry_with_pool_config(&faux, JsString::from(models_path.to_string_lossy().as_ref()))
+    } else {
+        model_registry(&faux).await
+    };
     let model = faux.get_model(None).expect("faux model");
     let agent = Agent::new(AgentOptions {
         initial_state: Some(AgentInitialState {
@@ -5791,6 +5806,63 @@ async fn idle_compaction_runs_once_at_provider_cache_deadline() {
         assert_eq!(idle_compaction_count(&fixture), 1);
         fixture.session.dispose();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_compaction_accepts_response_from_configured_pool_member() {
+    let fixture = fixture_with_multi_agent(
+        serde_json::from_value(ensure_idle_compaction_fixture_settings(json!({}))).unwrap(),
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            faux_api: Some("faux".to_owned()),
+            context_window: Some(2_000_000.0),
+            model_pools: Some(json!({"flash": ["faux/faux-1"]})),
+            ..Default::default()
+        },
+    )
+    .await;
+    let pool_model = fixture
+        .session
+        .model_registry()
+        .find("pool", "flash")
+        .expect("configured pool model");
+    fixture.session.set_model(pool_model).await.expect("set pool model");
+    assert_eq!(fixture.session.model().provider, "pool");
+
+    let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = reasons.clone();
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(event) = event {
+            sink.lock().unwrap().push((event.reason.clone(), event.aborted));
+        }
+    }));
+    idle_conversation(&fixture, true).await;
+
+    let messages = fixture.session.messages();
+    let response = messages
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            AgentMessage::Assistant(message) => Some(message.as_ref()),
+            _ => None,
+        })
+        .expect("pool member response");
+    assert_eq!(response.provider, "faux");
+    assert_eq!(response.model, "faux-1");
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(response)
+        .expect("member response must have enough context for an idle deadline");
+    assert_eq!(due_at, response.timestamp + DEFAULT_IDLE_DUE_MS as f64);
+
+    tokio::time::advance(std::time::Duration::from_millis(DEFAULT_IDLE_DUE_MS - 1_000)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(idle_compaction_count(&fixture), 0);
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    wait_for_idle_compaction(&fixture).await;
+    assert_eq!(idle_compaction_count(&fixture), 1);
+    assert_eq!(*reasons.lock().unwrap(), vec![("idle".to_owned(), false)]);
+    fixture.session.dispose();
 }
 
 #[tokio::test(start_paused = true)]
