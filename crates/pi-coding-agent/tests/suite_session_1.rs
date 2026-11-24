@@ -154,6 +154,8 @@ pub mod session_control_db;
 pub mod session_cwd;
 #[path = "session_directory.rs"]
 pub mod session_directory;
+#[path = "session_export.rs"]
+pub mod session_export;
 #[path = "session_health.rs"]
 pub mod session_health;
 #[path = "session_manager.rs"]

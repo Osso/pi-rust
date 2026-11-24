@@ -1,5 +1,7 @@
 # session-transcript.ts → session_transcript.rs
 
+Current frozen target: `258073c32`. The `4c8cfc220` stream-error pipeline is now part of the common source; the former approved-delta checkout is no longer used for this module.
+
 ## Storage filesystem error boundary (2026-10-25)
 
 `repin_storage_transcript::transcript_filesystem_errors_keep_frozen_error_identity_and_fields` compares the actual frozen module for bytes/text/public stream across missing paths, non-directory ancestors, NUL arguments and directory reads (12 cases). Native previously lost Node name/message/code/errno/syscall/path and constructor/stringification; RED/GREEN logs are `/tmp/pi-rust-repin-storage/transcript-fs-{valid-red,green-attempt}.log`. Public creation/whole-file APIs now return `Box<NativeNodeError>`; only `std::io::Read` retains IO errors, translated once by `session_transcript_read_error`. `SessionManagerError` keeps native identity through the shared callback carrier. Spool/history creation callers propagate the typed error. Remaining spool/history IO sites still await exact translation; no whole-module closure.
@@ -8,7 +10,7 @@
 
 ## Whole frozen module matrix (2026-10-25)
 
-Frozen 4f9e6f8a4. All five exported functions are covered below; no old-only behavior remains in this module.
+Frozen 258073c32. All five exported functions are covered below; no old-only behavior remains in this module.
 
 | Export/branch | Actual-source behavioral proof |
 |---|---|
@@ -20,12 +22,12 @@ Frozen 4f9e6f8a4. All five exported functions are covered below; no old-only beh
 
 `repin_storage_transcript::transcript_frames_are_bidirectionally_readable_without_restoration` proves TS `zstdCompressSync` output → native bytes, native frame → frozen public bytes/text/stream, native/skippable/TS concatenation and ignored garbage tails. Original archive bytes remain unchanged and the stale plain path is never restored. Logs: `/tmp/pi-rust-repin-storage/transcript-reciprocal-frames.log`.
 
-At `193f391b`, `repin_storage_transcript` errors PASS2 (12 FS +20 codec cases), `repin_session_storage` PASS31 (unchanged 90-second worker deadline excluded), workspace check JSON0 errors/0 warnings, inventory PASS686/186679, warning clippy0 changed-line findings. Additional reciprocal-frame test PASS1; `approved_transcript_delta` PASS3. Logs: `/tmp/pi-rust-repin-storage/193f391b-*`, `transcript-approved-delta.log`. Spool/history whole-module status is separate; this closure does not promote those rows.
+At `193f391b`, `repin_storage_transcript` errors PASS2 (12 FS +20 codec cases), `repin_session_storage` PASS31 (unchanged 90-second worker deadline excluded), workspace check JSON0 errors/0 warnings, inventory PASS686/186679, warning clippy0 changed-line findings. Additional reciprocal-frame test PASS1. The current-pin stream regression passes 1/1; logs: `/tmp/pi-rust-repin2/storage6/transcript-current-pin-green.log`. Spool/history whole-module status is separate; this closure does not promote those rows.
 
 `repin_session_storage::frozen_archive_stale_path_never_allocates_identity_or_masks_history`: public TS manager creates and persists, public archive storage compresses; Rust header/load sees original identity; mutable open refuses stale archive without masking. Initial RED: Rust header None. Recorded focused frame/UTF-8, plain-precedence and resource evidence: [integration ledger](session-storage-integration.md). Whole-module proof remains todo.
 
-Frozen runtime frame boundary: source reader/byte/text APIs accept complete zstd frame followed by non-frame garbage; strict Rust decoder originally rejected Unknown frame descriptor (actual differential RED). SessionZstdDecoder now decodes single frames and inspects only completed-frame successor prefixes, concatenates recognized frames, ignores non-frame tails, and propagates first/in-frame/truncated recognized frame errors. Archive restore/validation share this Node boundary. No general error swallowing or source-bug waiver. Source public streaming truncated-frame unhandled-event crash remains separate classification issue.
+Frozen runtime frame boundary: source reader/byte/text APIs accept complete zstd frame followed by non-frame garbage; strict Rust decoder originally rejected Unknown frame descriptor (actual differential RED). SessionZstdDecoder now decodes single frames and inspects only completed-frame successor prefixes, concatenates recognized frames, ignores non-frame tails, and propagates first/in-frame/truncated recognized frame errors. Archive restore/validation share this Node boundary. No general error swallowing or source-bug waiver is active.
 
-## Approved public stream delta 4c8cfc22
+## Re-pin stream error propagation `4c8cfc220`
 
-`approved_transcript_delta` consumes the public TS stream in a fresh Node child without uncaught-error handlers, using a zstd-compressed Unicode payload repeated 100,000 times and truncated by one compressed byte. Delta child exits 0 and catches exactly Z_BUF_ERROR with no stderr. Frozen child exits 1 with no stdout; full stderr must equal `frozen.normalizedStderr` in [the approved discrepancy record](../deltas/transcript-stream.json). Only numeric locations in the `node:events` header and Node-internal stack frames become `<line>`/`<column>`; exact regexes are recorded there. Function/module names, braces, whitespace, all other lines, final newline and Node version remain contractual. `stderr_normalizer_preserves_unrelated_errors` proves the concrete stderr normalizes exactly, an appended unrelated error survives normalization and fails equality, and a different primary error fails equality. Native public Read stream returns Err after over 1 MB decoded bytes on the same source-created fixture. Native already implements the approved behavior; no production change.
+The common source now uses `pipeline(input, decoded, error => decoded.destroy(error))`. A consumer that iterates the public stream catches `Z_BUF_ERROR` after a large decoded payload instead of crashing through an unhandled `error` event. Native `Read` already returns the typed late failure. `approved_transcript_delta::large_truncated_public_stream_error_is_catchable_like_frozen` now runs only against `258073c32` and passes 1/1. The old approved-delta module selection is removed from `delta-lock.json`; `deltas/transcript-stream.json` remains historical evidence of the superseded source crash, not an active divergence.

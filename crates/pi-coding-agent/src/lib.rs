@@ -199,6 +199,7 @@ pub use crate::core::resource_loader::load_project_context_files;
 pub use crate::core::sdk::CreateAgentSessionOptions;
 pub use crate::core::sdk::CreateAgentSessionResult;
 pub use crate::core::sdk::create_agent_session;
+pub use crate::core::session_export::export_session_to_jsonl;
 pub use crate::core::session_manager::BranchSummaryEntry;
 pub use crate::core::session_manager::CURRENT_SESSION_VERSION;
 pub use crate::core::session_manager::CompactionEntry;
