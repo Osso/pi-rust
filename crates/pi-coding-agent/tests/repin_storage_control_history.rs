@@ -95,7 +95,7 @@ fn archive_candidates_use_utf16_tie_order_without_archiving_rows() {
         {"op":"archiveCandidates","args":[native_db_path,"2020-03-01T00:00:00.000Z"]}
     ]}));
     assert_eq!(source_reads_rust["ok"], true, "source read failed: {source_reads_rust}");
-    assert_eq!(source_reads_rust["output"][0]["value"], expected);
+    assert_eq!(&source_reads_rust["output"][0]["value"], expected);
     let rust_reads_source =
         archive_sessions_older_than(JsString::from(source_db.to_str().unwrap()), "2020-03-01T00:00:00.000Z").unwrap();
     assert_eq!(JsValue::from(json!(rust_reads_source)), JsValue::from(expected.clone()));
