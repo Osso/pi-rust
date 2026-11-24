@@ -1,9 +1,11 @@
 use crate::shared_bundled as bundled;
+use crate::shared_extensions as support;
 use crate::shared_oracle as oracle;
 
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_coding_agent::core::extensions::types::{
-    BeforeProviderRequestEvent, ModelSelectEvent, ModelSelectSource, SessionStartEvent, SessionStartReason,
+    BeforeProviderRequestEvent, ExtensionEvent, ModelSelectEvent, ModelSelectSource, SessionStartEvent,
+    SessionStartReason,
 };
 use pi_coding_agent::core::extensions::{ExtensionRegistry, create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::SessionManager;
@@ -146,6 +148,7 @@ async fn codex_daybreak_matches_frozen_handlers_and_wire_payloads() {
         json!({"model": eligible, "ops": [{"kind": "command", "args": "on"}, {"kind": "command", "args": " "}]}),
         json!({"model": {"id": "gpt-6.1-sol", "provider": "openai-codex"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6.1-sol"}}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}]}),
         json!({"model": {"id": "gpt-6-sol", "provider": "openai"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "command", "args": "off"}]}),
+        json!({"model": {"id": "gpt-6-sol", "provider": "proxy"}, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}]}),
         json!({"ops": [{"kind": "command", "args": "blue"}, {"kind": "command", "args": "off"}]}),
         json!({"model": eligible, "child": "child", "ops": [{"kind": "command", "args": "blue"}, {"kind": "session_start"}]}),
         json!({"model": eligible, "child": "", "ops": [{"kind": "command", "args": "off"}]}),
@@ -163,4 +166,49 @@ async fn codex_daybreak_matches_frozen_handlers_and_wire_payloads() {
     for (index, case) in cases.iter().enumerate() {
         assert_eq!(run_case(case).await, response["output"][index], "case {index}");
     }
+}
+
+#[tokio::test]
+async fn codex_daybreak_restores_an_entry_before_a_compacted_loaded_slice() {
+    let temp = tempfile::tempdir().expect("temporary session directory");
+    let cwd = JsString::from(temp.path().to_str().expect("UTF-8 test path"));
+    let entry_type = JsString::from("codex-daybreak");
+    let manager =
+        bundled::compacted_session_with_custom_entry(&cwd, &entry_type, Some(json!({"cyber": "daybreak_blue"})));
+    let branch = manager.lock().unwrap().get_branch(None);
+    assert!(branch.iter().all(|entry| {
+        !matches!(
+            entry.known().as_deref(),
+            Some(pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom))
+                if custom.custom_type == "codex-daybreak"
+        )
+    }));
+
+    let runtime = create_extension_runtime();
+    let extension = support::extension(
+        &runtime,
+        &cwd.to_utf8().expect("UTF-8 test path"),
+        "<first-party:codex-daybreak>",
+        |pi| pi_coding_agent::bundled_extensions::codex_daybreak::codex_daybreak_extension(pi).expect("extension"),
+    )
+    .await;
+    let mut model = test_model(true);
+    model.id = "gpt-6-sol".to_owned();
+    let mut options = HarnessOptions::new(&cwd.to_utf8().expect("UTF-8 test path"));
+    options.model = Some(model.clone());
+    options.session_manager = manager;
+    let harness = Harness::new(vec![extension], runtime, options).await;
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Resume,
+        previous_session_file: None,
+    });
+    harness.runner.emit(&mut event).await;
+
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(json!({"model": "gpt-6-sol"}), model)
+            .await,
+        json!({"model": "gpt-6-sol", "access_programs": {"cyber": "daybreak_blue"}})
+    );
 }

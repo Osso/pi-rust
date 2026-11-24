@@ -9,6 +9,7 @@ use crate::core::extensions::types::{
     BeforeProviderRequestEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError,
     ModelSelectEvent, NotifyType,
 };
+use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 
 const FAST_MODE_ENTRY: &str = "codex-fast-mode";
@@ -69,12 +70,19 @@ pub enum RequestedFastMode {
 }
 
 pub fn supports_fast_mode(model: Option<&Model>) -> bool {
-    model.is_some_and(|model| {
-        matches!(
-            model.provider.as_str(),
-            "openai-codex" | "openai-codex-gc" | "openai-codex-team"
-        )
-    })
+    let Some(model) = model else {
+        return false;
+    };
+    if matches!(
+        model.provider.as_str(),
+        "openai-codex" | "openai-codex-gc" | "openai-codex-team"
+    ) {
+        return true;
+    }
+    model.api == "openai-responses"
+        && !pi_ai::compat::get_providers()
+            .iter()
+            .any(|provider| provider == &model.provider)
 }
 
 pub fn requested_fast_mode(
@@ -156,8 +164,12 @@ fn parse_persisted_service_tier(data: &JsValue) -> Option<PersistedServiceTier> 
 
 pub fn read_persisted_fast_mode(ctx: &ExtensionContext) -> Result<Option<PersistedServiceTier>, HandlerError> {
     let session_manager = ctx.session_manager()?;
-    let branch = session_manager.get_branch(None);
-    for entry in branch.iter().rev() {
+    let history = read_session_history_reverse(
+        session_manager.get_branch(None),
+        session_manager.get_session_file().cloned(),
+    );
+    for entry in history {
+        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();
         let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
             continue;
