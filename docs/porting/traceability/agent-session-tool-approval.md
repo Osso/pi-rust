@@ -1,11 +1,12 @@
 # `agent-session-tool-approval.ts` traceability
 
-Source: `packages/coding-agent/src/core/agent-session-tool-approval.ts` (377 lines). Frozen authority cases: `packages/coding-agent/test/suite/tool-approval-authority.test.ts`.
+Source: `packages/coding-agent/src/core/agent-session-tool-approval.ts` (377 lines). Frozen approval cases: `packages/coding-agent/test/suite/agent-session-permission-approval.test.ts`, `packages/coding-agent/test/suite/agent-session-approval-deadline.test.ts`, and `packages/coding-agent/test/suite/tool-approval-authority.test.ts`. [Contract](../../specs/agent-session-tool-approval.md).
 
 Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs`; authority registration and dispatch are in `crates/pi-coding-agent-tools/src/core/extensions/{types,loader,runner}.rs`.
 
 | Source symbol / branch | Rust item | Proof |
 | --- | --- | --- |
+| `_installAgentToolHooks` clears the thinking-phase deadline before review | `AgentSession::before_tool_call`; `clear_thinking_phase_deadline` | `pending_human_approval_does_not_count_against_thinking_phase_timeout` (pending; RED showed no tool execution after 60 seconds of waiting) |
 | `reviewToolApproval`: standalone restriction, gate, authority, then policy | `AgentSession::before_tool_call` | `blocking_tool_gate_prevents_delegated_authority_dispatch`; delegated allow test (pending) |
 | `delegateToolApprovalsTo`: active runtime, first/same/conflicting registration, late registration | `ExtensionApi::delegate_tool_approvals_to`; live `ExtensionState` | `tool_approval_authority_routes_only_target_handlers_and_preserves_input_rewrites` (late registration; pending); fail-closed matrix (pending) |
 | `emitToolApprovalAuthority`: one loaded target, target-only handler order, input rewrite, allow/block | `ExtensionRunner::emit_tool_approval_authority` | delegated routing, rewrite, and denial tests (pending) |
@@ -19,7 +20,7 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs`; authority registr
 
 ## Current checkpoint
 
-Native authority registration, runner dispatch, and session ordering are implemented. The Supervisor payload now omits absent `activeGoal` and `currentUserRequest` fields to match frozen JSON serialization. Focused tests, scoped Clippy, formatting, and source inventory for the final code are pending. Do not treat this row as closed until those commands pass and this table is reconciled with their output.
+Native authority registration, runner dispatch, and session ordering are implemented. The Supervisor payload omits absent `activeGoal` and `currentUserRequest` fields to match frozen JSON serialization. The frozen deadline test has a native RED; Rust now clears the deadline at tool-call entry. Focused proof for that fix and final checks are pending. Do not treat this row as closed until those commands pass and this table is reconciled with their output.
 
 ## Gaps
 

@@ -2170,6 +2170,7 @@ impl AgentSession {
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         use crate::core::permissions::orchestrator::{ApprovalOrchestratorOptions, orchestrate_tool_approval};
 
+        self.clear_thinking_phase_deadline();
         if self.inner.no_supervisor
             && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&context.tool_call.name.as_str())
         {
