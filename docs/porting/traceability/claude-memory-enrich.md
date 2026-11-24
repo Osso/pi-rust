@@ -19,3 +19,7 @@ Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_en
 - Error logs use stderr; the existing oracle checks return values, not captured stderr. Frozen literal messages are retained.
 
 The obsolete 15s/SIGKILL-only/Node-spawn-abort gaps are removed. Runtime is native, not a JS promise/object identity port. Proof: [lane ledger](../bundled-ext-b-proof.md).
+
+## Re-pin 258073c32 audit
+
+The TS delta changes type-import ordering and block formatting only; output chunks still append in order. No runtime change invalidates the existing native tests.

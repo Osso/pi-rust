@@ -25,3 +25,7 @@ The default process stdout/stderr decoder uses replacement on invalid UTF-8 byte
 Gap: pathological inputs, inherited environment-name oddities and OS-fault shapes follow the shared parity exclusions; normal argv, environment and process lifecycle remain mapped above.
 
 - GREEN `4508576e0`/`d5aba2b1e`: five native/process tests, standalone executable gate, two frozen/injected-runner tests and exact first-party registration pass. Logs: `/tmp/bundled-browser-{runtime,availability,differential,reaping}-green.log`, `/tmp/bundled-availability-registration-green.log`. The abort test observes both the SIGTERM marker and disappearance from `/proc`, proving reaping. The factory differential now calls the same exported tool factory as its TS oracle; default availability is separately tested. Clippy warning mode passes with zero browser warnings (`/tmp/bundled-browser-clippy.log`). Changed Rust lines reviewed with the readability checklist.
+
+## Re-pin 258073c32 audit
+
+The TS delta changes type-import ordering only. It adds no runtime behavior; the existing process and differential proofs remain applicable.

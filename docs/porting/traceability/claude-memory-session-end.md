@@ -24,3 +24,7 @@ Gaps / discrepancies:
 - Detach uses `process_group(0)`; Node `detached: true` also calls `setsid`.
 - When `HOME` is unset the fallback cache path is `/.cache`; Node's `os.homedir()`
   resolves the passwd entry instead. Documented edge case.
+
+## Re-pin 258073c32 audit
+
+The TS now checks `child.pid` immediately after `spawn()` and logs a failure if no process started. Rust `Command::spawn()` returns `Err` synchronously on launch failure, which `launch_index_with` logs before returning; successful spawn returns a child process. Existing success and missing-executable tests cover those native outcomes. No separate no-PID state exists in this Rust API.
