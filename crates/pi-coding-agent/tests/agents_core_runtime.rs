@@ -3901,6 +3901,33 @@ async fn wait_agent_projects_terminal_outbox_committed_before_wait_starts() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn wait_agent_projects_terminal_outbox_committed_while_waiting() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let child = seed_child(&store, &test, "external-child", "external-session");
+    let wait_store = Arc::clone(&store);
+    let wait_handles = Arc::clone(&handles);
+    let wait_ctx = ctx.clone();
+    let waiter = tokio::spawn(async move { wait_agents(&wait_store, &wait_handles, None, Some(&wait_ctx)).await });
+    tokio::task::yield_now().await;
+
+    let _completed = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "completed");
+    tokio::time::advance(std::time::Duration::from_millis(3_000)).await;
+
+    let waited = waiter.await.expect("wait task").expect("wait");
+    let details = waited.details.as_ref().expect("terminal details");
+    assert_eq!(details["agent"]["id"], json!(child.id));
+    assert_eq!(details["agent"]["lifecycle"], json!("completed"));
+    assert!(text(&waited).contains("external done"));
+    assert_eq!(
+        store.get_agent(&child.id).expect("local child").lifecycle,
+        AgentLifecycle::Completed
+    );
+}
+
 #[tokio::test]
 async fn consume_agent_wake_projects_terminal_outbox_before_consumption() {
     let test = test_dir();
