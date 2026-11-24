@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{BoxFuture, ProviderRequestOptions, SimpleStreamOptions, StreamOptions, now_millis};
-use pi_ai::types::{AssistantContent, AssistantMessage, CacheRetention, Model, StopReason, ThinkingLevel};
+use pi_ai::types::{
+    AssistantContent, AssistantMessage, CacheRetention, Model, ProviderEnv, ProviderHeaders, StopReason, ThinkingLevel,
+};
 use pi_coding_agent_settings::core::settings_manager::{Settings, SettingsManager, SettingsManagerCreateOptions};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
@@ -26,6 +28,7 @@ use crate::supervisor::service::{
 
 pub const GENERIC_GOAL_CONTINUATION: &str = "Continue working toward the active goal.";
 const SUPERVISOR_MODEL_ID: &str = "gpt-6.1-sol";
+type InstructionReviewAuth = (Option<JsString>, Option<ProviderHeaders>, Option<ProviderEnv>);
 
 pub type SupervisorInstructionEvaluator =
     Arc<dyn Fn(JsString, AbortSignal) -> BoxFuture<'static, Result<Option<JsValue>, JsString>> + Send + Sync>;
@@ -79,8 +82,7 @@ async fn evaluate_instruction_with_fallbacks(
             return Ok(None);
         }
         let response =
-            evaluate_instruction_with_model(&model, &model_registry, &settings, &cwd, &instructions, signal.clone())
-                .await?;
+            stream_instruction_review(&model, &model_registry, &settings, &cwd, &instructions, signal.clone()).await?;
         if signal.aborted() {
             return Ok(None);
         }
@@ -125,16 +127,17 @@ fn codex_supervisor_providers() -> Vec<&'static str> {
 }
 
 fn find_authenticated_supervisor_models(registry: &ModelRegistry, providers: &[&str]) -> Result<Vec<Model>, JsString> {
-    let mut models = Vec::new();
-    for provider in providers {
-        let Some(model) = registry.find(*provider, SUPERVISOR_MODEL_ID) else {
-            continue;
-        };
-        if registry.has_configured_auth(&model).map_err(|error| error.message)? {
-            models.push(model);
-        }
-    }
-    Ok(models)
+    providers
+        .iter()
+        .filter_map(|provider| {
+            let model = registry.find(*provider, SUPERVISOR_MODEL_ID)?;
+            match registry.has_configured_auth(&model) {
+                Ok(true) => Some(Ok(model)),
+                Ok(false) => None,
+                Err(error) => Some(Err(error.message)),
+            }
+        })
+        .collect()
 }
 
 fn require_configured_supervisor_model(
@@ -171,7 +174,7 @@ fn create_instruction_review_settings_manager() -> SettingsManager {
     SettingsManager::in_memory(settings, SettingsManagerCreateOptions { project_trusted: None })
 }
 
-async fn evaluate_instruction_with_model(
+async fn stream_instruction_review(
     model: &Model,
     registry: &ModelRegistry,
     settings: &Mutex<SettingsManager>,
@@ -241,16 +244,7 @@ fn build_instruction_review_request_options(
     })
 }
 
-fn request_auth_parts(
-    auth: ResolvedRequestAuth,
-) -> Result<
-    (
-        Option<JsString>,
-        Option<pi_ai::types::ProviderHeaders>,
-        Option<pi_ai::types::ProviderEnv>,
-    ),
-    JsString,
-> {
+fn request_auth_parts(auth: ResolvedRequestAuth) -> Result<InstructionReviewAuth, JsString> {
     match auth {
         ResolvedRequestAuth::Ok { api_key, headers, env } => Ok((api_key, headers, env)),
         ResolvedRequestAuth::Err { error } => Err(error),
