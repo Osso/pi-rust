@@ -24,10 +24,6 @@ pub mod standalone_worker_runtime;
 pub mod status_indicator_api;
 #[path = "summary_stream_acquisition.rs"]
 pub mod summary_stream_acquisition;
-#[path = "supervisor_ensure_running_scenarios.rs"]
-pub mod supervisor_ensure_running_scenarios;
-#[path = "supervisor_startup_errors.rs"]
-pub mod supervisor_startup_errors;
 #[path = "system_prompt.rs"]
 pub mod system_prompt;
 #[path = "telemetry_provider_attribution.rs"]

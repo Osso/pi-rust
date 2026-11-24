@@ -50,6 +50,7 @@ use crate::utils::paths::{node_basename, node_dirname, node_join, node_resolve};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::encode_node_utf8;
 
+const SUPERVISOR_AUTOSTART_ENV: &str = "PI_SUPERVISOR_AUTOSTARTED";
 pub const SUPERVISOR_SESSION_ID: &str = "supervisor";
 pub const SUPERVISOR_COMPACTION_PERCENT: f64 = 75.0;
 pub const GENERIC_GOAL_CONTINUATION: &str = "Continue working toward the active goal.";
@@ -1118,9 +1119,7 @@ fn create_supervisor_console_server(
             session,
             cwd: kb_dir,
             generation: std::process::id() as u64,
-            managed_by: if pi_js_compat::process_env::get(crate::supervisor::ensure_running::SUPERVISOR_AUTOSTART_ENV)
-                .is_some_and(|value| value == "1")
-            {
+            managed_by: if pi_js_compat::process_env::get(SUPERVISOR_AUTOSTART_ENV).is_some_and(|value| value == "1") {
                 ResidentConsoleManagedBy::Pi
             } else {
                 ResidentConsoleManagedBy::External

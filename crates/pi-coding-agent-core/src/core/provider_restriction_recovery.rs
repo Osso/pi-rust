@@ -164,12 +164,9 @@ async fn send_restriction_advisory(
             payload: advisory_payload(&RESTRICTION_ADVISORY_QUESTION.into(), Some(&context)),
             project_id,
             sender_session_id: options.sender_session_id.clone(),
+            sender_agent_id: None,
             timeout_ms: 45_000.0,
-            max_attempts: Some(1.0),
             signal: options.signal.clone(),
-            poll_interval_ms: None,
-            retry_delay_ms: None,
-            retry_jitter_ratio: None,
         })
         .await
     }

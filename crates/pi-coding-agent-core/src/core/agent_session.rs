@@ -2507,12 +2507,9 @@ impl AgentSession {
                                 payload,
                                 project_id,
                                 sender_session_id: session.session_id(),
+                                sender_agent_id: None,
                                 timeout_ms: 30_000.0,
                                 signal: None,
-                                max_attempts: None,
-                                poll_interval_ms: None,
-                                retry_delay_ms: None,
-                                retry_jitter_ratio: None,
                             };
                             let requester = Arc::clone(&session.inner.supervisor_decision_requester);
                             requester(request).await

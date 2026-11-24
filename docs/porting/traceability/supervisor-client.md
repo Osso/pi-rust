@@ -1,16 +1,17 @@
-# supervisor/client.ts
+# `supervisor/client.ts`
 
-Pin: [source-lock](../source-lock.json). Contract: [spec](../../specs/supervisor-client.md).
+Pin: [source lock](../source-lock.json), `258073c32`. Contract: [spec](../../specs/supervisor-client.md).
 
-| Export / branch | Rust | Proof |
+| Source branch or export | Rust mapping | Proof |
 |---|---|---|
-| RequestSupervisorDecisionInput; SupervisorClientDependencies; constants | `supervisor/client.rs` | Whole native typed input; numeric fields f64; optional startup seam |
-| requestSupervisorDecision; attempts, retry, timeout suffix | same | Existing durable-response/retry tests; actual-frozen `differential_supervisor_client`14 scenarios |
-| pre-abort; startup throw; abort during startup; source ordering of throw before second abort guard | same | Actual-frozen differential |
-| abort listener, fixed reason, durable sender-fenced cancellation, long poll and retry interruption | same + shared AbortSignal/control DB | `supervisor_client::abort_cancels_the_durable_request_before_a_long_poll_finishes`; differential durable status/response comparison |
-| date deadline, fraction/zero/negative attempts, NaN/Infinity timeout, Node timer normalization | shared date/timers | Actual-frozen differential; native RangeError constructor retained |
-| completed and externally cancelled polling | same | completed durable response/retry tests; `supervisor_client_cancellation` proves claimed cancellation clears ownership and external error reason is returned |
+| `RequestSupervisorDecisionInput`, dependency seam, cancellation constant | `supervisor/client.rs` typed input, `SupervisorClientDependencies`, fixed reason | `supervisor_client` constructors and cancellation test; current-pin differential |
+| Pre-abort, availability failure, abort during availability | same | `differential_supervisor_client::timeout_abort_and_startup_results_match_frozen_client` |
+| `randomUUID`, session/agent reply route, local and remote durable submission | client plus `supervisor/mail.rs` | `supervisor_client` child-mailbox and remote-route tests; reciprocal request/reply bytes in [mail traceability](supervisor-mail.md) |
+| Reply delivery and inspection-reply rejection | `watch_supervisor_replies`, response projection and `is_unexpected_inspection` | local/remote reply and inspection-rejection tests; mailbox delivery differential |
+| Local startup-not-running grace and pending request on expiry | `restart_deadline`, durable request remains untouched | restart-answer and grace-expiry tests |
+| Remote not-running notice and grace | `not_running_reply_reason`, restart timer | `supervisor_client::remote_not_running_notice_starts_restart_grace` plus mailbox conversion proof in `supervisor_mail` |
+| Timeout, ISO deadline, invalid Date, Node numeric timer normalization | `request_deadline`, `timeout_duration` | Actual-frozen differential covers zero, negative, fractional, NaN, and Infinity values; timeout preserves the pending row |
+| Abort after submission | `cancel_submitted_supervisor_request`, fixed cancellation result | Client cancellation test plus reciprocal cancellation wire proof in [mail traceability](supervisor-mail.md) |
 
-The control DB retains raw lossless response JSON ([F01 reciprocal proof](session-control-db.md#supervisor-response-json-preservation-f01-2026-10-26)). Completed/cancelled polling projects `SupervisorResponse` only for typed client consumers; projection errors propagate as `NativeNodeError`, and no projection writes back to SQLite.
+The client sends one request and waits for a runtime-mailbox reply. It does not poll request rows, retry, or cancel on timeout. Internal `SupervisorAddress` and error types are Rust representations of source values; mailbox JSON remains governed by the reciprocal mail proof.
 
-Interface-only signal509cf723 is now consumed. Production startup uses the whole coordinator; its late-exec limitation remains [pending user decision](supervisor-ensure-running.md), not silently treated as client parity.

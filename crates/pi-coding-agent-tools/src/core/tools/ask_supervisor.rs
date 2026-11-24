@@ -129,12 +129,9 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
                 payload: advisory_payload(&params.question, params.context.as_ref()),
                 project_id: project_id.clone(),
                 sender_session_id: sender_session_id.clone(),
+                sender_agent_id: None,
                 timeout_ms: SUPERVISOR_ADVISORY_TIMEOUT_MS as f64,
                 signal: None,
-                max_attempts: None,
-                poll_interval_ms: None,
-                retry_delay_ms: None,
-                retry_jitter_ratio: None,
             })
             .await
             .map_err(|error| ToolError::new(error.to_string()))?;

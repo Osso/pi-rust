@@ -1,10 +1,46 @@
 # Supervisor client
 
-Frozen module: `supervisor/client.ts` at the [common pin](../porting/source-lock.json).
+The client submits a decision request to the configured Supervisor session and returns its reply. Frozen source: `packages/coding-agent/src/supervisor/client.ts` at the [common pin](../porting/source-lock.json). See [Supervisor routing](../wiki/systems/supervisor.md) for runtime details.
 
-- Ensure the resident is running before posting each attempt. Startup failures become error responses; cancellation is checked before startup and again afterward.
-- Post a durable request with the source Date/ISO deadline and preserve request fields. Poll completed or cancelled requests; default interval300ms.
-- Forward the shared reason-bearing signal. The client deliberately reports the module's fixed cancellation reason, not the caller's AbortSignal reason. Abort synchronously cancels pending/claimed durable requests, clears claim ownership and wakes the service; polling and retry sleeps stop promptly. Remove the listener when the attempt exits.
-- Preserve source JS-number attempt/deadline/timer semantics, exponential retry jitter and final timeout suffix. Default attempts1, base delay1000ms, jitter0.2. Timeout does not cancel the durable request.
-- Invalid Date deadlines raise the native RangeError rather than coercing or saturating them. Database failures remain explicit native errors.
-- Optional startup dependency injection is the frozen test/embedder seam; the production default uses [startup coordination](supervisor-ensure-running.md), not a no-op.
+## What it must do
+
+### Startup and routing
+- [ ] Check an already-aborted signal before availability checks and again before submission.
+- [ ] Return a startup error without submitting when Supervisor configuration or relay availability fails.
+- [ ] Submit one durable request to the configured local or remote session. Route the reply to the sender session and optional agent ID.
+- [ ] Consume the reply from the sender's runtime mailbox. Do not poll the Supervisor request row for a response.
+
+### Waiting and cancellation
+- [ ] Accept a reply from a local session during its restart grace. On grace expiry, return the not-running error and leave the request pending.
+- [ ] Accept a reply delivered through a remote relay. A remote not-running notice starts the same restart grace.
+- [ ] On request timeout, return an error and leave the durable request pending. Do not retry or create another request.
+- [ ] On abort, cancel the submitted request and return `Supervisor request cancelled`, regardless of the signal reason.
+- [ ] Reject a session-inspection reply as an invalid decision response.
+
+### JavaScript timing
+- [ ] Build an ISO deadline from `Date.now() + timeoutMs`. Preserve invalid-date errors.
+- [ ] Normalize timeout values like Node timers. Timeout expiry does not cancel the request.
+
+## How it works
+- [Supervisor routing](../wiki/systems/supervisor.md)
+- [Control database and mailbox](../wiki/systems/session-control-db.md)
+
+## Implementation inventory
+- `crates/pi-coding-agent-tools/src/supervisor/client.rs` — request lifecycle and reply handling.
+- `crates/pi-coding-agent-tools/src/supervisor/ensure_running.rs` — resolve the configured session and availability.
+- `crates/pi-coding-agent-tools/src/supervisor/mail.rs` — local mailbox and remote relay routes.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/requests.rs` — durable request lifecycle.
+- `crates/pi-coding-agent-storage/src/core/session_control_db/mailbox.rs` — durable runtime-mailbox lifecycle.
+- `crates/pi-coding-agent-tools/src/core/tools/ask_supervisor.rs` and `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/supervisor_review.rs` — current callers.
+
+## Tests asserting this spec
+- `crates/pi-coding-agent/tests/supervisor_client.rs`
+- `crates/pi-coding-agent/tests/differential_supervisor_client.rs`
+- `crates/pi-coding-agent/tests/supervisor_mail.rs`
+
+## Known gaps (current cycle)
+- [ ] Verify the updated client and availability tests against the current pin.
+
+## Out of scope
+- Launching, replacing, or stopping a detached Supervisor process. Availability checks must not start a process.
+- Implementing the session-bound Supervisor server extension; that has a separate spec.
