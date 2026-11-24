@@ -2419,7 +2419,7 @@ pub enum ExtensionEvent {
     SessionBeforeTree(SessionBeforeTreeEvent),
     SessionTree(SessionTreeEvent),
     Context(ContextEvent),
-    BeforeProviderRequest(BeforeProviderRequestEvent),
+    BeforeProviderRequest(Box<BeforeProviderRequestEvent>),
     AfterProviderResponse(AfterProviderResponseEvent),
     BeforeAgentStart(BeforeAgentStartEvent),
     AgentStart(AgentStartEvent),

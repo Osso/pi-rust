@@ -41,6 +41,7 @@ HandlerError retains one boxed source variant (native error or CallbackError). F
 
 ## Contract adaptations
 
+- `ExtensionEvent::BeforeProviderRequest` boxes its large native payload to keep the Rust tagged union compact. `boxed_before_provider_request_event_preserves_tagged_json_shape` checks the serialized type, payload and model fields.
 - `BeforeProviderRequestEvent` carries both the provider payload and the actual serving `Model`. `sdk.rs` passes the provider payload callback's model through `ExtensionRunner`; this can differ from `ExtensionContext.model` when a pool selects a member. `codex_hosted_tools.rs::web_search_uses_the_serving_pool_member_for_openai_and_anthropic` checks both serving APIs.
 - Representation deviation (Rust-native extension API, AGENTS.md): handlers
   receive owned `ExtensionEvent` payloads; `ExtensionContext` is a cheap handle to shared
