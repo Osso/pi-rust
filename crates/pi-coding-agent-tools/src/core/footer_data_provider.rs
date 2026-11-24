@@ -260,16 +260,16 @@ pub fn resolve_footer_executable_name_with_env(
         .find_map(|name| normalize_footer_executable_name(&name))
 }
 
-/// Resolves the executable name from `PI_EXECUTABLE_NAME` and process argv/execPath.
+/// Resolves the executable name from `PI_EXECUTABLE_NAME` and native executable paths.
 pub fn resolve_footer_executable_name() -> Option<JsString> {
     let configured = pi_js_compat::process_env::get("PI_EXECUTABLE_NAME").map(JsString::from);
-    let argv1 = std::env::args_os()
-        .nth(1)
+    let invocation_path = std::env::args_os()
+        .next()
         .map(|value| JsString::from(value.to_string_lossy().as_ref()));
     let exec_path = std::env::current_exe()
         .ok()
         .map(|value| JsString::from(value.to_string_lossy().as_ref()));
-    let paths = argv1.into_iter().chain(exec_path).collect::<Vec<_>>();
+    let paths = invocation_path.into_iter().chain(exec_path).collect::<Vec<_>>();
     resolve_footer_executable_name_with_env(&paths, configured.as_ref())
 }
 

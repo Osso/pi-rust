@@ -3,6 +3,7 @@
 use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -139,6 +140,18 @@ fn footer_executable_name_prefers_the_wrapper_value() {
         resolve_footer_executable_name_with_env(&[JsString::from("/usr/bin/pi-dev")], None),
         Some(JsString::from("pi-dev".to_owned()))
     );
+}
+
+#[test]
+fn footer_executable_name_ignores_the_first_user_argument() {
+    let output = Command::new(env!("CARGO_BIN_EXE_footer_executable_name_probe"))
+        .arg("/tmp/pi-preview.ts")
+        .env_remove("PI_EXECUTABLE_NAME")
+        .output()
+        .expect("run executable-name probe");
+
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"none\n");
 }
 
 #[test]

@@ -4,7 +4,7 @@ The provider supplies branch, executable, extension status and displayed-session
 
 ## What it must do
 
-- [x] Resolve regular/worktree/reftable metadata and executable names with exact Node path/text semantics, including raw UTF-16 and metadata-kind walk/stop rules.
+- [ ] Resolve regular/worktree/reftable metadata and executable names with exact Node path/text semantics, including raw UTF-16 and metadata-kind walk/stop rules. Native executable lookup must use the invocation path and `current_exe`, not the first user argument as a script path.
 - [x] Use frozen git arguments, stdout decoding/trim and default1MiB limits; synchronous stderr is ignored, asynchronous stderr is bounded, and overflow uses SIGTERM after captured pipes close.
 - [x] Preserve lazy caching, no-change suppression,500ms debounce, pending refresh coalescing and in-flight disposal/CWD behavior.
 - [x] Use live branch-listener iteration and preserve original callback errors. Synchronous callers receive Result; actual scheduled-refresh process proof preserves raw TypeError/code and the frozen fatal exit.
@@ -34,7 +34,8 @@ The provider supplies branch, executable, extension status and displayed-session
 
 ## Known gaps (current cycle)
 
-No unclassified or disabled native branch remains. Accepted typed/pure-callback/type-projection boundaries are explicit in the branch map; scoped gate evidence is in the [checkpoint proof](../porting/footer-data-provider-proof.md).
+- [ ] Run the child-process regression that proves a first user argument cannot override the executable name; the native resolver now selects argv[0] and current_exe.
+- Accepted typed/pure-callback/type-projection boundaries are explicit in the branch map; scoped gate evidence is in the [checkpoint proof](../porting/footer-data-provider-proof.md).
 
 ## Out of scope
 

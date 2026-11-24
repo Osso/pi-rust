@@ -115,6 +115,14 @@ test = false
 bench = false
 doc = false
 
+[[bin]]
+# Child-process probe for footer executable-name argument selection.
+name = "footer_executable_name_probe"
+path = "tests/bin/footer_executable_name_probe.rs"
+test = false
+bench = false
+doc = false
+
 [[example]]
 name = "sdk_01_minimal"
 path = "examples/sdk/01_minimal.rs"
