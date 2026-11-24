@@ -31,9 +31,10 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ### Coordination and lifecycle
 
-- [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Captured agent order selects terminal wakes.
+- [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Pending lifecycle notices retain mailbox order; wait reads only referenced terminal agents, maps aborted agents to failed notices, and excludes explore consultations. Active wait setup reads non-terminal agents once and excludes explore consultations.
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
-- [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
+- [x] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path.
+- [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. An attached agent with no `parentId` contacts `main`; an empty parent ID remains empty. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
 - [x] A session with child-agent listeners but no main listener rejects `main`/`supervisor` sends; offline main-session mail stays queued, and child-ID routing still reaches the child.
 - [x] Historical traces exclude child `end_turn` entries before `max(session header timestamp, agent.createdAt)`; malformed persisted process-identity JSON renders as unbound ownership.
 - [x] Messages to a completed direct child return the closed-agent error for direct and session-addressed sends, without adding a store or runtime mailbox message.
@@ -67,6 +68,10 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
 - `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle.
 - `agents_core_session_factories.rs` and `differential_agents_core_deterministic.rs` — child exclusion and full tool registration metadata.
+- `wait_runtime.rs::notification_performance_tests` — large terminal-history scan, aborted-notice selection, and explore-consultation filters.
+- `tests/repin_control_mailbox.rs::lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take` — frozen thread-ID projection and coordination delivery boundary.
+- `agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` and `repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways` — attached-parent runtime routing and bidirectional persisted targets.
+- `UNVERIFIED`: `tracked_terminal_wake_preserves_captured_agent_order` fails in the current extension test binary before it can read persisted state; ordered terminal-wake proof remains open. See [multi-agent traceability](../porting/traceability/multi-agent-store.md#re-pin-258073c32-attached-parent-contact-and-wait-scans).
 
 ## Known gaps (current cycle)
 

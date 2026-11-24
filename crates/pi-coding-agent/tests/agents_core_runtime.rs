@@ -1946,10 +1946,13 @@ async fn detached_terminal_lifecycle_mirror_does_not_create_redundant_transport(
 }
 
 #[tokio::test]
-async fn parent_contact_uses_runtime_parent_identity_not_legacy_header() {
+async fn attached_parent_contact_uses_runtime_parent_identity_not_legacy_header() {
     let test = test_dir();
     let store = store_with_persistence(&test);
-    let agent = seed_child(&store, &test, "child", "child-transcript");
+    let mut agent = seed_child(&store, &test, "child", "child-transcript");
+    agent.parent_id = None;
+    agent.origin = Some(pi_coding_agent::core::multi_agent_store::AgentOrigin::Attached);
+    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
     let manager = SessionManager::create(
         &test.cwd.clone().into(),
         None,
@@ -1983,6 +1986,7 @@ async fn parent_contact_uses_runtime_parent_identity_not_legacy_header() {
     let rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].recipient.session_id, expected);
+    assert_eq!(store.list_mailbox_messages().unwrap()[0].to_agent_id, "main");
 }
 
 #[tokio::test]

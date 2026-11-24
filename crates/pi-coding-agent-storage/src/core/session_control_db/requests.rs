@@ -609,7 +609,7 @@ fn parse_supervisor_reply_to(
     request_id: i64,
     reply_to_json: Option<String>,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let Some(reply_to_json) = reply_to_json else {
+    let Some(reply_to_json) = reply_to_json.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
     let context = js_format!("supervisor_requests:{}.reply_to_json", request_id);
@@ -617,20 +617,23 @@ fn parse_supervisor_reply_to(
     Ok(Some(JsValue::Object(route)))
 }
 
+fn parse_supervisor_response(
+    request_id: i64,
+    response_json: Option<String>,
+) -> Result<Option<JsValue>, ControlDbError> {
+    let Some(response_json) = response_json.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let context = js_format!("supervisor_requests:{}.response_json", request_id);
+    let response = super::parse_stored_json_object_lossless(&response_json, &context)?;
+    super::require_native_string_field(&response, "kind", &context)?;
+    Ok(Some(JsValue::Object(response)))
+}
+
 fn supervisor_request_from_row(row: SupervisorRequestRow) -> Result<SupervisorRequest, ControlDbError> {
-    let payload = js_json::parse_lossless(&row.4).map_err(|error| ControlDbError::new(error.to_string()))?;
-    let JsValue::Object(payload) = payload else {
-        return Err(ControlDbError::new(format!(
-            "Invalid persisted JSON at supervisor request {}",
-            row.0
-        )));
-    };
-    let response = match row.11 {
-        None => None,
-        Some(response_json) => {
-            Some(js_json::parse_lossless(&response_json).map_err(|error| ControlDbError::new(error.to_string()))?)
-        }
-    };
+    let payload_context = js_format!("supervisor_requests:{}.payload_json", row.0);
+    let payload = super::parse_stored_json_object_lossless(&row.4, &payload_context)?;
+    let response = parse_supervisor_response(row.0, row.11)?;
     let reply_to = parse_supervisor_reply_to(row.0, row.12)?;
     Ok(SupervisorRequest {
         id: row.0,
@@ -830,6 +833,7 @@ fn read_next_supervisor_request_to_claim(db: &Connection) -> Result<Option<Super
 			 ORDER BY CASE kind
 				 WHEN 'approval_review' THEN 0
 				 WHEN 'supervisor_advisory' THEN 2
+				WHEN 'question' THEN 3
 				 ELSE 1
 			 END, id ASC
 			 LIMIT 1"

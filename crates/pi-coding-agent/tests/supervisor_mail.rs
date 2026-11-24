@@ -514,6 +514,7 @@ fn mailbox_message(message_id: &str, body: &str) -> RuntimeMailboxMessage {
         sender_host: None,
         kind: RuntimeMailboxMessageKind::Reply,
         body: body.into(),
+        thread_id: None,
         file_refs: None,
         target_checkpoint: None,
         store_ref: RuntimeMailboxStoreRef {

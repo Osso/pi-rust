@@ -15,9 +15,9 @@ use serde_json::json as schema_json;
 
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
 use crate::core::multi_agent_store::{
-    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, ContactParentInput, MailboxMessageKindValue,
-    MailboxMessageStatusValue, MultiAgentStore, RecordOutboundSessionMessageInput, SendMailboxMessageInput,
-    is_active_lifecycle,
+    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, ContactParentInput, LifecycleNotificationLifecycle,
+    MailboxMessageKindValue, MailboxMessageStatusValue, MultiAgentStore, RecordOutboundSessionMessageInput,
+    SendMailboxMessageInput, is_active_lifecycle,
 };
 use crate::core::session_control_db::{
     EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
@@ -513,7 +513,6 @@ fn parent_contact_error(
     match result {
         Result::Ok { .. } => ("", empty_agent(agent_id)),
         Result::NotFound { .. } => ("not_found", empty_agent(agent_id)),
-        Result::ParentNotFound { current } => ("parent_not_found", (**current).clone()),
         Result::StaleRevision { current } => ("stale_revision", (**current).clone()),
     }
 }
@@ -598,24 +597,22 @@ pub fn mirror_pending_lifecycle_runtime_mailbox_messages(
     store: &MultiAgentStore,
     ctx: &ExtensionContext,
 ) -> Result<(), HandlerError> {
-    for agent in store.list_agents() {
-        if !is_runtime_mirrored_lifecycle(agent.lifecycle) {
+    for notification in store
+        .list_pending_lifecycle_notifications()
+        .map_err(|error| HandlerError::new(error.message))?
+    {
+        let current_lifecycle = store
+            .get_agent(&notification.agent_id)
+            .and_then(|agent| match agent.lifecycle {
+                AgentLifecycle::Completed => Some(LifecycleNotificationLifecycle::Completed),
+                AgentLifecycle::Failed => Some(LifecycleNotificationLifecycle::Failed),
+                AgentLifecycle::WaitingForInput => Some(LifecycleNotificationLifecycle::WaitingForInput),
+                _ => None,
+            });
+        if current_lifecycle != Some(notification.lifecycle) {
             continue;
         }
-        let lifecycle = match agent.lifecycle {
-            AgentLifecycle::Completed => crate::core::multi_agent_store::LifecycleNotificationLifecycle::Completed,
-            AgentLifecycle::Failed => crate::core::multi_agent_store::LifecycleNotificationLifecycle::Failed,
-            AgentLifecycle::WaitingForInput => {
-                crate::core::multi_agent_store::LifecycleNotificationLifecycle::WaitingForInput
-            }
-            _ => continue,
-        };
-        for message in store
-            .list_pending_lifecycle_notifications_for_agent(&agent.id, lifecycle)
-            .map_err(|error| HandlerError::new(error.message))?
-        {
-            enqueue_lifecycle_runtime_mailbox_message(store, &message, ctx)?;
-        }
+        enqueue_lifecycle_runtime_mailbox_message(store, &notification.message, ctx)?;
     }
     Ok(())
 }
@@ -763,13 +760,6 @@ fn enqueue_lifecycle_runtime_mailbox_message(
     )
     .map_err(|error| HandlerError::new(error.message()))?;
     Ok(())
-}
-
-fn is_runtime_mirrored_lifecycle(lifecycle: AgentLifecycle) -> bool {
-    matches!(
-        lifecycle,
-        AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::WaitingForInput
-    )
 }
 
 fn enqueue_runtime_mailbox_store_message(

@@ -418,7 +418,7 @@ fn descendants_do_not_leak_sibling_branches() {
 }
 
 #[test]
-fn contact_parent_only_targets_the_direct_parent() {
+fn contact_parent_defaults_missing_parent_to_main_and_keeps_direct_parent() {
     let store = new_store();
     let root = spawn_agent(&store, Some(&JsString::from("root")));
     let child = spawn_agent(&store, Some(&root.id));
@@ -454,7 +454,10 @@ fn contact_parent_only_targets_the_direct_parent() {
             },
         )
         .expect("contact");
-    assert!(matches!(result, ParentContactResult::ParentNotFound { .. }));
+    let ParentContactResult::Ok { message, .. } = result else {
+        panic!("expected missing parent to route to the main thread");
+    };
+    assert_eq!(message.to_agent_id, "main");
 }
 
 #[test]

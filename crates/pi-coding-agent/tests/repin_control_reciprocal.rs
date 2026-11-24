@@ -1,6 +1,7 @@
 //! Fresh Rust public producer → same frozen TS initializes → Rust mutates → same TS reads.
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::*;
+use pi_coding_agent::core::session_health::{SessionCheckStatus, empty_session_health};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue as Value;
 use pi_js_compat::{js_json, js_json as json};
@@ -386,6 +387,74 @@ fn unchanged_incoming_history_health_and_counters_cross_public_producers() {
         2
     );
 }
+#[test]
+fn session_health_rows_cross_read_and_upsert_in_both_directions() {
+    let (_temp, db) = temp();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    assert!(read_session_health(&db, &JsString::from("missing")).unwrap().is_none());
+    assert!(call(&mut ts, "readSessionHealth", json!([db.clone(), "missing"])).is_null());
+    assert!(list_session_health(&db).unwrap().is_empty());
+    assert_eq!(call(&mut ts, "listSessionHealth", json!([db.clone()])), json!([]));
+
+    let source_never = empty_session_health("source-health", "2026-01-01T00:00:00.000Z");
+    call(
+        &mut ts,
+        "writeSessionHealth",
+        json!([db.clone(), js_json::to_value(&source_never).unwrap()]),
+    );
+    assert_eq!(
+        read_session_health(&db, &source_never.session_id).unwrap(),
+        Some(source_never.clone())
+    );
+
+    let mut source_ok = source_never;
+    source_ok.agent_generation = 1;
+    source_ok.pid = Some(42);
+    source_ok.last_active_at = Some("2026-01-02T00:00:00.000Z".to_owned());
+    source_ok.last_checked_at = Some("2026-01-02T00:00:01.000Z".to_owned());
+    source_ok.check_status = SessionCheckStatus::Ok;
+    source_ok.checked_generation = Some(1);
+    source_ok.check_latency_ms = Some(7);
+    source_ok.updated_at = "2026-01-03T00:00:00.000Z".to_owned();
+    call(
+        &mut ts,
+        "writeSessionHealth",
+        json!([db.clone(), js_json::to_value(&source_ok).unwrap()]),
+    );
+    let native_reads_source = read_session_health(&db, &source_ok.session_id).unwrap().unwrap();
+    assert_eq!(native_reads_source, source_ok);
+
+    let mut native_dead = empty_session_health("native-health", "2026-01-02T00:00:00.000Z");
+    native_dead.agent_generation = 2;
+    native_dead.last_checked_at = Some("2026-01-02T00:00:00.000Z".to_owned());
+    native_dead.check_status = SessionCheckStatus::Dead;
+    native_dead.checked_generation = Some(2);
+    native_dead.check_latency_ms = Some(0);
+    write_session_health(&db, &native_dead).unwrap();
+    assert_eq!(
+        call(&mut ts, "readSessionHealth", json!([db.clone(), "native-health"])),
+        js_json::to_value(&native_dead).unwrap()
+    );
+
+    let mut native_timeout = native_dead;
+    native_timeout.check_status = SessionCheckStatus::Timeout;
+    native_timeout.checked_generation = Some(1);
+    native_timeout.check_latency_ms = Some(250);
+    native_timeout.updated_at = "2026-01-04T00:00:00.000Z".to_owned();
+    write_session_health(&db, &native_timeout).unwrap();
+    assert_eq!(
+        call(&mut ts, "readSessionHealth", json!([db.clone(), "native-health"])),
+        js_json::to_value(&native_timeout).unwrap()
+    );
+
+    let native_list = js_json::to_value(&list_session_health(&db).unwrap()).unwrap();
+    let source_list = call(&mut ts, "listSessionHealth", json!([db]));
+    assert_eq!(native_list, source_list);
+    assert_eq!(source_list[0]["sessionId"], json!("native-health"));
+    assert_eq!(source_list[1]["sessionId"], json!("source-health"));
+}
+
 #[test]
 fn archive_failure_after_relocation_rolls_back_metadata_and_shared_rows() {
     let (_t, db) = temp();

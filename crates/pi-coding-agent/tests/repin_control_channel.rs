@@ -6,6 +6,9 @@ fn step(ts: &mut oracle::TsOracle, op: &str, args: Value) -> Value {
     assert_eq!(r["output"][0]["ok"], true, "{r}");
     r["output"][0]["value"].clone()
 }
+fn call(ts: &mut oracle::TsOracle, name: &str, args: Value) -> Value {
+    step(ts, "call", json!([name, args]))
+}
 #[test]
 fn foreign_origin_same_session_is_pending_and_preserved_across_peers() {
     let tmp = tempfile::tempdir().unwrap();
@@ -96,17 +99,24 @@ fn retained_connection_sweeps_channel_on_source_minute_timer() {
             [old, id]
         ]),
     );
-    assert_eq!(
-        list_shared_channel_messages_after(&db, 0, 20, i64::MAX).unwrap().len(),
-        1,
-        "source list relies on timer, not per-read deletion"
+    let stored_count = || {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM shared_channel_messages", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert!(
+        list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
+            .unwrap()
+            .is_empty(),
+        "reads must hide expired rows before timer cleanup"
     );
+    assert_eq!(stored_count(), 1, "reads do not delete expired rows");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(64);
     loop {
-        if list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
-            .unwrap()
-            .is_empty()
-        {
+        if stored_count() == 0 {
             break;
         }
         assert!(
@@ -122,6 +132,128 @@ fn retained_connection_sweeps_channel_on_source_minute_timer() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn source_channel_reads_ignore_expired_rows_before_retention_sweep() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("control.sqlite").display().to_string();
+    let reader = RuntimeMailboxAddress {
+        session_id: "channel-reader".into(),
+        agent_id: None,
+    };
+    let _retained = retain_control_db_connection(&db).unwrap();
+    initialize_shared_channel_cursor_at_tail(&db, &reader).unwrap();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let source_id = step(
+        &mut ts,
+        "call",
+        json!(["postSharedChannelMessage", [db, {
+            "sender": {"sessionId": "channel-sender", "agentId": null},
+            "body": "stale source message"
+        }]]),
+    )
+    .as_i64()
+    .expect("source message ID");
+    let old = pi_coding_agent::utils::iso_time::format_iso_millis(
+        pi_js_compat::date::js_now_millis() as i64 - MAILBOX_MESSAGE_RETENTION_MS - 5_000,
+    );
+    step(
+        &mut ts,
+        "fixtureSql",
+        json!([
+            db,
+            "UPDATE shared_channel_messages SET created_at = ? WHERE id = ? RETURNING id",
+            [old, source_id]
+        ]),
+    );
+
+    assert!(
+        list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!has_pending_runtime_coordination_message(&db, &reader).unwrap());
+    let stored: i64 = rusqlite::Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM shared_channel_messages WHERE id = ?",
+            [source_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 1, "reads hide expired rows without deleting them");
+
+    post_shared_channel_message(
+        &db,
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                session_id: "channel-sender".into(),
+                agent_id: None,
+            },
+            body: "fresh native message".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        list_shared_channel_messages_after(&db, 0, 20, i64::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.body)
+            .collect::<Vec<_>>(),
+        ["fresh native message"]
+    );
+    assert!(has_pending_runtime_coordination_message(&db, &reader).unwrap());
+}
+
+#[test]
+fn source_channel_pagination_matches_rust_limit_and_through_id() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("control.sqlite").display().to_string();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    for index in 0..21 {
+        call(
+            &mut ts,
+            "postSharedChannelMessage",
+            json!([db.clone(), {
+                "sender": {"sessionId": "page-sender", "agentId": null},
+                "body": format!("page message {index}")
+            }]),
+        );
+    }
+
+    let source_first = call(&mut ts, "listSharedChannelMessagesAfter", json!([db.clone(), 0, 20]));
+    let rust_first = list_shared_channel_messages_after(&db, 0, 20, i64::MAX).unwrap();
+    assert_eq!(rust_first.len(), 20);
+    assert_eq!(serde_json::to_value(&rust_first).unwrap(), source_first);
+    assert_eq!(
+        rust_first
+            .iter()
+            .map(|message| message.body.clone())
+            .collect::<Vec<_>>(),
+        (0..20).map(|index| format!("page message {index}")).collect::<Vec<_>>()
+    );
+
+    let through_id = rust_first[4].id;
+    let source_bounded = call(
+        &mut ts,
+        "listSharedChannelMessagesAfter",
+        json!([db.clone(), 0, 20, through_id]),
+    );
+    let rust_bounded = list_shared_channel_messages_after(&db, 0, 20, through_id).unwrap();
+    assert_eq!(rust_bounded.len(), 5);
+    assert_eq!(serde_json::to_value(&rust_bounded).unwrap(), source_bounded);
+
+    let last_seen_id = rust_first.last().unwrap().id;
+    let source_second = call(
+        &mut ts,
+        "listSharedChannelMessagesAfter",
+        json!([db.clone(), last_seen_id, 20]),
+    );
+    let rust_second = list_shared_channel_messages_after(&db, last_seen_id, 20, i64::MAX).unwrap();
+    assert_eq!(rust_second.len(), 1);
+    assert_eq!(rust_second[0].body, "page message 20");
+    assert_eq!(serde_json::to_value(&rust_second).unwrap(), source_second);
 }
 
 #[test]
