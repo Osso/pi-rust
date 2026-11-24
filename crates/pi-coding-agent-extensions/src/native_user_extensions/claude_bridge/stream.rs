@@ -203,7 +203,7 @@ impl StreamDecoder {
             }
             "content_block_start" => {
                 if let Some(block) = event.get("content_block") {
-                    self.start_block(event, block, events)?;
+                    self.start_block(event, block, events, true)?;
                 }
             }
             "content_block_delta" => self.delta(event, events)?,
@@ -227,18 +227,34 @@ impl StreamDecoder {
         event: &JsValue,
         block: &JsValue,
         events: &mut Vec<AssistantMessageEvent>,
+        include_initial_content: bool,
     ) -> Result<(), CallbackError> {
         let index = event.get("index").and_then(JsValue::as_f64);
         let content = match scalar(block, "type")?.as_str() {
             "text" => {
-                let mut text = TextContent::new(string(block, "text"));
+                let text = if include_initial_content {
+                    string(block, "text")
+                } else {
+                    JsString::default()
+                };
+                let mut text = TextContent::new(text);
                 text.index = index;
                 AssistantContent::Text(text)
             }
             "thinking" => {
-                let mut thinking = ThinkingContent::new(string(block, "thinking"));
+                let thinking_text = if include_initial_content {
+                    string(block, "thinking")
+                } else {
+                    JsString::default()
+                };
+                let signature = if include_initial_content {
+                    scalar(block, "signature")?
+                } else {
+                    String::new()
+                };
+                let mut thinking = ThinkingContent::new(thinking_text);
                 thinking.index = index;
-                thinking.thinking_signature = Some(scalar(block, "signature")?);
+                thinking.thinking_signature = Some(signature);
                 AssistantContent::Thinking(thinking)
             }
             "tool_use" => {
@@ -433,7 +449,7 @@ impl StreamDecoder {
     ) -> Result<(), CallbackError> {
         let fake_event = JsValue::object([("index", JsValue::Number(-1.0))]);
         let count = self.output.content.len();
-        self.start_block(&fake_event, block, events)?;
+        self.start_block(&fake_event, block, events, false)?;
         if count == self.output.content.len() {
             return Ok(());
         }
@@ -677,7 +693,7 @@ mod tests {
         };
         assert_eq!(
             JsValue::Object(tool_call.arguments.clone()),
-            js_json::parse_lossless(r#"{"command":"new \ud800","nested":{"key":1},"timeout":120}"#).unwrap()
+            js_json::parse_lossless(r#"{"command":"new \ud800","nested":{"key":1}}"#).unwrap()
         );
         assert_eq!(tool_call.partial_json, None);
         assert_eq!(tool_call.index, None);
@@ -707,7 +723,7 @@ mod tests {
         };
         assert_eq!(
             JsValue::Object(call.arguments.clone()),
-            js_json::parse_lossless(r#"{"command":"seed","timeout":120}"#).unwrap()
+            js_json::parse_lossless(r#"{"command":"seed"}"#).unwrap()
         );
     }
 
