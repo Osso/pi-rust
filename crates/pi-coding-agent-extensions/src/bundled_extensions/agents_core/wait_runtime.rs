@@ -622,6 +622,15 @@ mod tracked_read_failure_tests {
             )
             .unwrap();
         assert_eq!(stored_row_count, agents.len() as i64);
+        let first_agent_id = agents[0].id.clone();
+        let matching_js_row_count = db
+            .query_row(
+                "SELECT COUNT(*) FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?",
+                [&session_path, &first_agent_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap();
+        assert_eq!(matching_js_row_count, 1);
         drop(db);
         let tracked_ids = agents.iter().map(|agent| agent.id.clone()).collect::<Vec<_>>();
         let stored_agents = read_multi_agent_agents(&db_path, &session_path, &tracked_ids).unwrap();
