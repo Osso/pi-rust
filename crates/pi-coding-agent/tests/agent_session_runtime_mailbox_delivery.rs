@@ -157,9 +157,9 @@ async fn detached_job_lifecycle_controller_requires_persistence_and_control_db()
 }
 
 fn detached_completion_session_data(session: &SessionManager) -> JsValue {
-    session
-        .get_entries()
-        .into_iter()
+    let entries = session.get_entries();
+    entries
+        .iter()
         .find_map(|entry| {
             let known = entry.known()?;
             match known.as_ref() {
@@ -172,7 +172,7 @@ fn detached_completion_session_data(session: &SessionManager) -> JsValue {
                 _ => None,
             }
         })
-        .expect("detached completion custom entry")
+        .unwrap_or_else(|| panic!("detached completion custom entry missing: {entries:#?}"))
 }
 
 #[test]

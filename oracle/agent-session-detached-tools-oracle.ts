@@ -50,7 +50,7 @@ function buildFrozenEntry(api: DetachedToolsApi, agent: AgentFixture | undefined
 async function writeFrozenSessionEntry(
 	api: DetachedToolsApi,
 	SessionManager: SessionManagerModule["SessionManager"],
-	request: { dir?: unknown },
+	request: Record<string, unknown>,
 	agent: AgentFixture | undefined,
 ) {
 	if (typeof request.dir !== "string" || typeof agent?.id !== "string") {
