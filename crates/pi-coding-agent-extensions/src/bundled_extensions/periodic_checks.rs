@@ -371,7 +371,7 @@ impl PeriodicChecks {
         }
         ctx.session_manager()
             .ok()
-            .is_some_and(|session| session.get_session_id() == &audit.session_id)
+            .is_some_and(|session| session.get_session_id() == audit.session_id)
     }
 }
 
