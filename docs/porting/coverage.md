@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 580, `gap` 23, `partial` 16, `todo` 227.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 581, `gap` 23, `partial` 16, `todo` 226.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -444,7 +444,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/supervisor-session/src/index.ts` | 329 | — | todo | — | new on master |
 | `coding-agent/extensions/supervisor-session/src/inspect-session-tool.ts` | 34 | — | todo | — | new on master |
 | `coding-agent/extensions/supervisor-session/src/request-message.ts` | 110 | — | todo | — | new on master |
-| `coding-agent/extensions/t3-code/src/index.ts` | 10 | — | todo | — | new on master |
+| `coding-agent/extensions/t3-code/src/index.ts` | 10 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/t3_code.rs` | Delegates approval to the configured T3 MCP extension only at RPC session start. [traceability](traceability/t3-code.md). |
 | `coding-agent/native/darwin/build.mjs` | 114 | — | gap | — | macOS xcrun/SDK addon build/prebuild packaging; approved Darwin addon boundary. [Trace](traceability/coding-agent-darwin-native.md). |
 | `coding-agent/native/darwin/src/process-info.c` | 174 | — | gap | — | macOS libproc/N-API process inspection addon; Linux native process inspection is separate. [Trace](traceability/coding-agent-darwin-native.md). |
 | `coding-agent/scripts/migrate-sessions.sh` | 93 | — | gap | — | User-approved waiver 2026-10-20: unpublished manual v0.30.0 repair script; superseded by ported automatic `migrate_sessions_from_agent_root` (`crates/pi-coding-agent/src/migrations.rs`, [traceability](traceability/migrations.md)).; carried to 4f9e6f8a4 (user 2026-10-25) |

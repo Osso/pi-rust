@@ -43,6 +43,7 @@ pub mod session_archive;
 pub mod session_autoname;
 pub mod session_id;
 pub mod spec_validation;
+pub mod t3_code;
 
 use debug::DebugReplControllerProvider;
 
@@ -234,6 +235,13 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
         "<first-party:session-id>",
         Arc::new(|pi| {
             let result = session_id::session_id_extension(pi);
+            Box::pin(async move { result })
+        }),
+    );
+    registry.register(
+        "<first-party:t3-code>",
+        Arc::new(|pi| {
+            let result = t3_code::t3_code_extension(pi);
             Box::pin(async move { result })
         }),
     );

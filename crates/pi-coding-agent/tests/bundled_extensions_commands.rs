@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::core::event_bus::EventBus;
 use pi_coding_agent::core::extensions::types::{
-    BoxFuture, CloseTranscriptHandler, ExtensionEvent, HandlerError, NotifyType, SessionShutdownEvent,
-    SessionShutdownReason,
+    BoxFuture, CloseTranscriptHandler, ExtensionEvent, ExtensionMode, HandlerError, NotifyType, SessionShutdownEvent,
+    SessionShutdownReason, SessionStartEvent, SessionStartReason,
 };
 use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, read_session_metadata, write_session_metadata,
@@ -406,6 +406,47 @@ async fn debug_matches_typescript() {
 }
 
 #[tokio::test]
+async fn t3_code_delegates_approval_only_in_rpc_mode() {
+    const ENV_NAME: &str = "T3_PI_MCP_EXTENSION_PATH";
+    const EXTENSION_PATH: &str = "/repo/extensions/t3-mcp";
+
+    let previous = pi_js_compat::process_env::get(ENV_NAME);
+    pi_js_compat::process_env::set(ENV_NAME, EXTENSION_PATH);
+
+    let ui = Arc::new(RecordingUi::default());
+    let tui_harness = Harness::load("/tmp", Arc::clone(&ui), |api| {
+        pi_coding_agent::bundled_extensions::t3_code::t3_code_extension(api)
+    })
+    .await;
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Startup,
+        previous_session_file: None,
+    });
+    tui_harness.runner.emit(&mut event).await;
+    assert_eq!(tui_harness.extension.read().tool_approval_authority, None);
+
+    let mut rpc_harness = Harness::load("/tmp", ui, |api| {
+        pi_coding_agent::bundled_extensions::t3_code::t3_code_extension(api)
+    })
+    .await;
+    rpc_harness.runner.set_ui_context(None, ExtensionMode::Rpc);
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Startup,
+        previous_session_file: None,
+    });
+    rpc_harness.runner.emit(&mut event).await;
+    assert_eq!(
+        rpc_harness.extension.read().tool_approval_authority,
+        Some(EXTENSION_PATH.into())
+    );
+
+    match previous {
+        Some(value) => pi_js_compat::process_env::set(ENV_NAME, &value),
+        None => pi_js_compat::process_env::remove(ENV_NAME),
+    }
+}
+
+#[tokio::test]
 async fn registers_all_small_extensions_under_source_ids() {
     let mut registry = pi_coding_agent::core::extensions::loader::ExtensionRegistry::new();
     pi_coding_agent::bundled_extensions::register_small_extensions(
@@ -448,6 +489,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:session-autoname>",
         "<first-party:self-restart>",
         "<first-party:session-id>",
+        "<first-party:t3-code>",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -462,7 +504,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         )
         .await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(extensions.len(), 24);
+    assert_eq!(extensions.len(), 25);
     let tool_names: Vec<String> = extensions
         .iter()
         .flat_map(|extension| extension.read().tools.keys().cloned().collect::<Vec<_>>())
