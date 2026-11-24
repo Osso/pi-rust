@@ -257,7 +257,7 @@ fn configured_clear_and_cancel_bindings_control_search_and_exit() {
 
     let snapshots = native(&request, false);
     assert_eq!(units(&snapshots[1]["search"]).to_utf8().unwrap(), "Beta");
-    assert!(units(&snapshots[2]["search"]).is_empty());
+    assert!(units(&snapshots[2]["search"]).is_empty(), "{snapshots:?}");
     assert_eq!(snapshots[3]["events"], json!([]));
     assert_eq!(snapshots[4]["events"], json!([]));
     assert_eq!(snapshots[5]["events"], json!([{"kind":"cancel"}]));
