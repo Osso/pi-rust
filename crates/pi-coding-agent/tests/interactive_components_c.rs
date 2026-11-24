@@ -1142,26 +1142,29 @@ fn armin_animates_and_renders_message() {
 
 #[test]
 fn daxnuts_advances_once_per_due_poll_after_a_delay() {
+    const MAX_TICKS: usize = 25;
+    const LATE_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
+
     theme();
     let renders = std::rc::Rc::new(std::cell::Cell::new(0));
     let render_count = renders.clone();
     let mut component = DaxnutsComponent::new(std::rc::Rc::new(move || render_count.set(render_count.get() + 1)));
     let first_deadline = component.next_deadline().expect("animation is scheduled");
-    let delayed_now = first_deadline + std::time::Duration::from_secs(3);
+    let delayed_now = first_deadline + LATE_POLL_DELAY;
 
     assert!(component.poll(delayed_now));
     assert_eq!(component.tick(), 1);
     assert_eq!(renders.get(), 1);
     assert!(component.is_running());
 
-    for tick in 2..=25 {
+    for tick in 2..=MAX_TICKS {
         assert!(component.poll(delayed_now));
         assert_eq!(component.tick(), tick);
     }
     assert!(!component.is_running());
-    assert_eq!(renders.get(), 25);
+    assert_eq!(renders.get(), MAX_TICKS);
     assert!(!component.poll(delayed_now));
-    assert_eq!(component.tick(), 25);
+    assert_eq!(component.tick(), MAX_TICKS);
 }
 
 #[test]
