@@ -16,7 +16,7 @@ use pi_js_compat::process_env;
 use support::{Harness, RecordingUi, calls_json};
 use tempfile::TempDir;
 
-static PLAN_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static PLAN_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn oracle_for(module: &str) -> oracle::TsOracle {
     oracle::TsOracle::spawn("bundled-extensions-oracle.ts", module)
@@ -33,7 +33,7 @@ fn plan_env() -> pi_js_compat::js_json::JsValue {
 
 #[tokio::test]
 async fn run_plan_matches_typescript() {
-    let _env_guard = PLAN_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
     let temp = TempDir::new().expect("temp dir");
     let cwd = temp.path().to_str().expect("utf-8 test path").to_owned();
     let plan_path = temp.path().join("PLAN.md");
@@ -185,7 +185,8 @@ async fn emit_agent_end(harness: &Harness, event: pi_js_compat::js_json::JsValue
         &json!({"messages": [], "sessionContinuation": event.get("sessionContinuation")}),
     )
     .unwrap();
-    if let Some(handler) = harness.extension.read().handlers.agent_end.first().cloned() {
+    let handler = harness.extension.read().handlers.agent_end.first().cloned();
+    if let Some(handler) = handler {
         handler.call(event, harness.context()).await.unwrap();
     }
 }
@@ -217,7 +218,7 @@ async fn load_run_plan_harness(cwd: &str, session_manager: SessionManager) -> Ha
 
 #[tokio::test]
 async fn run_plan_advances_only_after_the_retry_attempt_settles() {
-    let _env_guard = PLAN_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
     process_env::clear();
     let temp = TempDir::new().expect("temp dir");
     let cwd = temp.path().to_str().expect("utf-8 test path");
@@ -253,7 +254,7 @@ async fn run_plan_advances_only_after_the_retry_attempt_settles() {
 
 #[tokio::test]
 async fn run_plan_stops_when_the_active_file_is_deleted() {
-    let _env_guard = PLAN_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
     process_env::clear();
     let temp = TempDir::new().expect("temp dir");
     let cwd = temp.path().to_str().expect("utf-8 test path");
@@ -287,7 +288,7 @@ async fn run_plan_stops_when_the_active_file_is_deleted() {
 
 #[tokio::test]
 async fn run_plan_restores_persisted_state_before_compacted_history_slice() {
-    let _env_guard = PLAN_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
     process_env::clear();
     let temp = TempDir::new().expect("temp dir");
     let cwd = JsString::from(temp.path().to_str().expect("utf-8 test path"));
