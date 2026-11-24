@@ -3909,7 +3909,7 @@ async fn wait_agent_projects_terminal_outbox_committed_while_waiting() {
     let handles = create_multi_agent_runtime_handles();
     let child = seed_child(&store, &test, "external-child", "external-session");
     let wait_store = Arc::clone(&store);
-    let wait_handles = Arc::clone(&handles);
+    let wait_handles = handles;
     let wait_ctx = ctx.clone();
     let waiter = tokio::spawn(async move { wait_agents(&wait_store, &wait_handles, None, Some(&wait_ctx)).await });
     tokio::task::yield_now().await;
