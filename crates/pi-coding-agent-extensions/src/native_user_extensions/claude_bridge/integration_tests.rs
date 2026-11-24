@@ -544,7 +544,7 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
             tool_call_id: tool_call_id.into(),
             tool_name: tool_name.into(),
             content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
-                text.into(),
+                text,
             ))],
             details: None,
             is_error: false,
@@ -563,8 +563,8 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     assert_eq!(
         response_pairs,
         vec![
-            vec!["rpc-b".into(), "result-b".into()],
-            vec!["rpc-a".into(), "result-a".into()]
+            vec![String::from("rpc-b"), String::from("result-b")],
+            vec![String::from("rpc-a"), String::from("result-a")]
         ]
     );
 }
