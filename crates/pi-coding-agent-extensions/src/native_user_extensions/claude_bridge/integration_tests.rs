@@ -358,21 +358,125 @@ async fn claude_bridge_short_unowned_caller_preserves_the_longer_native_session(
 }
 
 #[tokio::test]
-async fn claude_bridge_orphaned_tool_results_finish_without_launching_a_new_query() {
+async fn claude_bridge_unowned_tool_results_continue_with_a_fresh_query() {
     let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(
-        JsValue::Null,
-        Err(pi_js_compat::callback_error::CallbackError::new("must not launch")),
-    );
-    let context: Context = js_json::from_value(&js_json::parse_lossless(r#"{"messages":[{"role":"toolResult","toolCallId":"gone","toolName":"read","content":[{"type":"text","text":"orphaned"}],"isError":false,"timestamp":1}]}"#).unwrap()).unwrap();
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let messages = js_json::parse_lossless(
+        r#"[
+            {"role":"user","content":"What does notes.txt say?","timestamp":1},
+            {"role":"assistant","api":"anthropic-messages","provider":"anthropic","model":"claude-opus-5-5","content":[{"type":"toolCall","id":"read-1","name":"read","arguments":{"path":"notes.txt"}}],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+            {"role":"toolResult","toolCallId":"read-1","toolName":"read","content":[{"type":"text","text":"hello"}],"isError":false,"timestamp":3}
+        ]"#,
+    )
+    .unwrap();
+    let mut context = read_context("What does notes.txt say?");
+    context.messages = js_json::from_value(&messages).unwrap();
     let result = bridge
         .stream(model(&config), context, Some(options(&dir)))
         .unwrap()
         .result()
         .await
         .unwrap();
-    assert_eq!(result.stop_reason, StopReason::Stop);
-    assert!(result.content.is_empty());
+    assert_eq!(result.stop_reason, StopReason::Stop, "{:?}", result.error_message);
+    let AssistantContent::Text(reply) = &result.content[0] else {
+        panic!("text response");
+    };
+    assert_eq!(
+        reply.text,
+        "Claude: [Continue the user's task from the completed tool results above.]"
+    );
+    let first_user =
+        js_json::parse_lossless(&std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        first_user.get("message").unwrap().get("content"),
+        Some(
+            &js_json::parse_lossless(
+                r#"[{"type":"text","text":"[Continue the user's task from the completed tool results above.]"}]"#
+            )
+            .unwrap()
+        )
+    );
+}
+
+#[tokio::test]
+async fn claude_bridge_deferred_tool_failure_returns_without_relaunching() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut history = read_context("tool-then-error");
+    let first = bridge
+        .stream(model(&config), history.clone(), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.stop_reason, StopReason::ToolUse);
+    let first_pid = wait_for_failed_query(&dir).await;
+    append_read_result(&mut history, first, "hello".into());
+
+    let failure = bridge
+        .stream(model(&config), history, Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(failure.stop_reason, StopReason::Error);
+    assert_eq!(failure.error_message.unwrap(), "API Error: Connection reset");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".fixture-pid")).unwrap(),
+        first_pid
+    );
+}
+
+#[tokio::test]
+async fn claude_bridge_fresh_query_clears_a_stale_tool_failure() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut history = read_context("tool-then-error");
+    let first = bridge
+        .stream(model(&config), history.clone(), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.stop_reason, StopReason::ToolUse);
+    wait_for_failed_query(&dir).await;
+
+    let unrelated = bridge
+        .stream(model(&config), context("hello"), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(unrelated.stop_reason, StopReason::Stop);
+
+    append_read_result(&mut history, first, "hello".into());
+    let continued = bridge
+        .stream(model(&config), history, Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(continued.stop_reason, StopReason::Stop, "{:?}", continued.error_message);
+    let AssistantContent::Text(reply) = &continued.content[0] else {
+        panic!("continuation text");
+    };
+    assert_eq!(
+        reply.text,
+        "Claude: [Continue the user's task from the completed tool results above.]"
+    );
+    let first_user =
+        js_json::parse_lossless(&std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        first_user.get("message").unwrap().get("content"),
+        Some(
+            &js_json::parse_lossless(
+                r#"[{"type":"text","text":"[Continue the user's task from the completed tool results above.]"}]"#
+            )
+            .unwrap()
+        )
+    );
 }
 
 #[tokio::test]
@@ -409,6 +513,23 @@ async fn claude_bridge_cancellation_during_initialize_ends_the_stream_and_reaps_
     })
     .await
     .expect("Claude child must exit and be reaped");
+}
+
+async fn wait_for_failed_query(dir: &tempfile::TempDir) -> String {
+    let pid = wait_for_fixture_pid(dir).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let marker = dir.path().join(".fixture-tool-query-error");
+            let running = std::path::Path::new(&format!("/proc/{pid}")).exists();
+            if marker.exists() && !running {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("failed Claude query must settle and reap its child");
+    pid
 }
 
 fn read_context(prompt: &str) -> Context {

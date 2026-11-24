@@ -16,10 +16,12 @@ Port `packages/coding-agent/extensions/claude-bridge/src/` from frozen source pi
 - Preserve source transcript conversion, tool-name and argument mapping, usage accounting, native session import/resume/rebuild, prefix preservation, carried attachments and recorded session associations. Keep text, thinking and signatures sent in `content_block_start`; do not repeat assistant text from the result frame; do not add a Bash timeout when the model did not supply one.
 - Repair tool-use/result pairing before imported records are written, as source `cc-session-io@0.4.0` does: insert missing results in pending-ID order, remove orphan results, keep interleaved non-tool blocks and preserve exact UTF-16 IDs.
 - If the prompt stream is absent or rejects a steer, mark the mirror for rebuild and still deliver the MCP tool results. A dead shared OS transport still fails the query; it cannot deliver either message kind.
+- If a query ends with an error after Pi receives a tool call but no stream remains, retain the error by tool-call ID and return it when the matching result arrives. Clear stale failures when a fresh query starts and clear all failures when bridge session state resets.
 - Extract the complete trailing user turn once. Omit images with empty data or MIME type; preserve surviving text/image order. Without a surviving image, send the joined text, or `[continue]` when the turn has no text.
-- Project Pi context files, custom prompt sections and skills onto Claude Code's preset without forwarding Pi's harness prompt. Preserve inherited prompt captures and explicit unresolved-prompt failures.
+- Project Pi context files, custom prompt sections and skills onto Claude Code's preset without forwarding Pi's harness prompt. Preserve inherited prompt captures and explicit unresolved-prompt failures. Reject the Pi preamble at line start and the known Anthropic billing-trigger phrase pair before sending projected text.
 - Implement source lifecycle hooks, isolated summaries, compaction and branch summaries. The snapshot registers no slash commands; usage is handled through `claude-bridge:usage-request` and `claude-bridge:usage-all-request`.
 - Preserve account-profile validation, credential freshness and writeback, shared selection/quota state, bounded usage-request retries and error reporting. Never use live credentials or the network in tests.
+- Write auth traces as private metadata-only JSONL (0600); never persist token text. Fingerprint tokens, dedupe identical observations, and classify supported OAuth failures from CLI stderr even when bridge debug is off. Write diagnostic JSONL for source diagnostic events; write debug logs, CLI stderr lines, and CLI debug files only when bridge debug is enabled.
 
 ## Verification
 

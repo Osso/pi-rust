@@ -31,6 +31,12 @@ struct QueryObservations {
     prompt_stream: bool,
 }
 
+#[derive(Clone)]
+struct PendingToolFailure {
+    tool_call_ids: HashSet<String>,
+    error_message: JsString,
+}
+
 struct QueryHandle {
     sender: mpsc::UnboundedSender<QueryCommand>,
     stop: pi_js_compat::abort::AbortController,
@@ -47,6 +53,17 @@ struct QueryState {
     primary_query: Option<u64>,
     queries: HashMap<u64, QueryHandle>,
     quota_retry: HashSet<JsString>,
+    pending_tool_failures: HashMap<JsString, PendingToolFailure>,
+}
+
+fn emit_deferred_tool_failure(sender: Sender, model: &Model, error_message: JsString) {
+    let mut decoder = StreamDecoder::new(model);
+    decoder.output.stop_reason = StopReason::Error;
+    decoder.output.error_message = Some(error_message);
+    for event in decoder.finish_events() {
+        sender.push(event);
+    }
+    sender.end(None);
 }
 
 #[cfg(test)]
@@ -195,6 +212,17 @@ impl BridgeProvider {
         ))?;
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
+        if let Some(failure) = state
+            .pending_tool_failures
+            .get(&session_key)
+            .filter(|failure| results.iter().any(|id| failure.tool_call_ids.contains(id)))
+            .cloned()
+        {
+            state.pending_tool_failures.remove(&session_key);
+            drop(state);
+            emit_deferred_tool_failure(sender, &model, failure.error_message);
+            return Ok(stream);
+        }
         if !state.queries.is_empty() {
             self.logs
                 .as_ref()
@@ -238,36 +266,9 @@ impl BridgeProvider {
                 .map_err(|_| CallbackError::new("Claude query ended before tool result delivery"))?;
             return Ok(stream);
         }
-        if matches!(context.messages.last(), Some(pi_ai::types::Message::ToolResult(_)))
-            && !state.quota_retry.contains(&session_key)
-            && !rewritten
-        {
-            if state.queries.is_empty() {
-                self.sessions
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_mut()
-                    .map_err(|e| e.clone())?
-                    .advance_cursor(&session_key, context.messages.len());
-            }
-            drop(state);
-            self.logs
-                .as_ref()
-                .map_err(|e| e.clone())?
-                .debug("provider: orphaned tool result after abort, emitting end_turn")?;
-            let output = pi_ai::types::AssistantMessage::empty(
-                &model.api,
-                &model.provider,
-                &model.id,
-                super::account_state::now_seconds()? * 1000.0,
-            );
-            sender.push(AssistantMessageEvent::Done {
-                reason: pi_ai::types::DoneReason::Stop,
-                message: output,
-            });
-            sender.end(None);
-            return Ok(stream);
-        }
+        state.pending_tool_failures.remove(&session_key);
+        let continuing_from_tool_results =
+            matches!(context.messages.last(), Some(pi_ai::types::Message::ToolResult(_)));
         let is_reentrant = state.primary_query.is_some_and(|id| state.queries.contains_key(&id));
         if is_reentrant && results.is_empty() && matches!(context.messages.last(), Some(pi_ai::types::Message::User(_)))
         {
@@ -288,7 +289,7 @@ impl BridgeProvider {
             state.queries.len()
         ))?;
         let quota_retry = state.quota_retry.remove(&session_key);
-        if !rewritten && !quota_retry {
+        if !rewritten && !quota_retry && !continuing_from_tool_results {
             self.logs.as_ref().map_err(|e| e.clone())?.diag_empty_prompt(
                 &context,
                 is_reentrant,
@@ -460,6 +461,7 @@ impl BridgeProvider {
                 Ok(())
             };
             let result = result.and(persist);
+            let stream_was_detached = actor.current.is_none();
             match result {
                 Err(error) => actor.fail(
                     error,
@@ -473,6 +475,31 @@ impl BridgeProvider {
 
                 Ok(()) => actor.finish(),
             };
+            if stream_was_detached
+                && actor.decoder.output.stop_reason == StopReason::Error
+                && !state.quota_retry.contains(&key)
+            {
+                let tool_call_ids = actor
+                    .tool_ids
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if !tool_call_ids.is_empty() {
+                    let error_message = actor
+                        .decoder
+                        .output
+                        .error_message
+                        .clone()
+                        .unwrap_or_else(|| "Claude query failed while a tool was running".into());
+                    state.pending_tool_failures.insert(
+                        key.clone(),
+                        PendingToolFailure {
+                            tool_call_ids,
+                            error_message,
+                        },
+                    );
+                }
+            }
             {
                 let mut observation = actor
                     .observations
@@ -509,6 +536,11 @@ impl BridgeProvider {
         ))
     }
     pub fn clear_sessions(&self, event: &str) -> Result<(), CallbackError> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending_tool_failures
+            .clear();
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = sessions.as_mut().map_err(|e| e.clone())?;
         let count = store.mirror_count();
@@ -1104,6 +1136,12 @@ impl QueryActor {
 
     fn decode(&mut self, frame: &JsValue) -> Result<(), CallbackError> {
         if self.current.is_none() {
+            if string(frame, "type") == "result"
+                && let Some(error) = super::stream::result_error(frame)
+            {
+                self.decoder.output.stop_reason = StopReason::Error;
+                self.decoder.output.error_message = Some(error);
+            }
             return Ok(());
         }
         self.logs
@@ -1613,6 +1651,9 @@ fn validate_tools(tools: &[Tool]) -> Result<(), CallbackError> {
 }
 
 pub fn prompt_content(context: &Context) -> Result<JsValue, CallbackError> {
+    if matches!(context.messages.last(), Some(pi_ai::types::Message::ToolResult(_))) {
+        return Ok(super::prompt::tool_result_continuation());
+    }
     Ok(super::prompt::extract(context)?.into_content())
 }
 
