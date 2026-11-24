@@ -19,8 +19,8 @@ Tests: `interactive_components_c.rs::armin_animates_and_renders_message`.
 
 ## Gaps
 
-- `setInterval` is exposed as `poll(now)`/`next_deadline`; no differential because the
-  effect is random and time-driven.
+- `setInterval` is exposed as `poll(now)`/`next_deadline`; a delayed due poll advances one
+  callback tick and render, matching the source timer without a random-effect differential.
 
 ## Discrepancies
 
@@ -31,4 +31,10 @@ Tests: `interactive_components_c.rs::armin_animates_and_renders_message`.
 
 ## Q18 native UTF-16
 
-Animation grids/images and render caches now use native `JsString`. Native composition retains units until terminal output. Cache/invalidation regression in `raw_error_consumer_components::animation_leaf_caches_native_render_output` written **unexecuted**, coding-agent compilation blocked.
+Animation grids/images and render caches now use native `JsString`. Native composition retains units until terminal output. Cache/invalidation regression in `raw_error_consumer_components::animation_leaf_caches_native_render_output` was not rerun in this slice.
+
+## Re-pin 258073c32
+
+The source timer uses one `setInterval` callback per firing. Rust previously consumed every elapsed deadline inside one `poll`, which caused one late poll to advance several frames and request several renders. Rust now advances one effect step, updates the display, requests one render, and schedules the next interval once per due poll. The rain effect's source behavior remains unchanged.
+
+Current proof: `armin_advances_once_per_due_poll_after_a_delay` and `armin_animates_and_renders_message` pass 2/2. The delayed test advances the clock by three seconds and asserts one render request and one frame interval of deadline progress.
