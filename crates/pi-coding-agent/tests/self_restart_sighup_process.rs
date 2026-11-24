@@ -327,14 +327,18 @@ async fn start_provider_server() -> Provider {
     }
 }
 
-async fn next_provider_request(events: &mut mpsc::UnboundedReceiver<ProviderEvent>) -> Value {
-    match tokio::time::timeout(EVENT_TIMEOUT, events.recv())
+async fn next_provider_request(
+    events: &mut mpsc::UnboundedReceiver<ProviderEvent>,
+    child: &pty::PtyChild,
+    stage: &str,
+) -> Value {
+    let event = tokio::time::timeout(EVENT_TIMEOUT, events.recv())
         .await
-        .expect("timed out waiting for provider request")
-    {
+        .unwrap_or_else(|error| panic!("timed out waiting for {stage}: {error}; output:\n{}", child.output()));
+    match event {
         Some(ProviderEvent::Request(request)) => request,
-        Some(ProviderEvent::Failure(error)) => panic!("provider fixture failed: {error}"),
-        None => panic!("provider fixture stopped before the request"),
+        Some(ProviderEvent::Failure(error)) => panic!("provider fixture failed during {stage}: {error}"),
+        None => panic!("provider fixture stopped before {stage}"),
     }
 }
 
@@ -361,7 +365,7 @@ async fn sighup_during_a_held_turn_restarts_and_continues_the_interrupted_prompt
     child.wait_for("fixture-model", EVENT_TIMEOUT);
     child.write_input(&format!("{PROMPT}\r"));
 
-    let first_request = next_provider_request(&mut provider.events).await;
+    let first_request = next_provider_request(&mut provider.events, &child, "initial provider request").await;
     assert!(
         first_request["messages"].to_string().contains(PROMPT),
         "{first_request}"
@@ -374,7 +378,7 @@ async fn sighup_during_a_held_turn_restarts_and_continues_the_interrupted_prompt
         .expect("held provider request must close during restart")
         .expect("provider disconnect signal");
 
-    let continued_request = next_provider_request(&mut provider.events).await;
+    let continued_request = next_provider_request(&mut provider.events, &child, "continuation request").await;
     let transcript = continued_request["messages"].to_string();
     assert!(transcript.contains("restarted"), "{continued_request}");
     assert_eq!(transcript.matches(PROMPT).count(), 2, "{continued_request}");
