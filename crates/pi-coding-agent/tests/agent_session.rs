@@ -4868,6 +4868,52 @@ fn restriction_response() -> pi_ai::AssistantMessage {
     )
 }
 
+fn restriction_context_data(session: &AgentSession) -> Vec<JsValue> {
+    let entries = pi_js_compat::js_json::to_value(&session.session_manager().get_branch(None)).unwrap();
+    entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry["type"].as_string().is_some_and(|kind| kind == "custom")
+                && entry["customType"]
+                    .as_string()
+                    .is_some_and(|kind| kind == "codex_restriction_context")
+        })
+        .map(|entry| entry["data"].clone())
+        .collect()
+}
+
+fn is_restriction_request_id(value: &JsValue, pattern: &pi_js_compat::js_regex::JsRegex) -> bool {
+    let Some(value) = value.as_string() else {
+        return false;
+    };
+    let Ok(value) = value.to_utf8() else {
+        return false;
+    };
+    pattern.is_match(&value)
+}
+
+fn restriction_context_snapshot(session: &AgentSession) -> Vec<JsValue> {
+    let request_id_pattern =
+        pi_js_compat::js_regex::JsRegex::new("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+            .unwrap();
+    restriction_context_data(session)
+        .iter()
+        .map(|context| {
+            let object = context.as_object().expect("restriction context object");
+            let request_id = context.get("requestId").cloned().unwrap_or(JsValue::Null);
+            let request_id = if is_restriction_request_id(&request_id, &request_id_pattern) {
+                JsValue::String("<requestId>".into())
+            } else {
+                request_id
+            };
+            let keys = JsValue::Array(object.keys().cloned().map(JsValue::String).collect());
+            pi_js_compat::js_json!({"keys":keys,"requestId":request_id,"userRequest":context.get("userRequest").cloned().unwrap_or(JsValue::Null)})
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn restriction_execution_matches_frozen_session_scenarios() {
     let mut source = tools_oracle::TsOracle::spawn(
@@ -4903,6 +4949,8 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let request_sink = requests.clone();
+        let advice_user_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let advice_user_request_sink = advice_user_requests.clone();
         let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
         let request_session = session_cell.clone();
         let advice_signals = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -4932,6 +4980,10 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
                         .lock()
                         .unwrap()
                         .push(pi_js_compat::js_json::to_value(&input.kind).unwrap());
+                    advice_user_request_sink
+                        .lock()
+                        .unwrap()
+                        .push(restriction_original_request_from_payload(&input.payload));
                     let answer = answer.clone();
                     let session = request_session.lock().unwrap().clone().expect("session initialized");
                     let signals = signal_sink.clone();
@@ -5117,7 +5169,8 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
             .collect::<Vec<_>>();
         let custom=messages.iter().filter_map(|message|match message {AgentMessage::Custom(object)=>Some(pi_js_compat::js_json!({"type":object.get("customType").cloned().unwrap_or(JsValue::Null),"content":object.get("content").cloned().unwrap_or(JsValue::Null)})),_=>None}).collect::<Vec<_>>();
         let tools=messages.iter().filter_map(|message|match message {AgentMessage::ToolResult(result)=>Some(pi_js_compat::js_json!({"name":result.tool_name,"content":result.content,"isError":result.is_error})),_=>None}).collect::<Vec<_>>();
-        let actual = pi_js_compat::js_json!({"requests":requests.lock().unwrap().clone(),"adviceSignals":advice_signals.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"providers":providers.lock().unwrap().clone(),
+        let actual = pi_js_compat::js_json!({"requests":requests.lock().unwrap().clone(),"adviceUserRequests":advice_user_requests.lock().unwrap().clone(),"adviceSignals":advice_signals.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"providers":providers.lock().unwrap().clone(),
+            "restrictionContexts":restriction_context_snapshot(&fixture.session),
             "pending":fixture.faux.get_pending_response_count(),"activeTools":fixture.session.get_active_tool_names(),"model":fixture.session.model().id,
             "ends":ends,"autoRetryStarts":events.iter().filter(|event|matches!(event,AgentSessionEvent::AutoRetryStart(_))).count(),
             "autoRetryEnds":events.iter().filter_map(|event| match event {AgentSessionEvent::AutoRetryEnd(event)=>Some(event),_=>None}).collect::<Vec<_>>(),
@@ -5157,6 +5210,104 @@ async fn fixture_with_restriction_requester(requester: SupervisorDecisionRequest
     .await;
     fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
     fixture
+}
+
+fn restriction_original_request_from_payload(payload: &pi_js_compat::js_json::JsObject) -> JsString {
+    let encoded_context = payload
+        .get("context")
+        .and_then(JsValue::as_string)
+        .expect("restriction request context")
+        .to_utf8()
+        .expect("restriction request context is scalar");
+    let context = pi_js_compat::js_json::parse_lossless(&encoded_context).expect("restriction request context JSON");
+    context
+        .get("originalUserRequest")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .expect("restriction request text")
+}
+
+fn capture_restriction_original_requests(
+    requests: Arc<std::sync::Mutex<Vec<JsString>>>,
+) -> SupervisorDecisionRequester {
+    Arc::new(move |input| {
+        let original = restriction_original_request_from_payload(&input.payload);
+        requests.lock().unwrap().push(original);
+        Box::pin(async { Ok(restriction_advisory_reply()) })
+    })
+}
+
+#[tokio::test]
+async fn restriction_context_entries_are_readable_across_frozen_and_native_sessions() {
+    let mut source = tools_oracle::TsOracle::spawn(
+        "restriction-session-oracle.ts",
+        "packages/coding-agent/src/core/agent-session.ts",
+    );
+    let frozen_write = source.request(&pi_js_compat::js_json!({
+        "id": 0,
+        "scenario": "approved",
+        "includeRawContexts": true
+    }));
+    assert_eq!(frozen_write["ok"], JsValue::Bool(true), "{frozen_write:?}");
+    let frozen_context = frozen_write["output"]["rawRestrictionContexts"]
+        .as_array()
+        .and_then(|contexts| contexts.first())
+        .cloned()
+        .expect("frozen context entry");
+    let frozen_request = frozen_context["userRequest"]
+        .as_string()
+        .cloned()
+        .expect("frozen original request");
+
+    let rust_reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture =
+        fixture_with_restriction_requester(capture_restriction_original_requests(rust_reads.clone()), None).await;
+    fixture
+        .session
+        .session_manager()
+        .append_custom_entry(&"codex_restriction_context".into(), Some(frozen_context))
+        .unwrap();
+    fixture.faux.set_responses(vec![
+        restriction_response().into(),
+        restriction_allowed_validation().into(),
+        faux_assistant_message("Source names listed", Default::default()).into(),
+    ]);
+    fixture.session.agent().prompt(RESTRICTION_ORIGINAL).await.unwrap();
+    assert_eq!(*rust_reads.lock().unwrap(), vec![frozen_request]);
+    fixture.session.dispose();
+
+    let native_reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture =
+        fixture_with_restriction_requester(capture_restriction_original_requests(native_reads.clone()), None).await;
+    fixture.faux.set_responses(vec![
+        restriction_response().into(),
+        restriction_allowed_validation().into(),
+        faux_assistant_message("Source names listed", Default::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt(RESTRICTION_ORIGINAL, Default::default())
+        .await
+        .unwrap();
+    let native_context = restriction_context_data(&fixture.session)
+        .pop()
+        .expect("native context entry");
+    let native_request = native_context["userRequest"]
+        .as_string()
+        .cloned()
+        .expect("native original request");
+    assert_eq!(*native_reads.lock().unwrap(), vec![native_request.clone()]);
+    let frozen_reads = source.request(&pi_js_compat::js_json!({
+        "id": 1,
+        "scenario": "preloadedContext",
+        "preloadedContext": native_context
+    }));
+    assert_eq!(frozen_reads["ok"], JsValue::Bool(true), "{frozen_reads:?}");
+    assert_eq!(
+        frozen_reads["output"]["adviceUserRequests"],
+        JsValue::Array(vec![JsValue::String(native_request)])
+    );
+    fixture.session.dispose();
 }
 
 #[tokio::test]
