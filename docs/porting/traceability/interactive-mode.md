@@ -668,6 +668,8 @@ Frozen `setupKeyHandlers` :3765 binds `app.model.select` to the real model selec
 
 Development RED: `rank5-hotkeys-red.log` showed the placeholder versus the full frozen page; `rank5-hotkeys-utf16-red.log` showed 2 native rows versus 104 frozen rows with lone-surrogate, empty and missing registered descriptions. GREEN at `52e951b5`: `rank5_hotkeys` 2/2; complete exact frames at widths 40/60/100 plus the 104-row raw-description fixture (`rank5-hotkeys-width-matrix.log`). Final unchanged-output refactor/borrow-fix proof at `c0f58a89`: 2/2 (`rank5-hotkeys-checkpoint.log`). [Checkpoint gates](#rank5-checkpoint). Logs: `/tmp/pi-rust-repin-lossless-interactive/`.
 
+At pin `258073c32`, the Markdown body moved into the standalone `hotkeys-help.ts`; Rust already implements the same body in `read_hotkeys_markdown`, so no code change is required. Current-pin `rank5_hotkeys` passes 2/2 (`/tmp/pi-rust-repin2/interactive/hotkeys-help-current.log`), including exact rendered pages at widths 40/60/100 and extension descriptions.
+
 ## Rank5 checkpoint
 
 Parent `d7021cee` merged before gates; native code `c0f58a89`. Workspace/all-target check: 0 errors/0 warnings (`rank5-workspace-final.{jsonl,log}`). Package all-target clippy: 0 errors, 0 changed-hunk warnings; 1710 other warnings remain (`rank5-clippy-final.*`, `rank5-owned-clippy-final.json`). Frozen interactive module plus all three owned oracles pass strict pinned tsgo; Biome 3/3/no fixes; fmt check passes. Inventory PASS686/186679, statuses400 done/19 gap/88 partial/179 todo. Exact commands, revisions and invalidations: `rank5-proof-ledger.md` in the log directory.
