@@ -196,7 +196,7 @@ pub fn bound_console_result(result: CanonicalPyrunEvalResult) -> CanonicalPyrunE
     let Some(ref console) = result.console else {
         return result;
     };
-    let bounded = cap_console_history(&console);
+    let bounded = cap_console_history(console);
     let mut result = result;
     if let Some(raw) = &mut result.raw {
         let console_value = js_json::to_value(&bounded).unwrap_or(Value::Null);

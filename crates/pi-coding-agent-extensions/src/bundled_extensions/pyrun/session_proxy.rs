@@ -542,7 +542,7 @@ fn create_pyrun_session_pi_relay(
             write_json_line(&writer, &message).await?;
             let line = read_pyrun_session_line(&mut *reply_lines.lock().await)
                 .await
-                .map_err(|error| HandlerError::new(error))?
+                .map_err(HandlerError::new)?
                 .ok_or_else(|| HandlerError::new("Pyrun session connection closed"))?;
             let response = read_pyrun_session_bridge_reply(&line)?;
             Ok(response)

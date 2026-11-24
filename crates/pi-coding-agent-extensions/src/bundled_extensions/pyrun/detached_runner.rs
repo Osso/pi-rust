@@ -657,7 +657,7 @@ async fn dispatch_foreground_pyrun_bridge_request(
     while !evaluation_settled.aborted() {
         let records =
             super::detached_evaluation::read_new_json_lines(&manifest.data.bridge_response_path, &mut cursor, None)
-                .map_err(|error| pi_ai::request::CallbackError::new(error))?;
+                .map_err(pi_ai::request::CallbackError::new)?;
         for response in records {
             if !response
                 .get("requestId")

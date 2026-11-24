@@ -933,7 +933,7 @@ fn is_final_result(value: &Value) -> bool {
 enum PyrunLineAction {
     Pi(Option<PyrunPiRequestHandler>, JsString, Value),
     Progress(Option<PyrunAsyncProgressCallback>, Value),
-    Complete(Result<CanonicalPyrunEvalResult, PyrunRunnerError>),
+    Complete(Box<Result<CanonicalPyrunEvalResult, PyrunRunnerError>>),
 }
 
 fn parse_pyrun_runner_line(line: &str) -> Result<(Value, JsString), PyrunRunnerError> {
@@ -958,10 +958,10 @@ fn find_pyrun_line_action(
     let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let index = state.pending.iter().position(|request| request.id == request_id)?;
     if is_final_result(&parsed) {
-        return Some(PyrunLineAction::Complete(
+        return Some(PyrunLineAction::Complete(Box::new(
             js_json::from_value::<CanonicalPyrunEvalResult>(&parsed)
                 .map_err(|error| PyrunRunnerError::new(error.to_string())),
-        ));
+        )));
     }
     if message_type == "pi_request" {
         let handler = state.pending[index].on_pi_request.clone();
@@ -1029,7 +1029,7 @@ async fn apply_pyrun_line_action(
         PyrunLineAction::Complete(result) => {
             let next_write = {
                 let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                complete_request_locked(&mut state, request_id, result)
+                complete_request_locked(&mut state, request_id, *result)
             };
             if let Some(next_write) = next_write {
                 tokio::spawn(write_queued_request(Arc::clone(state), Some(next_write)));
