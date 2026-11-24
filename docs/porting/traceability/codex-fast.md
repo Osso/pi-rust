@@ -29,7 +29,7 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
 
 ## Re-pin to `258073c32` (2026-11-24)
 
-Custom providers are supported only when `model.api == "openai-responses"` and the provider ID is not in `pi_ai::compat::get_providers()`; built-in OpenAI remains unsupported. Persisted mode restore now uses `read_session_history_reverse` to find the newest valid entry before a compacted loaded slice. Added tests cover a custom Responses relay, the same provider on another API, built-in OpenAI Responses, and an older persisted ultrafast mode in a reopened compacted transcript. Targeted proof is pending.
+Custom providers are supported only when `model.api == "openai-responses"` and the provider ID is not in `pi_ai::compat::get_providers()`; built-in OpenAI remains unsupported. Persisted mode restore now uses `read_session_history_reverse` to find the newest valid entry before a compacted loaded slice. `fast_supports_custom_responses_relays_but_not_other_providers_or_apis` checks the custom Responses relay, another API, and built-in OpenAI; `fast_restores_mode_from_a_compacted_ancestor` checks the older persisted tier in a reopened transcript. Both pass, as does the 14-case frozen differential.
 
 ## Baseline display re-pin (2026-10-25)
 
