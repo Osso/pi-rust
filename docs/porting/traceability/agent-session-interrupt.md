@@ -13,6 +13,6 @@ Frozen source: `packages/coding-agent/src/core/agent-session-interrupt.ts` at lo
 
 VERIFIED: With the prior Rust RPC pre-clear, the actual-source process regression records only the initial provider request on the Rust side, while the frozen source starts a replacement request. The regression fails at the expected native-request count (`/tmp/claude/rpc-interrupt-red.out`).
 
-Current focused proof is pending. The RPC aborted-event comparison uses normalized parsed values because the approved native AssistantMessage ordering is fixed rather than source-construction-specific. The replacement user content, image blocks, `inputSource`, and parsed provider contexts are compared exactly.
+Current focused proof is pending. The RPC aborted-event comparison uses normalized parsed values because the approved native AssistantMessage ordering is fixed rather than source-construction-specific. The replacement user content, image blocks, `inputSource`, and normalized provider message histories are compared.
 
-VERIFIED: The parsed Node and Rust provider contexts in `/tmp/claude/cargo-rpc-interrupt.out` match for both requests. The replacement context in both contains the initial user, the aborted assistant, and the queued image-only user message. The earlier raw-log comparison was invalid because the harness adds different `runtime` values (`node` and `rust`); the test now compares parsed `context` values.
+VERIFIED: The earlier Node and Rust provider-message captures contain the same request history, including the aborted assistant and the image-only replacement user message (`/tmp/claude/cargo-rpc-interrupt.out`). The regression compares `context.messages` after harness normalization; it does not compare `systemPrompt` or tool metadata.
