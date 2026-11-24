@@ -3679,11 +3679,13 @@ async fn attach_resume_propagates_runtime_reservation_failure() {
 
 #[tokio::test]
 async fn wait_agent_excludes_explore_consultations_before_and_after_completion() {
+    use pi_coding_agent::core::lifecycle_coordinator::{FinalizeChildCommandInput, LifecycleCommandResult};
+
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let handles = create_multi_agent_runtime_handles();
-    let mut consultation = seed_consultation(&store, &test, "consultation", "consultation-session", "main".into());
+    let consultation = seed_consultation(&store, &test, "consultation", "consultation-session", "main".into());
 
     let active_wait = wait_agents(&store, &handles, None, Some(&ctx))
         .await
@@ -3691,16 +3693,35 @@ async fn wait_agent_excludes_explore_consultations_before_and_after_completion()
     assert!(active_wait.content.is_empty());
     assert_eq!(active_wait.details, Some(json!({})));
 
-    consultation.lifecycle = AgentLifecycle::Completed;
-    consultation.revision += 1;
-    consultation.result = Some(AgentResult {
-        summary: Some("private consultation result".into()),
-        file_refs: None,
-        duration_ms: None,
-        tool_call_id: None,
-    });
+    let ownership = pi_coding_agent::core::session_control_db::read_multi_agent_runtime_ownership(
+        &test.control_db_path,
+        &test.session_path,
+        &consultation.id,
+    )
+    .expect("read consultation ownership")
+    .expect("consultation ownership");
+    let coordinator =
+        pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator(&store)
+            .expect("coordinator");
+    let completed = coordinator
+        .finalize_child(&FinalizeChildCommandInput {
+            agent: consultation.clone(),
+            ownership,
+            error: None,
+            result: Some(AgentResult {
+                summary: Some("private consultation result".into()),
+                file_refs: None,
+                duration_ms: None,
+                tool_call_id: None,
+            }),
+            terminal_lifecycle: "completed".into(),
+        })
+        .expect("finalize consultation");
+    let LifecycleCommandResult::Ok { agent: completed } = completed else {
+        panic!("consultation completion failed: {completed:?}");
+    };
     store
-        .publish_terminal_outbox_snapshot(&consultation)
+        .publish_terminal_outbox_snapshot(&completed)
         .expect("persist completed consultation");
     let terminal_wait = wait_agents(&store, &handles, None, Some(&ctx))
         .await
