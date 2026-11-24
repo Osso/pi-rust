@@ -228,6 +228,102 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
 }
 
 #[test]
+fn shallow_copy_nested_extras_roundtrip_through_frozen_control_db() {
+    let temporary = tempfile::tempdir().unwrap();
+    let session = Session {
+        db: temporary.path().join("control.sqlite").display().to_string(),
+        path: "/fixture/copy-extras".into(),
+    };
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    call(&mut source, "readMultiAgentState", json!([session.db, session.path]));
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let source_agent = json!({
+        "id": "source-written",
+        "parentId": "main",
+        "displayName": "Source",
+        "agentType": "worker",
+        "lifecycle": "running",
+        "revision": 1,
+        "createdAt": now,
+        "updatedAt": now,
+        "cwd": "/repo",
+        "permission": {"policy":"read-only", "narrowed":true, "futurePermission":{"mode":"future"}},
+        "model": {"providerId":"provider", "modelId":"model", "futureModel":["future"]},
+        "slot": {"index":1, "pinned":true, "futureSlot":"future"},
+        "currentActivity": {"phase":"thinking", "startedAt":now, "futureActivity":true},
+        "lastActivity": {"description":"reading", "futureActivity":"future"},
+        "error": {"message":"failure", "futureError":{"code":"E"}},
+        "worktree": {"path":"/repo/worktree", "futureWorktree":"future"}
+    });
+    call(
+        &mut source,
+        "bootstrapMultiAgentAgent",
+        json!([session.db, session.path, "source-written", source_agent]),
+    );
+
+    let store = MultiAgentStore::from_session_manager(&session, MultiAgentStoreOptions::default()).unwrap();
+    let source_snapshot = store.get_agent(&"source-written".into()).unwrap();
+    let native_source_value = pi_js_compat::js_json::to_value(&source_snapshot).unwrap();
+    assert_eq!(
+        native_source_value["permission"]["futurePermission"]["mode"],
+        pi_js_compat::js_json::JsValue::String("future".into())
+    );
+    assert_eq!(
+        native_source_value["model"]["futureModel"][0],
+        pi_js_compat::js_json::JsValue::String("future".into())
+    );
+    assert_eq!(
+        native_source_value["currentActivity"]["futureActivity"],
+        pi_js_compat::js_json::JsValue::Bool(true)
+    );
+    assert_eq!(
+        native_source_value["worktree"]["futureWorktree"],
+        pi_js_compat::js_json::JsValue::String("future".into())
+    );
+
+    let mut native_agent = source_snapshot;
+    native_agent.id = "native-written".into();
+    let native_value = pi_js_compat::js_json::to_value(&native_agent).unwrap();
+    let native_wire = pi_js_compat::js_json::stringify_lossless(&native_value);
+    pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent(
+        &session.db,
+        &session.path,
+        &native_agent.id,
+        &native_value,
+    )
+    .unwrap();
+
+    let read_agent_data = |agent_id: &str, source: &mut oracle::TsOracle| {
+        let response = source.request(&json!({
+            "id": 2,
+            "steps": [{
+                "op": "fixtureSql",
+                "args": [
+                    session.db,
+                    "SELECT data FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?",
+                    [session.path, agent_id]
+                ]
+            }]
+        }));
+        assert_eq!(response["output"][0]["ok"], true, "{response}");
+        response["output"][0]["value"][0]["data"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        read_agent_data("source-written", &mut source),
+        pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::from(source_agent))
+    );
+    assert_eq!(read_agent_data("native-written", &mut source), native_wire);
+    let state = call(&mut source, "readMultiAgentState", json!([session.db, session.path]));
+    let restored_source_row = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["id"] == "native-written")
+        .unwrap();
+    assert_eq!(restored_source_row, &serde_json::to_value(&native_agent).unwrap());
+}
+
+#[test]
 fn terminal_snapshot_suppression_prevents_owner_notifications() {
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let store = MultiAgentStore::new(MultiAgentStoreOptions::default());

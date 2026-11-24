@@ -17891,6 +17891,7 @@ mod ui_tests {
     ) -> JsString {
         let agent = AgentSnapshot {
             key_order: Vec::new(),
+            copy_extras: Vec::new(),
             id: store.allocate_agent_id_for_lifecycle_coordinator("agent").unwrap(),
             parent_id: None,
             display_name: JsString::from(name.to_owned()),

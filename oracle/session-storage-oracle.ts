@@ -277,16 +277,19 @@ async function main() {
 					}
 				: null;
 		}
-		if (r.op === "list")
-			return (
-				await manager.SessionManager.list(r.cwd, r.dir, undefined, r.db)
-			).map((s: any) => ({
+		if (r.op === "list" || r.op === "listAll") {
+			const listed =
+				r.op === "list"
+					? await manager.SessionManager.list(r.cwd, r.dir, undefined, r.db)
+					: await manager.SessionManager.listAll(r.dir, undefined, r.db);
+			return listed.map((s: any) => ({
 				path: s.path,
 				id: s.id,
 				cwd: s.cwd,
 				messageCount: s.messageCount,
 				firstMessage: s.firstMessage,
 			}));
+		}
 		if (r.op === "metadata") {
 			const db = await import(
 				pathToFileURL(join(root, "session-control-db.ts")).href

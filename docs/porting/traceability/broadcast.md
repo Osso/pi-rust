@@ -4,6 +4,12 @@ Pinned source: `packages/coding-agent/src/core/tools/broadcast.ts` (common pin `
 
 **Removed by user decision, 2026-10-26.** The native `broadcast` tool is not part of the target; this is a deliberate gap, not parity. The frozen source inventory row remains. The implementation and proofs below describe the former port, not the removal's verification.
 
+## Current source re-pin (2026-11-24)
+
+**VERIFIED:** Source commit `f0e146cf8` removes the TypeScript directory broadcast API and its result type along with the built-in tool. Rust commit `f864bbbfb` removes the storage-only broadcast API, result types, and broadcast-specific tests because the pinned source has no equivalent; `01f1b021c` removes the unused differential helpers. The Rust tool registry already has no built-in `broadcast`.
+
+**VERIFIED:** Generic runtime mailbox persistence, direct messaging, and `channel_post` remain. Post-commit directory and health tests pass; the exact proof is in [session-directory traceability](session-directory.md).
+
 Former Rust: `crates/pi-coding-agent-tools/src/core/tools/broadcast.rs` (`BroadcastTool`).
 
 | Source | Rust | Tests |

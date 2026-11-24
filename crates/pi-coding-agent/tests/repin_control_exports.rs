@@ -25,22 +25,22 @@ fn resume_and_empty_candidate_queries_match_real_source_for_both_init_orders() {
             .expect("utf-8 test path")
             .to_owned();
         let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-        if ts_first {
-            assert!(call(&mut ts, "listResumeSessionMetadata", json!([db,{"archived":false}])).is_null())
+        let options = ResumeSessionMetadataOptions {
+            archived: false,
+            cwd: None,
+            session_path_prefix: None,
+        };
+        let (source_empty, rust_empty) = if ts_first {
+            let source_empty = call(&mut ts, "listResumeSessionMetadata", json!([db, options]));
+            let rust_empty = js_json::to_value(&list_resume_session_metadata(&db, &options).unwrap()).unwrap();
+            (source_empty, rust_empty)
         } else {
-            assert!(
-                list_resume_session_metadata(
-                    &db,
-                    &ResumeSessionMetadataOptions {
-                        archived: false,
-                        cwd: None,
-                        session_path_prefix: None
-                    }
-                )
-                .unwrap()
-                .is_none()
-            )
-        }
+            let rust_empty = js_json::to_value(&list_resume_session_metadata(&db, &options).unwrap()).unwrap();
+            let source_empty = call(&mut ts, "listResumeSessionMetadata", json!([db, options]));
+            (source_empty, rust_empty)
+        };
+        assert_eq!(source_empty, json!([]));
+        assert_eq!(rust_empty, source_empty);
         for (path, id, count, child) in [
             ("/fixture/%_literal/a", "a", 0, false),
             ("/fixture/other/b", "b", 1, false),

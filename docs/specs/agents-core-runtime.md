@@ -26,7 +26,7 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 ### Agent naming
 
 - [x] The main extension registers `rename_agent` with the pinned schema and no-approval metadata. Child-session options exclude it, and child or agent-ID-required contexts reject direct calls.
-- [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, lifecycle, transcript, model and stored timestamp.
+- [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, active or terminal lifecycle, transcript, model and stored timestamp/completion age.
 - [x] Success returns the pinned confirmation text and `{ agentId, displayName }` details. Agent listing and a later completion notification use the new name.
 
 ### Coordination and lifecycle
@@ -66,12 +66,12 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
-- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle.
+- `agents_core_runtime.rs` — rename guards, validation order, exact result/details, state preservation, listing and completion text; bidirectional persistence through the frozen TypeScript oracle, plus `renaming_terminal_agent_preserves_completion_age_and_restores_name`.
 - `agents_core_session_factories.rs` and `differential_agents_core_deterministic.rs` — child exclusion and full tool registration metadata.
 - `wait_runtime.rs::notification_performance_tests` — large terminal-history scan, aborted-notice selection, and explore-consultation filters.
 - `tests/repin_control_mailbox.rs::lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_take` — frozen thread-ID projection and coordination delivery boundary.
 - `agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` and `repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways` — attached-parent runtime routing and bidirectional persisted targets.
-- `UNVERIFIED`: `tracked_terminal_wake_preserves_captured_agent_order` fails in the current extension test binary before it can read persisted state; ordered terminal-wake proof remains open. See [multi-agent traceability](../porting/traceability/multi-agent-store.md#re-pin-258073c32-attached-parent-contact-and-wait-scans).
+- `VERIFIED` (2026-11-24): `tracked_terminal_wake_preserves_captured_agent_order` used expired 1970 terminal timestamps, which schema retention correctly removed when the test reopened the control DB. The fixture now uses current timestamps and its original order assertion passes 1/1 (`/tmp/pi-rust-repin2/storage5/tracked-terminal-wake-order.log`). See [multi-agent traceability](../porting/traceability/multi-agent-store.md#re-pin-258073c32-attached-parent-contact-and-wait-scans).
 
 ## Known gaps (current cycle)
 

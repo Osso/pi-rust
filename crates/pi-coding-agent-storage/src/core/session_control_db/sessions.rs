@@ -1083,19 +1083,12 @@ pub fn list_empty_main_session_candidates(
             .collect::<Result<Vec<_>, _>>()?)
     })
 }
-/// `listResumeSessionMetadata`: absent metadata differs from a populated index with no matching rows.
+/// `listResumeSessionMetadata`: return an empty list when no rows match.
 pub fn list_resume_session_metadata(
     control_db_path: impl Into<JsString>,
     options: &ResumeSessionMetadataOptions,
-) -> Result<Option<Vec<SessionMetadata>>, ControlDbError> {
+) -> Result<Vec<SessionMetadata>, ControlDbError> {
     with_control_db(&control_db_path.into(), |db| {
-        if db
-            .query_row("SELECT 1 FROM session_metadata LIMIT 1", [], |row| row.get::<_, i64>(0))
-            .optional()?
-            .is_none()
-        {
-            return Ok(None);
-        }
         let mut predicates = vec![
             if options.archived {
                 "archived_at IS NOT NULL"
@@ -1121,7 +1114,7 @@ pub fn list_resume_session_metadata(
         let rows = statement
             .query_map(rusqlite::params_from_iter(values), query_session_metadata_row)?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(rows.into_iter().map(session_metadata_from_row).collect()))
+        Ok(rows.into_iter().map(session_metadata_from_row).collect())
     })
 }
 

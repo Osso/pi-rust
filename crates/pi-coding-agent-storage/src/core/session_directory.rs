@@ -1,22 +1,19 @@
-//! Session inventory and broadcast (`core/session-directory.ts`).
+//! Session inventory (`core/session-directory.ts`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::collator::{locale_compare, locale_compare_utf16};
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 
 use crate::core::runtime_process::is_pi_runtime_process_alive;
 use crate::core::session_control_db::{
-    ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
-    RuntimeMailboxStoreRef, SessionMetadata, enqueue_stored_runtime_mailbox_message, list_active_session_metadata,
+    ControlDbError, RuntimeMailboxAddress, SessionMetadata, list_active_session_metadata,
     list_runtime_mailbox_listeners, list_session_health, retire_runtime_mailbox_listener, write_session_health,
 };
 use crate::core::session_health::{
-    SESSION_CHECK_STALE_MS, SessionBroadcastOutcome, SessionBroadcastResult, SessionCheckStatus, SessionDirectoryEntry,
-    SessionHealthRecord, SessionLiveStatus, derive_live_status, empty_session_health, end_session_health,
-    is_session_eligible_to_receive, is_sticky_dead, parse_goal_objective,
+    SESSION_CHECK_STALE_MS, SessionCheckStatus, SessionDirectoryEntry, SessionHealthRecord, SessionLiveStatus,
+    derive_live_status, empty_session_health, end_session_health, is_session_eligible_to_receive, parse_goal_objective,
 };
 use crate::utils::iso_time::format_iso_millis;
 
@@ -29,21 +26,6 @@ pub struct SessionDirectoryOptions {
     pub now_ms: Option<i64>,
     pub include_ended: Option<bool>,
     pub is_runtime_process_alive: Option<RuntimeProcessProbe>,
-}
-
-pub struct BroadcastSessionFilters {
-    pub session_ids: Option<Vec<JsString>>,
-    pub cwd: Option<JsString>,
-    pub name: Option<JsString>,
-    pub status: Option<Vec<SessionLiveStatus>>,
-}
-
-pub struct BroadcastSessionsInput {
-    pub message: JsString,
-    pub filters: Option<BroadcastSessionFilters>,
-    pub sender_session_id: JsString,
-    pub sender_session_path: JsString,
-    pub sender_agent_id: Option<JsString>,
 }
 
 #[derive(Debug, Clone)]
@@ -297,191 +279,4 @@ pub fn list_sessions(
         })
         .filter(|entry| options.include_ended != Some(false) || entry.status != SessionLiveStatus::Ended)
         .collect())
-}
-
-fn current_main_session_ids(
-    control_db_path: &JsString,
-    now_ms: i64,
-    is_runtime_process_alive: &RuntimeProcessProbe,
-) -> Result<HashSet<JsString>, ControlDbError> {
-    Ok(
-        reconcile_current_main_session_bindings(control_db_path, now_ms, is_runtime_process_alive)?
-            .into_keys()
-            .collect(),
-    )
-}
-
-fn matches_filters(entry: &SessionDirectoryEntry, filters: Option<&BroadcastSessionFilters>) -> bool {
-    let Some(filters) = filters else {
-        return true;
-    };
-    if filters
-        .session_ids
-        .as_ref()
-        .is_some_and(|ids| !ids.is_empty() && !ids.contains(&entry.session_id))
-    {
-        return false;
-    }
-    if filters.cwd.as_ref().is_some_and(|cwd| entry.cwd.as_ref() != Some(cwd)) {
-        return false;
-    }
-    if filters
-        .name
-        .as_ref()
-        .is_some_and(|name| entry.name.as_ref() != Some(name))
-    {
-        return false;
-    }
-    if filters
-        .status
-        .as_ref()
-        .is_some_and(|statuses| !statuses.is_empty() && !statuses.contains(&entry.status))
-    {
-        return false;
-    }
-    true
-}
-
-/// `broadcastToSessions`.
-pub fn broadcast_to_sessions(
-    control_db_path: &JsString,
-    input: &BroadcastSessionsInput,
-    options: &SessionDirectoryOptions,
-) -> Result<Vec<SessionBroadcastResult>, ControlDbError> {
-    let message = input.message.trim();
-    if message.is_empty() {
-        return Err(ControlDbError::new("broadcast requires a non-empty message"));
-    }
-
-    let now_ms = resolve_now_ms(options);
-    let stable_options = SessionDirectoryOptions {
-        now_ms: Some(now_ms),
-        include_ended: options.include_ended,
-        is_runtime_process_alive: options.is_runtime_process_alive.clone(),
-    };
-    let is_runtime_process_alive = runtime_probe(options);
-    let current_session_ids = current_main_session_ids(control_db_path, now_ms, &is_runtime_process_alive)?;
-    let mut seen_session_ids = HashSet::new();
-    let entries: Vec<SessionDirectoryEntry> = list_sessions(control_db_path, &stable_options)?
-        .into_iter()
-        .filter(|entry| {
-            current_session_ids.contains(&entry.session_id) && seen_session_ids.insert(entry.session_id.clone())
-        })
-        .collect();
-
-    let mut results = Vec::new();
-    for entry in entries {
-        if !matches_filters(&entry, input.filters.as_ref()) {
-            results.push(SessionBroadcastResult {
-                session_id: entry.session_id,
-                outcome: SessionBroadcastOutcome::SkippedFilter,
-                check_status: entry.check_status,
-                error: None,
-            });
-            continue;
-        }
-
-        let sticky_dead_record = SessionHealthRecord {
-            session_id: entry.session_id.clone(),
-            agent_generation: entry.agent_generation,
-            pid: entry.pid,
-            last_active_at: entry.last_active_at.clone(),
-            last_checked_at: entry.last_checked_at.clone(),
-            check_status: entry.check_status,
-            checked_generation: entry.checked_generation,
-            check_latency_ms: entry.check_latency_ms,
-            updated_at: entry
-                .last_checked_at
-                .clone()
-                .unwrap_or_else(|| entry.started_at.clone()),
-        };
-        if entry.check_status == SessionCheckStatus::Dead || is_sticky_dead(&sticky_dead_record) {
-            results.push(SessionBroadcastResult {
-                session_id: entry.session_id,
-                outcome: SessionBroadcastOutcome::SkippedDead,
-                check_status: entry.check_status,
-                error: None,
-            });
-            continue;
-        }
-
-        if entry.check_status == SessionCheckStatus::Timeout {
-            results.push(SessionBroadcastResult {
-                session_id: entry.session_id,
-                outcome: SessionBroadcastOutcome::Timeout,
-                check_status: entry.check_status,
-                error: Some("session check timed out".into()),
-            });
-            continue;
-        }
-
-        if !entry.eligible_to_receive || entry.pid.is_none() {
-            results.push(SessionBroadcastResult {
-                session_id: entry.session_id,
-                outcome: SessionBroadcastOutcome::CheckFailed,
-                check_status: entry.check_status,
-                error: Some("session is not eligible to receive messages".into()),
-            });
-            continue;
-        }
-
-        match send_broadcast(control_db_path, &message, input, &entry) {
-            Ok(()) => results.push(SessionBroadcastResult {
-                session_id: entry.session_id,
-                outcome: SessionBroadcastOutcome::Sent,
-                check_status: entry.check_status,
-                error: None,
-            }),
-            Err(error) => results.push(SessionBroadcastResult {
-                session_id: entry.session_id,
-                outcome: SessionBroadcastOutcome::SendFailed,
-                check_status: entry.check_status,
-                error: Some(error.message().clone()),
-            }),
-        }
-    }
-
-    Ok(results)
-}
-
-fn send_broadcast(
-    control_db_path: &JsString,
-    message: &JsString,
-    input: &BroadcastSessionsInput,
-    entry: &SessionDirectoryEntry,
-) -> Result<(), ControlDbError> {
-    let message_id = format!("broadcast_{}", random_uuid()?);
-    enqueue_stored_runtime_mailbox_message(
-        control_db_path,
-        &EnqueueStoredRuntimeMailboxMessageInput {
-            recipient_host: None,
-            kind: RuntimeMailboxMessageKind::Message,
-            message: mailbox_payload(&message_id, message, input.sender_agent_id.as_ref()),
-            recipient: RuntimeMailboxAddress {
-                agent_id: None,
-                session_id: entry.session_id.clone(),
-            },
-            sender: RuntimeMailboxAddress {
-                agent_id: input.sender_agent_id.clone(),
-                session_id: input.sender_session_id.clone(),
-            },
-            store_ref: RuntimeMailboxStoreRef {
-                message_id: message_id.into(),
-                session_path: input.sender_session_path.clone(),
-            },
-            updated_at: None,
-        },
-    )?;
-    Ok(())
-}
-
-fn mailbox_payload(message_id: &str, body: &JsString, sender_agent_id: Option<&JsString>) -> JsValue {
-    pi_js_compat::js_json!({
-        "body": body,
-        "fromAgentId": sender_agent_id.cloned().unwrap_or_else(|| "main".into()),
-        "id": message_id,
-        "kind": "message",
-        "status": "pending",
-        "toAgentId": "main",
-    })
 }
