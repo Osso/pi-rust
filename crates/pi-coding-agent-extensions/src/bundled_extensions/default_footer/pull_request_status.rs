@@ -5,13 +5,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use pi_ai::request::BoxFuture;
-use pi_js_compat::js_json::{JsString, parse_lossless};
+use pi_js_compat::js_json::{JsString, encode_node_utf8, parse_lossless};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-
-use crate::utils::paths::encode_node_utf8;
 
 use super::pull_request::{PullRequest, parse_pull_request};
 
@@ -24,7 +22,7 @@ pub(super) trait PullRequestReader: Send + Sync {
     fn read(&self, cwd: JsString, branch: JsString) -> BoxFuture<'static, Result<Option<PullRequest>, String>>;
 }
 
-struct GithubCliPullRequestReader {
+pub(super) struct GithubCliPullRequestReader {
     program: OsString,
     timeout: Duration,
     max_output_bytes: usize,

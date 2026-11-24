@@ -15,7 +15,8 @@ use crate::core::footer_data_provider::{BranchChangeSubscription, FooterDataProv
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle, lifecycle_name,
 };
-use crate::core::session_manager::KnownSessionEntry;
+use crate::core::readonly_session_manager::ReadonlySessionManager;
+use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
 use crate::modes::interactive::components::footer::{format_cwd_for_footer, format_tokens};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::footer_status::{format_extension_status_text_lines, sanitize_footer_status_text};
@@ -169,7 +170,7 @@ struct SessionUsageCache {
 
 const MAX_INCREMENTAL_USAGE_ENTRIES: usize = 256;
 
-fn add_entry_usage(usage: SessionUsage, entry: &crate::core::session_manager::SessionEntry) -> SessionUsage {
+fn add_entry_usage(usage: SessionUsage, entry: &SessionEntry) -> SessionUsage {
     let known = entry.known();
     let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
         return usage;
@@ -183,7 +184,7 @@ fn add_entry_usage(usage: SessionUsage, entry: &crate::core::session_manager::Se
 }
 
 fn usage_since_leaf(
-    session_manager: &crate::core::session_manager::ReadonlySessionManager,
+    session_manager: &ReadonlySessionManager,
     from_leaf_id: Option<&JsString>,
     usage: SessionUsage,
 ) -> Option<SessionUsage> {
@@ -434,6 +435,7 @@ pub fn create_default_footer_component(input: DefaultFooterComponentInput) -> De
 
 fn build_footer_factory(
     ctx: ExtensionContext,
+    cwd: JsString,
     store: Option<Arc<MultiAgentStore>>,
     reply_speed: Arc<Mutex<ReplySpeed>>,
 ) -> ExtensionUiFooterFactory {
@@ -442,7 +444,7 @@ fn build_footer_factory(
             let branch_data = footer.footer_data.clone();
             let status_tui = footer.tui.clone();
             let pull_request_status = Arc::new(PullRequestStatus::new(
-                ctx.cwd.clone(),
+                cwd.clone(),
                 Arc::new(move || branch_data.get_git_branch()),
                 Arc::new(move || status_tui.request_render()),
                 Arc::new(GithubCliPullRequestReader::default()),
@@ -558,7 +560,7 @@ fn record_reply_end(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .record_end(&event.message, now);
         if changed {
-            ctx.ui()?.request_render()?;
+            ctx.ui()?.request_render();
         }
         Ok(None)
     })
@@ -585,7 +587,8 @@ pub fn default_footer_extension(
             let reply_speed = Arc::clone(&reply_speed);
             Box::pin(async move {
                 set_background_compaction_status(&ctx, None)?;
-                let factory = build_footer_factory(ctx.clone(), store, reply_speed);
+                let cwd = ctx.cwd()?;
+                let factory = build_footer_factory(ctx.clone(), cwd, store, reply_speed);
                 ctx.ui()?.set_default_footer(Some(factory));
                 Ok(None)
             })
