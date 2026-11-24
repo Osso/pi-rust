@@ -342,7 +342,7 @@ fn lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_ta
         .unwrap();
     let native_ordinary = native_rows
         .iter()
-        .find(|message| message.store_ref.message_id == JsString::from("ordinary-message"))
+        .find(|message| message.store_ref.message_id == "ordinary-message")
         .unwrap();
     assert_eq!(native_notice.status, RuntimeMailboxMessageStatus::Pending);
     assert_eq!(native_ordinary.status, RuntimeMailboxMessageStatus::Claimed);
