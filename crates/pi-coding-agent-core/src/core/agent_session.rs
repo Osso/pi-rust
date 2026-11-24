@@ -9147,16 +9147,11 @@ impl AgentSession {
             crate::core::extensions::types::HandlerError::new(format!("Tool is not registered: {tool_name}"))
         })?;
         let tool_call_id = active_tool_call_id.unwrap_or_else(|| format!("pyrun:{tool_name}:{}", now_millis()));
-        let arguments = params.as_object().cloned().unwrap_or_else(|| {
-            let mut object = JsObject::new();
-            object.insert("value".into(), params.clone());
-            object
-        });
-        let tool_call = AgentToolCall {
+        let mut tool_call = AgentToolCall {
             r#type: pi_ai::types::ToolCallTag::Tag,
             id: tool_call_id.clone(),
             name: tool_name.to_owned(),
-            arguments,
+            arguments: synthetic_tool_call_arguments(params),
             index: None,
             partial_json: None,
             partial_args: None,
@@ -9166,34 +9161,91 @@ impl AgentSession {
             arguments_error: None,
             namespace: None,
         };
+        let prepared_arguments = tool
+            .prepare_arguments(JsValue::Object(tool_call.arguments.clone()))
+            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message))?;
+        tool_call.arguments = synthetic_tool_call_arguments(prepared_arguments);
         let tool_spec = pi_ai::types::Tool::new(tool_name, tool.description(), tool.parameters().clone());
         let validated = pi_ai::utils::validation::validate_tool_arguments(&tool_spec, &tool_call)
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
+        let assistant_message = synthetic_tool_call_assistant_message(&self.model(), &tool_call);
+        let context = pi_agent_core::agent::types::AgentContext {
+            system_prompt: self.system_prompt(),
+            messages: self.messages(),
+            tools: Some(self.inner.agent.tools()),
+        };
+        let before_context = BeforeToolCallContext {
+            assistant_message: assistant_message.clone(),
+            tool_call: tool_call.clone(),
+            args: Arc::new(Mutex::new(validated)),
+            context: context.clone(),
+        };
         let before = self
-            .before_tool_call(BeforeToolCallContext {
-                assistant_message: synthetic_tool_call_assistant_message(&self.model(), &tool_call),
-                tool_call: tool_call.clone(),
-                args: Arc::new(Mutex::new(validated.clone())),
-                context: pi_agent_core::agent::types::AgentContext {
-                    system_prompt: self.system_prompt(),
-                    messages: self.messages(),
-                    tools: Some(self.inner.agent.tools()),
-                },
-            })
+            .before_tool_call(before_context.clone())
             .await
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
         if before.as_ref().and_then(|result| result.block) == Some(true) {
             let reason = before
                 .and_then(|result| result.reason)
                 .unwrap_or_else(|| "Tool execution was blocked".to_owned().into());
-            return Ok(pi_agent_core::agent::types::AgentToolResult::text(reason));
+            return Ok(create_tool_call_error_result(reason));
         }
-        let result = tool
-            .execute(tool_call_id, validated.clone(), signal, Arc::new(|_| Ok(())), None)
+        let validated_arguments = before_context.args_snapshot();
+        let mut result = match tool
+            .execute(
+                tool_call_id,
+                validated_arguments.clone(),
+                signal,
+                Arc::new(|_| Ok(())),
+                None,
+            )
             .await
-            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message))?;
+        {
+            Ok(result) => result,
+            Err(error) => create_tool_call_error_result(error.message),
+        };
+        let is_error = result.is_error.unwrap_or(false);
+        if let Some(after_result) = self
+            .after_tool_call(pi_agent_core::agent::types::AfterToolCallContext {
+                assistant_message,
+                tool_call,
+                args: validated_arguments,
+                result: result.clone(),
+                is_error,
+                context,
+            })
+            .await
+        {
+            if let Some(content) = after_result.content {
+                result.content = content;
+            }
+            if let Some(details) = after_result.details {
+                result.details = Some(details);
+            }
+            if let Some(is_error) = after_result.is_error {
+                result.is_error = Some(is_error);
+            }
+            if let Some(terminate) = after_result.terminate {
+                result.terminate = Some(terminate);
+            }
+        }
         Ok(result)
     }
+}
+
+fn synthetic_tool_call_arguments(params: JsValue) -> JsObject {
+    params.as_object().cloned().unwrap_or_else(|| {
+        let mut object = JsObject::new();
+        object.insert("value".into(), params);
+        object
+    })
+}
+
+fn create_tool_call_error_result(message: impl Into<JsString>) -> pi_agent_core::agent::types::AgentToolResult {
+    let mut result = pi_agent_core::agent::types::AgentToolResult::text(message);
+    result.details = None;
+    result.is_error = Some(true);
+    result
 }
 
 fn synthetic_tool_call_assistant_message(model: &Model, tool_call: &AgentToolCall) -> AssistantMessage {
