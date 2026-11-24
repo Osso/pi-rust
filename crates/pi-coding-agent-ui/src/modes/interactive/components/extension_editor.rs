@@ -23,7 +23,6 @@ use crate::core::keybindings::KeybindingsManager as AppKeybindingsManager;
 use crate::core::tools::node_fs::{node_fs_error, node_read_error};
 use crate::modes::interactive::components::keybinding_hints::key_hint;
 use crate::modes::interactive::theme::{ThemeColor, get_editor_theme, with_theme};
-use crate::utils::uncaught::throw_callback_uncaught;
 
 /// Host surface needed to suspend the TUI around an external editor.
 pub trait ExtensionEditorHost: EditorHost {
@@ -53,6 +52,7 @@ pub struct ExtensionEditorComponent {
     tui: Rc<dyn ExtensionEditorHost>,
     keybindings: AppKeybindingsManager,
     external_editor_command: Option<JsString>,
+    hint_text: Rc<RefCell<Text>>,
     on_cancel: Rc<dyn Fn()>,
     focused: bool,
 }
@@ -99,7 +99,7 @@ impl ExtensionEditorComponent {
 
         container.add_child(component(Spacer::new(1)));
         // The frozen resolver always supplies a nonempty platform default.
-        container.add_child(component(Text::new(
+        let hint_text = Rc::new(RefCell::new(Text::new(
             js_format!(
                 "{}  {}  {}  {}",
                 key_hint("tui.select.confirm", "submit"),
@@ -110,6 +110,8 @@ impl ExtensionEditorComponent {
             1,
             0,
         )));
+        let hint_component: ComponentRef = hint_text.clone();
+        container.add_child(hint_component);
         container.add_child(component(Spacer::new(1)));
         container.add_child(component(dynamic_border()));
 
@@ -119,6 +121,7 @@ impl ExtensionEditorComponent {
             tui,
             keybindings,
             external_editor_command,
+            hint_text,
             on_cancel,
             focused: false,
         }
@@ -149,28 +152,28 @@ impl ExtensionEditorComponent {
 
     fn handle_open_external_editor(&mut self) {
         let command = self.get_external_editor_command();
-        let content = self.editor.borrow().get_text();
+        let content = self.editor.borrow().get_expanded_text();
+        let tui = Rc::clone(&self.tui);
+        let hint_text = Rc::clone(&self.hint_text);
         let millis = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             Ok(duration) => duration.as_millis() as i128,
             Err(error) => -(error.duration().as_millis() as i128),
         };
         let name = format!("pi-extension-editor-{millis}.md");
         let file = extension_editor_temp_file(&name);
-        if let Err(error) = begin_external_editor(self.tui.as_ref(), &file, &content, &command) {
-            let error = match finish_external_editor(self.tui.as_ref(), &file) {
+        if let Err(error) = begin_external_editor(tui.as_ref(), &file, &content, &command) {
+            let error = match finish_external_editor(tui.as_ref(), &file) {
                 Ok(()) => error,
                 Err(finally_error) => finally_error,
             };
-            // An async source function rejects later even when its pre-await work throws.
             tokio::task::spawn_local(async move {
-                throw_callback_uncaught(error);
+                show_external_editor_error(&hint_text, tui.as_ref(), &error);
             });
             return;
         }
         let child = spawn_external_editor(&command, &file);
         let editor = Rc::clone(&self.editor);
-        let tui = Rc::clone(&self.tui);
-        tokio::task::spawn_local(complete_external_editor(child, file, editor, tui));
+        tokio::task::spawn_local(complete_external_editor(child, file, editor, tui, hint_text));
     }
 }
 
@@ -194,13 +197,14 @@ fn extension_editor_temp_file(name: &str) -> PathBuf {
 }
 
 async fn complete_external_editor(
-    child: Result<Option<tokio::process::Child>, CallbackError>,
+    child: Result<(tokio::process::Child, JsString), CallbackError>,
     file: PathBuf,
     editor: Rc<RefCell<Editor>>,
     tui: Rc<dyn ExtensionEditorHost>,
+    hint_text: Rc<RefCell<Text>>,
 ) {
     let result = match child {
-        Ok(child) => await_external_editor(child, &file).await,
+        Ok((child, executable)) => await_external_editor(child, &file, &executable).await,
         Err(error) => Err(error),
     };
     let result = result.map(|content| {
@@ -210,8 +214,19 @@ async fn complete_external_editor(
     });
     let finally_result = finish_external_editor(tui.as_ref(), &file);
     if let Err(error) = finally_result.and(result) {
-        throw_callback_uncaught(error);
+        show_external_editor_error(&hint_text, tui.as_ref(), &error);
     }
+}
+
+fn show_external_editor_error(hint_text: &Rc<RefCell<Text>>, tui: &dyn ExtensionEditorHost, error: &CallbackError) {
+    let message = with_theme(|theme| {
+        theme.fg(
+            ThemeColor::Error,
+            &js_format!("External editor failed: {}", error.message),
+        )
+    });
+    hint_text.borrow_mut().set_text(message);
+    tui.request_render();
 }
 
 fn editor_failure(message: impl Into<JsString>) -> CallbackError {
@@ -244,9 +259,17 @@ fn validate_external_editor_arguments(executable: &JsString, arguments: &[JsStri
         .map_err(|error| CallbackError::from(*error))
 }
 
-fn spawn_external_editor(command: &JsString, file: &Path) -> Result<Option<tokio::process::Child>, CallbackError> {
+fn external_editor_process_error(executable: &JsString, error: &std::io::Error) -> CallbackError {
+    let message = pi_js_compat::node_fs::node_spawn_error_record(error, executable).message;
+    editor_failure(js_format!("could not start {}: {}", executable, message))
+}
+
+fn spawn_external_editor(command: &JsString, file: &Path) -> Result<(tokio::process::Child, JsString), CallbackError> {
     let mut parts = command.split(' ');
-    let executable = parts.next().expect("string splitting yields at least one part");
+    let Some(executable) = parts.next() else {
+        return Err(editor_failure("Missing external editor command"));
+    };
+    let executable = executable.to_owned();
     let arguments: Vec<_> = parts.collect();
     validate_external_editor_arguments(&executable, &arguments)?;
     let mut process = if cfg!(target_os = "windows") {
@@ -267,21 +290,20 @@ fn spawn_external_editor(command: &JsString, file: &Path) -> Result<Option<tokio
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
-        .spawn();
-    // Frozen child 'error' resolves null; only argument-validation throws reject.
-    Ok(child.ok())
+        .spawn()
+        .map_err(|error| external_editor_process_error(&executable, &error))?;
+    Ok((child, executable))
 }
 
 async fn await_external_editor(
-    child: Option<tokio::process::Child>,
+    mut child: tokio::process::Child,
     file: &Path,
+    executable: &JsString,
 ) -> Result<Option<JsString>, CallbackError> {
-    let Some(mut child) = child else {
-        return Ok(None);
-    };
-    let Ok(status) = child.wait().await else {
-        return Ok(None);
-    };
+    let status = child
+        .wait()
+        .await
+        .map_err(|error| external_editor_process_error(executable, &error))?;
     if !status.success() {
         return Ok(None);
     }

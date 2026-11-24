@@ -9,7 +9,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		const request = JSON.parse(line);
 		const target = {
 			scopedModels: request.scoped ? [{ model: request.models[1] }] : [],
-			modelRegistry: { refresh() {}, getAvailable: () => request.models },
+			modelRegistry: { refresh() {}, getAvailable: () => request.models, isModelDisabled: () => false },
 			cycleModel() {},
 		};
 		const receiver = {

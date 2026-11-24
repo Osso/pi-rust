@@ -535,6 +535,10 @@ name = "differential_scoped_models_selector"
 path = "tests/differential_scoped_models_selector.rs"
 
 [[test]]
+name = "differential_scoped_model_patterns"
+path = "tests/differential_scoped_model_patterns.rs"
+
+[[test]]
 name = "differential_session_selector"
 path = "tests/differential_session_selector.rs"
 

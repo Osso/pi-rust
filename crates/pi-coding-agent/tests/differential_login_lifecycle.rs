@@ -78,6 +78,11 @@ fn login_lifecycle_probe() {
         return;
     }
     pi_coding_agent::modes::interactive::theme::init_theme(Some(&"dark".into()), false).unwrap();
+    pi_coding_agent::core::keybindings::KeybindingsManager::new(
+        vec![(JsString::from("tui.select.confirm"), vec![JsString::from("ctrl+enter")])],
+        None,
+    )
+    .install();
     let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
     let scenarios = [
         json!([{"op":"prompt","message":"Empty optional","placeholder":""},{"op":"input","data":"answer"},{"op":"input","data":"\r"},{"op":"progress","message":"progress"},{"op":"waiting","message":"waiting"}]),

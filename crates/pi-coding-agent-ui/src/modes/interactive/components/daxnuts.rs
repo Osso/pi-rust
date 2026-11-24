@@ -90,24 +90,22 @@ impl DaxnutsComponent {
 
     /// Advance the animation when the 80ms deadline passed.
     pub fn poll(&mut self, now: Instant) -> bool {
-        let Some(mut next_tick) = self.next_tick else {
+        let Some(next_tick) = self.next_tick else {
             return false;
         };
-        let mut ticked = false;
-        while now >= next_tick {
-            self.tick += 1;
-            if self.tick >= MAX_TICKS {
-                self.stop_animation();
-            }
-            self.cached_width = None;
-            (self.request_render)();
-            ticked = true;
-            next_tick += Duration::from_millis(TICK_INTERVAL_MS);
+        if now < next_tick {
+            return false;
         }
-        if self.next_tick.is_some() {
-            self.next_tick = Some(next_tick);
+
+        self.tick += 1;
+        if self.tick >= MAX_TICKS {
+            self.stop_animation();
+        } else {
+            self.next_tick = Some(next_tick + Duration::from_millis(TICK_INTERVAL_MS));
         }
-        ticked
+        self.cached_width = None;
+        (self.request_render)();
+        true
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {

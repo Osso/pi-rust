@@ -56,10 +56,21 @@ pub fn diff_words(old_text: impl Into<JsString>, new_text: impl Into<JsString>) 
     parts
 }
 
+/// `diffWordsWithSpace(old_str, new_str)` with whitespace-sensitive token comparison.
+pub fn diff_words_with_space(old_text: impl Into<JsString>, new_text: impl Into<JsString>) -> Vec<Part> {
+    let old_text = old_text.into();
+    let new_text = new_text.into();
+    let old_tokens = remove_empty(tokenize_word_parts(&old_text));
+    let new_tokens = remove_empty(tokenize_word_parts(&new_text));
+    let components = Search::new_words_with_space(&old_tokens, &new_tokens).run();
+    build_values(&components, &old_tokens, &new_tokens, Mode::WordsWithSpace)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Lines,
     Words,
+    WordsWithSpace,
 }
 
 /// `tokenize(value, {})`: split into lines with their terminators.
@@ -100,6 +111,10 @@ impl<'a> Search<'a> {
 
     fn new_words(old_tokens: &'a [JsString], new_tokens: &'a [JsString]) -> Self {
         Self::with_mode(old_tokens, new_tokens, Mode::Words)
+    }
+
+    fn new_words_with_space(old_tokens: &'a [JsString], new_tokens: &'a [JsString]) -> Self {
+        Self::with_mode(old_tokens, new_tokens, Mode::WordsWithSpace)
     }
 
     fn with_mode(old_tokens: &'a [JsString], new_tokens: &'a [JsString], mode: Mode) -> Self {
@@ -250,7 +265,7 @@ fn flatten(last: Option<Rc<Component>>) -> Vec<Component> {
 
 fn tokens_equal(left: &JsString, right: &JsString, mode: Mode) -> bool {
     match mode {
-        Mode::Lines => left == right,
+        Mode::Lines | Mode::WordsWithSpace => left == right,
         Mode::Words => left.trim() == right.trim(),
     }
 }
@@ -284,7 +299,7 @@ fn build_values(components: &[Component], old_tokens: &[JsString], new_tokens: &
 
 fn join_tokens(tokens: &[JsString], mode: Mode) -> JsString {
     match mode {
-        Mode::Lines => JsString::join(tokens, ""),
+        Mode::Lines | Mode::WordsWithSpace => JsString::join(tokens, ""),
         Mode::Words => JsString::join(
             tokens.iter().enumerate().map(
                 |(index, token)| {
@@ -344,6 +359,10 @@ fn decode_word_characters(value: &JsString) -> Vec<WordCharacter> {
 
 /// `WordDiff.tokenize` with the default (non-segmenter) tokenizer.
 fn tokenize_words(value: &JsString) -> Vec<JsString> {
+    stitch_word_whitespace(tokenize_word_parts(value))
+}
+
+fn tokenize_word_parts(value: &JsString) -> Vec<JsString> {
     let characters = decode_word_characters(value);
     let mut parts = Vec::new();
     let mut index = 0;
@@ -358,7 +377,7 @@ fn tokenize_words(value: &JsString) -> Vec<JsString> {
         }
         parts.push(value.slice(characters[start].start, characters[index - 1].end));
     }
-    stitch_word_whitespace(parts)
+    parts
 }
 
 fn has_word_whitespace(text: &JsString) -> bool {

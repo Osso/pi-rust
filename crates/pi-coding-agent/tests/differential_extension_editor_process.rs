@@ -24,7 +24,11 @@ impl EditorHost for Host {
     fn terminal_rows(&self) -> usize {
         24
     }
-    fn request_render(&self) {}
+    fn request_render(&self) {
+        if failure_request().is_some() && self.events.borrow().contains(&"input-returned") {
+            self.finished.notify_one();
+        }
+    }
     fn create_fixed_cell(&self) -> Rc<dyn EditorFixedCell> {
         Rc::new(Cell)
     }
@@ -90,6 +94,8 @@ fn install_theme() {
     ));
 }
 
+const EXTENSION_EDITOR_PREFILL: [u16; 4] = [65, 0xd800, 0xd83d, 0xde00];
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProcessCase {
@@ -99,6 +105,10 @@ struct ProcessCase {
     report: std::path::PathBuf,
     explicit: bool,
     prefill: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paste: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    render_width: Option<usize>,
     environment: std::collections::BTreeMap<String, Option<String>>,
     bindings: std::collections::BTreeMap<String, Vec<String>>,
     input: Vec<u16>,
@@ -112,7 +122,9 @@ impl ProcessCase {
             next_command: next.map(str::to_owned),
             report: report.into(),
             explicit,
-            prefill: vec![65, 0xd800, 0xd83d, 0xde00],
+            prefill: EXTENSION_EDITOR_PREFILL.to_vec(),
+            paste: None,
+            render_width: None,
             environment: Default::default(),
             bindings: Default::default(),
             input: vec![7],
@@ -121,12 +133,26 @@ impl ProcessCase {
     }
 }
 
-fn capture_editor_frame(editor: &mut ExtensionEditorComponent) -> Vec<Vec<u16>> {
+fn capture_editor_frame(editor: &mut ExtensionEditorComponent, width: usize) -> Vec<Vec<u16>> {
     let colors = pi_js_compat::js_regex::JsRegex::with_flags("\\x1b\\[[0-9;]*m", "g").unwrap();
+    let digits = pi_js_compat::js_regex::JsRegex::with_flags(r"\d", "g").unwrap();
+    let temporary_marker = JsString::from("pi-extension-editor-");
+    let temporary_extension = JsString::from(".md");
+    let mut in_temporary_name = false;
     editor
-        .render(40)
+        .render(width)
         .into_iter()
-        .map(|line| colors.replace_all(line, "").units().to_vec())
+        .map(|line| {
+            let plain = colors.replace_all(line, "");
+            in_temporary_name |= plain.contains(&temporary_marker);
+            let normalized = if in_temporary_name {
+                digits.replace_all(plain, "0")
+            } else {
+                plain
+            };
+            in_temporary_name &= !normalized.contains(&temporary_extension);
+            normalized.units().to_vec()
+        })
         .collect()
 }
 
@@ -162,11 +188,15 @@ async fn native_case(request: &ProcessCase) -> Value {
             external_editor_command: request.explicit.then(|| request.command.as_str().into()),
         },
     );
+    if let Some(paste) = &request.paste {
+        editor.handle_input(&JsString::from(format!("\u{1b}[200~{paste}\u{1b}[201~")));
+    }
+    let frame_width = request.render_width.unwrap_or(40);
     let focused = editor.as_focusable_mut().map(|editor| {
         editor.set_focused(true);
         editor.focused()
     });
-    let before = capture_editor_frame(&mut editor);
+    let before = capture_editor_frame(&mut editor, frame_width);
     if let Some(next) = &request.next_command {
         pi_js_compat::process_env::set("VISUAL", next);
     }
@@ -186,7 +216,7 @@ async fn native_case(request: &ProcessCase) -> Value {
     }
     // A pre-await failure can finish synchronously, but its rejection runs later.
     tokio::task::yield_now().await;
-    let after = capture_editor_frame(&mut editor);
+    let after = capture_editor_frame(&mut editor, frame_width);
     editor.handle_input(&"\r".into());
     let report = if request.report.exists() {
         let mut report: Value = serde_json::from_slice(&std::fs::read(&request.report).unwrap()).unwrap();
@@ -203,24 +233,19 @@ async fn native_case(request: &ProcessCase) -> Value {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn extension_editor_finally_restores_before_uncaught_read_failure_like_frozen_process() {
+async fn extension_editor_failure_hints_match_frozen_process() {
     const COMMAND: &str = "PI_EXTENSION_EDITOR_FAILURE_COMMAND";
     if let Some(request) = failure_request() {
         let command = request["command"].as_str().unwrap();
-        pi_coding_agent::utils::uncaught::install_uncaught_handler();
         install_theme();
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                native_case(&ProcessCase::new(
-                    command,
-                    None,
-                    std::path::Path::new("unused-after-failed-read"),
-                    true,
-                ))
-                .await;
-            })
+        let mut process = ProcessCase::new(command, None, std::path::Path::new("unused-after-failed-read"), true);
+        process.render_width = request["renderWidth"].as_u64().map(|width| width as usize);
+        let output = tokio::task::LocalSet::new()
+            .run_until(async { native_case(&process).await })
             .await;
-        panic!("read failure must reach uncaught process boundary");
+        let trace = std::env::var("PI_EXTENSION_EDITOR_FAILURE_TRACE").expect("trace path");
+        std::fs::write(trace, serde_json::to_vec(&output).unwrap()).unwrap();
+        return;
     }
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("remove.py");
@@ -230,7 +255,7 @@ async fn extension_editor_finally_restores_before_uncaught_read_failure_like_fro
     )
     .unwrap();
     let command = format!("python3 {}", script.display());
-    let cases = [
+    let mut cases = [
         ("read", json!({"command":command})),
         ("stop", json!({"command":command,"stopError":true})),
         ("resume", json!({"command":command,"resumeError":true})),
@@ -242,6 +267,9 @@ async fn extension_editor_finally_restores_before_uncaught_read_failure_like_fro
         ("nul-file", json!({"command":"bad\0name"})),
         ("nul-arg", json!({"command":"python3 a\0b"})),
     ];
+    for (_, request) in &mut cases {
+        request["renderWidth"] = json!(200);
+    }
     let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
     let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
     let head = std::process::Command::new("git")
@@ -260,7 +288,7 @@ async fn extension_editor_finally_restores_before_uncaught_read_failure_like_fro
         child
             .args([
                 "--exact",
-                "extension_editor_finally_restores_before_uncaught_read_failure_like_frozen_process",
+                "extension_editor_failure_hints_match_frozen_process",
                 "--nocapture",
             ])
             .env(COMMAND, request.to_string())
@@ -282,34 +310,20 @@ async fn extension_editor_finally_restores_before_uncaught_read_failure_like_fro
             .arg(&oracle_trace)
             .output()
             .unwrap();
-        assert_eq!(
-            frozen.status.code(),
-            Some(1),
+        assert!(
+            frozen.status.success(),
             "{name}: {}",
             String::from_utf8_lossy(&frozen.stderr)
         );
-        assert_eq!(
-            native.status.code(),
-            Some(1),
+        assert!(
+            native.status.success(),
             "{name}: {}",
             String::from_utf8_lossy(&native.stderr)
         );
         let expected: Value = serde_json::from_slice(&std::fs::read(oracle_trace).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(native_trace).unwrap()).unwrap();
-        let error_line = |stderr: &[u8]| {
-            let text = String::from_utf8_lossy(stderr);
-            let line = text
-                .lines()
-                .find(|line| line.starts_with("Error:") || line.starts_with("TypeError"))
-                .unwrap_or_else(|| panic!("missing uncaught error diagnostic: {text}"));
-            pi_js_compat::js_regex::JsRegex::with_flags(r"pi-extension-editor-[0-9]+\.md", "g")
-                .unwrap()
-                .replace_all(line, "<temporary-file>")
-        };
-        let native_error = error_line(&native.stderr);
-        let frozen_error = error_line(&frozen.stderr);
-        if actual != expected || native_error != frozen_error {
-            mismatches.push(json!({"case":name,"actual":actual,"expected":expected,"nativeError":native_error,"frozenError":frozen_error}));
+        if actual != expected {
+            mismatches.push(json!({"case":name,"actual":actual,"expected":expected}));
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
@@ -372,6 +386,7 @@ fn process_cases(
         "invalid",
         "no-lf",
         "spawn-error",
+        "large-paste",
         "editor",
         "default",
         "cancel",
@@ -396,6 +411,7 @@ fn process_cases(
                 case.explicit = name == "explicit";
             }
             "spawn-error" => case.command = format!("/missing-pi-editor-{}", std::process::id()),
+            "large-paste" => case.paste = Some("line\n".repeat(20).trim_end().to_owned()),
             "editor" => {
                 case.command.clear();
                 case.next_command = Some(String::new());

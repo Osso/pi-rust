@@ -164,25 +164,22 @@ impl ArminComponent {
 
     /// Advance the animation when the frame deadline passed.
     pub fn poll(&mut self, now: Instant) -> bool {
-        let Some(mut next_tick) = self.next_tick else {
+        let Some(next_tick) = self.next_tick else {
             return false;
         };
-        let mut ticked = false;
-        while now >= next_tick {
-            let done = self.tick_effect();
-            self.update_display();
-            (self.request_render)();
-            ticked = true;
-            if done {
-                self.stop_animation();
-                break;
-            }
-            next_tick += self.interval;
+        if now < next_tick {
+            return false;
         }
-        if self.next_tick.is_some() {
-            self.next_tick = Some(next_tick);
+
+        let done = self.tick_effect();
+        self.update_display();
+        (self.request_render)();
+        if done {
+            self.stop_animation();
+        } else {
+            self.next_tick = Some(next_tick + self.interval);
         }
-        ticked
+        true
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {

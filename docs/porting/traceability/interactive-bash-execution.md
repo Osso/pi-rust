@@ -7,7 +7,7 @@ Frozen `4f9e6f8a4` `bash-execution.ts:32,116–127,248–250` declares a number/
 Source: `coding-agent/src/modes/interactive/components/bash-execution.ts`
 Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/bash_execution.rs`
 
-Tests: `interactive_components_c.rs::bash_execution_*`, differential `bashExecution`.
+Tests: `interactive_components_c.rs::bash_execution_*`; current-pin differential `bash_execution_matches_the_pinned_typescript_source` (8 frames).
 
 | Symbol / branch | Rust item | Proof |
 |---|---|---|
@@ -15,7 +15,7 @@ Tests: `interactive_components_c.rs::bash_execution_*`, differential `bashExecut
 | `BashExecutionOptions.showElapsed` default true | `BashExecutionOptions` | timer test |
 | border color `bashMode` / `dim` for excluded | constructor | differential exclude case |
 | `setExpanded` | `set_expanded` | differential |
-| `appendOutput` strips ANSI and normalizes `\r\n`/`\r` | `append_output` | behavioral + differential |
+| `appendOutput` sanitizes terminal/binary/C1 controls, then normalizes `\r\n`/`\r` | `append_output` via `sanitize_tool_display_text` | current-pin differential includes ANSI, NUL, BEL, DEL and C1 controls; native suite 4/4 |
 | incomplete-line continuation | last-line append | behavioral |
 | `setComplete` status (`cancelled` > `error` > `complete`) | `set_complete` | behavioral + differential |
 | context truncation (`DEFAULT_MAX_LINES`/`BYTES`) | `truncate_tail` | behavioral |
@@ -32,9 +32,16 @@ Tests: `interactive_components_c.rs::bash_execution_*`, differential `bashExecut
 - `setInterval` is exposed as `poll_timer(now)`/`next_timer_deadline`; the TUI drives it.
 - `Date.now()` is replaced by `Instant` deltas, which is the same monotonic elapsed source.
 
-## Discrepancies
+## Re-pin 258073c32
 
-None found.
+The source now uses `sanitizeToolDisplayText` before newline normalization. Rust uses the shared `sanitize_tool_display_text`, preserving the existing chunk-concatenation and line-ending behavior. The new current-pin case compares both rendered output and `getOutput()` for NUL, BEL, DEL and C1 units; the existing ANSI/CRLF case remains covered.
+
+The source adds explicit checks for undefined array elements while joining chunks. Rust stores lines in a contiguous `Vec`; that representation cannot contain array holes, and the join branch runs only for a nonempty vector, so the TypeScript-only guard has no Rust runtime counterpart.
+
+Proof artifacts:
+- `/tmp/pi-rust-repin2/interactive/bash-execution-differential-green.log`: current-pin differential 1/1 across 8 frames.
+- `/tmp/pi-rust-repin2/interactive/bash-execution-native-green.log`: native BashExecution tests 4/4.
+- `/tmp/pi-rust-repin2/interactive/bash-execution-clippy.log`: `cargo clippy -p pi-coding-agent-ui -p pi-coding-agent --all-targets -- -D warnings` passes; `cargo fmt --all -- --check` passes; source inventory passes with 846 rows, done 524 / gap 23 / partial 10 / todo 289.
 
 ## Q18 native UTF-16
 

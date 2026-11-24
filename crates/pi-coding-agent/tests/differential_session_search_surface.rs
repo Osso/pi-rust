@@ -40,6 +40,7 @@ fn full_search_surface_matches_frozen_with_raw_utf16() {
         "",
         "\u{feff} \t",
         "chair",
+        "😀 \"chair\"",
         "\"chair\"",
         "\"chair\" replacement",
         "\"unclosed",

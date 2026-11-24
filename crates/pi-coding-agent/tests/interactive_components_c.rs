@@ -374,7 +374,7 @@ fn assistant_renders_length_stop_with_hidden_thinking_label() {
 }
 
 #[test]
-fn assistant_renders_each_nonempty_hidden_thinking_slot() {
+fn assistant_collapses_consecutive_hidden_thinking_slots() {
     theme();
     let message = assistant_message(
         vec![
@@ -389,7 +389,7 @@ fn assistant_renders_each_nonempty_hidden_thinking_slot() {
     let rendered = plain(&component.render(80));
     assert_eq!(
         (rendered.len() - rendered.replace("Thinking...", "").len()) / "Thinking...".len(),
-        2
+        1
     );
     assert!(rendered.contains("answer"));
 }
@@ -1138,6 +1138,55 @@ fn armin_animates_and_renders_message() {
     assert!(rendered.contains("ARMIN SAYS HI"), "{rendered:?}");
     assert_eq!(component.current_grid().len(), 18);
     component.dispose();
+}
+
+#[test]
+fn armin_advances_once_per_due_poll_after_a_delay() {
+    theme();
+    let renders = std::rc::Rc::new(std::cell::Cell::new(0));
+    let render_count = renders.clone();
+    let mut component = ArminComponent::new(std::rc::Rc::new(move || render_count.set(render_count.get() + 1)));
+    let first_deadline = component.next_deadline().expect("animation is scheduled");
+    let delayed_now = first_deadline + std::time::Duration::from_secs(3);
+
+    assert!(component.poll(delayed_now));
+    assert_eq!(renders.get(), 1);
+    assert!(component.is_running());
+
+    let frame_interval = if component.effect() == "glitch" {
+        std::time::Duration::from_secs_f64(1.0 / 60.0)
+    } else {
+        std::time::Duration::from_secs_f64(1.0 / 30.0)
+    };
+    assert_eq!(component.next_deadline(), Some(first_deadline + frame_interval));
+    component.dispose();
+}
+
+#[test]
+fn daxnuts_advances_once_per_due_poll_after_a_delay() {
+    const MAX_TICKS: usize = 25;
+    const LATE_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
+
+    theme();
+    let renders = std::rc::Rc::new(std::cell::Cell::new(0));
+    let render_count = renders.clone();
+    let mut component = DaxnutsComponent::new(std::rc::Rc::new(move || render_count.set(render_count.get() + 1)));
+    let first_deadline = component.next_deadline().expect("animation is scheduled");
+    let delayed_now = first_deadline + LATE_POLL_DELAY;
+
+    assert!(component.poll(delayed_now));
+    assert_eq!(component.tick(), 1);
+    assert_eq!(renders.get(), 1);
+    assert!(component.is_running());
+
+    for tick in 2..=MAX_TICKS {
+        assert!(component.poll(delayed_now));
+        assert_eq!(component.tick(), tick);
+    }
+    assert!(!component.is_running());
+    assert_eq!(renders.get(), MAX_TICKS);
+    assert!(!component.poll(delayed_now));
+    assert_eq!(component.tick(), MAX_TICKS);
 }
 
 #[test]

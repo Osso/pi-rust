@@ -492,7 +492,10 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 	},
 	loginLifecycle: async (api, request, sourceRoot) => {
 		const themeApi = await import(pathToFileURL(`${sourceRoot}/modes/interactive/theme/theme.ts`).href);
+		const keybindingsApi = await import(pathToFileURL(`${sourceRoot}/core/keybindings.ts`).href);
+		const tuiApi = await import("@earendil-works/pi-tui");
 		themeApi.initTheme("dark", false);
+		tuiApi.setKeybindings(new keybindingsApi.KeybindingsManager({ "tui.select.confirm": "ctrl+enter" }));
 		const events: unknown[] = [];
 		const answers: unknown[] = [];
 		const dialog = new api.LoginDialogComponent({ requestRender: () => events.push(["render"]) }, "fixture", (success: boolean, message: string) => events.push(["complete", success, message]), undefined, "Fixture");
@@ -564,6 +567,20 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		return { theme, events };
 	},
 	renderRegionContainer: (api, request) => {
+		if (request.lineCount !== undefined) {
+			const childLines = Array.from({ length: request.lineCount }, (_, index) => `line ${index}`);
+			const child = { render: () => childLines, invalidate: () => {}, dispose: () => {} };
+			const container = new api.RenderRegionContainer({
+				createRenderRegion: () => ({ place: () => {}, clear: () => {}, tryRender: () => false, dispose: () => {} }),
+			});
+			container.addChild(child);
+			const rendered = container.render(request.width);
+			return {
+				length: rendered.length,
+				first: rendered[0],
+				last: rendered[rendered.length - 1],
+			};
+		}
 		const retired: number[] = [];
 		const children = [0, 1, 2].map(id => ({ render: () => [`child ${id}`], invalidate: () => {}, dispose: () => retired.push(id) }));
 		// An unstarted TUI cannot repaint a region. Screen-write success is tested with a real capture terminal.
