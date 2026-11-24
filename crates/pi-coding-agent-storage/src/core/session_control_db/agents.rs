@@ -3678,6 +3678,12 @@ pub(crate) struct PreparedTerminalTransport {
     prepared: PreparedStoredRuntimeMailboxMessage,
 }
 
+impl PreparedTerminalTransport {
+    pub(crate) fn recipient(&self) -> &RuntimeMailboxAddress {
+        &self.input.recipient
+    }
+}
+
 enum RecoverableMultiAgentRuntime {
     Ok { agent: Map, agent_data: String },
     Err(RecoverDeadRuntimeError),
