@@ -187,19 +187,19 @@ impl ModelSelectorComponent {
 
     fn publish_models(&mut self, models: Vec<Model>) {
         self.all_models = self.sort_models(models.into_iter().map(ModelItem::from).collect());
-        let mut scoped_model_items = Vec::new();
-        for scoped in &self.scoped_models {
-            let provider = scoped.model.provider.as_str();
-            let id = scoped.model.id.as_str();
-            if self.model_registry.is_model_disabled(provider, id) {
-                continue;
-            }
-            let Some(model) = self.model_registry.find(provider, id) else {
-                continue;
-            };
-            scoped_model_items.push(ModelItem::from(model));
-        }
-        self.scoped_model_items = scoped_model_items;
+        let registry = &self.model_registry;
+        self.scoped_model_items = self
+            .scoped_models
+            .iter()
+            .filter_map(|scoped| {
+                let provider = scoped.model.provider.as_str();
+                let id = scoped.model.id.as_str();
+                if registry.is_model_disabled(provider, id) {
+                    return None;
+                }
+                registry.find(provider, id).map(ModelItem::from)
+            })
+            .collect();
         self.active_models = if self.scope == ModelScope::Scoped {
             self.scoped_model_items.clone()
         } else {
