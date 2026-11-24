@@ -505,7 +505,7 @@ async fn claude_bridge_steers_all_trailing_user_messages_before_releasing_tool_r
 #[tokio::test]
 async fn claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs() {
     let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         dir.path().join("cc-tool-order"),
