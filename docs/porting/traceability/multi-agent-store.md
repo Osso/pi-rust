@@ -7,7 +7,7 @@ The1467-line common-pin module's exports, public/private methods and realistic b
 | Capability | Current proof |
 |---|---|
 | Subscription lifetime, live dispatch, local catch/log, one-shot abort | Six live-membership scenarios; nine throw subprocess cases; original abort callback matrix |
-| Snapshot publication, selected/active views, descendants and lifecycle guards |28 store/repin behavior tests; complete operation script including empty-parent rejection |
+| Snapshot publication, selected/active views, descendants and lifecycle guards |28 common-pin store/repin behavior tests; current operation script covers missing-parent fallback and empty-parent preservation. See the re-pin proof below. |
 | Metadata, slot ordering/conflicts, models/current activity and copied values | Operation script, source slot matrix, model/activity ownership fixtures,33 copy/path/exact-JSON scenarios |
 | Mailbox construction, expiry, delivery/failure/consumption and lifecycle notices | Public/canonical byte matrix, controlled creation-age/peer-deletion cases, native lossless mailbox six-test group |
 | Persistence binding, restore/reset, counters, original callbacks/errors | Source single-clock/partial-state matrix, TS-written/native-read records, native writes/TS readback, three restore/persistence regressions |
@@ -18,9 +18,19 @@ Current all-target workspace check passes at27f88577b (same store implementation
 
 Actual-source RED `/tmp/storage3-store-agent-wire-red.log` shows root account position and nested copyAccount order loss. Main approved order-only metadata in the existing AgentNode and mechanical constructor initialization. `key_order` holds original object-path key sequences (empty path is root), never duplicate JSON values. Raw control writes preserve these paths; copyAgent drops only rebuilt-object/subtree orders so raw writes and store copies remain distinct. Snapshot copying appends the frozen optional-field copy order, even when a value is currently absent, so later metadata publication retains those positions. Fixed-copy account/result/worker/transcript/event-stream DTOs emit frozen constructor order; permission/model/activity/error/slot/worktree preserve input order. Main-thread snapshots retain their distinct constructor/permission order. Value equality ignores order metadata; wire tests assert exact JSON strings. Replacement metadata clears only the replaced child's prior order. At29853940a the three copy tests pass33 source/native scenarios (20 path/reference outcomes and13 root/nested JSON wire cases); `/tmp/storage3-store-agent-wire-green.log`. Intersecting operation script, five repin-store, three persistence/reset and six lossless-mailbox regressions pass. Warning-mode storage Clippy passes75 inherited diagnostics with zero changed-line warnings; protected strict fixture types pass. The initial Biome check flagged import sorting only, corrected without semantic changes.
 
-## Storage-3 parent guard (2026-10-25)
+## Historical Storage-3 parent guard (2026-10-25; superseded)
 
-Expanded actual-source operation script reproduces an empty parent ID incorrectly producing a mailbox message (`/tmp/storage3-store-parent-red.log`). `contactParent` now treats both missing and empty parent IDs as `parent_not_found`, after reference validation and before clock/counter/state mutation, matching frozen truthiness. The script retains all prior operation/value assertions; byte-order contracts have separate wire tests.
+That checkpoint matched the source before the current pin. It followed truthiness and treated both missing and empty parent IDs as `parent_not_found`. Do not use it as the current contract.
+
+## Re-pin 258073c32: attached-parent contact and wait scans
+
+VERIFIED: `multi-agent-mailbox-state.ts::contactParent` uses `current.parentId ?? "main"`; an absent or null parent targets `main`, and an empty string remains empty. `multi-agent-mailbox.ts::readParentRequestTargetSnapshot` validates the persisted target with the same nullish fallback. Rust now maps `None` to `main`, preserves `Some("")`, removes the obsolete `ParentNotFound` result, and accepts only the exact persisted target in `read_parent_request_target_snapshot`.
+
+VERIFIED: `f2a70894c` derives pending lifecycle notifications from mailbox rows in mailbox order, reads only referenced agents, reads non-terminal agents for wait setup, and checks live mailbox IDs with one query. The current wait path keeps the first non-waiting notice per agent, filters `exploreConsultation`, and treats an aborted agent's failed notice as terminal. Rust uses `IndexMap`, `read_multi_agent_agents`, `read_active_multi_agent_agents`, and the bulk `IndexSet` mailbox lookup. The notice list itself does not deduplicate; wait selection does.
+
+Proof: `differential_multi_agent_store::store_operation_scripts_match_the_pinned_typescript_module` passes 1/1; `multi_agent_store::contact_parent_defaults_missing_parent_to_main_and_keeps_direct_parent` passes 1/1; `repin_multi_agent_store::attached_parent_contact_and_explore_marker_roundtrip_both_ways` passes 1/1 for source-written/native-written attached and empty-parent rows; `agents_core_runtime::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` passes 1/1. Wait performance tests pass 2/2 with 7,000 terminal history rows, 141 pending terminal notices, an aborted notice, and an explore consultation; the active explore consultation does not keep wait open. Targeted Clippy passes for `pi-coding-agent-storage`, `pi-coding-agent-extensions`, and `pi-coding-agent` with `-D warnings`.
+
+UNVERIFIED: The existing `tracked_terminal_wake_preserves_captured_agent_order` test fails in the current extension test binary with `terminal wake required` (`/tmp/pi-rust-repin2/storage3/wait-tracked-read-failures.log`). Its direct fixture reader mismatch is not explained; no production change was made for it.
 
 ## Storage-3 snapshot and reference copy validation (2026-10-25)
 

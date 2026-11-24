@@ -20,9 +20,9 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 
 ### Coordination and lifecycle
 
-- [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Captured agent order selects terminal wakes.
+- [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Pending lifecycle notices retain mailbox order; wait reads only referenced terminal agents, maps aborted agents to failed notices, and excludes explore consultations. Active wait setup reads non-terminal agents once and excludes explore consultations.
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
-- [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
+- [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. An attached agent with no `parentId` contacts `main`; an empty parent ID remains empty. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
 - [x] Lifecycle mirror observer errors use the store's frozen diagnostic boundary. Background construction-failure notifications preserve exact UTF-16; terminal notification UI is resolved at completion and rejects through the existing uncaught boundary when stale.
@@ -45,7 +45,9 @@ The orchestration runtime follows `extensions/agents-core/src/runtime.ts` at fro
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages and shutdown.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
-- `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.
+- `wait_runtime.rs::notification_performance_tests` — large terminal-history scan, aborted-notice selection, and explore-consultation filters.
+- `agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` and `repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways` — attached-parent runtime routing and bidirectional persisted targets.
+- `UNVERIFIED`: `tracked_terminal_wake_preserves_captured_agent_order` fails in the current extension test binary before it can read persisted state; ordered terminal-wake proof remains open. See [multi-agent traceability](../porting/traceability/multi-agent-store.md#re-pin-258073c32-attached-parent-contact-and-wait-scans).
 
 ## Known gaps (current cycle)
 

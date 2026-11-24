@@ -1,6 +1,6 @@
 # Agent mailbox tools
 
-Model tool arguments and runtime routing follow frozen `extensions/agents-core/src/mailbox-tools.ts`, `session-message-route.ts`, and `runtime.ts` at `4f9e6f8a4`. Direct main-child routing also follows `src/core/multi-agent-mailbox-state.ts` at `258073c32`.
+Model tool arguments and runtime routing follow frozen `extensions/agents-core/src/mailbox-tools.ts`, `session-message-route.ts`, and `runtime.ts` at `4f9e6f8a4`. Direct main-child routing and attached-parent contact also follow `src/core/multi-agent-mailbox-state.ts` at `258073c32`.
 
 ## What it must do
 
@@ -9,6 +9,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - [x] Reject blank toHost, remote host without target session, and unknown local sessions before producing mailbox rows.
 - [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
 - [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
+- [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.
 - [ ] Reject main/supervisor routing to known local sessions with only child listeners.
 
 ## How it works
@@ -26,6 +27,8 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - `tests/question_relay.rs::mailbox_body_and_remote_host_are_literal_and_unknown_local_sessions_are_rejected`
 - `tests/differential_agents_core_deterministic.rs::registration_metadata_matches_the_pinned_typescript_registration`
 - `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways`
+- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs::attached_parent_contact_and_explore_marker_roundtrip_both_ways`
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header`
 - Pinned source test `packages/coding-agent/test/mailbox-child-to-main-parent.test.ts`
 
 ## Known gaps (current cycle)
