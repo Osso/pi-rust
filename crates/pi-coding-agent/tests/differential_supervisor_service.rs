@@ -79,7 +79,7 @@ fn request_policy_and_prompts_match_the_pinned_typescript_module() {
             "request":{
                 "deadlineAt":request.deadline_at.clone(),
                 "kind":kind.clone(),
-                "payload":payload.clone(),
+                "payload":Value::Object(payload.clone()),
                 "projectId":request.project_id.clone(),
                 "senderSessionId":request.sender_session_id.clone(),
             }
