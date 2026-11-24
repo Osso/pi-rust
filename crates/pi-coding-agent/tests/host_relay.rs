@@ -60,7 +60,7 @@ fn standalone_flag_and_resident_console_rejection_precede_startup() {
     );
     let temp = tempfile::tempdir().unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_pi"))
-        .args(["--supervisor", "--no-supervisor", "--no-session"])
+        .args(["--architect", "--no-supervisor", "--no-session"])
         .env("PI_CODING_AGENT_DIR", temp.path())
         .env("PI_CODING_AGENT_STATE_DIR", temp.path())
         .env("PI_OFFLINE", "1")

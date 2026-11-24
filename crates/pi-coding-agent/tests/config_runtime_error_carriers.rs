@@ -185,10 +185,6 @@ async fn runtime_error_child() {
         "startup",
     );
     assert_failure(pi_coding_agent::architect::run_architect_service().await, "architect");
-    assert_failure(
-        pi_coding_agent::supervisor::run_supervisor_service().await,
-        "supervisor",
-    );
     assert_failure(pi_coding_agent::core::host_relay::run_relay_serve().await, "relay");
     assert_failure(
         pi_coding_agent::core::host_relay_resident::run_relay_connect().await,

@@ -17,7 +17,7 @@ type Listeners = Arc<Mutex<Vec<(u64, Arc<dyn Fn(Value) + Send + Sync>)>>>;
 
 fn snapshot() -> Snapshot {
     ResidentConsoleSnapshot {
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         session_id: "supervisor".into(),
         cwd: "/resident".into(),
         generation: 9,
@@ -90,7 +90,7 @@ fn socket_path() -> (tempfile::TempDir, String) {
 fn options(socket_path: &str, host: Arc<TestHost>) -> ResidentConsoleServerOptions<Value, Value> {
     ResidentConsoleServerOptions {
         socket_path: socket_path.into(),
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         host,
     }
 }
@@ -121,7 +121,7 @@ async fn sends_snapshot_before_events_emitted_during_subscription() {
     let (_directory, path) = socket_path();
     let server = ResidentConsoleServer::new(ResidentConsoleServerOptions {
         socket_path: path.clone().into(),
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         host: Arc::new(ImmediateEventHost),
     });
     server.start().await.unwrap();
@@ -145,7 +145,7 @@ async fn rejects_new_prompts_after_remote_disconnect() {
     let server = ResidentConsoleServer::new(options(&path, host));
     server.start().await.unwrap();
     let client: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .unwrap();
     let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -179,7 +179,7 @@ async fn reports_node_errors_for_existing_file_parent_and_connecting_to_a_direct
     );
     let error = match ResidentConsoleClient::<Value, Value>::connect(
         directory.path().to_str().unwrap(),
-        ResidentConsoleService::Supervisor,
+        ResidentConsoleService::Architect,
     )
     .await
     {
@@ -195,6 +195,54 @@ async fn reports_node_errors_for_existing_file_parent_and_connecting_to_a_direct
 }
 
 #[tokio::test]
+async fn rejects_non_object_attach_responses() {
+    let (_directory, path) = socket_path();
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read_half, mut write_half) = stream.into_split();
+        let mut reader = BufReader::new(read_half);
+        let mut request = String::new();
+        reader.read_line(&mut request).await.unwrap();
+        write_half.write_all(b"[]\n").await.unwrap();
+    });
+
+    let error = match ResidentConsoleClient::<Value, Value>::connect(&path, ResidentConsoleService::Architect).await {
+        Ok(_) => panic!("an array is not an attach response"),
+        Err(error) => error,
+    };
+    assert_eq!(error, "Invalid resident console attach response");
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_non_object_runtime_responses() {
+    let (_directory, path) = socket_path();
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read_half, mut write_half) = stream.into_split();
+        let mut reader = BufReader::new(read_half);
+        let mut attach = String::new();
+        reader.read_line(&mut attach).await.unwrap();
+        write_half
+            .write_all(b"{\"type\":\"attached\",\"version\":1,\"service\":\"architect\",\"sessionId\":\"s\",\"cwd\":\"/cwd\",\"generation\":1,\"branch\":[]}\n")
+            .await
+            .unwrap();
+        let mut prompt = String::new();
+        reader.read_line(&mut prompt).await.unwrap();
+        write_half.write_all(b"[]\n").await.unwrap();
+    });
+
+    let client = ResidentConsoleClient::<Value, Value>::connect(&path, ResidentConsoleService::Architect)
+        .await
+        .unwrap();
+    let error = client.prompt("p1", "text").await.unwrap_err();
+    assert_eq!(error, "Invalid resident console response");
+    peer.await.unwrap();
+}
+
+#[tokio::test]
 async fn reports_disconnect_before_snapshot() {
     let (_directory, path) = socket_path();
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
@@ -203,7 +251,7 @@ async fn reports_disconnect_before_snapshot() {
         let mut lines = BufReader::new(stream).lines();
         assert!(lines.next_line().await.unwrap().is_some());
     });
-    let error = match ResidentConsoleClient::<Value, Value>::connect(&path, ResidentConsoleService::Supervisor).await {
+    let error = match ResidentConsoleClient::<Value, Value>::connect(&path, ResidentConsoleService::Architect).await {
         Ok(_) => panic!("closed peer cannot attach"),
         Err(error) => error,
     };
@@ -219,7 +267,7 @@ async fn attaches_to_the_existing_resident_and_receives_its_full_snapshot() {
     server.start().await.unwrap();
 
     let client: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .expect("client must attach");
     assert_eq!(client.snapshot(), &snapshot());
@@ -234,7 +282,7 @@ async fn submits_prompts_and_receives_monotonic_events() {
     let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
     server.start().await.unwrap();
     let client: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -279,7 +327,7 @@ async fn transfers_writable_ownership_to_the_newest_console_client() {
     let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
     server.start().await.unwrap();
     let first: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .unwrap();
     let disconnected = Arc::new(tokio::sync::Notify::new());
@@ -287,7 +335,7 @@ async fn transfers_writable_ownership_to_the_newest_console_client() {
     let _subscription = first.on_disconnect(Arc::new(move |_| notify.notify_one()));
 
     let second: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .unwrap();
     tokio::time::timeout(Duration::from_secs(2), disconnected.notified())
@@ -334,7 +382,7 @@ async fn rejects_protocol_and_service_mismatches() {
 
     let mut stream = UnixStream::connect(&path).await.unwrap();
     stream
-        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n")
+        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"supervisor\"}\n")
         .await
         .unwrap();
     let mut reader = BufReader::new(stream);
@@ -356,12 +404,12 @@ async fn requires_attach_and_rejects_invalid_messages() {
 
     let mut stream = UnixStream::connect(&path).await.unwrap();
     stream
-        .write_all(b"{\"type\":\"prompt\",\"id\":\"a\",\"text\":\"b\"}\nnot json\n{\"type\":\"attach\",\"version\":1,\"service\":\"supervisor\"}\n{\"type\":\"prompt\",\"id\":\"\",\"text\":\"b\"}\n")
+        .write_all(b"{\"type\":\"prompt\",\"id\":\"a\",\"text\":\"b\"}\nnot json\n[]\n{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n{\"type\":\"prompt\",\"id\":\"\",\"text\":\"b\"}\n")
         .await
         .unwrap();
     let mut reader = BufReader::new(stream);
     let mut lines = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         let mut line = String::new();
         reader.read_line(&mut line).await.unwrap();
         lines.push(serde_json::from_str::<Value>(&line).unwrap());
@@ -370,8 +418,10 @@ async fn requires_attach_and_rejects_invalid_messages() {
     assert_eq!(lines[0]["message"], "Resident console attach is required");
     assert_eq!(lines[1]["code"], "invalid_message");
     assert_eq!(lines[1]["message"], "Invalid resident console message");
-    assert_eq!(lines[2]["type"], "attached");
-    assert_eq!(lines[3]["code"], "invalid_message");
+    assert_eq!(lines[2]["code"], "invalid_message");
+    assert_eq!(lines[2]["message"], "Invalid resident console message");
+    assert_eq!(lines[3]["type"], "attached");
+    assert_eq!(lines[4]["code"], "invalid_message");
     server.close().await.unwrap();
 }
 
@@ -383,7 +433,7 @@ async fn reports_prompt_rejections_and_rejects_duplicate_ids() {
     let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
     server.start().await.unwrap();
     let client: ResidentConsoleClient<Value, Value> =
-        ResidentConsoleClient::connect(&path, ResidentConsoleService::Supervisor)
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
             .await
             .unwrap();
 
@@ -430,7 +480,7 @@ async fn rejects_an_active_socket_and_recovers_a_stale_one() {
 fn exposes_the_protocol_version_and_service_names() {
     assert_eq!(RESIDENT_CONSOLE_PROTOCOL_VERSION, 1);
     assert_eq!(
-        serde_json::to_value([ResidentConsoleService::Architect, ResidentConsoleService::Supervisor]).unwrap(),
-        json!(["architect", "supervisor"])
+        serde_json::to_value([ResidentConsoleService::Architect]).unwrap(),
+        json!(["architect"])
     );
 }

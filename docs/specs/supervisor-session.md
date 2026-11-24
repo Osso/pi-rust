@@ -1,0 +1,48 @@
+# Session-bound Supervisor
+
+The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. The pinned source is `packages/coding-agent/extensions/supervisor-session/src/`. See [traceability](../porting/traceability/supervisor-session.md) for the source-to-Rust map.
+
+## What it must do
+
+- [ ] Start request serving only when the current session ID matches `supervisor.sessionId`; leave other sessions unrestricted.
+- [ ] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
+- [ ] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
+- [ ] When a question request needs user input, show the questions in the TUI and send each answer to the original requester; do not reply after the request is cancelled.
+- [ ] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
+- [ ] Register `inspect_session` for local and relayed read-only session inspection.
+- [ ] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
+- [ ] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles.
+
+## How it works
+
+- [Session-bound Supervisor traceability](../porting/traceability/supervisor-session.md)
+- [Supervisor request evaluation](../porting/traceability/supervisor-request-evaluation.md)
+- [Supervisor mail and inspection](../porting/traceability/supervisor-mail.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/mod.rs`: extension registration and lifecycle hooks.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs`: session-bound request service, tool gate, mailbox handling, and escalation reply mapping.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/inspect_session_tool.rs`: read-only local and remote inspection tool.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs`: request prompt summary and renderer.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs`: due-task polling and delivery through `pi_ai::request::Fetch`.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/mod.rs` and `crates/pi-coding-agent/src/main.rs`: first-party factory registration.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/supervisor_session.rs`
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs` unit tests
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs` unit tests
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests
+- `crates/pi-coding-agent/tests/supervisor_inspect_session.rs` for the shared inspection implementation
+
+## Known gaps (current cycle)
+
+- [ ] The escalated-question UI panel is not exercised end to end. Its current path sends a desktop notification; tests cover the reply mapping without invoking that user-visible side effect.
+- [ ] The extension tool's remote-host dispatch is not covered end to end; the underlying relay inspection is tested in `supervisor_inspect_session.rs`.
+
+## Out of scope
+
+- A detached Supervisor resident and `supervisor` CLI entrypoint: the pinned source deletes `src/supervisor/main.ts`. The Architect resident console remains.
+- Legacy Supervisor session IDs and directories in resident-session filtering: the pinned source still classifies those sessions as resident for listing and cleanup.
+- Live `tasks.sakuin.org` requests: due-task tests use a local HTTP server.

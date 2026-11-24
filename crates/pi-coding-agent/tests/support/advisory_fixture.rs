@@ -8,12 +8,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::extensions::types::ContextTool;
-use pi_coding_agent::core::resident_console_transport::{
-    ResidentConsoleHost, ResidentConsoleIdentity, ResidentConsoleManagedBy, ResidentConsoleServer,
-    ResidentConsoleServerOptions, ResidentConsoleService, ResidentConsoleSnapshot, Unsubscribe, probe_resident_console,
-};
 use pi_coding_agent::core::session_control_db::{
     SupervisorReplyRoute, SupervisorResponse, claim_next_supervisor_request, complete_supervisor_request,
     read_supervisor_request,
@@ -54,7 +49,7 @@ fn create_private_fixture() -> tempfile::TempDir {
         js_json::stringify_lossless(&mapping),
     )
     .unwrap();
-    let settings = json!({"supervisor":{"sessionId":"private-resident"}});
+    let settings = json!({"supervisor":{"sessionId":"private-supervisor-session"}});
     std::fs::write(
         root.path().join("agent/settings.json"),
         js_json::stringify_lossless(&settings),
@@ -146,51 +141,6 @@ fn read_private_root() -> PathBuf {
     root
 }
 
-struct IdentityHost;
-impl ResidentConsoleHost<JsValue, JsValue> for IdentityHost {
-    fn get_snapshot(&self) -> ResidentConsoleSnapshot<JsValue> {
-        ResidentConsoleSnapshot {
-            service: ResidentConsoleService::Supervisor,
-            session_id: "private-resident".into(),
-            cwd: "/".into(),
-            generation: 1,
-            identity: Some(ResidentConsoleIdentity {
-                version: pi_coding_agent::config::version().clone(),
-                pid: std::process::id() as f64,
-                executable: "private-identity-fixture".into(),
-                entrypoint: None,
-                instance_id: "private-fixture".into(),
-                managed_by: ResidentConsoleManagedBy::External,
-                ready: true,
-            }),
-            branch: vec![],
-        }
-    }
-    fn enqueue_prompt(&self, _text: JsString, _id: JsString) -> BoxFuture<'static, Result<(), JsString>> {
-        Box::pin(async { Err("identity-only test fixture".into()) })
-    }
-    fn subscribe(&self, _listener: Arc<dyn Fn(JsValue) + Send + Sync>) -> Unsubscribe {
-        Box::new(|| {})
-    }
-}
-
-async fn start_identity(path: &JsString) -> ResidentConsoleServer<JsValue, JsValue> {
-    // A ready resident has already initialized its control DB; do not race first-open migrations.
-    assert!(read_supervisor_request(path, 1).unwrap().is_none());
-    let socket_path = path.clone() + ".supervisor-console.sock";
-    let server = ResidentConsoleServer::new(ResidentConsoleServerOptions {
-        socket_path: socket_path.clone(),
-        service: ResidentConsoleService::Supervisor,
-        host: Arc::new(IdentityHost),
-    });
-    server.start().await.unwrap();
-    let probe = probe_resident_console::<JsValue>(socket_path, ResidentConsoleService::Supervisor)
-        .await
-        .unwrap();
-    assert_eq!(&probe.identity.unwrap().version, pi_coding_agent::config::version());
-    server
-}
-
 fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as f64
 }
@@ -235,7 +185,7 @@ async fn respond(path: JsString, response: SupervisorResponse) -> JsValue {
         let mut reply = JsObject::new();
         reply.insert("requestKind".into(), js_json::to_value(&request.kind).unwrap());
         reply.insert("response".into(), js_json::to_value(&response).unwrap());
-        send_supervisor_reply(&path, &"private-resident".into(), &route, &reply).unwrap();
+        send_supervisor_reply(&path, &"private-supervisor-session".into(), &route, &reply).unwrap();
     }
     json!({"kind": request.kind, "sender": request.sender_session_id, "project": request.project_id,
         "payload": JsValue::Object(request.payload), "payloadJson": raw, "deadline": request.deadline_at})
@@ -350,18 +300,11 @@ pub async fn run_probe() {
         "packages/coding-agent/src/core/tools/ask-supervisor.ts",
     );
     for (index, case) in build_cases().into_iter().enumerate() {
-        eprintln!("advisory fixture case {index}: start identities");
+        eprintln!("advisory fixture case {index}: initialize control databases");
         let native_db = pi_js_compat::node_fs::decode_node_path(root.join(format!("n{index}")).as_os_str());
         let source_db = pi_js_compat::node_fs::decode_node_path(root.join(format!("s{index}")).as_os_str());
-        let native_server = start_identity(&native_db).await;
-        let source_server = start_identity(&source_db).await;
-        let probe = oracle.request(&json!({"id":index,"operation":"probe","controlDbPath":source_db}));
-        assert_eq!(probe["ok"], json!(true), "{probe:?}");
-        assert_eq!(probe["output"]["version"], json!(pi_coding_agent::config::version()));
-        assert_eq!(
-            probe["output"]["snapshot"]["identity"]["version"],
-            probe["output"]["version"]
-        );
+        assert!(read_supervisor_request(&native_db, 1).unwrap().is_none());
+        assert!(read_supervisor_request(&source_db, 1).unwrap().is_none());
         let source_responder = tokio::spawn(respond(source_db.clone(), case.response.clone()));
         eprintln!("advisory fixture case {index}: source request");
         let before_source = now_ms();
@@ -388,10 +331,5 @@ pub async fn run_probe() {
             assert_eq!(actual["result"]["details"]["senderSessionId"], json!("main-session"));
             assert_eq!(actual["result"]["details"]["answer"], json!("Continue."));
         }
-        eprintln!("advisory fixture case {index}: closing identities");
-        native_server.close().await.unwrap();
-        source_server.close().await.unwrap();
-        assert!(!Path::new(&js_json::encode_node_utf8(&(native_db + ".supervisor-start.lock"))).exists());
-        assert!(!Path::new(&js_json::encode_node_utf8(&(source_db + ".supervisor-start.lock"))).exists());
     }
 }

@@ -6,7 +6,7 @@ Completed successor audit 2026-10-25 in `/home/osso/.worktrees/pi-rust-repin-run
 
 All six successor rows are done: ensure-running, architect/main, resident-console-transport, agent-lifecycle-trace, orchestrator supervisor and enabled-Radius serve. [Successor proof ledger](runtime-services-successor-proof.md) links whole-module audits, exact capabilities, native regressions, reciprocal wire proof and preserved source bugs.
 
-Earlier completed [Supervisor main](traceability/supervisor-main.md) and [runtime coordination format](traceability/runtime-coordination-format.md) remain unchanged by this successor's production edits.
+The detached Supervisor main port is retired because pin `258073c32` deletes its TypeScript source; see the [retirement record](traceability/supervisor-main.md) and [session-bound extension](traceability/supervisor-session.md). The [runtime coordination format](traceability/runtime-coordination-format.md) remains separate.
 
 ## Integration
 

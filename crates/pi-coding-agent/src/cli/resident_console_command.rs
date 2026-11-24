@@ -35,7 +35,6 @@ use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOption
 use crate::modes::interactive::components::assistant_message::AssistantMessageComponent;
 use crate::modes::interactive::components::user_message::UserMessageComponent;
 use crate::modes::interactive::theme::{ThemeColor, with_theme};
-use crate::supervisor::response_tool::SUPERVISOR_RESPONSE_TOOL_NAME;
 use crate::utils::paths::process_cwd;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -78,14 +77,13 @@ pub struct ResidentConsoleCommand {
 
 /// `parseResidentConsoleArgs`.
 ///
-/// `Ok(None)` when the first argument is not `--supervisor`/`--architect`;
+/// `Ok(None)` when the first argument is not `--architect`;
 /// `Err` is the thrown flag-conflict error.
 pub fn parse_resident_console_args(args: &[String]) -> Result<Option<ResidentConsoleCommand>, JsString> {
     let Some(raw_service) = args.first() else {
         return Ok(None);
     };
     let service = match raw_service.as_str() {
-        "--supervisor" => ResidentConsoleService::Supervisor,
         "--architect" => ResidentConsoleService::Architect,
         _ => return Ok(None),
     };
@@ -371,11 +369,6 @@ impl ResidentConsoleUi {
                     None,
                     1,
                 )));
-            }
-            AgentMessage::ToolResult(result) if result.tool_name == SUPERVISOR_RESPONSE_TOOL_NAME => {
-                self.chat
-                    .borrow_mut()
-                    .add_child(component(Text::new(read_blocks(&result.content), 1, 0)));
             }
             AgentMessage::Assistant(assistant) => {
                 let assistant_component = Rc::new(RefCell::new(AssistantMessageComponent::new(

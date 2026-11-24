@@ -61,7 +61,7 @@ async fn compare_case(case: VetoCase) {
     let no_feedback_method = case.no_feedback_method;
     let decision = case.decision;
     let mut source = oracle::TsOracle::spawn(
-        "coding-agent-supervisor-main-oracle.ts",
+        "supervisor-request-evaluation-oracle.ts",
         "packages/coding-agent/src/supervisor/request-evaluation.ts",
     );
     let expected = source.request(&pi_js_compat::js_json!({
@@ -371,7 +371,7 @@ async fn compare_completion_case(
 #[tokio::test]
 async fn request_evaluation_completes_and_routes_replies_like_current_typescript() {
     let mut source = oracle::TsOracle::spawn(
-        "coding-agent-supervisor-main-oracle.ts",
+        "supervisor-request-evaluation-oracle.ts",
         "packages/coding-agent/src/supervisor/request-evaluation.ts",
     );
     let response = pi_js_compat::js_json!({

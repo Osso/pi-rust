@@ -97,9 +97,9 @@ OutputSnapshot.content/full_output_path, retained tail text, temp-file prefix an
 
 Fixed the discovered Rust error suppression under main's [classified timing rule](output-accumulator.md#deviations): create/write errors use the uncaught crash path; flush/close errors return Err. `accumulator-{create,write}-behavior-red.log` each reproduces a false success (exit 0 instead of 1). `accumulator-error-green.log`: **3/3 tests PASS, one ignored subprocess entry actually invoked by the driver tests, zero warnings**, including real EACCES create and /dev/full ENOSPC write crashes. `accumulator-close-red.log` is the missing close seam compiler RED; `accumulator-close-green.log`: **1/1 PASS, zero warnings** for actual-file close-syscall EIO fault injection. No latched/fake-success errors remain. Outside callers: own Bash pipeline; `core/bash_executor.rs`, `modes/interactive/components/bash_execution.rs` and accumulator-based tests need native snapshot/path fixture adaptation.
 
-## Supervisor path-utils caller
+## Retired detached Supervisor path-utils proof
 
-Removed `path.to_utf8_lossy()` before native read/general path resolution in `supervisor/main.rs`. Main subsequently granted the containment chain. `block_supervisor_file_access` accepts native roots; `resolve_existing_path` keeps resolved missing suffixes native, encoding only exists/canonicalize calls, and decodes the existing prefix returned by realpath. Containment compares native units. The helper now uses frozen `path.resolve`, not the old Rust-only home-expanding generic resolver. A unit test asserts an OS-replaced existing prefix plus distinct raw missing suffix; `supervisor-path-red.log` is compiler-blocked in pi-ai (12 errors), not runtime RED/PASS. No runtime security-policy proof yet.
+**VERIFIED —** The path-containment proof applied only to Rust's detached `supervisor/main.rs`, which the pinned source deletes. Its `block_supervisor_file_access` and `resolve_existing_path` helpers have no current callers, so that proof is not active behavior. **VERIFIED —** The pinned `supervisor-session` gate allows selected tool names and does not register the detached path-containment gate.
 
 ## CLI file-processor checkpoint
 

@@ -38,6 +38,6 @@ VERIFIED: the mail module passes 7/7 focused tests (`/tmp/pi-rust-repin2/storage
 
 ## Boundaries
 
-VERIFIED: the broad `--test supervisor` target had 5 failures because the frozen-source oracle reports `ERR_MODULE_NOT_FOUND` for `/home/osso/.worktrees/pi-rust-source-258073c32/packages/coding-agent/src/supervisor/main.ts`; 14 other tests passed. The targeted response-kind test passes 1/1 (`/tmp/pi-rust-repin2/storage2/test-supervisor-question-parser-final3.log`). This is a source-oracle import blocker, not proof of a mail failure.
+VERIFIED: an earlier `--test supervisor` run had five oracle-import failures because the pinned tree has no `packages/coding-agent/src/supervisor/main.ts`. Those detached-main tests are retired; the isolated `supervisor` target now retains the current stateless instruction-evaluator proof. Extension-level mailbox ingestion is covered by `supervisor_session.rs` and its result is pending focused verification.
 
 VERIFIED: the local description and relay-store inspection/not-running/expiry branches are implemented and their focused tests pass. Rust `response_tool.rs` still lacks the pinned `answer`, `answers`, and `escalate` schema fields; that separate source row is not included here. The caller rows `ask-supervisor` and `ask-questions` remain in the tools lane.

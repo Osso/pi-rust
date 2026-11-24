@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 fn snapshot_value() -> JsValue {
-    js_json::parse_lossless(r#"{"service":"supervisor","sessionId":"session-\ud800","cwd":"/cwd-\udfff","generation":1,"identity":{"version":"v-\ud800","pid":123,"executable":"/exe-\udfff","entrypoint":"/entry-\ud801","instanceId":"instance-\ud802","managedBy":"pi","ready":true},"branch":[]}"#).unwrap()
+    js_json::parse_lossless(r#"{"service":"architect","sessionId":"session-\ud800","cwd":"/cwd-\udfff","generation":1,"identity":{"version":"v-\ud800","pid":123,"executable":"/exe-\udfff","entrypoint":"/entry-\ud801","instanceId":"instance-\ud802","managedBy":"pi","ready":true},"branch":[]}"#).unwrap()
 }
 
 #[tokio::test]
@@ -43,7 +43,7 @@ async fn client_retains_frozen_identity_metadata_in_the_attached_snapshot() {
     });
     let client: ResidentConsoleClient<JsValue, JsValue> = ResidentConsoleClient::connect(
         path.to_str().expect("utf-8 test path"),
-        ResidentConsoleService::Supervisor,
+        ResidentConsoleService::Architect,
     )
     .await
     .unwrap();
@@ -63,7 +63,7 @@ struct Host;
 impl ResidentConsoleHost<JsValue, JsValue> for Host {
     fn get_snapshot(&self) -> ResidentConsoleSnapshot<JsValue> {
         ResidentConsoleSnapshot {
-            service: ResidentConsoleService::Supervisor,
+            service: ResidentConsoleService::Architect,
             session_id: "s".into(),
             cwd: "/cwd".into(),
             generation: 1,
@@ -89,13 +89,13 @@ async fn probe_returns_a_snapshot_without_replacing_the_attached_owner() {
     let path = directory.path().join("probe.sock");
     let server = ResidentConsoleServer::new(ResidentConsoleServerOptions {
         socket_path: path.to_str().expect("utf-8 test path").into(),
-        service: ResidentConsoleService::Supervisor,
+        service: ResidentConsoleService::Architect,
         host: Arc::new(Host),
     });
     server.start().await.unwrap();
     let owner: ResidentConsoleClient<JsValue, JsValue> = ResidentConsoleClient::connect(
         path.to_str().expect("utf-8 test path"),
-        ResidentConsoleService::Supervisor,
+        ResidentConsoleService::Architect,
     )
     .await
     .unwrap();

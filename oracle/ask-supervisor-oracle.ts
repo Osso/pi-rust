@@ -23,13 +23,6 @@ type RuntimeMailboxApi = {
 		pid: number,
 	): unknown;
 };
-type ConsoleApi = {
-	probeResidentConsole(input: {
-		socketPath: string;
-		service: string;
-	}): Promise<unknown>;
-};
-
 async function loadSibling(relative: string): Promise<unknown> {
 	const source = process.argv[2];
 	if (!source)
@@ -38,21 +31,6 @@ async function loadSibling(relative: string): Promise<unknown> {
 }
 
 void runOracle(async (module, request) => {
-	if (request.operation === "probe") {
-		const transport = (await loadSibling(
-			"../resident-console-transport.ts",
-		)) as ConsoleApi;
-		const config = (await loadSibling("../../config.ts")) as {
-			VERSION: string;
-		};
-		return {
-			version: config.VERSION,
-			snapshot: await transport.probeResidentConsole({
-				socketPath: `${String(request.controlDbPath)}.supervisor-console.sock`,
-				service: "supervisor",
-			}),
-		};
-	}
 	const sessions = (await loadSibling("../session-manager.ts")) as SessionApi;
 	const updates: unknown[] = [];
 	const context = {

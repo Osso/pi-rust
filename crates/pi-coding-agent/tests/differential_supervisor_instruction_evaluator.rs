@@ -117,7 +117,7 @@ async fn stateless_instruction_evaluation_matches_frozen_provider_contract() {
     }));
     register_fixture(script.clone());
     let mut source = oracle::TsOracle::spawn(
-        "coding-agent-supervisor-main-oracle.ts",
+        "supervisor-request-evaluation-oracle.ts",
         "packages/coding-agent/src/supervisor/request-evaluation.ts",
     );
     let registry = model_registry(&agent_dir);
@@ -191,7 +191,7 @@ async fn configured_supervisor_model_matches_frozen_selection_and_auth_errors() 
     }));
     register_fixture(script.clone());
     let mut source = oracle::TsOracle::spawn(
-        "coding-agent-supervisor-main-oracle.ts",
+        "supervisor-request-evaluation-oracle.ts",
         "packages/coding-agent/src/supervisor/request-evaluation.ts",
     );
 
