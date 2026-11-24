@@ -89,6 +89,57 @@ fn session_name_revisions_preserve_external_writes_and_reject_stale_updates() {
 }
 
 #[test]
+fn revision_checked_session_names_cross_read_one_persisted_row_both_ways() {
+    let (_directory, db) = temp();
+    let path = "/fixture/session.jsonl";
+    let metadata_input: WritableSessionMetadata = js_json::from_value(&metadata(path)).unwrap();
+    write_session_metadata(&db, &metadata_input).unwrap();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    let source_write = call(
+        &mut ts,
+        "writeSessionName",
+        json!([db, path, "Picker-owned name", null]),
+    );
+    assert_eq!(source_write["written"], json!(true));
+    assert_eq!(source_write["revision"], json!(1));
+    assert_eq!(
+        read_session_name_state(&db, path).unwrap(),
+        SessionNameState {
+            name: Some("Picker-owned name".into()),
+            has_stored_value: true,
+        }
+    );
+
+    let native_stale =
+        write_session_name(&db, path, Some(&JsString::from("Stale Rust name")), Some(Some(0.0))).unwrap();
+    assert!(!native_stale.written);
+    assert_eq!(
+        call(&mut ts, "readSessionNameState", json!([db, path])),
+        json!({"name":"Picker-owned name","hasStoredValue":true})
+    );
+
+    let native_write =
+        write_session_name(&db, path, Some(&JsString::from("Rust-owned name")), Some(Some(1.0))).unwrap();
+    assert!(native_write.written);
+    assert_eq!(native_write.revision, Some(2));
+    assert_eq!(
+        call(&mut ts, "readSessionNameState", json!([db, path])),
+        json!({"name":"Rust-owned name","hasStoredValue":true})
+    );
+
+    let source_stale = call(&mut ts, "writeSessionName", json!([db, path, "Stale source name", 1]));
+    assert_eq!(
+        source_stale,
+        json!({"name":"Rust-owned name","hasStoredValue":true,"written":false,"revision":2})
+    );
+    assert_eq!(
+        read_session_name_state(&db, path).unwrap().name,
+        Some("Rust-owned name".into())
+    );
+}
+
+#[test]
 fn in_memory_session_name_rejects_revision_checked_writes_without_mutating_state() {
     let mut manager = SessionManager::in_memory(None, None).unwrap();
     let initial = manager
@@ -213,6 +264,60 @@ fn descendants_and_atomic_archive_relocation_match_peer() {
         json!([])
     );
 }
+#[test]
+fn source_relocation_archive_unarchive_and_delete_are_visible_to_native_readers() {
+    use pi_coding_agent::core::permissions::presets::SandboxProfileName;
+
+    let (_directory, db) = temp();
+    let original_path = "/fixture/native.jsonl";
+    let relocated_path = "/fixture/renamed.jsonl";
+    let archived_path = "/fixture/renamed.jsonl.zst";
+    let metadata_input: WritableSessionMetadata = js_json::from_value(&metadata(original_path)).unwrap();
+    write_session_metadata(&db, &metadata_input).unwrap();
+    write_session_name(&db, original_path, Some(&JsString::from("Native session name")), None).unwrap();
+    write_session_sandbox_profile(&db, original_path, original_path, SandboxProfileName::ReadOnly).unwrap();
+
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    call(
+        &mut ts,
+        "relocateSessionControlData",
+        json!([db, original_path, relocated_path]),
+    );
+    assert!(read_session_metadata(&db, original_path).unwrap().is_none());
+    let relocated = read_session_metadata(&db, relocated_path).unwrap().unwrap();
+    assert_eq!(relocated.name, Some("Native session name".into()));
+    assert_eq!(
+        read_session_sandbox_profile(&db, relocated_path, original_path).unwrap(),
+        Some(SandboxProfileName::ReadOnly)
+    );
+
+    call(
+        &mut ts,
+        "relocateAndArchiveSession",
+        json!([db, relocated_path, archived_path]),
+    );
+    let archived = read_session_metadata(&db, archived_path).unwrap().unwrap();
+    assert_eq!(archived.is_archived, Some(true));
+    assert!(archived.archived_at.is_some());
+
+    call(
+        &mut ts,
+        "relocateAndUnarchiveSession",
+        json!([db, archived_path, relocated_path]),
+    );
+    let unarchived = read_session_metadata(&db, relocated_path).unwrap().unwrap();
+    assert_eq!(unarchived.is_archived, Some(false));
+    assert!(unarchived.archived_at.is_none());
+
+    call(&mut ts, "removeSessionMetadata", json!([db, relocated_path]));
+    assert!(read_session_metadata(&db, relocated_path).unwrap().is_none());
+    assert!(
+        read_session_sandbox_profile(&db, relocated_path, original_path)
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[test]
 fn selecting_archive_candidates_does_not_mark_rows_archived() {
     let tmp = tempfile::tempdir().unwrap();

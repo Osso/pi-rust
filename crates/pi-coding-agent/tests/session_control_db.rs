@@ -35,10 +35,11 @@ use pi_coding_agent::core::session_control_db::{
     read_runtime_mailbox_listener, read_runtime_mailbox_message, read_session_goal, read_session_health,
     read_session_metadata, read_session_name_state, read_session_sandbox_profile, read_shared_channel_cursor,
     read_shared_channel_tail, read_supervisor_request, record_prompt_history_entry, register_runtime_mailbox_listener,
-    relocate_session_control_data, remove_session_metadata, renew_architect_request_claims, requeue_supervisor_request,
-    retire_runtime_mailbox_listener, unarchive_session, upsert_multi_agent_mailbox_message, write_last_message,
-    write_multi_agent_counters, write_session_goal, write_session_health, write_session_metadata, write_session_model,
-    write_session_name, write_session_sandbox_profile, write_session_thinking_level,
+    relocate_session_control_data, remove_deleted_sessions_control_data, remove_session_metadata,
+    renew_architect_request_claims, requeue_supervisor_request, retire_runtime_mailbox_listener, unarchive_session,
+    upsert_multi_agent_mailbox_message, write_last_message, write_multi_agent_counters, write_session_goal,
+    write_session_health, write_session_metadata, write_session_model, write_session_name,
+    write_session_sandbox_profile, write_session_thinking_level,
 };
 use pi_coding_agent::core::session_health::{SessionCheckStatus, empty_session_health};
 use tempfile::TempDir;
@@ -480,6 +481,105 @@ fn named_sessions_and_relocation_move_all_control_rows() {
             .expect("read")
             .is_none()
     );
+}
+
+#[test]
+fn deleted_session_cleanup_removes_every_control_table_atomically() {
+    fn path_count(db: &rusqlite::Connection, table: &str, path: &str) -> i64 {
+        db.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE session_path = ?"),
+            [path],
+            |row| row.get(0),
+        )
+        .expect("count control rows")
+    }
+
+    let (_directory, db) = temp_db();
+    let deleted_path = "/sessions/deleted.jsonl";
+    let unrelated_path = "/sessions/unrelated.jsonl";
+    let paths = [deleted_path, unrelated_path];
+    for path in paths {
+        write_session_metadata(&db, &metadata(path, path, None)).expect("metadata");
+        write_session_sandbox_profile(
+            &db,
+            path,
+            path,
+            pi_coding_agent::core::permissions::presets::SandboxProfileName::ReadOnly,
+        )
+        .expect("sandbox profile");
+    }
+
+    let connection = rusqlite::Connection::open(&db).expect("open control database");
+    for path in paths {
+        let updated_at = "2026-10-21T00:00:00.000Z";
+        connection
+            .execute(
+                "INSERT INTO multi_agent_agents (session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)",
+                rusqlite::params![path, "agent", "{}", updated_at],
+            )
+            .expect("agent row");
+        connection
+            .execute(
+                "INSERT INTO multi_agent_runtime_owners (session_path, agent_id) VALUES (?, ?)",
+                rusqlite::params![path, "agent"],
+            )
+            .expect("runtime owner row");
+        connection
+            .execute(
+                "INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, updated_at) VALUES (?, ?, 1, 'completed', 'pending', ?)",
+                rusqlite::params![path, "agent", updated_at],
+            )
+            .expect("terminal outbox row");
+        connection
+            .execute(
+                "INSERT INTO multi_agent_mailbox_messages (session_path, message_id, data, updated_at) VALUES (?, ?, ?, ?)",
+                rusqlite::params![path, "message", "{}", updated_at],
+            )
+            .expect("multi-agent mailbox row");
+        connection
+            .execute(
+                "INSERT INTO multi_agent_counters_v2 (session_path, next_agent_number, next_message_number, updated_at) VALUES (?, 2, 3, ?)",
+                rusqlite::params![path, updated_at],
+            )
+            .expect("counter row");
+    }
+    connection
+        .execute_batch(
+            "CREATE TRIGGER block_agent_cleanup BEFORE DELETE ON multi_agent_agents
+             WHEN OLD.session_path = '/sessions/deleted.jsonl'
+             BEGIN SELECT RAISE(ABORT, 'blocked agent cleanup'); END;",
+        )
+        .expect("install cleanup failure");
+    drop(connection);
+
+    let deleted_paths = [JsString::from(deleted_path)];
+    remove_deleted_sessions_control_data(&db, &deleted_paths).expect_err("trigger rejects cleanup");
+
+    let connection = rusqlite::Connection::open(&db).expect("reopen control database");
+    let tables = [
+        "session_sandbox_profiles",
+        "session_metadata",
+        "multi_agent_agents",
+        "multi_agent_runtime_owners",
+        "multi_agent_terminal_outbox",
+        "multi_agent_mailbox_messages",
+        "multi_agent_counters_v2",
+    ];
+    for table in tables {
+        assert_eq!(path_count(&connection, table, deleted_path), 1, "rollback {table}");
+        assert_eq!(path_count(&connection, table, unrelated_path), 1, "preserve {table}");
+    }
+    connection
+        .execute_batch("DROP TRIGGER block_agent_cleanup")
+        .expect("remove cleanup failure");
+    drop(connection);
+
+    remove_deleted_sessions_control_data(&db, &deleted_paths).expect("remove deleted control data");
+    let connection = rusqlite::Connection::open(&db).expect("reopen control database");
+    for table in tables {
+        assert_eq!(path_count(&connection, table, deleted_path), 0, "delete {table}");
+        assert_eq!(path_count(&connection, table, unrelated_path), 1, "preserve {table}");
+    }
 }
 
 #[test]

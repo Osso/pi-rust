@@ -111,9 +111,10 @@ pub use sessions::{
     list_session_metadata, list_subagent_session_paths, mark_session_root_indexed, normalize_session_name,
     read_last_message, read_or_migrate_prompt_history, read_prompt_history, read_session_goal, read_session_metadata,
     read_session_name_state, read_session_sandbox_profile, record_prompt_history_entry, relocate_and_archive_session,
-    relocate_and_unarchive_session, relocate_session_control_data, remove_session_metadata, remove_sessions_metadata,
-    unarchive_session, write_last_message, write_session_goal, write_session_metadata, write_session_model,
-    write_session_name, write_session_sandbox_profile, write_session_thinking_level,
+    relocate_and_unarchive_session, relocate_session_control_data, remove_deleted_sessions_control_data,
+    remove_session_metadata, remove_sessions_metadata, unarchive_session, write_last_message, write_session_goal,
+    write_session_metadata, write_session_model, write_session_name, write_session_sandbox_profile,
+    write_session_thinking_level,
 };
 
 pub use crate::core::sqlite::ControlDbError;

@@ -312,17 +312,50 @@ pub fn remove_sessions_metadata(
     control_db_path: impl Into<JsString>,
     paths: &[JsString],
 ) -> Result<(), ControlDbError> {
+    remove_session_path_rows(
+        control_db_path,
+        paths,
+        &[
+            "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
+            "DELETE FROM session_metadata WHERE session_path = ?",
+        ],
+    )
+}
+
+/// `removeDeletedSessionsControlData`.
+pub fn remove_deleted_sessions_control_data(
+    control_db_path: impl Into<JsString>,
+    paths: &[JsString],
+) -> Result<(), ControlDbError> {
+    remove_session_path_rows(
+        control_db_path,
+        paths,
+        &[
+            "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
+            "DELETE FROM session_metadata WHERE session_path = ?",
+            "DELETE FROM multi_agent_agents WHERE session_path = ?",
+            "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
+            "DELETE FROM multi_agent_terminal_outbox WHERE session_path = ?",
+            "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ?",
+            "DELETE FROM multi_agent_counters_v2 WHERE session_path = ?",
+        ],
+    )
+}
+
+fn remove_session_path_rows(
+    control_db_path: impl Into<JsString>,
+    paths: &[JsString],
+    statements: &[&str],
+) -> Result<(), ControlDbError> {
     if paths.is_empty() {
         return Ok(());
     }
     with_control_db(&control_db_path.into(), |db| {
         with_immediate_transaction(db, |db| {
             for path in paths.iter().map(encode_node_utf8) {
-                db.execute(
-                    "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
-                    params![path],
-                )?;
-                db.execute("DELETE FROM session_metadata WHERE session_path = ?", params![path])?;
+                for statement in statements {
+                    db.execute(statement, params![&path])?;
+                }
             }
             Ok(())
         })
