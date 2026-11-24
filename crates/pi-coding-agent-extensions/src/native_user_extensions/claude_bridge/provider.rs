@@ -1795,7 +1795,7 @@ mod teardown_tests {
             "seven_day_overage_included",
         ] {
             let rejection =
-                js_json::parse_lossless(&format!(r#"{{"rateLimitType":"{window}","resetsAt":123}}"#)).unwrap();
+                js_json::parse_lossless(format!(r#"{{"rateLimitType":"{window}","resetsAt":123}}"#)).unwrap();
             assert_eq!(quota_rejection(&"quota".into(), Some(&rejection)), Some(Some(123.0)));
         }
         let credits =

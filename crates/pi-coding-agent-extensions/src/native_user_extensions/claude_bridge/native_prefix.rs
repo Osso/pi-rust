@@ -415,12 +415,14 @@ fn prompt_positions(messages: &[JsValue]) -> (Vec<JsString>, Vec<usize>) {
     (prompts, last_index)
 }
 
+type AttachmentPlacement = (HashMap<usize, Vec<JsValue>>, Vec<JsString>);
+
 fn place_carried_attachments(
     carried: impl IntoIterator<Item = CarriedAttachment>,
     prompts: &[JsString],
     last_index: &[usize],
     covered: usize,
-) -> Result<(HashMap<usize, Vec<JsValue>>, Vec<JsString>), CallbackError> {
+) -> Result<AttachmentPlacement, CallbackError> {
     let mut placed: HashMap<usize, Vec<JsValue>> = HashMap::new();
     let mut skipped = Vec::new();
     for item in carried {
@@ -455,7 +457,7 @@ pub fn tail_attachments(
     kept: &[JsValue],
     messages: &[JsValue],
     covered: usize,
-) -> Result<(HashMap<usize, Vec<JsValue>>, Vec<JsString>), CallbackError> {
+) -> Result<AttachmentPlacement, CallbackError> {
     let kept_ids: HashSet<_> = kept
         .iter()
         .filter(|record| record.get("attachment").is_some())
