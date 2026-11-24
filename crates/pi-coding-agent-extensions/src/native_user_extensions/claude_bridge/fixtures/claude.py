@@ -152,6 +152,15 @@ elif text == "[Your context was compacted. What precedes this is a summary plus 
 elif text == "short-unowned":
     assert not any(arg.startswith("--resume=") for arg in args), args
     answer("short caller", "short-msg")
+elif text == "tool-then-error":
+    event({"type": "message_start", "message": {"id": "failed-tool-msg"}})
+    event({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tool-read", "name": "mcp__custom-tools__read", "input": {"path": "notes.txt"}}})
+    event({"type": "content_block_stop", "index": 0})
+    event({"type": "message_delta", "delta": {"stop_reason": "tool_use"}})
+    event({"type": "message_stop"})
+    with open(".fixture-tool-query-error", "w", encoding="utf-8") as marker:
+        marker.write("failed")
+    send({"type": "result", "subtype": "success", "is_error": True, "result": "API Error: Connection reset"})
 elif text == "assert-preserved-native":
     assert "--resume=11111111-1111-4111-8111-111111111111" in args, args
     answer("preserved", "preserved-msg")

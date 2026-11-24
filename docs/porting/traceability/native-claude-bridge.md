@@ -49,6 +49,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite, denial and frozen state-wire tests | None found |
 | `session-mirror.ts` | `sessions.rs`, `provider.rs`, `ownership.rs`; reuse/rebuild, per-session isolation, association, rewrite, cleanup and bidirectional JSONL tests | None found |
 | `session-verify.ts` | `session_verify.rs`, `sessions.rs`; current-pin frozen warning cases and debug/UI/diagnostic fan-out tests | None found |
+| `stream-dispatch.ts` | `provider.rs`, `prompt.rs::tool_result_continuation`; `integration_tests.rs::claude_bridge_unowned_tool_results_continue_with_a_fresh_query`, `claude_bridge_deferred_tool_failure_returns_without_relaunching`, and `claude_bridge_fresh_query_clears_a_stale_tool_failure` cover fresh continuation, deferred error delivery, process lifetime, no relaunch, and stale-entry clearing | None found |
 | `shape-trace.ts` | Not present in frozen pin; removed by `43fec9bc7` | No active module or logging behavior to port |
 | `skills.ts` | `prompt_capture.rs::render_skills`; coding-agent formatter and MCP read-name projection test | None found |
 | Historical `transcript.ts` (not in frozen 258073c32 bridge source or ext-a lane) | No current extension module; provider accepts the host's typed `Context` directly | No separate transcript parser/ingress delta in the active pin; see proof below |
