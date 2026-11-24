@@ -67,6 +67,7 @@ const BUILT_IN_COMPACTION_DISABLED_MESSAGE: &str =
 const DUPLICATE_TURN_GUARD_PROMPT: &str =
     "You repeated the same response. Stop looping. Call `end_turn` with a concise reason describing the current state.";
 const THINKING_PHASE_TIMEOUT_MS: f64 = 20.0 * 60.0 * 1000.0;
+const SUPERVISOR_APPROVAL_TIMEOUT_MS: f64 = 5.0 * 60.0 * 1000.0;
 const RUNTIME_MAILBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const RUNTIME_MAILBOX_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -2542,7 +2543,7 @@ impl AgentSession {
                                 payload,
                                 project_id,
                                 sender_session_id: session.session_id(),
-                                timeout_ms: 30_000.0,
+                                timeout_ms: SUPERVISOR_APPROVAL_TIMEOUT_MS,
                                 signal: None,
                                 max_attempts: None,
                                 poll_interval_ms: None,
