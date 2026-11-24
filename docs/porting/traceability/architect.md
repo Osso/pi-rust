@@ -53,6 +53,10 @@ Re-pin `4f9e6f8a4` → `258073c32`: `runArchitectService` no longer selects the 
 | `openArchitectSession` | prepare the resident file, open existing or create fixed-id session | `open_architect_session`; shared prepared-resident/session-manager proofs |
 | `runArchitectService` | HOME nullish cwd, resident open, auth.json + models.json registry, exact sol lookup/error, mailbox callbacks + bwrap + spec/gate/prompt extension, observer role/default Main rules/excluded tools/high thinking, console and signal lifecycle | `run_architect_service`; whole wiring audit plus existing console-server/request-cycle tests and `architect_service_uses_the_default_main_rules_scope` |
 
+## Re-pin 258073c32 proof
+
+RED before the service change: the new rules-scope test loaded `shared rule` + `architect rule` under the old explicit `RulesScope::Architect`, instead of the expected Main rules (`/tmp/pi-rust-repin2/cli/logs/red-architect-rules-scope.log`). After removing that override, `cargo test -p pi-coding-agent --test architect` passed 21/21, including the Main-scope sentinels, restricted-tool gate, and prompt assertions. `cargo clippy -p pi-coding-agent --all-targets -- -D warnings` passed. The Rust system prompt equals the pinned TypeScript literal exactly (1,859 characters). **UNVERIFIED-host:** the TS oracle was not run because this host has Node v26.13.0, not required v26.11.1.
+
 ## Successor proof
 
 Audited the entire main module, including FIFO prompt drain/abort ordering, queue wake/interval behavior, metadata attachment/archive/store restore, Number/safe-integer request completion, exact global-tool block reasons, stop idempotence and 5s force exit. The parent now supplies the frozen AuthStorage/ModelRegistry SDK service wiring; the former ModelRuntime blocker is gone. Current `AgentSession::abort` has no Err branch, so the stop callback cannot lose a returned failure on the frozen runtime path.
