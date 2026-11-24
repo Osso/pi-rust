@@ -10,6 +10,8 @@ mod extension_sends;
 mod headless_lifecycle;
 #[path = "agent_session_html_renderers.rs"]
 mod html_renderers;
+#[path = "agent_session_interrupt.rs"]
+mod interrupt;
 use crate::shared_image_fixtures as image_fixtures;
 #[path = "support/idle_compaction_restart.rs"]
 mod idle_compaction_restart;
