@@ -47,7 +47,7 @@ pub fn supervisor_response_parameters() -> Value {
             "answers": {
                 "type": "object",
                 "patternProperties": {
-                    "^(.*)$": {
+                    "^.*$": {
                         "type": "object",
                         "properties": {
                             "answer": string_property("The answer: an option label, comma-separated labels, or free text."),
