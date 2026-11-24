@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 553, `gap` 23, `partial` 11, `todo` 259.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 554, `gap` 23, `partial` 11, `todo` 258.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -379,7 +379,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-memory-session-end/src/index.ts` | 64 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/claude_memory_session_end.rs` | Re-pin 258073c32 audit: TS child.pid guard maps to Rust's synchronous spawn result; success and spawn-error tests cover both native outcomes; Detached index-file launch, pi-index.log messages, spawn-failure logging, unpersisted-session skip; unit + integration tests; re-pin proof uses Rust spawn's synchronous success/error boundary. |
 | `coding-agent/extensions/codex-daybreak/src/index.ts` | 136 | — | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_daybreak.rs` | Re-pin: restore from full reverse session history; keep Daybreak restricted to its three Codex providers. The 14-case differential and reopened compacted-history test pass. [map](traceability/codex-daybreak.md). |
 | `coding-agent/extensions/codex-fast/src/index.ts` | 155 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_fast/mod.rs` | Re-pin: custom non-built-in `openai-responses` providers and full reverse-history restore. The 14-case differential, provider/API matrix, and reopened compacted-history test pass. [map](traceability/codex-fast.md). |
-| `coding-agent/extensions/codex-image-generation/src/index.ts` | 221 | 22 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_image_generation/mod.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_image_generation/mod.rs`; Whole-module 4f9e6f8a4 audit; frozen helper/execute, behavioral, and abort-lifetime tests pass; team image model gate restored. [traceability](traceability/codex-image-generation.md), [proof](bundled-ext-b-proof.md). |
+| `coding-agent/extensions/codex-image-generation/src/index.ts` | 221 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_image_generation/mod.rs` | Re-pin: non-Codex sessions select an authenticated configured Codex default, then the first available enabled Codex model; no match returns the exact setup hint. Behavioral selection tests and hosted-tools differential pass. [traceability](traceability/codex-image-generation.md), [proof](bundled-ext-b-proof.md). |
 | `coding-agent/extensions/codex-usage/src/account-usage.ts` | 231 | — | todo | — | new on master |
 | `coding-agent/extensions/codex-usage/src/codex-usage.ts` | 377 | — | todo | — | new on master |
 | `coding-agent/extensions/codex-usage/src/deepseek-usage.ts` | 278 | — | todo | — | new on master |
