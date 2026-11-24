@@ -9,7 +9,7 @@ Model tool arguments and runtime routing follow frozen `extensions/agents-core/s
 - [x] Reject blank toHost, remote host without target session, and unknown local sessions before producing mailbox rows.
 - [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
 - [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
-- [ ] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
+- [x] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
 - [ ] Reject main/supervisor routing to known local sessions with only child listeners.
 
 ## How it works

@@ -6,6 +6,7 @@ Whole55-line current-pin audit2026-10-25 against frozen [4f9e6f8a4](../source-lo
 |---|---|
 | `createRuntimeMailboxUserMessage`: text block then images, input source, current timestamp | `runtime_mailbox_user_message`; user-role/content/inputSource construction audited; real prompt/steer use, reciprocal User JSONL and existing image/prompt tests |
 | `deliverClaimedRuntimeMailboxMessages`: ordered intercept and immediate acceptance | `accept_intercepted_mailbox_messages`; actual source helper/native AgentSession all-handled and mixed two-message cases observe durable first receipt before second interceptor |
+| `hasPendingRuntimeMailboxMessage`: reports an eligible pending row without claiming or delivering it | `has_pending_runtime_mailbox_message` reuses the same eligible-candidate scan; AgentSession filters for `steer` with checkpoint other than `WhenWaiting` |
 | no remaining prompt messages →false | all-handled case has two receipts, no user prompt, no claimed rows left |
 | formatted unhandled batch joined by two newlines | mixed case compares the complete frozen prompt with actual faux user input; intercepted body is absent |
 | steer before durable acceptance →true | native steering test persists actual queued user message once, updates store and completes lifecycle; source order/return audited literally |
@@ -15,6 +16,12 @@ Whole55-line current-pin audit2026-10-25 against frozen [4f9e6f8a4](../source-lo
 
 `agent_session_runtime_mailbox`11/11 PASS atd7c587b52 (`/tmp/storage3-mailbox-delivery-green.log`), including new source/native interceptor2 scenarios and existing prompt/steering/tool/finalizer boundaries. Source callback-order fixture executes the real frozen module with a real private manager/JSONL and caller-supplied messages; it is not canonical-row ownership proof. Separate [acceptance reciprocal fixtures](runtime-mailbox-acceptance.md) prove real producer/claim/delete ownership in both directions.
 
-The 82-line [acceptance module](runtime-mailbox-acceptance.md), complete-record [receipt scanner](runtime-mailbox-transcript.md) and canonical CAS functions remain their own authorities. Whole AgentSession/control-store acceptance is not claimed. No production correction or new carrier/API was needed in this audit. Protected strict fixture types and Biome pass; warning-mode scoped Clippy has zero changed-line diagnostics. Manual changed-line readability review completed; numerical metrics unavailable.
+The 82-line [acceptance module](runtime-mailbox-acceptance.md), complete-record [receipt scanner](runtime-mailbox-transcript.md) and canonical CAS functions remain their own authorities. Whole AgentSession/control-store acceptance is not claimed. The 2026-10-25 audit needed no production correction; the re-pin slice below ports an existing frozen export, not a new semantic carrier. Protected strict fixture types and Biome passed for the earlier slice; numerical metrics were unavailable.
+
+## Re-pin caller-side pending-steer detachment (258073c32)
+
+VERIFIED source audit: frozen `agent-session.ts:2756–2818` calls `hasPendingRuntimeMailboxMessage` only while streaming without a delivery checkpoint. It requires a running detach handle and a control-DB path, and filters for `kind === "steer"` with `targetCheckpoint !== "when_waiting"`. It calls `detachAll()` but returns `false`; the mailbox row stays pending until a later valid checkpoint.
+
+Rust exports `has_pending_runtime_mailbox_message` from `session_control_db::mailbox`, reusing the non-mutating eligible-candidate reader. `AgentSession::detach_running_tools_for_pending_steer` calls the existing detach registry and keeps the no-checkpoint return. `agent_session_runtime_mailbox` passes 14/14, including the pending-row/no-delivery case and the `when_waiting` exclusion. Scoped Clippy passes for `pi-coding-agent-storage`, `pi-coding-agent-core`, and that test target. Manual changed-line readability review found no violations; `rust-code-analysis-cli` is unavailable.
 
 Gap: adversarial typed inputs, exceptional OS/fsync faults and runtime races follow current parity exclusions; no new fault-carrier or scheduling emulation.
