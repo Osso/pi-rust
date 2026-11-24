@@ -298,7 +298,7 @@ async fn shows_pull_request_between_branch_and_session_name() {
         theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
     });
     let line = &footer.render(160)[0];
-    assert!(line.contains(&hyperlink("#41208", "https://github.com/earendil-works/pi/pull/41208")));
+    assert!(line.contains(hyperlink("#41208", "https://github.com/earendil-works/pi/pull/41208")));
     assert_eq!(
         strip_ansi(line),
         JsString::from("/tmp/project (main) #41208 ✓ 4 ○ 1 • deploy check")
@@ -330,7 +330,7 @@ async fn pull_request_colors_states_and_omits_zero_check_groups() {
         theme: Arc::clone(&theme),
     });
     let line = &footer.render(160)[0];
-    assert!(line.contains(&theme.fg(ThemeColor::Error, hyperlink("#41208", url))));
+    assert!(line.contains(theme.fg(ThemeColor::Error, hyperlink("#41208", url))));
     assert!(line.contains(theme.fg(ThemeColor::Error, "✗ 2")));
     assert!(!line.contains("✓"));
     assert!(!line.contains("○"));
@@ -355,7 +355,7 @@ async fn pull_request_colors_states_and_omits_zero_check_groups() {
         theme: Arc::clone(&theme),
     });
     let line = &footer.render(160)[0];
-    assert!(line.contains(&theme.fg(ThemeColor::Accent, hyperlink("#41208", url))));
+    assert!(line.contains(theme.fg(ThemeColor::Accent, hyperlink("#41208", url))));
     assert!(line.contains(theme.fg(ThemeColor::Success, "✓ 4")));
     assert!(!line.contains("○"));
     assert!(!line.contains("✗"));
