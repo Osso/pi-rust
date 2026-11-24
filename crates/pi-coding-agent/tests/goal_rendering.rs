@@ -2,8 +2,12 @@ use crate::shared_bundled as bundled;
 use crate::shared_extensions as support;
 use crate::shared_oracle as oracle;
 
-use pi_coding_agent::bundled_extensions::goal::rendering::supervisor_status_entry_renderer;
-use pi_coding_agent::core::extensions::types::EntryRenderOptions;
+use pi_coding_agent::bundled_extensions::goal::rendering::{
+    render_supervisor_message, supervisor_status_entry_renderer,
+};
+use pi_coding_agent::core::extensions::types::{
+    CustomMessageContent, CustomMessageValue, EntryRenderOptions, MessageRenderOptions,
+};
 use pi_coding_agent::core::session_manager::CustomEntry;
 use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme};
 use pi_coding_agent::utils::ansi::strip_ansi;
@@ -19,6 +23,26 @@ fn theme() -> Theme {
         .map(|key| (JsString::from(*key), ColorValue::Text("#808080".into())))
         .collect::<Vec<_>>();
     Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap()
+}
+
+#[test]
+fn supervisor_message_rendering_has_no_horizontal_gap_after_the_label() {
+    let message = CustomMessageValue {
+        custom_type: "supervisor".into(),
+        content: CustomMessageContent::Text("body".into()),
+        display: true,
+        details: None,
+        timestamp: 1.0,
+    };
+    let component = render_supervisor_message(&message, &MessageRenderOptions { expanded: false }, &theme()).unwrap();
+    let rendered = component
+        .borrow_mut()
+        .render(100)
+        .iter()
+        .map(strip_ansi)
+        .collect::<Vec<_>>();
+    assert_eq!(rendered.len(), 1);
+    assert!(rendered[0].contains("[Supervisor]body"), "{rendered:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]

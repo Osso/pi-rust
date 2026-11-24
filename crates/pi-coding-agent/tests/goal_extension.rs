@@ -512,6 +512,7 @@ fn presents_goal_status_and_system_block() {
         paused_at: None,
         pause_reason: None,
         review_evidence: None,
+        mission: None,
     };
     assert_eq!(goal_footer_status(&goal), "goal: ship it");
     assert_eq!(goal_startup_message(&goal), "Active goal: ship it");
@@ -520,6 +521,14 @@ fn presents_goal_status_and_system_block() {
         goal_system_block(&goal),
         "<goal>\nLong-running objective: ship it\n(set on main at 2026-01-01T00:00:00.000Z)\nContinuation turns used: 3\n\nKeep working toward this objective across turns until it is achieved.\nWhen it is achieved, call the manage_goal tool with action \"complete\".\nDo not call manage_goal with action set for this objective; it is already active.\nIf you cannot make further progress, say what is blocking it rather than stopping silently.\n</goal>"
     );
+    let mission = Goal {
+        mission: Some(true),
+        ..goal.clone()
+    };
+    let mission_block = goal_system_block(&mission);
+    assert!(mission_block.contains("It is never complete; only the user stops it."));
+    assert!(mission_block.contains("Keep choosing and doing the next useful work toward it across turns."));
+    assert!(!mission_block.contains("action \"complete\""));
     let paused = Goal {
         paused_at: Some("2026-01-02T00:00:00.000Z".to_owned().into()),
         pause_reason: None,
@@ -714,6 +723,9 @@ async fn session_start_restores_the_latest_mission_history_entry() {
     )
     .await;
     lock_session_manager(&harness.session)
+        .append_custom_entry(&"mission".into(), Some(json!({"objective": "older objective"})))
+        .unwrap();
+    lock_session_manager(&harness.session)
         .append_custom_entry(&"mission".into(), Some(json!({"objective": "maintain the compiler"})))
         .unwrap();
 
@@ -867,6 +879,106 @@ async fn mission_history_restores_from_a_compacted_reopened_transcript() {
         restarted.stored_goal().expect("mission restored into goal").objective,
         "maintain the compiler"
     );
+}
+
+#[tokio::test]
+async fn restored_mission_does_not_replace_a_running_working_goal() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let session_dir = JsString::from(directory.path().join("sessions").display().to_string());
+    std::fs::create_dir_all(session_dir.to_utf8().unwrap()).unwrap();
+    let mut manager = SessionManager::create(&cwd.clone().into(), Some(&session_dir), None).unwrap();
+    manager.append_message(assistant_message("start", "stop")).unwrap();
+    manager
+        .set_session_goal_json(
+            &r#"{"objective":"Ship the parser","branch":"main","createdAt":"2026-11-24T00:00:00.000Z","continuationTurns":0}"#.into(),
+        )
+        .unwrap();
+    manager
+        .append_custom_entry(&"mission".into(), Some(json!({"objective": "maintain the compiler"})))
+        .unwrap();
+    manager.persist_for_recovery().unwrap();
+    let decision = GoalSupervisorResponse::Continue {
+        display_id: None,
+        instructions: "continue".to_owned().into(),
+        reason: "work remains".to_owned().into(),
+    };
+    let reopened = SessionManager::open(
+        &manager.get_session_file().cloned().expect("session path"),
+        Some(&session_dir),
+        None,
+    )
+    .unwrap();
+    let restarted = harness_with_session(cwd, decision, reopened).await;
+
+    restarted.run_session_start().await;
+
+    let goal = restarted.stored_goal().expect("working goal remains active");
+    assert_eq!(goal.objective, "Ship the parser");
+    assert_eq!(goal.mission, None);
+}
+
+#[tokio::test]
+async fn completion_wait_prevents_idle_review_from_replacing_its_report() {
+    let harness = harness(
+        "completion-wait-agent-end",
+        GoalSupervisorResponse::Wait {
+            display_id: None,
+            reason: "deployment is still rolling out".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    harness.run_agent_start().await;
+    harness
+        .run_tool(json!({"action": "complete", "completionReport": "Parser shipped and tested."}))
+        .await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 1);
+
+    harness
+        .run_agent_end(vec![assistant_message("done for now", "stop")])
+        .await;
+
+    assert_eq!(
+        harness.review_payloads.lock().unwrap().len(),
+        1,
+        "agent_end must leave the scheduled completion review in place"
+    );
+}
+
+#[tokio::test]
+async fn manage_goal_clear_and_pause_return_to_running_mission() {
+    let cleared = harness(
+        "mission-after-tool-clear",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    assert!(cleared.run_named_command("mission", "set maintain the compiler").await);
+    cleared.run_tool(json!({"action": "clear"})).await;
+    assert_eq!(cleared.stored_goal().unwrap().objective, "maintain the compiler");
+    assert_eq!(cleared.stored_goal().unwrap().mission, Some(true));
+
+    let paused = harness(
+        "mission-after-tool-pause",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    assert!(paused.run_named_command("mission", "set maintain the compiler").await);
+    paused
+        .run_tool(json!({"action": "pause", "reason": "Need the user to decide."}))
+        .await;
+    let goal = paused.stored_goal().expect("mission remains active");
+    assert_eq!(goal.objective, "maintain the compiler");
+    assert_eq!(goal.mission, Some(true));
+    assert!(goal.paused_at.is_none());
 }
 
 #[tokio::test]

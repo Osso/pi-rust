@@ -102,9 +102,9 @@ async fn goal_scheduling_review_timeout_wins_over_a_live_agent_wait() {
     assert_eq!(
         *events.lock().unwrap(),
         ["list_agents", "waiting", "wait_agent"],
-        "frozen review delay is 25 minutes, not the old five"
+        "a five-minute wait must not trigger the 55-minute review"
     );
-    tokio::time::advance(std::time::Duration::from_secs(1200)).await;
+    tokio::time::advance(std::time::Duration::from_secs(3000)).await;
     tokio::task::yield_now().await;
     tokio::task::yield_now().await;
     assert_eq!(
@@ -341,7 +341,7 @@ async fn goal_completion_scheduling_decision_matrix_matches_frozen() {
                 complete.lock().unwrap().push(json!("complete"));
                 Ok(())
             }),
-            on_continue: Arc::new(move |instructions, id| {
+            on_continue: Arc::new(move |_, instructions, id| {
                 continued.lock().unwrap().push(json!(["continue", instructions, id]));
                 Ok(())
             }),
@@ -372,7 +372,7 @@ async fn goal_completion_scheduling_decision_matrix_matches_frozen() {
             .await
             .unwrap();
         tokio::task::yield_now().await;
-        tokio::time::advance(std::time::Duration::from_secs(1500)).await;
+        tokio::time::advance(std::time::Duration::from_secs(3300)).await;
         for _ in 0..20 {
             tokio::task::yield_now().await;
         }
@@ -469,7 +469,7 @@ async fn goal_agent_end_cancellation_and_deferred_paths_match_frozen() {
             ctx,
             scheduler: scheduler.clone(),
             empty_response_scheduler: create_empty_response_scheduler(EmptyResponseSchedulingOptions {
-                pi: api,
+                start_goal_work: Arc::new(|_| Ok(())),
                 is_same_running_goal: Arc::new(|_, _: Goal| Ok(true)),
             }),
             apply_decision: apply,

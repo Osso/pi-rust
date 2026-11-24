@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError};
 
 const PENDING_DECISION_RETRY_DELAY_MS: u64 = 1_000;
-const WAIT_REVIEW_DELAY_MS: u64 = 25 * 60 * 1_000;
+const WAIT_REVIEW_DELAY_MS: u64 = 55 * 60 * 1_000;
 
 pub type TerminalTurn = Vec<AgentMessage>;
 
@@ -150,6 +150,28 @@ where
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(epochs.get(&session_id).copied().unwrap_or(0) == epoch)
+    }
+
+    pub fn has_scheduled_work(&self, session_id: &JsString) -> bool {
+        let has_review_timer = self
+            .inner
+            .wait_review_timers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session_id);
+        let is_waiting_for_agents = self
+            .inner
+            .wait_controllers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session_id);
+        let has_deferred_decision = self
+            .inner
+            .pending_decision_timers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session_id);
+        has_review_timer || is_waiting_for_agents || has_deferred_decision
     }
 
     pub fn clear_session(&self, session_id: &JsString) {

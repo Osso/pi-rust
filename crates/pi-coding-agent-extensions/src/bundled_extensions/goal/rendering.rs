@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
 use pi_tui::components::r#box::BoxComponent;
-use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::{StyleFn, Text};
 use pi_tui::tui::{Component, ComponentRef};
 
@@ -66,7 +65,6 @@ impl SupervisorStatusComponent {
             0,
             0,
         ))));
-        self.container.add_child(Rc::new(RefCell::new(Spacer::new(1))));
         self.container
             .add_child(Rc::new(RefCell::new(Text::new((self.styles.message)(message), 0, 0))));
         self.countdown = self.deadline_ms.map(|deadline| {
@@ -312,7 +310,7 @@ fn create_status_component(
         message: Rc::new(move |text: &JsString| message_theme.fg(ThemeColor::CustomMessageText, text.clone())),
     };
     let mut component = SupervisorStatusComponent {
-        container: BoxComponent::new(1, 1, Some(styles.background.clone())),
+        container: BoxComponent::new(1, 0, Some(styles.background.clone())),
         countdown: None,
         countdown_label: JsString::default(),
         deadline_ms: None,
@@ -337,7 +335,7 @@ pub fn render_supervisor_message(
     let message_theme = theme.clone();
     let mut container = BoxComponent::new(
         1,
-        1,
+        0,
         Some(Rc::new(move |text: &JsString| {
             background_theme.bg(ThemeBg::CustomMessageBg, text.clone())
         })),
@@ -347,7 +345,6 @@ pub fn render_supervisor_message(
         0,
         0,
     ))) as ComponentRef);
-    container.add_child(Rc::new(RefCell::new(Spacer::new(1))) as ComponentRef);
     container.add_child(Rc::new(RefCell::new(Text::new(
         message_theme.fg(ThemeColor::CustomMessageText, supervisor_instruction_body(&content)),
         0,

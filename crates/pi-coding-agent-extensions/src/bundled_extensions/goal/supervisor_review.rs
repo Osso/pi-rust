@@ -14,9 +14,7 @@ use crate::supervisor::project_resolver::{DEFAULT_SUPERVISOR_KB_DIR, resolve_sup
 use super::goal_types::{GoalReviewInput, GoalReviewKind, GoalSupervisorResponse, GoalSupervisorReview};
 use super::rendering::AppendSupervisorStatus;
 
-const GOAL_REVIEW_MAX_ATTEMPTS: u32 = 3;
-const GOAL_REVIEW_RETRY_DELAY_MS: f64 = 1_000.0;
-const GOAL_REVIEW_TIMEOUT_MS: i64 = 60_000;
+const GOAL_REVIEW_TIMEOUT_MS: i64 = 15 * 60_000;
 const WAITING_FOR_SUPERVISOR_STATUS: &str = "Waiting for Supervisor…";
 
 fn supervisor_review_error_reason(error: &HandlerError) -> JsString {
@@ -123,9 +121,9 @@ pub fn review_goal_with_resident_supervisor(
                 sender_session_id,
                 timeout_ms: GOAL_REVIEW_TIMEOUT_MS as f64,
                 signal: Some(controller.signal()),
-                max_attempts: Some(f64::from(GOAL_REVIEW_MAX_ATTEMPTS)),
+                max_attempts: None,
                 poll_interval_ms: None,
-                retry_delay_ms: Some(GOAL_REVIEW_RETRY_DELAY_MS),
+                retry_delay_ms: None,
                 retry_jitter_ratio: None,
             })
             .await
