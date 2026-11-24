@@ -408,7 +408,7 @@ pub fn compacted_session_with_custom_entry(
                     if &custom.custom_type == custom_type
             )
         }),
-        "compacted test session must retain {custom_type} in full history; entries: {history:?}"
+        "compacted test session must retain {custom_type:?} in full history; entries: {history:?}"
     );
     Arc::new(Mutex::new(reopened))
 }
