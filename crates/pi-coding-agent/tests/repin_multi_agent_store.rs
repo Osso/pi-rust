@@ -122,14 +122,31 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
     let mut source_empty_parent = explore_consultation_agent("source-empty", "running", 1, &now);
     source_empty_parent.parent_id = Some("".into());
     source_empty_parent.origin = None;
+    let native_agent = explore_consultation_agent("native-written", "running", 1, &now);
+    let mut native_empty_parent = explore_consultation_agent("native-empty", "running", 1, &now);
+    native_empty_parent.parent_id = Some("".into());
+    native_empty_parent.origin = None;
+    let mut control_db_source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    for (agent_id, agent) in [
+        ("source-written", &source_agent),
+        ("source-empty", &source_empty_parent),
+        ("native-written", &native_agent),
+        ("native-empty", &native_empty_parent),
+    ] {
+        call(
+            &mut control_db_source,
+            "bootstrapMultiAgentAgent",
+            json!([session.db.clone(), session.path.clone(), agent_id, agent]),
+        );
+    }
     let response = source.request(&json!({
         "id": 21,
         "now": now.clone(),
         "steps": [
-            {"op":"probeRestoreListeners","args":[session.db.clone(),session.path.clone(),source_agent,terminal_agent]},
+            {"op":"probeRestoreListeners","args":[session.db.clone(),session.path.clone(),source_agent.clone(),terminal_agent]},
             {"op":"contactParent","args":["source-written",{"body":"source attached request"}]},
             {"op":"getAgent","args":["source-written"]},
-            {"op":"publishLifecycleCoordinatorSnapshot","args":[source_empty_parent]},
+            {"op":"publishLifecycleCoordinatorSnapshot","args":[source_empty_parent.clone()]},
             {"op":"contactParent","args":["source-empty",{"body":"source empty-parent request"}]}
         ]
     }));
@@ -154,9 +171,6 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
         .find(|message| message.from_agent_id == "source-empty")
         .unwrap();
     assert_eq!(source_empty_contact.to_agent_id, "");
-    native
-        .publish_lifecycle_coordinator_snapshot(&explore_consultation_agent("native-written", "running", 1, &now))
-        .unwrap();
     let native_contact = native
         .contact_parent(
             &"native-written".into(),
@@ -171,12 +185,6 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
         panic!("expected attached contact to route to the main thread");
     };
     assert_eq!(message.to_agent_id, "main");
-    let mut native_empty_parent = explore_consultation_agent("native-empty", "running", 1, &now);
-    native_empty_parent.parent_id = Some("".into());
-    native_empty_parent.origin = None;
-    native
-        .publish_lifecycle_coordinator_snapshot(&native_empty_parent)
-        .unwrap();
     let native_empty_contact = native
         .contact_parent(
             &"native-empty".into(),
@@ -191,7 +199,6 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
         panic!("expected an empty parent ID to remain an empty target");
     };
     assert_eq!(message.to_agent_id, "");
-    let mut control_db_source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let state = call(
         &mut control_db_source,
         "readMultiAgentState",
