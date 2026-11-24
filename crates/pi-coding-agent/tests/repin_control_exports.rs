@@ -208,7 +208,7 @@ fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() 
     assert_eq!(rust_health.pid, None);
     assert_eq!(
         rust_health.check_status,
-        crate::core::session_health::SessionCheckStatus::Dead
+        pi_coding_agent::core::session_health::SessionCheckStatus::Dead
     );
 
     register_runtime_mailbox_listener(
@@ -253,7 +253,7 @@ fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() 
     assert_eq!(rust_health.pid, None);
     assert_eq!(
         rust_health.check_status,
-        crate::core::session_health::SessionCheckStatus::Dead
+        pi_coding_agent::core::session_health::SessionCheckStatus::Dead
     );
 }
 #[test]
