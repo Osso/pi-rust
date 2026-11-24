@@ -22,7 +22,7 @@ use crate::core::extensions::types::{
     infallible_render_result,
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
-use crate::core::session_manager::{SessionEntry, SessionManager};
+use crate::core::session_manager::SessionEntry;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 
 const DEFAULT_LIMIT: usize = 20;
@@ -638,14 +638,9 @@ impl HistorySearchSource {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|cause| ToolError::new(cause.message())),
             HistorySession::Parent(path) => {
-                let manager =
-                    SessionManager::open_read_only(path, None).map_err(|cause| ToolError::new(cause.message()))?;
-                crate::core::session_history::read_session_history_reverse(
-                    manager.get_branch(None),
-                    manager.get_session_file().cloned(),
-                )
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|cause| ToolError::new(cause.message()))
+                crate::core::session_history::read_session_file_history_reverse(path.clone())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|cause| ToolError::new(cause.message()))
             }
         }
     }

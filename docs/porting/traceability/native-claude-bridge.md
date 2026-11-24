@@ -7,12 +7,16 @@ Audit baseline: `c4bc63836`. This is an implementation/proof inventory, **not cu
 
 **VERIFIED:** Upstream commit `58f4991657c0b5143f0fcea7925a442500838c34` removed AskClaude before the active pin; the native-only implementation, config, tests and feature documentation are omitted.
 
+## MCP wire proof (2026-11-24)
+
+The pinned `mcp-server.ts` runs through the installed MCP SDK in `oracle/claude-bridge-mcp-oracle.ts`. The native test compares the SDK-written initialize, tools/list, tools/call and error values with `provider.rs` output, then replays native JSON-RPC responses through the SDK client parser. This covers both directions without a live Claude process or credentials. The source SDK augments the requested `{tools:{}}` capability with `listChanged:true`; native initialize output now matches that frozen value. Object-schema failures, unknown tools, missing `claudecode/toolUseId`, content/isError projection and exact UTF-16 error text are asserted. Cancellation still attempts source-worded replies before close without waiting for transport acknowledgment, matching the source close boundary.
+
 ## Cancellation follow-up
 
 - Provider protocol operations (initialize, prompt/steer/control writes, reads and close) are under one abort boundary. Session shutdown/discard has a separate reason-bearing wakeup, so it also interrupts blocked writes. Offline tests fill the tools/list reply pipe, then abort or shut down and assert stream settlement plus child reaping.
 - Isolated summaries retain child ownership outside their cancellable protocol futures and await reaping on cancellation/errors. Tests stall initialization and return an error while the CLI stays alive.
 - Quota rechecks check cancellation after the response and do not publish new account evidence from a cancelled probe. Provider output uses Aborted, not Error, and retains the cancellation error text. The injected HTTP test compares account state before and after that boundary.
-- Parked MCP calls drain in insertion order with plain-text reason replies on abort, shutdown, discard and normal/error end. Queued results are cleared. The source resolves promises before close without waiting for transport delivery; native attempts the equivalent writes without allowing a blocked pipe to delay reaping. Exact reply-value/queue tests complement the fake-process lifetime tests. Full bidirectional MCP proof remains open.
+- Parked MCP calls drain in insertion order with plain-text reason replies on abort, shutdown, discard and normal/error end. Queued results are cleared. The source resolves promises before close without waiting for transport delivery; native attempts the equivalent writes without allowing a blocked pipe to delay reaping. Exact reply-value/queue tests complement the fake-process lifetime tests. The bidirectional handshake proof is recorded above; teardown still does not await transport acknowledgment.
 
 The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-session-io contracts are implemented natively.
 
@@ -20,29 +24,46 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 
 | Source module | Native representation and evidence | Remaining work |
 |---|---|---|
-| `account-profiles.ts` | `account_profiles.rs`, `account_state.rs`; migration, canonical refresh writes, denial/recovery merge and frozen TS bidirectional state-file test | Authentication tracing; credential freshness tie cases need dedicated native proof |
-| `account-recheck.ts` | `usage.rs::UsageService::recheck`, `provider.rs::prepare_account_launch`; offline capacity/retry tests | Cancellation while a usage HTTP call or refresh process is pending |
-| `agents-md.ts` | `prompt_capture.rs::project_context`; exact context/rules projection tests | None found in formatter |
-| `attachments.ts` | `native_prefix.rs::tail_attachments`; attachment-chain and persisted-record tests | Warning surface is stderr rather than source debug log |
+| `account-profiles.ts` | `account_profiles.rs`, `account_state.rs`; migration, canonical refresh writes, denial/recovery merge and frozen TS bidirectional state-file test | None found in the current pin |
+| `account-recheck.ts` | `usage.rs::UsageService::recheck`, `provider.rs::prepare_account_launch`; cancellation, recovery and exact exhausted-error tests | None found |
+| `agents-md.ts` | `prompt_capture.rs::project_context`; exact ordered context/rules projection test | None found |
+| `attachments.ts` | `native_prefix.rs::tail_attachments`; frozen bidirectional attachment-chain, queued-steer, joined-turn, changed/missing/orphan proof | None found |
 | `auth-trace.ts` | No native trace writer | Full private trace format, metadata fingerprints, deduplication and stderr classification |
-| `claude-usage.ts` | `usage.rs`; synchronous event claims, sequential accounts, bounded HTTP retry and idle-refresh fake-process tests | Request-context notification/sendMessage end-to-end proof and cancellation propagation |
-| `config.ts` | `config.rs`; merge, notice persistence and malformed-config preservation tests | First-query notice integration; precise parser/I/O diagnostic wording is not proven |
+| `bundled-runtime.ts` | `provider.rs::executable_path`; configured path and installed SDK package discovery | Source Bun-compiled `<executable-dir>/claude/claude[.exe]` layout has no evidenced Rust distribution equivalent |
+| `account-runtime.ts` | `provider.rs`, `usage.rs`, `account_state.rs`; selection/retry, quota classification, usage listener and context-window logging tests | None found |
+| `claude-usage.ts` | `usage.rs`; frozen bidirectional HTTP/report proof, bounded retry, refresh, cancellation and sanitized-error tests | None found |
+| `config.ts` | `config.rs`, `startup_notice.rs`; frozen bidirectional config/notice bytes, merge and malformed-file tests | None found |
 | `convert.ts` | `convert.rs`; frozen message conversion fixtures, parallel-result hoist and image tests | Dropped-content debug accounting |
-| `extract-tool-results.ts` | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content`; `claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs`; `claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_error` | Content normalization, empty `toolCallId` warning/ignore, and out-of-call-order response dispatch have behavior tests; full MCP handshake proof remains under `mcp-server.ts` |
+| `extract-tool-results.ts` | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content`; `claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs`; `claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_error` | Content normalization, empty `toolCallId` warning/ignore, and out-of-call-order response dispatch have behavior tests; the handshake proof is closed under `mcp-server.ts` above |
 | `index.ts` | `mod.rs`, `provider.rs`, `process.rs`, `sessions.rs`, `summaries.rs`, `lifecycle.rs`; 53 offline bridge tests plus real-binary startup | See open requirements below |
-| `log-paths.ts` | No native log-path authority | Debug override and dynamic agent-dir paths |
-| `mcp-server.ts` | `provider.rs::control`, `mcp_result`, `send_mcp_response`; `claude_bridge_mcp_schema_validation_matches_source_for_null_and_whitespace_types`; fake-process tool-use-ID round trip | Full bidirectional MCP handshake matrix remains open. VERIFIED: cancellation sends source-worded handler replies before close but does not await transport acknowledgment; source close also does not guarantee receipt |
-| `models.ts` | `models.rs`; catalog/order/context/plan tests and real offline model listing | Model-specific effort/null suppression is covered by SDK subprocess tests; exact source name-word-boundary/locale ordering not proven |
-| `native-prefix.ts` | `native_prefix.rs`, `session_records.rs`, `sessions.rs`; frozen JSONL writer/readback and association tests | Source best-effort prior/association read errors differ from native explicit propagation |
+| `log-paths.ts` | `logging.rs::debug_path`, `logging.rs::diag`; dynamic path and diagnostic fan-out tests | None found |
+| `mcp-server.ts` | `provider.rs::control`, `mcp_result`, `mcp_response_frame`; object-schema validation before launch | `claude_bridge_mcp_wire_round_trips_with_frozen_typescript` proves initialize, tools/list, tools/call, unknown-tool, missing-ID and schema-error values against the pinned SDK in both directions; fake-process tool round trip and cancellation tests remain |
+| `models.ts` | `models.rs`; Fable 5.2 addition/upstream override, context gates, zero cost, locale ordering and `1M` word-boundary tests | None found |
+| `native-prefix.ts` | `native_prefix.rs`, `session_records.rs`, `sessions.rs`; frozen bidirectional prefix/attachment proof, torn-file and atomic-association tests | None found |
 | `pi-cwd-api.d.ts` | Native extension cwd and stream cwd fields | Declaration-only; no runtime code |
 | `prompt-capture.ts` | `prompt_capture.rs`; exact capture, inheritance, UTF-16, explicit unresolved error and approved user_rules tests | Diagnose/debug callback wiring; exhaustive rejection-error text fixture proof |
 | `prompt-stream.ts` | Native actor/channel and awaited process stdin writes; FIFO multi-steer test | Writes/control replies can block cancellation; failed-steer best-effort delivery/rebuild differs |
-| `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite and denial tests | Cross-instance serving ownership; rate-limit warning state; cancellation-safe settlement |
+| `query-state.ts` | `provider.rs::QueryActor`, `account_state.rs`; concurrent identical tool IDs, shutdown, rewrite, denial and frozen state-wire tests | None found |
 | `session-verify.ts` | No native post-write verification | Warning calculation, UI warning and diagnostic dump |
 | `shape-trace.ts` | No native shape trace writer | Private capped JSONL format, phases, ID filtering and I/O warnings |
-| `skills.ts` | `prompt_capture.rs::render_skills`; native/MCP/no-reader projection tests | None found in formatter |
+| `skills.ts` | `prompt_capture.rs::render_skills`; coding-agent formatter and MCP read-name projection test | None found |
 | Historical `transcript.ts` (not in frozen 258073c32 bridge source or ext-a lane) | No current extension module; provider accepts the host's typed `Context` directly | No separate transcript parser/ingress delta in the active pin; see proof below |
 | `usage.ts` | `stream.rs::update_usage`; partial-frame, reasoning and caller-supplied nonzero-cost model behavior tested | None identified in cost accounting |
+| `ui-state.ts` | `provider.rs::SharedUi`, `lifecycle.rs`; session-start binding and fake-process notification tests | None found |
+
+## Utility and rebuild proof (2026-11-24)
+
+The model audit found one missing re-pin row: `claude-fable-5-2` is a bridge catalog addition and a measured 1M model. Native now adds it only when pi-ai has no same-ID metadata, forwards `thinkingLevelMap.off = null`, and uses JavaScript word-boundary semantics for the display suffix. The shared skills formatters remain unchanged: the bridge already reaches the coding-agent formatter, as the frozen import requires.
+
+The rebuild audit found three semantic gaps in native prefix selection: consecutive pi user messages must compare as one newline-joined Claude prompt; Claude-native tool calls and their result-only records must be hidden while the following assistant text continues the same unit; queued-command attachments count as prompts when assigning file attachments. `oracle/claude-bridge-native-prefix-oracle.ts` compares both implementations in both directions, including exact UTF-16 file content and source skip wording. Config notice and merge files also round-trip through the frozen module in both directions.
+
+**VERIFIED gap:** `bundled-runtime.ts` resolves a Claude executable beside a Bun-compiled Pi binary. Native has configured-path and installed SDK package discovery, but no evidenced equivalent Rust asset layout. This remains a gap rather than an invented fallback.
+
+## Account and usage proof (2026-11-24)
+
+The account audit removed a native-only behavior: HTTP 429 during an exhausted-account recheck no longer queues a speculative inference attempt. Frozen `account-recheck.ts` records every failed probe and throws `ACCOUNTS_EXHAUSTED`; provider and isolated-summary launch now recheck once and select only from recovered evidence. Successful summary inference no longer rewrites recovery evidence. Organization-disabled subscription errors also no longer rotate accounts, matching `classifyAccountFailure`.
+
+`oracle/claude-bridge-usage-oracle.ts` compares native and frozen HTTP requests, retry delays, parsed quota windows and `/usage` report text. The account-state file now writes integer-millisecond `updatedAt`, matching `Date.now()`, and retains its existing frozen bidirectional read/write proof.
 
 ## Open requirements at baseline
 

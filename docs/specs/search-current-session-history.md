@@ -5,7 +5,7 @@
 ## What it must do
 
 ### Search sources and matches
-- [x] Search only the active branch of the current session or the direct parent's persisted session.
+- [x] Search only the active branch of the current session or the direct parent's persisted session. Parent search reads the file-owned leaf ancestry directly, without loading the parent into the child runtime.
 - [x] Require a persisted current session. Require child identity and a persisted parent session for parent search.
 - [x] Match user/assistant text, non-search tool names and arguments, non-search tool results, bash command/output, custom-message content, and summary text. Exclude thinking, signatures, images, and calls/results from either history-search tool.
 - [x] Return full matched entries and optional neighboring searchable entries. Apply time bounds before selecting neighbors.

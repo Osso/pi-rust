@@ -10,7 +10,9 @@ use std::path::Path;
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
-use super::session_control_db::{read_session_metadata, relocate_and_archive_session, relocate_and_unarchive_session};
+use super::session_control_db::{
+    read_session_metadata, relocate_and_archive_session, relocate_and_unarchive_session, unarchive_session,
+};
 use super::session_manager::{SessionManagerError, control_db_error};
 use super::session_transcript::{
     decode_session_zstd_bytes, read_session_transcript_path, session_transcript_read_error,
@@ -65,6 +67,11 @@ pub fn restore_archived_session(db: &JsString, path: &JsString) -> Result<JsStri
             .is_some()
         {
             relocate_and_unarchive_session(db, &archived, &restored).map_err(control_db_error)?;
+        } else if read_session_metadata(db, &restored)
+            .map_err(control_db_error)?
+            .is_some_and(|metadata| metadata.is_archived == Some(true))
+        {
+            unarchive_session(db, &restored).map_err(control_db_error)?;
         }
         remove_if_exists(&encode_node_utf8(&archived)).map_err(error)?;
         return Ok(restored);

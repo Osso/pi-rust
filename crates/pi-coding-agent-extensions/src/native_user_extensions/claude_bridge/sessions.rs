@@ -91,11 +91,10 @@ impl SessionStore {
         };
         // readFileSync(recordPath(piSessionId), "utf8")
         let text = String::from_utf8_lossy(&bytes);
-        let value = js_json::parse_lossless(text.as_ref()).map_err(|error| {
-            let mut error = CallbackError::new(error.into_message());
-            error.name = "SyntaxError".into();
-            error
-        })?;
+        let value = match js_json::parse_lossless(text.as_ref()) {
+            Ok(value) => value,
+            Err(_) => return Ok(None),
+        };
         if value
             .get("cwd")
             .and_then(JsValue::as_string)
@@ -407,7 +406,7 @@ impl SessionStore {
                 converted.len()
             ))?;
         }
-        let (mut prefix, covered) = native_prefix::native_prefix(&native, &converted);
+        let (mut prefix, covered) = native_prefix::native_prefix(&native, &converted)?;
         if !native.is_empty()
             && let Some(logs) = &self.verification_logs
         {
@@ -419,7 +418,7 @@ impl SessionStore {
                 converted.len()
             ))?;
         }
-        let (attachments, skipped) = native_prefix::tail_attachments(&native, &prefix, &converted, covered);
+        let (attachments, skipped) = native_prefix::tail_attachments(&native, &prefix, &converted, covered)?;
         if !skipped.is_empty()
             && let Some(logs) = &self.verification_logs
         {

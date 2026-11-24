@@ -39,7 +39,53 @@ pub struct RuntimeInner {
     actions: RwLock<ExtensionActions>,
     provider_handlers: RwLock<Option<ProviderHandlers>>,
     error_reporter: RwLock<Option<Arc<dyn Fn(ExtensionError) + Send + Sync>>>,
-    event_bus_unsubscribers: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    event_bus_unsubscribers: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+/// Registrations captured while an extension factory runs. A failed factory must leave
+/// the shared runtime and event bus exactly as they were before it started.
+pub(crate) struct FactoryRegistrationRollback {
+    runtime: ExtensionRuntime,
+    flag_values: IndexMap<String, FlagValue>,
+    pending_provider_registrations: Vec<PendingProviderRegistration>,
+    previous_event_bus_unsubscribers: Vec<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl FactoryRegistrationRollback {
+    pub(crate) fn capture(runtime: ExtensionRuntime) -> Self {
+        let previous_event_bus_unsubscribers = lock(&runtime.inner.event_bus_unsubscribers).clone();
+        Self {
+            flag_values: runtime.flag_values(),
+            pending_provider_registrations: runtime.pending_provider_registrations(),
+            previous_event_bus_unsubscribers,
+            runtime,
+        }
+    }
+
+    pub(crate) fn rollback(self) {
+        let new_unsubscribers = {
+            let mut unsubscribers = lock(&self.runtime.inner.event_bus_unsubscribers);
+            let mut added = Vec::new();
+            unsubscribers.retain(|unsubscribe| {
+                let existed = self
+                    .previous_event_bus_unsubscribers
+                    .iter()
+                    .any(|previous| Arc::ptr_eq(previous, unsubscribe));
+                if existed {
+                    true
+                } else {
+                    added.push(Arc::clone(unsubscribe));
+                    false
+                }
+            });
+            added
+        };
+        for unsubscribe in new_unsubscribers {
+            unsubscribe();
+        }
+        *lock(&self.runtime.inner.flag_values) = self.flag_values;
+        *lock(&self.runtime.inner.pending_provider_registrations) = self.pending_provider_registrations;
+    }
 }
 
 /// Runtime state plus action implementations.
@@ -128,8 +174,8 @@ impl ExtensionRuntime {
         }
         *stale = Some(message.map_or_else(|| DEFAULT_STALE_MESSAGE.to_owned(), str::to_owned));
         drop(stale);
-        let mut unsubscribers = lock(&self.inner.event_bus_unsubscribers);
-        for unsubscribe in unsubscribers.drain(..) {
+        let unsubscribers = std::mem::take(&mut *lock(&self.inner.event_bus_unsubscribers));
+        for unsubscribe in unsubscribers {
             unsubscribe();
         }
     }
@@ -143,7 +189,7 @@ impl ExtensionRuntime {
             }
         });
         let cleanup = Arc::clone(&tracked);
-        lock(&self.inner.event_bus_unsubscribers).push(Box::new(move || cleanup()));
+        lock(&self.inner.event_bus_unsubscribers).push(cleanup);
         tracked
     }
 
