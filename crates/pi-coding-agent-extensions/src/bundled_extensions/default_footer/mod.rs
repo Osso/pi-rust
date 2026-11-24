@@ -196,7 +196,7 @@ fn usage_since_leaf(
         }
         let entry_id = id.as_ref()?;
         let entry = session_manager.get_entry(entry_id);
-        id = entry.as_ref().and_then(|entry| entry.parent_id.clone());
+        id = entry.as_ref().and_then(|entry| entry.parent_id().cloned());
         if let Some(entry) = entry {
             pending.push(entry);
         } else {
