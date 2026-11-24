@@ -19,6 +19,14 @@ Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_editor.
 | history SQLite projection | existing `JsString` `ToSql`/`FromSql`; no new codec | exact stored hex and reopened history match frozen: JSON migration stores ED A0 80; direct lone-unit binding stores EF BF BD; malformed TEXT reads through shared Node decoder |
 | inherited method failure propagates | `EditorComponent::add_to_history -> Result<(), EditorHistoryError>` | SQL-abort trigger: frozen inherited-method differential; native real message render throws, selected-agent steering catches/reports/restores submitted text (2 tests) |
 
+## Re-pin 258073c32
+
+When reverse history search is active, the app-interrupt binding now delegates
+Escape to the base editor. The editor cancels search and restores the draft;
+the app interrupt callback does not run. The focused native regression is in
+`interactive_components_c.rs`; its current pass result is recorded after the
+post-commit gate.
+
 ## Native callback protocol
 
 `EditorInput` is Complete, Callback, or Resume. `AnyEditorHandle` runs callbacks outside its `RefCell` borrow, then resumes under a fresh borrow; direct Component input drives the same protocol. Modal, rainbow and border-status composed editors retain their base CustomEditor downcast surface. Rainbow's post-input work follows the complete continuation chain, not merely its first callback. The old `Vec<Fn()>` path is replaced, not retained as a fallback.
