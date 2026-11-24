@@ -9,8 +9,11 @@ void runOracle(async (api, request) => {
     const db = await import(new URL("../core/session-control-db.ts", moduleUrl).href);
     process.stderr.write(`Supervisor source ${scenario}: DB module loaded\n`);
     const kind = scenario.startsWith("preempt") ? "goal_idle_review" : "approval_review";
+    const requestRoute = { sessionId: "main", agentId: null, requestId: "fixture-request" };
     const requestId = db.postSupervisorRequest(database, {
-        senderSessionId: "main", projectId: "pi", kind, payload: {}, deadlineAt: "2099-01-01T00:00:00.000Z",
+        senderSessionId: "main", projectId: "pi", kind, payload: {},
+        ...(scenario.startsWith("cancel") ? { replyTo: requestRoute } : {}),
+        deadlineAt: "2099-01-01T00:00:00.000Z",
     });
     const claimed = db.claimNextSupervisorRequest(database, "runtime");
     process.stderr.write(`Supervisor source ${scenario}: request claimed\n`);
@@ -21,8 +24,8 @@ void runOracle(async (api, request) => {
         trace.push("evaluate");
         signal.addEventListener("abort", () => trace.push("abort"), { once: true });
         if (scenario.startsWith("cancel")) {
-            const cancelled = db.cancelSupervisorRequest(database, requestId, "main", "fixture cancelled");
-            process.stderr.write(`Supervisor source ${scenario}: cancel posted ${cancelled}\n`);
+            const cancelled = db.cancelSupervisorRequest(database, requestRoute, "fixture cancelled");
+            process.stderr.write(`Supervisor source ${scenario}: cancel route matched ${cancelled}\n`);
             trace.push("cancel");
         }
         if (scenario.startsWith("preempt")) {
