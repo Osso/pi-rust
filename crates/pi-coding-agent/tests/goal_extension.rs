@@ -329,6 +329,15 @@ impl Harness {
         (command.handler)(args.to_owned().into(), ctx).await.unwrap();
     }
 
+    async fn run_named_command(&self, name: &str, args: &str) -> bool {
+        let Some(command) = self.runner.get_command(name) else {
+            return false;
+        };
+        let ctx = self.runner.create_command_context();
+        (command.handler)(args.to_owned().into(), ctx).await.unwrap();
+        true
+    }
+
     async fn run_tool(&self, params: Value) -> AgentToolResult {
         let tool = self
             .runner
@@ -597,6 +606,47 @@ async fn sets_goal_from_command_and_continues_when_idle() {
     assert_eq!(
         records.notifications.last().unwrap(),
         &("Goal set — starting work".into(), Some(NotifyType::Info))
+    );
+}
+
+#[tokio::test]
+async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
+    let harness = harness(
+        "mission-command",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+
+    assert!(
+        harness.run_named_command("mission", "set maintain the compiler").await,
+        "mission command is registered"
+    );
+    let goal = harness.stored_goal().expect("mission copied into goal state");
+    let goal_value = pi_js_compat::js_json::to_value(&goal).unwrap();
+    assert_eq!(goal_value.get("mission"), Some(&Value::Bool(true)));
+    let records = harness.records.lock().unwrap();
+    assert_eq!(
+        records.entries,
+        vec![("mission".into(), Some(json!({"objective": "maintain the compiler"})))]
+    );
+    assert_eq!(
+        records.user_messages,
+        vec![UserMessageContent::Text(
+            "Continue working toward the active goal.".to_owned().into()
+        )]
+    );
+    assert!(
+        records
+            .statuses
+            .contains(&("mission".into(), Some("mission: maintain the compiler".into())))
+    );
+    assert_eq!(
+        records.notifications.last().unwrap(),
+        &("Mission set: maintain the compiler".into(), Some(NotifyType::Info))
     );
 }
 
