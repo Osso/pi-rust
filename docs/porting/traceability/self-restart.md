@@ -156,6 +156,8 @@ UNVERIFIED: the source/native default exec-in-place comparison did not reach its
 
 VERIFIED: pinned `interactive-mode.ts` calls `restartProcess({ fromSignal: true, notice: "Pi restarted on SIGHUP. Continue the session." })` for SIGHUP; `restartProcess` forwards the notice to the runtime. The new native process test uses only a local provider and private `systemctl` stub.
 
-RED: the process test observed the initial held request, sent SIGHUP, observed the provider connection close, then timed out without a continuation request. The PTY output showed the restarted interactive session returned to its prompt. Log: `/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-test-diagnostic.log`.
+RED: before the notice fix, the process test observed the initial held request, sent SIGHUP, observed the provider connection close, then timed out without a continuation request. Native `restart_from_signal` passed `None`; it now passes the frozen notice literal. Log: `/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-test-diagnostic.log`.
 
-Root cause: native `restart_from_signal` passed `None` as the notice, unlike the pinned source. The handler now passes the exact notice literal. The targeted process test must pass before this slice closes. `UNVERIFIED-host`: the Node v26.11.1 source/native exec-in-place oracle still cannot run on host Node v26.13.0.
+RED after the notice fix: the PTY showed the exact restart notice, but the process still returned to its prompt without a continuation request (`/tmp/pi-rust-repin2/storage6/self-restart-sighup-process-after-notice-failure.log`). The second missing step was startup orchestration: frozen `InteractiveMode.run` calls `startResumedRunAtStartup` after initialization; native `InteractiveMode::run` had no equivalent call. Native now starts the restored-session continuation after initialization and waits for `AgentStart` or for no continuation to run. The focused process test remains pending after this fix.
+
+UNVERIFIED-host: the Node v26.11.1 source/native exec-in-place oracle still cannot run on host Node v26.13.0.

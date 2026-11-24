@@ -7476,6 +7476,7 @@ impl InteractiveMode {
         let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
         *self.events.borrow_mut() = Some(event_sender);
         self.init().await?;
+        self.start_resumed_run_at_startup().await;
 
         let tmux_mode = Rc::clone(&self);
         tokio::task::spawn_local(async move {
@@ -10432,6 +10433,27 @@ impl InteractiveMode {
         if selector.lock().await.poll(Instant::now()) {
             self.ui.request_render();
         }
+    }
+
+    async fn start_resumed_run_at_startup(self: &Rc<Self>) {
+        let session = self.session();
+        let agent_start_signal = Arc::new(tokio::sync::Notify::new());
+        let signal_agent_start = Arc::clone(&agent_start_signal);
+        let subscription = session.subscribe(Arc::new(move |event| {
+            if matches!(event, AgentSessionEvent::Agent(AgentEvent::AgentStart)) {
+                signal_agent_start.notify_one();
+            }
+        }));
+        let mode = Rc::clone(self);
+        let continuation = tokio::task::spawn_local(async move {
+            mode.continue_interrupted_resumed_session().await;
+        });
+        // The source returns on AgentStart while the continuation promise keeps running.
+        tokio::select! {
+            _ = agent_start_signal.notified() => {}
+            _ = continuation => {}
+        }
+        session.unsubscribe(subscription);
     }
 
     async fn continue_interrupted_resumed_session(&self) {
