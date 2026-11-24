@@ -78,7 +78,6 @@ pub struct BridgeProvider {
     pub sessions: Arc<Mutex<Result<super::sessions::SessionStore, CallbackError>>>,
     pub settings: JsValue,
     pub executable: Result<PathBuf, CallbackError>,
-    pub ask_name: String,
     pub captures: Arc<Mutex<super::prompt_capture::PromptCaptures>>,
     pub accounts: SharedAccounts,
     pub(super) usage_runtime: super::usage::UsageRuntime,
@@ -86,19 +85,13 @@ pub struct BridgeProvider {
 
 impl BridgeProvider {
     #[cfg(test)]
-    pub fn new(settings: JsValue, executable: Result<PathBuf, CallbackError>, ask_name: String) -> Self {
-        Self::with_ownership(
-            settings,
-            executable,
-            ask_name,
-            Arc::new(super::ownership::Ownership::default()),
-        )
+    pub fn new(settings: JsValue, executable: Result<PathBuf, CallbackError>) -> Self {
+        Self::with_ownership(settings, executable, Arc::new(super::ownership::Ownership::default()))
     }
 
     pub(super) fn with_ownership(
         settings: JsValue,
         executable: Result<PathBuf, CallbackError>,
-        ask_name: String,
         ownership: Arc<super::ownership::Ownership>,
     ) -> Self {
         let accounts = (|| {
@@ -129,7 +122,6 @@ impl BridgeProvider {
             settings,
             sessions: Arc::new(Mutex::new(super::sessions::SessionStore::from_environment())),
             executable,
-            ask_name,
             captures: super::prompt_capture::shared_captures(logs),
         };
         let state = Arc::downgrade(&bridge.state);
@@ -190,7 +182,7 @@ impl BridgeProvider {
             ));
         }
         if let Some(tools) = &mut context.tools {
-            tools.retain(|tool| tool.name != self.ask_name && tool.name != "web_search");
+            tools.retain(|tool| tool.name != "web_search");
         }
         let options = options.unwrap_or_default();
         let (sender, stream) = create_assistant_message_event_stream();
@@ -678,7 +670,7 @@ impl BridgeProvider {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         launch.preserve_shared_session = store.preserve_unowned(&key, context);
-        launch.resume = store.sync(&key, context, &cwd, &launch.model, true)?;
+        launch.resume = store.sync(&key, context, &cwd, &launch.model)?;
         self.logs
             .as_ref()
             .map_err(|e| e.clone())?
@@ -783,7 +775,7 @@ impl BridgeProvider {
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .filter(|tool| tool.name != self.ask_name && tool.name != "web_search")
+            .filter(|tool| tool.name != "web_search")
             .cloned()
             .collect();
         if tools.is_empty() {
@@ -852,15 +844,10 @@ impl BridgeProvider {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .project(
                     context.system_prompt.as_ref(),
-                    if context
+                    context
                         .tools
                         .as_ref()
-                        .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read"))
-                    {
-                        "mcp"
-                    } else {
-                        "none"
-                    },
+                        .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read")),
                 )?,
             mcp_manifest: self.mcp_manifest(context)?,
             cli_debug: Some(logs.cli(tag, profile)?),
@@ -877,7 +864,6 @@ impl BridgeProvider {
             account_profile: account.map(|(name, _)| name),
             account_request_started_at: None,
             account_retries_remaining: false,
-            ask_mode: None,
             isolated: false,
         })
     }
@@ -1905,7 +1891,7 @@ mod teardown_tests {
             messages: Vec::new(),
             tools: None,
         };
-        let bridge = BridgeProvider::new(JsValue::Null, Err(CallbackError::new("unused")), "AskClaude".into());
+        let bridge = BridgeProvider::new(JsValue::Null, Err(CallbackError::new("unused")));
         let (sender, _) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
         let (_, commands) = mpsc::unbounded_channel();
         let stop = pi_js_compat::abort::AbortController::new();

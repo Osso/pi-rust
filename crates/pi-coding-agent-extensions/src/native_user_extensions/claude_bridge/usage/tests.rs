@@ -100,7 +100,6 @@ async fn claude_bridge_usage_refreshes_expired_grants_even_when_inference_exits_
     let bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a","b"]}"#).unwrap(),
         Ok(executable),
-        "AskClaude".into(),
     );
     *bridge.accounts.lock().unwrap() = Ok(Some(
         super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into(), "b".into()]).unwrap(),
@@ -141,7 +140,6 @@ async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch(
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
         Ok(executable),
-        "AskClaude".into(),
     );
     let mut manager = super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into()]).unwrap();
     manager.reject("a", None, 0.0).unwrap();
@@ -191,7 +189,6 @@ async fn claude_bridge_usage_throttling_permits_one_request_without_false_recove
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a","b"]}"#).unwrap(),
         Ok(executable),
-        "AskClaude".into(),
     );
     let mut manager =
         super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into(), "b".into()]).unwrap();
@@ -309,7 +306,6 @@ async fn claude_bridge_usage_cancelled_capacity_probe_preserves_quota_evidence_a
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
         Ok(executable),
-        "AskClaude".into(),
     );
     let mut manager = super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into()]).unwrap();
     manager.reject("a", None, 0.0).unwrap();

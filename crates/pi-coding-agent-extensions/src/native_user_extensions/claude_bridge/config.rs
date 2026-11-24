@@ -13,17 +13,15 @@ pub fn merge_config(global: &JsValue, project: &JsValue) -> JsValue {
     if let Some(notice) = notice {
         merged.insert("startupNoticeShown".into(), notice.clone());
     }
-    for section in ["askClaude", "provider"] {
-        let mut fields = global
-            .get(section)
-            .and_then(JsValue::as_object)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(overrides) = project.get(section).and_then(JsValue::as_object) {
-            fields.extend(overrides.clone());
-        }
-        merged.insert(section.into(), JsValue::Object(fields));
+    let mut provider = global
+        .get("provider")
+        .and_then(JsValue::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(overrides) = project.get("provider").and_then(JsValue::as_object) {
+        provider.extend(overrides.clone());
     }
+    merged.insert("provider".into(), JsValue::Object(provider));
     JsValue::Object(merged)
 }
 
@@ -90,11 +88,15 @@ mod tests {
 
     #[test]
     fn claude_bridge_config_project_fields_override_without_losing_global_settings() {
-        let global = js_json::parse_lossless(r#"{"startupNoticeShown":"2026-10-01","askClaude":{"enabled":true,"description":"\ud800"},"provider":{"plan":"max","strictMcpConfig":true}}"#).unwrap();
-        let project =
-            js_json::parse_lossless(r#"{"askClaude":{"defaultMode":"none"},"provider":{"strictMcpConfig":false}}"#)
-                .unwrap();
-        let expected = js_json::parse_lossless(r#"{"startupNoticeShown":"2026-10-01","askClaude":{"enabled":true,"description":"\ud800","defaultMode":"none"},"provider":{"plan":"max","strictMcpConfig":false}}"#).unwrap();
+        let global = js_json::parse_lossless(
+            r#"{"startupNoticeShown":"2026-10-01","provider":{"plan":"max","strictMcpConfig":true}}"#,
+        )
+        .unwrap();
+        let project = js_json::parse_lossless(r#"{"provider":{"strictMcpConfig":false}}"#).unwrap();
+        let expected = js_json::parse_lossless(
+            r#"{"startupNoticeShown":"2026-10-01","provider":{"plan":"max","strictMcpConfig":false}}"#,
+        )
+        .unwrap();
         assert_eq!(merge_config(&global, &project), expected);
     }
 

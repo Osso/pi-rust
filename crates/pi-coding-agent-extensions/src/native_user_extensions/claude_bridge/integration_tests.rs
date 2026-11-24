@@ -18,7 +18,7 @@ pub(super) async fn setup() -> (
     std::fs::write(&executable, include_str!("fixtures/claude.py")).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir(dir.path().join(".pi")).unwrap();
-    std::fs::write(dir.path().join(".pi/claude-bridge.json"), serde_json::to_string(&serde_json::json!({"startupNoticeShown":"2026-10-25", "provider":{"pathToClaudeCodeExecutable":executable}, "askClaude":{"enabled":true}})).unwrap()).unwrap();
+    std::fs::write(dir.path().join(".pi/claude-bridge.json"), serde_json::to_string(&serde_json::json!({"startupNoticeShown":"2026-10-25", "provider":{"pathToClaudeCodeExecutable":executable}})).unwrap()).unwrap();
     let mut registry = ExtensionRegistry::new();
     register_with_ownership(&mut registry, Arc::new(ownership::Ownership::default()));
     let loaded = registry
@@ -90,7 +90,6 @@ async fn claude_bridge_rejects_duplicate_account_profiles_before_launch() {
     let bridge = provider::BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["work","work"]}"#).unwrap(),
         Ok(dir.path().join("claude")),
-        "AskClaude".into(),
     );
     let result = bridge
         .stream(model(&config), context("hello"), Some(options(&dir)))
@@ -114,7 +113,7 @@ async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
         )
         .unwrap();
     }
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home.clone(), vec!["a".into(), "b".into()]).unwrap(),
     ));
@@ -150,7 +149,7 @@ async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
 #[tokio::test]
 async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors() {
     let (dir, config, _) = setup().await;
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         dir.path().join("cc-summary"),
@@ -226,7 +225,7 @@ async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch
 #[tokio::test]
 async fn claude_bridge_short_unowned_caller_preserves_the_longer_native_session() {
     let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         dir.path().join("cc-unowned"),
         dir.path().join("agent-unowned"),
@@ -275,7 +274,6 @@ async fn claude_bridge_orphaned_tool_results_finish_without_launching_a_new_quer
     let bridge = provider::BridgeProvider::new(
         JsValue::Null,
         Err(pi_js_compat::callback_error::CallbackError::new("must not launch")),
-        "AskClaude".into(),
     );
     let context: Context = js_json::from_value(&js_json::parse_lossless(r#"{"messages":[{"role":"toolResult","toolCallId":"gone","toolName":"read","content":[{"type":"text","text":"orphaned"}],"isError":false,"timestamp":1}]}"#).unwrap()).unwrap();
     let result = bridge
@@ -352,18 +350,9 @@ fn append_read_result(ctx: &mut Context, assistant: pi_ai::types::AssistantMessa
 async fn claude_bridge_rewrite_discards_a_parked_query_and_reimports_authoritative_history() {
     let (dir, config, _) = setup().await;
     let ownership = Arc::new(ownership::Ownership::default());
-    let bridge = provider::BridgeProvider::with_ownership(
-        JsValue::Null,
-        Ok(dir.path().join("claude")),
-        "AskClaude".into(),
-        ownership.clone(),
-    );
-    let sponsor = provider::BridgeProvider::with_ownership(
-        JsValue::Null,
-        Ok(dir.path().join("claude")),
-        "AskClaude".into(),
-        ownership,
-    );
+    let bridge =
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), ownership.clone());
+    let sponsor = provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), ownership);
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         default_claude_dir(),
         dir.path().join("agent-rewrite"),
@@ -427,7 +416,7 @@ async fn claude_bridge_steers_all_trailing_user_messages_before_releasing_tool_r
 #[tokio::test]
 async fn claude_bridge_concurrent_sessions_do_not_cross_route_identical_tool_ids() {
     let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     let mut a = options(&dir);
     let mut b = options(&dir);
     a.stream.session_id = Some("session-a".into());
@@ -462,7 +451,7 @@ async fn claude_bridge_concurrent_sessions_do_not_cross_route_identical_tool_ids
 #[tokio::test]
 async fn claude_bridge_debug_primary_query_is_not_a_remaining_reentrant_query() {
     let (dir, config, _) = setup().await;
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     let mut a = options(&dir);
     a.stream.session_id = Some("log-primary".into());
@@ -556,7 +545,7 @@ async fn claude_bridge_rate_limit_failures_are_labeled_without_losing_utf16() {
         }
     }
     let (dir, config, _) = setup().await;
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     let ui = Arc::new(Ui::default());
     *bridge.ui.lock().unwrap() = Some(ui.clone());
@@ -593,7 +582,6 @@ async fn claude_bridge_fake_process_writes_source_debug_cli_shape_and_diagnostic
     let mut bridge = provider::BridgeProvider::new(
         js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
         Ok(dir.path().join("claude")),
-        "AskClaude".into(),
     );
     bridge.logs.as_mut().unwrap().enabled = true;
     let mut options = options(&dir);
@@ -684,7 +672,6 @@ async fn assert_primary_shape_reset(parked: bool) {
     let bridge = provider::BridgeProvider::new(
         js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
         Ok(dir.path().join("claude")),
-        "AskClaude".into(),
     );
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         default_claude_dir(),
@@ -800,7 +787,6 @@ async fn claude_bridge_fallback_tool_boundary_shape_keeps_the_assistant_message_
     let bridge = provider::BridgeProvider::new(
         js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
         Ok(dir.path().join("claude")),
-        "AskClaude".into(),
     );
     let mut opts = options(&dir);
     opts.stream.session_id = Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into());
@@ -844,7 +830,7 @@ async fn claude_bridge_fallback_tool_boundary_shape_keeps_the_assistant_message_
 #[tokio::test]
 async fn claude_bridge_prompt_skips_invalid_images_and_uses_source_text_or_continue_fallback() {
     let (dir, config, _) = setup().await;
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     for (raw, expected) in [
         (
@@ -900,8 +886,7 @@ async fn claude_bridge_prompt_skips_invalid_images_and_uses_source_text_or_conti
 async fn claude_bridge_missed_steers_preserve_results_mark_rebuild_and_log_source_outcomes() {
     for missing in [true, false] {
         let (dir, config, _) = setup().await;
-        let mut bridge =
-            provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+        let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
         bridge.logs.as_mut().unwrap().enabled = true;
         bridge.inject_steer_failure(if missing {
             None
@@ -969,12 +954,8 @@ async fn claude_bridge_shutdown_reports_exact_live_context_handler_and_prompt_co
     use crate::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
     let (dir, config, _) = setup().await;
     let owner = Arc::new(ownership::Ownership::default());
-    let mut bridge = provider::BridgeProvider::with_ownership(
-        JsValue::Null,
-        Ok(dir.path().join("claude")),
-        "AskClaude".into(),
-        owner.clone(),
-    );
+    let mut bridge =
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), owner.clone());
     assert!(owner.claim(&bridge.identity));
     bridge.logs.as_mut().unwrap().enabled = true;
     let mut registry = ExtensionRegistry::new();
@@ -1063,7 +1044,7 @@ async fn claude_bridge_shutdown_reports_exact_live_context_handler_and_prompt_co
 async fn claude_bridge_empty_prompt_writes_unconditional_source_diagnostic() {
     for reentrant in [false, true] {
         let (dir, config, _) = setup().await;
-        let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+        let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
         if reentrant {
             let mut primary = options(&dir);
             primary.stream.session_id = Some("empty-prompt-primary".into());
@@ -1124,7 +1105,7 @@ async fn claude_bridge_empty_prompt_writes_unconditional_source_diagnostic() {
 #[tokio::test]
 async fn claude_bridge_stream_debug_call_sites_keep_source_names_and_field_order() {
     let (dir, config, _) = setup().await;
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     let output = bridge
         .stream(model(&config), context("logging-events"), Some(options(&dir)))
@@ -1156,7 +1137,7 @@ async fn claude_bridge_auth_stderr_is_observed_before_a_running_query_exits() {
         r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
     )
     .unwrap();
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home, vec!["live-stderr".into()]).unwrap(),
@@ -1212,7 +1193,6 @@ async fn claude_bridge_shape_trace_records_discarded_attempt_under_its_original_
     let bridge = provider::BridgeProvider::new(
         js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
         Ok(dir.path().join("claude")),
-        "AskClaude".into(),
     );
     let output = bridge
         .stream(model(&config), context("restream"), Some(options(&dir)))
@@ -1322,7 +1302,6 @@ async fn claude_bridge_imports_prior_history_before_resuming_native_session() {
     let bridge = provider::BridgeProvider::new(
         JsValue::object([] as [(&str, JsValue); 0]),
         Ok(dir.path().join("claude")),
-        "AskClaude".into(),
     );
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         default_claude_dir(),
@@ -1375,7 +1354,7 @@ async fn claude_bridge_fake_process_tool_call_executes_pi_read_and_returns_its_r
         read.description.clone(),
         read.parameters.clone(),
     )]);
-    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
     let stream_fn = |model, context, options| bridge.stream(model, context, options);
     let stream = stream_fn(model(&config), context.clone(), Some(options(&dir))).unwrap();
@@ -1465,51 +1444,6 @@ fn claude_bridge_record_stream_appends_only_sdk_yielded_messages() {
     assert_eq!(types.last().map(String::as_str), Some("result"), "{types:?}");
     assert!(types.iter().any(|kind| kind == "stream_event"), "{types:?}");
     assert!(!types.iter().any(|kind| kind.starts_with("control_")), "{types:?}");
-}
-
-#[tokio::test]
-async fn claude_bridge_fake_process_askclaude_uses_registered_tool() {
-    use crate::core::auth_storage::AuthStorage;
-    use crate::core::extensions::ExtensionRunner;
-    use crate::core::model_registry::ModelRegistry;
-    use crate::core::session_manager::SessionManager;
-    use std::sync::{Arc, Mutex};
-    let (dir, _, loaded) = setup().await;
-    let definition = loaded.extensions[0]
-        .read()
-        .tools
-        .get("AskClaude")
-        .expect("opt-in AskClaude registration")
-        .definition
-        .clone();
-    let cwd: JsString = dir.path().to_str().unwrap().into();
-    let sessions = Arc::new(Mutex::new(SessionManager::in_memory(Some(&cwd), None).unwrap()));
-    let models = Arc::new(ModelRegistry::in_memory(AuthStorage::in_memory(Vec::<(JsString, JsValue)>::new())).unwrap());
-    let runner = ExtensionRunner::new(loaded.extensions, loaded.runtime, cwd, sessions, models, None);
-    let args = js_json::parse_lossless(r#"{"prompt":"explain this","isolated":true,"mode":"none"}"#).unwrap();
-    let output = (definition.execute)("ask1".into(), args, None, None, Some(runner.create_context()))
-        .await
-        .unwrap();
-    let pi_ai::types::TextOrImageContent::Text(text) = &output.content[0] else {
-        panic!("text");
-    };
-    assert_eq!(text.text, "Claude: explain this");
-    assert_eq!(
-        output
-            .details
-            .as_ref()
-            .and_then(|v| v.get("prompt"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("explain this"))
-    );
-    assert_ne!(
-        output
-            .details
-            .as_ref()
-            .and_then(|v| v.get("error"))
-            .and_then(JsValue::as_bool),
-        Some(true)
-    );
 }
 
 #[tokio::test]
@@ -1641,72 +1575,11 @@ async fn claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_err
 }
 
 #[tokio::test]
-async fn claude_bridge_askclaude_cancels_initialization_and_reaps_on_result_errors() {
-    use std::sync::Arc;
-    for stall in [true, false] {
-        let (dir, _, loaded) = setup().await;
-        if stall {
-            std::fs::write(dir.path().join(".fixture-stall-initialize"), "").unwrap();
-        }
-        let definition = loaded.extensions[0]
-            .read()
-            .tools
-            .get("AskClaude")
-            .unwrap()
-            .definition
-            .clone();
-        let runner = super::lifecycle_tests::runner(dir.path(), loaded, None);
-        let controller = pi_js_compat::abort::AbortController::new();
-        let args = JsValue::object([
-            (
-                "prompt",
-                JsValue::String(if stall { "wait" } else { "error-wait" }.into()),
-            ),
-            ("isolated", JsValue::Bool(true)),
-            ("mode", JsValue::String("none".into())),
-        ]);
-        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let captured = updates.clone();
-        let execute = tokio::spawn((definition.execute)(
-            "ask-cancel".into(),
-            args,
-            Some(controller.signal()),
-            Some(Arc::new(move |update| {
-                captured.lock().unwrap().push(update);
-                Ok(())
-            })),
-            Some(runner.create_context()),
-        ));
-        let pid = wait_for_fixture_pid(&dir).await;
-        if stall {
-            controller.abort(None);
-        }
-        let output = tokio::time::timeout(std::time::Duration::from_secs(1), execute)
-            .await
-            .expect("AskClaude cancellation/error must settle and reap")
-            .unwrap()
-            .unwrap();
-        if !stall {
-            assert_eq!(output.details.unwrap().get("error"), Some(&JsValue::Bool(true)));
-            assert!(
-                updates.lock().unwrap().is_empty(),
-                "source error branch does not blank progress"
-            );
-        }
-        assert!(
-            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
-            "AskClaude must await cleanup: stalled={stall} pid={pid} status={:?}",
-            std::fs::read_to_string(format!("/proc/{pid}/status"))
-        );
-    }
-}
-
-#[tokio::test]
 async fn claude_bridge_summary_abort_reaps_its_child_before_terminal_output() {
     let (dir, config, _) = setup().await;
     std::fs::write(dir.path().join(".fixture-stall-initialize"), "").unwrap();
     for _ in 0..8 {
-        let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")), "AskClaude".into());
+        let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
         let controller = pi_js_compat::abort::AbortController::new();
         let mut opts = options(&dir);
         opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);

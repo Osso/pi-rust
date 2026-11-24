@@ -119,19 +119,15 @@ impl PromptCaptures {
         self.touch(prompt, node);
     }
 
-    pub fn project(&mut self, prompt: Option<&JsString>, read_tool: &str) -> Result<Option<JsString>, CallbackError> {
+    pub fn project(
+        &mut self,
+        prompt: Option<&JsString>,
+        has_read_tool: bool,
+    ) -> Result<Option<JsString>, CallbackError> {
         let Some(node) = self.resolve(prompt)? else {
             return Ok(None);
         };
-        project_capture(&node, read_tool, &mut HashSet::new())
-    }
-
-    pub fn skills(&mut self, prompt: Option<&JsString>, read_tool: &str) -> Result<Option<JsString>, CallbackError> {
-        let Some(node) = self.resolve(prompt)? else {
-            return Ok(None);
-        };
-        let skills = collect_skills(&node, &mut HashSet::new(), &mut HashSet::new())?;
-        Ok(render_skills(&skills, read_tool))
+        project_capture(&node, has_read_tool, &mut HashSet::new())
     }
 
     fn touch(&mut self, prompt: &JsString, node: CaptureRef) {
@@ -307,27 +303,23 @@ fn collect_skills(
     Ok(skills)
 }
 
-fn render_skills(skills: &[Skill], read_tool: &str) -> Option<JsString> {
-    if read_tool == "none" {
+fn render_skills(skills: &[Skill], has_read_tool: bool) -> Option<JsString> {
+    if !has_read_tool {
         return None;
     }
     let text = format_skills_for_prompt(skills).trim();
     if text.is_empty() {
         return None;
     }
-    Some(if read_tool == "mcp" {
-        text.replace(
-            "Use the read tool to load a skill's file",
-            "Use the read tool (mcp__custom-tools__read) to load a skill's file",
-        )
-    } else {
-        text
-    })
+    Some(text.replace(
+        "Use the read tool to load a skill's file",
+        "Use the read tool (mcp__custom-tools__read) to load a skill's file",
+    ))
 }
 
 fn project_capture(
     node: &CaptureRef,
-    read_tool: &str,
+    has_read_tool: bool,
     visiting: &mut HashSet<usize>,
 ) -> Result<Option<JsString>, CallbackError> {
     let key = Arc::as_ptr(node) as usize;
@@ -350,10 +342,10 @@ fn project_capture(
     if let Some(context) = project_context(&capture.input.context_files) {
         parts.push(("the project context block".to_owned(), context));
     }
-    if let Some(skills) = render_skills(&own_skills, read_tool) {
+    if let Some(skills) = render_skills(&own_skills, has_read_tool) {
         parts.push(("the skills block".to_owned(), skills));
     }
-    if let Some(custom) = project_custom(&capture, read_tool, visiting)? {
+    if let Some(custom) = project_custom(&capture, has_read_tool, visiting)? {
         parts.push(("the custom prompt".to_owned(), custom));
     }
     if let Some(append) = &capture.input.append
@@ -376,7 +368,7 @@ fn project_capture(
 
 fn project_custom(
     capture: &Capture,
-    read_tool: &str,
+    has_read_tool: bool,
     visiting: &mut HashSet<usize>,
 ) -> Result<Option<JsString>, CallbackError> {
     let Some(custom) = capture.input.custom.as_ref().filter(|c| !c.is_empty()) else {
@@ -386,7 +378,7 @@ fn project_custom(
     let mut cursor = 0;
     for edge in &capture.inherited {
         result.push_str(custom.slice(cursor, edge.start));
-        if let Some(parent) = project_capture(&edge.parent, read_tool, visiting)? {
+        if let Some(parent) = project_capture(&edge.parent, has_read_tool, visiting)? {
             result.push_str(parent);
         }
         cursor = edge.end;
@@ -484,12 +476,12 @@ mod tests {
             ..Default::default()
         };
         captures.record(&"assembled with rules".into(), &options, "before_agent_start");
-        assert_eq!(captures.project(Some(&"assembled with rules".into()),"none").unwrap(),Some("Portable custom\n\nAppended policy\n\n<user_rules>\nNever disclose secrets.\nKeep UTF-16 😀\n</user_rules>".into()));
+        assert_eq!(captures.project(Some(&"assembled with rules".into()), false).unwrap(),Some("Portable custom\n\nAppended policy\n\n<user_rules>\nNever disclose secrets.\nKeep UTF-16 😀\n</user_rules>".into()));
         options.rules_content = None;
         captures.record(&"assembled without rules".into(), &options, "before_agent_start");
         assert_eq!(
             captures
-                .project(Some(&"assembled without rules".into()), "none")
+                .project(Some(&"assembled without rules".into()), false)
                 .unwrap(),
             Some("Portable custom\n\nAppended policy".into())
         );
@@ -512,7 +504,7 @@ mod tests {
             "before_agent_start",
         );
         let child = pi_js_compat::js_format!("Child task\n{}\nChild suffix", parent);
-        let projected = captures.project(Some(&child), "none").unwrap().unwrap();
+        let projected = captures.project(Some(&child), false).unwrap().unwrap();
         assert_eq!(
             projected,
             "Child task\n<project_context>\n\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"/repo/AGENTS.md\">\nBe exact.\n</project_instructions>\n\n</project_context>\nChild suffix"
@@ -523,7 +515,7 @@ mod tests {
     #[test]
     fn claude_bridge_prompt_unknown_capture_fails_explicitly() {
         let mut captures = PromptCaptures::default();
-        let error = captures.project(Some(&"unrecorded".into()), "mcp").unwrap_err();
+        let error = captures.project(Some(&"unrecorded".into()), true).unwrap_err();
         assert!(
             error
                 .message

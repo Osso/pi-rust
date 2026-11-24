@@ -25,7 +25,6 @@ pub struct LaunchOptions {
     pub account_profile: Option<String>,
     pub account_request_started_at: Option<f64>,
     pub account_retries_remaining: bool,
-    pub ask_mode: Option<String>,
     pub isolated: bool,
     pub mcp_manifest: Option<JsValue>,
 }
@@ -62,7 +61,7 @@ impl LaunchOptions {
         if !self.summary {
             args.extend(["--permission-mode".into(), "bypassPermissions".into()]);
         }
-        if self.ask_mode.is_none() && !self.summary {
+        if !self.summary {
             args.push("--include-partial-messages".into());
         }
         if self.isolated {
@@ -89,9 +88,6 @@ impl LaunchOptions {
                 "--setting-sources=".into(),
                 "--strict-mcp-config".into(),
             ]);
-        } else if let Some(mode) = &self.ask_mode {
-            args.extend(["--disallowedTools".into(), disallowed_tools(mode).join(",")]);
-            args.push("--setting-sources=user,project".into());
         } else {
             args.extend(["--tools".into(), "WebSearch".into()]);
         }
@@ -101,16 +97,12 @@ impl LaunchOptions {
         if self.summary {
             return;
         }
-        // AskClaude inserts strict before model; the provider inserts model first.
-        if self.ask_mode.is_some() {
-            args.push("--strict-mcp-config".into());
-        }
         if self.model.len() > 1 && self.model.starts_with('-') {
             args.push(format!("--model={}", self.model));
         } else {
             args.extend(["--model".into(), self.model.clone()]);
         }
-        if self.ask_mode.is_none() && self.provider.get("strictMcpConfig").and_then(JsValue::as_bool) != Some(false) {
+        if self.provider.get("strictMcpConfig").and_then(JsValue::as_bool) != Some(false) {
             args.push("--strict-mcp-config".into());
         }
         if self.effort.is_some() {
@@ -137,15 +129,13 @@ impl LaunchOptions {
                 JsValue::Array(CLAUDE_MD_EXCLUDES.map(|v| JsValue::String(v.into())).to_vec()),
             ),
         ];
-        if self.ask_mode.is_none() {
-            fields.push(("includeGitInstructions", JsValue::Bool(false)));
-        }
+        fields.push(("includeGitInstructions", JsValue::Bool(false)));
         JsValue::object(fields)
     }
 
     fn initialize(&self) -> JsValue {
         let mut request = vec![("subtype", JsValue::String("initialize".into()))];
-        if !self.summary && self.ask_mode.is_none() {
+        if !self.summary {
             request.push((
                 "hooks",
                 js_json::parse_lossless(r#"{"PostToolBatch":[{"hookCallbackIds":["hook_0"]}]}"#)
@@ -169,7 +159,7 @@ impl LaunchOptions {
             let system = self.summary_system_prompt.clone().unwrap_or_default();
             request.push(("systemPrompt", JsValue::Array(vec![JsValue::String(system)])));
         }
-        if self.ask_mode.is_some() || self.summary {
+        if self.summary {
             request.push(("skills", JsValue::Array(Vec::new())));
         }
         JsValue::object([
@@ -438,48 +428,4 @@ pub fn user_message(content: JsValue, steer: bool) -> JsValue {
         fields.push(("priority", JsValue::String("next".into())));
     }
     JsValue::object(fields)
-}
-
-fn disallowed_tools(mode: &str) -> Vec<&'static str> {
-    let mut tools = vec![
-        "AskUserQuestion",
-        "EnterPlanMode",
-        "ExitPlanMode",
-        "ToolSearch",
-        "ScheduleWakeup",
-    ];
-    match mode {
-        "read" => tools.extend([
-            "Write",
-            "Edit",
-            "Bash",
-            "NotebookEdit",
-            "EnterWorktree",
-            "ExitWorktree",
-            "CronCreate",
-            "CronDelete",
-            "TeamCreate",
-            "TeamDelete",
-        ]),
-        "none" => tools.extend([
-            "Read",
-            "Write",
-            "Edit",
-            "Glob",
-            "Grep",
-            "Bash",
-            "Agent",
-            "NotebookEdit",
-            "EnterWorktree",
-            "ExitWorktree",
-            "CronCreate",
-            "CronDelete",
-            "TeamCreate",
-            "TeamDelete",
-            "WebFetch",
-            "WebSearch",
-        ]),
-        _ => {}
-    }
-    tools
 }
