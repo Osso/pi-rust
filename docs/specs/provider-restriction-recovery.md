@@ -1,6 +1,6 @@
 # Codex restriction recovery
 
-Frozen source: `core/provider-restriction-recovery.ts` at the [common pin](../porting/source-lock.json).
+Frozen sources: `core/provider-restriction-recovery.ts` and `core/agent-session-restriction-recovery.ts` at the [common pin](../porting/source-lock.json).
 
 - Advisory requests require nonblank original request and refusal text, preserve evidence without truncation, and reject JSON contexts beyond 8000 UTF-16 units.
 - Forward the caller's signal to the shared Supervisor requester, timeout 45000ms, one attempt. Cancellation before or after the requester blocks recovery.
