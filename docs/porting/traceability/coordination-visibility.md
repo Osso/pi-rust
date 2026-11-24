@@ -1,12 +1,19 @@
 # coordination-visibility.ts and display queue previews
 
-Frozen `4f9e6f8a4` `coding-agent/src/modes/interactive/coordination-visibility.ts:1–25` fully compared. Native `src/modes/interactive/coordination_visibility.rs`.
+Current authority: pinned 52-line `coding-agent/src/modes/interactive/coordination-visibility.ts` at `258073c32`; the earlier 25-line common-pin module is also covered. Native `crates/pi-coding-agent-interactive/src/modes/interactive/coordination_visibility.rs`. [Contract](../../specs/coordination-message.md).
 
 | Frozen branch | Native | Proof |
 |---|---|---|
 | mailbox regex :4–5, optional host/session and nonempty agent | native legacy UTF-16 JsRegex | dedicated differential: bare, hosted/session, session-only, missing host hint, empty agent, CRLF and wrong prefix; raw-surrogate native case |
 | `isCoordinationPreview` :7–12 | typed `QueuedMessagePreview` | shared-channel always classified; envelope only with extension provenance; differential12 preview variants |
-| `isCoordinationMessage` :14–25 | `AgentMessage` match and exact joined text blocks | differential7 message variants including split text/image, interactive/no source, custom/wrong custom role |
+| `isCoordinationMessage` | `AgentMessage` match and exact joined text blocks; own question replies are excluded from coordination hiding | existing differential7 message variants plus native question-reply assertion |
+| `compactCoordinationText` | `compact_coordination_text`; remove the mailbox envelope/request ID from this session's question replies; show only a leading periodic-checks tag for coordination text | native expected-string cases and actual interactive chat render tests |
+
+## Re-pin 258073c32
+
+`compactCoordinationText` first recognizes the current session's answered/cancelled/failed `ask_questions` replies and removes the mailbox envelope and request ID. `isCoordinationMessage` keeps those replies outside the hidden coordination wrapper. For other coordination messages, exactly one `From:` line plus a first body line matching `[periodic-checks: …]` compacts display to that tag; all other text stays unchanged. Rust uses `JsString`/`JsRegex` and applies the helper before user-message/skill rendering. Editor history still receives the original text.
+
+Current proof: `suite_core_1 coordination_visibility::` passes 3/3 (existing classifier differential, raw-envelope test, and the new two-case compaction test). Interactive UI tests pass 3/3: question reply visible with hiding enabled, periodic audit tag-only, and existing hide/reveal. UI/agent Clippy, `cargo check`, formatting, and source inventory pass. No frozen differential corpus was added for this non-persistence row.
 
 ## Source queue boundary
 

@@ -6,6 +6,10 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 `/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. `model_completions_and_exact_lookup_share_selectable_models` passes 1/1 for completion and exact-lookup IDs; `viewed_child_candidates_preserve_target_errors_before_registry_catch` passes 1/1 after updating its fake registry for the new method. [Helper trace](interactive-model-search.md).
 
+## Re-pin 258073c32: coordination text
+
+`add_message_to_chat` now applies the pinned compaction helper before user-message and skill rendering, while retaining original text for editor history. Own question replies remain visible when coordination hiding is enabled and omit the mailbox envelope/request ID. Coordination messages with a leading periodic-checks tag render only that tag. Actual chat tests cover both outputs; see [coordination visibility trace](coordination-visibility.md).
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
