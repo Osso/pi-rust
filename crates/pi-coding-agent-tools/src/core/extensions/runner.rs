@@ -1420,24 +1420,28 @@ impl ExtensionRunner {
         })
     }
 
-    fn find_tool_approval_authority_extension(&self) -> Result<Option<Extension>, HandlerError> {
+    fn registered_tool_approval_authority_target(&self) -> Result<Option<JsString>, HandlerError> {
         let registrations: Vec<JsString> = self
             .extensions
             .iter()
             .filter_map(|extension| extension.read().tool_approval_authority.clone())
             .collect();
-        if registrations.is_empty() {
-            return Ok(None);
-        }
-        if registrations.len() != 1 || registrations[0].is_empty() {
-            return Err(HandlerError::new(
+        match registrations.as_slice() {
+            [] => Ok(None),
+            [authority_target] if !authority_target.is_empty() => Ok(Some(authority_target.clone())),
+            _ => Err(HandlerError::new(
                 "Invalid or conflicting tool approval authority registrations",
-            ));
+            )),
         }
+    }
 
+    fn find_tool_approval_authority_extension(&self) -> Result<Option<Extension>, HandlerError> {
+        let Some(authority_target) = self.registered_tool_approval_authority_target()? else {
+            return Ok(None);
+        };
         let cwd = self.live().cwd.clone();
         let authority_path = resolve_path(
-            &registrations[0],
+            &authority_target,
             &cwd,
             &super::loader::normalize_unicode_space_options(),
         )?;
@@ -1446,19 +1450,16 @@ impl ExtensionRunner {
             .iter()
             .find(|extension| extension.read().resolved_path == authority_path)
             .cloned();
-        let Some(authority) = authority else {
-            return Err(HandlerError::new(pi_js_compat::js_format!(
-                "Tool approval authority has no loaded tool_call handlers: {}",
-                authority_path
-            )));
-        };
-        if authority.read().handlers.tool_call.is_empty() {
-            return Err(HandlerError::new(pi_js_compat::js_format!(
-                "Tool approval authority has no loaded tool_call handlers: {}",
-                authority_path
-            )));
+        let has_loaded_handlers = authority
+            .as_ref()
+            .is_some_and(|extension| !extension.read().handlers.tool_call.is_empty());
+        if has_loaded_handlers {
+            return Ok(authority);
         }
-        Ok(Some(authority))
+        Err(HandlerError::new(pi_js_compat::js_format!(
+            "Tool approval authority has no loaded tool_call handlers: {}",
+            authority_path
+        )))
     }
 
     pub async fn emit_tool_approval_authority(
