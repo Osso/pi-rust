@@ -5,6 +5,7 @@ pub mod coordination_visibility;
 pub mod editor_dialog_restore;
 pub mod interactive_mode;
 pub mod interactive_root_compositor;
+pub mod scoped_model_patterns;
 pub use pi_coding_agent_core::modes::interactive::theme;
 pub mod working_editor;
 

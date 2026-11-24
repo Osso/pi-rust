@@ -115,6 +115,7 @@ use crate::modes::interactive::interactive_root_compositor::{
 use crate::modes::interactive::login_options::get_login_provider_options;
 use crate::modes::interactive::login_options::get_logout_provider_options;
 use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates, list_selectable_models};
+use crate::modes::interactive::scoped_model_patterns::{create_scoped_model_pattern_mapper, scoped_model_id};
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with_error_handler};
 use crate::utils::git::parse_git_url;
@@ -8321,32 +8322,28 @@ impl InteractiveMode {
         }
 
         let session_scoped_models = session.scoped_models();
-        let current_enabled_ids = if !session_scoped_models.is_empty() {
-            Some(
-                session_scoped_models
-                    .iter()
-                    .map(|scoped| js_format!("{}/{}", scoped.model.provider, scoped.model.id))
-                    .collect(),
-            )
+        let current_scope = if !session_scoped_models.is_empty() {
+            Some(session_scoped_models)
         } else {
             self.settings(|settings| settings.get_enabled_models())
                 .filter(|patterns| !patterns.is_empty())
-                .map(|patterns| {
-                    resolve_model_scope_from_models(&patterns, &available_models)
-                        .scoped_models
-                        .iter()
-                        .map(|scoped| js_format!("{}/{}", scoped.model.provider, scoped.model.id))
-                        .collect()
-                })
+                .map(|patterns| resolve_model_scope_from_models(&patterns, &available_models).scoped_models)
         };
+        let current_enabled_ids = current_scope
+            .as_ref()
+            .map(|scope| scope.iter().map(scoped_model_id).collect());
+        let pattern_mapper = Rc::new(create_scoped_model_pattern_mapper(current_scope.as_deref()));
         let mode_id = self.ui_id.get();
         let available_model_count = available_models.len();
         let callback_models = available_models.clone();
+        let change_pattern_mapper = Rc::clone(&pattern_mapper);
+        let persist_pattern_mapper = Rc::clone(&pattern_mapper);
         let callbacks = ModelsCallbacks {
             on_change: Rc::new(move |enabled_ids: EnabledIds| {
-                let scoped_models = match enabled_ids {
-                    Some(ids) if !ids.is_empty() && ids.len() < available_model_count => {
-                        resolve_model_scope_from_models(&ids, &callback_models).scoped_models
+                let enabled_patterns = change_pattern_mapper(enabled_ids);
+                let scoped_models = match enabled_patterns {
+                    Some(patterns) if !patterns.is_empty() && patterns.len() < available_model_count => {
+                        resolve_model_scope_from_models(&patterns, &callback_models).scoped_models
                     }
                     _ => Vec::new(),
                 };
@@ -8358,8 +8355,9 @@ impl InteractiveMode {
                 });
             }),
             on_persist: Rc::new(move |enabled_ids| {
+                let enabled_patterns = persist_pattern_mapper(enabled_ids);
                 with_mode(mode_id, |mode| {
-                    mode.persist_enabled_models_for_selector(enabled_ids, available_model_count);
+                    mode.persist_enabled_models_for_selector(enabled_patterns, available_model_count);
                 });
             }),
             on_cancel: Rc::new(move || {
@@ -17407,6 +17405,99 @@ mod ui_tests {
                         .expect("editor mounted"),
                     &mode.editor_handle.borrow()
                 ));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn scoped_models_selector_preserves_thinking_levels_when_changing_and_saving() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions::default(),
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let first_model = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-1")
+                    .expect("first model");
+                let second_model = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-2")
+                    .expect("second model");
+                mode.session().set_scoped_models(vec![
+                    crate::core::model_resolver::ScopedModel {
+                        model: first_model,
+                        thinking_level: Some(ThinkingLevel::High),
+                    },
+                    crate::core::model_resolver::ScopedModel {
+                        model: second_model,
+                        thinking_level: Some(ThinkingLevel::Low),
+                    },
+                ]);
+
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                terminal.borrow_mut().send_input("/scoped-models");
+                mode.ui.process_events();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Model Configuration")
+                })
+                .await;
+                assert!(output.contains("Model Configuration"));
+
+                terminal.borrow_mut().send_input("\x1b[1;3B");
+                mode.ui.process_events();
+                let reordered = mode.session().scoped_models();
+                assert_eq!(
+                    reordered
+                        .iter()
+                        .map(|scoped| scoped.model.id.clone())
+                        .collect::<Vec<_>>(),
+                    vec![JsString::from("faux-2"), JsString::from("faux-1")],
+                );
+                assert_eq!(
+                    reordered.iter().map(|scoped| scoped.thinking_level).collect::<Vec<_>>(),
+                    vec![Some(ThinkingLevel::Low), Some(ThinkingLevel::High)],
+                );
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let scoped = mode.session().scoped_models();
+                assert_eq!(scoped.len(), 1);
+                assert_eq!(scoped[0].model.id, "faux-2");
+                assert_eq!(scoped[0].thinking_level, Some(ThinkingLevel::Low));
+
+                terminal.borrow_mut().send_input("\x13");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Model selection saved to settings")
+                })
+                .await;
+                assert!(output.contains("Model selection saved to settings"));
+                assert_eq!(
+                    settings_file(agent_dir.path()).get("enabledModels"),
+                    Some(&serde_json::json!(["faux/faux-2:low"])),
+                );
+
+                terminal.borrow_mut().send_input("\u{1b}");
+                mode.ui.process_events();
+                pump(&mode, &mut events, &terminal, |_| true).await;
             })
             .await;
     }

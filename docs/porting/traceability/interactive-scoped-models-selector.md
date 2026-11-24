@@ -25,7 +25,7 @@ Authority: whole 359-line module at pin `258073c32`; compare the earlier common 
 
 ## Owned values and consumer audit
 
-Frozen interactive-mode.ts:6154–6186 refreshes before construction; change callbacks copy enabled IDs and update session scope, persist writes settings, cancel closes the selector. It does not mutate selector model records or the supplied configuration afterward. No frozen built-in calls `getSearchInput`; nevertheless its public live-mutation behavior is preserved and proved. Callback argument copies are explicitly required by source, not optional alias projections. Native callback closures own their async scheduling; the component invokes them without awaiting, as source does. No generic backend or Q15-owned file is changed in this checkpoint.
+Frozen interactive-mode.ts:6154–6186 refreshes before construction; change callbacks copy enabled IDs and update session scope, persist writes settings, cancel closes the selector. It does not mutate selector model records or the supplied configuration afterward. No frozen built-in calls `getSearchInput`; nevertheless its public live-mutation behavior is preserved and proved. Callback argument copies are explicitly required by source, not optional alias projections. Native callback closures own their async scheduling; the component invokes them without awaiting, as source does. The re-pinned per-model level mapping is recorded in [scoped-model-patterns traceability](interactive-scoped-model-patterns.md). No generic backend or Q15-owned file is changed in this checkpoint.
 
 ## Re-pin 258073c32
 

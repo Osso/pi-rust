@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 536, `gap` 23, `partial` 10, `todo` 277.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 536, `gap` 23, `partial` 11, `todo` 276.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -743,7 +743,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/modes/interactive/loaded-resources.ts` | 265 | — | todo | — | new on master |
 | `coding-agent/src/modes/interactive/login-flow.ts` | 469 | — | todo | — | new on master |
 | `coding-agent/src/modes/interactive/model-search.ts` | 40 | 0 | done | `crates/pi-coding-agent-ui/src/modes/interactive/model_search.rs` | `list_selectable_models` matches the pinned unscoped/scoped rules. `model_completions_and_exact_lookup_share_selectable_models` passes, plus viewed-candidate regression; candidate-order differential retained. UI and interactive Clippy pass. [Trace](traceability/interactive-model-search.md). |
-| `coding-agent/src/modes/interactive/scoped-model-patterns.ts` | 19 | — | todo | — | new on master |
+| `coding-agent/src/modes/interactive/scoped-model-patterns.ts` | 19 | — | partial | `crates/pi-coding-agent-interactive/src/modes/interactive/scoped_model_patterns.rs` | New on master; mapper and session/settings callback wiring implemented. Source differential and selector persistence tests added; verification pending. [Trace](traceability/interactive-scoped-model-patterns.md). |
 | `coding-agent/src/modes/interactive/share-gist.ts` | 113 | — | todo | — | new on master |
 | `coding-agent/src/modes/interactive/theme/dark.json` | 86 | — | done | `crates/pi-coding-agent/theme/dark.json` | `frozen_theme_assets` 1/1: all 2065 bytes match common pin. [Traceability](traceability/theme-assets.md). |
 | `coding-agent/src/modes/interactive/theme/light.json` | 85 | — | done | `crates/pi-coding-agent/theme/light.json` | `frozen_theme_assets` 1/1: all 2085 bytes match common pin. [Traceability](traceability/theme-assets.md). |
