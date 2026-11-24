@@ -469,7 +469,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
                         "pool-second" => {
                             message.stop_reason = StopReason::Error;
                             message.error_message = Some("rate limit exceeded".into());
-                            message.retry_after_ms = Some(5.0);
+                            message.retry_after_ms = Some(2_000.0);
                             sender.push(AssistantMessageEvent::Error {
                                 reason: ErrorReason::Error,
                                 error: message,
@@ -524,7 +524,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
         .unwrap();
     assert_eq!(refreshed_result.provider, "pool-third");
 
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
     let expired_result = stream_pool(pool, SimpleStreamOptions::default())
         .result()
         .await
