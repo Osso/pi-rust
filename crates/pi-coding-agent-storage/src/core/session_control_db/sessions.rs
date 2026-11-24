@@ -1001,6 +1001,39 @@ pub fn list_session_metadata(control_db_path: impl Into<JsString>) -> Result<Vec
     list_session_metadata_by_archive_state(&control_db_path.into(), None)
 }
 
+/// `isSessionRootIndexed`.
+pub fn is_session_root_indexed(
+    control_db_path: impl Into<JsString>,
+    root: impl Into<JsString>,
+) -> Result<bool, ControlDbError> {
+    let root = encode_node_utf8(&root.into());
+    with_control_db(&control_db_path.into(), |db| {
+        Ok(db
+            .query_row(
+                "SELECT 1 FROM session_metadata_indexed_roots WHERE root = ?",
+                params![root],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    })
+}
+
+/// `markSessionRootIndexed`.
+pub fn mark_session_root_indexed(
+    control_db_path: impl Into<JsString>,
+    root: impl Into<JsString>,
+) -> Result<(), ControlDbError> {
+    let root = encode_node_utf8(&root.into());
+    with_control_db(&control_db_path.into(), |db| {
+        db.execute(
+            "INSERT OR IGNORE INTO session_metadata_indexed_roots (root, indexed_at) VALUES (?, ?)",
+            params![root, crate::utils::iso_time::now_iso_string()],
+        )?;
+        Ok(())
+    })
+}
+
 /// `listEmptyMainSessionCandidates`.
 pub fn list_empty_main_session_candidates(
     control_db_path: impl Into<JsString>,

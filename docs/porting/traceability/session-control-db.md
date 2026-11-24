@@ -224,6 +224,18 @@ Source commit `ab81ea03b` moves the registration and session-health helper block
 
 The source extraction adds no tests. Focused Rust proof passes: listener path 1/1, runtime-probe rejection 1/1, health/generation 1/1, live-agent lookup 1/1, legacy identity 1/1, live-owner refusal 1/1, same-PID generation replacement 1/1, and `repin_control_mailbox` 18/18. Touched storage/coding-agent Clippy passes with `-D warnings` (`/tmp/pi-rust-repin2/storage3/clippy-mailbox-registration.log`). Snapshot-race retry/exhaustion and several process-identity variants are not separately exercised; the source commit itself changes no behavior.
 
+## Session metadata storage
+
+**VERIFIED:** `1548654da` extracts the metadata helpers. `5e44c5d3d` adds `isSessionRootIndexed` and `markSessionRootIndexed`, and changes `listResumeSessionMetadata` to return an empty array when no rows match. `91f3a0265` adds `name_revision` to metadata upserts so an omitted incoming name does not overwrite an external name.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Read/write/list session metadata, preserve indexed fields, and expose goal/model/thinking/sandbox operations | `sessions.rs` read/write/list and metadata helper functions | `differential_control_db::operation_scripts_match_the_pinned_typescript_module`, `repin_control_sessions::metadata_survives_both_initialization_orders_and_peer_reopen`, and the session metadata tests cover the existing mappings and source/native row reads. |
+| Compare-and-write session names by revision; an omitted metadata name must preserve the stored name and revision | `write_session_metadata` with `name_revision`; `write_session_name` | `repin_control_sessions::session_name_revisions_preserve_external_writes_and_reject_stale_updates` and `repin_control_schema::name_revision_is_added_to_existing_v15_databases_in_both_runtimes` pass. |
+| Read and set a root's indexed marker | `is_session_root_indexed`, `mark_session_root_indexed` in `sessions.rs` | `repin_control_exports::session_root_index_markers_cross_read_between_frozen_and_native` is added to prove source-written markers are read by Rust and Rust-written markers by TypeScript. Pending execution. |
+
+**VERIFIED:** `listResumeSessionMetadata` returns `[]` for an empty metadata table at the pinned source. Rust still returns `None`; `repin_control_exports::resume_and_empty_candidate_queries_match_real_source_for_both_init_orders` fails at its old null expectation (`/tmp/pi-rust-repin2/storage3/session-metadata-empty-resume-red.log`). **VERIFIED:** the source backfill consumer is `session-index-backfill.ts` called by `session-manager.ts`; Rust's corresponding caller is owned by `storage4.txt`. **INFERRED:** Rust does not yet backfill a new root when another root already has metadata. Per Alessio's 2026-11-23 decision, storage3 does not modify `session_manager.rs`; this dependency is recorded for storage4. The existing `repin_session_storage::listing_backfills_an_unindexed_custom_root_before_scoped_query` calls TypeScript listing before Rust listing, so it proves TypeScript writes can be read by Rust, not native root backfill.
+
 ## Session-health database operations
 
 **VERIFIED:** `13047c320` extracts `readSessionHealth`, `listSessionHealth`, and `writeSessionHealth` from the parent without adding or changing tests. The source row contains only database operations. Pure record helpers in `core/session-health.ts` and listener-registration health transitions remain separate.

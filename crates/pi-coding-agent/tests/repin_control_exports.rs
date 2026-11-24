@@ -426,6 +426,42 @@ fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
 }
 
 #[test]
+fn session_root_index_markers_cross_read_between_frozen_and_native() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp
+        .path()
+        .join("control.sqlite")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let source_root = JsString::from("/fixture/source-root");
+    let native_root = JsString::from("/fixture/native-root");
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    assert!(!is_session_root_indexed(&db, &source_root).unwrap());
+    assert_eq!(
+        call(
+            &mut ts,
+            "isSessionRootIndexed",
+            json!([db.clone(), source_root.clone()])
+        ),
+        json!(false)
+    );
+    call(
+        &mut ts,
+        "markSessionRootIndexed",
+        json!([db.clone(), source_root.clone()]),
+    );
+    assert!(is_session_root_indexed(&db, &source_root).unwrap());
+
+    mark_session_root_indexed(&db, &native_root).unwrap();
+    assert_eq!(
+        call(&mut ts, "isSessionRootIndexed", json!([db.clone(), native_root])),
+        json!(true)
+    );
+}
+
+#[test]
 fn transaction_enqueue_rolls_back_collision_and_publishes_only_committed_rows() {
     let t = tempfile::tempdir().unwrap();
     let db = t
