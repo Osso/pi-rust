@@ -75,14 +75,16 @@ async function main(): Promise<void> {
 	editor.focused = true;
 	const units = (text: string): number[] =>
 		Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
-	const snapshot = (): number[][] =>
-		editor.render(40).map((line: string) =>
-			units(
-				line
-					.replace(/\x1b\[[0-9;]*m/g, "")
-					.replace(/pi-extension-editor-\d+\.md/g, "pi-extension-editor-<time>.md"),
-			),
-		);
+	const snapshot = (): number[][] => {
+		let inTemporaryName = false;
+		return editor.render(40).map((line: string) => {
+			const plain = line.replace(/\x1b\[[0-9;]*m/g, "");
+			inTemporaryName ||= plain.includes("pi-extension-editor-");
+			const normalized = inTemporaryName ? plain.replace(/\d/g, "0") : plain;
+			inTemporaryName &&= !normalized.includes(".md");
+			return units(normalized);
+		});
+	};
 	const before = snapshot();
 	editor.handleInput("\x07");
 	events.push("input-returned");

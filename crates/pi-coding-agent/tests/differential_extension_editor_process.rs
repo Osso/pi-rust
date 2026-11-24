@@ -132,16 +132,23 @@ impl ProcessCase {
 
 fn capture_editor_frame(editor: &mut ExtensionEditorComponent) -> Vec<Vec<u16>> {
     let colors = pi_js_compat::js_regex::JsRegex::with_flags("\\x1b\\[[0-9;]*m", "g").unwrap();
-    let temporary_name = pi_js_compat::js_regex::JsRegex::with_flags(r"pi-extension-editor-\d+\.md", "g").unwrap();
+    let digits = pi_js_compat::js_regex::JsRegex::with_flags(r"\d", "g").unwrap();
+    let temporary_marker = JsString::from("pi-extension-editor-");
+    let temporary_extension = JsString::from(".md");
+    let mut in_temporary_name = false;
     editor
         .render(40)
         .into_iter()
         .map(|line| {
             let plain = colors.replace_all(line, "");
-            temporary_name
-                .replace_all(plain, "pi-extension-editor-<time>.md")
-                .units()
-                .to_vec()
+            in_temporary_name |= plain.contains(&temporary_marker);
+            let normalized = if in_temporary_name {
+                digits.replace_all(plain, "0")
+            } else {
+                plain
+            };
+            in_temporary_name &= !normalized.contains(&temporary_extension);
+            normalized.units().to_vec()
         })
         .collect()
 }
