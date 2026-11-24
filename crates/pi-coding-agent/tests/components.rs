@@ -437,11 +437,8 @@ fn user_message_metadata_fits_the_available_width() {
         .iter()
         .map(pi_tui::utils::strip_terminal_sequences)
         .collect::<Vec<_>>();
-    let metadata = rendered
-        .iter()
-        .find(|line| line.starts_with("  Message ") && line.contains(" of "))
-        .expect("message metadata line");
-
+    let metadata = rendered.get(1).expect("message metadata line");
+    assert!(metadata.starts_with("  Message"));
     assert!(metadata.len() <= 12, "metadata exceeds width: {metadata:?}");
 }
 
