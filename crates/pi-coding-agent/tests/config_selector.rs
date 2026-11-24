@@ -97,14 +97,14 @@ fn unchanged_search_query_keeps_the_highlighted_resource() {
             .render(80)
             .iter()
             .map(strip_terminal_sequences)
-            .find(|line| line.contains(&JsString::from(">")) && line.contains(&JsString::from("[x]")))
+            .find(|line| line.contains(JsString::from(">")) && line.contains(JsString::from("[x]")))
             .unwrap()
     };
-    assert!(highlighted(&mut selector).contains(&JsString::from("alpha-two")));
+    assert!(highlighted(&mut selector).contains(JsString::from("alpha-two")));
 
     selector.get_resource_list_mut().handle_input(&"\u{1b}[D".into());
 
-    assert!(highlighted(&mut selector).contains(&JsString::from("alpha-two")));
+    assert!(highlighted(&mut selector).contains(JsString::from("alpha-two")));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn resource_list_uses_terminal_height_after_resize() {
     assert!(
         before
             .iter()
-            .any(|line| strip_terminal_sequences(line).contains(&JsString::from("skill-01"))),
+            .any(|line| strip_terminal_sequences(line).contains(JsString::from("skill-01"))),
         "first selected item is not visible before resize: {before:?}"
     );
 
@@ -142,7 +142,7 @@ fn resource_list_uses_terminal_height_after_resize() {
     assert!(
         after
             .iter()
-            .any(|line| strip_terminal_sequences(line).contains(&JsString::from("skill-01"))),
+            .any(|line| strip_terminal_sequences(line).contains(JsString::from("skill-01"))),
         "first selected item is not visible after resize: {after:?}"
     );
     assert!(
