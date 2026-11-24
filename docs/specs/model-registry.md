@@ -48,7 +48,7 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Known gaps (current cycle)
 
-Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md). Pool stream failure coverage remains open in [model pools](model-pools.md). Parent-merge verification and independent acceptance remain open. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
+Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md) and [pool spec](model-pools.md). Parent-merge verification and independent acceptance remain open. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
 
 ## Out of scope
 
