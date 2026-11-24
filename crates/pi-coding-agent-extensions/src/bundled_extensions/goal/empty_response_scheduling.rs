@@ -13,8 +13,10 @@ use super::stale_context::is_stale_context_error;
 
 const EMPTY_RESPONSE_RETRY_DELAY_MS: u64 = 1_000;
 
+pub type StartGoalWork = Arc<dyn Fn(&ExtensionContext) -> Result<(), HandlerError> + Send + Sync>;
+
 pub struct EmptyResponseSchedulingOptions<TGoal> {
-    pub start_goal_work: Arc<dyn Fn(&ExtensionContext) -> Result<(), HandlerError> + Send + Sync>,
+    pub start_goal_work: StartGoalWork,
     pub is_same_running_goal: Arc<dyn Fn(ExtensionContext, TGoal) -> Result<bool, HandlerError> + Send + Sync>,
 }
 
