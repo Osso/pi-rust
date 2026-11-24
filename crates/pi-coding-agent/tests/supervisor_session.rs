@@ -26,7 +26,8 @@ use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
     RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest, SupervisorRequestKind,
-    SupervisorRequestStatus, get_control_db_path, post_supervisor_request, read_supervisor_request,
+    SupervisorRequestStatus, get_control_db_path, list_runtime_mailbox_messages, post_supervisor_request,
+    read_supervisor_request,
 };
 use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
@@ -131,6 +132,17 @@ impl Harness {
             arguments,
         ))];
         assistant.stop_reason = StopReason::ToolUse;
+        self.session
+            .lock()
+            .unwrap()
+            .append_message(AgentMessage::Assistant(Box::new(assistant)))
+            .unwrap();
+    }
+
+    fn append_text_response(&self, text: &str) {
+        let mut assistant = AssistantMessage::empty("anthropic-messages", "fixture", "fixture", 1.0);
+        assistant.content = vec![AssistantContent::Text(pi_ai::types::TextContent::new(text))];
+        assistant.stop_reason = StopReason::Stop;
         self.session
             .lock()
             .unwrap()
@@ -635,9 +647,8 @@ async fn inspect_session_tool_returns_a_local_session_description() {
 
 #[tokio::test]
 async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
-    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
     harness.start().await;
-    harness.set_responses([fauxAssistantMessage("I cannot decide without user input.")]);
     let payload = pi_js_compat::js_json::parse_lossless(
         r#"{"questions":[{"question":"Which path should I use?","header":"Path","options":[{"label":"Local"},{"label":"Remote"}]}]}"#,
     )
@@ -663,6 +674,9 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
     )
     .unwrap();
     notify_supervisor_request(&harness.control_db_path);
+    let _request_message = harness.receive_message("supervisor_request").await;
+    harness.append_text_response("I cannot decide without user input.");
+    harness.settle().await;
     wait_for_completed_request(&harness.control_db_path, id).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         while harness.question_panels.load(Ordering::SeqCst) == 0 {
