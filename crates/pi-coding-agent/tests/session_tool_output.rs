@@ -152,7 +152,7 @@ fn drops_large_details_before_truncating_text_that_fits_after_resume() {
     let AgentMessage::ToolResult(result) = &mut message else {
         unreachable!()
     };
-    result.details = Some(js_json::parse_lossless(&format!(r#"{{"diff":"{}"}}"#, "d".repeat(1_040_000))).unwrap());
+    result.details = Some(js_json::parse_lossless(format!(r#"{{"diff":"{}"}}"#, "d".repeat(1_040_000))).unwrap());
 
     let mut session = SessionManager::create(&dir, Some(&dir), None).unwrap();
     session.append_message(assistant_message("assistant")).unwrap();
