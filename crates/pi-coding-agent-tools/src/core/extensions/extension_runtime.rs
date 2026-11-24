@@ -18,6 +18,8 @@ pub(crate) const DEFAULT_STALE_MESSAGE: &str = "This extension ctx is stale afte
 const NOT_INITIALIZED: &str =
     "Extension runtime not initialized. Action methods cannot be called during extension loading.";
 
+type ExtensionErrorReporter = Arc<dyn Fn(ExtensionError) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct PendingProviderRegistration {
     pub name: String,
@@ -38,7 +40,7 @@ pub struct RuntimeInner {
     pending_provider_registrations: Mutex<Vec<PendingProviderRegistration>>,
     actions: RwLock<ExtensionActions>,
     provider_handlers: RwLock<Option<ProviderHandlers>>,
-    error_reporter: RwLock<Option<Arc<dyn Fn(ExtensionError) + Send + Sync>>>,
+    error_reporter: RwLock<Option<ExtensionErrorReporter>>,
     event_bus_unsubscribers: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -150,7 +152,7 @@ impl ExtensionRuntime {
         }
     }
 
-    pub(crate) fn set_error_reporter(&self, reporter: Arc<dyn Fn(ExtensionError) + Send + Sync>) {
+    pub(crate) fn set_error_reporter(&self, reporter: ExtensionErrorReporter) {
         *write(&self.inner.error_reporter) = Some(reporter);
     }
 
