@@ -14551,6 +14551,10 @@ mod ui_tests {
 
                 mode.runtime.new_session(Default::default()).await.unwrap();
                 assert_eq!(mode.runtime.diagnostics(), expected_diagnostics);
+                assert!(
+                    mode.runtime.take_unreported_diagnostics().is_empty(),
+                    "the successful rebind should consume runtime diagnostics"
+                );
                 mode.ui.render_now().unwrap();
                 let first_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
                 assert!(first_output.contains("Error: runtime error"), "{first_output}");
