@@ -8,7 +8,7 @@ use pi_js_compat::{
 };
 use std::collections::{HashMap, HashSet};
 
-fn tail_results(context: &Context) -> (Vec<&ToolResultMessage>, Option<usize>) {
+pub(super) fn tail_results(context: &Context) -> (Vec<&ToolResultMessage>, Option<usize>) {
     let stop = context
         .messages
         .iter()

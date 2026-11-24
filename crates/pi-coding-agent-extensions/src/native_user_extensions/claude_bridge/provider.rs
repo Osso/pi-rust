@@ -1534,17 +1534,7 @@ impl QueryActor {
             &self.pending_calls,
             &self.pending_results,
         )?;
-        let tail = context
-            .messages
-            .iter()
-            .rev()
-            .take_while(|message| !matches!(message, Message::Assistant(_)));
-        let results = tail
-            .filter_map(|message| match message {
-                Message::ToolResult(result) => Some(result),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let (results, _) = super::logging_tools::tail_results(context);
         for result in results.into_iter().rev() {
             let id = &result.tool_call_id;
             if id.is_empty() {
