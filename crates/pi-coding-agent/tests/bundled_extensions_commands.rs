@@ -18,7 +18,7 @@ use pi_coding_agent::core::extensions::types::{
 use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, read_session_metadata, write_session_metadata,
 };
-use pi_coding_agent::core::session_manager::{SessionManager, SetMetadataControlDbPathOptions};
+use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, SetMetadataControlDbPathOptions};
 use pi_js_compat::js_json as json;
 use support::{Calls, Harness, RecordingUi, calls_json};
 use tempfile::TempDir;
@@ -614,6 +614,25 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         .unwrap();
     let session_path = manager.get_session_file().unwrap().clone();
     let session_id = manager.get_session_id().to_owned();
+    let mut child_manager = SessionManager::create(
+        &JsString::from(cwd),
+        Some(&JsString::from(cwd)),
+        Some(NewSessionOptions {
+            parent_session: Some(session_path.clone()),
+            is_subagent: true,
+            subagent_name: Some("Worker".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    child_manager
+        .set_metadata_control_db_path(Some(&JsString::from(&db)), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    child_manager.persist_for_recovery().unwrap();
+    let child_session_path = child_manager.get_session_file().unwrap().to_utf8().unwrap();
+    let child_session_id = child_manager.get_session_id().to_utf8().unwrap();
+    drop(child_manager);
+    let child_session_path_value = JsString::from(child_session_path.as_str());
     let manager = Arc::new(Mutex::new(manager));
 
     let store = Arc::new(MultiAgentStore::new(Default::default()));
@@ -621,7 +640,7 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         "id":"worker","displayName":"Worker","agentType":"explore","lifecycle":"running","revision":1,
         "createdAt":"2026-10-21T00:00:00.000Z","updatedAt":"2026-10-21T00:00:00.000Z","cwd":"/tmp",
         "permission":{"policy":"on-request","narrowed":true},
-        "transcript":{"sessionId":"worker-session","path":"/tmp/worker-session.jsonl"}
+        "transcript":{"sessionId":child_session_id,"path":child_session_path}
     }))
     .unwrap();
     store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
@@ -635,6 +654,8 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         }]
     }));
     assert_eq!(frozen["ok"], pi_js_compat::js_json::JsValue::Bool(true), "{frozen:?}");
+    assert!(std::path::Path::new(&child_session_path).exists());
+    assert!(read_session_metadata(&db, &child_session_path_value).unwrap().is_some());
 
     let ui = Arc::new(RecordingUi::default());
     *ui.confirmed.lock().unwrap() = true;
@@ -700,6 +721,7 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
     );
     assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
     assert!(std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+    assert!(std::path::Path::new(&child_session_path).exists());
 
     let close_transcript: CloseTranscriptHandler = Arc::new(|| Box::pin(async {}));
     let mut event = ExtensionEvent::SessionShutdown(SessionShutdownEvent {
@@ -710,6 +732,9 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
     runner.emit(&mut event).await;
     drop(subscription);
     assert!(!std::path::Path::new(&session_path.to_utf8().unwrap()).exists());
+    assert!(!std::path::Path::new(&child_session_path).exists());
+    assert!(read_session_metadata(&db, &session_path).unwrap().is_none());
+    assert!(read_session_metadata(&db, &child_session_path_value).unwrap().is_none());
 }
 
 #[tokio::test]
