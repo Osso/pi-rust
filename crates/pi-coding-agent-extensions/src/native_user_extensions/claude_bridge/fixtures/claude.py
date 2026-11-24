@@ -235,6 +235,35 @@ elif text in ["tool-round-trip", "steer-round-trip"]:
     with open(".fixture-tool-delivered", "w", encoding="ascii") as delivered:
         json.dump(result["result"]["content"][0]["text"], delivered, ensure_ascii=True)
     answer(result["result"]["content"][0]["text"], "final-msg")
+elif text == "result-before-handler":
+    event({"type": "message_start", "message": {"id": "early-result-msg"}})
+    event({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tool-read", "name": "mcp__custom-tools__read", "input": {}}})
+    event({"type": "content_block_stop", "index": 0})
+    event({"type": "message_delta", "delta": {"stop_reason": "tool_use"}})
+    event({"type": "message_stop"})
+    with open(".fixture-early-tool-call-ready", "w", encoding="ascii") as marker:
+        marker.write("ready")
+    import time
+    for _ in range(1000):
+        if os.path.exists(".fixture-early-handler-release"):
+            break
+        time.sleep(0.005)
+    else:
+        raise RuntimeError("test did not release the early tool handler")
+    call = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "read", "arguments": {}, "_meta": {"claudecode/toolUseId": "tool-read"}}}
+    send({"type": "control_request", "request_id": "early-call", "request": {"subtype": "mcp_message", "server_name": "custom-tools", "message": call}})
+    steer = read()
+    assert steer["type"] == "user" and steer.get("priority") == "next", steer
+    assert steer["message"]["content"] == [
+        {"type": "text", "text": "steer image"},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AQ=="}},
+    ], steer
+    response = read()
+    assert response["type"] == "control_response", response
+    result = response["response"]["response"]["mcp_response"]
+    assert result["result"]["content"][0]["text"] == "queued before handler", result
+    answer("queued result delivered", "early-result-answer")
+    send({"type": "result", "subtype": "success"})
 elif text == "tool-order-round-trip":
     control("order-init", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake-claude", "version": "1"}}})
     listed = control("order-list", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
@@ -251,11 +280,14 @@ elif text == "tool-order-round-trip":
     with open(".fixture-tool-order-waiting", "w", encoding="ascii") as marker:
         marker.write("waiting")
     response_pairs = []
-    for _ in range(2):
+    for response_index in range(2):
         response = read()
         assert response["type"] == "control_response", response
         mcp_response = response["response"]["response"]["mcp_response"]
         response_pairs.append([mcp_response["id"], mcp_response["result"]["content"][0]["text"]])
+        if response_index == 0:
+            with open(".fixture-tool-order-first-response-ready", "w", encoding="ascii") as marker:
+                marker.write("ready")
     with open(".fixture-tool-response-order.json", "w", encoding="utf-8") as result_file:
         json.dump(response_pairs, result_file)
     with open(".fixture-tool-order-responses-ready", "w", encoding="ascii") as marker:

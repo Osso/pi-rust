@@ -1411,6 +1411,23 @@ impl QueryActor {
                 self.pending_results.insert(id.clone(), mcp_result);
             }
         }
+        if !self.pending_calls.is_empty() {
+            let waiting = self.pending_calls.len();
+            let ui = self
+                .ui
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(ui) = ui {
+                ui.notify(
+                    &pi_js_compat::js_format!(
+                        "Claude bridge: {} tool handler(s) still waiting — provider may be stuck",
+                        waiting
+                    ),
+                    Some(crate::core::extensions::types::NotifyType::Warning),
+                )?;
+            }
+        }
         Ok(())
     }
 

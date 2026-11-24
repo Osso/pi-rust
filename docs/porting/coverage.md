@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 711, `gap` 24, `partial` 21, `todo` 90.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 712, `gap` 24, `partial` 21, `todo` 89.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -366,7 +366,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/native-prefix.ts` | 312 | — | done | `native_prefix.rs`, `sessions.rs` | Ported joined user turns, native-tool hiding/continuation and queued-steer ordinals. Frozen bidirectional proof covers prefix records, carried attachments, torn prior files, atomic associations and exact UTF-16. |
 | `coding-agent/extensions/claude-bridge/src/prompt-capture.ts` | 435 | — | done | `prompt_capture.rs`, `provider.rs`, `mod.rs` | Exact unresolved/truncated errors, callback diagnostics, preamble/billing-trigger rejection, LRU recency, retained inherited captures, and inherited-skill deduplication have focused tests. [Trace](traceability/native-claude-bridge.md).
 | `coding-agent/extensions/claude-bridge/src/prompt-stream.ts` | 117 | — | done | `provider.rs::QueryActor::deliver_steer`, `process.rs::ClaudeProcess::write` | Awaited stdin writes preserve steer-before-result order; missing/rejected writes mark rebuild while results continue. Fake-process tests cover ordered steering, failed delivery, cancellation, shutdown and child reaping. [Trace](traceability/native-claude-bridge.md).
-| `coding-agent/extensions/claude-bridge/src/query-lifecycle.ts` | 192 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/query-lifecycle.ts` | 192 | — | done | `provider.rs`, `process.rs`, `prompt.rs`, `sessions.rs`, `logging_tools.rs`, `integration_tests.rs` | Result-before-handler queues, image steers, FIFO delivery, missed-steer rebuilds, waiting-handler UI warnings, query rewrite and session-scoped shutdown have behavioral tests. [Trace](traceability/native-claude-bridge.md).
 | `coding-agent/extensions/claude-bridge/src/query-state.ts` | 288 | — | done | `provider.rs::QueryActor`, `account_state.rs` | Per-query state, parked-call draining, account evidence, rate-limit state and session-scoped stale routing have behavioral tests; the account-state wire round-trips through frozen TypeScript. |
 | `coding-agent/extensions/claude-bridge/src/session-mirror.ts` | 585 | — | done | `sessions.rs`, `provider.rs`, `ownership.rs` | REUSE/REBUILD, per-session mirrors, recorded associations, native-prefix seeding, attachment import, rewrite fan-out, ephemeral cleanup and warning fan-out have offline behavioral and bidirectional persistence proof. |
 | `coding-agent/extensions/claude-bridge/src/session-verify.ts` | 50 | — | done | `session_verify.rs`, `sessions.rs` | Current-pin frozen proof covers missing/unreadable files, record counts, session-ID drift, malformed JSONL and UTF-16 byte counts; warnings reach debug, diagnostics and UI without rejecting the save. |
