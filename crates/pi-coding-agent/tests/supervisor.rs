@@ -20,7 +20,7 @@ use pi_agent_core::agent::AgentMessage;
 use pi_ai::request::BoxFuture;
 use pi_ai::types::{AssistantContent, AssistantMessage, AssistantRole, StopReason, TextContent, ToolCall, Usage};
 use pi_coding_agent::core::session_control_db::{
-    PostSupervisorRequestInput, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse,
+    PostSupervisorRequestInput, SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse,
     claim_next_supervisor_request, get_control_db_path, post_supervisor_request, read_supervisor_request,
 };
 use pi_coding_agent::core::session_manager::{SessionEntry, SessionManager};
@@ -33,27 +33,8 @@ use pi_coding_agent::supervisor::service::{
     RunSupervisorRequestInput, RunSupervisorRequestOutcome, parse_supervisor_response, run_supervisor_request,
 };
 use pi_js_compat::js_json as json;
-use pi_js_compat::js_json::JsObject as Map;
 use pi_js_compat::js_json::JsValue as Value;
 use tempfile::TempDir;
-
-fn request(kind: SupervisorRequestKind, payload: Value) -> SupervisorRequest {
-    SupervisorRequest {
-        id: 1,
-        sender_session_id: "main".to_owned().into(),
-        project_id: "pi".to_owned().into(),
-        kind,
-        payload: payload.as_object().cloned().unwrap_or_else(Map::new),
-        reply_to: None,
-        deadline_at: "2026-07-14T12:00:30.000Z".to_owned(),
-        status: SupervisorRequestStatus::Claimed,
-        created_at: "2026-07-14T12:00:00.000Z".to_owned(),
-        claimed_at: Some("2026-07-14T12:00:00.000Z".to_owned()),
-        claim_token: Some("runtime".to_owned().into()),
-        completed_at: None,
-        response: None,
-    }
-}
 
 fn assistant(content: Vec<AssistantContent>, stop_reason: StopReason) -> AgentMessage {
     AgentMessage::Assistant(Box::new(AssistantMessage {
