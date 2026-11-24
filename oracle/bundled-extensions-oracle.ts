@@ -243,6 +243,7 @@ function createHarness(module: Record<string, unknown>, extension: string, calls
 			signal: undefined,
 			sessionManager: {
 				getEntries: () => step.entries ?? [],
+				getBranch: () => step.entries ?? [],
 				getSessionFile: () => step.sessionFile ?? undefined,
 				getSessionId: () => step.sessionId ?? "test-session-id",
 			},
