@@ -263,6 +263,7 @@ async fn rust_fast_results(cases: &[Value]) -> Vec<Value> {
 
         let mut options = HarnessOptions::new("/repo");
         options.model = fast_model(case);
+        let request_model = options.model.clone().unwrap_or_else(|| test_model(true));
         options.session_manager = fast_session(case);
         options.settings = case.get("settings").and_then(Value::as_object).cloned();
         options.multi_agent_agent_id = case
@@ -322,6 +323,7 @@ async fn rust_fast_results(cases: &[Value]) -> Vec<Value> {
                         .call(
                             BeforeProviderRequestEvent {
                                 payload: payload.clone(),
+                                model: request_model.clone(),
                             },
                             harness.context(),
                         )

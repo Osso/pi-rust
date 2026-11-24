@@ -2,7 +2,9 @@ use crate::shared_bundled as bundled;
 use crate::shared_oracle as oracle;
 
 use bundled::{Harness, HarnessOptions};
-use pi_coding_agent::core::extensions::types::{AgentEndEvent, AgentEndSessionContinuation, SessionShutdownEvent};
+use pi_coding_agent::core::extensions::types::{
+    AgentEndEvent, AgentEndSessionContinuation, MessageEndEvent, SessionShutdownEvent,
+};
 use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, lock_session_manager};
 use pi_js_compat::js_json as json;
@@ -10,6 +12,13 @@ use pi_js_compat::js_json::{JsString, JsValue as Value};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 const SESSION_ONE: &str = "00000000-0000-4000-8000-000000000001";
+
+fn loop_prompt_message(sends: &[Value], old: bool) -> Option<pi_agent_core::agent::AgentMessage> {
+    let sent = if old { sends.first() } else { sends.last() }?;
+    let mut message = sent[0].as_object()?.clone();
+    message.insert("role".into(), json!("custom"));
+    Some(pi_agent_core::agent::AgentMessage::Custom(message))
+}
 
 async fn run_case(ops: &Value) -> Value {
     let runtime = create_extension_runtime();
@@ -91,23 +100,32 @@ async fn run_case(ops: &Value) -> Value {
                 }
                 Ok(())
             }
-            "end" => {
-                let messages = if op["include"].as_bool() == Some(true) {
+            "message_end" => {
+                let message = {
                     let sends = sends.lock().unwrap();
-                    let sent = if op["old"].as_bool() == Some(true) {
-                        sends.first()
-                    } else {
-                        sends.last()
-                    };
-                    sent.map(|sent| {
-                        let mut message = sent[0].as_object().expect("message").clone();
-                        message.insert("role".into(), json!("custom"));
-                        vec![pi_agent_core::agent::AgentMessage::Custom(message)]
-                    })
-                    .unwrap_or_default()
-                } else {
-                    Vec::new()
+                    loop_prompt_message(&sends, op["old"].as_bool() == Some(true))
                 };
+                if let Some(message) = message {
+                    harness.runner.emit_message_end(MessageEndEvent { message }).await;
+                }
+                Ok(())
+            }
+            "end" => {
+                let message = if op["include"].as_bool() == Some(true) {
+                    let sends = sends.lock().unwrap();
+                    loop_prompt_message(&sends, op["old"].as_bool() == Some(true))
+                } else {
+                    None
+                };
+                if let Some(message) = message.as_ref() {
+                    harness
+                        .runner
+                        .emit_message_end(MessageEndEvent {
+                            message: message.clone(),
+                        })
+                        .await;
+                }
+                let messages = message.into_iter().collect();
                 if let Some(handler) = handlers.agent_end.first() {
                     handler
                         .call(
@@ -167,6 +185,9 @@ async fn loop_runtime_matches_frozen_deferral_generation_and_session_guards() {
         json!([{"kind": "command", "args": "1s session"}, {"kind": "state", "sessionId": "00000000-0000-4000-8000-000000000002"}, {"kind": "tick"}, {"kind": "end"}, {"kind": "state", "sessionId": SESSION_ONE}, {"kind": "tick"}]),
         json!([{"kind": "command", "args": "1s shutdown"}, {"kind": "shutdown"}, {"kind": "tick"}, {"kind": "command", "args": "1s rejected"}]),
         json!([{"kind": "command", "args": JsString::from("1s ") + JsString::from_utf16(vec![0xd800, 0x61, 0xdc00])}, {"kind": "tick"}]),
+        json!([{"kind": "command", "args": "1s Check for the exact text retry  later.\n    run()  \n"}, {"kind": "tick"}]),
+        json!([{"kind": "command", "args": "1s \n    print(\"ready\")\n"}, {"kind": "tick"}]),
+        json!([{"kind": "command", "args": "1s aborted"}, {"kind": "tick"}, {"kind": "message_end"}, {"kind": "end"}, {"kind": "tick"}]),
     ];
     let mut ts = oracle::TsOracle::spawn(
         "loop-runtime-oracle.ts",

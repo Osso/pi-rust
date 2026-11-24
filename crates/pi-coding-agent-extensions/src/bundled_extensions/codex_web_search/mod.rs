@@ -49,30 +49,63 @@ pub fn is_openai_hosted_web_search_model(model: Option<&Model>) -> bool {
 }
 
 pub fn add_web_search_tool_to_payload(payload: &Value) -> Option<Value> {
+    replace_web_search_tool(
+        payload,
+        is_function_web_search_tool,
+        is_hosted_web_search_tool,
+        js_json!({"type": "web_search", "external_web_access": true}),
+    )
+}
+
+pub fn add_anthropic_web_search_tool_to_payload(payload: &Value) -> Option<Value> {
+    replace_web_search_tool(
+        payload,
+        is_anthropic_client_web_search_tool,
+        is_anthropic_hosted_web_search_tool,
+        js_json!({"type": "web_search_20250305", "name": "web_search", "max_uses": 5}),
+    )
+}
+
+fn replace_web_search_tool(
+    payload: &Value,
+    is_client_tool: fn(&Value) -> bool,
+    is_hosted_tool: fn(&Value) -> bool,
+    hosted_tool: Value,
+) -> Option<Value> {
     let object = payload.as_object()?;
     let tools = object
         .get("tools")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let tools_without_function: Vec<Value> = tools
-        .iter()
-        .filter(|tool| !is_function_web_search_tool(tool))
-        .cloned()
-        .collect();
-    if tools_without_function.iter().any(is_hosted_web_search_tool) {
-        if tools_without_function.len() == tools.len() {
+    let tools_without_client: Vec<Value> = tools.iter().filter(|tool| !is_client_tool(tool)).cloned().collect();
+    if tools_without_client.iter().any(is_hosted_tool) {
+        if tools_without_client.len() == tools.len() {
             return None;
         }
         let mut updated = object.clone();
-        updated.insert("tools".into(), Value::Array(tools_without_function));
+        updated.insert("tools".into(), Value::Array(tools_without_client));
         return Some(Value::Object(updated));
     }
-    let mut updated_tools = tools_without_function;
-    updated_tools.push(js_json!({"type": "web_search", "external_web_access": true}));
+    let mut updated_tools = tools_without_client;
+    updated_tools.push(hosted_tool);
     let mut updated = object.clone();
     updated.insert("tools".into(), Value::Array(updated_tools));
     Some(Value::Object(updated))
+}
+
+fn is_anthropic_hosted_web_search_tool(value: &Value) -> bool {
+    value
+        .get("type")
+        .and_then(Value::as_string)
+        .is_some_and(|kind| kind.to_utf8().is_ok_and(|kind| kind.starts_with("web_search_2")))
+}
+
+fn is_anthropic_client_web_search_tool(value: &Value) -> bool {
+    value.get("name").and_then(Value::as_string) == Some(&JsString::from("web_search"))
+        && value
+            .get("type")
+            .is_none_or(|kind| kind.as_string().is_some_and(|kind| kind == "custom"))
 }
 
 fn is_hosted_web_search_tool(value: &Value) -> bool {
@@ -300,13 +333,16 @@ pub fn codex_web_search_extension(pi: &ExtensionApi, options: &WebSearchToolOpti
     pi.register_tool(create_web_search_tool_definition(options))?;
     pi.on_before_provider_request(
         move |event: BeforeProviderRequestEvent,
-              ctx: ExtensionContext|
+              _ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<Value>, HandlerError>> {
             Box::pin(async move {
-                if !is_openai_hosted_web_search_model(ctx.model()?.as_ref()) {
-                    return Ok(None);
+                if is_openai_hosted_web_search_model(Some(&event.model)) {
+                    return Ok(add_web_search_tool_to_payload(&event.payload));
                 }
-                Ok(add_web_search_tool_to_payload(&event.payload))
+                if event.model.api == "anthropic-messages" {
+                    return Ok(add_anthropic_web_search_tool_to_payload(&event.payload));
+                }
+                Ok(None)
             })
         },
     )

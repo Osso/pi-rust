@@ -2028,6 +2028,7 @@ pub struct ContextEvent {
 #[serde(rename_all = "camelCase")]
 pub struct BeforeProviderRequestEvent {
     pub payload: JsValue,
+    pub model: Model,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2418,7 +2419,7 @@ pub enum ExtensionEvent {
     SessionBeforeTree(SessionBeforeTreeEvent),
     SessionTree(SessionTreeEvent),
     Context(ContextEvent),
-    BeforeProviderRequest(BeforeProviderRequestEvent),
+    BeforeProviderRequest(Box<BeforeProviderRequestEvent>),
     AfterProviderResponse(AfterProviderResponseEvent),
     BeforeAgentStart(BeforeAgentStartEvent),
     AgentStart(AgentStartEvent),

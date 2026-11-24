@@ -288,6 +288,13 @@ impl Harness {
         extension_actions.send_message = send_message;
         extension_actions.send_user_message = send_user_message;
         extension_actions.append_entry = append_entry;
+        let owner_thinking = Arc::clone(&thinking);
+        extension_actions.get_thinking_level = Arc::new(move || Ok(*owner_thinking.lock().unwrap()));
+        let owner_thinking = Arc::clone(&thinking);
+        extension_actions.set_thinking_level = Arc::new(move |level| {
+            *owner_thinking.lock().unwrap() = level;
+            Ok(())
+        });
         let recorded = Arc::clone(&actions);
         extension_actions.get_active_tools = Arc::new(move || Ok(recorded.active_tools.lock().unwrap().clone()));
         let recorded = Arc::clone(&actions);
@@ -350,6 +357,61 @@ async fn model_registry_with(auth: Option<JsObject>) -> Arc<ModelRegistry> {
         Some(auth) => Arc::new(ModelRegistry::in_memory(AuthStorage::in_memory(auth)).unwrap()),
         None => support::model_registry().await,
     }
+}
+
+pub fn compacted_session_with_custom_entry(
+    cwd: &JsString,
+    custom_type: &JsString,
+    data: Option<Value>,
+) -> SharedSessionManager {
+    let mut manager = SessionManager::create(cwd, Some(cwd), None).expect("create persisted test session");
+    let before = serde_json::from_value(serde_json::json!({
+        "role": "user",
+        "content": "before compaction",
+        "timestamp": 1,
+    }))
+    .expect("valid user message");
+    manager.append_message(before).expect("append earlier message");
+    manager
+        .append_custom_entry(custom_type, data)
+        .expect("append historical custom entry");
+    let retained = serde_json::from_value(serde_json::json!({
+        "role": "user",
+        "content": "retained after compaction",
+        "timestamp": 2,
+    }))
+    .expect("valid retained message");
+    let retained_id = manager.append_message(retained).expect("append retained message");
+    manager
+        .append_compaction(&"summary".into(), &retained_id, 100.0, Default::default())
+        .expect("append compaction");
+    let after = serde_json::from_value(serde_json::json!({
+        "role": "user",
+        "content": "after compaction",
+        "timestamp": 3,
+    }))
+    .expect("valid later message");
+    manager.append_message(after).expect("append later message");
+    manager.persist_for_recovery().expect("persist compacted test session");
+    let session_file = manager.get_session_file().cloned().expect("persisted session path");
+    let reopened = SessionManager::open(&session_file, None, None).expect("reopen compacted session");
+    let history = pi_coding_agent::core::session_history::read_session_history_reverse(
+        reopened.get_branch(None),
+        reopened.get_session_file().cloned(),
+    )
+    .collect::<Result<Vec<_>, _>>()
+    .expect("read reopened session history");
+    assert!(
+        history.iter().any(|entry| {
+            matches!(
+                entry.known().as_deref(),
+                Some(pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(custom))
+                    if &custom.custom_type == custom_type
+            )
+        }),
+        "compacted test session must retain {custom_type:?} in full history; entries: {history:?}"
+    );
+    Arc::new(Mutex::new(reopened))
 }
 
 pub fn test_model(reasoning: bool) -> Model {

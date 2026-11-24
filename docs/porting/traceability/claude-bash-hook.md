@@ -49,3 +49,7 @@ now drain stdin to EOF before responding, on both sides; capture fixtures
 already did this. The differential retains that large request and exact result
 assertions. Runtime hook code is unchanged. Early-close/EPIPE is an OS/runtime
 fault gap, not a new recovery policy. Readability: one explicit `cat` per script.
+
+## Re-pin 258073c32 audit
+
+The TS delta changes type-import ordering only. It adds no runtime behavior; the existing process and differential proofs remain applicable.

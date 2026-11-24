@@ -2,7 +2,7 @@ import { requireCases, runOracle } from "./coding-agent-utils-oracle-support.ts"
 
 type Message = { role?: string; customType: string; content: string; display: boolean; details: { generation: number; sessionId: string } };
 type Context = { isIdle(): boolean; hasPendingMessages(): boolean; sessionManager: { getSessionId(): string }; ui: { notify(): void; setEditorText(): void } };
-type Handler = (event: { messages?: Message[]; sessionContinuation?: string }, ctx: Context) => unknown;
+type Handler = (event: { message?: Message; messages?: Message[]; sessionContinuation?: string }, ctx: Context) => unknown;
 type Api = {
 	on(name: string, handler: Handler): void;
 	registerCommand(name: string, command: { handler(args: string, ctx: Context): Promise<void> }): void;
@@ -10,6 +10,11 @@ type Api = {
 	sendMessage(message: Message, options: unknown): void;
 };
 type Op = { kind: string; args?: string; idle?: boolean; pending?: boolean; sessionId?: string; include?: boolean; continuation?: boolean; old?: boolean };
+
+function loopPromptMessage(sends: [Message, unknown][], old: boolean): Message | undefined {
+	const sentMessage = old ? sends[0]?.[0] : sends.at(-1)?.[0];
+	return sentMessage ? { role: "custom", ...sentMessage } : undefined;
+}
 
 async function runCase(register: (pi: Api) => void, ops: Op[]): Promise<unknown> {
 	const timers = new Map<number, () => void>();
@@ -40,9 +45,14 @@ async function runCase(register: (pi: Api) => void, ops: Op[]): Promise<unknown>
 				if (op.kind === "command") await command(op.args ?? "", ctx);
 				if (op.kind === "tick") for (const callback of timers.values()) callback();
 				if (op.kind === "state") { idle = op.idle ?? idle; pending = op.pending ?? pending; sessionId = op.sessionId ?? sessionId; }
+				if (op.kind === "message_end") {
+					const message = loopPromptMessage(sends, op.old ?? false);
+					if (message) await handlers.get("message_end")?.({ message }, ctx);
+				}
 				if (op.kind === "end") {
-					const message = op.old ? sends[0]?.[0] : sends.at(-1)?.[0];
-					await handlers.get("agent_end")?.({ messages: op.include && message ? [{ role: "custom", ...message }] : [], sessionContinuation: op.continuation ? "cwd-relocation" : undefined }, ctx);
+					const message = op.include ? loopPromptMessage(sends, op.old ?? false) : undefined;
+					if (message) await handlers.get("message_end")?.({ message }, ctx);
+					await handlers.get("agent_end")?.({ messages: message ? [message] : [], sessionContinuation: op.continuation ? "cwd-relocation" : undefined }, ctx);
 				}
 				if (op.kind === "shutdown") await handlers.get("session_shutdown")?.({}, ctx);
 			} catch (caught) { if (!(caught instanceof Error)) throw caught; error = caught.message; }

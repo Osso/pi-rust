@@ -7,7 +7,7 @@ type Context = {
 	model?: Model;
 	multiAgentAgentId?: string;
 	multiAgentRequiresAgentId?: boolean;
-	sessionManager: { getBranch(): unknown[] };
+	sessionManager: { getBranch(): unknown[]; getSessionFile(): undefined };
 	ui: { notify(message: string, kind: string): void; setStatus(key: string, value?: string): void; setEditorText(text: string): void };
 };
 type Command = { description: string; handler(args: string, ctx: Context): Promise<void> };
@@ -29,7 +29,7 @@ async function runCase(register: (pi: Api) => void, input: Case): Promise<unknow
 	});
 	const ctx: Context = {
 		model: input.model, multiAgentAgentId: input.child, multiAgentRequiresAgentId: input.requiresId,
-		sessionManager: { getBranch: () => input.branch ?? [] },
+		sessionManager: { getBranch: () => input.branch ?? [], getSessionFile: () => undefined },
 		ui: {
 			notify(message, kind) { notifications.push([message, kind]); },
 			setStatus(key, value) { statuses.push([key, value ?? null]); },

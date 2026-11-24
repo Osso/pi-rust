@@ -1626,7 +1626,7 @@ impl ExtensionRunner {
         Ok(current_messages)
     }
 
-    pub async fn emit_before_provider_request(&self, payload: JsValue) -> JsValue {
+    pub async fn emit_before_provider_request(&self, payload: JsValue, model: pi_ai::types::Model) -> JsValue {
         let ctx = self.create_context();
         let mut current_payload = payload;
         for extension in &self.extensions {
@@ -1642,6 +1642,7 @@ impl ExtensionRunner {
                 callback_index += 1;
                 let event = BeforeProviderRequestEvent {
                     payload: current_payload.clone(),
+                    model: model.clone(),
                 };
                 let result = handler.call(event, ctx.clone()).await;
                 match result {

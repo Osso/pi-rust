@@ -59,7 +59,10 @@ async fn run_native(request: &Value) -> Value {
         if event["type"] == "before_provider_request" {
             payloads.push(
                 runner
-                    .emit_before_provider_request(JsValue::from(event["payload"].clone()))
+                    .emit_before_provider_request(
+                        JsValue::from(event["payload"].clone()),
+                        crate::shared_bundled::test_model(false),
+                    )
                     .await,
             );
         } else {

@@ -1039,6 +1039,20 @@ fn test_model(id: &str) -> Model {
     .unwrap()
 }
 
+#[test]
+fn boxed_before_provider_request_event_preserves_tagged_json_shape() {
+    let payload = JsValue::from(json!({"model":"model-a","tools":[]}));
+    let event = ExtensionEvent::BeforeProviderRequest(Box::new(BeforeProviderRequestEvent {
+        payload: payload.clone(),
+        model: test_model("model-a"),
+    }));
+
+    let serialized = serde_json::to_value(event).unwrap();
+    assert_eq!(serialized["type"], "before_provider_request");
+    assert_eq!(serialized["payload"], payload.to_serde().unwrap());
+    assert_eq!(serialized["model"]["id"], "model-a");
+}
+
 fn read_live_context(ctx: &ExtensionContext) -> Value {
     json!({
         "cwd": ctx.cwd().unwrap(),
@@ -1173,7 +1187,7 @@ async fn provider_request_scenario(temp_dir: &str) -> Value {
     let mut runner = support::runner_for(vec![a], temp_dir, runtime, support::model_registry().await);
     support::bind(&mut runner);
     let payload = runner
-        .emit_before_provider_request(JsValue::from(json!({"base": true})))
+        .emit_before_provider_request(JsValue::from(json!({"base": true})), test_model("test-model"))
         .await;
     json!({"steps": [{"payload": payload}, {"log": []}], "errors": []})
 }

@@ -7,10 +7,12 @@ use pi_js_compat::js_json::{JsString, JsValue};
 
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, NotifyType};
 use crate::core::footer_data_provider::ExtensionStatus;
+use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 
 const DAYBREAK_ENTRY: &str = "codex-daybreak";
 const DAYBREAK_BLUE: &str = "daybreak_blue";
+const SUPPORTED_PROVIDERS: &[&str] = &["openai-codex", "openai-codex-gc", "openai-codex-team"];
 const BLUE_ELIGIBLE_MODELS: &[&str] = &["gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.5"];
 type SharedState = Arc<Mutex<bool>>;
 
@@ -26,9 +28,12 @@ fn is_child_runtime(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     Ok(ctx.multi_agent_agent_id()?.is_some() || ctx.multi_agent_requires_agent_id()?)
 }
 
+fn is_codex_provider(model: Option<&Model>) -> bool {
+    model.is_some_and(|model| SUPPORTED_PROVIDERS.contains(&model.provider.as_str()))
+}
+
 fn applies_to(model: Option<&Model>) -> bool {
-    super::codex_fast::supports_fast_mode(model)
-        && model.is_some_and(|model| BLUE_ELIGIBLE_MODELS.contains(&model.id.as_str()))
+    is_codex_provider(model) && model.is_some_and(|model| BLUE_ELIGIBLE_MODELS.contains(&model.id.as_str()))
 }
 
 fn update_status(ctx: &ExtensionContext, enabled: bool, model: Option<&Model>) -> Result<(), HandlerError> {
@@ -46,8 +51,9 @@ fn update_status(ctx: &ExtensionContext, enabled: bool, model: Option<&Model>) -
 
 fn read_persisted_program(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     let manager = ctx.session_manager()?;
-    let branch = manager.get_branch(None);
-    for entry in branch.iter().rev() {
+    let history = read_session_history_reverse(manager.get_branch(None), manager.get_session_file());
+    for entry in history {
+        let entry = entry.map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
         let known = entry.known();
         let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
             continue;
@@ -108,7 +114,7 @@ fn apply_command(
             return Ok(());
         }
     };
-    if enabled && !super::codex_fast::supports_fast_mode(ctx.model()?.as_ref()) {
+    if enabled && !is_codex_provider(ctx.model()?.as_ref()) {
         ui.notify(&"Daybreak requires a Codex provider".into(), Some(NotifyType::Warning))?;
         return Ok(());
     }
@@ -122,7 +128,7 @@ fn apply_command(
 }
 
 fn apply_request(event: JsValue, ctx: &ExtensionContext, enabled: bool) -> Result<Option<JsValue>, HandlerError> {
-    if !enabled || is_child_runtime(ctx)? || !super::codex_fast::supports_fast_mode(ctx.model()?.as_ref()) {
+    if !enabled || is_child_runtime(ctx)? || !is_codex_provider(ctx.model()?.as_ref()) {
         return Ok(None);
     }
     let JsValue::Object(mut payload) = event else {
