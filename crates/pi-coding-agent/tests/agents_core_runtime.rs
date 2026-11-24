@@ -1333,12 +1333,15 @@ fn explore_consultation_marker_round_trips_through_frozen_typescript() {
     assert_eq!(source_read["ok"], json!(true), "{source_read:?}");
     assert_eq!(source_read["output"]["exploreConsultation"], json!(true));
 
-    let mut source_agent = pi_js_compat::js_json::to_value(&native).expect("source agent JSON");
-    let Value::Object(source_agent) = &mut source_agent else {
+    let serialized_agent = pi_js_compat::js_json::to_value(&native).expect("source agent JSON");
+    let mut source_agent: serde_json::Value =
+        serde_json::from_str(&pi_js_compat::js_json::stringify_lossless(&serialized_agent))
+            .expect("JSON-compatible source agent");
+    let serde_json::Value::Object(source_agent) = &mut source_agent else {
         panic!("agent serialization must produce an object");
     };
-    source_agent.shift_remove("exploreConsultation");
-    source_agent.insert("exploreConsultation".into(), Value::Bool(true));
+    source_agent.remove("exploreConsultation");
+    source_agent.insert("exploreConsultation".into(), serde_json::Value::Bool(true));
     source_agent.insert("id".into(), json!("typescript-consultation"));
     source_agent.insert("parentId".into(), json!(requester.id));
     let source_write = ts.request(&json!({
