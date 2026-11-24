@@ -6,6 +6,9 @@ fn step(ts: &mut oracle::TsOracle, op: &str, args: Value) -> Value {
     assert_eq!(r["output"][0]["ok"], true, "{r}");
     r["output"][0]["value"].clone()
 }
+fn call(ts: &mut oracle::TsOracle, name: &str, args: Value) -> Value {
+    step(ts, "call", json!([name, args]))
+}
 #[test]
 fn foreign_origin_same_session_is_pending_and_preserved_across_peers() {
     let tmp = tempfile::tempdir().unwrap();
@@ -201,6 +204,56 @@ fn source_channel_reads_ignore_expired_rows_before_retention_sweep() {
         ["fresh native message"]
     );
     assert!(has_pending_runtime_coordination_message(&db, &reader).unwrap());
+}
+
+#[test]
+fn source_channel_pagination_matches_rust_limit_and_through_id() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("control.sqlite").display().to_string();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    for index in 0..21 {
+        call(
+            &mut ts,
+            "postSharedChannelMessage",
+            json!([db.clone(), {
+                "sender": {"sessionId": "page-sender", "agentId": null},
+                "body": format!("page message {index}")
+            }]),
+        );
+    }
+
+    let source_first = call(&mut ts, "listSharedChannelMessagesAfter", json!([db.clone(), 0, 20]));
+    let rust_first = list_shared_channel_messages_after(&db, 0, 20, i64::MAX).unwrap();
+    assert_eq!(rust_first.len(), 20);
+    assert_eq!(serde_json::to_value(&rust_first).unwrap(), source_first);
+    assert_eq!(
+        rust_first
+            .iter()
+            .map(|message| message.body.clone())
+            .collect::<Vec<_>>(),
+        (0..20).map(|index| format!("page message {index}")).collect::<Vec<_>>()
+    );
+
+    let through_id = rust_first[4].id;
+    let source_bounded = call(
+        &mut ts,
+        "listSharedChannelMessagesAfter",
+        json!([db.clone(), 0, 20, through_id]),
+    );
+    let rust_bounded = list_shared_channel_messages_after(&db, 0, 20, through_id).unwrap();
+    assert_eq!(rust_bounded.len(), 5);
+    assert_eq!(serde_json::to_value(&rust_bounded).unwrap(), source_bounded);
+
+    let last_seen_id = rust_first.last().unwrap().id;
+    let source_second = call(
+        &mut ts,
+        "listSharedChannelMessagesAfter",
+        json!([db.clone(), last_seen_id, 20]),
+    );
+    let rust_second = list_shared_channel_messages_after(&db, last_seen_id, 20, i64::MAX).unwrap();
+    assert_eq!(rust_second.len(), 1);
+    assert_eq!(rust_second[0].body, "page message 20");
+    assert_eq!(serde_json::to_value(&rust_second).unwrap(), source_second);
 }
 
 #[test]
