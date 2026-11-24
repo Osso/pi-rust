@@ -873,6 +873,10 @@ async fn child_can_start_one_explore_consultation_and_retry_after_it_finishes() 
     })
     .await
     .expect("consultation dispatch started");
+    assert!(
+        !first.is_finished(),
+        "consultation spawn must await child dispatch settlement"
+    );
     assert_eq!(
         first_context,
         pi_coding_agent::bundled_extensions::agents_core::shared::SpawnContext::Fresh
