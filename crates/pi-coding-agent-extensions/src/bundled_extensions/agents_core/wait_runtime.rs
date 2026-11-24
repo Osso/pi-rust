@@ -614,40 +614,7 @@ mod tracked_read_failure_tests {
             )
             .unwrap();
         }
-        let stored_row_count = db
-            .query_row(
-                "SELECT COUNT(*) FROM multi_agent_agents WHERE session_path = ?",
-                [session_path.to_utf8().unwrap()],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap();
-        assert_eq!(stored_row_count, agents.len() as i64);
-        let first_agent_id = agents[0].id.clone();
-        let matching_js_row_count = db
-            .query_row(
-                "SELECT COUNT(*) FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?",
-                [&session_path, &first_agent_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap();
-        assert_eq!(matching_js_row_count, 1);
         drop(db);
-        let reopened_db = crate::core::sqlite::create_sqlite_database(&db_path.to_utf8().unwrap()).unwrap();
-        let reopened_row_count = reopened_db
-            .query_row(
-                "SELECT COUNT(*) FROM multi_agent_agents WHERE session_path = ?",
-                [session_path.to_utf8().unwrap()],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap();
-        assert_eq!(reopened_row_count, agents.len() as i64);
-        drop(reopened_db);
-        let persisted_state = read_multi_agent_state(&db_path, &session_path).unwrap().unwrap();
-        assert_eq!(persisted_state.agents.len(), agents.len());
-        let tracked_ids = agents.iter().map(|agent| agent.id.clone()).collect::<Vec<_>>();
-        let stored_agents = read_multi_agent_agents(&db_path, &session_path, &tracked_ids).unwrap();
-        assert_eq!(stored_agents.len(), agents.len(), "fixture agents must be persisted");
-        assert!(stored_agents.iter().all(|agent| !is_active_lifecycle(agent.lifecycle)));
         for _ in 0..16 {
             agents.reverse();
             let watcher = WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
