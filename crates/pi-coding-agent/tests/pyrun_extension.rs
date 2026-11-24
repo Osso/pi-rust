@@ -16,8 +16,8 @@ use pi_coding_agent::bundled_extensions::pyrun::index::{
     PyrunExtensionOptions, create_pyrun_pi_dispatcher, create_pyrun_tool_definition, install_pyrun_extension,
 };
 use pi_coding_agent::bundled_extensions::pyrun::runner::{
-    CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, PiRequest, PyrunRunnerClient,
-    PyrunRunnerOptions, resolve_pyrun_runner_options,
+    CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate,
+    PiRequest, PyrunProgressCallback, PyrunRunnerClient, PyrunRunnerOptions, resolve_pyrun_runner_options,
 };
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
@@ -62,6 +62,7 @@ fn runner_for(dir: &str) -> PyrunRunnerClient {
         ),
         inherit_env: Some(true),
         detached: Some(false),
+        cwd: None,
         inherited_process_group_id: None,
     })
 }
@@ -74,6 +75,60 @@ fn params(code: &str) -> CanonicalPyrunEvalParams {
         session_id: None,
         stream_console: Some(true),
     }
+}
+
+#[tokio::test]
+async fn runner_queues_requests_until_the_previous_result_and_uses_its_working_directory() {
+    let dir = temp_dir("runner-queue-cwd");
+    let working_directory = std::path::Path::new(&dir).join("workspace");
+    std::fs::create_dir_all(&working_directory).unwrap();
+    let script = concat!(
+        "import json, os, sys, time\n",
+        "for raw in sys.stdin:\n",
+        "    request = json.loads(raw)\n",
+        "    print(json.dumps({'type': 'progress', 'text': request['code']}), flush=True)\n",
+        "    time.sleep(0.25)\n",
+        "    print(json.dumps({'type': 'completed', 'executed': request['code'], 'value': os.getcwd()}), flush=True)\n",
+    )
+    .to_owned();
+    write_runner(&dir, "fake-pyrun", &script);
+    let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
+        command: Some(format!("{dir}/fake-pyrun").into()),
+        args: Some(Vec::new()),
+        cwd: Some(working_directory.to_str().unwrap().into()),
+        detached: Some(false),
+        env: Some(
+            [(
+                "PATH".into(),
+                format!("{dir}:{}", std::env::var("PATH").unwrap_or_default()).into(),
+            )]
+            .into(),
+        ),
+        inherit_env: Some(false),
+        ..Default::default()
+    });
+    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
+    let progress: PyrunProgressCallback = Arc::new(move |update: CanonicalPyrunProgressUpdate| {
+        let _ = progress_tx.send(update.text().expect("progress text").to_utf8_lossy().to_string());
+        Ok(())
+    });
+    let first = runner.evaluate(params("first"), Some(Arc::clone(&progress)), None, None);
+    tokio::pin!(first);
+    let first_progress = tokio::select! {
+        progress = progress_rx.recv() => progress.expect("first progress"),
+        result = &mut first => panic!("first evaluation ended before progress: {result:?}"),
+    };
+    assert_eq!(first_progress, "first");
+    let second = runner.evaluate(params("second"), Some(Arc::clone(&progress)), None, None);
+    let (first, second) = tokio::join!(first, second);
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(first.executed, Some(JsString::from("first")));
+    assert_eq!(first.value, Some(json!(working_directory.to_str().unwrap())));
+    assert_eq!(second.executed, Some(JsString::from("second")));
+    assert_eq!(second.value, Some(json!(working_directory.to_str().unwrap())));
+    assert_eq!(progress_rx.recv().await.as_deref(), Some("second"));
+    runner.dispose();
 }
 
 #[test]
@@ -356,6 +411,7 @@ fn formats_the_canonical_tool_result() {
         error: None,
         value: Some(json!("done")),
         approval: None,
+        raw: None,
     };
     let formatted = format_canonical_pyrun_eval_result(
         &pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunEvalParams {

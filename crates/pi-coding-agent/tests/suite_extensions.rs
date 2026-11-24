@@ -85,6 +85,8 @@ pub mod lossless_extension_loader;
 pub mod pyrun_artifacts;
 #[path = "pyrun_extension.rs"]
 pub mod pyrun_extension;
+#[path = "pyrun_session_proxy.rs"]
+pub mod pyrun_session_proxy;
 #[path = "raw_extension_dialogs.rs"]
 pub mod raw_extension_dialogs;
 #[path = "raw_extension_ui_types.rs"]

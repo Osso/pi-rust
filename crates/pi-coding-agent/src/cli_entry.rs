@@ -21,7 +21,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::core::http_dispatcher::{DEFAULT_HTTP_IDLE_TIMEOUT_MS, configure_http_dispatcher};
-use crate::internal_runner::{DetachedRunnerHost, run_internal_bwrap_fs_worker, run_internal_detached_runner};
+use crate::internal_runner::{
+    DetachedRunnerHost, PYRUN_SESSION_PROXY_MODE, run_internal_bwrap_fs_worker, run_internal_detached_runner,
+};
 
 /// Environment the TypeScript entry point sets before running `main`.
 pub const CLI_PROCESS_ENV: [(&str, &str); 1] = [("PI_CODING_AGENT", "true")];
@@ -45,6 +47,12 @@ pub async fn run_cli_entry<'a>(
 ) -> Result<i32, String> {
     if let Some(exit_code) = run_internal_bwrap_fs_worker(args) {
         return Ok(exit_code);
+    }
+    if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {
+        return crate::bundled_extensions::pyrun::session_proxy::run_pyrun_session_proxy_async()
+            .await
+            .map(|_| 0)
+            .map_err(|error| pi_js_compat::js_json::encode_node_utf8(&error));
     }
     if let Some(outcome) = run_internal_detached_runner(args, detached_runner).await? {
         return Ok(outcome.exit_code.unwrap_or(0));

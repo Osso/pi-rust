@@ -27,7 +27,11 @@ pub struct CanonicalPyrunEvalParams {
     pub code: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<JsString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pi: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pi_bridge: Option<bool>,
@@ -75,20 +79,94 @@ pub struct CanonicalPyrunApprovalRequest {
     pub tool: JsString,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CanonicalPyrunEvalResult {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<CanonicalPyrunApprovalRequest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub console: Option<Vec<CanonicalPyrunConsoleEntry>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<JsString>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executed: Option<JsString>,
-    #[serde(rename = "type")]
     pub result_type: JsString,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+    /// Original runner object. Final messages cross the proxy and artifact wire unchanged.
+    pub raw: Option<Value>,
+}
+
+fn deserialize_optional_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Serialize)]
+struct CanonicalPyrunEvalResultRef<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval: &'a Option<CanonicalPyrunApprovalRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    console: &'a Option<Vec<CanonicalPyrunConsoleEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: &'a Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    executed: &'a Option<JsString>,
+    #[serde(rename = "type")]
+    result_type: &'a JsString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: &'a Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct CanonicalPyrunEvalResultFields {
+    #[serde(default)]
+    approval: Option<CanonicalPyrunApprovalRequest>,
+    #[serde(default)]
+    console: Option<Vec<CanonicalPyrunConsoleEntry>>,
+    #[serde(default)]
+    error: Option<JsString>,
+    #[serde(default)]
+    executed: Option<JsString>,
+    #[serde(rename = "type")]
+    result_type: JsString,
+    #[serde(default, deserialize_with = "deserialize_optional_value")]
+    value: Option<Value>,
+}
+
+impl Serialize for CanonicalPyrunEvalResult {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        if let Some(raw) = &self.raw {
+            return raw.serialize(serializer);
+        }
+        CanonicalPyrunEvalResultRef {
+            approval: &self.approval,
+            console: &self.console,
+            error: &self.error,
+            executed: &self.executed,
+            result_type: &self.result_type,
+            value: &self.value,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CanonicalPyrunEvalResult {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = Value::deserialize(deserializer)?;
+        let fields = js_json::from_value::<CanonicalPyrunEvalResultFields>(&raw).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            approval: fields.approval,
+            console: fields.console,
+            error: fields.error,
+            executed: fields.executed,
+            result_type: fields.result_type,
+            value: fields.value,
+            raw: Some(raw),
+        })
+    }
 }
 
 /// Progress messages keep their source key order because the extension forwards
@@ -158,10 +236,15 @@ pub struct PiRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PyrunRunnerOptions {
+    /// Optional command arguments; resolved from `PI_PYRUN_RUNNER_ARGS` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<JsString>>,
+    /// Optional executable; resolved from `PI_PYRUN_RUNNER_COMMAND` or `PI_PYRUN_RUNNER` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<JsString>,
+    /// Working directory of the Python process; evaluations resolve relative paths against it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detached: Option<bool>,
     #[serde(default, with = "runner_environment", skip_serializing_if = "Option::is_none")]
@@ -300,19 +383,41 @@ impl std::error::Error for PyrunRunnerError {}
 pub type PyrunProgressCallback =
     Arc<dyn Fn(CanonicalPyrunProgressUpdate) -> Result<(), PyrunRunnerError> + Send + Sync>;
 
+pub(crate) type PyrunAsyncProgressCallback =
+    Arc<dyn Fn(CanonicalPyrunProgressUpdate) -> BoxFuture<'static, Result<(), PyrunRunnerError>> + Send + Sync>;
+
 struct PendingRequest {
     id: u64,
     generation: u64,
     on_pi_request: Option<PyrunPiRequestHandler>,
-    on_progress: Option<PyrunProgressCallback>,
+    on_progress: Option<PyrunAsyncProgressCallback>,
+    payload: JsString,
     resolve: oneshot::Sender<Result<CanonicalPyrunEvalResult, PyrunRunnerError>>,
     abort_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+struct PendingWrite {
+    request_id: u64,
+    stdin: Arc<AsyncMutex<RunnerInput>>,
+    payload: JsString,
+}
+
+struct RunnerInput(ChildStdin);
+
+impl RunnerInput {
+    async fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.write_all(bytes).await
+    }
+
+    async fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush().await
+    }
 }
 
 struct ProcessHandle {
     generation: u64,
     pid: Option<u32>,
-    stdin: Arc<AsyncMutex<ChildStdin>>,
+    stdin: Arc<AsyncMutex<RunnerInput>>,
     stderr: Arc<Mutex<JsString>>,
 }
 
@@ -327,6 +432,7 @@ pub struct PyrunRunnerClient {
     state: Arc<Mutex<RunnerState>>,
     next_generation: Arc<AtomicU64>,
     next_request: Arc<AtomicU64>,
+    startup: Arc<AsyncMutex<()>>,
 }
 
 fn now_generation(counter: &AtomicU64) -> u64 {
@@ -351,6 +457,7 @@ impl PyrunRunnerClient {
             })),
             next_generation: Arc::new(AtomicU64::new(0)),
             next_request: Arc::new(AtomicU64::new(0)),
+            startup: Arc::new(AsyncMutex::new(())),
         }
     }
 
@@ -359,6 +466,24 @@ impl PyrunRunnerClient {
         &self,
         params: CanonicalPyrunEvalParams,
         on_progress: Option<PyrunProgressCallback>,
+        signal: Option<AbortSignal>,
+        on_pi_request: Option<PyrunPiRequestHandler>,
+    ) -> Result<CanonicalPyrunEvalResult, PyrunRunnerError> {
+        let on_progress = on_progress.map(|callback| {
+            Arc::new(move |update: CanonicalPyrunProgressUpdate| {
+                let result = callback(update);
+                Box::pin(async move { result })
+                    as crate::core::extensions::types::BoxFuture<'static, Result<(), PyrunRunnerError>>
+            }) as PyrunAsyncProgressCallback
+        });
+        self.evaluate_with_async_progress(params, on_progress, signal, on_pi_request)
+            .await
+    }
+
+    pub(crate) async fn evaluate_with_async_progress(
+        &self,
+        params: CanonicalPyrunEvalParams,
+        on_progress: Option<PyrunAsyncProgressCallback>,
         signal: Option<AbortSignal>,
         on_pi_request: Option<PyrunPiRequestHandler>,
     ) -> Result<CanonicalPyrunEvalResult, PyrunRunnerError> {
@@ -371,47 +496,71 @@ impl PyrunRunnerClient {
         let (sender, receiver) = oneshot::channel();
         let generation = process.generation;
         let request_id = self.next_request.fetch_add(1, Ordering::SeqCst);
-        let abort_task = signal.map(|signal| {
-            let state = Arc::clone(&self.state);
-            let pid = process.pid;
-            let detached = should_detach(&self.options);
-            let inherited_group = self.options.inherited_process_group_id;
-            tokio::spawn(async move {
-                signal.wait().await;
-                terminate_generation(&state, generation, pid, detached, inherited_group);
-                let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                reject_request_locked(
-                    &mut state,
-                    request_id,
-                    PyrunRunnerError::new("Pyrun evaluation aborted"),
-                );
-            })
-        });
-        {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.pending.push_back(PendingRequest {
-                id: request_id,
-                generation,
-                on_pi_request,
-                on_progress,
-                resolve: sender,
-                abort_task,
-            });
-        }
-        {
-            let mut stdin = process.stdin.lock().await;
-            if let Err(error) = stdin.write_all(format!("{payload}\n").as_bytes()).await {
-                drop(stdin);
-                self.reject_request(request_id, PyrunRunnerError::new(error.to_string()));
-            } else if let Err(error) = stdin.flush().await {
-                drop(stdin);
-                self.reject_request(request_id, PyrunRunnerError::new(error.to_string()));
-            }
-        }
+        let abort_task = signal.map(|signal| self.spawn_abort_handler(&process, request_id, signal));
+        let request = PendingRequest {
+            id: request_id,
+            generation,
+            on_pi_request,
+            on_progress,
+            payload: payload.clone().into(),
+            resolve: sender,
+            abort_task,
+        };
+        self.enqueue_pyrun_request(&process, request_id, request, payload).await;
         match receiver.await {
             Ok(result) => result,
             Err(_) => Err(PyrunRunnerError::new("Pyrun evaluation aborted")),
         }
+    }
+
+    fn spawn_abort_handler(
+        &self,
+        process: &ProcessHandle,
+        request_id: u64,
+        signal: AbortSignal,
+    ) -> tokio::task::JoinHandle<()> {
+        let state = Arc::clone(&self.state);
+        let generation = process.generation;
+        let pid = process.pid;
+        let detached = should_detach(&self.options);
+        let inherited_group = self.options.inherited_process_group_id;
+        tokio::spawn(async move {
+            signal.wait().await;
+            terminate_generation(&state, generation, pid, detached, inherited_group);
+            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            reject_request_locked(
+                &mut state,
+                request_id,
+                PyrunRunnerError::new("Pyrun evaluation aborted"),
+            );
+        })
+    }
+
+    async fn enqueue_pyrun_request(
+        &self,
+        process: &ProcessHandle,
+        request_id: u64,
+        request: PendingRequest,
+        payload: String,
+    ) {
+        let runner_idle = {
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let runner_idle = !state
+                .pending
+                .iter()
+                .any(|pending| pending.generation == process.generation);
+            state.pending.push_back(request);
+            runner_idle
+        };
+        write_queued_request(
+            Arc::clone(&self.state),
+            runner_idle.then(|| PendingWrite {
+                request_id,
+                stdin: Arc::clone(&process.stdin),
+                payload: payload.into(),
+            }),
+        )
+        .await;
     }
 
     /// `dispose`.
@@ -431,12 +580,8 @@ impl PyrunRunnerClient {
         }
     }
 
-    fn reject_request(&self, request_id: u64, error: PyrunRunnerError) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        reject_request_locked(&mut state, request_id, error);
-    }
-
     async fn ensure_process(&self) -> Result<ProcessHandle, PyrunRunnerError> {
+        let _startup_guard = self.startup.lock().await;
         if let Some(process) = self
             .state
             .lock()
@@ -462,6 +607,9 @@ impl PyrunRunnerClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(cwd) = &self.options.cwd {
+            process_command.current_dir(js_json::encode_node_utf8(cwd));
+        }
         if detached {
             process_command.process_group(0);
         }
@@ -489,7 +637,7 @@ impl PyrunRunnerClient {
             .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stderr is unavailable"))?;
         let generation = now_generation(&self.next_generation);
         let pid = child.id();
-        let stdin = Arc::new(AsyncMutex::new(stdin));
+        let stdin = Arc::new(AsyncMutex::new(RunnerInput(stdin)));
         let stderr_buffer = Arc::new(Mutex::new(JsString::default()));
         let process = ProcessHandle {
             generation,
@@ -656,13 +804,6 @@ fn signal_inherited_process_group_members(group: u32) -> Result<(), PyrunRunnerE
     let entries = std::fs::read_dir("/proc").map_err(|error| PyrunRunnerError::new(error.to_string()))?;
     for entry in entries {
         let entry = entry.map_err(|error| PyrunRunnerError::new(error.to_string()))?;
-        if !entry
-            .file_type()
-            .map_err(|error| PyrunRunnerError::new(error.to_string()))?
-            .is_dir()
-        {
-            continue;
-        }
         let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
             continue;
         };
@@ -732,6 +873,56 @@ fn reject_generation_locked(state: &mut RunnerState, generation: u64, error: Pyr
     }
 }
 
+fn complete_request_locked(
+    state: &mut RunnerState,
+    request_id: u64,
+    result: Result<CanonicalPyrunEvalResult, PyrunRunnerError>,
+) -> Option<PendingWrite> {
+    let index = state.pending.iter().position(|request| request.id == request_id)?;
+    let mut request = state.pending.remove(index)?;
+    let generation = request.generation;
+    if let Some(task) = request.abort_task.take() {
+        task.abort();
+    }
+    let _ = request.resolve.send(result);
+    let process = state
+        .process
+        .as_ref()
+        .filter(|process| process.generation == generation)?;
+    let next = state.pending.iter().find(|request| request.generation == generation)?;
+    Some(PendingWrite {
+        request_id: next.id,
+        stdin: Arc::clone(&process.stdin),
+        payload: next.payload.clone(),
+    })
+}
+
+async fn write_queued_request(state: Arc<Mutex<RunnerState>>, mut pending_write: Option<PendingWrite>) {
+    while let Some(write) = pending_write {
+        let result = {
+            let mut stdin = write.stdin.lock().await;
+            match stdin
+                .write_all(format!("{}\n", js_json::encode_node_utf8(&write.payload)).as_bytes())
+                .await
+            {
+                Ok(()) => stdin.flush().await,
+                Err(error) => Err(error),
+            }
+        };
+        let Err(error) = result else {
+            return;
+        };
+        pending_write = {
+            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            complete_request_locked(
+                &mut state,
+                write.request_id,
+                Err(PyrunRunnerError::new(error.to_string())),
+            )
+        };
+    }
+}
+
 fn is_final_result(value: &Value) -> bool {
     matches!(
         value.get("type").and_then(Value::as_string),
@@ -739,9 +930,58 @@ fn is_final_result(value: &Value) -> bool {
     )
 }
 
+enum PyrunLineAction {
+    Pi(Option<PyrunPiRequestHandler>, JsString, Value),
+    Progress(Option<PyrunAsyncProgressCallback>, Value),
+    Complete(Box<Result<CanonicalPyrunEvalResult, PyrunRunnerError>>),
+}
+
+fn parse_pyrun_runner_line(line: &str) -> Result<(Value, JsString), PyrunRunnerError> {
+    let parsed: Value = js_json::parse_lossless(line).map_err(|error| PyrunRunnerError::new(error.into_message()))?;
+    if !parsed.is_object() {
+        return Err(PyrunRunnerError::new("Expected JSON object from pyrun-jsonl"));
+    }
+    let message_type = parsed
+        .get("type")
+        .and_then(Value::as_string)
+        .cloned()
+        .unwrap_or_default();
+    Ok((parsed, message_type))
+}
+
+fn find_pyrun_line_action(
+    state: &Mutex<RunnerState>,
+    request_id: u64,
+    parsed: Value,
+    message_type: JsString,
+) -> Option<PyrunLineAction> {
+    let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = state.pending.iter().position(|request| request.id == request_id)?;
+    if is_final_result(&parsed) {
+        return Some(PyrunLineAction::Complete(Box::new(
+            js_json::from_value::<CanonicalPyrunEvalResult>(&parsed)
+                .map_err(|error| PyrunRunnerError::new(error.to_string())),
+        )));
+    }
+    if message_type == "pi_request" {
+        let handler = state.pending[index].on_pi_request.clone();
+        let method = parsed
+            .get("method")
+            .and_then(Value::as_string)
+            .cloned()
+            .unwrap_or_default();
+        let params = parsed.get("params").cloned().unwrap_or(Value::Null);
+        return Some(PyrunLineAction::Pi(handler, method, params));
+    }
+    Some(PyrunLineAction::Progress(
+        state.pending[index].on_progress.clone(),
+        parsed,
+    ))
+}
+
 async fn handle_stdout_line(
     state: &Arc<Mutex<RunnerState>>,
-    stdin: &Arc<AsyncMutex<ChildStdin>>,
+    stdin: &Arc<AsyncMutex<RunnerInput>>,
     generation: u64,
     line: &str,
 ) {
@@ -755,90 +995,88 @@ async fn handle_stdout_line(
     let Some(request_id) = request_id else {
         return;
     };
-    let parsed: Value = match js_json::parse_lossless(line) {
+    let (parsed, message_type) = match parse_pyrun_runner_line(line) {
         Ok(parsed) => parsed,
         Err(error) => {
-            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            reject_request_locked(&mut state, request_id, PyrunRunnerError::new(error.into_message()));
+            reject_request_and_continue(Arc::clone(state), request_id, error).await;
             return;
         }
     };
-    let message_type = parsed
-        .get("type")
-        .and_then(Value::as_string)
-        .cloned()
-        .unwrap_or_default();
-    enum LineAction {
-        Pi(Option<PyrunPiRequestHandler>, JsString, Value),
-        Progress(Option<PyrunProgressCallback>),
-    }
-    let action = {
-        let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(index) = state.pending.iter().position(|request| request.id == request_id) else {
-            return;
-        };
-        if is_final_result(&parsed) {
-            let Some(mut request) = state.pending.remove(index) else {
-                return;
-            };
-            if let Some(task) = request.abort_task.take() {
-                task.abort();
-            }
-            match js_json::from_value::<CanonicalPyrunEvalResult>(&parsed) {
-                Ok(result) => {
-                    let _ = request.resolve.send(Ok(result));
-                }
-                Err(error) => {
-                    let _ = request.resolve.send(Err(PyrunRunnerError::new(error.to_string())));
-                }
-            }
-            return;
-        }
-        if message_type == "pi_request" {
-            let handler = state.pending[index].on_pi_request.clone();
-            let method = parsed
-                .get("method")
-                .and_then(Value::as_string)
-                .cloned()
-                .unwrap_or_default();
-            let params = parsed.get("params").cloned().unwrap_or(Value::Null);
-            LineAction::Pi(handler, method, params)
-        } else {
-            LineAction::Progress(state.pending[index].on_progress.clone())
-        }
+    let Some(action) = find_pyrun_line_action(state, request_id, parsed, message_type) else {
+        return;
     };
+    apply_pyrun_line_action(action, state, stdin, request_id).await;
+}
+
+async fn apply_pyrun_line_action(
+    action: PyrunLineAction,
+    state: &Arc<Mutex<RunnerState>>,
+    stdin: &Arc<AsyncMutex<RunnerInput>>,
+    request_id: u64,
+) {
     match action {
-        LineAction::Pi(handler, method, params) => {
-            let response = match handler {
-                Some(handler) => handler(PiRequest { method, params }).await,
-                None => Ok(None),
-            };
-            let payload = match response {
-                Ok(Some(result)) => {
-                    let mut object = JsObject::new();
-                    object.insert("result".to_owned().into(), result);
-                    Value::Object(object)
-                }
-                Ok(None) => Value::Object(JsObject::new()),
-                Err(error) => {
-                    let mut object = JsObject::new();
-                    object.insert("error".into(), Value::String(error.message));
-                    Value::Object(object)
-                }
-            };
-            let mut stdin = stdin.lock().await;
-            let payload = js_json::stringify_lossless(&payload);
-            let _ = stdin.write_all(format!("{payload}\n").as_bytes()).await;
-            let _ = stdin.flush().await;
+        PyrunLineAction::Pi(handler, method, params) => {
+            spawn_pyrun_pi_response(Arc::clone(stdin), handler, PiRequest { method, params });
         }
-        LineAction::Progress(callback) => {
-            if let Some(callback) = callback
-                && let Err(error) = callback(CanonicalPyrunProgressUpdate { raw: parsed })
-            {
-                let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                reject_request_locked(&mut state, request_id, error);
+        PyrunLineAction::Progress(callback, raw) => {
+            if let Some(callback) = callback {
+                let outcome = callback(CanonicalPyrunProgressUpdate { raw }).await;
+                if let Err(error) = outcome {
+                    reject_request_and_continue(Arc::clone(state), request_id, error).await;
+                }
             }
         }
+        PyrunLineAction::Complete(result) => {
+            let next_write = {
+                let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                complete_request_locked(&mut state, request_id, *result)
+            };
+            if let Some(next_write) = next_write {
+                tokio::spawn(write_queued_request(Arc::clone(state), Some(next_write)));
+            }
+        }
+    }
+}
+
+async fn reject_request_and_continue(state: Arc<Mutex<RunnerState>>, request_id: u64, error: PyrunRunnerError) {
+    let next_write = {
+        let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        complete_request_locked(&mut state, request_id, Err(error))
+    };
+    if let Some(next_write) = next_write {
+        tokio::spawn(write_queued_request(state, Some(next_write)));
+    }
+}
+
+fn spawn_pyrun_pi_response(
+    stdin: Arc<AsyncMutex<RunnerInput>>,
+    handler: Option<PyrunPiRequestHandler>,
+    request: PiRequest,
+) {
+    tokio::spawn(async move {
+        let response = match handler {
+            Some(handler) => handler(request).await,
+            None => Ok(None),
+        };
+        let payload = pyrun_pi_response_value(response);
+        let mut stdin = stdin.lock().await;
+        let payload = js_json::stringify_lossless(&payload);
+        let write_result = async {
+            stdin.write_all(format!("{payload}\n").as_bytes()).await?;
+            stdin.flush().await
+        }
+        .await;
+        if let Err(error) = write_result {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.to_string());
+        }
+    });
+}
+
+fn pyrun_pi_response_value(response: Result<Option<Value>, HandlerError>) -> Value {
+    match response {
+        Ok(Some(result)) => pi_js_compat::js_json!({"result": result}),
+        Ok(None) => Value::Object(JsObject::new()),
+        Err(error) => pi_js_compat::js_json!({"error": error.message}),
     }
 }
 
