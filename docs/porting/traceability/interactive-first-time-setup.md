@@ -33,4 +33,4 @@ Render/input, style composition and hint joins retain `JsString`; no internal en
 
 The whole-module audit found no user-visible source delta that requires a Rust change. The theme selection, detected-theme fallback, preview-on-change callback, transition to analytics, final result, cancellation, labels and hints match. The app name uses `piConfig.name` when nonempty and falls back to `pi` in both implementations.
 
-Current proof: `interactive_leaf_helpers_match_the_pinned_typescript_source` 1/1, including the two `firstTimeSetup` frozen render/input cases; `first_time_setup_walks_theme_then_analytics` and `first_time_setup_cancel_skips` pass 2/2.
+Current proof: `interactive_leaf_helpers_match_the_pinned_typescript_source` 1/1, including the two `firstTimeSetup` frozen render/input cases; `first_time_setup_walks_theme_then_analytics` and `first_time_setup_cancel_skips` pass 2/2. Source inventory passes with 846 rows, done 530 / gap 23 / partial 10 / todo 283.
