@@ -848,14 +848,13 @@ async fn extension_registers_default_footer_factory_on_session_start() {
     harness.runner.emit(&mut event).await;
 
     let update_message = assistant_message(0.0, 0.0, 0.0);
-    let pi_agent_core::AgentMessage::Assistant(partial) = &update_message else {
-        panic!("assistant update expected");
+    let partial = match &update_message {
+        pi_agent_core::AgentMessage::Assistant(partial) => partial.as_ref().clone(),
+        _ => panic!("assistant update expected"),
     };
     let mut update_event = ExtensionEvent::MessageUpdate(Box::new(MessageUpdateEvent {
         message: update_message,
-        assistant_message_event: pi_ai::types::AssistantMessageEvent::Start {
-            partial: partial.as_ref().clone(),
-        },
+        assistant_message_event: pi_ai::types::AssistantMessageEvent::Start { partial },
     }));
     harness.runner.emit(&mut update_event).await;
     tokio::time::sleep(Duration::from_millis(10)).await;
