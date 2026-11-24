@@ -48,7 +48,7 @@ fn run_availability_child(
         String::from_utf8_lossy(&output.stderr)
     );
     let output = std::fs::read_to_string(output_path).unwrap();
-    js_json::parse_lossless(output.into()).unwrap()
+    js_json::parse_lossless(output).unwrap()
 }
 
 #[test]
@@ -98,9 +98,7 @@ fn availability_child() {
         }),
     };
     let path = std::env::var("SUPERVISOR_AVAILABILITY_OUTPUT").unwrap();
-    let outcome = js_json::stringify_lossless(&outcome)
-        .to_utf8()
-        .expect("test outcome is UTF-8");
+    let outcome = js_json::stringify_lossless(&outcome);
     std::fs::write(path, outcome).unwrap();
 }
 
