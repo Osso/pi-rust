@@ -498,13 +498,6 @@ fn read_shared_channel_messages_through(
     Ok(messages)
 }
 
-fn is_explore_consultation(agent: &AgentSnapshot) -> bool {
-    agent
-        .extra
-        .get("exploreConsultation")
-        .is_some_and(pi_js_compat::js_json::is_truthy)
-}
-
 fn terminal_notification_lifecycle(
     agent: &AgentSnapshot,
 ) -> Option<crate::core::multi_agent_store::LifecycleNotificationLifecycle> {
