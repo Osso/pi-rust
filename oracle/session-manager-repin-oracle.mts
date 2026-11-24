@@ -31,7 +31,7 @@ type Request = {
 	from?: string | null;
 	commands?: Command[];
 };
-type Command = { op: string; text?: string; target?: string; path?: string };
+type Command = { op: string; text?: string; target?: string; path?: string; timestamp?: number };
 
 function requireSessionPath(manager: Manager): string {
 	const path = manager.getSessionFile();
@@ -73,7 +73,7 @@ function snapshot(manager: Manager) {
 	};
 }
 
-function appendAssistant(manager: Manager, text: string): string {
+function appendAssistant(manager: Manager, text: string, timestamp = 2): string {
 	return manager.appendMessage({
 		role: "assistant",
 		content: [{ type: "text", text }],
@@ -89,7 +89,7 @@ function appendAssistant(manager: Manager, text: string): string {
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
 		stopReason: "stop",
-		timestamp: 2,
+		timestamp,
 	});
 }
 
@@ -132,10 +132,10 @@ function apply(manager: Manager, command: Command): unknown {
 			return manager.appendMessage({
 				role: "user",
 				content: text,
-				timestamp: 1,
+				timestamp: command.timestamp ?? 1,
 			});
 		case "assistant":
-			return appendAssistant(manager, text);
+			return appendAssistant(manager, text, command.timestamp);
 		case "custom":
 			return manager.appendCustomEntry("state", { text, nested: { n: 2 } });
 		case "thinking":
@@ -165,6 +165,13 @@ function apply(manager: Manager, command: Command): unknown {
 			return manager.setSessionSandboxProfile(undefined);
 		case "db":
 			return manager.setMetadataControlDbPath(command.path);
+		case "seedMetadata":
+			return control.writeSessionMetadata(command.path ?? "", JSON.parse(text));
+		case "metadata": {
+			const db = manager.getMetadataControlDbPath();
+			if (!db) throw new Error("metadata requires an attached database");
+			return control.readSessionMetadata(db, requireSessionPath(manager));
+		}
 		case "archiveGoal":
 			return writeArchivedGoalFixture(manager, text);
 		case "goal":

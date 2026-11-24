@@ -2145,7 +2145,7 @@ fn load_session_file_entries(file_path: &JsString) -> Result<LoadedCurrentVersio
 // Session info
 // =============================================================================
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SessionInfoAccumulator {
     message_count: usize,
     first_message: JsString,
@@ -2755,6 +2755,7 @@ pub struct SessionManager {
     flushed: bool,
     unterminated_session_file: Option<JsString>,
     has_active_slice: bool,
+    session_info_accumulator: Option<SessionInfoAccumulator>,
     file_entries: Vec<FileEntry>,
     by_id: HashMap<JsString, usize>,
     message_identities: HashMap<JsString, AgentMessageIdentity>,
@@ -2797,6 +2798,7 @@ impl SessionManager {
             flushed: false,
             unterminated_session_file: None,
             has_active_slice: false,
+            session_info_accumulator: None,
             file_entries: Vec::new(),
             by_id: HashMap::new(),
             message_identities: HashMap::new(),
@@ -3047,6 +3049,7 @@ impl SessionManager {
         self.flushed = false;
         self.unterminated_session_file = None;
         self.has_active_slice = false;
+        self.session_info_accumulator = None;
 
         if self.persist {
             let file_timestamp = timestamp.replace(":", "-").replace(".", "-");
@@ -3060,6 +3063,7 @@ impl SessionManager {
 
     fn build_index(&mut self) {
         self.has_active_slice = false;
+        self.session_info_accumulator = None;
         self.by_id.clear();
         self.labels_by_id.clear();
         self.label_timestamps_by_id.clear();
@@ -3189,6 +3193,10 @@ impl SessionManager {
     }
 
     fn append_entry(&mut self, entry: SessionEntry) -> Result<JsString, SessionManagerError> {
+        let affects_info = affects_session_info(&entry);
+        if affects_info {
+            self.initialize_session_info_accumulator()?;
+        }
         let id = entry.id().unwrap_or_else(|| empty_js_string()).to_owned();
         if entry.entry_type() == "message" {
             self.message_identities.insert(id.clone(), AgentMessageIdentity::new());
@@ -3207,7 +3215,10 @@ impl SessionManager {
             self.leaf_id = previous_leaf;
             return Err(error);
         }
-        if affects_session_info(&entry) {
+        if affects_info {
+            if let Some(accumulator) = &mut self.session_info_accumulator {
+                apply_session_info_entry(accumulator, &entry);
+            }
             self.write_metadata_snapshot()?;
         }
         Ok(id)
@@ -3285,8 +3296,9 @@ impl SessionManager {
             self.in_memory_goal_json = Some(goal_json.to_owned());
             return Ok(());
         };
+        let (control_db_path, session_file) = (control_db_path.clone(), session_file.clone());
         self.write_metadata_snapshot()?;
-        write_session_goal(control_db_path, session_file, Some(goal_json)).map_err(control_db_error)
+        write_session_goal(&control_db_path, &session_file, Some(goal_json)).map_err(control_db_error)
     }
 
     /// `clearSessionGoalJson`.
@@ -3295,8 +3307,9 @@ impl SessionManager {
             self.in_memory_goal_json = None;
             return Ok(());
         };
+        let (control_db_path, session_file) = (control_db_path.clone(), session_file.clone());
         self.write_metadata_snapshot()?;
-        write_session_goal(control_db_path, session_file, None).map_err(control_db_error)
+        write_session_goal(&control_db_path, &session_file, None).map_err(control_db_error)
     }
 
     /// `readPersistedSessionSettings`.
@@ -3330,10 +3343,11 @@ impl SessionManager {
         let Some((control_db_path, session_file)) = self.metadata_target() else {
             return Ok(());
         };
+        let (control_db_path, session_file) = (control_db_path.clone(), session_file.clone());
         self.write_metadata_snapshot()?;
         write_session_model(
-            control_db_path,
-            session_file,
+            &control_db_path,
+            &session_file,
             &opaque_metadata(provider)?,
             &opaque_metadata(model_id)?,
         )
@@ -3345,8 +3359,9 @@ impl SessionManager {
         let Some((control_db_path, session_file)) = self.metadata_target() else {
             return Ok(());
         };
+        let (control_db_path, session_file) = (control_db_path.clone(), session_file.clone());
         self.write_metadata_snapshot()?;
-        write_session_thinking_level(control_db_path, session_file, &opaque_metadata(thinking_level)?)
+        write_session_thinking_level(&control_db_path, &session_file, &opaque_metadata(thinking_level)?)
             .map_err(control_db_error)
     }
 
@@ -3458,22 +3473,67 @@ impl SessionManager {
         self.has_stored_session_name
     }
 
-    fn write_metadata_snapshot(&self) -> Result<(), SessionManagerError> {
+    fn initialize_session_info_accumulator(&mut self) -> Result<(), SessionManagerError> {
+        if self.session_info_accumulator.is_some() {
+            return Ok(());
+        }
+        let metadata_target = if self.has_active_slice {
+            self.metadata_target().map(|(db, path)| (db.clone(), path.clone()))
+        } else {
+            None
+        };
+        let metadata = metadata_target
+            .map(|(db, path)| read_session_metadata(db, path).map_err(control_db_error))
+            .transpose()?
+            .flatten();
+        let accumulator = if let Some(metadata) = metadata {
+            SessionInfoAccumulator {
+                message_count: usize::try_from(metadata.message_count).unwrap_or(0),
+                first_message: if metadata.first_message == "(no messages)" {
+                    JsString::default()
+                } else {
+                    metadata.first_message
+                },
+                last_activity_time: Some(pi_js_compat::date::date_parse(&metadata.modified_at)),
+            }
+        } else {
+            let entries = if self.has_active_slice {
+                match self.session_file.as_ref() {
+                    Some(session_file) => load_entries_from_file(session_file)?,
+                    None => self.file_entries.clone(),
+                }
+            } else {
+                self.file_entries.clone()
+            };
+            let mut accumulator = SessionInfoAccumulator::default();
+            for entry in entries {
+                if let FileEntry::Entry(entry) = entry {
+                    apply_session_info_entry(&mut accumulator, &entry);
+                }
+            }
+            accumulator
+        };
+        self.session_info_accumulator = Some(accumulator);
+        Ok(())
+    }
+
+    fn write_metadata_snapshot(&mut self) -> Result<(), SessionManagerError> {
         let Some((control_db_path, session_file)) = self.metadata_target().filter(|_| self.persist) else {
             return Ok(());
         };
+        let (control_db_path, session_file) = (control_db_path.clone(), session_file.clone());
         let Some(FileEntry::Header(header)) = self.file_entries.first() else {
             return Ok(());
         };
-        let mut accumulator = SessionInfoAccumulator::default();
-        for entry in self.file_entries.iter().skip(1) {
-            if let FileEntry::Entry(entry) = entry {
-                apply_session_info_entry(&mut accumulator, entry);
-            }
-        }
+        let header = header.clone();
+        self.initialize_session_info_accumulator()?;
+        let accumulator = self
+            .session_info_accumulator
+            .clone()
+            .ok_or_else(|| error("Session info accumulator was not initialized"))?;
         let info = finish_session_info(
-            session_file,
-            header,
+            &session_file,
+            &header,
             accumulator,
             pi_js_compat::date::time_clip(pi_js_compat::date::js_now_millis()),
         )?;
@@ -3495,7 +3555,7 @@ impl SessionManager {
             message_count: i64::try_from(info.message_count).unwrap_or(i64::MAX),
             first_message: info.first_message.clone(),
         };
-        write_session_metadata(control_db_path, &metadata).map_err(control_db_error)
+        write_session_metadata(&control_db_path, &metadata).map_err(control_db_error)
     }
 
     pub fn is_subagent_session(&self) -> bool {

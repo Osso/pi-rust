@@ -1,6 +1,9 @@
 use super::repin_storage_history as oracle;
 
 use pi_agent_core::agent::AgentMessage;
+use pi_coding_agent::core::session_control_db::{
+    WritableSessionMetadata, read_session_metadata, write_session_metadata,
+};
 use pi_coding_agent::core::session_manager::{SessionManager, SessionManagerError, SetMetadataControlDbPathOptions};
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
@@ -73,6 +76,176 @@ fn write_compacted_session(dir: &str, name: &str) -> String {
         .join("\n");
     fs::write(&path, format!("{content}\n")).unwrap();
     path
+}
+
+fn write_active_slice_metadata_session(dir: &str, extension_only: bool) -> String {
+    let path = format!("{dir}/active-slice.jsonl");
+    let timestamp = "1970-01-01T00:00:00.000Z";
+    let user_entry = |id: &str, parent_id: Value, content: &str, time: i64| {
+        let mut message = json!({"role":"user","content":content,"timestamp":time});
+        if extension_only {
+            message["inputSource"] = json!("extension");
+        }
+        json!({"type":"message","id":id,"parentId":parent_id,"timestamp":timestamp,"message":message})
+    };
+    let assistant_entry = |id: &str, parent_id: &str, time: i64| {
+        json!({"type":"message","id":id,"parentId":parent_id,"timestamp":timestamp,"message":{
+            "role":"assistant","content":[{"type":"text","text":"Reply"}],"api":"openai-responses",
+            "provider":"openai","model":"test","usage":{"input":0,"output":0,"cacheRead":0,
+            "cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},
+            "stopReason":"stop","timestamp":time
+        }})
+    };
+    let records = [
+        json!({"type":"session","version":3,"id":"slice-metadata","timestamp":timestamp,"cwd":dir}),
+        user_entry("old-user", Value::Null, "Original request", 1000),
+        assistant_entry("old-assistant", "old-user", 9000),
+        user_entry("inactive-user", json!("old-assistant"), "Inactive request", 2000),
+        assistant_entry("inactive-assistant", "inactive-user", 3000),
+        json!({"type":"label","id":"old-label","parentId":"old-assistant","timestamp":timestamp,"targetId":"old-user","label":"Old"}),
+        user_entry("kept-user", json!("old-label"), "Retained request", 4000),
+        assistant_entry("kept-assistant", "kept-user", 5000),
+        json!({"type":"compaction","id":"compaction","parentId":"kept-assistant","timestamp":timestamp,
+            "summary":"Earlier conversation","firstKeptEntryId":"kept-user","tokensBefore":100}),
+        user_entry("after-user", json!("compaction"), "After compaction", 6000),
+        assistant_entry("after-assistant", "after-user", 7000),
+    ];
+    let content = records
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, format!("{content}\n")).unwrap();
+    path
+}
+
+fn seeded_session_metadata(
+    path: &str,
+    cwd: &str,
+    count: i64,
+    first_message: &str,
+    modified_at: &str,
+) -> WritableSessionMetadata {
+    WritableSessionMetadata {
+        session_path: path.into(),
+        id: "slice-metadata".into(),
+        cwd: cwd.into(),
+        name: None,
+        parent_session_path: None,
+        archived_at: None,
+        is_archived: None,
+        is_subagent: None,
+        subagent_name: None,
+        model_provider: None,
+        model_id: None,
+        thinking_level: None,
+        created_at: "1970-01-01T00:00:00.000Z".into(),
+        modified_at: modified_at.into(),
+        message_count: count,
+        first_message: first_message.into(),
+    }
+}
+
+fn user_at(text: &str, timestamp: i64) -> AgentMessage {
+    serde_json::from_value(json!({"role":"user","content":text,"timestamp":timestamp})).unwrap()
+}
+
+fn assistant_at(timestamp: i64) -> AgentMessage {
+    serde_json::from_value(json!({
+        "role":"assistant","content":[{"type":"text","text":"Reply"}],"api":"openai-responses",
+        "provider":"openai","model":"test","usage":{"input":0,"output":0,"cacheRead":0,
+        "cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},
+        "stopReason":"stop","timestamp":timestamp
+    }))
+    .unwrap()
+}
+
+#[test]
+fn active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_str().unwrap();
+    let mut ts = source();
+
+    for (index, seeded, extension_only) in [(1, false, false), (2, false, true), (3, true, false)] {
+        let source_dir = format!("{root}/source-{index}");
+        let native_dir = format!("{root}/native-{index}");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&native_dir).unwrap();
+        let source_path = write_active_slice_metadata_session(&source_dir, extension_only);
+        let native_path = write_active_slice_metadata_session(&native_dir, extension_only);
+        let source_db = format!("{source_dir}/control.sqlite");
+        let native_db = format!("{native_dir}/control.sqlite");
+        let mut commands = Vec::new();
+        if seeded {
+            let seeded_metadata = seeded_session_metadata(
+                &source_path,
+                &source_dir,
+                18,
+                "Indexed request",
+                "1970-01-01T00:00:12.000Z",
+            );
+            commands.push(json!({"op":"seedMetadata","path":source_db,"text":serde_json::to_string(&serde_json::to_value(&seeded_metadata).unwrap()).unwrap()}));
+            write_session_metadata(
+                &native_db,
+                &seeded_session_metadata(
+                    &native_path,
+                    &native_dir,
+                    18,
+                    "Indexed request",
+                    "1970-01-01T00:00:12.000Z",
+                ),
+            )
+            .unwrap();
+        }
+        commands.push(json!({"op":"db","path":source_db}));
+        commands.push(json!({"op":"user","text":"New request","timestamp":8000}));
+        commands.push(json!({"op":"assistant","text":"Reply","timestamp":10000}));
+        let first_metadata_index = commands.len();
+        commands.push(json!({"op":"metadata"}));
+        if seeded {
+            commands.push(json!({"op":"branch","target":"old-user"}));
+            commands.push(json!({"op":"user","text":"Branched request","timestamp":11000}));
+            commands.push(json!({"op":"metadata"}));
+        }
+
+        let expected = call(
+            &mut ts,
+            json!({"id":index,"mode":"open","path":source_path,"cwd":source_dir,"commands":commands}),
+        );
+        let mut manager = SessionManager::open(&native_path.as_str().into(), None, None).unwrap();
+        manager
+            .set_metadata_control_db_path(
+                Some(&native_db.as_str().into()),
+                SetMetadataControlDbPathOptions::default(),
+            )
+            .unwrap();
+        manager.append_message(user_at("New request", 8000)).unwrap();
+        manager.append_message(assistant_at(10000)).unwrap();
+
+        let expected_metadata = &expected["results"][first_metadata_index];
+        let actual_metadata = read_session_metadata(&native_db, &native_path).unwrap().unwrap();
+        let actual_json = serde_json::to_value(actual_metadata).unwrap();
+        for field in ["messageCount", "firstMessage", "modifiedAt"] {
+            assert_eq!(
+                actual_json[field], expected_metadata[field],
+                "seeded={seeded}, extension_only={extension_only}, field={field}"
+            );
+        }
+
+        if seeded {
+            manager.branch(&"old-user".into()).unwrap();
+            manager.append_message(user_at("Branched request", 11000)).unwrap();
+            let expected_metadata = expected["results"].as_array().unwrap().last().unwrap();
+            let actual_metadata = read_session_metadata(&native_db, &native_path).unwrap().unwrap();
+            let actual_json = serde_json::to_value(actual_metadata).unwrap();
+            for field in ["messageCount", "firstMessage", "modifiedAt"] {
+                assert_eq!(
+                    actual_json[field], expected_metadata[field],
+                    "branch result field={field}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

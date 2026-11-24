@@ -50,6 +50,14 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** The full `session-manager.ts` coverage row remains `todo`; other current-pin deltas still need audit.
 
+## Re-pin delta: active-slice metadata (2026-11-24)
+
+**VERIFIED:** Source commit `f5985d079` adds `session-info-accumulator.ts` and makes active-slice appends use indexed whole-session metadata when available, or load the full transcript when it is not. The accumulator keeps whole-session message count, first user message, and latest activity time. A full-history reload clears the cached accumulator. The source tests cover an existing index row, no index row, extension-only first messages, and a branch back to an older entry.
+
+**RED:** Before the port, the active-slice reciprocal test wrote 6 messages to the index where the frozen source wrote 10 (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-red.log`).
+
+**VERIFIED:** Rust now seeds and caches the accumulator before appending, updates it only after transcript persistence succeeds, and resets it when the manager rebuilds its entry index. The source-backed test passes all three seed/extension combinations and the full-history branch case (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-green.log`). This closes only the tested accumulator slice; both the new helper row and the full manager row remain open.
+
 Frozen discrepancies retained: leading blank header probe retains process cwd; missing/empty explicit files regenerate identity; frozen v1 collision Set omission is replaced only by the locked approved fix. Native-created AssistantMessages retain the approved fixed key order; imported records retain their original order. User-approved owned-return semantics remain; no built-in consumer was found to depend on manager getter mutation.
 
 Gap: adversarial/wrong-typed records, exceptional OS/fd/runtime faults, numeric extremes, cyclic/duplicate pathological trees and independent async/progress scheduling follow the current parity exclusions; no new carrier, fallback or fault-hunting was added.
