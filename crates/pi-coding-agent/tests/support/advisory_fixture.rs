@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::session_control_db::{
-    SupervisorReplyRoute, SupervisorResponse, claim_next_supervisor_request, complete_supervisor_request,
-    read_supervisor_request,
+    RuntimeMailboxAddress, SupervisorReplyRoute, SupervisorResponse, claim_next_supervisor_request,
+    complete_supervisor_request, read_supervisor_request, register_runtime_mailbox_listener,
 };
 use pi_coding_agent::core::tools::ask_supervisor::AskSupervisorTool;
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
@@ -244,6 +244,17 @@ fn build_cases() -> Vec<Case> {
 }
 
 async fn execute_native_advisory(path: &JsString, cwd: &JsString, case: &Case) -> JsValue {
+    register_runtime_mailbox_listener(
+        path,
+        &RuntimeMailboxAddress {
+            session_id: "main-session".into(),
+            agent_id: None,
+        },
+        std::process::id(),
+        None,
+        Default::default(),
+    )
+    .unwrap();
     let updates = Arc::new(AtomicUsize::new(0));
     let observed = updates.clone();
     let on_update: pi_agent_core::AgentToolUpdateCallback = Arc::new(move |_| {
