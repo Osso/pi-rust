@@ -368,9 +368,13 @@ async fn hides_pull_request_without_a_branch_or_on_detached_head() {
         (Some(JsString::from("detached")), "/tmp/project (detached)"),
     ] {
         let mut fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(test_model(false))).await;
-        let repo = git_fixture_dir();
+        let repo = tempfile::tempdir().expect("temporary repository");
+        if branch.is_some() {
+            std::fs::create_dir_all(repo.path().join(".git")).expect("git dir");
+            std::fs::write(repo.path().join(".git/HEAD"), "abcdef1234567890\n").expect("detached HEAD");
+        }
         fixture.footer_data = Arc::new(FooterDataProvider::with_git_runner(
-            JsString::from(repo.to_str().expect("fixture path must be UTF-8")),
+            JsString::from(repo.path().to_str().expect("fixture path must be UTF-8")),
             Arc::new(FixedGit(branch.clone())),
         ));
         let footer = create_default_footer_component(DefaultFooterComponentInput {
@@ -441,6 +445,7 @@ async fn reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session
 async fn drops_provider_prefix_before_truncating_the_left_stats_line() {
     let model = test_model(false);
     let provider = model.provider.clone();
+    let model_id = model.id.clone();
     let fixture = fixture(
         session_with_usage(0.0, 0.0, 9.389),
         Some(ContextUsage {
@@ -457,13 +462,13 @@ async fn drops_provider_prefix_before_truncating_the_left_stats_line() {
     assert!(
         wide.to_utf8()
             .expect("UTF-8 stats")
-            .contains(&format!("({provider}) test-model"))
+            .contains(&format!("({provider}) {model_id}"))
     );
     assert!(wide.contains("cost $9.39 ctx 60.9%/272k"));
 
     let narrow = strip_ansi(&footer.render(38)[1]);
     assert!(narrow.contains("cost $9.39 ctx 60.9%/272k"));
-    assert!(narrow.contains("test-model"));
+    assert!(narrow.contains(&model_id));
     assert!(
         !narrow
             .to_utf8()
@@ -697,7 +702,8 @@ async fn pwd_line_uses_override_and_restores_main_session() {
         "{child_output:?}"
     );
     assert!(!child_output.contains("/tmp/child (main)"));
-    assert!(child_output.contains("in 23 out 19 cost $2.00 ctx 25.0%/100k"));
+    assert!(child_output.contains("cost $2.00 ctx 25.0%/100k"));
+    assert!(!child_output.contains("in 23 out 19"));
     assert!(child_output.contains("reasoner • effort high"));
 
     fixture.footer_data.clear_session_override();
@@ -858,10 +864,12 @@ async fn extension_registers_default_footer_factory_on_session_start() {
     }));
     harness.runner.emit(&mut update_event).await;
     tokio::time::sleep(Duration::from_millis(10)).await;
-    let mut end_event = ExtensionEvent::MessageEnd(MessageEndEvent {
-        message: assistant_message(0.0, 100.0, 0.0),
-    });
-    harness.runner.emit(&mut end_event).await;
+    harness
+        .runner
+        .emit_message_end(MessageEndEvent {
+            message: assistant_message(0.0, 100.0, 0.0),
+        })
+        .await;
 
     let factory = harness
         .ui
