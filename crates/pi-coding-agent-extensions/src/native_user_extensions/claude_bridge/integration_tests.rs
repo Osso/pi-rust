@@ -131,7 +131,7 @@ async fn claude_bridge_mcp_schema_validation_matches_source_for_null_and_whitesp
             .await
             .unwrap();
         assert_eq!(output.stop_reason, StopReason::Error);
-        assert_eq!(output.error_message.as_deref(), Some(expected));
+        assert_eq!(output.error_message.unwrap().to_utf8().unwrap(), expected);
     }
 }
 
