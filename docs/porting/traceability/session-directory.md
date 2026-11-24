@@ -20,7 +20,7 @@ Notes:
 
 - Runtime liveness defaults to `runtime_process::is_pi_runtime_process_alive`; tests inject a probe.
 - `now` injection is `now_ms: Option<i64>`; `Date` formatting uses `utils::iso_time::format_iso_millis`.
-- Differential: the active session-directory test invokes `session-directory:list`; each side sets up its own control DB from identical setup operations, then compares session rows, listeners, and health.
+- Differential: the active session-directory test invokes `session-directory:list`; each side sets up its own control DB from identical setup operations, then compares returned session rows.
 - Multi-agent lifecycle rows are never read or written here, so the source tests asserting
   “does not rewrite historical duplicate lifecycle rows” hold trivially (no call sites).
 
@@ -28,7 +28,9 @@ Notes:
 
 **VERIFIED:** Pinned source commit `f0e146cf8` removes `BroadcastSessionFilters`, `BroadcastSessionsInput`, `SessionBroadcastResult`, `broadcastToSessions`, and the private filtering/delivery path. The current source spec places the built-in tool out of scope and retains direct messaging or `channel_post`.
 
-**VERIFIED:** The Rust re-pin removes the corresponding storage-only API and result types. Generic mailbox persistence remains available for `channel_post` and direct messaging. The remaining list/reconciliation proof is pending the post-commit targeted gate; the full module row must stay open until that gate passes.
+**VERIFIED:** Commits `f864bbbfb` and `01f1b021c` remove the corresponding storage-only API, result types, broadcast tests, differential case, and its now-unused helpers. Generic mailbox persistence remains available for `channel_post` and direct messaging.
+
+**VERIFIED:** Post-commit tests pass: `session_directory` 12/12, `session_directory_list_differential` 1/1, and `session_health` 10/10. Storage Clippy, session test-target Clippy, differential-target Clippy (`-D warnings`), format, diff check, and source inventory pass. Logs are under `/tmp/pi-rust-repin2/storage5/broadcast-{session-directory-tests,session-health-tests,session-directory-differential-postfix}.log` and `broadcast-removal-{clippy-storage,clippy-agent-suite,clippy-agent-differential-postfix,fmt-postfix,diff-check-postfix,inventory-postfix}.log`. This closes the current `session-directory.ts` row; the `readArchitectSnapshot` observer side effect remains outside this slice.
 
 ## Gaps
 

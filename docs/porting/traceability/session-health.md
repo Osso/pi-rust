@@ -2,7 +2,7 @@
 
 Pinned source: `packages/coding-agent/src/core/session-health.ts` at `258073c32` (current target; baseline `532f7d12cd19235081bd4d6e425bde185652d86f`).
 
-**VERIFIED:** Source commit `f0e146cf8` removes `SessionBroadcastResult`; the Rust-only `SessionBroadcastResult` and `SessionBroadcastOutcome` were deleted. The remaining health record and status behavior is unchanged.
+**VERIFIED:** Source commit `f0e146cf8` removes `SessionBroadcastResult`; Rust commit `f864bbbfb` deletes the Rust-only `SessionBroadcastResult` and `SessionBroadcastOutcome`. The focused session-health tests pass 10/10 (`/tmp/pi-rust-repin2/storage5/broadcast-session-health-tests.log`); the remaining health record and status behavior is unchanged.
 
 Differential proof: request `27008` runs the pinned module and the Rust port over the same fixtures: empty/sticky/eligible records, `endSessionHealth`, three `advanceGenerationForPid` transitions (new pid, same pid, zero generation), ten `parseGoalObjective` values, and 42 `deriveLiveStatus` timestamp cases covering UTC, offsets, `Z`-less date-only, `Date.parse` normalization (Feb 31 → Mar 3), hour 24, invalid fields, lowercase `t`/`z`, extended years, and RFC-2822/free-form strings. Focused tests: `crates/pi-coding-agent/tests/session_health.rs`, `crates/pi-coding-agent/tests/iso_time.rs`, and the shared parser proof in `crates/pi-js-compat/tests/{date,differential_date_parse}.rs`.
 
