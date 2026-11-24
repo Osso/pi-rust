@@ -100,8 +100,20 @@ if "--max-turns" in args:
     assert "systemPrompt" in init["request"]
     if text.startswith("part one"):
         assert init["request"]["systemPrompt"] == ["summary system \ud800"]
-    if "summary-error" in text:
+    if "summary-quota" in text:
+        root = os.environ["CLAUDE_CONFIG_DIR"]
+        profile = os.path.basename(root)
+        if profile == "a":
+            import time
+            send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
+            send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
+        else:
+            assert profile == "b", root
+            answer("Claude: " + text, "summary-msg")
+    elif "summary-error" in text:
         send({"type": "result", "subtype": "success", "is_error": True, "result": "summary failed \udfff"})
+    elif "summary-empty" in text:
+        send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
     else:
         answer("Claude: " + text, "summary-msg")
 elif text in ["assert-lifecycle-rebuild", "assert-session-cleared"]:

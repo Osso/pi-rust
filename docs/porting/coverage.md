@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 712, `gap` 24, `partial` 21, `todo` 89.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 713, `gap` 24, `partial` 21, `todo` 88.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -359,7 +359,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/claude-bridge/src/extract-tool-results.ts` | 54 | — | done | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content` | Empty-content normalization, empty toolCallId warning/ignore, context-order dispatch and tool-use-ID pairing tests pass. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/fresh-query.ts` | 355 | — | done | `provider.rs`, `process.rs`, `models.rs`, `sessions.rs`, `sdk_launch_tests.rs`, `integration_tests.rs` | Fresh SDK options, effort overrides, captured CLI/settings/environment, abort/reaping, rewrite ownership, fresh continuation and deferred-error settlement have offline tests. [Trace](traceability/native-claude-bridge.md).
 | `coding-agent/extensions/claude-bridge/src/index.ts` | 699 | — | todo | — | Current pin has no shape-trace config or call sites; remaining orchestration deltas still require audit. |
-| `coding-agent/extensions/claude-bridge/src/isolated-summary.ts` | 400 | — | todo | — | new on master |
+| `coding-agent/extensions/claude-bridge/src/isolated-summary.ts` | 400 | — | done | `summaries.rs::{extract_prompt, load_summary_executable, consume, run_summary}`, `process.rs`; `integration_tests.rs::{claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config, claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors, claude_bridge_summary_abort_reaps_its_child_before_terminal_output}` | Full pin audit: text prompt extraction, current-cwd executable selection across quota retries, raw system prompt, success/error/empty output, cancellation/reaping and no session-mirror writes have offline proof. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/log-paths.ts` | 20 | — | done | `logging.rs::debug_path`, `logging.rs::diag` | Dynamic agent-dir resolution, debug override/empty fallback and diagnostic path are exercised by existing debug and diagnostic fan-out tests. |
 | `coding-agent/extensions/claude-bridge/src/mcp-server.ts` | 88 | — | done | `provider.rs::control`, `mcp_result`, `send_mcp_response` | Current-pin object-schema validation, initialize/list/call responses, unknown-tool and missing-tool-use-ID errors, and cancellation replies have offline proof. The new frozen MCP oracle proves TypeScript-written and Rust-written JSON-RPC values in both directions; initialize now advertises `tools.listChanged: true` like the installed SDK. [Trace](traceability/native-claude-bridge.md). |
 | `coding-agent/extensions/claude-bridge/src/models.ts` | 174 | — | done | `models.rs` | Added the missing Fable 5.2 catalog row and measured 1M policy; upstream metadata still wins by ID. Context gates, zero cost, locale ordering and JS `\b1M\b` name matching have focused tests. |

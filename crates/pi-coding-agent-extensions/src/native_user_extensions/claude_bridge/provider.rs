@@ -87,6 +87,7 @@ pub struct BridgeProvider {
     pub sessions: Arc<Mutex<Result<super::sessions::SessionStore, CallbackError>>>,
     pub settings: JsValue,
     pub executable: Result<PathBuf, CallbackError>,
+    pub(super) extension_path: Option<PathBuf>,
     pub captures: Arc<Mutex<super::prompt_capture::PromptCaptures>>,
     pub accounts: SharedAccounts,
     pub(super) usage_runtime: super::usage::UsageRuntime,
@@ -95,12 +96,18 @@ pub struct BridgeProvider {
 impl BridgeProvider {
     #[cfg(test)]
     pub fn new(settings: JsValue, executable: Result<PathBuf, CallbackError>) -> Self {
-        Self::with_ownership(settings, executable, Arc::new(super::ownership::Ownership::default()))
+        Self::with_ownership(
+            settings,
+            executable,
+            None,
+            Arc::new(super::ownership::Ownership::default()),
+        )
     }
 
     pub(super) fn with_ownership(
         settings: JsValue,
         executable: Result<PathBuf, CallbackError>,
+        extension_path: Option<PathBuf>,
         ownership: Arc<super::ownership::Ownership>,
     ) -> Self {
         let accounts = (|| {
@@ -131,6 +138,7 @@ impl BridgeProvider {
             settings,
             sessions: Arc::new(Mutex::new(super::sessions::SessionStore::from_environment())),
             executable,
+            extension_path,
             captures: super::prompt_capture::shared_captures(logs),
         };
         let state = Arc::downgrade(&bridge.state);

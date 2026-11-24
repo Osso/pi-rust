@@ -22,6 +22,12 @@ The pinned `mcp-server.ts` runs through the installed MCP SDK in `oracle/claude-
 
 The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-session-io contracts are implemented natively.
 
+## Isolated summary audit (2026-11-24)
+
+- **VERIFIED:** Frozen `isolated-summary.ts` routes both one-off and compaction inputs through `extractUserPrompt` / `extractIsolatedSummaryPrompt`, which project user content to text. This path does not call `extractUserPromptBlocks`, so image blocks are not preserved as image inputs in isolated summaries.
+- **VERIFIED:** Frozen `runIsolatedSummary` loads merged provider config from the summary cwd and resolves `pathToClaudeCodeExecutable` before its account-attempt loop. Native `summaries.rs::load_summary_executable` now does the same and retains that path when account rotation rebuilds launch options.
+- `claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config` uses an offline fake executable that rejects profile `a` and succeeds on `b`; both launches write the current-cwd executable marker. The one-off summary tests also cover text joining, raw system prompt, success/error/empty results and no mirror writes. `claude_bridge_summary_abort_reaps_its_child_before_terminal_output` covers abort cleanup.
+
 ## Source coverage
 
 | Source module | Native representation and evidence | Remaining work |
@@ -42,6 +48,7 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | `stream-events.ts` | `stream.rs`; block-start text/thinking/signature, duplicate result text and Bash timeout behavior tests | None found |
 | `extract-tool-results.ts` | `provider.rs::recent_tool_result_ids`, `accept_results`, `flush_results`; `convert.rs::tool_result_to_mcp_content`; `claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs`; `claude_bridge_empty_tool_results_normalize_mcp_content_and_preserve_error` | Content normalization, empty `toolCallId` warning/ignore, and out-of-call-order response dispatch have behavior tests; the handshake proof is closed under `mcp-server.ts` above |
 | `index.ts` | `mod.rs`, `provider.rs`, `process.rs`, `sessions.rs`, `summaries.rs`, `lifecycle.rs`; 53 offline bridge tests plus real-binary startup | See open requirements below |
+| `isolated-summary.ts` | `summaries.rs::{extract_prompt, load_summary_executable, consume, run_summary}`, `process.rs`; `integration_tests.rs::{claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config, claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors, claude_bridge_summary_abort_reaps_its_child_before_terminal_output}` | Full pin audit: current-cwd merged executable config is reloaded per summary and the selected path is retained across quota retries; text prompt, raw system prompt, success/error/empty output, abort/reaping and no mirror writes have offline proof. The frozen path is text-only; it does not call `extractUserPromptBlocks`. None found in the current pin |
 | `log-paths.ts` | `logging.rs::debug_path`, `logging.rs::diag`; dynamic path and diagnostic fan-out tests | None found |
 | `mcp-server.ts` | `provider.rs::control`, `mcp_result`, `mcp_response_frame`; object-schema validation before launch | `claude_bridge_mcp_wire_round_trips_with_frozen_typescript` proves initialize, tools/list, tools/call, unknown-tool, missing-ID and schema-error values against the pinned SDK in both directions; fake-process tool round trip and cancellation tests remain |
 | `models.ts` | `models.rs`; Fable 5.2 addition/upstream override, context gates, zero cost, locale ordering and `1M` word-boundary tests | None found |

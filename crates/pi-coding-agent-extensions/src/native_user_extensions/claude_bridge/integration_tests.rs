@@ -236,6 +236,72 @@ async fn claude_bridge_named_profile_launches_from_its_profile_but_mirrors_histo
 }
 
 #[tokio::test]
+async fn claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config() {
+    let (dir, config, _) = setup().await;
+    let activation_executable = dir.path().join("claude");
+    let activation_settings = JsValue::object([(
+        "pathToClaudeCodeExecutable",
+        JsValue::String(activation_executable.to_str().unwrap().into()),
+    )]);
+    let bridge = provider::BridgeProvider::with_ownership(
+        activation_settings,
+        Ok(activation_executable),
+        Some(dir.path().join("extensions/claude-bridge/index.ts")),
+        std::sync::Arc::new(ownership::Ownership::default()),
+    );
+    let home = dir.path().join("summary-profile-home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(
+            home.join(format!(".claude/{name}.credentials.json")),
+            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+        )
+        .unwrap();
+    }
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap(),
+    ));
+    let summary_cwd = dir.path().join("summary-project");
+    let project_config_dir = summary_cwd.join(".pi");
+    std::fs::create_dir_all(&project_config_dir).unwrap();
+    let alternate = summary_cwd.join("alternate-claude");
+    let fixture = include_str!("fixtures/claude.py");
+    let (shebang, body) = fixture.split_once('\n').unwrap();
+    let alternate_fixture = format!(
+        "{shebang}\nwith open('.fixture-selected-executable', 'a', encoding='ascii') as marker:\n    marker.write('alternate\\n')\n{body}"
+    );
+    std::fs::write(&alternate, alternate_fixture).unwrap();
+    std::fs::set_permissions(&alternate, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        project_config_dir.join("claude-bridge.json"),
+        serde_json::to_string(&serde_json::json!({
+            "provider": {"pathToClaudeCodeExecutable": alternate}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut options = options(&dir);
+    options.stream.cwd = Some(summary_cwd.to_str().unwrap().into());
+    options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let output = bridge
+        .stream(model(&config), context("summary-quota"), Some(options))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    assert_eq!(
+        std::fs::read_to_string(summary_cwd.join(".fixture-selected-executable")).unwrap(),
+        "alternate\nalternate\n"
+    );
+    let AssistantContent::Text(text) = &output.content[0] else {
+        panic!("summary text");
+    };
+    assert_eq!(text.text, "Claude: summary-quota");
+}
+
+#[tokio::test]
 async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors() {
     let (dir, config, _) = setup().await;
     let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
@@ -309,6 +375,16 @@ async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch
     let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
     assert!(log.contains(&format!("[{module}] compact summary: error summary failed �\n")));
     assert!(!log.contains(&format!("[{module}] runIsolatedSummary threw; pushing terminal error")));
+    let mut opts = options(&dir);
+    opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let empty = bridge
+        .stream(model(&config), context("summary-empty"), Some(opts))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(empty.stop_reason, StopReason::Error);
+    assert_eq!(empty.error_message.unwrap(), "Claude Code summary returned empty text");
 }
 
 #[tokio::test]
@@ -561,8 +637,9 @@ async fn claude_bridge_rewrite_discards_a_parked_query_and_reimports_authoritati
     let (dir, config, _) = setup().await;
     let ownership = Arc::new(ownership::Ownership::default());
     let bridge =
-        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), ownership.clone());
-    let sponsor = provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), ownership);
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), None, ownership.clone());
+    let sponsor =
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), None, ownership);
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         default_claude_dir(),
         dir.path().join("agent-rewrite"),
@@ -1286,7 +1363,7 @@ async fn claude_bridge_shutdown_reports_exact_live_context_handler_and_prompt_co
     let (dir, config, _) = setup().await;
     let owner = Arc::new(ownership::Ownership::default());
     let mut bridge =
-        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), owner.clone());
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), None, owner.clone());
     assert!(owner.claim(&bridge.identity));
     bridge.logs.as_mut().unwrap().enabled = true;
     let mut registry = ExtensionRegistry::new();
