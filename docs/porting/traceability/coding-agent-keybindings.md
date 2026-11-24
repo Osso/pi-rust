@@ -2,16 +2,16 @@
 
 Source: current pin `258073c32`, `coding-agent/src/core/keybindings.ts`, all 455 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
 
-## Whole-module map (2026-10-25)
+## Whole-module map (2026-11-24; baseline audited 2026-10-25)
 
 | Frozen surface / branch | Native mapping | Behavioral proof |
 |---|---|---|
 | `AppKeybindings`, `AppKeybinding`, `KEYBINDINGS`, type reexports | App catalog layered after the TUI definitions; existing native key/config types | Complete ordered exported definition/default/description differential; background and agent-slot units |
 | Legacy table; `migrateKeybindingsConfig` renamed/unchanged/collision branches | `keybinding_name_migrations`, `migrate_keybindings_config` | Five concrete source migration fixtures; explicit namespaced value wins; values retained |
 | `orderKeybindingsConfig` known order, extras, JS numeric enumeration | `order_keybindings_config`, native UTF-16 comparison and JS object enumeration | Exact source entries for known/unknown/alphabetic/numeric ids; existing raw app-keybinding corpus |
-| `isRecord`, `toKeybindingsConfig`, `loadRawConfig`, `loadFromFile` | Existing object/string/string-array filter; `node_read_error` and `JsonParseError::into_message` retain Node read/parse diagnostics | Four source load cases: legacy/mixed/malformed/missing file; exact native tests for absent-file defaults, directory read error and malformed-JSON message are written, pending rerun |
+| `isRecord`, `toKeybindingsConfig`, `loadRawConfig`, `loadFromFile` | Existing object/string/string-array filter; `node_read_error` and `JsonParseError::into_message` retain Node read/parse diagnostics | Four source load cases: legacy/mixed/malformed/missing file; exact native tests cover absent-file defaults, Unix directory-read text and malformed-JSON V8 text; focused keybindings module passes 5/5 |
 | Constructor, `create(agentDir)`, config path, `getEffectiveConfig` | Manager around the existing shared TUI authority; Node path join and config-dir authority | Full loaded effective-id/key order snapshots; file-loading units |
-| `reload` with/without config path | Reload current file through the same TUI manager; no-path return; update the shared load-error state | Eight source/native snapshots: new override, conflicting legacy override, deletion, duplicate/empty overrides; user/effective/conflict/match results and final unchanged file bytes; startup/reload warning regression awaits rerun after Node diagnostic helpers were applied |
+| `reload` with/without config path | Reload current file through the same TUI manager; no-path return; update the shared load-error state | Eight source/native snapshots: new override, conflicting legacy override, deletion, duplicate/empty overrides; user/effective/conflict/match results and final unchanged file bytes; filesystem-backed startup/reload warning regression passes 1/1 |
 | Inherited matching/conflict/user/resolved behavior | Delegated to the mapped TUI authority | Reload snapshots plus underlying registry proofs; scalar/array JS key unions normalize to native key lists |
 
 RED: `/tmp/repin-interactive-2-proof/keybindings-red.log` exposes the extra native `app.message.copy` id. Expanded RED `keybindings-definitions-red.log` compares the actual exported data, including every visible description. The port removes that old-only definition/action, the clipboard description suffix and the obsolete macOS fold/unfold ordering branch. Parent confirmed that old-only feature removal is the re-pin rule; `/copy` is unchanged. GREEN `keybindings-green.log` covers complete definitions, five migrations, four file loads and eight reload snapshots.
@@ -26,7 +26,9 @@ File formats are read-only here: migration returns the original values in frozen
 
 ## Proof
 
-- Focused: `cargo test -p pi-coding-agent --test keybindings` (3 passed).
+- Focused manager tests: `cargo test -p pi-coding-agent --test suite_core_3 keybindings::` (5 passed).
+- Interactive startup/reload: `cargo test -p pi-coding-agent-interactive --lib native_audit_keybindings_file_errors_show_on_startup_and_reload` (1 passed).
+- Post-commit `cargo check -p pi-coding-agent` and `python3 scripts/source-inventory.py` pass; inventory remains 846 rows with counts done 709, gap 24, partial 22, todo 91.
 - Differential: `cargo test -p pi-coding-agent --test differential_keybindings` (1 passed) via
   `oracle/coding-agent-keybindings-oracle.ts`, comparing migrated config entries, the ordered resolved
   binding ids, and each id's resolved keys in source order. `getUserBindings` keeps the Rust `Vec<(id, Vec<KeyId>)>` shape and is
@@ -50,7 +52,7 @@ Gap: Windows suspend/paste defaults are not executed on this Linux host; malform
 
 ## Retained load errors (re-pin `258073c32`)
 
-Source `KeybindingsManager.loadError` survives file read, JSON parse and non-object failures, and `getError()` exposes the latest result after startup or reload. Native `KeybindingsManager` retains that error across manager clones. `node_read_error` formats read failures and `JsonParseError::into_message` preserves the existing V8-compatible parser text; an absent file remains error-free. Defaults remain active after failure; a successful reload clears the error. Exact-message manager tests and the filesystem-backed startup/reload test are written and awaiting focused reruns.
+Source `KeybindingsManager.loadError` survives file read, JSON parse and non-object failures, and `getError()` exposes the latest result after startup or reload. Native `KeybindingsManager` retains that error across manager clones. `node_read_error` formats read failures and `JsonParseError::into_message` preserves the existing V8-compatible parser text; an absent file remains error-free. Defaults remain active after failure; a successful reload clears the error. Exact-message manager tests pass 5/5, including the absent-file default case, Node readFileSync directory error, V8 malformed-JSON message and exact non-object text. The filesystem-backed startup/reload test passes 1/1 and verifies defaults remain active, warnings appear at startup and reload, and a valid reload clears the error and applies `ctrl+y`.
 
 ## File decoding (compat re-audit 2026-10-26)
 
