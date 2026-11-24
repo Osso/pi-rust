@@ -619,7 +619,12 @@ mod tests {
             captures.record(&prompt, &BuildSystemPromptOptions::default(), "turn_start");
         }
         assert_eq!(captures.known_count(), 256);
-        let projected_child = captures.project(Some(&child), true).unwrap().unwrap();
+        let projected_child = captures
+            .project(Some(&child), true)
+            .unwrap()
+            .unwrap()
+            .to_utf8()
+            .unwrap();
         assert_eq!(projected_child.matches("Parent skill instruction.").count(), 1);
         assert_eq!(projected_child.matches("Child skill instruction.").count(), 1);
         let revived_parent = captures.project(Some(&parent), true).unwrap().unwrap();
