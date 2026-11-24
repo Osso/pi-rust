@@ -25,8 +25,8 @@ use pi_coding_agent::bundled_extensions::goal::goal_types::{
 use pi_coding_agent::bundled_extensions::goal::install_goal_extension;
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
-    AgentEndEvent, CustomMessagePayload, ExtensionEvent, ExtensionStatus, ExtensionUiContext, InputSource, NotifyType,
-    SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
+    AgentEndEvent, AgentStartEvent, CustomMessagePayload, ExtensionEvent, ExtensionStatus, ExtensionUiContext,
+    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
 };
 use pi_coding_agent::core::extensions::{
     ExtensionActions, ExtensionContextActions, ExtensionRunner, create_extension_runtime, load_extension_from_factory,
@@ -362,6 +362,12 @@ impl Harness {
         self.runner.emit(&mut event).await;
     }
 
+    async fn run_agent_start(&self) {
+        self.idle.store(false, Ordering::SeqCst);
+        let mut event = ExtensionEvent::AgentStart(AgentStartEvent {});
+        self.runner.emit(&mut event).await;
+    }
+
     async fn run_agent_end(&self, messages: Vec<pi_agent_core::agent::AgentMessage>) {
         let mut event = ExtensionEvent::AgentEnd(AgentEndEvent {
             messages,
@@ -687,6 +693,95 @@ async fn session_start_restores_the_latest_mission_history_entry() {
             .statuses
             .contains(&("mission".into(), Some("mission: maintain the compiler".into())))
     );
+}
+
+#[tokio::test]
+async fn mission_pause_resume_and_clear_keep_the_goal_and_status_in_sync() {
+    let harness = harness(
+        "mission-lifecycle",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    assert!(harness.run_named_command("mission", "pause").await);
+    let paused = harness.stored_goal().expect("paused mission goal");
+    assert_eq!(paused.pause_reason, Some("Mission paused by user.".into()));
+    assert!(paused.paused_at.is_some());
+    assert!(harness.run_named_command("mission", "resume").await);
+    let resumed = harness.stored_goal().expect("resumed mission goal");
+    assert_eq!(resumed.objective, "maintain the compiler");
+    assert!(resumed.paused_at.is_none());
+    assert!(harness.run_named_command("mission", "clear").await);
+    assert!(harness.stored_goal().is_none());
+
+    let records = harness.records.lock().unwrap();
+    assert_eq!(records.entries.len(), 4);
+    assert_eq!(records.entries[0].0, "mission");
+    assert_eq!(
+        records.entries[0].1.as_ref().unwrap()["objective"],
+        "maintain the compiler"
+    );
+    assert!(records.entries[1].1.as_ref().unwrap().get("pausedAt").is_some());
+    assert_eq!(records.entries[3].1, Some(json!({})));
+    assert_eq!(records.user_messages.len(), 1);
+    assert!(
+        records
+            .statuses
+            .contains(&("mission".into(), Some("mission paused: maintain the compiler".into())))
+    );
+    assert!(records.statuses.contains(&("mission".into(), None)));
+}
+
+#[tokio::test]
+async fn mission_goals_reject_model_completion() {
+    let harness = harness(
+        "mission-completion",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    assert!(harness.run_named_command("mission", "set maintain the compiler").await);
+    let before = harness.stored_goal().expect("mission goal");
+
+    let result = harness
+        .run_tool(json!({"action": "complete", "completionReport": "all tests pass"}))
+        .await;
+
+    assert_eq!(
+        text_of(&result),
+        "Mission goals are continuous; only the user stops a mission."
+    );
+    assert_eq!(harness.stored_goal(), Some(before));
+}
+
+#[tokio::test]
+async fn goal_work_sends_one_pending_prompt_until_agent_start() {
+    let harness = harness(
+        "goal-work-deduplicates",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set First goal").await;
+    harness.run_command("set Second goal").await;
+    assert_eq!(harness.records.lock().unwrap().user_messages.len(), 1);
+
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    harness.run_command("pause needs review").await;
+    harness.run_command("resume").await;
+    assert_eq!(harness.records.lock().unwrap().user_messages.len(), 2);
 }
 
 #[tokio::test]
