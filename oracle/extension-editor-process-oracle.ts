@@ -29,7 +29,7 @@ async function main(): Promise<void> {
 	);
 	themes.setThemeInstance(
 		new themes.Theme(
-			{ accent: 0, text: 0, muted: 0, dim: 0, border: 0, borderMuted: 0 },
+			{ accent: 0, text: 0, muted: 0, dim: 0, error: 0, border: 0, borderMuted: 0 },
 			{},
 			"256color",
 		),
