@@ -282,7 +282,7 @@ async fn claude_bridge_compaction_takeover_reinjects_prior_file_ops_and_cancels_
     assert_eq!(compaction.first_kept_entry_id, "keep");
     assert_eq!(
         compaction.details,
-        Some(js_json::parse_lossless(r#"{"readFiles":["a.rs","b.rs"],"modifiedFiles":["c.rs"]}"#).unwrap())
+        Some(js_json::parse_lossless(r#"{"readFiles":["b.rs","a.rs"],"modifiedFiles":["c.rs"]}"#).unwrap())
     );
     let module_log = std::fs::read_to_string(super::logging::debug_path().unwrap()).unwrap();
     for line in [

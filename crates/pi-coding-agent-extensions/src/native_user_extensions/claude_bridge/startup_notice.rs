@@ -17,16 +17,11 @@ impl StartupNotice {
             .get("startupNoticeShown")
             .and_then(JsValue::as_string)
             .is_some_and(|s| !s.is_empty());
-        if !shown {
-            if config.get("provider").and_then(|p| p.get("plan")).is_none() {
-                pending.push(
-                    "Are you using a Max plan? You need to set provider.plan to \"max\" to unlock 1M context in Opus."
-                        .into(),
-                );
-            }
-            if config.get("askClaude").and_then(|p| p.get("enabled")).is_none() {
-                pending.push("The AskClaude tool is opt-in only. Set askClaude.enabled to use it.".into());
-            }
+        if !shown && config.get("provider").and_then(|p| p.get("plan")).is_none() {
+            pending.push(
+                "Are you using a Max plan? You need to set provider.plan to \"max\" to unlock 1M context in Opus."
+                    .into(),
+            );
         }
         Self { pending, agent_dir }
     }
@@ -70,11 +65,7 @@ mod tests {
     async fn claude_bridge_first_tui_provider_query_triggers_the_notice_not_activation_or_rpc() {
         use std::sync::Arc;
         let (dir, config, _) = super::super::integration_tests::setup().await;
-        let bridge = super::super::provider::BridgeProvider::new(
-            JsValue::Null,
-            Ok(dir.path().join("claude")),
-            "AskClaude".into(),
-        );
+        let bridge = super::super::provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
         let notices = dir.path().join("notices");
         *bridge.startup_notice.lock().unwrap() = Some(StartupNotice::from_config(&JsValue::Null, notices.clone()));
         let ui = Arc::new(Ui::default());
@@ -124,7 +115,7 @@ mod tests {
         let messages = ui.0.lock().unwrap();
         assert_eq!(messages.len(), 1);
         assert!(messages[0].starts_with("\u{1b}[33mWelcome to pi-claude-bridge\u{1b}[39m — settings live in "));
-        assert!(messages[0].contains("• The AskClaude tool is opt-in only."));
+        assert!(messages[0].contains("• Are you using a Max plan?"));
         assert!(messages[0].ends_with("─".repeat(64)));
         let value = pi_js_compat::js_json::parse_lossless(
             std::fs::read_to_string(dir.path().join("claude-bridge.json")).unwrap(),

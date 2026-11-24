@@ -1,8 +1,6 @@
-//! Native pi-claude-bridge, source snapshot 38d84cb549.
+//! Native pi-claude-bridge, frozen source pin 258073c32.
 pub mod account_profiles;
 pub mod account_state;
-mod ask_claude;
-pub mod ask_render;
 mod auth_trace;
 pub mod config;
 pub mod convert;
@@ -70,14 +68,7 @@ fn activate_with_ownership(pi: &ExtensionApi, ownership: Arc<ownership::Ownershi
             .map_err(|e| HandlerError::new(e.to_string()))?,
     );
     let executable = provider::executable_path(&settings, &source);
-    let ask_name = config
-        .get("askClaude")
-        .and_then(|v| v.get("name"))
-        .and_then(JsValue::as_string)
-        .cloned()
-        .unwrap_or_else(|| "AskClaude".into());
-    let ask_name = ask_name.to_utf8().map_err(|e| HandlerError::new(e.to_string()))?;
-    let bridge = provider::BridgeProvider::with_ownership(settings.clone(), executable, ask_name, ownership.clone());
+    let bridge = provider::BridgeProvider::with_ownership(settings.clone(), executable, ownership.clone());
     *bridge
         .startup_notice
         .lock()
@@ -158,7 +149,6 @@ fn activate_with_ownership(pi: &ExtensionApi, ownership: Arc<ownership::Ownershi
     }
     lifecycle::register(pi, bridge.clone())?;
     usage::register(pi, bridge.clone())?;
-    ask_claude::register(pi, config.get("askClaude").unwrap_or(&JsValue::Null), bridge.clone())?;
     pi.on_agent_end(
         move |event: crate::core::extensions::types::AgentEndEvent,
               ctx: crate::core::extensions::types::ExtensionContext|
@@ -187,8 +177,6 @@ fn activate_with_ownership(pi: &ExtensionApi, ownership: Arc<ownership::Ownershi
 
 #[cfg(test)]
 mod account_profile_tests;
-#[cfg(test)]
-mod ask_history_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

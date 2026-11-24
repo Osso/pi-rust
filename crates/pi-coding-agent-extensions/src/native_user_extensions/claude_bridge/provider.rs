@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{AssistantMessageEvent, Context, Model, StopReason, Tool};
+use pi_ai::types::{AssistantMessageEvent, Context, Message, Model, StopReason, Tool};
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventSender, create_assistant_message_event_stream};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -78,7 +78,6 @@ pub struct BridgeProvider {
     pub sessions: Arc<Mutex<Result<super::sessions::SessionStore, CallbackError>>>,
     pub settings: JsValue,
     pub executable: Result<PathBuf, CallbackError>,
-    pub ask_name: String,
     pub captures: Arc<Mutex<super::prompt_capture::PromptCaptures>>,
     pub accounts: SharedAccounts,
     pub(super) usage_runtime: super::usage::UsageRuntime,
@@ -86,19 +85,13 @@ pub struct BridgeProvider {
 
 impl BridgeProvider {
     #[cfg(test)]
-    pub fn new(settings: JsValue, executable: Result<PathBuf, CallbackError>, ask_name: String) -> Self {
-        Self::with_ownership(
-            settings,
-            executable,
-            ask_name,
-            Arc::new(super::ownership::Ownership::default()),
-        )
+    pub fn new(settings: JsValue, executable: Result<PathBuf, CallbackError>) -> Self {
+        Self::with_ownership(settings, executable, Arc::new(super::ownership::Ownership::default()))
     }
 
     pub(super) fn with_ownership(
         settings: JsValue,
         executable: Result<PathBuf, CallbackError>,
-        ask_name: String,
         ownership: Arc<super::ownership::Ownership>,
     ) -> Self {
         let accounts = (|| {
@@ -129,7 +122,6 @@ impl BridgeProvider {
             settings,
             sessions: Arc::new(Mutex::new(super::sessions::SessionStore::from_environment())),
             executable,
-            ask_name,
             captures: super::prompt_capture::shared_captures(logs),
         };
         let state = Arc::downgrade(&bridge.state);
@@ -190,7 +182,7 @@ impl BridgeProvider {
             ));
         }
         if let Some(tools) = &mut context.tools {
-            tools.retain(|tool| tool.name != self.ask_name && tool.name != "web_search");
+            tools.retain(|tool| tool.name != "web_search");
         }
         let options = options.unwrap_or_default();
         let (sender, stream) = create_assistant_message_event_stream();
@@ -678,7 +670,7 @@ impl BridgeProvider {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         launch.preserve_shared_session = store.preserve_unowned(&key, context);
-        launch.resume = store.sync(&key, context, &cwd, &launch.model, true)?;
+        launch.resume = store.sync(&key, context, &cwd, &launch.model)?;
         self.logs
             .as_ref()
             .map_err(|e| e.clone())?
@@ -783,7 +775,7 @@ impl BridgeProvider {
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .filter(|tool| tool.name != self.ask_name && tool.name != "web_search")
+            .filter(|tool| tool.name != "web_search")
             .cloned()
             .collect();
         if tools.is_empty() {
@@ -852,15 +844,10 @@ impl BridgeProvider {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .project(
                     context.system_prompt.as_ref(),
-                    if context
+                    context
                         .tools
                         .as_ref()
-                        .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read"))
-                    {
-                        "mcp"
-                    } else {
-                        "none"
-                    },
+                        .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read")),
                 )?,
             mcp_manifest: self.mcp_manifest(context)?,
             cli_debug: Some(logs.cli(tag, profile)?),
@@ -877,7 +864,6 @@ impl BridgeProvider {
             account_profile: account.map(|(name, _)| name),
             account_request_started_at: None,
             account_retries_remaining: false,
-            ask_mode: None,
             isolated: false,
         })
     }
@@ -1548,26 +1534,36 @@ impl QueryActor {
             &self.pending_calls,
             &self.pending_results,
         )?;
-        for message in context
+        let tail = context
             .messages
             .iter()
             .rev()
-            .take_while(|m| !matches!(m, pi_ai::types::Message::Assistant(_)))
-        {
-            if let pi_ai::types::Message::ToolResult(result) = message {
-                let value = JsValue::object([
-                    (
-                        "content",
-                        super::convert::tool_result_to_mcp_content(
-                            &js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?,
-                        ),
-                    ),
-                    ("isError", JsValue::Bool(result.is_error)),
-                ]);
-                self.pending_results.insert(result.tool_call_id.clone(), value);
+            .take_while(|message| !matches!(message, Message::Assistant(_)));
+        let results = tail
+            .filter_map(|message| match message {
+                Message::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .map(|result| {
+                let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
+                Ok((
+                    result.tool_call_id.clone(),
+                    JsValue::object([
+                        ("content", super::convert::tool_result_to_mcp_content(&content)),
+                        ("isError", JsValue::Bool(result.is_error)),
+                    ]),
+                ))
+            })
+            .collect::<Result<Vec<_>, CallbackError>>()?;
+        for (id, result) in results.into_iter().rev() {
+            if let Some(request) = self.pending_calls.shift_remove(&id) {
+                self.publish_pending_count();
+                self.send_mcp_response(&request, Ok(result), process).await?;
+            } else {
+                self.pending_results.insert(id, result);
             }
         }
-        self.flush_results(process).await
+        Ok(())
     }
 
     async fn flush_results(&mut self, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
@@ -1905,7 +1901,7 @@ mod teardown_tests {
             messages: Vec::new(),
             tools: None,
         };
-        let bridge = BridgeProvider::new(JsValue::Null, Err(CallbackError::new("unused")), "AskClaude".into());
+        let bridge = BridgeProvider::new(JsValue::Null, Err(CallbackError::new("unused")));
         let (sender, _) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
         let (_, commands) = mpsc::unbounded_channel();
         let stop = pi_js_compat::abort::AbortController::new();
