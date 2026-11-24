@@ -404,7 +404,11 @@ impl pi_coding_agent::bundled_extensions::agents_core::shared::ChildAgentSession
     fn messages(&self) -> Vec<std::sync::Arc<pi_agent_core::agent::types::AgentMessage>> {
         Vec::new()
     }
-    fn prompt(&self, _text: JsString) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
+    fn prompt(
+        &self,
+        _text: JsString,
+        _expand_prompt_templates: bool,
+    ) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
         Box::pin(async { panic!("boundary fixture must not prompt") })
     }
     fn transcript(&self) -> Option<pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata> {

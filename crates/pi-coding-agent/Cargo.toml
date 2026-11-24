@@ -1023,10 +1023,6 @@ name = "deprecation"
 path = "tests/deprecation.rs"
 
 [[test]]
-name = "differential_supervisor_request_loop"
-path = "tests/differential_supervisor_request_loop.rs"
-
-[[test]]
 name = "login_command"
 path = "tests/login_command.rs"
 

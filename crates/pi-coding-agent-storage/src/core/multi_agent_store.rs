@@ -5,7 +5,7 @@
 //! through `session_control_db` so the state survives process restarts.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use pi_coding_agent_data::core::desktop_notification::report_callback_error;
 use pi_js_compat::callback_error::CallbackError;
@@ -1204,10 +1204,37 @@ struct StoreState {
 
 pub struct MultiAgentStore {
     state: Arc<Mutex<StoreState>>,
+    starting_explore_consultations: Mutex<HashSet<JsString>>,
     now: StoreClock,
     lifecycle_notifications: Arc<ListenerList<LifecycleNotificationListener>>,
     transitions: Arc<ListenerList<AgentTransitionListener>>,
     updates: Arc<ListenerList<AgentUpdateListener>>,
+}
+
+/// Temporary per-requester admission held until the consultation agent is persisted.
+pub struct ExploreConsultationReservation {
+    store: Weak<MultiAgentStore>,
+    parent_id: JsString,
+}
+
+impl Drop for ExploreConsultationReservation {
+    fn drop(&mut self) {
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        match store.starting_explore_consultations.lock() {
+            Ok(mut starting) => {
+                starting.remove(&self.parent_id);
+            }
+            Err(poisoned) => {
+                poisoned.into_inner().remove(&self.parent_id);
+                eprintln!(
+                    "Explore consultation reservation state was poisoned while releasing {:?}.",
+                    self.parent_id
+                );
+            }
+        }
+    }
 }
 
 impl MultiAgentStore {
@@ -1218,6 +1245,7 @@ impl MultiAgentStore {
                 next_message_number: 1,
                 ..StoreState::default()
             })),
+            starting_explore_consultations: Mutex::new(HashSet::new()),
             now: options
                 .now
                 .unwrap_or_else(|| Arc::new(|| Ok(crate::utils::iso_time::now_iso_string().into()))),
@@ -1225,6 +1253,23 @@ impl MultiAgentStore {
             transitions: Arc::new(ListenerList::default()),
             updates: Arc::new(ListenerList::default()),
         }
+    }
+
+    pub fn reserve_explore_consultation(
+        self: &Arc<Self>,
+        parent_id: &JsString,
+    ) -> Result<Option<ExploreConsultationReservation>, MultiAgentStoreError> {
+        let mut starting = self
+            .starting_explore_consultations
+            .lock()
+            .map_err(|_| MultiAgentStoreError::new("Explore consultation admission is unavailable"))?;
+        if !starting.insert(parent_id.clone()) {
+            return Ok(None);
+        }
+        Ok(Some(ExploreConsultationReservation {
+            store: Arc::downgrade(self),
+            parent_id: parent_id.clone(),
+        }))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, StoreState> {

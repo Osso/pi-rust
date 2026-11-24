@@ -26,7 +26,6 @@ pub const RESIDENT_CONSOLE_PROTOCOL_VERSION: u32 = 1;
 #[serde(rename_all = "lowercase")]
 pub enum ResidentConsoleService {
     Architect,
-    Supervisor,
 }
 
 impl ResidentConsoleService {
@@ -34,7 +33,6 @@ impl ResidentConsoleService {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Architect => "architect",
-            Self::Supervisor => "supervisor",
         }
     }
 }
@@ -57,24 +55,6 @@ pub struct ResidentConsoleIdentity {
     pub instance_id: JsString,
     pub managed_by: ResidentConsoleManagedBy,
     pub ready: bool,
-}
-
-impl ResidentConsoleIdentity {
-    /// Compiled runtimes identify their executable as the entrypoint, never argv[1].
-    pub fn for_compiled_process(instance_id: JsString, managed_by: ResidentConsoleManagedBy) -> Self {
-        let executable = std::env::current_exe()
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error.to_string()));
-        let executable = pi_js_compat::node_fs::decode_node_path(executable.as_os_str());
-        Self {
-            version: crate::config::package_config().version.clone(),
-            pid: std::process::id() as f64,
-            entrypoint: Some(executable.clone()),
-            executable,
-            instance_id,
-            managed_by,
-            ready: true,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -327,6 +307,10 @@ async fn handle_line<Entry, Event>(
         state.send_error(sender, "invalid_message", "Invalid resident console message", None);
         return;
     };
+    if message.as_object().is_none() {
+        state.send_error(sender, "invalid_message", "Invalid resident console message", None);
+        return;
+    }
     match message["type"].as_string() {
         Some(kind) if kind == "attach" || kind == "probe" => {
             if !validate_request(state, sender, &message) {
@@ -752,6 +736,10 @@ where
         state.finish(Some("Invalid resident console response".into()));
         return;
     };
+    if message.as_object().is_none() {
+        state.finish(Some("Invalid resident console response".into()));
+        return;
+    }
     match message["type"].as_string() {
         Some(kind) if kind == "event" && message["sequence"].as_u64().is_some() && message.get("event").is_some() => {
             let Ok(event) = js_json::from_value::<Event>(&message["event"]) else {

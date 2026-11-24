@@ -243,7 +243,7 @@ const residentHandlers: Record<string, Handler> = {
 		const Server = api.ResidentConsoleServer as unknown as new (options: unknown) => any;
 		const server = new Server({
 			socketPath: options.socketPath,
-			service: "supervisor",
+			service: "architect",
 			getSnapshot: () => options.snapshot,
 			enqueuePrompt: async (text: string, id: string) => {
 				state.prompts.push({ id, text });
@@ -286,7 +286,7 @@ const residentHandlers: Record<string, Handler> = {
 		const Client = api.ResidentConsoleClient as unknown as {
 			connect(options: { socketPath: string; service: string }): Promise<any>;
 		};
-		const client = await Client.connect({ socketPath: input.socketPath, service: "supervisor" });
+		const client = await Client.connect({ socketPath: input.socketPath, service: "architect" });
 		const events: unknown[] = [];
 		client.onEvent((event: unknown) => events.push(event));
 		let promptError: string | null = null;

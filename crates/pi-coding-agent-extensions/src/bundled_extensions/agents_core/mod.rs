@@ -3,6 +3,7 @@
 
 pub mod agent_model_tool;
 pub mod agent_name_tool;
+mod attach_session_lookup;
 pub mod child_report;
 pub mod child_response;
 pub mod control_runtime;

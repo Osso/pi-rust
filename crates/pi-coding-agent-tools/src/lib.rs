@@ -11,7 +11,10 @@ pub mod supervisor {
     pub mod inspect_session;
     pub mod mail;
     pub mod project_resolver;
+    pub mod request_evaluation;
     pub mod request_wake;
+    pub mod response_tool;
+    pub mod service;
 }
 
 #[cfg(test)]
