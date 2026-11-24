@@ -2916,7 +2916,7 @@ async fn attach_session_agent_rejects_a_missing_transcript_without_creating_it()
 }
 
 #[tokio::test]
-async fn attach_session_agent_uses_the_saved_model_and_thinking_level() {
+async fn attach_session_agent_uses_frozen_session_model_metadata_both_ways() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let mut saved = SessionManager::create(&JsString::from(&test.cwd), None, None).expect("saved session");
@@ -2931,6 +2931,29 @@ async fn attach_session_agent_uses_the_saved_model_and_thinking_level() {
         .set_session_thinking_level(&"high".into())
         .expect("store thinking level");
     let saved_path = saved.get_session_file().expect("saved path").clone();
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let source_read = source.request(&json!({
+        "id": 1,
+        "steps": [{"op":"call","args":["readSessionMetadata",[test.control_db_path,saved_path]]}]
+    }));
+    assert_eq!(source_read["output"][0]["ok"], json!(true), "{source_read}");
+    assert_eq!(source_read["output"][0]["value"]["modelProvider"], json!("openai"));
+    assert_eq!(
+        source_read["output"][0]["value"]["modelId"],
+        json!("pool/deepseek-flash")
+    );
+    assert_eq!(source_read["output"][0]["value"]["thinkingLevel"], json!("high"));
+
+    let source_write = source.request(&json!({
+        "id": 2,
+        "steps": [
+            {"op":"call","args":["writeSessionModel",[test.control_db_path,saved_path,"anthropic","pool/claude-sonnet-4"]]},
+            {"op":"call","args":["writeSessionThinkingLevel",[test.control_db_path,saved_path,"xhigh"]]}
+        ]
+    }));
+    assert_eq!(source_write["output"][0]["ok"], json!(true), "{source_write}");
+    assert_eq!(source_write["output"][1]["ok"], json!(true), "{source_write}");
+
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let handles = create_multi_agent_runtime_handles();
 
@@ -2942,7 +2965,7 @@ async fn attach_session_agent_uses_the_saved_model_and_thinking_level() {
             dispatches: Arc::clone(&handles.dispatches),
             handles: Some(Arc::clone(&handles.sessions)),
             params: pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
-                path: Some(saved_path),
+                path: Some(saved_path.clone()),
                 ..Default::default()
             },
             ownerships: Arc::clone(&handles.ownerships),
@@ -2955,7 +2978,7 @@ async fn attach_session_agent_uses_the_saved_model_and_thinking_level() {
 
     assert_eq!(
         result.details.expect("details")["agent"]["model"],
-        json!({"providerId":"openai","modelId":"pool/deepseek-flash","thinkingLevel":"high"})
+        json!({"providerId":"anthropic","modelId":"pool/claude-sonnet-4","thinkingLevel":"xhigh"})
     );
 }
 
