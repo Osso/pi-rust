@@ -403,6 +403,41 @@ async fn hides_pull_request_without_a_branch_or_on_detached_head() {
 }
 
 #[tokio::test]
+async fn hides_pull_request_for_session_override() {
+    let fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(test_model(false))).await;
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: Arc::clone(&fixture.footer_data),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: Some(Arc::new(|| {
+            Some(PullRequest {
+                number: 41_208,
+                url: "https://github.com/earendil-works/pi/pull/41208".into(),
+                state: PullRequestState::Open,
+                checks: PullRequestChecks {
+                    passed: 4,
+                    running: 1,
+                    failed: 0,
+                },
+            })
+        })),
+        get_reply_speed: None,
+        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+    });
+    fixture.footer_data.set_session_override(FooterSessionOverride {
+        cwd: JsString::from("/tmp/child"),
+        session_manager: None,
+        model: Some(test_model(false)),
+        thinking_level: JsString::from("off"),
+        context_usage: None,
+    });
+
+    let line = strip_ansi(&footer.render(160)[0]);
+    assert_eq!(line, JsString::from("/tmp/child"));
+}
+
+#[tokio::test]
 async fn reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session() {
     let fixture = fixture(
         session_with_usage(0.0, 0.0, 0.0),
