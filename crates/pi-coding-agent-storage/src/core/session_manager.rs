@@ -3123,17 +3123,26 @@ impl SessionManager {
             .map(|(_, label)| label)
     }
 
-    fn rewrite_file(&mut self) -> Result<(), SessionManagerError> {
+    fn rewrite_file(&self) -> Result<(), SessionManagerError> {
+        self.rewrite_file_with_entries(&self.file_entries)
+    }
+
+    fn rewrite_file_with_entries(&self, entries: &[FileEntry]) -> Result<(), SessionManagerError> {
         if !self.persist {
             return Ok(());
         }
-        let Some(session_file) = self.session_file.clone() else {
+        let Some(session_file) = self.session_file.as_ref() else {
             return Ok(());
         };
-        self.write_entries(&session_file, false)
+        self.write_entries(session_file, entries, false)
     }
 
-    fn write_entries(&self, file_path: &JsString, create_new: bool) -> Result<(), SessionManagerError> {
+    fn write_entries(
+        &self,
+        file_path: &JsString,
+        entries: &[FileEntry],
+        create_new: bool,
+    ) -> Result<(), SessionManagerError> {
         let mut options = OpenOptions::new();
         options.write(true);
         if create_new {
@@ -3144,7 +3153,7 @@ impl SessionManager {
         let mut file = options
             .open(encode_node_utf8(file_path))
             .map_err(|cause| filesystem_error(cause, "open", file_path))?;
-        for entry in &self.file_entries {
+        for entry in entries {
             let line = serialize_session_entry_for_persistence(entry)?;
             writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
         }
@@ -3186,7 +3195,7 @@ impl SessionManager {
         if self.flushed {
             self.append_to_file(&session_file, entry)?;
         } else if self.has_conversation() {
-            self.write_entries(&session_file, true)?;
+            self.write_entries(&session_file, &self.file_entries, true)?;
             self.flushed = true;
         }
         Ok(())
@@ -3222,6 +3231,25 @@ impl SessionManager {
             self.write_metadata_snapshot()?;
         }
         Ok(id)
+    }
+
+    fn rewrite_updated_compaction_entry(&self, updated_entry: &SessionEntry) -> Result<(), SessionManagerError> {
+        if !self.persist || !self.flushed {
+            return self.rewrite_file();
+        }
+        let Some(session_file) = self.session_file.as_ref() else {
+            return self.rewrite_file();
+        };
+        let mut entries = load_entries_from_file(session_file)?;
+        for persisted_entry in &mut entries {
+            if persisted_entry
+                .entry()
+                .is_some_and(|entry| entry.id() == updated_entry.id())
+            {
+                *persisted_entry = FileEntry::Entry(updated_entry.clone());
+            }
+        }
+        self.rewrite_file_with_entries(&entries)
     }
 
     fn timestamp(&self) -> JsString {
@@ -3778,7 +3806,11 @@ impl SessionManager {
             object.shift_remove("details");
             object.shift_remove("providerNative");
         }
-        if let Err(rewrite_error) = self.rewrite_file() {
+        let updated_entry = self.file_entries[position]
+            .entry()
+            .cloned()
+            .ok_or_else(|| error(JsString::from("Entry ") + entry_id + " is not a compaction"))?;
+        if let Err(rewrite_error) = self.rewrite_updated_compaction_entry(&updated_entry) {
             self.file_entries[position] = previous;
             return Err(rewrite_error);
         }
@@ -4097,7 +4129,7 @@ impl SessionManager {
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        self.write_entries(&session_file, true)?;
+        self.write_entries(&session_file, &self.file_entries, true)?;
         self.flushed = true;
         Ok(())
     }

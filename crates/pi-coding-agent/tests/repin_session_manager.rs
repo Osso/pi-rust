@@ -119,6 +119,52 @@ fn write_active_slice_metadata_session(dir: &str, extension_only: bool) -> Strin
     path
 }
 
+fn write_compaction_summary_session(dir: &str, cwd: &str) -> String {
+    let path = format!("{dir}/compaction-summary.jsonl");
+    let timestamp = "2025-01-01T00:00:00.000Z";
+    let user_entry = |id: &str, parent_id: Value, content: &str, time: i64| {
+        json!({"type":"message","id":id,"parentId":parent_id,"timestamp":timestamp,"message":{
+            "role":"user","content":content,"timestamp":time
+        }})
+    };
+    let assistant_entry = |id: &str, parent_id: &str, time: i64| {
+        json!({"type":"message","id":id,"parentId":parent_id,"timestamp":timestamp,"message":{
+            "role":"assistant","content":[{"type":"text","text":"Reply"}],"api":"openai-responses",
+            "provider":"openai","model":"test","usage":{"input":0,"output":0,"cacheRead":0,
+            "cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},
+            "stopReason":"stop","timestamp":time
+        }})
+    };
+    let records = [
+        json!({"type":"session","version":3,"id":"compaction-session","timestamp":timestamp,"cwd":cwd}),
+        user_entry("old-user", Value::Null, "old question", 1000),
+        assistant_entry("old-answer", "old-user", 2000),
+        user_entry("inactive-user", json!("old-answer"), "inactive branch", 3000),
+        assistant_entry("inactive-answer", "inactive-user", 4000),
+        user_entry("kept-user", json!("old-answer"), "kept question", 5000),
+        assistant_entry("kept-answer", "kept-user", 6000),
+        json!({"type":"compaction","id":"compaction","parentId":"kept-answer","timestamp":timestamp,
+            "summary":"original summary","firstKeptEntryId":"kept-user","tokensBefore":42000}),
+        user_entry("new-user", json!("compaction"), "new question", 7000),
+        assistant_entry("new-answer", "new-user", 8000),
+    ];
+    let content = records
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, format!("{content}\n")).unwrap();
+    path
+}
+
+fn session_records(bytes: &str) -> Vec<Value> {
+    bytes
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
 fn seeded_session_metadata(
     path: &str,
     cwd: &str,
@@ -246,6 +292,46 @@ fn active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen() {
             }
         }
     }
+}
+
+#[test]
+fn updating_a_reopened_compaction_keeps_summarized_and_inactive_history_like_frozen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_str().unwrap();
+    let source_dir = format!("{root}/source");
+    let native_dir = format!("{root}/native");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&native_dir).unwrap();
+    let source_path = write_compaction_summary_session(&source_dir, root);
+    let native_path = write_compaction_summary_session(&native_dir, root);
+
+    let mut ts = source();
+    let expected = call(
+        &mut ts,
+        json!({"id":1,"mode":"open","path":source_path,"cwd":root,"commands":[
+            {"op":"update","target":"compaction","text":"edited summary"}
+        ]}),
+    );
+    let mut manager = SessionManager::open(&native_path.as_str().into(), None, None).unwrap();
+    let previous_leaf = manager.get_leaf_id().cloned();
+    manager
+        .update_compaction_summary(&"compaction".into(), &"edited summary".into())
+        .unwrap();
+
+    let source_bytes = expected["state"]["bytes"].as_str().unwrap();
+    let native_bytes = fs::read_to_string(&native_path).unwrap();
+    let source_records = session_records(source_bytes);
+    let native_records = session_records(&native_bytes);
+    assert_eq!(source_records.len(), 10);
+    assert_eq!(native_records, source_records);
+    assert_eq!(manager.get_leaf_id(), previous_leaf.as_ref());
+    let updated = manager
+        .get_entry(&"compaction".into())
+        .unwrap()
+        .as_compaction()
+        .unwrap();
+    assert_eq!(updated.summary, "edited summary");
+    assert!(native_records.iter().any(|entry| entry["id"] == "inactive-user"));
 }
 
 #[test]

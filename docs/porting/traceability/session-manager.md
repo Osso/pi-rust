@@ -50,6 +50,14 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** The full `session-manager.ts` coverage row remains `todo`; other current-pin deltas still need audit.
 
+## Re-pin delta: compaction-summary rewrite after reopen (2026-11-24)
+
+**VERIFIED:** Source commit `fc240de23` adds `_persistedEntriesWith` for a flushed, persisted session. `updateCompactionSummary` reads the complete transcript, replaces the matching entry, and rewrites all records. The changed test, “keeps the summarized prefix and inactive branches on disk when editing after reopening,” compares the complete entry list before and after the update.
+
+**RED:** The Rust active-slice rewrite kept only 6 of the 10 transcript records, dropping the summarized prefix and inactive branch (`/tmp/pi-rust-repin2/storage5/reopened-compaction-summary-red.log`).
+
+**VERIFIED:** Rust now reads the full persisted transcript for this case, replaces matching entries without changing active in-memory history, and restores the prior entry on rewrite failure. The source-backed reopen test compares every transcript record, preserves the leaf, and verifies the edited summary (`/tmp/pi-rust-repin2/storage5/reopened-compaction-summary-green.log`). The full manager row remains open for other deltas.
+
 ## Re-pin delta: active-slice metadata (2026-11-24)
 
 **VERIFIED:** Source commit `f5985d079` adds `session-info-accumulator.ts` and makes active-slice appends use indexed whole-session metadata when available, or load the full transcript when it is not. The accumulator keeps whole-session message count, first user message, and latest activity time. A full-history reload clears the cached accumulator. The source tests cover an existing index row, no index row, extension-only first messages, and a branch back to an older entry.
