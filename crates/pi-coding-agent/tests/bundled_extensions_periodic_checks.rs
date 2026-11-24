@@ -12,7 +12,6 @@ use pi_coding_agent::core::extensions::{Extension, ExtensionRunner};
 use pi_coding_agent::core::multi_agent_store::{
     AgentLifecycle, AgentSnapshot, MultiAgentStore, MultiAgentStoreOptions,
 };
-use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue};
 use tempfile::TempDir;
 
@@ -388,7 +387,7 @@ fn publish_agent(store: &MultiAgentStore, id: &str, lifecycle: AgentLifecycle, c
         AgentLifecycle::Failed => "failed",
         AgentLifecycle::Aborted => "aborted",
     };
-    let agent: AgentSnapshot = serde_json::from_value(json!({
+    let agent: AgentSnapshot = serde_json::from_value(serde_json::json!({
         "id": id,
         "displayName": "periodic-checks-audit",
         "agentType": "explore",
