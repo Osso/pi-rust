@@ -113,17 +113,13 @@ async fn compare(scenario: &'static str) {
         "coding-agent-supervisor-runtime-oracle.ts",
         "packages/coding-agent/src/supervisor/service.ts",
     );
-    eprintln!("Supervisor runtime {scenario}: request source oracle");
     let expected = source.request(&json!({"id":1,"database":frozen_database,"scenario":scenario}));
-    eprintln!("Supervisor runtime {scenario}: source oracle returned");
     assert_eq!(expected["ok"], json!(true));
-    eprintln!("Supervisor runtime {scenario}: run native service");
     let actual = native(
         directory.path().join("native.sqlite").to_str().unwrap().into(),
         scenario,
     )
     .await;
-    eprintln!("Supervisor runtime {scenario}: native service returned");
     assert_eq!(actual, expected["output"], "{scenario}");
 }
 
