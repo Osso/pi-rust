@@ -224,6 +224,17 @@ Source commit `ab81ea03b` moves the registration and session-health helper block
 
 The source extraction adds no tests. Focused Rust proof passes: listener path 1/1, runtime-probe rejection 1/1, health/generation 1/1, live-agent lookup 1/1, legacy identity 1/1, live-owner refusal 1/1, same-PID generation replacement 1/1, and `repin_control_mailbox` 18/18. Touched storage/coding-agent Clippy passes with `-D warnings` (`/tmp/pi-rust-repin2/storage3/clippy-mailbox-registration.log`). Snapshot-race retry/exhaustion and several process-identity variants are not separately exercised; the source commit itself changes no behavior.
 
+## Session archive metadata
+
+**VERIFIED:** `4fa285cca` moves archive metadata updates and candidate selection from the parent into `session-archive.ts`; it changes no Rust mapping. **VERIFIED:** the source archive tests were not added by this extraction. Later test edits replace repeated metadata defaults with `writeTestSessionMetadata` and the inline lock worker with a shared harness; the archive/selector assertions remain. **VERIFIED:** the internal `compareArchivedSessionRows` export is not re-exported from the parent barrel; Rust performs its comparison inline in `archive_sessions_older_than`.
+
+| Source behavior | Rust mapping | Proof |
+|---|---|---|
+| Archive one metadata row by setting `archived_at` and `updated_at` to one timestamp; unarchive by clearing `archived_at` and updating `updated_at` | `archive_session`, `unarchive_session` in `sessions.rs` | `repin_storage_control_history::archive_and_unarchive_metadata_cross_read_between_frozen_and_native` is added to prove source-written rows can be archived by Rust and read by TypeScript, and Rust-written rows can be archived by TypeScript and read by Rust. It also checks both unarchive directions. Pending execution. |
+| Select unarchived, non-subagent rows with `modified_at < cutoff`; return them by modified time, then the source string comparator's UTF-16 path order; do not change archive metadata | `archive_sessions_older_than`; inline comparator | Existing `archive_candidates_use_utf16_tie_order_without_archiving_rows` covers an exact-cutoff exclusion, archived/subagent exclusion, and a supplementary-plane tie. It now queries source-written rows in Rust and Rust-written rows in TypeScript. A concrete expected path list is asserted. Pending execution. |
+
+**UNVERIFIED:** no direct test invokes `compareArchivedSessionRows` by name, and no source test covers an update for a missing path; the comparator's observable order is covered by the candidate test. Transcript archive bytes and publication paths belong to [`session-archive-storage.ts`](session-archive-storage.md), not this metadata row.
+
 ## Runtime coordination
 
 **VERIFIED:** `0de85ba8c` moves `assertMainSessionRuntimeAvailable` and `resolveOwnMainRuntimeCoordinationRecipient` from the parent into this child module. **VERIFIED:** the source recipient-resolution test block is byte-identical at both ends of the re-pin range. **VERIFIED:** `67cdeaa4f` adds an explicit undefined-row error after checking `rows.length === 1` for `noUncheckedIndexedAccess`. **INFERRED:** this branch is unreachable for the ordinary array returned by SQLite. **VERIFIED:** Rust maps both exports in `mailbox.rs`.
