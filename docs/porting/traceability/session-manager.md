@@ -58,6 +58,14 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** Rust normalizes the prefix with Node `path.join` semantics. `continue_recent` passes the default control DB path to `find_most_recent_session`; that scan reads metadata only for a resolved cwd filter and uses header cwd when no row exists. Reciprocal tests pass relative/absolute list and archive scopes, indexed-cwd selection with and without a `cwd_changed` entry, header fallback, and the invalid-DB no-filter boundary (`/tmp/pi-rust-repin2/storage5/session-directory-scope-green.log`, `continue-session-cwd.log`, `continue-cwd-changed-entry.log`, `recent-session-metadata-guard.log`). The full manager row remains open.
 
+## Re-pin delta: symlinked default session discovery (2026-11-24)
+
+**VERIFIED:** Source commit `1cf66cb05` makes default-root discovery scan ordinary directories and symlinks. The changed regression tests require the returned session path to retain the symlink alias, ignore a broken directory link without losing valid sessions, and ignore a symlink to a file on POSIX.
+
+**RED:** The frozen source returned the linked session and the ordinary session; Rust returned only the ordinary session (`/tmp/pi-rust-repin2/storage5/default-session-symlink-red.log`).
+
+**VERIFIED:** Rust now scans directory entries whose type is a directory or symlink. The source-backed POSIX test verifies alias-path preservation, broken-link isolation, and file-link exclusion (`/tmp/pi-rust-repin2/storage5/default-session-symlink-green.log`). **UNVERIFIED:** the source Windows junction branch was not run on this Linux host. The full manager row remains open.
+
 ## Re-pin delta: compaction-summary rewrite after reopen (2026-11-24)
 
 **VERIFIED:** Source commit `fc240de23` adds `_persistedEntriesWith` for a flushed, persisted session. `updateCompactionSummary` reads the complete transcript, replaces the matching entry, and rewrites all records. The changed test, “keeps the summarized prefix and inactive branches on disk when editing after reopening,” compares the complete entry list before and after the update.

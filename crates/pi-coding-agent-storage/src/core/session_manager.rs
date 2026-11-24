@@ -2419,7 +2419,7 @@ fn list_default_session_root(
     };
     let mut files: Vec<JsString> = Vec::new();
     for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir() || kind.is_symlink()) {
             continue;
         }
         let dir = entry.path();

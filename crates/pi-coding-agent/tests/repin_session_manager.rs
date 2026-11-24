@@ -1,7 +1,7 @@
 use super::repin_storage_history as oracle;
 
 use pi_agent_core::agent::AgentMessage;
-use pi_coding_agent::config::get_user_state_root;
+use pi_coding_agent::config::{get_sessions_dir, get_user_state_root};
 use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, archive_session, get_control_db_path, read_session_metadata, write_session_metadata,
 };
@@ -17,6 +17,31 @@ fn source() -> oracle::TsOracle {
         "session-manager-repin-oracle.mts",
         "packages/coding-agent/src/core/session-manager.ts",
     )
+}
+
+#[derive(Default)]
+struct SessionRootCleanup {
+    files: Vec<std::path::PathBuf>,
+    directories: Vec<std::path::PathBuf>,
+}
+
+impl Drop for SessionRootCleanup {
+    fn drop(&mut self) {
+        for path in &self.files {
+            let _ = fs::remove_file(path);
+        }
+        for path in &self.directories {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+fn write_session_header(path: &std::path::Path, id: &str, cwd: &str) {
+    let header = json!({
+        "type":"session","version":3,"id":id,
+        "timestamp":"2026-08-03T00:00:00.000Z","cwd":cwd
+    });
+    fs::write(path, format!("{}\n", serde_json::to_string(&header).unwrap())).unwrap();
 }
 
 fn source_with_state_root(state_root: &str) -> oracle::TsOracle {
@@ -442,6 +467,79 @@ fn metadata_listings_normalize_noncanonical_session_directory_scopes_like_frozen
             &SessionManager::list_all(Some(&session_dir_value), None, Some(&native_db_value)).unwrap(),
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn default_session_discovery_follows_directory_links_and_ignores_file_links() {
+    use std::os::unix::fs::symlink;
+
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let private_root = home.parent().unwrap();
+    let sessions_dir = std::path::PathBuf::from(get_sessions_dir().unwrap().to_utf8().unwrap());
+    assert!(
+        sessions_dir.starts_with(private_root),
+        "refusing to modify non-test session root: {}",
+        sessions_dir.display()
+    );
+    fs::create_dir_all(&sessions_dir).unwrap();
+
+    let temp = tempfile::tempdir().unwrap();
+    let tag = temp.path().file_name().unwrap().to_string_lossy();
+    let linked_target = temp.path().join("linked-sessions");
+    let regular_dir = sessions_dir.join(format!("--repin-regular-{tag}--"));
+    let linked_alias = sessions_dir.join(format!("--repin-linked-{tag}--"));
+    let broken_alias = sessions_dir.join(format!("--repin-broken-{tag}--"));
+    let file_alias = sessions_dir.join(format!("--repin-file-{tag}--"));
+    let file_target = temp.path().join("file-link-id.jsonl");
+    let mut cleanup = SessionRootCleanup::default();
+    cleanup
+        .files
+        .extend([linked_alias.clone(), broken_alias.clone(), file_alias.clone()]);
+    cleanup.directories.push(regular_dir.clone());
+    fs::create_dir_all(&linked_target).unwrap();
+    fs::create_dir_all(&regular_dir).unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let project_path = project.to_str().unwrap();
+    write_session_header(&linked_target.join("linked-id.jsonl"), "linked-id", project_path);
+    write_session_header(&regular_dir.join("regular-id.jsonl"), "regular-id", project_path);
+    write_session_header(&file_target, "file-link-id", project_path);
+    symlink(&linked_target, &linked_alias).unwrap();
+    symlink(temp.path().join("missing-directory"), &broken_alias).unwrap();
+    symlink(&file_target, &file_alias).unwrap();
+
+    let mut ts = source();
+    let expected = call(&mut ts, json!({"id":1,"mode":"listAll","cwd":project_path}));
+    let expected_sessions = expected["sessions"].as_array().unwrap();
+    let linked = expected_sessions
+        .iter()
+        .find(|session| session["id"] == "linked-id")
+        .unwrap();
+    assert_eq!(
+        linked["path"],
+        json!(linked_alias.join("linked-id.jsonl").to_string_lossy())
+    );
+    assert!(expected_sessions.iter().any(|session| session["id"] == "regular-id"));
+    assert!(!expected_sessions.iter().any(|session| session["id"] == "file-link-id"));
+
+    let native = SessionManager::list_all(None, None, None).unwrap();
+    let wanted = ["linked-id", "regular-id", "file-link-id"];
+    let native_rows = native
+        .into_iter()
+        .filter(|session| wanted.contains(&session.id.to_utf8().unwrap().as_str()))
+        .collect::<Vec<_>>();
+    let source_rows = expected_sessions
+        .iter()
+        .filter(|session| wanted.contains(&session["id"].as_str().unwrap()))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_session_identities_match(
+        "default-root symlink discovery",
+        &json!({"sessions":source_rows}),
+        &native_rows,
+    );
+    drop(cleanup);
 }
 
 #[test]
