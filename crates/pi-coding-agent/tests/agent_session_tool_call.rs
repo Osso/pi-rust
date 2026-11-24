@@ -6,8 +6,8 @@ use pi_agent_core::harness::types::AgentToolExecutionContext;
 use pi_ai::request::BoxFuture;
 use pi_ai::types::TextOrImageContent;
 use pi_coding_agent::core::extensions::types::{
-    ExtensionContext, HandlerError, LoadExtensionsResult, ToolCallEvent, ToolCallEventResult, ToolResultEvent,
-    ToolResultEventResult,
+    ExtensionApi, ExtensionContext, HandlerError, LoadExtensionsResult, ToolCallEvent, ToolCallEventResult,
+    ToolResultEvent, ToolResultEventResult,
 };
 use serde_json::Value;
 
@@ -93,14 +93,17 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
     let executed_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
     let gate_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
     let result_events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let api_handle = Arc::new(std::sync::Mutex::new(None));
     let runtime = extension_support::runtime();
     let gate_observations = Arc::clone(&gate_inputs);
     let result_observations = Arc::clone(&result_events);
+    let setup_api_handle = Arc::clone(&api_handle);
     let extension = extension_support::extension(
         &runtime,
         &cwd,
         &temp.path().join("tool-call.ts").display().to_string(),
         move |api| {
+            *setup_api_handle.lock().unwrap() = Some(api.clone());
             api.register_tool_gate(Arc::new(
                 move |event: ToolCallEvent,
                       _context: ExtensionContext|
@@ -201,9 +204,9 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
         .bind_extensions(ExtensionBindings::default())
         .await
         .expect("bind extensions");
-    let context = fixture.session.extension_runner().create_context();
+    let api: ExtensionApi = api_handle.lock().unwrap().as_ref().cloned().expect("extension API");
 
-    let success = context
+    let success = api
         .call_tool(
             "programmatic".to_owned(),
             JsValue::from(json!({"text": "input"})),
@@ -211,7 +214,7 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
             Some("success-call".to_owned()),
         )
         .await;
-    let failure = context
+    let failure = api
         .call_tool(
             "programmatic".to_owned(),
             JsValue::from(json!({"text": "fail"})),
@@ -219,7 +222,7 @@ async fn programmatic_tool_call_preserves_prepare_hooks_and_error_results() {
             Some("failure-call".to_owned()),
         )
         .await;
-    let blocked = context
+    let blocked = api
         .call_tool(
             "programmatic".to_owned(),
             JsValue::from(json!({"text": "blocked"})),
