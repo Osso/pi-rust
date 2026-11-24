@@ -21,6 +21,7 @@ type Request = {
 		| "recent"
 		| "continue"
 		| "list"
+		| "listArchived"
 		| "listAll"
 		| "info"
 		| "default";
@@ -29,6 +30,7 @@ type Request = {
 	dir?: string;
 	sessionId?: string;
 	from?: string | null;
+	controlDbPath?: string;
 	commands?: Command[];
 };
 type Command = { op: string; text?: string; target?: string; path?: string; timestamp?: number };
@@ -213,10 +215,15 @@ async function readListing(request: Request) {
 	const onProgress = (loaded: number, total: number) => {
 		progress.push([loaded, total]);
 	};
-	const sessions =
-		request.mode === "list"
-			? await api.SessionManager.list(request.cwd, request.dir, onProgress)
-			: await api.SessionManager.listAll(request.dir, onProgress);
+	if (request.mode === "list") {
+		const sessions = await api.SessionManager.list(request.cwd, request.dir, onProgress, request.controlDbPath);
+		return { sessions, progress };
+	}
+	if (request.mode === "listArchived") {
+		const sessions = await api.SessionManager.listArchived(request.dir, onProgress, request.controlDbPath);
+		return { sessions, progress };
+	}
+	const sessions = await api.SessionManager.listAll(request.dir, onProgress, request.controlDbPath);
 	return { sessions, progress };
 }
 
@@ -266,7 +273,7 @@ async function readWithoutManager(request: Request): Promise<unknown> {
 		case "recent": {
 			if (request.dir === undefined)
 				throw new Error("recent requires a directory");
-			return api.findMostRecentSession(request.dir, request.cwd);
+			return api.findMostRecentSession(request.dir, request.cwd, request.controlDbPath);
 		}
 		case "info":
 			return api.buildSessionInfo(request.path);
@@ -286,7 +293,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	let manager: Manager | undefined;
 	try {
 		if (
-			["load", "recent", "list", "listAll", "info", "default"].includes(
+			["load", "recent", "list", "listArchived", "listAll", "info", "default"].includes(
 				request.mode,
 			)
 		) {

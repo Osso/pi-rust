@@ -21,13 +21,13 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::config::{get_agent_dir, get_sessions_dir};
+use crate::config::{get_agent_dir, get_sessions_dir, get_user_state_root};
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::resident_session::is_resident_session;
 use crate::core::session_control_db::{
     ResumeSessionMetadataOptions, SessionMetadata, SessionNameWriteResult, WritableSessionMetadata,
-    clear_session_sandbox_profile, is_session_root_indexed, list_resume_session_metadata, list_session_metadata,
-    mark_session_root_indexed, normalize_session_name, read_session_goal, read_session_metadata,
+    clear_session_sandbox_profile, get_control_db_path, is_session_root_indexed, list_resume_session_metadata,
+    list_session_metadata, mark_session_root_indexed, normalize_session_name, read_session_goal, read_session_metadata,
     read_session_name_state, read_session_sandbox_profile, write_session_goal, write_session_metadata,
     write_session_model, write_session_name, write_session_sandbox_profile, write_session_thinking_level,
 };
@@ -1848,13 +1848,22 @@ fn session_cwd_matches(cwd: Option<&JsString>, resolved_cwd: &JsString) -> bool 
 pub fn find_most_recent_session(
     session_dir: &JsString,
     cwd: Option<&JsString>,
+    control_db_path: Option<&JsString>,
 ) -> Result<Option<JsString>, SessionManagerError> {
     let resolved_session_dir = normalize(session_dir)?;
     let resolved_cwd = cwd.filter(|cwd| !cwd.is_empty()).map(resolve).transpose()?;
-    Ok(scan_most_recent_session(&resolved_session_dir, resolved_cwd.as_ref()))
+    Ok(scan_most_recent_session(
+        &resolved_session_dir,
+        resolved_cwd.as_ref(),
+        control_db_path,
+    ))
 }
 
-fn scan_most_recent_session(resolved_session_dir: &JsString, resolved_cwd: Option<&JsString>) -> Option<JsString> {
+fn scan_most_recent_session(
+    resolved_session_dir: &JsString,
+    resolved_cwd: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> Option<JsString> {
     let mut entries = fs::read_dir(encode_node_utf8(resolved_session_dir))
         .ok()?
         .collect::<Result<Vec<_>, _>>()
@@ -1870,10 +1879,18 @@ fn scan_most_recent_session(resolved_session_dir: &JsString, resolved_cwd: Optio
         let Some(header) = read_session_header(&path) else {
             continue;
         };
-        if let Some(resolved_cwd) = resolved_cwd
-            && !session_cwd_matches(header.cwd(), resolved_cwd)
-        {
-            continue;
+        if let Some(resolved_cwd) = resolved_cwd {
+            let metadata_cwd = if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
+                match read_session_metadata(control_db_path.clone(), path.clone()) {
+                    Ok(metadata) => metadata.map(|metadata| metadata.cwd),
+                    Err(_) => return None,
+                }
+            } else {
+                None
+            };
+            if !session_cwd_matches(metadata_cwd.as_ref().or_else(|| header.cwd()), resolved_cwd) {
+                continue;
+            }
         }
         let mtime = system_time_date(entry.metadata().ok()?.modified().ok()?);
         files.push((path, mtime));
@@ -2895,12 +2912,14 @@ impl SessionManager {
 
     /// Continue the most recent session, or create a new one.
     pub fn continue_recent(cwd: &JsString, session_dir: Option<&JsString>) -> Result<Self, SessionManagerError> {
+        let state_root = get_user_state_root()?;
+        let control_db_path = get_control_db_path(state_root);
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
             Some(dir) => normalize(dir)?,
             None => get_default_session_dir(cwd, None)?,
         };
         let filter_cwd = session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
-        let most_recent = find_most_recent_session(&dir, filter_cwd.then_some(cwd))?;
+        let most_recent = find_most_recent_session(&dir, filter_cwd.then_some(cwd), Some(&control_db_path))?;
         match most_recent {
             Some(path) => Self::new(cwd, &dir, Some(&path), true, None),
             None => Self::new(cwd, &dir, None, true, None),
@@ -4282,7 +4301,7 @@ fn list_metadata_sessions(
         .dir
         .filter(|dir| !dir.is_empty())
         .map(|dir| {
-            let mut prefix = normalize(dir)?;
+            let mut prefix = node_join(normalize(dir)?, JsString::default());
             if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
                 prefix.push_str(std::path::MAIN_SEPARATOR);
             }

@@ -1,10 +1,13 @@
 use super::repin_storage_history as oracle;
 
 use pi_agent_core::agent::AgentMessage;
+use pi_coding_agent::config::get_user_state_root;
 use pi_coding_agent::core::session_control_db::{
-    WritableSessionMetadata, read_session_metadata, write_session_metadata,
+    WritableSessionMetadata, archive_session, get_control_db_path, read_session_metadata, write_session_metadata,
 };
-use pi_coding_agent::core::session_manager::{SessionManager, SessionManagerError, SetMetadataControlDbPathOptions};
+use pi_coding_agent::core::session_manager::{
+    SessionInfo, SessionManager, SessionManagerError, SetMetadataControlDbPathOptions,
+};
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 use std::fs;
@@ -13,6 +16,14 @@ fn source() -> oracle::TsOracle {
     oracle::TsOracle::spawn(
         "session-manager-repin-oracle.mts",
         "packages/coding-agent/src/core/session-manager.ts",
+    )
+}
+
+fn source_with_state_root(state_root: &str) -> oracle::TsOracle {
+    oracle::TsOracle::spawn_with_environment(
+        "session-manager-repin-oracle.mts",
+        "packages/coding-agent/src/core/session-manager.ts",
+        &[("PI_CODING_AGENT_STATE_DIR", state_root.into())],
     )
 }
 
@@ -157,6 +168,17 @@ fn write_compaction_summary_session(dir: &str, cwd: &str) -> String {
     path
 }
 
+fn append_cwd_changed_entry(path: &str, previous_cwd: &str, cwd: &str) {
+    let content = fs::read_to_string(path).unwrap();
+    let entry = json!({
+        "type":"custom_message","id":"cwd-change","parentId":"new-answer",
+        "timestamp":"2025-01-01T00:00:00.000Z","customType":"cwd_changed",
+        "content":format!("Working directory changed to {cwd}."),"display":true,
+        "details":{"previousCwd":previous_cwd,"cwd":cwd}
+    });
+    fs::write(path, format!("{content}{}\n", serde_json::to_string(&entry).unwrap())).unwrap();
+}
+
 fn session_records(bytes: &str) -> Vec<Value> {
     bytes
         .lines()
@@ -165,8 +187,27 @@ fn session_records(bytes: &str) -> Vec<Value> {
         .collect()
 }
 
+fn relative_path(from: &std::path::Path, to: &std::path::Path) -> std::path::PathBuf {
+    let from_components = from.components().collect::<Vec<_>>();
+    let to_components = to.components().collect::<Vec<_>>();
+    let common = from_components
+        .iter()
+        .zip(&to_components)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut relative = std::path::PathBuf::new();
+    for _ in common..from_components.len() {
+        relative.push("..");
+    }
+    for component in &to_components[common..] {
+        relative.push(component.as_os_str());
+    }
+    relative
+}
+
 fn seeded_session_metadata(
     path: &str,
+    id: &str,
     cwd: &str,
     count: i64,
     first_message: &str,
@@ -174,7 +215,7 @@ fn seeded_session_metadata(
 ) -> WritableSessionMetadata {
     WritableSessionMetadata {
         session_path: path.into(),
-        id: "slice-metadata".into(),
+        id: id.into(),
         cwd: cwd.into(),
         name: None,
         parent_session_path: None,
@@ -189,6 +230,23 @@ fn seeded_session_metadata(
         modified_at: modified_at.into(),
         message_count: count,
         first_message: first_message.into(),
+    }
+}
+
+fn assert_session_identities_match(context: &str, expected: &Value, actual: &[SessionInfo]) {
+    let expected_sessions = expected["sessions"].as_array().unwrap();
+    assert_eq!(
+        actual.len(),
+        expected_sessions.len(),
+        "{context}: actual identities: {:?}; expected identities: {expected_sessions:?}",
+        actual
+            .iter()
+            .map(|session| (session.id.to_utf8().unwrap(), session.path.to_utf8().unwrap()))
+            .collect::<Vec<_>>()
+    );
+    for (actual, expected) in actual.iter().zip(expected_sessions) {
+        assert_eq!(actual.id.to_utf8().unwrap(), expected["id"].as_str().unwrap());
+        assert_eq!(actual.path.to_utf8().unwrap(), expected["path"].as_str().unwrap());
     }
 }
 
@@ -225,6 +283,7 @@ fn active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen() {
         if seeded {
             let seeded_metadata = seeded_session_metadata(
                 &source_path,
+                "slice-metadata",
                 &source_dir,
                 18,
                 "Indexed request",
@@ -235,6 +294,7 @@ fn active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen() {
                 &native_db,
                 &seeded_session_metadata(
                     &native_path,
+                    "slice-metadata",
                     &native_dir,
                     18,
                     "Indexed request",
@@ -292,6 +352,309 @@ fn active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen() {
             }
         }
     }
+}
+
+#[test]
+fn metadata_listings_normalize_noncanonical_session_directory_scopes_like_frozen() {
+    let current_dir = std::env::current_dir().unwrap();
+    let mut ts = source();
+
+    for (index, relative_scope) in [(1, true), (2, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let directory = tmp.path().join("sessions");
+        let session_dir = if relative_scope {
+            format!("./{}", relative_path(&current_dir, &directory).display())
+        } else {
+            format!("{}/.", directory.display())
+        };
+        let project = directory.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let source_db = format!("{root}/source.sqlite");
+        let native_db = format!("{root}/native.sqlite");
+        let source_db_value = JsString::from(source_db.as_str());
+        let native_db_value = JsString::from(native_db.as_str());
+        let session_dir_value = JsString::from(session_dir.as_str());
+        let project_path = project.to_str().unwrap();
+        let project_value = JsString::from(project_path);
+        let mut manager = SessionManager::create(&project_value, Some(&session_dir_value), None).unwrap();
+        manager.append_message(user_at("Scope regression", 1)).unwrap();
+        manager.append_message(assistant_at(2)).unwrap();
+        let session_path = manager.get_session_file().unwrap().clone();
+        let session_id = manager.get_session_id().clone();
+        let metadata = seeded_session_metadata(
+            session_path.to_utf8().unwrap().as_str(),
+            session_id.to_utf8().unwrap().as_str(),
+            project.to_str().unwrap(),
+            2,
+            "Scope regression",
+            "2026-01-01T00:00:02.000Z",
+        );
+        write_session_metadata(&source_db_value, &metadata).unwrap();
+        write_session_metadata(&native_db_value, &metadata).unwrap();
+
+        let expected_plain = call(
+            &mut ts,
+            json!({"id":index*10,"mode":"list","cwd":project_path,"dir":session_dir.clone()}),
+        );
+        assert_session_identities_match(
+            "relative list",
+            &expected_plain,
+            &SessionManager::list(&project_value, Some(&session_dir_value), None, None).unwrap(),
+        );
+        let expected_indexed = call(
+            &mut ts,
+            json!({"id":index*10+1,"mode":"list","cwd":project_path,"dir":session_dir.clone(),"controlDbPath":source_db.clone()}),
+        );
+        assert_session_identities_match(
+            "indexed list",
+            &expected_indexed,
+            &SessionManager::list(&project_value, Some(&session_dir_value), None, Some(&native_db_value)).unwrap(),
+        );
+        let expected_all = call(
+            &mut ts,
+            json!({"id":index*10+2,"mode":"listAll","cwd":project_path,"dir":session_dir.clone(),"controlDbPath":source_db.clone()}),
+        );
+        assert_session_identities_match(
+            "indexed listAll",
+            &expected_all,
+            &SessionManager::list_all(Some(&session_dir_value), None, Some(&native_db_value)).unwrap(),
+        );
+
+        archive_session(&source_db_value, &session_path).unwrap();
+        archive_session(&native_db_value, &session_path).unwrap();
+        let expected_archived = call(
+            &mut ts,
+            json!({"id":index*10+3,"mode":"listArchived","cwd":project_path,"dir":session_dir.clone(),"controlDbPath":source_db.clone()}),
+        );
+        assert_session_identities_match(
+            "archived list",
+            &expected_archived,
+            &SessionManager::list_archived(Some(&session_dir_value), Some(&native_db_value)).unwrap(),
+        );
+        let expected_active = call(
+            &mut ts,
+            json!({"id":index*10+4,"mode":"listAll","cwd":project_path,"dir":session_dir,"controlDbPath":source_db}),
+        );
+        assert_session_identities_match(
+            "post-archive listAll",
+            &expected_active,
+            &SessionManager::list_all(Some(&session_dir_value), None, Some(&native_db_value)).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn continue_recent_uses_indexed_cwd_then_falls_back_to_header_like_frozen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_str().unwrap();
+    let project_a = format!("{root}/project-a");
+    let project_b = format!("{root}/project-b");
+    fs::create_dir_all(&project_a).unwrap();
+    fs::create_dir_all(&project_b).unwrap();
+    let source_dir = format!("{root}/source-sessions");
+    let native_dir = format!("{root}/native-sessions");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&native_dir).unwrap();
+    let source_path = write_compaction_summary_session(&source_dir, &project_a);
+    let native_path = write_compaction_summary_session(&native_dir, &project_a);
+
+    let source_state_root = format!("{root}/source-state");
+    fs::create_dir_all(&source_state_root).unwrap();
+    let source_db_path = get_control_db_path(JsString::from(source_state_root.as_str()));
+    let native_db_path = get_control_db_path(get_user_state_root().unwrap());
+    write_session_metadata(
+        &source_db_path,
+        &seeded_session_metadata(
+            &source_path,
+            "compaction-session",
+            &project_b,
+            8,
+            "Indexed request",
+            "2026-01-01T00:00:08.000Z",
+        ),
+    )
+    .unwrap();
+    write_session_metadata(
+        &native_db_path,
+        &seeded_session_metadata(
+            &native_path,
+            "compaction-session",
+            &project_b,
+            8,
+            "Indexed request",
+            "2026-01-01T00:00:08.000Z",
+        ),
+    )
+    .unwrap();
+
+    let mut ts = source_with_state_root(&source_state_root);
+    let expected_b = call(
+        &mut ts,
+        json!({"id":1,"mode":"continue","cwd":project_b,"dir":source_dir}),
+    );
+    let project_b_value = JsString::from(project_b.as_str());
+    let native_dir_value = JsString::from(native_dir.as_str());
+    let continued_b = SessionManager::continue_recent(&project_b_value, Some(&native_dir_value)).unwrap();
+    assert_eq!(
+        continued_b.get_session_id().to_utf8().unwrap(),
+        expected_b["state"]["header"]["id"]
+    );
+    assert_eq!(continued_b.get_session_file().unwrap().to_utf8().unwrap(), native_path);
+    assert_eq!(continued_b.get_cwd().to_utf8().unwrap(), project_b);
+
+    let expected_a = call(
+        &mut ts,
+        json!({"id":2,"mode":"continue","cwd":project_a,"dir":source_dir}),
+    );
+    let project_a_value = JsString::from(project_a.as_str());
+    let native_a = SessionManager::continue_recent(&project_a_value, Some(&native_dir_value)).unwrap();
+    assert_ne!(expected_a["state"]["header"]["id"], "compaction-session");
+    assert_ne!(native_a.get_session_id().to_utf8().unwrap(), "compaction-session");
+    assert_eq!(native_a.get_cwd().to_utf8().unwrap(), project_a);
+
+    let source_unindexed_dir = format!("{root}/source-unindexed");
+    let native_unindexed_dir = format!("{root}/native-unindexed");
+    fs::create_dir_all(&source_unindexed_dir).unwrap();
+    fs::create_dir_all(&native_unindexed_dir).unwrap();
+    write_compaction_summary_session(&source_unindexed_dir, &project_a);
+    write_compaction_summary_session(&native_unindexed_dir, &project_a);
+    let expected_header = call(
+        &mut ts,
+        json!({"id":3,"mode":"continue","cwd":project_a,"dir":source_unindexed_dir}),
+    );
+    let native_unindexed_value = JsString::from(native_unindexed_dir.as_str());
+    let continued_header = SessionManager::continue_recent(&project_a_value, Some(&native_unindexed_value)).unwrap();
+    assert_eq!(expected_header["state"]["header"]["id"], "compaction-session");
+    assert_eq!(
+        continued_header.get_session_id().to_utf8().unwrap(),
+        "compaction-session"
+    );
+}
+
+#[test]
+fn continue_recent_uses_indexed_cwd_after_a_cwd_changed_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_str().unwrap();
+    let project_a = format!("{root}/project-a");
+    let project_b = format!("{root}/project-b");
+    fs::create_dir_all(&project_a).unwrap();
+    fs::create_dir_all(&project_b).unwrap();
+    let source_dir = format!("{root}/source-sessions");
+    let native_dir = format!("{root}/native-sessions");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&native_dir).unwrap();
+    let source_path = write_compaction_summary_session(&source_dir, &project_a);
+    let native_path = write_compaction_summary_session(&native_dir, &project_a);
+    append_cwd_changed_entry(&source_path, &project_a, &project_b);
+    append_cwd_changed_entry(&native_path, &project_a, &project_b);
+
+    let source_state_root = format!("{root}/source-state");
+    fs::create_dir_all(&source_state_root).unwrap();
+    let source_db_path = get_control_db_path(JsString::from(source_state_root.as_str()));
+    let native_db_path = get_control_db_path(get_user_state_root().unwrap());
+    write_session_metadata(
+        &source_db_path,
+        &seeded_session_metadata(
+            &source_path,
+            "compaction-session",
+            &project_b,
+            8,
+            "Indexed request",
+            "2026-01-01T00:00:08.000Z",
+        ),
+    )
+    .unwrap();
+    write_session_metadata(
+        &native_db_path,
+        &seeded_session_metadata(
+            &native_path,
+            "compaction-session",
+            &project_b,
+            8,
+            "Indexed request",
+            "2026-01-01T00:00:08.000Z",
+        ),
+    )
+    .unwrap();
+
+    let mut ts = source_with_state_root(&source_state_root);
+    let expected = call(
+        &mut ts,
+        json!({"id":1,"mode":"continue","cwd":project_b,"dir":source_dir}),
+    );
+    let project_b_value = JsString::from(project_b.as_str());
+    let native_dir_value = JsString::from(native_dir.as_str());
+    let continued = SessionManager::continue_recent(&project_b_value, Some(&native_dir_value)).unwrap();
+    assert_eq!(
+        continued.get_session_id().to_utf8().unwrap(),
+        expected["state"]["header"]["id"]
+    );
+    assert_eq!(continued.get_session_file().unwrap().to_utf8().unwrap(), native_path);
+    assert_eq!(continued.get_cwd().to_utf8().unwrap(), project_b);
+}
+
+#[test]
+fn recent_session_reads_indexed_cwd_only_when_a_cwd_filter_is_active() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_str().unwrap();
+    let dir = format!("{root}/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let path = write_compaction_summary_session(&dir, root);
+    let bad_db = format!("{root}/control.sqlite");
+    fs::create_dir(&bad_db).unwrap();
+    let dir_value = JsString::from(dir.as_str());
+    let root_value = JsString::from(root);
+    let bad_db_value = JsString::from(bad_db.as_str());
+
+    let mut ts = source();
+    let expected_unfiltered = call(
+        &mut ts,
+        json!({"id":1,"mode":"recent","dir":dir.clone(),"controlDbPath":bad_db.clone()}),
+    );
+    assert_eq!(expected_unfiltered, json!(path));
+    assert_eq!(
+        json!(
+            pi_coding_agent::core::session_manager::find_most_recent_session(&dir_value, None, Some(&bad_db_value))
+                .unwrap()
+        ),
+        expected_unfiltered
+    );
+
+    let expected_filtered = call(
+        &mut ts,
+        json!({"id":2,"mode":"recent","dir":dir,"cwd":root,"controlDbPath":bad_db}),
+    );
+    assert_eq!(expected_filtered, Value::Null);
+    assert_eq!(
+        json!(
+            pi_coding_agent::core::session_manager::find_most_recent_session(
+                &dir_value,
+                Some(&root_value),
+                Some(&bad_db_value)
+            )
+            .unwrap()
+        ),
+        expected_filtered
+    );
+
+    let expected_empty_db = call(
+        &mut ts,
+        json!({"id":3,"mode":"recent","dir":dir,"cwd":root,"controlDbPath":""}),
+    );
+    let empty_db = JsString::default();
+    assert_eq!(expected_empty_db, json!(path));
+    assert_eq!(
+        json!(
+            pi_coding_agent::core::session_manager::find_most_recent_session(
+                &dir_value,
+                Some(&root_value),
+                Some(&empty_db)
+            )
+            .unwrap()
+        ),
+        expected_empty_db
+    );
 }
 
 #[test]
@@ -917,7 +1280,7 @@ fn recent_session_uses_frozen_millisecond_ties_and_filename_order() {
     let expected = call(&mut ts, json!({"id":1,"mode":"recent","dir":dir,"cwd":dir}));
     assert_eq!(expected, json!(format!("{dir}/a.jsonl")));
     assert_eq!(
-        json!(find_most_recent_session(&dir.into(), Some(&dir.into())).unwrap()),
+        json!(find_most_recent_session(&dir.into(), Some(&dir.into()), None).unwrap()),
         expected
     );
     // Node Stats rounds, rather than truncates, before creating Date objects.
@@ -932,7 +1295,7 @@ fn recent_session_uses_frozen_millisecond_ties_and_filename_order() {
     let expected = call(&mut ts, json!({"id":2,"mode":"recent","dir":dir,"cwd":dir}));
     assert_eq!(expected, json!(format!("{dir}/a.jsonl")));
     assert_eq!(
-        json!(find_most_recent_session(&dir.into(), Some(&dir.into())).unwrap()),
+        json!(find_most_recent_session(&dir.into(), Some(&dir.into()), None).unwrap()),
         expected
     );
 }
@@ -1138,7 +1501,8 @@ fn path_conversion_preserves_frozen_native_error_identity() {
             .unwrap();
         assert_eq!(native_error(actual), expected["error"]);
         let expected = ts.request(&json!({"id":2,"mode":"recent","cwd":"/tmp","dir":path}));
-        let actual = pi_coding_agent::core::session_manager::find_most_recent_session(&path.into(), None).unwrap_err();
+        let actual =
+            pi_coding_agent::core::session_manager::find_most_recent_session(&path.into(), None, None).unwrap_err();
         assert_eq!(native_error(actual), expected["error"]);
     }
 }

@@ -463,22 +463,22 @@ fn reads_files_and_headers() {
 fn finds_most_recent_session_by_mtime_and_cwd() {
     let dir = temp_dir("session-recent");
     assert_eq!(
-        find_most_recent_session(&JsString::from(&dir.display().to_string()), None).unwrap(),
+        find_most_recent_session(&JsString::from(&dir.display().to_string()), None, None).unwrap(),
         None
     );
     assert_eq!(
-        find_most_recent_session(&JsString::from(&dir.join("missing").display().to_string()), None).unwrap(),
+        find_most_recent_session(&JsString::from(&dir.join("missing").display().to_string()), None, None).unwrap(),
         None
     );
     fs::write(dir.join("file.txt"), "hello").unwrap();
     assert_eq!(
-        find_most_recent_session(&JsString::from(&dir.display().to_string()), None).unwrap(),
+        find_most_recent_session(&JsString::from(&dir.display().to_string()), None, None).unwrap(),
         None
     );
 
     fs::write(dir.join("invalid.jsonl"), "{\"type\":\"message\"}\n").unwrap();
     assert_eq!(
-        find_most_recent_session(&JsString::from(&dir.display().to_string()), None).unwrap(),
+        find_most_recent_session(&JsString::from(&dir.display().to_string()), None, None).unwrap(),
         None
     );
 
@@ -488,7 +488,7 @@ fn finds_most_recent_session_by_mtime_and_cwd() {
     let newer = dir.join("newer.jsonl");
     write_jsonl(&newer, &[header_json("new", "/tmp")]);
     assert_eq!(
-        find_most_recent_session(&JsString::from(&dir.display().to_string()), None).unwrap(),
+        find_most_recent_session(&JsString::from(&dir.display().to_string()), None, None).unwrap(),
         Some(JsString::from(newer.display().to_string()))
     );
 
@@ -503,7 +503,8 @@ fn finds_most_recent_session_by_mtime_and_cwd() {
     assert_eq!(
         find_most_recent_session(
             &JsString::from(&dir.display().to_string()),
-            Some(&JsString::from(&project_a.display().to_string()))
+            Some(&JsString::from(&project_a.display().to_string())),
+            None
         )
         .unwrap(),
         Some(JsString::from(file_a.display().to_string()))

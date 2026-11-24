@@ -635,7 +635,7 @@ fn uncompressed_inactive_tree_and_archived_list_context_are_source_equivalent() 
         assert_eq!(json!(actual), call(&mut ts, json!({"op":"list","cwd":dir,"dir":dir})));
     }
     assert!(
-        pi_coding_agent::core::session_manager::find_most_recent_session(&JsString::from(&dir), None)
+        pi_coding_agent::core::session_manager::find_most_recent_session(&JsString::from(&dir), None, None)
             .unwrap()
             .is_none()
     );

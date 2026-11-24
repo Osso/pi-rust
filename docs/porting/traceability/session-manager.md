@@ -50,6 +50,14 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 **VERIFIED:** The full `session-manager.ts` coverage row remains `todo`; other current-pin deltas still need audit.
 
+## Re-pin delta: directory scope and continue selection (2026-11-24)
+
+**VERIFIED:** Source commit `1bfd0ce65` normalizes indexed session-directory prefixes with `join(normalizePath(dir))`; the changed tests exercise relative and absolute noncanonical paths for list, listAll, and listArchived. Commits `63379515e` and `e489fa7cf` make `continueRecent` use the default control DB for cwd selection, prefer indexed metadata cwd over header cwd, fall back to the header when no row exists, and skip metadata reads when there is no cwd filter or the DB path is empty.
+
+**RED:** The indexed relative directory query returned no row where the frozen source returned one (`/tmp/pi-rust-repin2/storage5/session-directory-scope-diagnostic.log`).
+
+**VERIFIED:** Rust normalizes the prefix with Node `path.join` semantics. `continue_recent` passes the default control DB path to `find_most_recent_session`; that scan reads metadata only for a resolved cwd filter and uses header cwd when no row exists. Reciprocal tests pass relative/absolute list and archive scopes, indexed-cwd selection with and without a `cwd_changed` entry, header fallback, and the invalid-DB no-filter boundary (`/tmp/pi-rust-repin2/storage5/session-directory-scope-green.log`, `continue-session-cwd.log`, `continue-cwd-changed-entry.log`, `recent-session-metadata-guard.log`). The full manager row remains open.
+
 ## Re-pin delta: compaction-summary rewrite after reopen (2026-11-24)
 
 **VERIFIED:** Source commit `fc240de23` adds `_persistedEntriesWith` for a flushed, persisted session. `updateCompactionSummary` reads the complete transcript, replaces the matching entry, and rewrites all records. The changed test, “keeps the summarized prefix and inactive branches on disk when editing after reopening,” compares the complete entry list before and after the update.

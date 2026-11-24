@@ -11,6 +11,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] Migrate legacy files in frozen mutation/write order; read-only inspection does not rewrite them. Retain the approved v1 generated-ID collision-set fix. Reject custom IDs that end in `.jsonl` or `.jsonl.zst` because those suffixes identify transcript paths.
 - [x] Match the verified resume/list/session-info branches: plain-only resume discovery, progress counts, rounded filesystem mtime dates, metadata-authoritative names and settings, archive-aware cross-session goals, and source-visible errors. Relocation preserves bytes and file mode; errors retain their original path/destination fields.
 - [x] For an active slice, seed message count, first message, and activity time from indexed whole-session metadata; when no row exists, scan the full transcript before appending or writing metadata. Rebuild this accumulator after loading full branch history.
+- [x] Normalize relative and absolute session-directory scopes before querying indexed paths. For continue selection, use indexed cwd when present, fall back to header cwd without a row, and read metadata only when a cwd filter and nonempty control DB path are present.
 - [ ] Audit remaining `258073c32` manager deltas before marking the full manager behavior complete.
 - [x] With a control DB, backfill each unindexed non-archived root once before listing. Write only normalized transcript paths absent from metadata, preserve indexed and metadata-only rows, exclude subagents, then mark the root. Return an empty list for no matches; do not rescan a root after it is indexed.
 
@@ -27,7 +28,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair, stopped writes, active-slice metadata, reopened compaction-summary rewrite, ancestry reload, fork selection/migration, branch-summary source and extracted compaction-boundary repair.
+- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair, stopped writes, active-slice metadata, indexed directory scope and metadata-cwd continue selection, reopened compaction-summary rewrite, ancestry reload, fork selection/migration, branch-summary source and extracted compaction-boundary repair.
 - `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill proofs.
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
