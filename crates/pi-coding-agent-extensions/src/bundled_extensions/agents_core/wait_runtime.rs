@@ -632,6 +632,8 @@ mod tracked_read_failure_tests {
             .unwrap();
         assert_eq!(matching_js_row_count, 1);
         drop(db);
+        let persisted_state = read_multi_agent_state(&db_path, &session_path).unwrap().unwrap();
+        assert_eq!(persisted_state.agents.len(), agents.len());
         let tracked_ids = agents.iter().map(|agent| agent.id.clone()).collect::<Vec<_>>();
         let stored_agents = read_multi_agent_agents(&db_path, &session_path, &tracked_ids).unwrap();
         assert_eq!(stored_agents.len(), agents.len(), "fixture agents must be persisted");
