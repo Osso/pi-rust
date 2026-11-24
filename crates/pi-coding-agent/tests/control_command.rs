@@ -20,6 +20,7 @@ struct Harness {
     stderr: Mutex<Vec<String>>,
     signals: Mutex<Vec<u32>>,
     signal_error: Option<String>,
+    is_live_pi_process: bool,
 }
 
 impl Harness {
@@ -33,6 +34,7 @@ impl Harness {
             stderr: Mutex::new(Vec::new()),
             signals: Mutex::new(Vec::new()),
             signal_error: None,
+            is_live_pi_process: true,
         }
     }
 }
@@ -48,6 +50,10 @@ impl ControlCommandDependencies for Harness {
 
     fn control_db_path(&self) -> Result<JsString, pi_ai::request::CallbackError> {
         Ok(self.control_db_path.clone())
+    }
+
+    fn is_pi_process(&self, _pid: u32) -> bool {
+        self.is_live_pi_process
     }
 
     fn signal_process(&self, pid: u32) -> Result<(), String> {
@@ -150,18 +156,131 @@ fn signaling_an_exited_process_preserves_node_error_text() {
 }
 
 #[test]
-fn queues_a_control_message_and_signals_a_running_process() {
+fn queues_a_control_message_for_the_signaled_session() {
     let dir = temp_dir("send");
     let harness = Harness::new(&dir);
+    write_session_health(&harness.control_db_path, &health("session-1234", 1234)).unwrap();
+
     let outcome = handle_control_command(&args(&["control", "send", "--pid", "1234", "finish now"]), &harness).unwrap();
 
     assert!(outcome.handled);
     assert_eq!(outcome.exit_code, None);
-    assert_eq!(*harness.stdout.lock().unwrap(), vec!["queued 1\n", "signaled 1234\n"]);
+    assert_eq!(
+        *harness.stdout.lock().unwrap(),
+        vec!["queued 1 for session session-1234\n", "signaled 1234\n"]
+    );
     assert!(harness.stderr.lock().unwrap().is_empty());
     assert_eq!(*harness.signals.lock().unwrap(), vec![1234]);
+    assert!(
+        claim_latest_incoming_message(&harness.control_db_path, &"other-session".into())
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
-        claim_latest_incoming_message(&harness.control_db_path, &"fixture-session".into())
+        claim_latest_incoming_message(&harness.control_db_path, &"session-1234".into())
+            .unwrap()
+            .map(|message| message.content),
+        Some("finish now".into())
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sends_messages_to_each_pid_session() {
+    let dir = temp_dir("send-many");
+    let harness = Harness::new(&dir);
+    for pid in [101, 102, 103] {
+        write_session_health(&harness.control_db_path, &health(&format!("session-{pid}"), pid)).unwrap();
+    }
+
+    for pid in [101, 102, 103] {
+        let message = format!("instruction for {pid}");
+        let pid_arg = pid.to_string();
+        let outcome =
+            handle_control_command(&args(&["control", "send", "--pid", &pid_arg, &message]), &harness).unwrap();
+        assert_eq!(outcome.exit_code, None);
+    }
+
+    assert_eq!(
+        *harness.stdout.lock().unwrap(),
+        vec![
+            "queued 1 for session session-101\n",
+            "signaled 101\n",
+            "queued 2 for session session-102\n",
+            "signaled 102\n",
+            "queued 3 for session session-103\n",
+            "signaled 103\n",
+        ]
+    );
+    for pid in [103, 101, 102] {
+        assert_eq!(
+            claim_latest_incoming_message(&harness.control_db_path, &format!("session-{pid}").into())
+                .unwrap()
+                .map(|message| message.content),
+            Some(format!("instruction for {pid}").into())
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rejects_pid_without_a_running_session_without_side_effects() {
+    let dir = temp_dir("send-no-session");
+    let harness = Harness::new(&dir);
+
+    let outcome = handle_control_command(&args(&["control", "send", "--pid", "4321", "finish now"]), &harness).unwrap();
+
+    assert_eq!(outcome.exit_code, Some(1));
+    assert!(harness.stdout.lock().unwrap().is_empty());
+    assert_eq!(
+        *harness.stderr.lock().unwrap(),
+        ["No running Pi session has pid 4321.\n"]
+    );
+    assert!(harness.signals.lock().unwrap().is_empty());
+    assert!(
+        claim_latest_incoming_message(&harness.control_db_path, &"any-session".into())
+            .unwrap()
+            .is_none()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rejects_a_healthy_session_when_its_process_is_not_live() {
+    let dir = temp_dir("send-exited");
+    let mut harness = Harness::new(&dir);
+    write_session_health(&harness.control_db_path, &health("exited-session", 5555)).unwrap();
+    harness.is_live_pi_process = false;
+
+    let outcome = handle_control_command(&args(&["control", "send", "--pid", "5555", "finish now"]), &harness).unwrap();
+
+    assert_eq!(outcome.exit_code, Some(1));
+    assert!(harness.stdout.lock().unwrap().is_empty());
+    assert_eq!(
+        *harness.stderr.lock().unwrap(),
+        ["No running Pi session has pid 5555.\n"]
+    );
+    assert!(harness.signals.lock().unwrap().is_empty());
+    assert!(
+        claim_latest_incoming_message(&harness.control_db_path, &"exited-session".into())
+            .unwrap()
+            .is_none()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn queues_unaddressed_message_when_pid_is_absent() {
+    let dir = temp_dir("send-unaddressed");
+    let harness = Harness::new(&dir);
+
+    let outcome = handle_control_command(&args(&["control", "send", "finish now"]), &harness).unwrap();
+
+    assert_eq!(outcome.exit_code, None);
+    assert_eq!(*harness.stdout.lock().unwrap(), ["queued 1\n"]);
+    assert!(harness.signals.lock().unwrap().is_empty());
+    assert_eq!(
+        claim_latest_incoming_message(&harness.control_db_path, &"any-session".into())
             .unwrap()
             .map(|message| message.content),
         Some("finish now".into())
