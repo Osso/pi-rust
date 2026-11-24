@@ -6,6 +6,7 @@
 //! `--internal-bwrap-fs-worker`; operations, payloads, stdout, and exit
 //! behavior are identical.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +41,14 @@ fn is_inside_workspace(candidate: &Path, workspace: &Path) -> bool {
         .any(|component| matches!(component, std::path::Component::ParentDir))
 }
 
+fn is_designated_skill_file(path: &Path, read_only_skill: Option<&JsString>) -> bool {
+    let Some(read_only_skill) = read_only_skill else {
+        return false;
+    };
+    let skill_path = encode_node_utf8(read_only_skill);
+    Path::new(&skill_path) == path
+}
+
 fn read_nearest_existing_real_path(target: &Path) -> Result<PathBuf, String> {
     let mut current = target.parent().unwrap_or(target).to_path_buf();
     while current.parent().is_some() {
@@ -57,7 +66,12 @@ fn read_nearest_existing_real_path(target: &Path) -> Result<PathBuf, String> {
     std::fs::canonicalize(&current).map_err(|error| error.to_string())
 }
 
-fn resolve_workspace_path(value: Option<&JsString>, workspace: &Path, allow_missing: bool) -> Result<PathBuf, String> {
+fn resolve_workspace_path(
+    value: Option<&JsString>,
+    workspace: &Path,
+    allow_missing: bool,
+    read_only_skill: Option<&JsString>,
+) -> Result<PathBuf, String> {
     let encoded = value.map(encode_node_utf8);
     let value = encoded.as_deref();
     let resolved = match value {
@@ -71,6 +85,12 @@ fn resolve_workspace_path(value: Option<&JsString>, workspace: &Path, allow_miss
         _ => workspace.to_path_buf(),
     };
     let display = value.unwrap_or_default();
+    if is_designated_skill_file(&resolved, read_only_skill) {
+        let metadata = std::fs::symlink_metadata(&resolved).map_err(|error| error.to_string())?;
+        if metadata.is_file() {
+            return Ok(resolved);
+        }
+    }
     if !is_inside_workspace(&resolved, workspace) {
         return Err(format!("sandbox path escapes workspace: {display}"));
     }
@@ -101,28 +121,55 @@ fn absolute(path: &str) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
-fn read_files_recursively(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
+fn symlink_stays_in_workspace(link_path: &Path, workspace: &Path) -> bool {
+    let Ok(real_link_path) = std::fs::canonicalize(link_path) else {
+        return false;
+    };
+    let Ok(real_workspace) = std::fs::canonicalize(workspace) else {
+        return false;
+    };
+    is_inside_workspace(&real_link_path, &real_workspace)
+}
+
+fn read_visible_entries(root: &Path) -> Result<Vec<(PathBuf, std::fs::FileType)>, String> {
     let entries = std::fs::read_dir(root).map_err(|error| error.to_string())?;
-    let mut visible = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name == ".git" || name == "node_modules" {
-            continue;
-        }
-        visible.push(entry.path());
-    }
-    visible.sort();
-    for path in visible {
-        if path.is_dir() {
-            files.extend(read_files_recursively(&path)?);
-        } else {
-            files.push(path);
-        }
-    }
-    Ok(files)
+    let mut visible = entries
+        .map(|entry| -> Result<Option<(PathBuf, std::fs::FileType)>, String> {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == ".git" || name == "node_modules" {
+                return Ok(None);
+            }
+            let file_type = entry.file_type().map_err(|error| error.to_string())?;
+            Ok(Some((entry.path(), file_type)))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    visible.sort_by(|(left, _), (right, _)| left.cmp(right));
+    Ok(visible)
+}
+
+fn read_files_recursively(root: &Path, workspace: &Path) -> Result<Vec<PathBuf>, String> {
+    let files = read_visible_entries(root)?
+        .into_iter()
+        .map(|(path, file_type)| {
+            if file_type.is_symlink() {
+                return Ok(if symlink_stays_in_workspace(&path, workspace) {
+                    vec![path]
+                } else {
+                    Vec::new()
+                });
+            }
+            if file_type.is_dir() {
+                return read_files_recursively(&path, workspace);
+            }
+            Ok(vec![path])
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(files.into_iter().flatten().collect())
 }
 
 fn matches_glob(file_path: impl Into<JsString>, pattern: &JsString) -> Result<bool, JsString> {
@@ -165,12 +212,16 @@ fn truncate_line(line: &str) -> (String, bool) {
 }
 
 fn normalize_grep_lines(content: &str) -> Vec<String> {
-    content
+    let mut lines: Vec<_> = content
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .split('\n')
         .map(str::to_owned)
-        .collect()
+        .collect();
+    if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
 }
 
 struct GrepOptions {
@@ -238,26 +289,45 @@ fn relative_grep_path(file_path: &Path, options: &GrepOptions) -> String {
         .unwrap_or_else(|_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
-fn format_grep_match(relative_path: &str, lines: &[String], match_index: usize, context: usize) -> (String, bool) {
-    let start = if context > 0 {
-        match_index.saturating_sub(context)
-    } else {
-        match_index
-    };
-    let end = if context > 0 {
-        (match_index + context).min(lines.len().saturating_sub(1))
-    } else {
-        match_index
-    };
-    let mut rendered = Vec::new();
-    let mut truncated_any = false;
-    for current in start..=end {
-        let (text, truncated) = truncate_line(lines.get(current).map(String::as_str).unwrap_or(""));
-        truncated_any |= truncated;
-        let separator = if current == match_index { ":" } else { "-" };
-        rendered.push(format!("{relative_path}{separator}{}{separator} {text}", current + 1));
+fn collect_shown_line_indexes(line_count: usize, match_indexes: &[usize], context: usize) -> BTreeSet<usize> {
+    let mut shown_indexes = BTreeSet::new();
+    for match_index in match_indexes {
+        let start = match_index.saturating_sub(context);
+        let end = match_index.saturating_add(context).min(line_count.saturating_sub(1));
+        shown_indexes.extend(start..=end);
     }
-    (rendered.join("\n"), truncated_any)
+    shown_indexes
+}
+
+fn format_grep_matches(
+    relative_path: &str,
+    lines: &[String],
+    match_indexes: &[usize],
+    context: usize,
+) -> (String, bool) {
+    let shown_indexes = collect_shown_line_indexes(lines.len(), match_indexes, context);
+    let rendered_lines: Vec<_> = shown_indexes
+        .into_iter()
+        .map(|current| {
+            let (text, truncated) = truncate_line(lines.get(current).map(String::as_str).unwrap_or(""));
+            let separator = if match_indexes.binary_search(&current).is_ok() {
+                ":"
+            } else {
+                "-"
+            };
+            (
+                format!("{relative_path}{separator}{}{separator} {text}", current + 1),
+                truncated,
+            )
+        })
+        .collect();
+    let truncated_any = rendered_lines.iter().any(|(_, truncated)| *truncated);
+    let text = rendered_lines
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, truncated_any)
 }
 
 fn format_grep_file(
@@ -277,19 +347,11 @@ fn format_grep_file(
             match_indexes.push(index);
         }
     }
-    let mut text_parts = Vec::new();
-    let mut lines_truncated = false;
-    for match_index in &match_indexes {
-        let (text, truncated) = format_grep_match(&relative_path, lines, *match_index, options.context);
-        lines_truncated |= truncated;
-        if !text.is_empty() {
-            text_parts.push(text);
-        }
-    }
+    let (text, lines_truncated) = format_grep_matches(&relative_path, lines, &match_indexes, options.context);
     Ok(GrepFileResult {
         count: match_indexes.len(),
         lines_truncated,
-        text: text_parts.join("\n"),
+        text,
     })
 }
 
@@ -359,24 +421,25 @@ pub fn run_operation_json(operation: &str, payload: &Value) -> Result<Value, pi_
 
 fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> Result<Value, JsString> {
     let path_value = payload_string(payload, "path");
+    let read_only_skill = payload_string(payload, "readOnlySkill");
     match operation {
         "access" => {
-            resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             Ok(json!({"ok": true}))
         }
         "exists" => {
-            let exists = resolve_workspace_path(path_value.as_ref(), workspace, false)
+            let exists = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())
                 .ok()
                 .is_some_and(|path| path.exists());
             Ok(json!({"exists": exists}))
         }
         "readFile" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let content = std::fs::read(&path).map_err(|error| error.to_string())?;
             Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
         }
         "readRange" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let start = payload_usize(payload, "start").unwrap_or(0);
             let end = payload_usize(payload, "end").unwrap_or(0);
             let length = end.saturating_sub(start);
@@ -387,23 +450,23 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(slice)}))
         }
         "writeFile" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, true)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
             let content = payload_string(payload, "content").unwrap_or_default();
             std::fs::write(&path, encode_node_utf8(&content)).map_err(|error| error.to_string())?;
             Ok(json!({"ok": true}))
         }
         "mkdir" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, true)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
             std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
             Ok(json!({"ok": true}))
         }
         "stat" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let metadata = std::fs::metadata(&path).map_err(|error| error.to_string())?;
             Ok(json!({"isDirectory": metadata.is_dir(), "size": metadata.len()}))
         }
         "readdir" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let mut entries = Vec::new();
             for entry in std::fs::read_dir(&path).map_err(|error| error.to_string())? {
                 entries.push(
@@ -418,11 +481,16 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             Ok(json!({"entries": entries}))
         }
         "find" => {
-            let cwd = resolve_workspace_path(payload_string(payload, "cwd").as_ref(), workspace, false)?;
+            let cwd = resolve_workspace_path(
+                payload_string(payload, "cwd").as_ref(),
+                workspace,
+                false,
+                read_only_skill.as_ref(),
+            )?;
             let pattern = payload_string(payload, "pattern").unwrap_or_default();
             let limit = payload_usize(payload, "limit");
             let mut results = Vec::new();
-            for file_path in read_files_recursively(&cwd)? {
+            for file_path in read_files_recursively(&cwd, workspace)? {
                 let relative = file_path
                     .strip_prefix(&cwd)
                     .map(|path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
@@ -437,12 +505,12 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             Ok(json!({"results": results}))
         }
         "grep" => {
-            let root_path = resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            let root_path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let root_is_directory = std::fs::metadata(&root_path)
                 .map_err(|error| error.to_string())?
                 .is_dir();
             let files = if root_is_directory {
-                read_files_recursively(&root_path)?
+                read_files_recursively(&root_path, workspace)?
             } else {
                 vec![root_path.clone()]
             };
@@ -479,7 +547,7 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             Ok(json!({"text": text, "details": Value::Object(details)}))
         }
         "readText" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false)?;
+            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             // readFile(filePath, "utf8")
             let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
             let text = String::from_utf8_lossy(&bytes);
