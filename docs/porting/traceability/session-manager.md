@@ -34,7 +34,7 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 
 ## Re-pin delta: append persistence lifecycle (2026-11-24)
 
-**VERIFIED:** Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` persist the first user or assistant message, roll back an appended in-memory entry and leaf when transcript persistence fails, and repair a loaded transcript's final line before its first append. A valid unterminated JSON record gets a newline; an incomplete tail is truncated. If the path has been removed, the `stat` error propagates instead of recreating the file. `stopPersisting()` retains the path and in-memory history while disabling transcript writes.
+**VERIFIED:** Source commits `c8d96ead1`, `9f4d9b564`, and `4dfd0739b` persist the first user or assistant message, roll back an appended in-memory entry and leaf when transcript persistence fails, and repair a loaded transcript's final line before its first append. A valid unterminated JSON record gets a newline; an incomplete tail is truncated. If the path has been removed, the `stat` error propagates instead of recreating the file.
 
 **VERIFIED:** The pinned tests `session-manager/file-operations.test.ts` cover the first user prompt and rollback after append or initial file-creation errors. Rust tests in `repin_session_manager.rs` compare source and native persistence state/error behavior, cover valid and partial final lines, removed paths, and stopped writes; exact commands and logs are in the [current-pin proof ledger](../session-manager-repin-proof.md).
 
@@ -81,6 +81,16 @@ The 258073c32 source removes `MAX_KEPT_PRE_COMPACTION_BYTES`, `buildCappedKeptMe
 **RED:** Before the port, the active-slice reciprocal test wrote 6 messages to the index where the frozen source wrote 10 (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-red.log`).
 
 **VERIFIED:** Rust now seeds and caches the accumulator before appending, updates it only after transcript persistence succeeds, and resets it when the manager rebuilds its entry index. The source-backed test passes all three seed/extension combinations and the full-history branch case (`/tmp/pi-rust-repin2/storage5/active-slice-metadata-green.log`). The helper’s active-slice behavior is audited below; the full manager row remains open.
+
+## Re-pin delta: tree guards, type-check adjustments, and stop-before-delete (2026-11-24)
+
+**VERIFIED:** Source commit `fab563bef` replaces non-null assertions with guards in tree lookup, iterative stack traversal, and label timestamp collection. The source builds the node map from the same entries before linking; the stack pop occurs only while its length is positive; and valid label/timestamp pairs are inserted together. Rust builds its tree from entry positions and uses optional label lookup, so the guards do not change outputs for well-formed sessions. Missing or inconsistent internal map state is outside the realistic-input matrix.
+
+**VERIFIED:** Source commit `67cdeaa4f` replaces reverse indexing and prefix loops with `reverse()`/`slice()` forms and adds a header guard for `noUncheckedIndexedAccess`. For dense entry arrays and valid compaction positions, Rust's `.iter().rev()`, `.take()`, and first-entry validation produce the same results. The source commit changed no session-manager tests.
+
+**VERIFIED:** Source commit `b6490df69` adds `stopPersisting()` and `AgentSession.closeTranscript()`: disable inbound coordination, wait for current turn-start and mailbox-drain work, then stop transcript writes before quit-time deletion. Rust maps this to `SessionManager::stop_persisting`, `AgentSession::close_transcript`, and the quit callback. Current post-merge tests pass 1/1 each for stopped writes, close-transcript persistence, archive deletion waiting for close, and closing child state before quit. Logs: `/tmp/pi-rust-repin2/storage5/{manager-stop-persisting-post-merge,agent-session-close-transcript-post-merge,session-archive-close-wait-post-merge,session-archive-close-child-post-merge}.log`.
+
+**UNVERIFIED:** The source regression's separate assertion that deleting the parent process exits and removes both parent and child transcripts is not proved by these manager/quit-callback tests; keep the `session-delete.ts` row open. Do not change its known Node `ENOEXEC` failure.
 
 ## Re-pin delta: transcript and metadata helper modules (2026-11-24)
 

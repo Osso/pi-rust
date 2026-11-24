@@ -8995,7 +8995,10 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
             let weak = weak.clone();
             move || weak.upgrade().is_some_and(|inner| inner.multi_agent_requires_agent_id)
         })),
-        get_multi_agent_store: None,
+        get_multi_agent_store: Some(Arc::new({
+            let weak = weak.clone();
+            move || weak.upgrade().and_then(|inner| inner.multi_agent_store.clone())
+        })),
         get_tool_detach_registry: Some(Arc::new({
             let weak = weak.clone();
             move || weak.upgrade().and_then(|inner| inner.tool_detach_registry.clone())

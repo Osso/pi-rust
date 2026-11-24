@@ -7,7 +7,7 @@
 mod input;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -97,6 +97,8 @@ struct RpcState {
     dialogs: DialogBroker,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
+    commands_in_flight: AtomicUsize,
+    shutdown_wake: tokio::sync::Notify,
     subscriptions: Mutex<Option<Subscriptions>>,
     input: Mutex<Option<JsonlLineReader>>,
 }
@@ -137,6 +139,8 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
         dialogs: DialogBroker::default(),
         shutdown_requested: AtomicBool::new(false),
         shutting_down: AtomicBool::new(false),
+        commands_in_flight: AtomicUsize::new(0),
+        shutdown_wake: tokio::sync::Notify::new(),
         subscriptions: Mutex::new(None),
         input: Mutex::new(None),
     });
@@ -156,19 +160,31 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
     local
         .run_until(async {
             resume_interrupted_session(&state);
-            while let Some(line) = receiver.recv().await {
-                let state = Arc::clone(&state);
-                tokio::task::spawn_local(async move {
-                    handle_input_line(&state, line).await;
-                });
+            loop {
+                tokio::select! {
+                    line = receiver.recv() => {
+                        match line {
+                            Some(line) => {
+                                let state = Arc::clone(&state);
+                                tokio::task::spawn_local(async move {
+                                    handle_input_line(&state, line).await;
+                                });
+                            }
+                            None => {
+                                // Frozen detachInput removes onInputEnd. Detaching our reader also closes
+                                // this channel; only an attached input subscription can report real EOF.
+                                if lock(&state.input).is_some() {
+                                    shutdown(&state, 0, None).await;
+                                }
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    },
+                    _ = state.shutdown_wake.notified() => {
+                        check_shutdown_requested(&state).await;
+                    }
+                }
             }
-            // Frozen detachInput removes onInputEnd. Detaching our reader also closes
-            // this channel; only an attached input subscription can report real EOF.
-            let input_listener_attached = lock(&state.input).is_some();
-            if input_listener_attached {
-                shutdown(&state, 0, None).await;
-            }
-            std::future::pending::<()>().await;
         })
         .await;
 
@@ -214,6 +230,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
         return;
     }
 
+    state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
     match input::handle_command(state, &parsed).await {
         Ok(Some(response)) => {
             state.output(&response);
@@ -227,9 +244,9 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             state.output(&response);
             wait_for_raw_stdout_backpressure().await;
-            return;
         }
     }
+    state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
     check_shutdown_requested(state).await;
 }
 
@@ -297,6 +314,7 @@ fn start_prompt(
     images: Option<Vec<pi_ai::types::ImageContent>>,
     streaming_behavior: Option<StreamingBehavior>,
 ) {
+    state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
     let session = state.current_session();
     let preflight_succeeded = Arc::new(AtomicBool::new(false));
     let preflight_state = Arc::downgrade(state);
@@ -323,7 +341,8 @@ fn start_prompt(
         ..PromptOptions::default()
     };
 
-    let error_state = Arc::downgrade(state);
+    let task_state = Arc::downgrade(state);
+    let error_state = task_state.clone();
     let error_flag = Arc::clone(&preflight_succeeded);
     let error_id = id;
     tokio::task::spawn_local(async move {
@@ -345,6 +364,10 @@ fn start_prompt(
                 false,
                 message.map(|value| ("error", value)),
             ));
+        }
+        if let Some(state) = task_state.upgrade() {
+            state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
+            check_shutdown_requested(&state).await;
         }
     });
 }
@@ -386,6 +409,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
             shutdown_handler: Some(Arc::new(move || {
                 if let Some(state) = shutdown_state.upgrade() {
                     state.shutdown_requested.store(true, Ordering::SeqCst);
+                    state.shutdown_wake.notify_one();
                 }
             })),
             on_error: Some(Arc::new(move |error: &ExtensionError| {
@@ -410,6 +434,9 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
             return;
         };
         state.output(&js_json::to_value(event).expect("session event must serialize"));
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            state.shutdown_wake.notify_one();
+        }
     }));
 
     let backpressure_state = Arc::downgrade(state);
@@ -433,6 +460,12 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
 
 async fn check_shutdown_requested(state: &Arc<RpcState>) {
     if !state.shutdown_requested.load(Ordering::SeqCst) {
+        return;
+    }
+    if state.commands_in_flight.load(Ordering::SeqCst) > 0 {
+        return;
+    }
+    if state.current_session().is_streaming() {
         return;
     }
     shutdown(state, 0, None).await;

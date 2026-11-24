@@ -947,6 +947,10 @@ name = "session_delete"
 path = "tests/session_delete.rs"
 
 [[test]]
+name = "session_delete_process"
+path = "tests/session_delete_process.rs"
+
+[[test]]
 name = "session_executable_availability"
 path = "tests/session_executable_availability.rs"
 
