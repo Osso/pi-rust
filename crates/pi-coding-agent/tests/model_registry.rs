@@ -516,6 +516,14 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     .unwrap();
     let next_result = next_stream.result().await.unwrap();
     assert_eq!(next_result.provider, "pool-third");
+
+    registry.refresh().unwrap();
+    let refreshed_result = stream_pool(pool.clone(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(refreshed_result.provider, "pool-third");
+
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let expired_result = stream_pool(pool, SimpleStreamOptions::default())
         .result()
@@ -527,6 +535,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
         vec![
             ("pool-first".to_owned(), Some("first-member-key".into())),
             ("pool-second".to_owned(), Some("second-member-key".into())),
+            ("pool-third".to_owned(), Some("third-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
             ("pool-second".to_owned(), Some("second-member-key".into())),
