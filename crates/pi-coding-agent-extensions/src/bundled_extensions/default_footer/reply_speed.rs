@@ -1,5 +1,5 @@
 use pi_agent_core::agent::AgentMessage;
-use pi_ai::types::{AssistantMessage, StopReason};
+use pi_ai::types::StopReason;
 
 const MILLISECONDS_PER_SECOND: f64 = 1000.0;
 
@@ -42,6 +42,7 @@ impl ReplySpeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pi_ai::types::AssistantMessage;
 
     fn assistant_message(output: f64, stop_reason: StopReason) -> AgentMessage {
         let mut message = AssistantMessage::empty("openai-responses", "openai", "test-model", 1.0);
