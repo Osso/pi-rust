@@ -26,8 +26,9 @@ Frozen `rebuild` catches custom renderer exceptions and renders the default box.
 
 The default-rendered box now uses `Box(1, 0)` and does not add a spacer between
 the label and Markdown content. This removes the extra vertical rows in the
-current source. The targeted current-pin proof is
-`differential_interactive_components::custom_messages_match_the_pinned_typescript_source`.
+current source. `differential_interactive_components::custom_messages_match_the_pinned_typescript_source`
+passes 1/1; `cargo clippy -p pi-coding-agent-ui --all-targets -- -D warnings`
+passes.
 
 ## Lossless content
 
