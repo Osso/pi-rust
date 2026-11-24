@@ -4,10 +4,10 @@ The pinned `packages/coding-agent/src/core/extensions/user-bash-result.ts` valid
 
 ## What it must do
 
-- [ ] Treat a handler that returns no value as no interception and continue to the next handler or local execution.
-- [ ] Accept a handler result only when exactly one of `operations` or `result` is present and valid.
-- [ ] Require a result object to contain string `output`, numeric or absent `exitCode`, boolean `cancelled` and `truncated`, and an absent or string `fullOutputPath`.
-- [ ] Report a thrown handler error or invalid result as a `user_bash` extension error and stop before interactive local Bash fallback.
+- [x] Treat a handler that returns no value as no interception and continue to the next handler or local execution.
+- [x] Accept a handler result only when exactly one of `operations` or `result` is present and valid.
+- [x] Accept a result with string `output`, numeric or absent `exitCode`, boolean `cancelled` and `truncated`, and an absent or string `fullOutputPath`; reject explicit-null `exitCode`.
+- [x] Report a thrown handler error or invalid result as a `user_bash` extension error and stop before interactive local Bash fallback.
 
 ## How it works
 
