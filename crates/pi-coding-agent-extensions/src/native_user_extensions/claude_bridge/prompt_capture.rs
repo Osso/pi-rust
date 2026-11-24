@@ -311,10 +311,16 @@ fn render_skills(skills: &[Skill], has_read_tool: bool) -> Option<JsString> {
     if text.is_empty() {
         return None;
     }
-    Some(text.replace(
-        "Use the read tool to load a skill's file",
-        "Use the read tool (mcp__custom-tools__read) to load a skill's file",
-    ))
+    let mut text = text;
+    let pattern: JsString = "Use the read tool to load a skill's file".into();
+    if let Some(index) = text.find(pattern.clone()) {
+        let end = index + pattern.len();
+        text.replace_range(
+            index..end,
+            "Use the read tool (mcp__custom-tools__read) to load a skill's file",
+        );
+    }
+    Some(text)
 }
 
 fn project_capture(
@@ -464,7 +470,48 @@ fn assert_sendable(parts: &[(String, JsString)], capture: &Capture) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::skills::Skill;
+    use crate::core::source_info::{SyntheticSourceInfoOptions, create_synthetic_source_info};
     use crate::core::system_prompt::ContextFile;
+
+    #[test]
+    fn claude_bridge_skills_use_mcp_read_name_and_replace_only_the_first_instruction() {
+        let path: JsString = "/skills/echo/SKILL.md".into();
+        let skill = Skill {
+            name: "echo".into(),
+            description: "Example: Use the read tool to load a skill's file.".into(),
+            file_path: path.clone(),
+            base_dir: "/skills/echo".into(),
+            source_info: create_synthetic_source_info(
+                &path,
+                &SyntheticSourceInfoOptions {
+                    source: "local".into(),
+                    scope: None,
+                    origin: None,
+                    base_dir: None,
+                },
+            ),
+            disable_model_invocation: false,
+        };
+        let rendered = render_skills(std::slice::from_ref(&skill), true).unwrap();
+        let count = |needle: &str| {
+            let needle: JsString = needle.into();
+            let mut count = 0;
+            let mut cursor = 0;
+            while let Some(index) = rendered.find_from(needle.clone(), cursor) {
+                count += 1;
+                cursor = index + needle.len();
+            }
+            count
+        };
+        assert_eq!(
+            count("Use the read tool (mcp__custom-tools__read) to load a skill's file"),
+            1
+        );
+        assert!(rendered.contains("Example: Use the read tool to load a skill&apos;s file."));
+        assert_eq!(render_skills(&[], true), None);
+        assert_eq!(render_skills(std::slice::from_ref(&skill), false), None);
+    }
 
     #[test]
     fn claude_bridge_prompt_exact_rules_present_and_absent() {

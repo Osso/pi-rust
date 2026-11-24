@@ -23,8 +23,6 @@ pub struct LaunchOptions {
     pub preserve_shared_session: bool,
     pub claude_dir: Option<PathBuf>,
     pub account_profile: Option<String>,
-    pub account_request_started_at: Option<f64>,
-    pub account_retries_remaining: bool,
     pub isolated: bool,
     pub mcp_manifest: Option<JsValue>,
 }
