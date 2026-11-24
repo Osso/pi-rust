@@ -30,7 +30,7 @@ VERIFIED: `f2a70894c` derives pending lifecycle notifications from mailbox rows 
 
 Proof: `differential_multi_agent_store::store_operation_scripts_match_the_pinned_typescript_module` passes 1/1; `multi_agent_store::contact_parent_defaults_missing_parent_to_main_and_keeps_direct_parent` passes 1/1; `repin_multi_agent_store::attached_parent_contact_and_explore_marker_roundtrip_both_ways` passes 1/1 for source-written/native-written attached and empty-parent rows; `agents_core_runtime::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header` passes 1/1. Wait performance tests pass 2/2 with 7,000 terminal history rows, 141 pending terminal notices, an aborted notice, and an explore consultation; the active explore consultation does not keep wait open. Targeted Clippy passes for `pi-coding-agent-storage`, `pi-coding-agent-extensions`, and `pi-coding-agent` with `-D warnings`.
 
-UNVERIFIED: The existing `tracked_terminal_wake_preserves_captured_agent_order` test fails in the current extension test binary with `terminal wake required` (`/tmp/pi-rust-repin2/storage3/wait-tracked-read-failures.log`). Its direct fixture reader mismatch is not explained; no production change was made for it.
+VERIFIED: `tracked_terminal_wake_preserves_captured_agent_order` passes 1/1 (`/tmp/pi-rust-repin2/ext-a2/merged_ordered_wake_green.log`). The earlier failure came from epoch `updatedAt` values in its terminal-agent fixture; control-DB initialization applies 24-hour terminal retention before the read. Commit `bfd6a2477` gives the fixture current timestamps. No production storage change was needed.
 
 ## Storage-3 snapshot and reference copy validation (2026-10-25)
 
