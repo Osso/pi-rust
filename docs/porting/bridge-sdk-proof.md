@@ -6,7 +6,7 @@ Match the stream-json launch options used by frozen source pin `258073c32c31095f
 
 ## Source authority
 
-SDK: `/home/osso/Repos/pi-claude-bridge/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs`, version `0.3.293`, SHA-256 `a980b792353c301eea60d7896704cff21440de7c4aeefc3fe481be079504e203`. The installed file is minified; these are actual physical lines:
+SDK: `/home/osso/Repos/pi-claude-bridge/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs`, version `0.3.293`, SHA-256 `a980b792353c301eea60d7896704cff21440de7c4aeefc3fe481be079504e203`. MCP: the pinned source's `@modelcontextprotocol/sdk` `1.32.2`. The installed SDK file is minified; these are actual physical lines:
 
 - `sdk.mjs:136`, `ProcessTransport.initialize`, `qx`, `g1e`: argv order, summary's `--setting-sources=`, debugFile taking precedence over debug, extraArgs insertion order, dash-prefixed extra values, Node entrypoint for `.js/.mjs/.tsx/.ts/.jsx`, removal of NODE_OPTIONS, DEBUG handling and entrypoint default.
 - `sdk.mjs:142`, `fT`: SDK version and case-insensitive session-state environment defaults; preset vs custom/absent system prompt projection; JSON settings serialization. These SDK launch functions do not add `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the extension sets it on `process.env` at activation, so later child processes inherit it. Native sets it only on bridge provider, summary and usage-refresh children. This is the approved “Bridge children only” deviation.
@@ -22,7 +22,7 @@ SDK: `/home/osso/Repos/pi-claude-bridge/node_modules/@anthropic-ai/claude-agent-
 | Provider argv/init | Exact flag order; native WebSearch; strict on/off; model suffix and dash escaping; settings; resume; partial events; PostToolBatch even without Pi tools | SDK-generated `sdk-launch-provider/tools/configured/debug.json`, compared against actual fake-process argv and parsed initialize |
 | Summary argv/init | max-turns/model order; empty tools/sources; strict; isolated persistence; no permission flag; custom/absent system prompt | SDK-generated `sdk-launch-summary/summary-empty.json` |
 | Child environment/cwd | Full inherited environment with SDK defaults, NODE_OPTIONS removal and DEBUG handling; bridge suppression variables; selected config directory; exact cwd | Complete environment equality without secret diffs; default and inherited-override test executions |
-| MCP initialize | SDK server names plus initialize/tools-list manifest; exact tool descriptions/schemas; no invented CLI MCP config | Captured installed SDK with the source's MCP server construction; native fixture receives the same manifest |
+| MCP initialize | SDK server names plus initialize/tools-list manifest; exact tool descriptions/schemas; no invented CLI MCP config | Captured installed SDK with the pinned source's MCP `1.32.2` construction; native fixture receives the same manifest, including `tools.listChanged: true` |
 | Provider effort | Model map wins; missing entry uses generic table; null/invalid entry sends no effort; no generic Max/Ultra mapping; summarized display only with effort | End-to-end provider query through fake process, including native model override and suppression cases |
 | Configured JS CLI | Config path ending in `.mjs` launches through node, without requiring executable permission | Offline Node wrapper delegates only to the fake Python CLI |
 
@@ -34,7 +34,7 @@ The SDK captures normalize only temporary paths and the nondeterministic control
 
 From the slice worktree, use argv-style commands through Pyrun:
 
-1. `node crates/pi-coding-agent-extensions/src/native_user_extensions/claude_bridge/fixtures/sdk-launch-oracle.mjs /home/osso/Repos/pi-claude-bridge /tmp/bridge-sdk-regenerated` — six installed-SDK captures; the generator uses fake Claude and in-process MCP.
+1. `node crates/pi-coding-agent-extensions/src/native_user_extensions/claude_bridge/fixtures/sdk-launch-oracle.mjs /home/osso/Repos/pi-claude-bridge /tmp/bridge-sdk-regenerated /home/osso/.worktrees/pi-rust-source-258073c32` — six installed-SDK captures; the generator uses fake Claude and the pinned source's in-process MCP package. The optional MCP checkout exists because the bridge checkout has MCP `1.31.0`, which does not advertise `tools.listChanged`.
 2. `cargo test -j4 -p pi-coding-agent-extensions --lib claude_bridge_sdk_ -- --nocapture` — three tests for the six provider/summary captures, configured JavaScript CLI and provider effort selection.
 3. `cargo fmt --all -- --check`; targeted Clippy: `cargo clippy -p pi-coding-agent-extensions -p pi-coding-agent --all-targets -- -D warnings`. Main owns the final workspace gate.
 4. `python3 scripts/source-inventory.py` — required source inventory checkpoint.

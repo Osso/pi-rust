@@ -740,7 +740,7 @@ async fn claude_bridge_rate_limit_failures_are_labeled_without_losing_utf16() {
 }
 
 #[tokio::test]
-async fn claude_bridge_fake_process_writes_source_debug_cli_shape_and_diagnostic_formats() {
+async fn claude_bridge_fake_process_writes_source_debug_cli_and_diagnostic_formats() {
     let (dir, config, _) = setup().await;
     let mut bridge = provider::BridgeProvider::new(
         js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
@@ -788,17 +788,12 @@ async fn claude_bridge_fake_process_writes_source_debug_cli_shape_and_diagnostic
         .map(|e| e.unwrap().path())
         .any(|p| std::fs::read_to_string(p).unwrap() == "fixture CLI debug log\n");
     assert!(cli);
-    let shapes =
-        std::fs::read_to_string(super::logging::agent_dir().unwrap().join("claude-bridge-shapes.jsonl")).unwrap();
-    let shapes = shapes
-        .lines()
-        .map(|line| js_json::parse_lossless(line).unwrap())
-        .collect::<Vec<_>>();
-    assert!(shapes.iter().any(|v| {
-        v.get("phase")
-            .and_then(JsValue::as_string)
-            .is_some_and(|s| s == "pi_final")
-    }));
+    assert!(
+        !super::logging::agent_dir()
+            .unwrap()
+            .join("claude-bridge-shapes.jsonl")
+            .exists()
+    );
     let mut data = pi_js_compat::js_json::JsObject::new();
     data.insert("message".into(), JsValue::String(JsString::from_utf16(vec![0xdfff])));
     logs.diag("fixture_diagnostic", data).unwrap();
@@ -818,176 +813,6 @@ async fn claude_bridge_fake_process_writes_source_debug_cli_shape_and_diagnostic
         logs.module_id.as_str()
     );
     assert_eq!(entry.get("message").unwrap().as_string().unwrap().units(), &[0xdfff]);
-}
-
-#[tokio::test]
-async fn claude_bridge_primary_shape_reset_after_completed_query_uses_previous_trace() {
-    assert_primary_shape_reset(false).await;
-}
-
-#[tokio::test]
-async fn claude_bridge_primary_shape_reset_before_parked_replacement_uses_active_snapshot() {
-    assert_primary_shape_reset(true).await;
-}
-
-async fn assert_primary_shape_reset(parked: bool) {
-    let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(
-        js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
-        Ok(dir.path().join("claude")),
-    );
-    *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
-        default_claude_dir(),
-        dir.path().join("agent-shape"),
-    ));
-    let mut opts = options(&dir);
-    opts.stream.session_id = Some(
-        if parked {
-            "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-        } else {
-            "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-        }
-        .into(),
-    );
-    let key = opts.stream.session_id.clone().unwrap();
-    let first = bridge
-        .stream(
-            model(&config),
-            if parked {
-                read_context("shape-parked")
-            } else {
-                context("restream")
-            },
-            Some(opts.clone()),
-        )
-        .unwrap()
-        .result()
-        .await
-        .unwrap();
-    assert_eq!(
-        first.stop_reason,
-        if parked { StopReason::ToolUse } else { StopReason::Stop }
-    );
-    let old_pid = std::fs::read_to_string(dir.path().join(".fixture-pid")).unwrap();
-    let path = logging::agent_dir().unwrap().join("claude-bridge-shapes.jsonl");
-    let before = std::fs::read_to_string(&path).unwrap();
-    let previous = before
-        .lines()
-        .map(|line| js_json::parse_lossless(line).unwrap())
-        .find(|row| {
-            stream::string(row, "piSessionId") == key
-                && stream::string(row, "phase") == if parked { "pi_tool_boundary" } else { "pi_final" }
-        })
-        .unwrap();
-    let mut next = if parked {
-        read_context("compacted history")
-    } else {
-        context("hello")
-    };
-    if parked {
-        bridge.mark_rebuild(&key, false, "session_compact").unwrap();
-        next.messages.push(Message::Assistant(Box::new(first)));
-        next.messages.push(Message::ToolResult(ToolResultMessage {
-            role: ToolResultRole::Tag,
-            tool_call_id: "toolu_fallback".into(),
-            tool_name: "read".into(),
-            content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
-                "old result",
-            ))],
-            details: None,
-            is_error: false,
-            timestamp: 2.0,
-        }));
-    }
-    let output = bridge
-        .stream(model(&config), next, Some(opts))
-        .unwrap()
-        .result()
-        .await
-        .unwrap();
-    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while std::path::Path::new(&format!("/proc/{old_pid}")).exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let text = std::fs::read_to_string(path).unwrap();
-    let (line, row) = text
-        .lines()
-        .find_map(|line| {
-            let row = js_json::parse_lossless(line).unwrap();
-            (row.get("traceId") == previous.get("traceId") && stream::string(&row, "phase") == "turn_reset")
-                .then_some((line, row))
-        })
-        .expect("turn_reset appended to previous primary trace");
-    let mut expected = pi_js_compat::js_json::JsObject::new();
-    expected.insert("timestamp".into(), row.get("timestamp").unwrap().clone());
-    expected.insert("pid".into(), JsValue::Number(std::process::id().into()));
-    expected.insert("traceId".into(), previous.get("traceId").unwrap().clone());
-    expected.insert("piSessionId".into(), JsValue::String(key));
-    expected.insert("source".into(), JsValue::String("pi".into()));
-    expected.insert("phase".into(), JsValue::String("turn_reset".into()));
-    expected.insert(
-        "sdkMessageId".into(),
-        JsValue::String(if parked { "msg_parked" } else { "msg_new" }.into()),
-    );
-    expected.insert(
-        "blockTypes".into(),
-        js_json::parse_lossless(if parked { r#"["toolCall"]"# } else { r#"["text"]"# }).unwrap(),
-    );
-    expected.insert(
-        "toolCallIds".into(),
-        js_json::parse_lossless(if parked { r#"["toolu_fallback"]"# } else { "[]" }).unwrap(),
-    );
-    assert_eq!(line, js_json::stringify_lossless(&JsValue::Object(expected)));
-}
-
-#[tokio::test]
-async fn claude_bridge_fallback_tool_boundary_shape_keeps_the_assistant_message_id() {
-    let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(
-        js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
-        Ok(dir.path().join("claude")),
-    );
-    let mut opts = options(&dir);
-    opts.stream.session_id = Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into());
-    let key = opts.stream.session_id.clone().unwrap();
-    let mut ctx = read_context("shape-fallback");
-    let output = bridge
-        .stream(model(&config), ctx.clone(), Some(opts))
-        .unwrap()
-        .result()
-        .await
-        .unwrap();
-    assert_eq!(output.stop_reason, StopReason::ToolUse);
-    ctx.messages.push(Message::Assistant(Box::new(output)));
-    ctx.messages.push(Message::ToolResult(ToolResultMessage {
-        role: ToolResultRole::Tag,
-        tool_call_id: "toolu_fallback".into(),
-        tool_name: "read".into(),
-        content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
-            "shape done",
-        ))],
-        details: None,
-        is_error: false,
-        timestamp: 2.0,
-    }));
-    bridge.end_turn(&key, ctx).await.unwrap();
-    let text = std::fs::read_to_string(logging::agent_dir().unwrap().join("claude-bridge-shapes.jsonl")).unwrap();
-    let row = text
-        .lines()
-        .map(|line| js_json::parse_lossless(line).unwrap())
-        .find(|row| stream::string(row, "piSessionId") == key && stream::string(row, "phase") == "pi_tool_boundary")
-        .unwrap();
-    assert_eq!(row.get("sdkMessageId"), Some(&JsValue::String("msg_fallback".into())));
-    assert!(
-        !text
-            .lines()
-            .map(|line| js_json::parse_lossless(line).unwrap())
-            .any(|row| stream::string(&row, "piSessionId") == key && stream::string(&row, "phase") == "pi_final")
-    );
 }
 
 #[tokio::test]
@@ -1348,40 +1173,6 @@ async fn claude_bridge_auth_stderr_is_observed_before_a_running_query_exits() {
         "[{}] provider: abort detected, marked sharedSession needsRebuild + forceRotate\n",
         bridge.logs.as_ref().unwrap().module_id
     )));
-}
-
-#[tokio::test]
-async fn claude_bridge_shape_trace_records_discarded_attempt_under_its_original_message_id() {
-    let (dir, config, _) = setup().await;
-    let bridge = provider::BridgeProvider::new(
-        js_json::parse_lossless(r#"{"shapeTrace":true}"#).unwrap(),
-        Ok(dir.path().join("claude")),
-    );
-    let output = bridge
-        .stream(model(&config), context("restream"), Some(options(&dir)))
-        .unwrap()
-        .result()
-        .await
-        .unwrap();
-    assert_eq!(output.stop_reason, StopReason::Stop);
-    let text = std::fs::read_to_string(logging::agent_dir().unwrap().join("claude-bridge-shapes.jsonl")).unwrap();
-    let discarded = text
-        .lines()
-        .map(|s| js_json::parse_lossless(s).unwrap())
-        .find(|v| {
-            v.get("phase")
-                .and_then(JsValue::as_string)
-                .is_some_and(|s| s == "discarded")
-        })
-        .expect("discarded phase");
-    assert_eq!(
-        discarded.get("sdkMessageId").and_then(JsValue::as_string).unwrap(),
-        "msg_old"
-    );
-    assert_eq!(
-        discarded.get("blockTypes").unwrap(),
-        &js_json::parse_lossless(r#"["text"]"#).unwrap()
-    );
 }
 
 #[tokio::test]

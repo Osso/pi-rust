@@ -65,13 +65,6 @@ pub fn map_tool_args(name: &str, args: &JsObject) -> JsObject {
         };
         result.entry(key).or_insert_with(|| value.clone());
     }
-    if lower == "bash"
-        && result
-            .get(&JsString::from("timeout"))
-            .is_none_or(|v| matches!(v, JsValue::Null))
-    {
-        result.insert("timeout".into(), JsValue::Number(120.0));
-    }
     result
 }
 
@@ -171,15 +164,23 @@ impl StreamDecoder {
                     self.output.stop_reason = StopReason::Error;
                     self.output.error_message = Some(error);
                     events.push(self.finish());
-                } else if !self.streamed {
-                    self.start(&mut events);
-                    self.append_complete_block(
-                        &JsValue::object([
-                            ("type", JsValue::String("text".into())),
-                            ("text", JsValue::String(string(frame, "result"))),
-                        ]),
-                        &mut events,
-                    )?;
+                } else {
+                    let text_delivered = self.streamed
+                        || self
+                            .output
+                            .content
+                            .iter()
+                            .any(|block| matches!(block, AssistantContent::Text(_)));
+                    if !text_delivered {
+                        self.start(&mut events);
+                        self.append_complete_block(
+                            &JsValue::object([
+                                ("type", JsValue::String("text".into())),
+                                ("text", JsValue::String(string(frame, "result"))),
+                            ]),
+                            &mut events,
+                        )?;
+                    }
                 }
             }
             _ => {}
@@ -202,7 +203,7 @@ impl StreamDecoder {
             }
             "content_block_start" => {
                 if let Some(block) = event.get("content_block") {
-                    self.start_block(event, block, events)?;
+                    self.start_block(event, block, events, true)?;
                 }
             }
             "content_block_delta" => self.delta(event, events)?,
@@ -226,18 +227,34 @@ impl StreamDecoder {
         event: &JsValue,
         block: &JsValue,
         events: &mut Vec<AssistantMessageEvent>,
+        include_initial_content: bool,
     ) -> Result<(), CallbackError> {
         let index = event.get("index").and_then(JsValue::as_f64);
         let content = match scalar(block, "type")?.as_str() {
             "text" => {
-                let mut text = TextContent::new("");
+                let text = if include_initial_content {
+                    string(block, "text")
+                } else {
+                    JsString::default()
+                };
+                let mut text = TextContent::new(text);
                 text.index = index;
                 AssistantContent::Text(text)
             }
             "thinking" => {
-                let mut thinking = ThinkingContent::new("");
+                let thinking_text = if include_initial_content {
+                    string(block, "thinking")
+                } else {
+                    JsString::default()
+                };
+                let signature = if include_initial_content {
+                    scalar(block, "signature")?
+                } else {
+                    String::new()
+                };
+                let mut thinking = ThinkingContent::new(thinking_text);
                 thinking.index = index;
-                thinking.thinking_signature = Some(String::new());
+                thinking.thinking_signature = Some(signature);
                 AssistantContent::Thinking(thinking)
             }
             "tool_use" => {
@@ -432,7 +449,7 @@ impl StreamDecoder {
     ) -> Result<(), CallbackError> {
         let fake_event = JsValue::object([("index", JsValue::Number(-1.0))]);
         let count = self.output.content.len();
-        self.start_block(&fake_event, block, events)?;
+        self.start_block(&fake_event, block, events, false)?;
         if count == self.output.content.len() {
             return Ok(());
         }
@@ -576,6 +593,54 @@ mod tests {
     }
 
     #[test]
+    fn claude_bridge_content_block_start_keeps_initial_text_and_thinking() {
+        let mut decoder = decoder();
+        frames(
+            &mut decoder,
+            &[
+                r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg-start-content"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"Initial thinking","signature":"initial signature"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" plus delta"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":" plus delta"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"Initial text"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" plus delta"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_stop","index":1}}"#,
+            ],
+        );
+        assert_eq!(decoder.output.content.len(), 2);
+        let AssistantContent::Thinking(thinking) = &decoder.output.content[0] else {
+            panic!("thinking block");
+        };
+        assert_eq!(thinking.thinking, "Initial thinking plus delta");
+        assert_eq!(
+            thinking.thinking_signature.as_deref(),
+            Some("initial signature plus delta")
+        );
+        let AssistantContent::Text(text) = &decoder.output.content[1] else {
+            panic!("text block");
+        };
+        assert_eq!(text.text, "Initial text plus delta");
+    }
+
+    #[test]
+    fn claude_bridge_result_text_is_not_repeated_after_a_complete_assistant_message() {
+        let mut decoder = decoder();
+        frames(
+            &mut decoder,
+            &[
+                r#"{"type":"assistant","message":{"id":"msg-complete","content":[{"type":"text","text":"Already delivered"}],"stop_reason":"end_turn"}}"#,
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"Already delivered"}"#,
+            ],
+        );
+        assert_eq!(decoder.output.content.len(), 1);
+        let AssistantContent::Text(text) = &decoder.output.content[0] else {
+            panic!("text block");
+        };
+        assert_eq!(text.text, "Already delivered");
+    }
+
+    #[test]
     fn claude_bridge_partial_json_retains_initial_arguments_until_complete() {
         let mut decoder = decoder();
         frames(
@@ -628,7 +693,7 @@ mod tests {
         };
         assert_eq!(
             JsValue::Object(tool_call.arguments.clone()),
-            js_json::parse_lossless(r#"{"command":"new \ud800","nested":{"key":1},"timeout":120}"#).unwrap()
+            js_json::parse_lossless(r#"{"command":"new \ud800","nested":{"key":1}}"#).unwrap()
         );
         assert_eq!(tool_call.partial_json, None);
         assert_eq!(tool_call.index, None);
@@ -658,7 +723,7 @@ mod tests {
         };
         assert_eq!(
             JsValue::Object(call.arguments.clone()),
-            js_json::parse_lossless(r#"{"command":"seed","timeout":120}"#).unwrap()
+            js_json::parse_lossless(r#"{"command":"seed"}"#).unwrap()
         );
     }
 
@@ -689,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_bridge_tool_boundary_maps_bash_timeout_and_ignores_native_search() {
+    fn claude_bridge_tool_boundary_maps_tool_names_without_inventing_bash_timeouts() {
         let mut decoder = decoder();
         let events = frames(
             &mut decoder,
@@ -710,7 +775,12 @@ mod tests {
             panic!("tool call");
         };
         assert_eq!(call.name, "bash");
-        assert_eq!(call.arguments.get("timeout").and_then(JsValue::as_f64), Some(120.0));
+        assert!(call.arguments.get("timeout").is_none());
+        let args = js_json::parse_lossless(r#"{"command":"sleep 5","timeout":30}"#).unwrap();
+        assert_eq!(
+            map_tool_args("bash", args.as_object().unwrap()),
+            *args.as_object().unwrap()
+        );
     }
 
     #[test]

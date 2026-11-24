@@ -429,7 +429,6 @@ async fn claude_bridge_usage_does_not_retry_permanent_errors_or_exceed_wait_budg
         "Claude usage HTTP 401: current account OAuth token expired or rejected"
     );
     let error = fetch_subscription(&"token".into(), &runtime).await.unwrap_err();
-    assert_eq!(error.status, Some(429));
     assert_eq!(
         error.message,
         "Claude usage HTTP 429; retry after 9 seconds (1970-01-01T00:00:09.000Z)"

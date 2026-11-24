@@ -55,6 +55,58 @@ fn claude_bridge_import_repairs_orphan_and_interleaved_tool_pairs_before_writing
 }
 
 #[test]
+fn claude_bridge_session_import_uses_served_tool_casing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SessionStore::at(dir.path().join("cc"), dir.path().join("agent"));
+    let mut messages: Vec<pi_ai::types::Message> = js_json::from_value(
+        &js_json::parse_lossless(r#"[
+            {"role":"user","content":"read it","timestamp":1},
+            {"role":"assistant","content":[{"type":"toolCall","id":"a|1","name":"readtool","arguments":{"path":"a"}}],"api":"faux","provider":"other","model":"m","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2}
+        ]"#).unwrap(),
+    )
+    .unwrap();
+    messages.push(pi_ai::types::Message::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text("current".into()),
+        input_source: None,
+        provider_native: None,
+        timestamp: 3.0,
+    }));
+    let context = pi_ai::types::Context {
+        system_prompt: None,
+        tools: Some(vec![pi_ai::types::Tool {
+            name: "ReadTool".into(),
+            description: "Read".into(),
+            parameters: serde_json::json!({"type":"object"}),
+            label: None,
+            execution_mode: None,
+            typebox_kind: false,
+        }]),
+        messages,
+    };
+    let id = store
+        .sync(&"tool-casing".into(), &context, dir.path(), "m")
+        .unwrap()
+        .unwrap();
+    let records =
+        session_records::read_records(&session_records::session_path(&store.claude_dir, dir.path(), &id).unwrap())
+            .unwrap();
+    let name = records.iter().find_map(|record| {
+        record
+            .get("message")?
+            .get("content")?
+            .as_array()?
+            .iter()
+            .find_map(|block| {
+                (block.get("type")?.as_string()? == "tool_use")
+                    .then(|| block.get("name").cloned())
+                    .flatten()
+            })
+    });
+    assert_eq!(name, Some(JsValue::String("mcp__custom-tools__ReadTool".into())));
+}
+
+#[test]
 fn claude_bridge_conversion_logs_exact_pre_repair_stats_and_repair_length() {
     let fixture = js_json::parse_lossless(include_str!("fixtures/repair-oracle.json")).unwrap();
     let mut input = fixture.get("imports").unwrap().as_array().unwrap()[0]
