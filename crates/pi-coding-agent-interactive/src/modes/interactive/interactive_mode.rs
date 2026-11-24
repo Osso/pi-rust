@@ -14549,6 +14549,7 @@ mod ui_tests {
                 .await;
 
                 mode.runtime.new_session(Default::default()).await.unwrap();
+                mode.ui.render_now().unwrap();
                 let first_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
                 assert!(first_output.contains("Error: runtime error"), "{first_output}");
                 assert_eq!(
@@ -14560,6 +14561,7 @@ mod ui_tests {
 
                 terminal.borrow_mut().writes.clear();
                 mode.runtime.new_session(Default::default()).await.unwrap();
+                mode.ui.render_now().unwrap();
                 let second_output = terminal.borrow().output().to_utf8().expect("fixture output is UTF-8");
                 assert!(!second_output.contains("runtime error"), "{second_output}");
                 assert!(!second_output.contains("runtime warning"), "{second_output}");
