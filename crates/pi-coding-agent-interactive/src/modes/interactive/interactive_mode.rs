@@ -17469,7 +17469,7 @@ mod ui_tests {
                         .iter()
                         .map(|scoped| scoped.model.id.clone())
                         .collect::<Vec<_>>(),
-                    vec![JsString::from("faux-2"), JsString::from("faux-1")],
+                    vec![String::from("faux-2"), String::from("faux-1")],
                 );
                 assert_eq!(
                     reordered.iter().map(|scoped| scoped.thinking_level).collect::<Vec<_>>(),
