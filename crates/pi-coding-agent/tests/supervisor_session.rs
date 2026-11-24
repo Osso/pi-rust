@@ -476,29 +476,30 @@ async fn due_tasks_are_delivered_and_acknowledged_through_a_local_server() {
     harness.settle().await;
     stub.wait_for_acknowledgement().await;
     tokio::time::sleep(Duration::from_millis(60)).await;
-    let requests = stub.requests.lock().unwrap();
-    let acknowledgements = requests.iter().filter(|request| request.starts_with("POST ")).count();
-    let reminders = harness
-        .messages
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|message| message.custom_type == "reminder")
-        .count();
-    assert_eq!(acknowledgements, 1);
-    assert_eq!(reminders, 1);
-    assert!(requests.iter().any(|request| {
-        request
-            .to_ascii_lowercase()
-            .contains("authorization: bearer local-test-token")
-    }));
-    assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"inspect_session"));
-    assert!(
-        requests
+    {
+        let requests = stub.requests.lock().unwrap();
+        let acknowledgements = requests.iter().filter(|request| request.starts_with("POST ")).count();
+        let reminders = harness
+            .messages
+            .lock()
+            .unwrap()
             .iter()
-            .any(|request| request.ends_with("{\"due_at\":\"2026-11-15T02:00:00Z\"}"))
-    );
-    drop(requests);
+            .filter(|message| message.custom_type == "reminder")
+            .count();
+        assert_eq!(acknowledgements, 1);
+        assert_eq!(reminders, 1);
+        assert!(requests.iter().any(|request| {
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer local-test-token")
+        }));
+        assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"inspect_session"));
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.ends_with("{\"due_at\":\"2026-11-15T02:00:00Z\"}"))
+        );
+    }
     harness.shutdown().await;
     stub.stop();
 }
