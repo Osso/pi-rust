@@ -2,7 +2,8 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const { Container, TUI } = await import(pathToFileURL(process.argv[2]).href);
-const { wrapTextWithAnsi } = await import(pathToFileURL(process.argv[2].replace(/tui\.ts$/, "utils.ts")).href);
+const wrapAnsiModulePath = process.argv[2].replace(/tui\.ts$/, "wrap-ansi.ts");
+const { wrapTextWithAnsi } = await import(pathToFileURL(wrapAnsiModulePath).href);
 
 function terminal(columns = 80, rows = 24) {
     return {
