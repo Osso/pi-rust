@@ -70,15 +70,15 @@ Foreign/malformed peer values that cannot inhabit the declared return type rejec
 |getMessages | Invalid AgentMessage declared fields or foreign extras, including unrepresentable nested typed image/domain metadata |
 |getCommands | Missing/mistyped declared slash-command/sourceInfo fields or foreign extras |
 
-Missing/null data followed by a frozen local property access raises the exact TypeError before this boundary; successful missing direct data instead reaches the explicit typed Result error. Send-only methods perform no getData check. The server's own JsValue ingress and unknown echoes are not narrowed by these DTO rules.
+Missing/null data followed by a frozen local property access raises the exact TypeError before this boundary; successful missing direct data instead reaches the explicit typed Result error. Void client wrappers call `getData` and reject unsuccessful responses; raw `send` still returns the envelope. The server's own JsValue ingress and unknown echoes are not narrowed by these DTO rules.
 
 ## Discrepancies and approved runtime/language boundaries
 
 | Classification | Exact scope |
 |---|---|
 |DISCREPANCY, preserved | Frozen start :150 checks exitCode only: a signal-only exit succeeds in start but its cached exit error rejects send. Native preserves this distinction, not a stricter startup check |
-|DISCREPANCY, preserved | Frozen handleLine :523–545 catches not just JSON parsing but null.type and every listener throw, silently skipping remaining listeners for that line. Native catches Result rejections here only; it does not route these observed errors uncaught. The shared JSONL data callback's uncaught boundary is different |
-|Approved language gap | Public Rust SDK futures start on first poll and dropping a caller-owned future cancels its continuation (main2026-10-24 reconfirms the pre-repin first-poll boundary in this document atb9297a4d, Exclusions and deviations). A queued request is still sent FIFO and its response stays correlated/discarded, not misrouted. Internal collectEvents promise lifetime is not covered by this gap: its independent worker is retained on prompt failure; explicit cancellation still aborts caller-owned collection work |
+|Current-pin match | `handleLine` ignores parse failures, non-objects, arrays, and frames without a string `type`; it correlates string ids and snapshots listeners. A callback error stops dispatch for that line and stays inside the source-equivalent catch. | Current-pin cases `rpc_client_line_dispatch_ignores_non_object_or_untyped_frames` and `rpc_client_listener_throw_and_snapshot_unsubscribe_match_the_source_loop` |
+|Approved language gap | Public Rust SDK futures start on first poll and dropping a caller-owned future cancels its continuation (main2026-10-24 ruling). A queued request is still sent FIFO and its response stays correlated/discarded, not misrouted. Current-pin `promptAndWait` observes collection timeout results before the prompt acknowledgment and cancels the collector after prompt failure; explicit caller cancellation aborts the owned worker |
 |Approved runtime gap | Child envp order is std Command's sorted order rather than Node insertion order; names/values and pre-spawn validation order remain exact. See [accepted shared-spawn item](child-process.md#open-shared-spawn-item) and AGENTS user decision2026-10-24. No backend or test exclusion added |
 |Approved timer gap | TimeoutOverflowWarning, TimeoutNegativeWarning and TimeoutNaNWarning are not emitted natively; normalization/error values match. Source warnings remain visible in proof logs; OS timer precision/interleavings retain the shared runtime boundary |
 |Approved runtime-oddity gap | requestId uses native u64, not JS Number's stagnation after2^53 increments. Main2026-10-24 classified this unreachable private-state behavior as a runtime oddity; no collision-promise machinery is added |
@@ -89,6 +89,6 @@ Missing/null data followed by a frozen local property access raises the exact Ty
 
 ## Final proof and exclusions
 
-See [checkpoint proof](../rpc-client-proof.md):11 native client lib cases,16 source/native client differential cases,18 native lifecycle/command cases,2 actual-server getter cases,15 DTO cases plus4 DTO lib cases. Shared integration adds7 JSONL cases and30 mode cases plus9 mode lib cases. No source test/assertion is weakened or ignored. Strict temporary ES2024 no-emit checking follows the existing [frozen /v target note](../oracle-gate.md#frozen-v-target-discrepancy-2026-10-24), not a source patch or shared-builder change.
+The [checkpoint proof](../rpc-client-proof.md) is historical for the common pin. Current pin `258073c32` passes 18 `differential_rpc_client` cases, 2 actual frozen-server getter cases, 15 `rpc_types` cases, and the collector timeout/cancellation library test 1/1. Logs are under `/tmp/pi-rust-repin2/cli/logs/rpc-client-focused-*` and `rpc-client-collector-lifetime-current-pin-node-26.11.1.log`. The full mode suite and Clippy remain at the integration gate. No source test/assertion is weakened or ignored.
 
 Broader legacy JSONL serializer/string-chunk exclusions are not revalidated by this client slice; its actual process transport is byte based. No push, deployment, live provider/state, new crate/version or spawned agent is part of this checkpoint.
