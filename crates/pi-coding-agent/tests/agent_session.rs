@@ -3490,6 +3490,133 @@ async fn persisted_allow_rule_skips_permission_prompt_tool() {
     assert_eq!(executed.lock().unwrap().as_slice(), ["original".to_owned()]);
 }
 
+struct McpApprovalFixture {
+    fixture: Fixture,
+    executed: Arc<std::sync::Mutex<Vec<JsString>>>,
+    prompt_calls: Arc<std::sync::Mutex<Vec<JsValue>>>,
+}
+
+async fn create_mcp_approval_fixture(
+    response: serde_json::Value,
+    approval_preset: &str,
+    supervisor_decision_requester: Option<SupervisorDecisionRequester>,
+) -> McpApprovalFixture {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let prompt_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!(approval_preset)));
+    settings.insert(
+        JsString::from("permissionPromptTool"),
+        JsValue::from(json!("mcp__approval__prompt")),
+    );
+    let fixture = fixture_with_multi_agent(
+        settings,
+        vec![
+            Arc::new(PermissionEchoTool {
+                executed: Arc::clone(&executed),
+            }),
+            Arc::new(ApprovalPromptTool {
+                name: "mcp__approval__prompt".to_owned(),
+                calls: Arc::clone(&prompt_calls),
+                response,
+            }),
+        ],
+        Some(vec!["echo".to_owned(), "mcp__approval__prompt".to_owned()]),
+        None,
+        FixtureOverrides {
+            supervisor_decision_requester,
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            permission_tool_call("hello"),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    McpApprovalFixture {
+        fixture,
+        executed,
+        prompt_calls,
+    }
+}
+
+#[tokio::test]
+async fn mcp_permission_allow_skips_supervisor_review() {
+    let (requester, supervisor_calls) =
+        recording_supervisor(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+            reason: JsString::from("Supervisor must not review MCP approval"),
+        });
+    let fixture = create_mcp_approval_fixture(json!({"behavior":"allow"}), "llm-approved-deny", Some(requester)).await;
+
+    fixture
+        .fixture
+        .session
+        .prompt("Echo hello", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(fixture.executed.lock().unwrap().as_slice(), ["hello"]);
+    assert_eq!(fixture.prompt_calls.lock().unwrap().len(), 1);
+    assert!(supervisor_calls.lock().unwrap().is_empty());
+    fixture.fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn mcp_no_decision_still_reaches_supervisor_review() {
+    let (requester, supervisor_calls) =
+        recording_supervisor(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+            reason: JsString::from("Supervisor rejected echo"),
+        });
+    let fixture = create_mcp_approval_fixture(json!({"behavior":"prompt"}), "llm-approved-deny", Some(requester)).await;
+
+    fixture
+        .fixture
+        .session
+        .prompt("Echo hello", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert!(fixture.executed.lock().unwrap().is_empty());
+    assert_eq!(fixture.prompt_calls.lock().unwrap().len(), 1);
+    assert_eq!(supervisor_calls.lock().unwrap().as_slice(), ["echo"]);
+    fixture.fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn mcp_permission_allow_skips_native_approval_selector() {
+    let fixture = create_mcp_approval_fixture(json!({"behavior":"allow"}), "ask-me", None).await;
+    let ui = Arc::new(ScriptedApprovalUi::with_selection("Deny"));
+    fixture
+        .fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui as Arc<dyn ExtensionUiContext>),
+            mode: Some(ExtensionMode::Tui),
+            ..Default::default()
+        })
+        .await
+        .expect("bind approval UI");
+
+    fixture
+        .fixture
+        .session
+        .prompt("Echo hello", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(fixture.executed.lock().unwrap().as_slice(), ["hello"]);
+    assert_eq!(fixture.prompt_calls.lock().unwrap().len(), 1);
+    fixture.fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn binds_detached_job_lifecycle_when_a_store_is_configured() {
     use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};

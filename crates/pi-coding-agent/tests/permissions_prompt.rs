@@ -57,6 +57,13 @@ fn blocked(reason: &str) -> Option<ToolCallEventResult> {
     })
 }
 
+fn allowed() -> Option<ToolCallEventResult> {
+    Some(ToolCallEventResult {
+        block: Some(false),
+        ..ToolCallEventResult::default()
+    })
+}
+
 #[tokio::test]
 async fn routes_on_request_approvals_to_the_reviewer() {
     let calls = Arc::new(Mutex::new(0));
@@ -237,6 +244,28 @@ fn parses_allow_decisions_with_updated_permissions() {
 }
 
 #[test]
+fn parses_claude_code_rule_objects_in_updated_permissions() {
+    let response = JsValue::from(json!({
+        "behavior": "allow",
+        "updatedPermissions": [{
+            "type": "addRules",
+            "destination": "session",
+            "behavior": "allow",
+            "rules": [{"toolName": "Bash", "ruleContent": "git status"}]
+        }]
+    }));
+    let decision = parse_permission_prompt_decision(&response).expect("valid decision");
+    let PermissionPromptDecision::Allow {
+        updated_permissions: Some(updates),
+        ..
+    } = decision
+    else {
+        panic!("expected allow with permissions");
+    };
+    assert_eq!(updates[0].rules, vec!["git status".to_owned()]);
+}
+
+#[test]
 fn parses_deny_decisions() {
     assert_eq!(
         parse_permission_prompt_decision(&JsValue::from(&json!(
@@ -264,6 +293,18 @@ fn falls_back_for_malformed_decisions() {
     );
     assert_eq!(
         parse_permission_prompt_decision(&JsValue::from(&json!("{\"behavior\":\"allow\",\"updatedInput\":[]}"))),
+        None
+    );
+    assert_eq!(
+        parse_permission_prompt_decision(&JsValue::from(&json!({
+            "behavior": "allow",
+            "updatedPermissions": [{
+                "type": "addRules",
+                "destination": "session",
+                "behavior": "allow",
+                "rules": [{"toolName": "Bash"}]
+            }]
+        }))),
         None
     );
     assert_eq!(
@@ -383,7 +424,7 @@ async fn allows_tool_calls_without_further_prompting() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, None);
+    assert_eq!(handler(&mut event).await, allowed());
     assert_eq!(
         event.input,
         JsValue::from(json!({ "command": "git status" }))
@@ -420,7 +461,7 @@ async fn sends_a_desktop_notification_before_the_prompt() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, None);
+    assert_eq!(handler(&mut event).await, allowed());
 
     let notifications = notifier.notifications.lock().unwrap();
     assert_eq!(notifications.len(), 1);
@@ -446,7 +487,7 @@ async fn allows_tool_calls_with_updated_input_in_place() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, None);
+    assert_eq!(handler(&mut event).await, allowed());
     assert_eq!(
         event.input,
         JsValue::from(json!({ "command": "git status --short" }))
@@ -521,7 +562,7 @@ async fn session_allow_rules_skip_future_prompt_calls() {
     let handler = handler(
         caller(
             Ok(json!(
-                "{\"behavior\":\"allow\",\"updatedPermissions\":[{\"type\":\"addRules\",\"destination\":\"session\",\"behavior\":\"allow\",\"rules\":[\"git status\"]}]}"
+                "{\"behavior\":\"allow\",\"updatedPermissions\":[{\"type\":\"addRules\",\"destination\":\"session\",\"behavior\":\"allow\",\"rules\":[{\"toolName\":\"Bash\",\"ruleContent\":\"git status\"}]}]}"
             )),
             Arc::clone(&calls),
         ),
@@ -531,9 +572,9 @@ async fn session_allow_rules_skip_future_prompt_calls() {
     );
 
     let mut first = bash_event();
-    assert_eq!(handler(&mut first).await, None);
+    assert_eq!(handler(&mut first).await, allowed());
     let mut second = bash_event();
-    assert_eq!(handler(&mut second).await, None);
+    assert_eq!(handler(&mut second).await, allowed());
     assert_eq!(calls.lock().unwrap().len(), 1);
 }
 
@@ -556,9 +597,9 @@ async fn non_session_allow_rules_do_not_skip_follow_up_prompts() {
     );
 
     let mut first = bash_event();
-    assert_eq!(handler(&mut first).await, None);
+    assert_eq!(handler(&mut first).await, allowed());
     let mut second = bash_event();
-    assert_eq!(handler(&mut second).await, None);
+    assert_eq!(handler(&mut second).await, allowed());
     assert_eq!(calls.lock().unwrap().len(), 2);
 }
 
