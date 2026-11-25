@@ -7613,7 +7613,7 @@ impl InteractiveMode {
 
     fn report_async_action_failure(&self, result: Result<(), CallbackError>) {
         if let Err(error) = result {
-            self.show_error(error.message());
+            self.show_error(error.message);
         }
     }
 
