@@ -1890,13 +1890,14 @@ async fn change_working_directory_tool_differential() {
             None,
         )
         .expect("open session");
-        let (mut runner, context) = tool_context::TestContextBuilder::new(&root_path, Arc::new(Mutex::new(manager)))
+        let (mut runner, _) = tool_context::TestContextBuilder::new(&root_path, Arc::new(Mutex::new(manager)))
             .build()
             .await;
         runner.set_tool_result_relocation_handlers(
             relocate_callback(Arc::clone(&recorder)),
             Arc::new(|| Box::pin(async { Ok(()) })),
         );
+        let context = runner.create_context();
         let result = ChangeWorkingDirectoryTool::new()
             .execute("tool-call".to_owned(), json!(params), None, None, Some(context), None)
             .await;
@@ -1943,10 +1944,15 @@ async fn change_working_directory_rejects_missing_recorded_cwd_without_relocatio
         json!(JsString::from("Session does not record a working directory: ") + &broken_path)
     );
     let manager = SessionManager::open(&current_path, Some(&session_dir), None).unwrap();
-    let (runner, context) = tool_context::TestContextBuilder::new(cwd, Arc::new(Mutex::new(manager)))
+    let (mut runner, _) = tool_context::TestContextBuilder::new(cwd, Arc::new(Mutex::new(manager)))
         .control_db_path(db)
         .build()
         .await;
+    runner.set_tool_result_relocation_handlers(
+        Arc::new(|_| Box::pin(async { Ok(()) })),
+        Arc::new(|| Box::pin(async { Ok(()) })),
+    );
+    let context = runner.create_context();
     let result = ChangeWorkingDirectoryTool::new()
         .execute(
             "missing-cwd".into(),
@@ -2000,7 +2006,7 @@ async fn change_working_directory_reads_an_archived_target_through_resume_lookup
     ));
     assert_eq!(expected["output"]["details"]["cwd"], json!(target_cwd));
     let manager = SessionManager::open(&current, Some(&sessions), None).unwrap();
-    let (mut runner, context) = tool_context::TestContextBuilder::new(cwd, Arc::new(Mutex::new(manager)))
+    let (mut runner, _) = tool_context::TestContextBuilder::new(cwd, Arc::new(Mutex::new(manager)))
         .control_db_path(db.clone())
         .build()
         .await;
@@ -2016,6 +2022,7 @@ async fn change_working_directory_reads_an_archived_target_through_resume_lookup
         }),
         Arc::new(|| Box::pin(async { Ok(()) })),
     );
+    let context = runner.create_context();
     let result = ChangeWorkingDirectoryTool::new()
         .execute("tool-call".into(), params, None, None, Some(context), None)
         .await;
@@ -2067,7 +2074,12 @@ async fn change_working_directory_child_guard_precedes_target_validation() {
         if let Some(agent_id) = agent_id {
             builder = builder.agent_id(agent_id);
         }
-        let (_runner, context) = builder.build().await;
+        let (mut runner, _) = builder.build().await;
+        runner.set_tool_result_relocation_handlers(
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            Arc::new(|| Box::pin(async { Ok(()) })),
+        );
+        let context = runner.create_context();
         let result = ChangeWorkingDirectoryTool::new()
             .execute("tool-call".to_owned(), json!({}), None, None, Some(context), None)
             .await;
