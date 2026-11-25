@@ -8,8 +8,10 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::config::get_user_state_root;
+use crate::core::runtime_process::is_verified_pi_runtime_process;
 use crate::core::session_control_db::{
-    enqueue_incoming_message, get_control_db_path, read_last_message, read_session_health,
+    enqueue_incoming_message, get_control_db_path, read_last_message, read_running_session_id_by_pid,
+    read_session_health,
 };
 use crate::core::session_health::SessionCheckStatus;
 
@@ -55,6 +57,11 @@ pub trait ControlCommandDependencies {
         Ok(get_control_db_path(
             &get_user_state_root().map_err(CallbackError::from)?,
         ))
+    }
+
+    /// `isVerifiedPiRuntimeProcess(pid)`.
+    fn is_pi_process(&self, pid: u32) -> bool {
+        is_verified_pi_runtime_process(pid)
     }
 
     /// `process.kill(pid, "SIGHUP")`.
@@ -116,14 +123,45 @@ fn send(
         return Ok(ControlCommandOutcome::failed());
     };
 
-    let id = enqueue_incoming_message(&dependencies.control_db_path()?, &parsed.message, None)
+    let control_db_path = dependencies.control_db_path()?;
+    let target_session_id = find_target_session_id(&parsed, &control_db_path, dependencies)?;
+    if let Some(pid) = parsed.pid
+        && target_session_id.is_none()
+    {
+        dependencies.stderr(&format!("No running Pi session has pid {pid}.\n"));
+        return Ok(ControlCommandOutcome::failed());
+    }
+
+    let id = enqueue_incoming_message(&control_db_path, &parsed.message, target_session_id.as_ref())
         .map_err(CallbackError::from)?;
-    dependencies.stdout(&format!("queued {id}\n"));
+    let queued = queued_message_line(id, target_session_id.as_ref());
+    dependencies.stdout(&encode_node_utf8(&queued));
     if let Some(pid) = parsed.pid {
         dependencies.signal_process(pid).map_err(JsString::from)?;
         dependencies.stdout(&format!("signaled {pid}\n"));
     }
     Ok(ControlCommandOutcome::handled())
+}
+
+fn find_target_session_id(
+    parsed: &ParsedSendCommand,
+    control_db_path: &JsString,
+    dependencies: &dyn ControlCommandDependencies,
+) -> Result<Option<JsString>, CallbackError> {
+    let Some(pid) = parsed.pid else {
+        return Ok(None);
+    };
+    if !dependencies.is_pi_process(pid) {
+        return Ok(None);
+    }
+    read_running_session_id_by_pid(control_db_path, pid).map_err(CallbackError::from)
+}
+
+fn queued_message_line(id: i64, target_session_id: Option<&JsString>) -> JsString {
+    match target_session_id {
+        Some(session_id) => js_format!("queued {} for session {}\n", id, session_id),
+        None => js_format!("queued {}\n", id),
+    }
 }
 
 fn restart(

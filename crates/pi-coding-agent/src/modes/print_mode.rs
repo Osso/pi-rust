@@ -20,7 +20,8 @@ use crate::core::output_guard::{flush_raw_stdout, write_raw_stdout};
 use crate::core::session_control_db::get_control_db_path;
 use crate::modes::extension_actions::command_context_actions;
 use crate::modes::json_event::to_json_print_mode_event;
-use crate::utils::shell::kill_tracked_detached_children;
+use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
+use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
 
 /// Output mode: `text` prints the final response only, `json` prints all events.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -50,7 +51,10 @@ struct PrintState {
     session: Mutex<AgentSession>,
     runtime: AgentSessionRuntime,
     subscription: Mutex<Option<(AgentSession, u64)>>,
-    disposed: AtomicBool,
+    shutdown_started: AtomicBool,
+    shutdown_signal_seen: AtomicBool,
+    shutdown_complete: tokio::sync::watch::Sender<bool>,
+    shutdown_result: Mutex<Option<Result<(), CallbackError>>>,
 }
 
 impl PrintState {
@@ -64,34 +68,53 @@ impl PrintState {
         }
     }
 
-    async fn dispose(&self) -> Result<(), CallbackError> {
-        if self.disposed.swap(true, Ordering::SeqCst) {
-            return Ok(());
+    async fn dispose_and_flush(&self) -> Result<(), CallbackError> {
+        let mut completed = self.shutdown_complete.subscribe();
+        if self.shutdown_started.swap(true, Ordering::SeqCst) {
+            while !*completed.borrow() {
+                completed
+                    .changed()
+                    .await
+                    .map_err(|_| CallbackError::new("Print shutdown completion channel closed"))?;
+            }
+            return lock(&self.shutdown_result)
+                .clone()
+                .unwrap_or_else(|| Err(CallbackError::new("Print shutdown completed without a result")));
         }
-        self.clear_subscriptions();
-        self.runtime.clone().dispose().await
+
+        let result = self.runtime.clone().dispose().await;
+        if result.is_ok() {
+            self.clear_subscriptions();
+            flush_raw_stdout().await;
+        }
+        *lock(&self.shutdown_result) = Some(result.clone());
+        self.shutdown_complete.send_replace(true);
+        result
     }
 }
 
 /// Runs print mode and returns the process exit code.
 pub async fn run_print_mode(runtime: AgentSessionRuntime, options: PrintModeOptions) -> Result<i32, CallbackError> {
     let session = runtime.clone().session().clone();
+    let (shutdown_complete, _) = tokio::sync::watch::channel(false);
     let state = Arc::new(PrintState {
         mode: options.mode,
         session: Mutex::new(session),
         runtime,
         subscription: Mutex::new(None),
-        disposed: AtomicBool::new(false),
+        shutdown_started: AtomicBool::new(false),
+        shutdown_signal_seen: AtomicBool::new(false),
+        shutdown_complete,
+        shutdown_result: Mutex::new(None),
     });
     let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
     set_rebind_session(&state).await;
 
     let outcome = run_print_body(&state, &options).await;
+    state.dispose_and_flush().await?;
     for task in signal_tasks {
         task.abort();
     }
-    state.dispose().await?;
-    flush_raw_stdout().await;
     outcome
 }
 
@@ -103,8 +126,16 @@ async fn run_print_body(state: &Arc<PrintState>, options: &PrintModeOptions) -> 
         }
     }
     match run_prompts(state, options).await {
-        Ok(()) if state.mode == PrintMode::Text => Ok(write_text_result(state)),
-        Ok(()) => Ok(0),
+        Ok(()) => {
+            let assistant_message = find_last_printable_assistant_message(&state.current_session().state().messages);
+            if state.mode == PrintMode::Text {
+                Ok(write_text_result(assistant_message))
+            } else if assistant_message.as_ref().is_some_and(report_assistant_error) {
+                Ok(1)
+            } else {
+                Ok(0)
+            }
+        }
         Err(error) => {
             let message = error.error_or_string_message()?;
             eprintln!("{}", encode_node_utf8(&message));
@@ -138,24 +169,32 @@ async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Res
     Ok(())
 }
 
-fn write_text_result(state: &PrintState) -> i32 {
-    let session = state.current_session();
-    let assistant_message = find_last_printable_assistant_message(&session.state().messages);
+fn write_text_result(assistant_message: Option<AssistantMessage>) -> i32 {
+    let Some(message) = assistant_message else {
+        return 0;
+    };
+    if report_assistant_error(&message) {
+        return 1;
+    }
+    for content in &message.content {
+        if let Some(text) = get_assistant_content_text(content) {
+            write_raw_stdout(&format!("{}\n", encode_node_utf8(&text)));
+        }
+    }
+    if message.stop_reason == StopReason::Length {
+        eprintln!("Response was truncated: the model reached its output token limit.");
+        1
+    } else {
+        0
+    }
+}
 
-    match assistant_message {
-        Some(message) if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) => {
-            eprintln!("{}", encode_node_utf8(&error_message_or_request(&message)));
-            1
-        }
-        Some(message) => {
-            for content in &message.content {
-                if let Some(text) = get_assistant_content_text(content) {
-                    write_raw_stdout(&format!("{}\n", encode_node_utf8(&text)));
-                }
-            }
-            0
-        }
-        None => 0,
+fn report_assistant_error(message: &AssistantMessage) -> bool {
+    if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
+        eprintln!("{}", encode_node_utf8(&error_message_or_request(message)));
+        true
+    } else {
+        false
     }
 }
 
@@ -178,12 +217,14 @@ fn stop_reason_name(reason: StopReason) -> &'static str {
 }
 
 fn is_printable_assistant_message(message: &AssistantMessage) -> bool {
-    matches!(message.stop_reason, StopReason::Error | StopReason::Aborted)
-        || message
-            .content
-            .iter()
-            .filter_map(get_assistant_content_text)
-            .any(|text| !text.is_empty())
+    matches!(
+        message.stop_reason,
+        StopReason::Error | StopReason::Aborted | StopReason::Length
+    ) || message
+        .content
+        .iter()
+        .filter_map(get_assistant_content_text)
+        .any(|text| !text.is_empty())
 }
 
 fn find_last_printable_assistant_message(messages: &[AgentMessage]) -> Option<AssistantMessage> {
@@ -203,6 +244,7 @@ fn find_last_printable_assistant_message(messages: &[AgentMessage]) -> Option<As
                 }
                 return None;
             }
+            AgentMessage::Custom(_) => continue,
             _ => return None,
         }
     }
@@ -233,6 +275,15 @@ async fn set_rebind_session(state: &Arc<PrintState>) {
 
 async fn rebind_session(state: &Arc<PrintState>) -> Result<(), CallbackError> {
     let session = state.current_session();
+    write_diagnostics_to_stderr(&take_unreported_diagnostics(&state.runtime));
+    state.clear_subscriptions();
+    let json_mode = state.mode == PrintMode::Json;
+    let id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+        if json_mode {
+            write_json_line(&to_json_print_mode_event(event));
+        }
+    }));
+    *lock(&state.subscription) = Some((session.clone(), id));
     let mode = if state.mode == PrintMode::Json {
         ExtensionMode::Json
     } else {
@@ -257,14 +308,6 @@ async fn rebind_session(state: &Arc<PrintState>) -> Result<(), CallbackError> {
         .await
         .map_err(CallbackError::from)?;
 
-    state.clear_subscriptions();
-    let json_mode = state.mode == PrintMode::Json;
-    let id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        if json_mode {
-            write_json_line(&to_json_print_mode_event(event));
-        }
-    }));
-    *lock(&state.subscription) = Some((session, id));
     Ok(())
 }
 
@@ -274,12 +317,22 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(unix)]
 fn register_signal_handlers(state: Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
-    let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
-    Ok(vec![
-        spawn_signal_handler(terminate, 143, Arc::clone(&state)),
-        spawn_signal_handler(hangup, 129, state),
-    ])
+    let mut tasks = Vec::new();
+    for signal in shutdown_signals() {
+        let signal = *signal;
+        let kind = match signal {
+            "SIGINT" => tokio::signal::unix::SignalKind::interrupt(),
+            "SIGTERM" => tokio::signal::unix::SignalKind::terminate(),
+            "SIGHUP" => tokio::signal::unix::SignalKind::hangup(),
+            _ => return Err(CallbackError::new(format!("Unsupported shutdown signal: {signal}"))),
+        };
+        tasks.push(spawn_signal_handler(
+            tokio::signal::unix::signal(kind)?,
+            signal,
+            Arc::clone(&state),
+        ));
+    }
+    Ok(tasks)
 }
 
 #[cfg(not(unix))]
@@ -290,18 +343,19 @@ fn register_signal_handlers(_state: Arc<PrintState>) -> Result<Vec<JoinHandle<()
 #[cfg(unix)]
 fn spawn_signal_handler(
     mut signals: tokio::signal::unix::Signal,
-    exit_code: i32,
+    signal: &'static str,
     state: Arc<PrintState>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         while signals.recv().await.is_some() {
+            if state.shutdown_signal_seen.swap(true, Ordering::SeqCst) {
+                std::process::exit(signal_exit_code(signal));
+            }
             kill_tracked_detached_children();
             let state = Arc::clone(&state);
-            // Removing a listener does not cancel a shutdown already started by it.
             tokio::spawn(async move {
-                // Frozen finally exits even when disposal rejects, without reporting it.
-                let _ = state.dispose().await;
-                std::process::exit(exit_code);
+                let _ = state.dispose_and_flush().await;
+                std::process::exit(signal_exit_code(signal));
             });
         }
     })
