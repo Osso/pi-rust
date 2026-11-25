@@ -64,6 +64,12 @@ pub struct RuleStoreError {
 }
 
 impl RuleStoreError {
+    pub fn new(message: impl Into<JsString>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
     pub fn message(&self) -> &JsString {
         &self.message
     }
@@ -77,7 +83,17 @@ impl std::fmt::Display for RuleStoreError {
 
 impl std::error::Error for RuleStoreError {}
 
-pub type PermissionRuleWriter = Box<dyn Fn(&WritePermissionRulesOptions) + Send + Sync>;
+pub type PermissionRuleWriter = Box<dyn Fn(&WritePermissionRulesOptions) -> Result<(), RuleStoreError> + Send + Sync>;
+
+/// Constructor options for [`PermissionRuleStore`].
+#[derive(Default)]
+pub struct PermissionRuleStoreOptions {
+    pub cwd: Option<JsString>,
+    pub agent_dir: Option<JsString>,
+    pub writer: Option<PermissionRuleWriter>,
+    pub settings: Option<Value>,
+    pub project_trusted: bool,
+}
 
 type AllowRules = Vec<(JsString, Vec<JsString>)>;
 
@@ -89,37 +105,56 @@ pub struct PermissionRuleStore {
     writer: PermissionRuleWriter,
 }
 
-impl Default for PermissionRuleStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl PermissionRuleStore {
-    pub fn new() -> Self {
-        Self::with_writer(Box::new(|options| {
-            let _ = write_permission_rules(options);
-        }))
+    pub fn new(options: PermissionRuleStoreOptions) -> Result<Self, RuleStoreError> {
+        let mut store = Self::empty(options.writer.unwrap_or_else(|| Box::new(write_permission_rules)));
+        store.cwd = options.cwd;
+        store.agent_dir = options.agent_dir;
+        store.add_settings_rules(options.settings.as_ref());
+        if options.project_trusted
+            && let Some(cwd) = &store.cwd
+        {
+            let local_path = join(
+                &join(cwd, package_config().config_dir_name.clone()),
+                "settings.local.json",
+            );
+            let local_settings = read_settings(&local_path)?;
+            store.add_settings_rules(Some(&Value::Object(local_settings)));
+        }
+        Ok(store)
     }
 
-    pub fn with_writer(writer: PermissionRuleWriter) -> Self {
+    pub fn from_settings(settings: Option<&Value>) -> Self {
+        let mut store = Self::empty(Box::new(write_permission_rules));
+        store.add_settings_rules(settings);
+        store
+    }
+
+    pub fn for_session(
+        global_settings: &Value,
+        project_settings: &Value,
+        project_trusted: bool,
+        cwd: JsString,
+        agent_dir: JsString,
+    ) -> Result<Self, RuleStoreError> {
+        let mut store = Self::new(PermissionRuleStoreOptions {
+            cwd: Some(cwd),
+            agent_dir: Some(agent_dir),
+            settings: Some(global_settings.clone()),
+            project_trusted,
+            writer: None,
+        })?;
+        store.add_settings_rules(Some(project_settings));
+        Ok(store)
+    }
+
+    fn empty(writer: PermissionRuleWriter) -> Self {
         Self {
             allow_rules: Vec::new(),
             cwd: None,
             agent_dir: None,
             writer,
         }
-    }
-
-    pub fn from_settings(settings: Option<&Value>) -> Self {
-        let mut store = Self::new();
-        store.add_settings_rules(settings);
-        store
-    }
-
-    pub fn set_locations(&mut self, cwd: Option<JsString>, agent_dir: Option<JsString>) {
-        self.cwd = cwd;
-        self.agent_dir = agent_dir;
     }
 
     pub fn has_allow_rule(&self, tool_name: &str, rule_content: &JsString) -> bool {
@@ -140,7 +175,11 @@ impl PermissionRuleStore {
         }
     }
 
-    pub fn apply_updated_permissions(&mut self, tool_name: &str, updates: Option<&[PermissionRuleUpdate]>) {
+    pub fn apply_updated_permissions(
+        &mut self,
+        tool_name: &str,
+        updates: Option<&[PermissionRuleUpdate]>,
+    ) -> Result<(), RuleStoreError> {
         for update in updates.unwrap_or_default() {
             if update.destination == PermissionRuleDestination::Session {
                 self.add_rules(tool_name, &update.rules);
@@ -156,8 +195,9 @@ impl PermissionRuleStore {
                 behavior: update.behavior,
                 tool_name: tool_name.to_owned(),
                 rules: update.rules.clone(),
-            });
+            })?;
         }
+        Ok(())
     }
 
     fn add_rules(&mut self, tool_name: impl Into<JsString>, rules: &[JsString]) {
@@ -262,8 +302,12 @@ fn read_settings(path: &JsString) -> Result<Map, RuleStoreError> {
         .map_err(|error| RuleStoreError {
             message: error.to_string().into(),
         })?;
-    let parsed = js_json::parse_lossless(&content).map_err(|error| RuleStoreError {
-        message: error.message().clone(),
+    let parsed = js_json::parse_lossless(&content).map_err(|error| {
+        RuleStoreError::new(pi_js_compat::js_format!(
+            "Failed to parse settings JSON in {}: {}",
+            path,
+            error.message()
+        ))
     })?;
     Ok(match parsed {
         Value::Object(object) => object,
@@ -309,30 +353,51 @@ fn update_permission_rules_content(
 ) -> Result<String, RuleStoreError> {
     let formatted_rules = js_json::stringify_lossless_pretty(permission_rules);
     let Some(current_content) = current_content else {
-        return Ok(format!(
-            "{}\n",
-            js_json::stringify_lossless_pretty(&wrap_permission_rules(permission_rules))
-        ));
+        return Ok(new_settings_content(permission_rules));
     };
 
     if let Some((start, end)) = find_top_level_property_value_range(current_content, "permissionRules")? {
-        return Ok(format!(
-            "{}{}{}",
-            &current_content[..start],
-            formatted_rules,
-            &current_content[end..]
-        ));
+        return Ok(replace_property_value(current_content, start, end, &formatted_rules));
     }
 
     let Some(closing_brace_index) = current_content.rfind('}') else {
-        return Ok(format!(
-            "{}\n",
-            js_json::stringify_lossless_pretty(&wrap_permission_rules(permission_rules))
-        ));
+        return Ok(new_settings_content(permission_rules));
     };
+    Ok(append_property_value(
+        current_content,
+        closing_brace_index,
+        permission_rules,
+        &formatted_rules,
+    ))
+}
 
-    let before_brace = &current_content[..closing_brace_index];
-    let after_brace = &current_content[closing_brace_index..];
+fn new_settings_content(permission_rules: &Value) -> String {
+    format!(
+        "{}\n",
+        js_json::stringify_lossless_pretty(&wrap_permission_rules(permission_rules))
+    )
+}
+
+fn replace_property_value(content: &str, start: usize, end: usize, formatted_rules: &str) -> String {
+    let value = &content[start..end];
+    let trimmed_end = start + value.trim_end_matches(is_javascript_whitespace).len();
+    let line_start = content[..start].rfind('\n').map_or(0, |index| index + 1);
+    let indent: String = content[line_start..]
+        .chars()
+        .take_while(|character| matches!(character, ' ' | '\t'))
+        .collect();
+    let indented_rules = formatted_rules.replace('\n', &format!("\n{indent}"));
+    format!("{}{}{}", &content[..start], indented_rules, &content[trimmed_end..])
+}
+
+fn append_property_value(
+    content: &str,
+    closing_brace_index: usize,
+    permission_rules: &Value,
+    formatted_rules: &str,
+) -> String {
+    let before_brace = &content[..closing_brace_index];
+    let after_brace = &content[closing_brace_index..];
     let has_existing_properties = before_brace.trim() != "{";
     let separator = if has_existing_properties { "," } else { "" };
     let has_newline = before_brace.contains('\n');
@@ -343,11 +408,11 @@ fn update_permission_rules_content(
     } else {
         js_json::stringify_lossless(permission_rules)
     };
-    Ok(format!(
+    format!(
         "{}{separator}{line_prefix}\"permissionRules\":{}{compact_rules}{line_suffix}{after_brace}",
         before_brace.trim_end(),
         if has_newline { " " } else { "" }
-    ))
+    )
 }
 
 fn wrap_permission_rules(permission_rules: &Value) -> Value {
@@ -373,12 +438,12 @@ fn find_top_level_property_value_range(
             let name = js_json::parse_lossless(literal).map_err(|error| RuleStoreError {
                 message: error.message().clone(),
             })?;
-            if depth == 1 && name.as_string().is_some_and(|name| name == property_name) {
-                let Some(colon_offset) = content[end_quote + 1..].find(':') else {
-                    return Ok(None);
-                };
-                let colon_index = end_quote + 1 + colon_offset;
-                let Some(start) = find_next_non_whitespace(content, colon_index + 1) else {
+            let colon_index = find_next_non_whitespace(content, end_quote + 1);
+            if depth == 1
+                && name.as_string().is_some_and(|name| name == property_name)
+                && colon_index.is_some_and(|index| content[index..].starts_with(':'))
+            {
+                let Some(start) = colon_index.and_then(|index| find_next_non_whitespace(content, index + 1)) else {
                     return Ok(None);
                 };
                 return Ok(Some((start, find_json_value_end(content, start))));
@@ -408,6 +473,9 @@ fn is_javascript_whitespace(character: char) -> bool {
 }
 
 fn find_next_non_whitespace(content: &str, start: usize) -> Option<usize> {
+    if start >= content.len() {
+        return None;
+    }
     content[start..]
         .char_indices()
         .find(|(_, character)| !is_javascript_whitespace(*character))

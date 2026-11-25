@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::desktop_notification::{
     DesktopNotification, DesktopNotificationHandle, DesktopNotifier, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS,
 };
-use crate::core::extensions::types::{ToolCallEvent, ToolCallEventResult};
+use crate::core::extensions::types::{HandlerError, ToolCallEvent, ToolCallEventResult};
 use crate::core::rule_store::{
     PermissionRuleDestination, PermissionRuleStore, PermissionRuleUpdate, build_permission_rule_content,
 };
@@ -55,8 +55,11 @@ pub struct PermissionPromptHandlerOptions {
 }
 
 /// Tool-call handler produced by [`create_permission_prompt_handler`].
-pub type PermissionPromptHandler =
-    Arc<dyn for<'a> Fn(&'a mut ToolCallEvent) -> BoxFuture<'a, Option<ToolCallEventResult>> + Send + Sync>;
+pub type PermissionPromptHandler = Arc<
+    dyn for<'a> Fn(&'a mut ToolCallEvent) -> BoxFuture<'a, Result<Option<ToolCallEventResult>, HandlerError>>
+        + Send
+        + Sync,
+>;
 
 fn mcp_tool_name_pattern() -> &'static Regex {
     static PATTERN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
@@ -213,9 +216,11 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
     Arc::new(move |event: &mut ToolCallEvent| {
         let options = options.clone();
         Box::pin(async move {
-            let permission_prompt_tool = options.permission_prompt_tool.as_deref()?;
+            let Some(permission_prompt_tool) = options.permission_prompt_tool.as_deref() else {
+                return Ok(None);
+            };
             if !mcp_tool_name_pattern().is_match(permission_prompt_tool) {
-                return None;
+                return Ok(None);
             }
 
             let rule_content = build_permission_rule_content(event.tool_name.as_str(), &event.input);
@@ -225,7 +230,7 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .has_allow_rule(event.tool_name.as_str(), &rule_content)
             {
-                return Some(unblocked_permission_result());
+                return Ok(Some(unblocked_permission_result()));
             }
 
             let notification_handle = notify_permission_prompt(event, &options.cwd, options.desktop_notifier.as_ref());
@@ -255,9 +260,11 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
                 Ok(response) => parse_permission_prompt_decision(&response),
                 Err(_) => None,
             };
-            let decision = decision?;
+            let Some(decision) = decision else {
+                return Ok(None);
+            };
 
-            match decision {
+            Ok(match decision {
                 PermissionPromptDecision::Deny { message } => Some(ToolCallEventResult {
                     block: Some(true),
                     input: None,
@@ -272,14 +279,15 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
                         rule_store
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .apply_updated_permissions(event.tool_name.as_str(), updated_permissions.as_deref());
+                            .apply_updated_permissions(event.tool_name.as_str(), updated_permissions.as_deref())
+                            .map_err(|error| HandlerError::new(error.message().clone()))?;
                     }
                     if let Some(updated_input) = updated_input {
                         replace_input_in_place(&mut event.input, &updated_input);
                     }
                     Some(unblocked_permission_result())
                 }
-            }
-        }) as BoxFuture<'_, Option<ToolCallEventResult>>
+            })
+        }) as BoxFuture<'_, Result<Option<ToolCallEventResult>, HandlerError>>
     })
 }

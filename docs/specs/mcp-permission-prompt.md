@@ -6,7 +6,7 @@ The MCP permission prompt asks a configured tool to approve or deny a tool call.
 
 - [x] Accept updated permission rules as strings or objects with a string `ruleContent`; reject the decision if any rule entry is malformed.
 - [x] Return an explicit allow result for an approval or matching stored allow rule. The session must treat that result as final and skip later Supervisor or native approval review.
-- [x] Apply permission updates and replace approved input before allowing the call. If the prompt makes no decision, continue to normal approval review.
+- [x] Apply permission updates and replace approved input before allowing the call. Propagate persisted-rule write failures as handler errors. If the prompt makes no decision, continue to normal approval review.
 
 ## How it works
 
@@ -19,7 +19,7 @@ The MCP permission prompt asks a configured tool to approve or deny a tool call.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/permissions_prompt.rs` — parser, handler, and rule-store behavior in `suite_core_4`.
+- `crates/pi-coding-agent/tests/permissions_prompt.rs` — parser, handler, rule-store behavior, and writer-error propagation in `suite_core_4`.
 - `crates/pi-coding-agent/tests/agent_session.rs::mcp_permission_allow_skips_supervisor_review`
 - `crates/pi-coding-agent/tests/agent_session.rs::mcp_permission_allow_skips_native_approval_selector`
 - `crates/pi-coding-agent/tests/agent_session.rs::mcp_no_decision_still_reaches_supervisor_review`

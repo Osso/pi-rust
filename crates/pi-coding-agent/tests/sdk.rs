@@ -5,23 +5,28 @@ use crate::shared_extensions as extensions_support;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
     faux_assistant_message, faux_provider,
 };
+use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{
-    AssistantMessage, AssistantMessageEvent, DoneReason, ErrorReason, ProviderEnv, ProviderHeaders, StopReason,
+    AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, ModelCost, ModelProperties,
+    ProviderDiagnosticEvent, ProviderDiagnosticFailureKind, ProviderDiagnosticPhase, ProviderDiagnosticTransport,
+    ProviderEnv, ProviderHeaders, ProviderRetryEvent, StopReason, Transport,
 };
-use pi_ai::utils::event_stream::create_assistant_message_event_stream;
-use pi_coding_agent::core::agent_session::PromptOptions;
+use pi_ai::utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream};
+use pi_coding_agent::core::agent_session::{AgentSession, PromptOptions};
 use pi_coding_agent::core::agent_session_services::{
     CreateAgentSessionFromServicesOptions, CreateAgentSessionServicesOptions, create_agent_session_from_services,
     create_agent_session_services,
 };
 use pi_coding_agent::core::auth_storage::AuthStorage;
-use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput};
+use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput, ProviderModelInput};
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
 use pi_coding_agent::core::sdk::CreateAgentSessionOptions;
 use pi_coding_agent::core::session_manager::SessionManager;
@@ -475,6 +480,363 @@ async fn create_agent_session_propagates_path_resolution_errors() {
     })
     .await;
     assert!(agent_dir_error.is_err(), "agent dir resolve errors must propagate");
+}
+
+const DIAGNOSTICS_SENSITIVE: &str = "secret-prompt-body-cookie-authorization-token";
+static DIAGNOSTICS_PROVIDER_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+struct ProviderDiagnosticsFixture {
+    session: AgentSession,
+    model: Model,
+    file: PathBuf,
+    session_id: JsString,
+    calls: Arc<AtomicUsize>,
+    _provider_guard: tokio::sync::MutexGuard<'static, ()>,
+    _directory: tempfile::TempDir,
+}
+
+fn diagnostics_model(api: &str) -> Model {
+    Model {
+        id: "capture-model".to_owned(),
+        name: "Capture Model".into(),
+        api: api.to_owned(),
+        provider: "diagnostics-capture".to_owned(),
+        base_url: "https://capture.invalid/v1".into(),
+        reasoning: false,
+        thinking_level_map: None,
+        input: vec![pi_ai::types::Modality::Text],
+        cost: ModelCost::default(),
+        context_window: 128_000.0,
+        auto_compaction_threshold: None,
+        max_tokens: 4_096.0,
+        headers: None,
+        compat: None,
+        properties: ModelProperties::default(),
+    }
+}
+
+fn diagnostics_error_event() -> ProviderDiagnosticEvent {
+    ProviderDiagnosticEvent {
+        phase: ProviderDiagnosticPhase::Error,
+        timestamp: 1_791_525_600_000.0,
+        elapsed_ms: 42.0,
+        transport: ProviderDiagnosticTransport::Websocket,
+        attempt: 1.0,
+        max_attempts: None,
+        failure_kind: ProviderDiagnosticFailureKind::Api,
+        http_status: None,
+        retry_after_ms: None,
+        upstream_error_code: Some("server_error".to_owned()),
+        request_id: Some("13b5c7b6-a625-40c7-bcd5-295dd5895a75".to_owned()),
+    }
+}
+
+fn diagnostics_error_stream(model: Model) -> AssistantMessageEventStream {
+    let mut message = AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+    message.stop_reason = StopReason::Error;
+    message.error_message =
+        Some(format!("An error occurred. You can retry your request. {DIAGNOSTICS_SENSITIVE}").into());
+    let (sender, stream) = create_assistant_message_event_stream();
+    sender.push(AssistantMessageEvent::Start {
+        partial: message.clone(),
+    });
+    sender.push(AssistantMessageEvent::Error {
+        reason: ErrorReason::Error,
+        error: message,
+    });
+    stream
+}
+
+fn register_diagnostics_provider(
+    registry: &ModelRegistry,
+    model: &Model,
+    provider_retry: bool,
+    calls: Arc<AtomicUsize>,
+) {
+    registry
+        .register_provider(
+            &model.provider,
+            ProviderConfigInput {
+                api: Some(model.api.clone()),
+                api_key: Some(DIAGNOSTICS_SENSITIVE.into()),
+                base_url: Some(model.base_url.clone()),
+                models: Some(vec![ProviderModelInput::from(model.clone())]),
+                stream_simple: Some(Arc::new(move |model, _context, options| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let options = options.unwrap_or_default();
+                    if let Some(callback) = &options.stream.on_diagnostic {
+                        let future = callback(diagnostics_error_event(), model.clone())?;
+                        tokio::spawn(async move {
+                            let _ = future.await;
+                        });
+                    }
+                    if provider_retry && let Some(callback) = &options.stream.on_retry {
+                        callback(
+                            ProviderRetryEvent {
+                                attempt: 2.0,
+                                max_attempts: Some(3.0),
+                                delay_ms: Some(7.0),
+                                reason: DIAGNOSTICS_SENSITIVE.into(),
+                                fallback_transport: Some(Transport::Auto),
+                            },
+                            &model,
+                        )?;
+                    }
+                    Ok(diagnostics_error_stream(model))
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("register diagnostics provider");
+}
+
+async fn provider_diagnostics_fixture(
+    api: &str,
+    provider_retry: bool,
+    fail_log: bool,
+    session_retry: bool,
+) -> ProviderDiagnosticsFixture {
+    let provider_guard = DIAGNOSTICS_PROVIDER_LOCK.lock().await;
+    let directory = tempfile::tempdir().expect("temporary diagnostics directory");
+    let cwd_path = directory.path().join("project");
+    let agent_path = directory.path().join("agent");
+    std::fs::create_dir_all(&cwd_path).expect("project directory");
+    std::fs::create_dir_all(&agent_path).expect("agent directory");
+    if fail_log {
+        std::fs::write(agent_path.join("logs"), DIAGNOSTICS_SENSITIVE).expect("blocking logs file");
+    }
+    let cwd = JsString::from(cwd_path.to_str().expect("project path must be UTF-8"));
+    let agent_dir = JsString::from(agent_path.to_str().expect("agent path must be UTF-8"));
+    let model = diagnostics_model(api);
+    let auth = AuthStorage::in_memory(serde_json::Map::from_iter([(
+        model.provider.clone(),
+        json!({"type":"api_key","key":DIAGNOSTICS_SENSITIVE}),
+    )]));
+    let registry = ModelRegistry::in_memory(auth).expect("diagnostics registry");
+    let calls = Arc::new(AtomicUsize::new(0));
+    register_diagnostics_provider(&registry, &model, provider_retry, Arc::clone(&calls));
+    let session_manager = SessionManager::in_memory(Some(&cwd), None).expect("diagnostics session manager");
+    let session_id = session_manager.get_session_id().to_owned();
+    let settings = if session_retry {
+        serde_json::from_value(json!({"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":0}}))
+            .expect("retry settings")
+    } else {
+        Default::default()
+    };
+    let session = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd),
+        agent_dir: Some(agent_dir.clone()),
+        model: Some(model.clone()),
+        model_registry: Some(registry),
+        settings_manager: Some(Arc::new(Mutex::new(
+            pi_coding_agent::core::settings_manager::SettingsManager::in_memory(settings, Default::default()),
+        ))),
+        resource_loader: Some(StaticResourceLoader::new()),
+        session_manager: Some(session_manager),
+        no_supervisor: Some(true),
+        no_tools: Some(pi_coding_agent::core::sdk::NoTools::All),
+        ..Default::default()
+    })
+    .await
+    .expect("diagnostics session")
+    .session;
+    let file = agent_path.join("logs/provider-diagnostics/codex.jsonl");
+    ProviderDiagnosticsFixture {
+        session,
+        model,
+        file,
+        session_id,
+        calls,
+        _provider_guard: provider_guard,
+        _directory: directory,
+    }
+}
+
+#[tokio::test]
+async fn sdk_provider_diagnostics_correlate_requests_and_preserve_caller_callbacks() {
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, false).await;
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let notifications_for_callback = Arc::clone(&notifications);
+    for _ in 0..2 {
+        let notifications = Arc::clone(&notifications_for_callback);
+        let mut options = SimpleStreamOptions::default();
+        options.stream.on_diagnostic = Some(Arc::new(move |_, _| {
+            notifications.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::pin(async { Ok(()) }))
+        }));
+        options.stream.request.headers = Some(
+            [("Authorization".to_owned(), Some(DIAGNOSTICS_SENSITIVE.into()))]
+                .into_iter()
+                .collect(),
+        );
+        let stream = (fixture.session.agent().stream_fn())(
+            fixture.model.clone(),
+            Context {
+                system_prompt: None,
+                messages: vec![],
+                tools: None,
+            },
+            options,
+        )
+        .await
+        .expect("diagnostics stream");
+        let message = stream.result().await.expect("provider error result");
+        assert!(
+            message
+                .error_message
+                .as_ref()
+                .is_some_and(|text| encode_node_utf8(text).contains(DIAGNOSTICS_SENSITIVE))
+        );
+    }
+    assert_eq!(notifications.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    let text = std::fs::read_to_string(&fixture.file).expect("diagnostics JSONL");
+    assert!(!text.contains(DIAGNOSTICS_SENSITIVE));
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("diagnostic record"))
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["logicalRequestNumber"], 1);
+    assert_eq!(records[1]["logicalRequestNumber"], 2);
+    assert_eq!(records[0]["phase"], "error");
+    assert_eq!(records[0]["provider"], fixture.model.provider);
+    assert_eq!(records[0]["model"], fixture.model.id);
+    assert_eq!(records[0]["sessionId"], encode_node_utf8(&fixture.session_id));
+    assert_eq!(records[0]["upstreamErrorCode"], "server_error");
+}
+
+#[tokio::test]
+async fn sdk_provider_diagnostics_record_provider_retry_without_its_reason() {
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", true, false, false).await;
+    let retries = Arc::new(AtomicUsize::new(0));
+    let retries_for_callback = Arc::clone(&retries);
+    let mut options = SimpleStreamOptions::default();
+    options.stream.on_retry = Some(Arc::new(move |_, _| {
+        retries_for_callback.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }));
+    let stream = (fixture.session.agent().stream_fn())(
+        fixture.model.clone(),
+        Context {
+            system_prompt: None,
+            messages: vec![],
+            tools: None,
+        },
+        options,
+    )
+    .await
+    .expect("diagnostics stream");
+    stream.result().await.expect("provider error result");
+    assert_eq!(retries.load(Ordering::SeqCst), 1);
+    let text = std::fs::read_to_string(&fixture.file).expect("diagnostics JSONL");
+    assert!(!text.contains(DIAGNOSTICS_SENSITIVE));
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("diagnostic record"))
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1]["phase"], "retry");
+    assert_eq!(records[1]["retryLayer"], "provider");
+    assert_eq!(records[1]["attempt"], 2);
+    assert_eq!(records[1]["maxAttempts"], 3);
+    assert_eq!(records[1]["delayMs"], 7);
+    assert_eq!(records[1]["logicalRequestNumber"], 1);
+}
+
+#[tokio::test]
+async fn sdk_provider_diagnostics_session_retry_matches_frozen_sdk() {
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, true).await;
+    fixture
+        .session
+        .prompt(DIAGNOSTICS_SENSITIVE, PromptOptions::default())
+        .await
+        .expect("provider errors should remain in the session state");
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    let final_error_preserved = serde_json::to_value(fixture.session.messages())
+        .expect("session messages")
+        .as_array()
+        .and_then(|messages| messages.last())
+        .is_some_and(|message| {
+            message["stopReason"] == "error"
+                && message["errorMessage"]
+                    .as_str()
+                    .is_some_and(|error| error.contains(DIAGNOSTICS_SENSITIVE))
+        });
+    assert!(final_error_preserved);
+
+    let text = std::fs::read_to_string(&fixture.file).expect("diagnostics JSONL");
+    assert!(!text.contains(DIAGNOSTICS_SENSITIVE));
+    let native_records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("diagnostic record"))
+        .collect();
+    assert_eq!(
+        native_records
+            .iter()
+            .map(|record| record["phase"].as_str().expect("diagnostic phase"))
+            .collect::<Vec<_>>(),
+        ["error", "retry", "error"]
+    );
+
+    let mut oracle = oracle::TsOracle::spawn(
+        "sdk-provider-diagnostics-oracle.ts",
+        "packages/coding-agent/src/core/sdk.ts",
+    );
+    let source = oracle.request(&json!({}));
+    assert_eq!(source["calls"], 2);
+    assert_eq!(source["finalErrorContainsSensitive"], true);
+    let source_records = source["records"].as_array().expect("source records").clone();
+    let normalize = |mut records: Vec<serde_json::Value>| {
+        for record in &mut records {
+            let record = record.as_object_mut().expect("diagnostic records are objects");
+            record.remove("timestamp");
+            record.remove("sessionId");
+        }
+        records
+    };
+    assert_eq!(normalize(native_records), normalize(source_records));
+}
+
+#[tokio::test]
+async fn sdk_provider_diagnostics_skip_other_apis_and_contain_write_failures() {
+    let unsupported = provider_diagnostics_fixture("openai-completions", false, false, false).await;
+    let stream = (unsupported.session.agent().stream_fn())(
+        unsupported.model.clone(),
+        Context {
+            system_prompt: None,
+            messages: vec![],
+            tools: None,
+        },
+        SimpleStreamOptions::default(),
+    )
+    .await
+    .expect("unsupported diagnostics stream");
+    stream.result().await.expect("provider error result");
+    assert!(!unsupported.file.exists());
+    drop(unsupported);
+
+    let blocked = provider_diagnostics_fixture("openai-codex-responses", false, true, false).await;
+    let stream = (blocked.session.agent().stream_fn())(
+        blocked.model.clone(),
+        Context {
+            system_prompt: None,
+            messages: vec![],
+            tools: None,
+        },
+        SimpleStreamOptions::default(),
+    )
+    .await
+    .expect("blocked diagnostics stream");
+    let message = stream.result().await.expect("provider error result");
+    assert!(
+        message
+            .error_message
+            .as_ref()
+            .is_some_and(|text| encode_node_utf8(text).contains(DIAGNOSTICS_SENSITIVE))
+    );
+    assert!(!blocked.file.exists());
 }
 
 use crate::shared_oracle as oracle;

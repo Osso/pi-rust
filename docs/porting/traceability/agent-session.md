@@ -16,6 +16,15 @@ Rust `run_thinking_timeout_dispatch` calls `finish_thinking_timeout_dispatch` af
 
 Rust: `crates/pi-coding-agent-core/src/core/agent_session.rs` (module `core::agent_session`).
 
+## Re-pin session retry diagnostics (258073c32)
+
+`AutoRetryStartEvent` already carries the frozen `attempt`, `maxAttempts`, and `delayMs` values.
+The SDK subscribes to this event and appends the session diagnostic from its latest provider
+request. VERIFIED (2026-11-25):
+`sdk_provider_diagnostics_session_retry_matches_frozen_sdk` compares native and pinned-SDK records,
+proves two provider calls, and preserves the final provider error. No additional AgentSession state
+or event mutation is required. See the [SDK trace](sdk.md#re-pin-258073c32-session-retry-diagnostics).
+
 ## Q13 working-directory recovery hooks (4b checkpoint)
 
 Frozen :870–871/:2315–2320 maps to optional cloned beforeRun/afterTurn callbacks. :1462 runs afterTurn before the unchanged restriction/prepared/duplicate/previous stop predicates. :2966 idle continue, :3034 lock-reserved prompt and :3251 registered command forward to a distinct replacement session; prompt releases its old turn-start permit first. Known-slash validation follows beforeRun under the permit, not before recovery. AgentSessionError stores a boxed Native/Callback source, retaining arbitrary rejection values and native properties; AgentError conversion preserves its source chain.

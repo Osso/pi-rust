@@ -77,7 +77,17 @@ Whole-module comparison found an old-only fallback from persisted metadata to th
 
 Frozen `sdk.ts` passes the request model to `emitBeforeProviderRequest`. Rust `stream_model` installs `on_payload` and forwards its model to `emit_before_provider_request`. VERIFIED (2026-11-25): `custom_provider_response_preserves_header_order_through_sdk_and_json` invokes this callback through a registered provider and checks that every event receives `ordered-custom:faux-1`; the full `sdk` target passes 16/16 (`/tmp/pi-rust-repin2/session-rt6/sdk-suite-final.log). The same target proves the SDK routes pool members through `ModelRegistry::stream_pool`; `pool_members_use_the_sdk_auth_headers_and_session_path` verifies member-specific credentials, headers, environment, caller overrides, and session ID (1/1). See [model pools](../../specs/model-pools.md).
 
-The SDK installs the provider-diagnostic wrappers, but their implementation and unit tests belong to the transferred provider-diagnostics lane. Its logger tests pass 7/7; they do not prove SDK-level integration. UNVERIFIED in this lane: the pinned `auto_retry_start` listener that appends a `"session"` diagnostic has no matching subscription in the audited SDK path. The diagnostics lane owns that reconciliation; no provider-diagnostics code changed here. See [provider diagnostics](openai-codex-diagnostics.md).
+## Re-pin 258073c32: session retry diagnostics
+
+Frozen `sdk.ts` retains the latest request's allowlisted model identity (`api`, `provider`, `id`) and diagnostic context, then subscribes to
+`auto_retry_start` after session construction. Rust stores the same `ProviderDiagnosticRequest` in
+`sdk.rs`; the existing `AgentSessionEvent::AutoRetryStart` supplies attempt, maximum, and delay. The
+SDK appends `retryLayer: "session"` with both counters advanced by one and never copies the retry
+error. VERIFIED (2026-11-25): `sdk_provider_diagnostics_session_retry_matches_frozen_sdk` compares
+normalized native and pinned-SDK JSONL records through
+`oracle/sdk-provider-diagnostics-oracle.ts`. Both paths make two provider calls, emit
+`error → retry → error`, retain logical request `1` on the session retry, and preserve the final
+sensitive error while excluding it from diagnostics. See [provider diagnostics](provider-diagnostics.md).
 
 ## Gaps
 

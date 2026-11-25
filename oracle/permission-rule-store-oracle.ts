@@ -18,6 +18,16 @@ type Request =
 	| { id: unknown; op: "content"; toolName: string; input: Record<string, unknown> }
 	| {
 			id: unknown;
+			op: "session";
+			cwd: string;
+			agentDir: string;
+			global: { permissionRules?: unknown };
+			project: { permissionRules?: unknown };
+			projectTrusted: boolean;
+			checks: Array<{ toolName: string; rule: string }>;
+	  }
+	| {
+			id: unknown;
 			op: "store";
 			steps: Array<
 				| { kind: "add"; toolName: string; rules: string[] }
@@ -33,17 +43,34 @@ type Request =
 			>;
 	  };
 
+type RuleStoreInstance = {
+	hasAllowRule(toolName: string, ruleContent: string): boolean;
+	addAllowRules(toolName: string, rules: string[]): void;
+	addSettingsRules(settings: { permissionRules?: unknown } | undefined): void;
+	applyUpdatedPermissions(toolName: string, updates: unknown[] | undefined): void;
+};
+
 type RuleStoreApi = {
-	PermissionRuleStore: new (options?: {
-		cwd?: string;
-		agentDir?: string;
-		writer?: (options: unknown) => void;
-		settings?: { permissionRules?: unknown };
-	}) => {
-		hasAllowRule(toolName: string, ruleContent: string): boolean;
-		addAllowRules(toolName: string, rules: string[]): void;
-		addSettingsRules(settings: { permissionRules?: unknown } | undefined): void;
-		applyUpdatedPermissions(toolName: string, updates: unknown[] | undefined): void;
+	PermissionRuleStore: {
+		new (options?: {
+			cwd?: string;
+			agentDir?: string;
+			writer?: (options: unknown) => void;
+			settings?: { permissionRules?: unknown };
+			projectTrusted?: boolean;
+		}): RuleStoreInstance;
+		forSession(
+			settingsManager: Pick<
+				{
+					getGlobalSettings(): { permissionRules?: unknown };
+					getProjectSettings(): { permissionRules?: unknown };
+					isProjectTrusted(): boolean;
+				},
+				"getGlobalSettings" | "getProjectSettings" | "isProjectTrusted"
+			>,
+			cwd: string,
+			agentDir: string,
+		): RuleStoreInstance;
 	};
 	buildPermissionRuleContent(toolName: string, input: Record<string, unknown>): string;
 	writePermissionRules(options: unknown): void;
@@ -61,6 +88,23 @@ async function main(): Promise<void> {
 		const request = raw as Request;
 		if (request.op === "content") {
 			return { content: api.buildPermissionRuleContent(request.toolName, request.input) };
+		}
+		if (request.op === "session") {
+			const store = api.PermissionRuleStore.forSession(
+				{
+					getGlobalSettings: () => request.global,
+					getProjectSettings: () => request.project,
+					isProjectTrusted: () => request.projectTrusted,
+				},
+				request.cwd,
+				request.agentDir,
+			);
+			return {
+				checks: request.checks.map((check) => ({
+					...check,
+					allowed: store.hasAllowRule(check.toolName, check.rule),
+				})),
+			};
 		}
 		if (request.op === "write") {
 			const writes: unknown[] = [];

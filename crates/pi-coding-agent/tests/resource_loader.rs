@@ -121,6 +121,61 @@ fn theme_json(name: &str) -> String {
 }
 
 #[tokio::test]
+async fn sdk_settings_overrides_survive_resource_reload_and_unrelated_save() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    fs::create_dir_all(&agent_dir).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+    let settings_path = agent_dir.join("settings.json");
+    fs::write(
+        &settings_path,
+        r#"{"compaction":{"enabled":true},"retry":{"maxRetries":30}}"#,
+    )
+    .unwrap();
+
+    let settings_manager = settings(&cwd, &agent_dir, true);
+    let overrides: Settings = JsValue::from(json!({
+        "compaction": {"enabled": false},
+        "retry": {"maxRetries": 5}
+    }))
+    .as_object()
+    .unwrap()
+    .clone();
+    settings_manager.lock().unwrap().apply_overrides(&overrides);
+
+    let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: JsString::from(cwd.to_str().unwrap()),
+        agent_dir: JsString::from(agent_dir.to_str().unwrap()),
+        settings_manager: Some(Arc::clone(&settings_manager)),
+        no_extensions: true,
+        no_skills: true,
+        no_prompt_templates: true,
+        no_themes: true,
+        no_context_files: true,
+        ..Default::default()
+    })
+    .unwrap();
+    resource_loader.reload().await.unwrap();
+
+    {
+        let manager = settings_manager.lock().unwrap();
+        assert!(!manager.get_compaction_enabled());
+        assert_eq!(manager.get_retry_settings().unwrap().max_retries, 5.0);
+    }
+    {
+        let mut manager = settings_manager.lock().unwrap();
+        manager.set_theme(&JsString::from("light"));
+        manager.flush();
+    }
+    let persisted: serde_json::Value = serde_json::from_str(&fs::read_to_string(settings_path).unwrap()).unwrap();
+    assert_eq!(
+        persisted,
+        json!({"compaction":{"enabled":true},"retry":{"maxRetries":30},"theme":"light"})
+    );
+}
+
+#[tokio::test]
 async fn starts_empty_and_discovers_skills_and_prompts() {
     let temp = TempDir::new().unwrap();
     let agent_dir = temp.path().join("agent");

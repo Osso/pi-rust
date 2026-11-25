@@ -33,8 +33,8 @@ Match the user-visible catalog, migration and file-loading behavior of frozen `c
 
 ## Known gaps (current cycle)
 
-No current-cycle load-error gaps remain. The broader module row remains partial in the [coverage matrix](../porting/coverage.md).
+No current-cycle load-error or file-decoding gaps remain. The row is done in the [coverage matrix](../porting/coverage.md).
 
 ## Out of scope
 
-Windows-only defaults are not executed on this Linux host. Pathological malformed UTF-8 configuration files and prototype-inherited JavaScript lookup behavior follow the project parity exclusions; existing lossless carriers remain unchanged.
+Windows-only defaults are not executed on this Linux host. Prototype-inherited JavaScript lookup behavior follows the project parity exclusions; existing lossless carriers remain unchanged.

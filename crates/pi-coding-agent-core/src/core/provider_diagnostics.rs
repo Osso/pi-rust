@@ -1,6 +1,5 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,7 +10,7 @@ use pi_ai::types::{
     Model, ProviderDiagnosticEvent, ProviderDiagnosticFailureKind, ProviderDiagnosticTransport, ProviderRetryEvent,
     Transport,
 };
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::number as js_number;
 use serde::Serialize;
 
@@ -22,6 +21,25 @@ const MAX_IDENTIFIER_LENGTH: usize = 128;
 
 type WarningSink = Arc<dyn Fn(&str) + Send + Sync>;
 type SessionRetryNotifier = Arc<dyn Fn(ProviderRetryEvent) + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ProviderDiagnosticRequest {
+    api: String,
+    provider: String,
+    id: String,
+    context: ProviderDiagnosticContext,
+}
+
+impl ProviderDiagnosticRequest {
+    pub(crate) fn new(model: &Model, context: ProviderDiagnosticContext) -> Self {
+        Self {
+            api: model.api.clone(),
+            provider: model.provider.clone(),
+            id: model.id.clone(),
+            context,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct ProviderDiagnosticContext {
@@ -47,7 +65,7 @@ pub(crate) struct ProviderDiagnosticsLogger {
 
 impl ProviderDiagnosticsLogger {
     pub(crate) fn new(agent_dir: &JsString, warn: impl Fn(&str) + Send + Sync + 'static) -> Self {
-        let directory = PathBuf::from(agent_dir.to_utf8_lossy())
+        let directory = PathBuf::from(encode_node_utf8(agent_dir))
             .join("logs")
             .join("provider-diagnostics");
         let file = directory.join("codex.jsonl");
@@ -75,6 +93,25 @@ impl ProviderDiagnosticsLogger {
         self.append_record(serialize_retry_record(event, model_identity(model), context, timestamp));
     }
 
+    pub(crate) fn append_session_retry(
+        &self,
+        request: &ProviderDiagnosticRequest,
+        attempt: u64,
+        max_attempts: u64,
+        delay_ms: f64,
+    ) {
+        let Some(timestamp) = current_timestamp_ms() else {
+            return;
+        };
+        self.append_record(serialize_session_retry_record(
+            request,
+            attempt,
+            max_attempts,
+            delay_ms,
+            timestamp,
+        ));
+    }
+
     fn append_record(&self, result: Result<Option<String>, serde_json::Error>) {
         match result {
             Ok(Some(line)) if self.write_line(&line).is_err() => self.warn_once(),
@@ -86,7 +123,14 @@ impl ProviderDiagnosticsLogger {
     fn write_line(&self, line: &str) -> io::Result<()> {
         fs::create_dir_all(&self.directory)?;
         set_directory_mode(&self.directory)?;
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.file)?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&self.file)?;
         set_file_mode(&file)?;
         file.write_all(line.as_bytes())?;
         file.write_all(b"\n")
@@ -96,7 +140,7 @@ impl ProviderDiagnosticsLogger {
         if self.warned.swap(true, Ordering::Relaxed) {
             return;
         }
-        let _ = catch_unwind(AssertUnwindSafe(|| (self.warn)(PROVIDER_DIAGNOSTICS_WARNING)));
+        (self.warn)(PROVIDER_DIAGNOSTICS_WARNING);
     }
 }
 
@@ -207,7 +251,7 @@ impl ProviderDiagnosticRecord {
             timestamp,
             provider: validated_identifier(model.provider, MAX_IDENTIFIER_LENGTH),
             model: validated_identifier(model.id, MAX_IDENTIFIER_LENGTH),
-            session_id: validated_identifier(&context.session_id.to_utf8_lossy(), MAX_IDENTIFIER_LENGTH),
+            session_id: validated_identifier_js(&context.session_id, MAX_IDENTIFIER_LENGTH),
             logical_request_number: positive_counter(context.logical_request_number),
             attempt: None,
             max_attempts: None,
@@ -297,6 +341,43 @@ fn serialize_retry_record(
     serde_json::to_string(&record).map(Some)
 }
 
+fn serialize_session_retry_record(
+    request: &ProviderDiagnosticRequest,
+    attempt: u64,
+    max_attempts: u64,
+    delay_ms: f64,
+    timestamp: f64,
+) -> Result<Option<String>, serde_json::Error> {
+    let model = ModelIdentity {
+        api: &request.api,
+        provider: &request.provider,
+        id: &request.id,
+    };
+    if model.api != PROVIDER_DIAGNOSTICS_API {
+        return Ok(None);
+    }
+    let Some(timestamp) = safe_timestamp(timestamp) else {
+        return Ok(None);
+    };
+
+    let record = ProviderDiagnosticRecord {
+        attempt: incremented_safe_integer(attempt),
+        max_attempts: incremented_safe_integer(max_attempts),
+        retry_layer: Some("session"),
+        delay_ms: nonnegative_number(delay_ms),
+        ..ProviderDiagnosticRecord::base("retry", timestamp, model, &request.context)
+    };
+    serde_json::to_string(&record).map(Some)
+}
+
+fn incremented_safe_integer(value: u64) -> Option<f64> {
+    let incremented = value.checked_add(1)?;
+    if incremented > MAX_SAFE_INTEGER as u64 {
+        return None;
+    }
+    Some(incremented as f64)
+}
+
 fn safe_timestamp(value: f64) -> Option<f64> {
     if !is_safe_integer(value) {
         return None;
@@ -341,6 +422,14 @@ fn http_status(value: f64) -> Option<f64> {
         return None;
     }
     Some(status)
+}
+
+fn validated_identifier_js(value: &JsString, max_length: usize) -> Option<String> {
+    if value.units().is_empty() || value.units().len() > max_length || !value.units().iter().all(|unit| *unit < 0x80) {
+        return None;
+    }
+    let value = value.to_utf8().ok()?;
+    validated_identifier(&value, max_length)
 }
 
 fn validated_identifier(value: &str, max_length: usize) -> Option<String> {
@@ -449,7 +538,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use pi_ai::request::{CallbackError, OnDiagnostic, OnRetry};
@@ -461,8 +550,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        ModelIdentity, ProviderDiagnosticContext, ProviderDiagnosticsLogger, serialize_error_record,
-        serialize_retry_record, wrap_on_diagnostic, wrap_on_retry,
+        ModelIdentity, ProviderDiagnosticContext, ProviderDiagnosticRequest, ProviderDiagnosticsLogger,
+        serialize_error_record, serialize_retry_record, serialize_session_retry_record, validated_identifier,
+        validated_identifier_js, wrap_on_diagnostic, wrap_on_retry,
     };
 
     fn model(api: &str, provider: &str, id: &str) -> Model {
@@ -503,7 +593,7 @@ mod tests {
             failure_kind: ProviderDiagnosticFailureKind::Api,
             http_status: Some(429.0),
             retry_after_ms: Some(500.25),
-            upstream_error_code: Some("authorization_failed".to_owned()),
+            upstream_error_code: Some("rate_limit_exceeded".to_owned()),
             request_id: Some("req_42".to_owned()),
         }
     }
@@ -516,6 +606,32 @@ mod tests {
             reason: JsString::from("ignored reason"),
             fallback_transport: Some(Transport::Auto),
         }
+    }
+
+    #[test]
+    fn session_retry_uses_only_exact_safe_incremented_attempts() {
+        let retry_model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let request = ProviderDiagnosticRequest::new(&retry_model, context("session-42", 7));
+        let record = |attempt, max_attempts| {
+            let line = serialize_session_retry_record(&request, attempt, max_attempts, 0.0, 1_700_000_000_124.0)
+                .expect("session retry record should serialize")
+                .expect("Codex session retry should be logged");
+            serde_json::from_str::<Value>(&line).expect("session retry record should parse")
+        };
+
+        let safe = record(1, 1);
+        assert_eq!(safe["attempt"], 2);
+        assert_eq!(safe["maxAttempts"], 2);
+        assert_eq!(safe["retryLayer"], "session");
+        assert_eq!(safe["delayMs"], 0);
+
+        let last_safe = record(super::MAX_SAFE_INTEGER as u64 - 1, super::MAX_SAFE_INTEGER as u64 - 1);
+        assert_eq!(last_safe["attempt"], super::MAX_SAFE_INTEGER as u64);
+        assert_eq!(last_safe["maxAttempts"], super::MAX_SAFE_INTEGER as u64);
+
+        let unsafe_values = record(super::MAX_SAFE_INTEGER as u64, u64::MAX);
+        assert!(unsafe_values.get("attempt").is_none());
+        assert!(unsafe_values.get("maxAttempts").is_none());
     }
 
     #[test]
@@ -543,7 +659,7 @@ mod tests {
                 "failureKind": "api",
                 "httpStatus": 429,
                 "retryAfterMs": 500.25,
-                "upstreamErrorCode": "authorization_failed",
+                "upstreamErrorCode": "rate_limit_exceeded",
                 "requestId": "req_42",
                 "rawError": "must not be copied"
             },
@@ -628,7 +744,7 @@ mod tests {
     #[test]
     fn logger_appends_jsonl_with_restricted_unix_modes() {
         let directory = tempfile::tempdir().expect("temporary agent directory should exist");
-        let agent_dir = JsString::from(directory.path().to_string_lossy().into_owned());
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
         let logger = ProviderDiagnosticsLogger::new(&agent_dir, |_| {});
         let model = model("openai-codex-responses", "openai-codex", "codex-model");
         let event = error_event();
@@ -666,7 +782,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory should exist");
         let blocked_path = directory.path().join("not-a-directory");
         fs::write(&blocked_path, b"file").expect("blocking file should be written");
-        let agent_dir = JsString::from(blocked_path.to_string_lossy().into_owned());
+        let agent_dir = JsString::from(blocked_path.to_str().expect("blocking path must be UTF-8"));
         let warning_count = Arc::new(AtomicUsize::new(0));
         let warning_count_for_logger = Arc::clone(&warning_count);
         let logger = ProviderDiagnosticsLogger::new(&agent_dir, move |_| {
@@ -684,7 +800,7 @@ mod tests {
     #[test]
     fn retry_callback_runs_once_and_session_notifier_runs_after_a_callback_error() {
         let directory = tempfile::tempdir().expect("temporary agent directory should exist");
-        let agent_dir = JsString::from(directory.path().to_string_lossy().into_owned());
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
         let logger = Arc::new(ProviderDiagnosticsLogger::new(&agent_dir, |_| {}));
         let model = model("openai-codex-responses", "openai-codex", "callback-model");
         let file = logger.file.clone();
@@ -700,7 +816,10 @@ mod tests {
                     .unwrap()
                     .contains("\"model\":\"callback-model\"")
             );
-            order_for_hook.lock().unwrap().push("caller");
+            order_for_hook
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push("caller");
             assert_eq!(event.attempt, 3.0);
             Err(CallbackError::new("caller retry callback failed"))
         });
@@ -710,20 +829,26 @@ mod tests {
         let notifier = Arc::new(move |event: ProviderRetryEvent| {
             notifier_count_for_hook.fetch_add(1, Ordering::SeqCst);
             assert_eq!(event.attempt, 3.0);
-            order_for_notifier.lock().unwrap().push("session");
+            order_for_notifier
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push("session");
         });
         let retry = wrap_on_retry(logger, context("session-42", 11), Some(callback), notifier);
 
         assert!(retry(retry_event(), &model).is_err());
         assert_eq!(callback_count.load(Ordering::SeqCst), 1);
         assert_eq!(notifier_count.load(Ordering::SeqCst), 1);
-        assert_eq!(*order.lock().unwrap(), ["caller", "session"]);
+        assert_eq!(
+            *order.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            ["caller", "session"]
+        );
     }
 
     #[tokio::test]
     async fn diagnostic_callback_runs_once_and_preserves_its_future_result() {
         let directory = tempfile::tempdir().expect("temporary agent directory should exist");
-        let agent_dir = JsString::from(directory.path().to_string_lossy().into_owned());
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
         let logger = Arc::new(ProviderDiagnosticsLogger::new(&agent_dir, |_| {}));
         let model = model("openai-codex-responses", "openai-codex", "callback-model");
         let file = logger.file.clone();
@@ -750,7 +875,7 @@ mod tests {
     #[test]
     fn diagnostic_callback_preserves_synchronous_errors() {
         let directory = tempfile::tempdir().expect("temporary agent directory should exist");
-        let agent_dir = JsString::from(directory.path().to_string_lossy().into_owned());
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
         let logger = Arc::new(ProviderDiagnosticsLogger::new(&agent_dir, |_| {}));
         let callback_count = Arc::new(AtomicUsize::new(0));
         let callback_count_for_hook = Arc::clone(&callback_count);
@@ -768,6 +893,224 @@ mod tests {
             .is_err()
         );
         assert_eq!(callback_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn invalid_metadata_is_omitted_without_inventing_a_cause() {
+        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let context = context("session-42", 1);
+        let identity = ModelIdentity {
+            api: &model.api,
+            provider: &model.provider,
+            id: &model.id,
+        };
+        let event = ProviderDiagnosticEvent {
+            elapsed_ms: -1.0,
+            attempt: 0.0,
+            max_attempts: Some(f64::NAN),
+            http_status: Some(99.0),
+            retry_after_ms: Some(f64::INFINITY),
+            upstream_error_code: Some("access_token".to_owned()),
+            request_id: Some("line\nbreak".to_owned()),
+            ..error_event()
+        };
+        let line = serialize_error_record(&event, identity, &context).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({
+                "phase": "error",
+                "timestamp": 1_700_000_000_123_u64,
+                "provider": "openai-codex",
+                "model": "codex-model",
+                "sessionId": "session-42",
+                "logicalRequestNumber": 1,
+                "transport": "websocket-cached",
+                "failureKind": "api"
+            })
+        );
+    }
+
+    #[test]
+    fn identifiers_enforce_ascii_length_and_secret_sentinel_rules() {
+        for bad in [
+            "line\nbreak",
+            "line\rbreak",
+            "tab\tbreak",
+            "null\0byte",
+            "unicode\u{2028}break",
+            "Bearer-secret",
+            "sk-private",
+            "access_token",
+            "SECRET_SENTINEL",
+            "password",
+            "cookie",
+            "authorization",
+            "eyJhbGciOiJIUzI1NiJ9.payload",
+            "{\"token\":\"private\"}",
+            "",
+            " padded ",
+        ] {
+            assert_eq!(validated_identifier(bad, 128), None, "identifier: {bad:?}");
+        }
+        assert_eq!(validated_identifier(&"c".repeat(64), 64), Some("c".repeat(64)));
+        assert_eq!(validated_identifier(&"c".repeat(65), 64), None);
+        assert_eq!(validated_identifier(&"r".repeat(128), 128), Some("r".repeat(128)));
+        assert_eq!(validated_identifier(&"r".repeat(129), 128), None);
+        assert_eq!(
+            validated_identifier_js(&JsString::from("session-42"), 128),
+            Some("session-42".into())
+        );
+        assert_eq!(validated_identifier_js(&JsString::from("séssion"), 128), None);
+        assert_eq!(validated_identifier_js(&JsString::from(""), 128), None);
+    }
+
+    #[test]
+    fn all_supported_transports_and_failure_kinds_are_serialized() {
+        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let context = context("session-42", 1);
+        let identity = ModelIdentity {
+            api: &model.api,
+            provider: &model.provider,
+            id: &model.id,
+        };
+        for (transport, transport_name) in [
+            (ProviderDiagnosticTransport::Sse, "sse"),
+            (ProviderDiagnosticTransport::Websocket, "websocket"),
+            (ProviderDiagnosticTransport::WebsocketCached, "websocket-cached"),
+        ] {
+            for (failure_kind, failure_name) in [
+                (ProviderDiagnosticFailureKind::Api, "api"),
+                (ProviderDiagnosticFailureKind::Transport, "transport"),
+                (ProviderDiagnosticFailureKind::Protocol, "protocol"),
+                (ProviderDiagnosticFailureKind::Aborted, "aborted"),
+            ] {
+                let event = ProviderDiagnosticEvent {
+                    transport,
+                    failure_kind,
+                    ..error_event()
+                };
+                let line = serialize_error_record(&event, identity, &context).unwrap().unwrap();
+                let record: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(record["transport"], transport_name);
+                assert_eq!(record["failureKind"], failure_name);
+            }
+        }
+    }
+
+    #[test]
+    fn retry_serialization_never_copies_the_reason_or_model_headers() {
+        let mut model = model("openai-codex-responses", "openai-codex", "codex-model");
+        model.headers = Some(
+            [("Authorization".to_owned(), "MODEL_SECRET".into())]
+                .into_iter()
+                .collect(),
+        );
+        let context = context("session-42", 8);
+        let identity = ModelIdentity {
+            api: &model.api,
+            provider: &model.provider,
+            id: &model.id,
+        };
+        let mut event = retry_event();
+        event.reason = "Bearer PRIVATE_SECRET".into();
+        let line = serialize_retry_record(&event, identity, &context, 1_700_000_000_124.0)
+            .unwrap()
+            .unwrap();
+        assert!(!line.contains("SECRET"));
+        assert!(!line.contains("reason"));
+        assert!(!line.contains("headers"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({
+                "phase": "retry",
+                "timestamp": 1_700_000_000_124_u64,
+                "provider": "openai-codex",
+                "model": "codex-model",
+                "sessionId": "session-42",
+                "logicalRequestNumber": 8,
+                "attempt": 3,
+                "maxAttempts": 5,
+                "retryLayer": "provider",
+                "delayMs": 0.25
+            })
+        );
+    }
+
+    #[test]
+    fn logical_request_numbers_are_one_based_and_independent_of_attempts() {
+        let counter = AtomicU64::new(0);
+        let first = ProviderDiagnosticContext::for_next_request("session-42".into(), &counter);
+        let second = ProviderDiagnosticContext::for_next_request("session-42".into(), &counter);
+        assert_eq!(first.logical_request_number, 1);
+        assert_eq!(second.logical_request_number, 2);
+        assert_eq!(counter.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn unsupported_apis_create_no_directory_or_file() {
+        let directory = tempfile::tempdir().expect("temporary agent directory should exist");
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
+        let logger = ProviderDiagnosticsLogger::new(&agent_dir, |_| {});
+        let model = model("openai-completions", "openai", "gpt");
+        let context = context("session-42", 1);
+        logger.append_error(&error_event(), &model, &context);
+        logger.append_retry(&retry_event(), &model, &context);
+        assert!(!directory.path().join("logs").exists());
+    }
+
+    #[test]
+    fn logger_restores_private_modes_and_appends_repeatedly() {
+        let directory = tempfile::tempdir().expect("temporary agent directory should exist");
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
+        let logger = ProviderDiagnosticsLogger::new(&agent_dir, |_| {});
+        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let context = context("session-42", 9);
+        logger.append_error(&error_event(), &model, &context);
+        logger.append_error(&error_event(), &model, &context);
+        assert_eq!(fs::read_to_string(&logger.file).unwrap().lines().count(), 2);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(&logger.directory, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&logger.file, fs::Permissions::from_mode(0o644)).unwrap();
+            logger.append_error(&error_event(), &model, &context);
+            assert_eq!(
+                fs::metadata(&logger.directory).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(fs::metadata(&logger.file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::read_to_string(&logger.file).unwrap().lines().count(), 3);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_denied_destination_warns_once_without_leaking_paths() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("temporary agent directory should exist");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
+        let warnings = Arc::new(Mutex::new(Vec::new()));
+        let warnings_for_logger = Arc::clone(&warnings);
+        let logger = ProviderDiagnosticsLogger::new(&agent_dir, move |warning| {
+            warnings_for_logger
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(warning.to_owned());
+        });
+        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let context = context("session-42", 1);
+        logger.append_error(&error_event(), &model, &context);
+        logger.append_retry(&retry_event(), &model, &context);
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            *warnings.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            ["Provider diagnostics could not be written."]
+        );
+        assert!(!directory.path().join("logs").exists());
     }
 
     fn source_oracle(request: Value) -> Value {
@@ -793,7 +1136,9 @@ mod tests {
             .expect("git should verify the pinned TypeScript source");
         assert!(actual_commit.status.success(), "git rev-parse must succeed");
         assert_eq!(
-            String::from_utf8_lossy(&actual_commit.stdout).trim(),
+            String::from_utf8(actual_commit.stdout)
+                .expect("git commit output must be UTF-8")
+                .trim(),
             expected_commit,
             "TypeScript source must match the pinned commit"
         );
@@ -813,7 +1158,7 @@ mod tests {
         assert!(
             output.status.success(),
             "pinned TypeScript oracle failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8(output.stderr).expect("oracle stderr must be UTF-8")
         );
         serde_json::from_slice(&output.stdout).expect("oracle response should be valid JSON")
     }
