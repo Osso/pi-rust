@@ -6,6 +6,8 @@ use pi_js_compat::{
     js_json::{self, JsString, JsValue},
 };
 
+pub(super) const CONTINUE_AFTER_REWRITE_PROMPT: &str = "[Your context was compacted. What precedes this is a summary plus the most recent messages, ending with the tool result you were waiting for. Continue the task from there.]";
+
 pub(super) struct Prompt {
     pub text: JsString,
     pub blocks: Vec<JsValue>,
@@ -13,6 +15,9 @@ pub(super) struct Prompt {
 impl Prompt {
     pub fn has_images(&self) -> bool {
         self.blocks.iter().any(|b| string(b, "type") == "image")
+    }
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.blocks.is_empty()
     }
     pub fn into_content(self) -> JsValue {
         if self.has_images() {
@@ -28,6 +33,17 @@ impl Prompt {
             ("text", JsValue::String(text)),
         ])])
     }
+}
+pub(super) fn quota_retry_content(context: &Context) -> Result<JsValue, CallbackError> {
+    let prompt = extract(context)?;
+    if prompt.is_empty() {
+        return Ok(Prompt {
+            text: CONTINUE_AFTER_REWRITE_PROMPT.into(),
+            blocks: Vec::new(),
+        }
+        .into_content());
+    }
+    Ok(prompt.into_content())
 }
 pub(super) fn turn_contents(context: &Context) -> Result<Vec<JsValue>, CallbackError> {
     let mut start = context.messages.len();
