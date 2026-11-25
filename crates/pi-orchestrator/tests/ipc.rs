@@ -277,7 +277,7 @@ async fn frozen_ts_client_to_rust_server() {
     server.close().await;
 }
 #[tokio::test]
-async fn rust_client_to_frozen_ts_server_pins_approved_coalesced_discrepancy() {
+async fn rust_client_to_frozen_ts_server_drains_coalesced_frames_at_pin() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orchestrator.sock");
@@ -315,13 +315,10 @@ async fn rust_client_to_frozen_ts_server_pins_approved_coalesced_discrepancy() {
             json!({"type":"rpc_ready","ok":true,"instance":{"id":"i"}})
         );
         line.clear();
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(40), reader.read_line(&mut line))
-                .await
-                .is_err()
-        );
-        write.write_all(b"\n").await.unwrap();
-        reader.read_line(&mut line).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), reader.read_line(&mut line))
+            .await
+            .expect("pinned server drains buffered stream commands")
+            .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&line).unwrap(),
             json!({"type":"response","command":"get_state","success":true,"id":"one"})
