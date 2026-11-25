@@ -617,6 +617,22 @@ impl SessionList {
             .max(0);
     }
 
+    fn request_archive_for_selected_session(&self) {
+        let Some(selected) = self.selected_node() else {
+            return;
+        };
+        let path = selected.session.path.clone();
+        if self.is_current_session_path(&path) {
+            if let Some(on_error) = &self.callbacks.on_error {
+                on_error("Cannot archive the active session".into());
+            }
+            return;
+        }
+        if let Some(callback) = &self.callbacks.on_archive_session {
+            callback(path);
+        }
+    }
+
     fn start_delete_confirmation_for_selected_session(&mut self) {
         let Some(selected) = self.selected_node() else {
             return;
@@ -697,16 +713,7 @@ impl SessionList {
             return;
         }
         if keybindings.matches(key_data, "app.session.archive") {
-            if let Some(selected) = self.selected_node() {
-                let path = selected.session.path.clone();
-                if self.is_current_session_path(&path) {
-                    if let Some(on_error) = &self.callbacks.on_error {
-                        on_error("Cannot archive the active session".into());
-                    }
-                } else if let Some(callback) = &self.callbacks.on_archive_session {
-                    callback(path);
-                }
-            }
+            self.request_archive_for_selected_session();
             return;
         }
         if keybindings.matches(key_data, "app.session.delete") {
