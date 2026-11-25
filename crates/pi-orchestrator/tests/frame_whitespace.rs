@@ -39,7 +39,7 @@ impl RpcStream for EchoStream {
     fn close(&self) {}
 }
 fn frame(character: char) -> String {
-    format!("{character}{{\"type\":\"response\",\"id\":\"w\",\"success\":true}}{character}\n")
+    format!("{character}{{\"type\":\"response\",\"id\":\"w\",\"ok\":true,\"success\":true}}{character}\n")
 }
 async fn server_response(path: &Path, frame: &str, streaming: bool) -> Value {
     let socket = tokio::net::UnixStream::connect(path).await.unwrap();

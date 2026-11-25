@@ -97,8 +97,11 @@ async fn cli_one_shot_request_outputs_match_frozen() {
     use std::sync::Arc;
     struct Echo;
     impl IpcRequestHandler for Echo {
-        fn handle(&self, request: Value) -> pi_ai::request::BoxFuture<'_, Result<Value, JsString>> {
-            Box::pin(async move { Ok(request) })
+        fn handle(&self, mut request: Value) -> pi_ai::request::BoxFuture<'_, Result<Value, JsString>> {
+            Box::pin(async move {
+                request["ok"] = json!(true);
+                Ok(request)
+            })
         }
         fn open_rpc_stream(&self, _id: &JsString, _callback: OnMessage) -> Option<Arc<dyn RpcStream>> {
             None
