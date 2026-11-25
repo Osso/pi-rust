@@ -1,7 +1,7 @@
 use pi_ai::request::BoxFuture;
 use pi_js_compat::{
     js_json as json,
-    js_json::{JsString, JsValue as Value, encode_node_utf8},
+    js_json::{JsString, JsValue as Value},
 };
 use pi_orchestrator::{
     ipc::{
@@ -55,7 +55,7 @@ async fn run_frozen_protocol_oracle(root: &Path, source: &Path, frames: &[String
         .stdin
         .take()
         .unwrap()
-        .write_all(encode_node_utf8(&pi_js_compat::js_json::stringify_lossless(&input)).as_bytes())
+        .write_all(pi_js_compat::js_json::stringify_lossless(&input).as_bytes())
         .await
         .unwrap();
     let output = child.wait_with_output().await.unwrap();
