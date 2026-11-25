@@ -58,12 +58,8 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
 
 ## Evidence
 
-- `cargo test -p pi-coding-agent-core provider_diagnostics::tests`: 15 passed.
-- `cargo test -p pi-coding-agent --test sdk sdk_provider_diagnostics`: 4 passed.
-- Session-retry frozen SDK comparison: 1 passed; log
-  `/tmp/pi-rust-repin2/settings-perm/session-retry-sdk-3.log`.
-- `cargo clippy -p pi-coding-agent-core --all-targets -- -D warnings`: passed.
-- `cargo clippy -p pi-coding-agent --all-targets -- -D warnings`: passed.
-- Logs: `/tmp/pi-rust-repin2/settings-perm/provider-tests-final.log`,
-  `provider-sdk-tests-final.log`, `provider-clippy-core-3.log`,
-  `provider-clippy-pi-ai-final.log`, and `provider-clippy-coding-agent-final.log`.
+- `cargo test -p pi-coding-agent-core provider_diagnostics::tests`: 16 passed.
+- `cargo test -p pi-coding-agent --test sdk sdk_provider_diagnostics`: 4 passed, including the pinned session-retry comparison.
+- The SDK provider-diagnostics test was rerun after narrowing retained request state to `api`, `provider`, `id`, and context. Logs: `/tmp/pi-rust-repin2/settings-perm/provider-diagnostics-tests-identity-final.log` and `provider-diagnostics-sdk-identity-final.log`.
+- `cargo clippy -p pi-coding-agent-core --all-targets -- -D warnings` and the matching `pi-coding-agent` command pass after that change.
+- Earlier module, SDK, and serializer-oracle logs remain under `/tmp/pi-rust-repin2/settings-perm/provider-*-final.log`.
