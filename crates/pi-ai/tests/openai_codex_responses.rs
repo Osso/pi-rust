@@ -281,10 +281,147 @@ async fn reports_sse_http_retries_through_on_retry() {
     assert_eq!(fetch.requests().len(), 2);
     let retries = retries.lock().unwrap();
     assert_eq!(retries.len(), 1);
-    assert_eq!(retries[0].attempt, 1.0);
+    assert_eq!(retries[0].attempt, 2.0);
     assert_eq!(retries[0].max_attempts, Some(2.0));
     assert_eq!(retries[0].delay_ms, Some(0.0));
     assert_eq!(retries[0].reason, "HTTP 500");
+}
+
+#[tokio::test]
+async fn preserves_final_sse_http_retry_after_on_assistant_error() {
+    for (header_value, expected_retry_after_ms) in [("1500", 1500.0), ("0", 0.0)] {
+        let fetch = RecordingFetch::new(vec![
+            ScriptedResponse::json(403, r#"{"error":{"message":"permanent provider rejection"}}"#)
+                .with_header("retry-after-ms", header_value),
+        ]);
+
+        let (_, result) = collect(stream(model(), context(), options(fetch.clone(), Transport::Sse))).await;
+
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(result.retry_after_ms, Some(expected_retry_after_ms));
+        assert_eq!(fetch.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn parses_retry_delay_from_final_sse_error_message() {
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(
+        403,
+        r#"{"error":{"message":"Please try again in 2s."}}"#,
+    )]);
+
+    let (_, result) = collect(stream(model(), context(), options(fetch, Transport::Sse))).await;
+
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(result.retry_after_ms, Some(2000.0));
+}
+
+#[tokio::test]
+async fn diagnostic_callback_rejection_does_not_change_provider_failure() {
+    let response = || {
+        RecordingFetch::new(vec![ScriptedResponse::json(
+            403,
+            r#"{"error":{"message":"permanent provider rejection"}}"#,
+        )])
+    };
+    let (_, baseline) = collect(stream(model(), context(), options(response(), Transport::Sse))).await;
+
+    let fetch = response();
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    let callback_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = callback_ran.clone();
+    let callback: pi_ai::request::OnDiagnostic = Arc::new(move |_event, _model| {
+        let observed = observed.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(CallbackError::new("private observer failure"))
+        });
+        Ok(future)
+    });
+    opts.stream.on_diagnostic = Some(callback);
+    let (_, actual) = collect(stream(model(), context(), opts)).await;
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !callback_ran.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("diagnostic callback runs");
+    let sync_fetch = response();
+    let mut sync_opts = options(sync_fetch.clone(), Transport::Sse);
+    let sync_callback: pi_ai::request::OnDiagnostic =
+        Arc::new(|_event, _model| Err(CallbackError::new("private synchronous observer failure")));
+    sync_opts.stream.on_diagnostic = Some(sync_callback);
+    let (_, sync_actual) = collect(stream(model(), context(), sync_opts)).await;
+
+    assert_eq!(actual.stop_reason, baseline.stop_reason);
+    assert_eq!(sync_actual.stop_reason, baseline.stop_reason);
+    assert_eq!(actual.error_message, baseline.error_message);
+    assert_eq!(sync_actual.error_message, baseline.error_message);
+    assert_eq!(actual.content, baseline.content);
+    assert_eq!(actual.usage, baseline.usage);
+    assert!(!actual.error_message.unwrap().contains("private observer failure"));
+    assert_eq!(fetch.requests().len(), 1);
+    assert_eq!(sync_fetch.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn diagnostic_marks_aborted_attempts_but_skips_pre_request_failures() {
+    let controller = pi_js_compat::abort::AbortController::new();
+    let fetch = RecordingFetch::with_abort_after_chunks(
+        vec![ScriptedResponse::sse(&[&text_sse("completed", None)])],
+        0,
+        controller.clone(),
+    );
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    opts.stream.request.signal = Some(controller.signal());
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    opts.stream.on_diagnostic = Some(Arc::new(move |event, _model| {
+        let sender = sender.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            sender
+                .send(event)
+                .map_err(|_| CallbackError::new("diagnostic receiver closed"))
+        });
+        Ok(future)
+    }));
+
+    let (_, aborted) = collect(stream(model(), context(), opts)).await;
+    let diagnostic = tokio::time::timeout(std::time::Duration::from_secs(1), received.recv())
+        .await
+        .expect("aborted attempt diagnostic arrives")
+        .expect("aborted attempt diagnostic");
+    assert_eq!(aborted.stop_reason, StopReason::Aborted);
+    assert_eq!(diagnostic.failure_kind, pi_ai::ProviderDiagnosticFailureKind::Aborted);
+    assert_eq!(diagnostic.transport, pi_ai::ProviderDiagnosticTransport::Sse);
+    assert_eq!(diagnostic.attempt, 1.0);
+    assert_eq!(diagnostic.http_status, Some(200.0));
+    assert!(diagnostic.elapsed_ms >= 0.0);
+    assert!(received.try_recv().is_err());
+
+    let fetch = RecordingFetch::new(Vec::new());
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    opts.stream.request.api_key = None;
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let callback_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = callback_called.clone();
+    opts.stream.on_diagnostic = Some(Arc::new(move |event, _model| {
+        observed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let sender = sender.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            sender
+                .send(event)
+                .map_err(|_| CallbackError::new("diagnostic receiver closed"))
+        });
+        Ok(future)
+    }));
+
+    let (_, invalid) = collect(stream(model(), context(), opts)).await;
+    assert_eq!(invalid.stop_reason, StopReason::Error);
+    assert!(!callback_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(received.try_recv().is_err());
+    assert!(fetch.requests().is_empty());
 }
 
 #[tokio::test]
@@ -304,8 +441,8 @@ async fn extracts_account_id_from_unpadded_jwt_payload() {
 }
 
 #[tokio::test]
-async fn empty_retry_after_ms_header_retries_immediately() {
-    // `Number("")` is 0, so the source retries with a zero delay.
+async fn empty_retry_after_ms_header_uses_exponential_backoff() {
+    // Blank values are ignored; without a fallback header, the first retry uses the base delay.
     let fetch = RecordingFetch::new(vec![
         ScriptedResponse::json(500, "server error").with_header("retry-after-ms", ""),
         sse_response(&text_sse("completed", None)),
@@ -322,7 +459,7 @@ async fn empty_retry_after_ms_header_retries_immediately() {
     let (_, result) = collect(stream(model(), context(), opts)).await;
 
     assert_eq!(result.stop_reason, StopReason::Stop);
-    assert_eq!(retries.lock().unwrap()[0].delay_ms, Some(0.0));
+    assert_eq!(retries.lock().unwrap()[0].delay_ms, Some(1000.0));
 }
 
 #[tokio::test]
@@ -433,7 +570,7 @@ async fn abort_mid_stream_stops_after_delivered_delta() {
 }
 
 #[tokio::test]
-async fn uses_raw_session_headers_and_keeps_affinity_for_cache_retention_none() {
+async fn raw_session_headers_and_cache_retention_none_match_frozen_behavior() {
     let fetch = RecordingFetch::new(vec![
         sse_response(&text_sse("completed", None)),
         sse_response(&text_sse("completed", None)),
@@ -452,9 +589,9 @@ async fn uses_raw_session_headers_and_keeps_affinity_for_cache_retention_none() 
     assert_eq!(header(&requests[0], "session-id"), Some(long_session.as_str()));
     assert_eq!(header(&requests[0], "x-client-request-id"), Some(long_session.as_str()));
     assert_eq!(decode_body(&requests[0])["prompt_cache_key"], "x".repeat(64));
-    assert_eq!(header(&requests[1], "session-id"), Some("one-off-summary"));
-    assert_eq!(header(&requests[1], "x-client-request-id"), Some("one-off-summary"));
-    assert_eq!(decode_body(&requests[1])["prompt_cache_key"], "one-off-summary");
+    assert_eq!(header(&requests[1], "session-id"), None);
+    assert_eq!(header(&requests[1], "x-client-request-id"), None);
+    assert!(decode_body(&requests[1]).get("prompt_cache_key").is_none());
 }
 
 #[tokio::test]
@@ -1074,7 +1211,7 @@ async fn websocket_reconnects_once_when_connection_limit_is_reached() {
     assert_eq!(server.records.connections.lock().unwrap().len(), 2);
     let retries = retries.lock().unwrap();
     assert_eq!(retries.len(), 1);
-    assert_eq!(retries[0].attempt, 1.0);
+    assert_eq!(retries[0].attempt, 2.0);
     assert_eq!(retries[0].reason, "WebSocket connection limit reached, reconnecting");
     close_openai_codex_websocket_sessions(Some(&"ws-limit".into()));
     reset_openai_codex_websocket_debug_stats(Some(&"ws-limit".into()));
@@ -1160,27 +1297,70 @@ async fn websocket_reports_missing_cached_continuation_without_an_old_only_retry
 }
 
 #[tokio::test]
-async fn websocket_reuses_session_when_cache_retention_is_none() {
+async fn websocket_cache_retention_none_uses_one_shot_connection() {
+    let session_id = "one-off-summary";
     let fetch = RecordingFetch::new(Vec::new());
-    let server = start_ws_server(Arc::new(|_, _| completed_event("resp", Some("ok"), None))).await;
-    let mut opts = ws_options(
-        fetch.clone(),
-        Transport::Auto,
-        Some("one-off-summary"),
-        &mock_token("acc_test"),
+    let server = start_ws_server(Arc::new(|connection, frame| {
+        completed_event(&format!("resp_{connection}_{frame}"), Some("reply"), None)
+    }))
+    .await;
+    let token = mock_token("acc_test");
+    let first_context = context();
+    let first = collect(stream(
+        ws_model(&server.url),
+        first_context.clone(),
+        ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token),
+    ))
+    .await
+    .1;
+
+    let summary_context = serde_json::from_value(json!({
+        "systemPrompt": "Summarize.",
+        "messages": [{"role": "user", "content": "conversation text", "timestamp": 2}]
+    }))
+    .expect("summary context");
+    let mut one_shot_options = ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token);
+    one_shot_options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    collect(stream(ws_model(&server.url), summary_context, one_shot_options)).await;
+
+    let mut final_context = first_context;
+    final_context
+        .messages
+        .push(pi_ai::types::Message::Assistant(Box::new(first)));
+    final_context.messages.push(
+        serde_json::from_value(json!({"role": "user", "content": "Now finish", "timestamp": 3}))
+            .expect("final user message"),
     );
-    opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    collect(stream(
+        ws_model(&server.url),
+        final_context,
+        ws_options(fetch, Transport::WebsocketCached, Some(session_id), &token),
+    ))
+    .await;
 
-    collect(stream(ws_model(&server.url), context(), opts.clone())).await;
-    collect(stream(ws_model(&server.url), context(), opts)).await;
+    let connections = server.records.connections.lock().unwrap();
+    assert_eq!(connections.len(), 2);
+    assert_eq!(connections[0].frames.len(), 2);
+    assert_eq!(connections[1].frames.len(), 1);
+    assert_eq!(connections[0].frames[0]["prompt_cache_key"], session_id);
+    assert_eq!(connections[0].frames[1]["previous_response_id"], "resp_0_0");
+    assert_eq!(connections[0].frames[1]["input"][0]["content"][0]["text"], "Now finish");
+    assert!(connections[1].frames[0].get("prompt_cache_key").is_none());
+    assert_eq!(connections[1].frames[0]["input"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        connections[1].frames[0]["input"][0]["content"][0]["text"],
+        "conversation text"
+    );
+    let one_shot_request_id = connections[1]
+        .headers
+        .get("x-client-request-id")
+        .expect("one-shot request ID");
+    assert_ne!(one_shot_request_id, session_id);
+    assert_eq!(connections[1].headers.get("session-id"), Some(one_shot_request_id));
+    drop(connections);
 
-    assert_eq!(server.records.connections.lock().unwrap().len(), 1);
-    let stats = get_openai_codex_websocket_debug_stats(&"one-off-summary".into()).unwrap();
-    assert_eq!(stats.requests, 2);
-    assert_eq!(stats.connections_created, 1);
-    assert_eq!(stats.connections_reused, 1);
-    close_openai_codex_websocket_sessions(Some(&"one-off-summary".into()));
-    reset_openai_codex_websocket_debug_stats(Some(&"one-off-summary".into()));
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
 }
 #[tokio::test]
 async fn response_done_is_normalized_to_completed() {
@@ -1302,7 +1482,7 @@ async fn sends_native_websocket_pings_while_waiting() {
 }
 
 #[tokio::test]
-async fn explicit_null_thinking_level_map_falls_back_to_logical_effort() {
+async fn explicit_null_off_effort_omits_reasoning() {
     let fetch = RecordingFetch::new(vec![sse_response(&text_sse("completed", None))]);
     let mut opts = options(fetch.clone(), Transport::Sse);
     opts.reasoning_effort = Some(CodexReasoningEffort::None);
@@ -1311,10 +1491,8 @@ async fn explicit_null_thinking_level_map_falls_back_to_logical_effort() {
 
     collect(stream(model, context(), opts)).await;
 
-    assert_eq!(
-        decode_body(&fetch.requests()[0])["reasoning"],
-        json!({"effort": "none", "summary": "auto"})
-    );
+    let body = decode_body(&fetch.requests()[0]);
+    assert!(body.get("reasoning").is_none());
 }
 
 #[tokio::test]

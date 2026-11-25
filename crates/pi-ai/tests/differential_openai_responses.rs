@@ -161,6 +161,7 @@ fn stream_options(stream: &Value, extra: &Value, fetch: Arc<dyn Fetch>, signal: 
         session_id: (stream.get("sessionId").and_then(Value::as_str).map(str::to_owned))
             .map(pi_js_compat::js_json::JsString::from),
         on_retry: None,
+        on_diagnostic: None,
         websocket_connect_timeout_ms: stream.get("websocketConnectTimeoutMs").and_then(Value::as_f64),
         metadata: stream
             .get("metadata")

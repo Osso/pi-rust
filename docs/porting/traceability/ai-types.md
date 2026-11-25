@@ -19,7 +19,9 @@ The successor also retired the unused old-only ThinkingFormat::Baseten variant (
 
 VERIFIED — `AssistantMessage.retryAfterMs` is carried as `retry_after_ms`, omitted when absent, and serialized as the same JSON number; `assistant_retry_after_round_trips_and_is_omitted_when_absent` proves the boundary. VERIFIED — `OpenAIResponsesCompat.openRouterRouting` is retained by the existing compat raw-value authority and forwarded as the Responses request `provider` field; the frozen `responses_options_match_frozen_selection_empty_session_and_sdk_retry` scenario 209 proves the request body. VERIFIED — `ToolCall.argumentsError` is carried as `arguments_error`; `types::tool_call_argument_error_round_trips` proves its wire shape, and the parser differential proves its source-produced values.
 
-INCOMPLETE — `ProviderDiagnosticEvent` and `StreamOptions.onDiagnostic` from the current source delta still need a Rust mapping and proof. `Transport` already exists in Rust; `ToolCall.arguments` and tool-result details already use lossless JSON carriers, so their TypeScript annotation changes do not require runtime behavior. The `ai/src/types.ts` coverage row remains partial until the remaining public type delta is audited.
+## Re-pin delta (2026-11-24)
+
+VERIFIED — `ProviderDiagnosticEvent` is represented by public Rust failure-kind/transport enums and a struct with the source's optional metadata and numeric fields. `types::frozen_public_type_witness_round_trips_all_record_families` round-trips its public JSON shape. VERIFIED — `StreamOptions.onDiagnostic` is represented as `request::OnDiagnostic`; current-pin Codex and simple-stream differentials prove callback delivery, and native tests prove immediate/future callback errors do not change provider results. VERIFIED — the full public type re-pin delta is now represented; the coverage row is `done`. See [provider diagnostic traceability](openai-codex-diagnostics.md). `Transport` already existed in Rust; `ToolCall.arguments` and tool-result details already use lossless JSON carriers, so their TypeScript annotation changes do not require runtime behavior.
 
 ## Existing behavioral and wire proof
 

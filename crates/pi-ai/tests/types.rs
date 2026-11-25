@@ -421,6 +421,7 @@ fn frozen_public_type_witness_round_trips_all_record_families() {
     check!("context", pi_ai::Context);
     check!("response", pi_ai::ProviderResponse);
     check!("retry", pi_ai::ProviderRetryEvent);
+    check!("providerDiagnostic", pi_ai::ProviderDiagnosticEvent);
     check!("signature", pi_ai::TextSignatureV1);
     check!("events", Vec<pi_ai::AssistantMessageEvent>);
 }

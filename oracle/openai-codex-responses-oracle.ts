@@ -122,7 +122,8 @@ function model(
 		api: "openai-codex-responses",
 		provider: "openai-codex",
 		baseUrl,
-		reasoning: true,
+		// Keep common-pin request fixtures outside the current-pin default-Off delta.
+		reasoning: false,
 		input: ["text"],
 		cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.25 },
 		contextWindow: 400000,
