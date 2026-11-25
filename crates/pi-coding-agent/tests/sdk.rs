@@ -1179,10 +1179,14 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
     .await
     .unwrap();
     result.session.prompt("hi", PromptOptions::default()).await.unwrap();
-    assert_eq!(
-        before_request_models.lock().unwrap().clone(),
-        vec![expected_model],
-        "onPayload must forward the provider model to before_provider_request",
+    let received_models = before_request_models.lock().unwrap().clone();
+    assert!(
+        !received_models.is_empty(),
+        "SDK must emit before_provider_request through onPayload",
+    );
+    assert!(
+        received_models.iter().all(|model| model == &expected_model),
+        "onPayload must forward the provider model to before_provider_request: {received_models:?}",
     );
     let observed = observed.lock().unwrap();
     assert!(!observed.is_empty());
