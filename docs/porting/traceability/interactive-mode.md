@@ -28,7 +28,7 @@ Frozen tool-output expansion toggles loaded resources, chat, and pending message
 
 ## Re-pin 258073c32: autocomplete command shadowing
 
-Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; verification is pending.
+Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; VERIFIED: it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/autocomplete-shadow-test.log`.
 
 ## Re-pin 258073c32: live bash expansion
 
@@ -37,6 +37,10 @@ Frozen interactive mode applies the current tool-output expansion state when it 
 ## Re-pin 258073c32: queued input during interrupt
 
 Frozen interactive mode passes ordinary queued steering/follow-up messages to `session.interrupt`, which preserves their text and image blocks. Rust no longer clears those queues into text-only editor content first; it clears only the separate compaction queue and lets `AgentSession::interrupt` rebuild the input. `interrupt_keeps_queued_images_until_session_repackages_input` preserves an image-only follow-up during a blocked run (1/1) at `/tmp/pi-rust-repin2/interactive2/interrupt-queued-images-test.log`.
+
+## Re-pin 258073c32: custom extension overlay ownership
+
+VERIFIED: frozen `showExtensionCustom` removes the registered overlay handle, not whichever overlay is currently on top; reset closes registered custom overlays newest first and preserves unrelated overlays (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:1954–1958, 2451–2479`). Rust now registers each mounted custom overlay with its component, removes the exact registration on `Done`, and drains registrations newest first on reset. The reset test proves two custom overlays are removed and disposed once while an unrelated overlay stays open; late `Done` does not dispose again. The completion test proves `Done` removes its own overlay while a newer unrelated overlay remains. `reset_extension_ui_removes_custom_overlays_and_preserves_other_overlays` and `extension_ui_done_removes_its_overlay_without_closing_a_newer_overlay` pass 1/1 each; logs: `/tmp/pi-rust-repin2/interactive2/extension-overlay-reset-green.log`, `/tmp/pi-rust-repin2/interactive2/extension-overlay-done-green.log`. The rejected-factory test also proves a later `Done` does not close an unrelated overlay: `/tmp/pi-rust-repin2/interactive2/extension-overlay-rejected-done-green.log`.
 
 ## Whole-module closure (2026-10-25)
 

@@ -2754,6 +2754,11 @@ struct MountedHeader {
     set_expanded: Option<HeaderExpansionHandler>,
 }
 
+struct ExtensionOverlayRegistration {
+    overlay: Rc<RefCell<Option<OverlayHandle>>>,
+    component: Rc<RefCell<Option<std::rc::Weak<dyn ExtensionUiComponent>>>>,
+}
+
 #[derive(Clone)]
 struct LiveCompactionDisplay {
     entry_id: JsString,
@@ -2820,6 +2825,7 @@ pub struct InteractiveMode {
     completed_tool_timings: RefCell<IndexMap<JsString, (f64, f64)>>,
     extension_widgets_above: RefCell<IndexMap<JsString, ExtensionWidget>>,
     extension_widgets_below: RefCell<IndexMap<JsString, ExtensionWidget>>,
+    extension_overlays: RefCell<Vec<ExtensionOverlayRegistration>>,
     on_input_callback: RefCell<Option<InputCallback>>,
     last_status_spacer: RefCell<Option<ComponentRef>>,
     last_status_text: RefCell<Option<ComponentRef>>,
@@ -3160,6 +3166,7 @@ impl InteractiveMode {
             completed_tool_timings: RefCell::new(IndexMap::new()),
             extension_widgets_above: RefCell::new(IndexMap::new()),
             extension_widgets_below: RefCell::new(IndexMap::new()),
+            extension_overlays: RefCell::new(Vec::new()),
             on_input_callback: RefCell::new(None),
             last_status_spacer: RefCell::new(None),
             last_status_text: RefCell::new(None),
@@ -9263,7 +9270,7 @@ impl InteractiveMode {
 
     fn reset_extension_ui(&self) -> Result<(), CallbackError> {
         self.restore_editor();
-        self.ui.hide_overlay();
+        self.clear_extension_overlays();
         self.clear_extension_terminal_input_listeners();
         self.set_extension_footer(None);
         self.set_default_extension_footer(None);
@@ -9281,6 +9288,42 @@ impl InteractiveMode {
         self.set_working_indicator(None);
         *self.hidden_thinking_label.borrow_mut() = "Thinking...".into();
         Ok(())
+    }
+
+    fn close_extension_overlay(&self, overlay: &Rc<RefCell<Option<OverlayHandle>>>) {
+        let registration = {
+            let mut registrations = self.extension_overlays.borrow_mut();
+            let Some(index) = registrations
+                .iter()
+                .position(|registration| Rc::ptr_eq(&registration.overlay, overlay))
+            else {
+                return;
+            };
+            registrations.remove(index)
+        };
+        Self::dispose_extension_overlay(registration);
+    }
+
+    fn clear_extension_overlays(&self) {
+        let registrations = std::mem::take(&mut *self.extension_overlays.borrow_mut());
+        for registration in registrations.into_iter().rev() {
+            Self::dispose_extension_overlay(registration);
+        }
+    }
+
+    fn dispose_extension_overlay(registration: ExtensionOverlayRegistration) {
+        let component = registration
+            .component
+            .borrow()
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade);
+        let overlay = registration.overlay.borrow_mut().take();
+        if let Some(overlay) = overlay {
+            overlay.hide();
+        }
+        if let Some(component) = component {
+            component.dispose();
+        }
     }
 
     async fn rebind_current_session(self: &Rc<Self>, render_before_bind: bool) -> Result<(), CallbackError> {
@@ -12329,6 +12372,8 @@ impl InteractiveMode {
         let done_respond = Arc::clone(&respond);
         let component_slot = Rc::new(RefCell::new(None::<std::rc::Weak<dyn ExtensionUiComponent>>));
         let done_component = Rc::clone(&component_slot);
+        let overlay_handle_slot = Rc::new(RefCell::new(None));
+        let done_overlay_handle_slot = Rc::clone(&overlay_handle_slot);
         let mode = self.ui_id.get();
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
         let restore_slot = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
@@ -12349,22 +12394,22 @@ impl InteractiveMode {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             let component = done_component.borrow().as_ref().and_then(std::rc::Weak::upgrade);
-            with_mode(mode, |mode| {
-                if overlay {
-                    mode.ui.hide_overlay();
-                } else {
+            if overlay {
+                with_mode(mode, |mode| mode.close_extension_overlay(&done_overlay_handle_slot));
+            } else {
+                with_mode(mode, |mode| {
                     mode.editor()
                         .borrow_mut()
                         .set_text(&done_text)
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                     done_restore_slot();
+                });
+                if let Some(component) = component {
+                    component.dispose();
                 }
-            });
+            }
             if let Some(respond) = respond {
                 let _ = respond.send(Ok(value));
-            }
-            if let Some(component) = component {
-                component.dispose();
             }
         }));
         let pending = match factory(context, done) {
@@ -12386,7 +12431,7 @@ impl InteractiveMode {
             match result {
                 Ok(inner) => {
                     with_mode(mode, |mode| {
-                        mode.mount_extension_custom(inner.into(), options, component_slot)
+                        mode.mount_extension_custom(inner.into(), options, component_slot, overlay_handle_slot)
                     });
                 }
                 Err(error) => {
@@ -12413,6 +12458,7 @@ impl InteractiveMode {
         inner: Rc<dyn ExtensionUiComponent>,
         options: Option<ExtensionUiCustomOptions>,
         component_slot: Rc<RefCell<Option<std::rc::Weak<dyn ExtensionUiComponent>>>>,
+        overlay_handle_slot: Rc<RefCell<Option<OverlayHandle>>>,
     ) {
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
         *component_slot.borrow_mut() = Some(Rc::downgrade(&inner));
@@ -12437,9 +12483,14 @@ impl InteractiveMode {
             inner: Rc::clone(&inner),
         });
         if overlay {
-            let handle: Rc<dyn crate::core::extensions::ExtensionUiOverlayHandle> = Rc::new(InteractiveOverlayHandle(
-                self.ui.show_overlay(component_ref, overlay_options),
-            ));
+            let overlay_handle = self.ui.show_overlay(component_ref, overlay_options);
+            *overlay_handle_slot.borrow_mut() = Some(overlay_handle.clone());
+            self.extension_overlays.borrow_mut().push(ExtensionOverlayRegistration {
+                overlay: overlay_handle_slot,
+                component: component_slot,
+            });
+            let handle: Rc<dyn crate::core::extensions::ExtensionUiOverlayHandle> =
+                Rc::new(InteractiveOverlayHandle(overlay_handle));
             inner.on_overlay_handle(Rc::clone(&handle));
             if let Some(on_handle) = options.and_then(|options| options.on_handle) {
                 on_handle(handle);
@@ -17216,6 +17267,18 @@ mod ui_tests {
 
     struct StaticWidget;
 
+    struct DisposableWidget(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl ExtensionUiComponent for DisposableWidget {
+        fn render(&self, _width: usize) -> Vec<JsString> {
+            vec![JsString::from("disposable widget")]
+        }
+
+        fn dispose(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     impl ExtensionUiComponent for StaticWidget {
         fn render(&self, _width: usize) -> Vec<JsString> {
             vec![JsString::from("custom widget")]
@@ -20132,7 +20195,7 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn extension_ui_retained_done_after_rejection_still_closes_once() {
+    async fn extension_ui_retained_done_after_rejection_preserves_unrelated_overlay() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
@@ -20165,17 +20228,26 @@ mod ui_tests {
                             .borrow_mut()
                             .set_text(&JsString::from("after rejection"))
                             .unwrap();
-                        if overlay {
-                            mode.extension_factory_context()
-                                .tui
-                                .show_overlay(Box::new(StaticWidget), None);
-                        }
+                        let unrelated = if overlay {
+                            Some(
+                                mode.extension_factory_context()
+                                    .tui
+                                    .show_overlay(Box::new(StaticWidget), None),
+                            )
+                        } else {
+                            None
+                        };
                         let done = retained.borrow().clone().unwrap();
                         done.call(None);
-                        assert!(
-                            !mode.ui.has_overlay_entries(),
-                            "Done after rejection still hides the top overlay"
+                        assert_eq!(
+                            mode.ui.has_overlay_entries(),
+                            overlay,
+                            "Done after rejection must preserve unrelated overlays"
                         );
+                        if let Some(unrelated) = unrelated {
+                            assert!(unrelated.is_focused());
+                            unrelated.hide();
+                        }
                         assert_eq!(
                             mode.editor().borrow().get_text().unwrap(),
                             if overlay { "after rejection" } else { "before" }
@@ -20272,6 +20344,106 @@ mod ui_tests {
                 mode.handle_ui_requests().await;
                 assert_eq!(result.await.unwrap(), Some(pi_js_compat::js_json!("closed first")));
                 assert!(!mode.ui.has_overlay_entries());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reset_extension_ui_removes_custom_overlays_and_preserves_other_overlays() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let unrelated = mode.ui.show_overlay(component(Text::new("unrelated", 1, 0)), None);
+                let disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let retained = Rc::new(RefCell::new(Vec::new()));
+
+                for _ in 0..2 {
+                    let (send, _receive) = tokio::sync::oneshot::channel();
+                    let disposed = disposals.clone();
+                    let retained_done = Rc::clone(&retained);
+                    mode.show_extension_custom(
+                        Rc::new(move |_, done| {
+                            retained_done.borrow_mut().push(done);
+                            crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                                disposed.clone(),
+                            )))
+                        }),
+                        Some(ExtensionUiCustomOptions {
+                            overlay: Some(true),
+                            ..Default::default()
+                        }),
+                        send,
+                    )
+                    .unwrap();
+                    tokio::task::yield_now().await;
+                }
+
+                assert!(!unrelated.is_focused());
+                assert!(mode.ui.has_overlay_entries());
+                mode.reset_extension_ui().unwrap();
+                assert!(mode.ui.has_overlay_entries(), "reset must preserve unrelated overlays");
+                unrelated.focus();
+                assert!(unrelated.is_focused(), "reset must preserve unrelated overlays");
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 2);
+                for done in retained.borrow().iter() {
+                    done.call(None);
+                }
+                assert_eq!(
+                    disposals.load(std::sync::atomic::Ordering::SeqCst),
+                    2,
+                    "late done must not dispose twice"
+                );
+                assert!(unrelated.is_focused(), "late done must not close unrelated overlays");
+                unrelated.hide();
+                assert!(
+                    !mode.ui.has_overlay_entries(),
+                    "reset must remove every extension overlay"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_ui_done_removes_its_overlay_without_closing_a_newer_overlay() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let retained = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let capture = Rc::clone(&retained);
+                let disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let disposed = disposals.clone();
+                let (send, receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(disposed.clone())))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(true),
+                        ..Default::default()
+                    }),
+                    send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+
+                let unrelated = mode
+                    .extension_factory_context()
+                    .tui
+                    .show_overlay(Box::new(StaticWidget), None);
+                assert!(unrelated.is_focused());
+                retained.borrow().as_ref().unwrap().call(None);
+                assert_eq!(receive.await.unwrap().unwrap(), None);
+                assert!(unrelated.is_focused(), "Done must remove its own overlay");
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
+                unrelated.hide();
+                assert!(
+                    !mode.ui.has_overlay_entries(),
+                    "the custom overlay must not remain underneath"
+                );
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
             })
             .await;
     }
