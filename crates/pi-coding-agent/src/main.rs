@@ -1786,7 +1786,9 @@ fn reject_invalid_standalone_worker_startup(args: &[String]) -> bool {
     if parsed.no_supervisor != Some(true) {
         return false;
     }
-    let requests_console = args.iter().any(|arg| arg == "--architect");
+    let requests_console = crate::cli::args::option_args(args)
+        .iter()
+        .any(|arg| arg == "--architect");
     let has_errors = parsed
         .diagnostics
         .iter()

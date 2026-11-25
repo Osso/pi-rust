@@ -1,7 +1,7 @@
 use pi_agent_core::harness::ThinkingLevel;
 use pi_coding_agent::cli::args::{
-    ApprovalPresetName, DiagnosticType, ExtensionFlag, ListModels, Mode, UnknownFlagValue, parse_args,
-    parse_thinking_level, print_help,
+    ApprovalPresetName, DiagnosticType, ExtensionFlag, ListModels, Mode, UnknownFlagValue,
+    is_terminal_export_invocation, option_args, parse_args, parse_thinking_level, print_help,
 };
 
 fn parse(values: &[&str]) -> pi_coding_agent::cli::args::Args {
@@ -42,6 +42,26 @@ fn parses_tools_and_extensions_as_metadata_commands() {
     let extensions = parse(&["extensions"]);
     assert_eq!(extensions.list_extensions, Some(true));
     assert!(extensions.messages.is_empty());
+}
+
+#[test]
+fn command_words_are_positional_after_messages_files_or_print() {
+    let message = parse(&["hello", "tools"]);
+    assert_eq!(message.list_tools, None);
+    assert_eq!(message.messages, messages(&["hello", "tools"]));
+
+    let file = parse(&["@README.md", "extensions"]);
+    assert_eq!(file.list_extensions, None);
+    assert_eq!(file.file_args, messages(&["@README.md"]));
+    assert_eq!(file.messages, messages(&["extensions"]));
+
+    let print = parse(&["--print", "tools"]);
+    assert_eq!(print.list_tools, None);
+    assert_eq!(print.messages, messages(&["tools"]));
+
+    let login = parse(&["hello", "login", "provider"]);
+    assert_eq!(login.login_provider, None);
+    assert_eq!(login.messages, messages(&["hello", "login", "provider"]));
 }
 
 #[test]
@@ -90,7 +110,7 @@ fn parses_print_flag_and_prompt_consumption() {
 
     let file = parse(&["-p", "@prompt.md"]);
     assert!(file.messages.is_empty());
-    assert_eq!(file.file_args, vec!["prompt.md".to_owned()]);
+    assert_eq!(file.file_args, vec!["@prompt.md".to_owned()]);
 }
 
 #[test]
@@ -144,7 +164,15 @@ fn parses_flags_with_values() {
     assert_eq!(parse(&["--mode", "json"]).mode, Some(Mode::Json));
     assert_eq!(parse(&["--mode", "rpc"]).mode, Some(Mode::Rpc));
     assert_eq!(parse(&["--mode", "text"]).mode, Some(Mode::Text));
-    assert_eq!(parse(&["--mode", "bogus"]).mode, None);
+    let invalid_mode = parse(&["--mode", "bogus"]);
+    assert_eq!(invalid_mode.mode, None);
+    assert_eq!(
+        invalid_mode.diagnostics,
+        vec![pi_coding_agent::cli::args::Diagnostic {
+            kind: DiagnosticType::Error,
+            message: "Invalid --mode value: bogus. Valid values: text, json, rpc".to_owned(),
+        }]
+    );
     assert_eq!(
         parse(&["--session", "/path/to/session.jsonl"]).session,
         Some("/path/to/session.jsonl".into())
@@ -168,6 +196,11 @@ fn parses_flags_with_values() {
         parse(&["--models", " gpt-4o , claude-sonnet "]).models,
         Some(messages(&["gpt-4o", "claude-sonnet"]))
     );
+    assert_eq!(
+        parse(&["--models", " ,  claude-sonnet ,, "]).models,
+        Some(messages(&["claude-sonnet"]))
+    );
+    assert_eq!(parse(&["--models", ", ,"]).models, Some(Vec::new()));
 }
 
 #[test]
@@ -383,14 +416,72 @@ fn parses_tool_flags() {
 }
 
 #[test]
+fn end_of_options_preserves_positional_tokens_and_file_prefixes() {
+    let parsed = parse(&["--help", "--", "--version", "tools", "@README.md", "-x"]);
+    assert_eq!(parsed.help, Some(true));
+    assert_eq!(parsed.version, None);
+    assert_eq!(parsed.list_tools, None);
+    assert_eq!(parsed.messages, messages(&["--version", "tools", "-x"]));
+    assert_eq!(parsed.file_args, messages(&["@README.md"]));
+
+    let args = vec!["--no-supervisor".to_owned(), "--".to_owned(), "--architect".to_owned()];
+    assert_eq!(option_args(&args), &["--no-supervisor"]);
+    assert_eq!(option_args(&["--architect".to_owned()]), &["--architect"]);
+}
+
+#[test]
+fn terminal_export_intent_comes_from_parsed_options() {
+    let invoked = parse(&["--export-columns", "80"]);
+    assert_eq!(invoked.terminal_export, Some(true));
+    assert!(is_terminal_export_invocation(&[
+        "--export-columns".to_owned(),
+        "80".to_owned()
+    ]));
+
+    let consumed = parse(&["--provider", "--export-terminal"]);
+    assert_eq!(consumed.provider.as_deref(), Some("--export-terminal"));
+    assert_eq!(consumed.terminal_export, None);
+    assert!(!is_terminal_export_invocation(&[
+        "--provider".to_owned(),
+        "--export-terminal".to_owned()
+    ]));
+
+    let equals = parse(&["--export-terminal=abc"]);
+    assert_eq!(equals.terminal_export, None);
+    assert!(!is_terminal_export_invocation(&["--export-terminal=abc".to_owned()]));
+}
+
+#[test]
+fn mode_errors_leave_dash_prefixed_values_for_normal_parsing() {
+    let parsed = parse(&["--mode", "--help"]);
+    assert_eq!(parsed.mode, None);
+    assert_eq!(parsed.help, Some(true));
+    assert_eq!(
+        parsed.diagnostics,
+        vec![pi_coding_agent::cli::args::Diagnostic {
+            kind: DiagnosticType::Error,
+            message: "--mode requires text, json, or rpc".to_owned(),
+        }]
+    );
+
+    let repeated = parse(&["--mode", "json", "--mode", "invalid"]);
+    assert_eq!(repeated.mode, Some(Mode::Json));
+    assert_eq!(repeated.diagnostics.len(), 1);
+    assert_eq!(
+        repeated.diagnostics[0].message,
+        "Invalid --mode value: invalid. Valid values: text, json, rpc"
+    );
+}
+
+#[test]
 fn parses_messages_files_and_unknown_flags() {
     assert_eq!(parse(&["hello", "world"]).messages, messages(&["hello", "world"]));
     assert_eq!(
         parse(&["@README.md", "@src/main.ts"]).file_args,
-        messages(&["README.md", "src/main.ts"])
+        messages(&["@README.md", "@src/main.ts"])
     );
     let mixed = parse(&["@file.txt", "explain this", "@image.png"]);
-    assert_eq!(mixed.file_args, messages(&["file.txt", "image.png"]));
+    assert_eq!(mixed.file_args, messages(&["@file.txt", "@image.png"]));
     assert_eq!(mixed.messages, messages(&["explain this"]));
 
     let unknown = parse(&["--unknown-flag", "message"]);
@@ -417,7 +508,7 @@ fn parses_messages_files_and_unknown_flags() {
         at_value.unknown_flags.get("unknown-flag"),
         Some(&UnknownFlagValue::Boolean(true))
     );
-    assert_eq!(at_value.file_args, messages(&["file"]));
+    assert_eq!(at_value.file_args, messages(&["@file"]));
 
     assert_eq!(
         parse(&["-z"]).diagnostics,
@@ -456,7 +547,7 @@ fn parses_complex_combinations() {
     assert_eq!(result.model.as_deref(), Some("claude-sonnet"));
     assert_eq!(result.print, Some(true));
     assert_eq!(result.thinking, Some(ThinkingLevel::High));
-    assert_eq!(result.file_args, messages(&["prompt.md"]));
+    assert_eq!(result.file_args, messages(&["@prompt.md"]));
     assert_eq!(result.messages, messages(&["Do the task"]));
 }
 

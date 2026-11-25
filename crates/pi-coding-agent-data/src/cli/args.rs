@@ -145,6 +145,7 @@ pub struct Args {
     pub no_extensions: Option<bool>,
     pub print: Option<bool>,
     pub export: Option<String>,
+    pub terminal_export: Option<bool>,
     pub export_terminal: Option<String>,
     pub export_columns: Option<u64>,
     pub no_skills: Option<bool>,
@@ -187,6 +188,12 @@ fn set_unknown_flag(unknown_flags: &mut IndexMap<String, UnknownFlagValue>, name
     unknown_flags.insert(name, value);
 }
 
+/// Arguments before `--`, which end option parsing.
+pub fn option_args(args: &[String]) -> &[String] {
+    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    &args[..end]
+}
+
 /// `parseArgs`.
 pub fn parse_args(args: &[String]) -> Args {
     let mut result = Args::default();
@@ -196,15 +203,35 @@ pub fn parse_args(args: &[String]) -> Args {
         let arg = arg.as_str();
         let next = args.get(index + 1).map(String::as_str);
         index += 1;
+        let is_command_position =
+            result.print != Some(true) && result.messages.is_empty() && result.file_args.is_empty();
 
         match arg {
+            "--" => {
+                for positional in args.iter().skip(index) {
+                    if positional.starts_with('@') {
+                        result.file_args.push(positional.clone());
+                    } else {
+                        result.messages.push(positional.clone());
+                    }
+                }
+                break;
+            }
             "--help" | "-h" => result.help = Some(true),
             "--version" | "-v" => result.version = Some(true),
-            "--mode" if next.is_some() => {
-                if let Some(mode) = Mode::parse(next.expect("guarded")) {
-                    result.mode = Some(mode);
+            "--mode" => {
+                if let Some(mode) = next.filter(|value| !value.starts_with('-')) {
+                    index += 1;
+                    if let Some(mode) = Mode::parse(mode) {
+                        result.mode = Some(mode);
+                    } else {
+                        result.diagnostics.push(error(format!(
+                            "Invalid --mode value: {mode}. Valid values: text, json, rpc"
+                        )));
+                    }
+                } else {
+                    result.diagnostics.push(error("--mode requires text, json, or rpc"));
                 }
-                index += 1;
             }
             "--continue" | "-c" => result.continue_session = Some(true),
             "--resume" | "-r" => result.resume = Some(true),
@@ -264,7 +291,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 None => result.diagnostics.push(error("--worktree requires a value")),
             },
             "--models" if next.is_some() => {
-                result.models = Some(split_comma_list(next.expect("guarded")));
+                result.models = Some(split_non_empty_list(next.expect("guarded")));
                 index += 1;
             }
             "--no-tools" | "-nt" => result.no_tools = Some(true),
@@ -319,6 +346,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 }
             }
             "--export-terminal" => {
+                result.terminal_export = Some(true);
                 if let Some(value) = next.filter(|value| !value.is_empty() && !value.starts_with('-')) {
                     result.export_terminal = Some(value.to_owned());
                     index += 1;
@@ -329,6 +357,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 }
             }
             "--export-columns" => {
+                result.terminal_export = Some(true);
                 if next.is_some_and(|value| !value.starts_with("--")) {
                     index += 1;
                 }
@@ -390,9 +419,9 @@ pub fn parse_args(args: &[String]) -> Args {
                 }
             }
             "--refresh-models" => result.refresh_models = Some(true),
-            "tools" => result.list_tools = Some(true),
-            "extensions" => result.list_extensions = Some(true),
-            "login" => {
+            "tools" if is_command_position => result.list_tools = Some(true),
+            "extensions" if is_command_position => result.list_extensions = Some(true),
+            "login" if is_command_position => {
                 if let Some(provider) = next.filter(|value| !value.starts_with('-') && !value.starts_with('@')) {
                     result.login_provider = Some(provider.to_owned());
                     index += 1;
@@ -404,7 +433,7 @@ pub fn parse_args(args: &[String]) -> Args {
             "--approve" | "-a" => result.project_trust_override = Some(true),
             "--no-approve" | "-na" => result.project_trust_override = Some(false),
             "--offline" => result.offline = Some(true),
-            _ if arg.starts_with('@') => result.file_args.push(arg[1..].to_owned()),
+            _ if arg.starts_with('@') => result.file_args.push(arg.to_owned()),
             _ if arg.starts_with("--") => parse_unknown_long_flag(args, &mut index, &mut result, arg),
             _ if arg.starts_with('-') => result.diagnostics.push(error(format!("Unknown option: {arg}"))),
             _ => result.messages.push(arg.to_owned()),
@@ -414,16 +443,15 @@ pub fn parse_args(args: &[String]) -> Args {
     result
         .diagnostics
         .extend(collect_standalone_worker_diagnostics(&result));
-    if is_terminal_export_invocation(args) {
+    if result.terminal_export == Some(true) {
         result.diagnostics.extend(collect_terminal_export_diagnostics(&result));
     }
     result
 }
 
-/// Detects terminal-export intent even when equals syntax was captured as an unknown flag.
+/// Returns whether terminal-export options were parsed, rather than consumed as another option's value.
 pub fn is_terminal_export_invocation(args: &[String]) -> bool {
-    args.iter()
-        .any(|arg| matches!(arg.split('=').next(), Some("--export-terminal" | "--export-columns")))
+    parse_args(args).terminal_export == Some(true)
 }
 
 fn collect_terminal_export_diagnostics(parsed: &Args) -> Vec<Diagnostic> {
@@ -437,6 +465,7 @@ fn collect_terminal_export_diagnostics(parsed: &Args) -> Vec<Diagnostic> {
         diagnostics.push(error("--export-terminal requires --export-columns <positive integer>"));
     }
     let mut incompatible = parsed.clone();
+    incompatible.terminal_export = None;
     incompatible.export_terminal = None;
     incompatible.export_columns = None;
     incompatible.session_dir = None;
@@ -636,7 +665,7 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   {app} <command> --help          Show help for install/remove/uninstall/update/list
 
 {options}
-  --provider <name>              Provider name (default: google)
+  --provider <name>              Provider to search for --model (requires --model)
   --model <pattern>              Model pattern or ID (supports \"provider/id\" and optional \":<thinking>\")
   --api-key <key>                API key (defaults to env vars)
   --system-prompt <text>         System prompt (default: coding assistant prompt)
