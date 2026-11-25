@@ -317,14 +317,25 @@ impl BridgeProvider {
                     .debug_shared_session(&session_key),
             )?;
         }
-        if (rewritten || quota_retry) && !matches!(context.messages.last(), Some(pi_ai::types::Message::User(_))) {
+        let should_continue_after_rewrite = if rewritten || quota_retry {
+            super::prompt::extract(&context)?.is_empty()
+        } else {
+            false
+        };
+        if should_continue_after_rewrite {
             self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
                 "provider: continuing the turn after a rewritten history, {} msgs rebuilt",
                 context.messages.len()
             ))?;
-            context.messages.push(pi_ai::types::Message::User(pi_ai::types::UserMessage {
-                role: pi_ai::types::UserRole::Tag,content: pi_ai::types::UserContent::Text("[Your context was compacted. What precedes this is a summary plus the most recent messages, ending with the tool result you were waiting for. Continue the task from there.]".into()),input_source: None,provider_native: None,timestamp: super::account_state::now_seconds()? * 1000.0,
-            }));
+            context
+                .messages
+                .push(pi_ai::types::Message::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Text(super::prompt::CONTINUE_AFTER_REWRITE_PROMPT.into()),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: super::account_state::now_seconds()? * 1000.0,
+                }));
         }
         let cwd = options
             .stream
@@ -771,6 +782,7 @@ struct QueryActor {
     accounts: SharedAccounts,
     rate_limit_rejection: Option<JsValue>,
     quota_retry_profile: Option<String>,
+    quota_retry_prompt: bool,
     latest_cursor: usize,
     quota_failed: bool,
     observations: Arc<Mutex<QueryObservations>>,
@@ -811,6 +823,7 @@ impl QueryActor {
             accounts: bridge.accounts.clone(),
             rate_limit_rejection: None,
             quota_retry_profile: None,
+            quota_retry_prompt: false,
             latest_cursor: context.messages.len(),
             quota_failed: false,
             observations,
@@ -883,6 +896,7 @@ impl QueryActor {
         self.native_session = None;
         self.rate_limit_rejection = None;
         self.quota_retry_profile = None;
+        self.quota_retry_prompt = true;
         self.latest_cursor = context.messages.len();
         self.missed_steer = false;
         self.warnings = Default::default();
@@ -900,7 +914,12 @@ impl QueryActor {
         process: &mut ClaudeProcess,
     ) -> Result<(), CallbackError> {
         process.initialize(launch).await?;
-        if let Err(error) = process.write(&user_message(prompt_content(context)?, false)).await {
+        let prompt = if self.quota_retry_prompt {
+            super::prompt::quota_retry_content(context)?
+        } else {
+            prompt_content(context)?
+        };
+        if let Err(error) = process.write(&user_message(prompt, false)).await {
             self.logs
                 .as_ref()
                 .map_err(|e| e.clone())?
