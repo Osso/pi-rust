@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 739, `gap` 24, `partial` 30, `todo` 53.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 740, `gap` 24, `partial` 29, `todo` 53.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -499,7 +499,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/core/compaction/index.ts` | 7 | 18 | done | `crates/pi-coding-agent-tools/src/core/compaction.rs` (module re-exports) | Frozen wildcard re-exports audited; actual frozen index exercised by helper/preparation/collection differentials. [Trace](traceability/coding-agent-compaction.md). |
 | `coding-agent/src/core/compaction/summarization-retry.ts` | 35 | — | partial | `crates/pi-coding-agent-tools/src/core/compaction/summarization_retry.rs` | Transient, bounded, deterministic/rate-limit, and abort-delay paths have four focused tests; the lane audit remains open. |
 | `coding-agent/src/core/compaction/utils.ts` | 226 | 14 | partial | `crates/pi-coding-agent-tools/src/core/compaction/utils.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-coding-agent-tools/src/core/compaction/utils.rs`; Reuses agent-core file ops + system prompt; coding-agent 1000-char tool-argument truncation; 7 tests + differential. See `coding-agent-compaction-utils.md`.; re-run vs 4f9e6f8a4 pending |
-| `coding-agent/src/core/context-usage-estimate.ts` | 26 | — | partial | `crates/pi-coding-agent-core/src/core/agent_session.rs` | Tests cover estimation from messages after compaction until fresh usage and valid post-compaction usage while skipping zero-usage tails; whole-module audit remains open. |
+| `coding-agent/src/core/context-usage-estimate.ts` | 26 | — | done | `crates/pi-coding-agent-core/src/core/agent_session.rs` | Added after baseline `4f9e6f8a4` in source commit `4fb0547a0`; whole-module behavior audited. Session tests cover the latest compaction, fresh usage, zero-usage, aborted, and error replies; frozen helper differentials cover token estimation. [Traceability](traceability/coding-agent-context-usage-estimate.md), [spec](../specs/coding-agent-context-usage-estimate.md). |
 | `coding-agent/src/core/debug-repl.ts` | 292 | 0 | gap | — | `node:vm` JS evaluation; no JS engine in the Rust port (user decision 2026-10-18).; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/core/defaults.ts` | 3 | 14 | done | `crates/pi-coding-agent-models/src/core/defaults.rs` | `DEFAULT_THINKING_LEVEL = medium` reuses `pi-agent-core` `ThinkingLevel`.; re-run vs 4f9e6f8a4 pending |
 | `coding-agent/src/core/desktop-notification.ts` | 116 | 0 | done | `crates/pi-coding-agent-data/src/core/desktop_notification.rs` | notify-send argv, deferred close, busctl close; fake-binary child probes.; re-run vs 4f9e6f8a4 pending |
