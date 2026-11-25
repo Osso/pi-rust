@@ -11,7 +11,7 @@ fn cli_actions_preserve_first_flags_usage_and_json() {
     assert_eq!(
         parse_args(&args(&["--version"]), &JsString::from("/cwd")).unwrap(),
         CliAction::Output {
-            stdout: "0.80.3\n".into(),
+            stdout: "1.0.0\n".into(),
             stderr: JsString::from(String::new()),
             exit_code: 0
         }

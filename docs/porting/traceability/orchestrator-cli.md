@@ -5,14 +5,14 @@ Status: **partial** pending the 258073c32 RPC parser/dispatch differential. Prio
 
 | Export/branch | Behavioral proof |
 | --- | --- |
-| printHelp; package version; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
+| printHelp; pinned package version `1.0.0`; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
 | getFlagValue; list/spawn/status/stop/rpc; printResponse | first-flag semantics, default cwd and JSON request/pretty response bytes compared to frozen: cli |
 | rpcStream | frozen/native complete JSONL stdin, blank lines, unterminated EOF tail, stdout/stderr and exit 0: cli |
 | main serve and native propagated errors | Approved library run entry returns code rather than exiting; owned native/frozen subprocesses prove normal SIGINT/SIGTERM, live IPC, socket removal, and exact startup-error message/exit1. |
 
 ## Re-pin audit — 258073c32
 
-The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC input. One-shot `extension_ui_response` is rejected; invalid stream frames are written to stderr and skipped. Native parser and CLI paths are updated. Current-pin process tests are pending.
+The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC input. One-shot `extension_ui_response` is rejected; invalid stream frames are written to stderr and skipped. Native parser and CLI paths are updated. One-shot validation and invalid-stream-frame cases have frozen subprocess comparisons; CLI target verification is pending the pinned package-version correction.
 
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.

@@ -13,7 +13,7 @@ Proof is bounded to the listed representable runtime/serialization cases; no exh
 
 ## Verifier correction (2026-10-21)
 
-31 padding code points (24 trimmed; 7 rejected), exact values/errors vs Node trim+JSON.parse across real sockets: `frame_whitespace.rs`. Full frozen module BOM boundary is independently demonstrated server-side in `verifier_regressions.rs`; the full client Unicode matrix is a language-semantic oracle, not a full-module differential. Gap: kernel-dependent read/data-event segmentation and pathological Unicode fragmentation are runtime scheduling details outside the current parity bar; escaped JSON/native UTF-16 values remain lossless.
+31 padding code points (24 trimmed; 7 rejected) are compared with the pinned request, response, and RPC-client parsers at their real socket boundaries in `frame_whitespace.rs`. The child-process boundary uses the pinned `String.trim` plus `JSON.parse` behavior; malformed frames are ignored before a valid response, also covered by `rpc_process.rs`. The frozen server BOM boundary is independently demonstrated in `verifier_regressions.rs`. Gap: kernel-dependent read/data-event segmentation and pathological Unicode fragmentation are runtime scheduling details outside the current parity bar; split UTF-8 decoding remains under audit.
 
 Prior unconditional done claim withdrawn. Seven regression mutants (exit EOF, queue abort, four trim sites, successful-body read) were killed by behavioral failures, not compiler failures.
 

@@ -3,6 +3,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 const root = process.argv[2];
 const input = JSON.parse(readFileSync(0, "utf8"));
 const load = (name) => import(pathToFileURL(`${root}/packages/orchestrator/src/${name}.ts`).href);
+const captureParse = (parse, line) => {
+    try {
+        return { ok: true, value: parse(line) };
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+};
 let output;
 switch (input.op) {
     case "config": {
@@ -38,20 +45,23 @@ switch (input.op) {
     }
     case "protocol_validation_matrix": {
         const protocol = await load("ipc/protocol");
-        const capture = (parse, line) => {
-            try {
-                return { ok: true, value: parse(line) };
-            } catch (error) {
-                return { ok: false, error: error instanceof Error ? error.message : String(error) };
-            }
-        };
         output = {
-            requests: input.cases.requests.map((line) => capture(protocol.parseRequestLine, line)),
-            responses: input.cases.responses.map((line) => capture(protocol.parseResponseLine, line)),
-            rpcClient: input.cases.rpcClient.map((line) => capture(protocol.parseRpcClientMessage, line)),
+            requests: input.cases.requests.map((line) => captureParse(protocol.parseRequestLine, line)),
+            responses: input.cases.responses.map((line) => captureParse(protocol.parseResponseLine, line)),
+            rpcClient: input.cases.rpcClient.map((line) => captureParse(protocol.parseRpcClientMessage, line)),
         };
         break;
     }
+    case "framing_parser_matrix": {
+        const protocol = await load("ipc/protocol");
+        const parseTrimmed = (parser, line) => captureParse(parser, line.trim());
+        output = {
+            requests: input.frames.map((line) => parseTrimmed(protocol.parseRequestLine, line)),
+            responses: input.frames.map((line) => parseTrimmed(protocol.parseResponseLine, line)),
+            rpcClient: input.frames.map((line) => parseTrimmed(protocol.parseRpcClientMessage, line)),
+        };
+        break;
+   }
     case "storage_validation_matrix": {
         const config = await load("config");
         const storage = await load("storage");
