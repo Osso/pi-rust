@@ -1200,7 +1200,7 @@ fn retry_error_as_native_error(error: CallbackError) -> Result<CallbackError, Co
 enum SseAttemptFailure {
     Transport(CallbackError),
     HttpResponse {
-        error: CallbackError,
+        error: Box<CallbackError>,
         retry_after_ms: Option<f64>,
     },
 }
@@ -1295,7 +1295,7 @@ async fn fetch_sse_attempt(
     let message = info.friendly_message.map(JsValue::String).unwrap_or(info.message);
     let message = pi_js_compat::js_json::to_js_string(&message).map_err(codex_conversion_error)?;
     Err(SseAttemptFailure::HttpResponse {
-        error: CallbackError::new(format_codex_request_id(message, request_id)),
+        error: Box::new(CallbackError::new(format_codex_request_id(message, request_id))),
         retry_after_ms,
     })
 }
@@ -1340,7 +1340,7 @@ async fn fetch_sse_with_retries(
                     SseAttemptFailure::Transport(error) => error,
                     SseAttemptFailure::HttpResponse { error, retry_after_ms } => {
                         *failure_retry_after_ms = retry_after_ms;
-                        error
+                        *error
                     }
                 };
                 if let Some(diagnostic) = diagnostic.as_deref_mut() {
