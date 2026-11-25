@@ -2756,7 +2756,13 @@ struct MountedHeader {
 
 struct ExtensionOverlayRegistration {
     overlay: Rc<RefCell<Option<OverlayHandle>>>,
-    component: Rc<RefCell<Option<std::rc::Weak<dyn ExtensionUiComponent>>>>,
+    component: Rc<dyn ExtensionUiComponent>,
+}
+
+struct ExtensionEditorDialog {
+    token: Rc<()>,
+    component: ComponentRef,
+    dispose: Rc<dyn Fn()>,
 }
 
 #[derive(Clone)]
@@ -2826,6 +2832,8 @@ pub struct InteractiveMode {
     extension_widgets_above: RefCell<IndexMap<JsString, ExtensionWidget>>,
     extension_widgets_below: RefCell<IndexMap<JsString, ExtensionWidget>>,
     extension_overlays: RefCell<Vec<ExtensionOverlayRegistration>>,
+    extension_editor_dialogs: RefCell<Vec<ExtensionEditorDialog>>,
+    restore_extension_editor_slot: RefCell<Option<Rc<dyn Fn()>>>,
     on_input_callback: RefCell<Option<InputCallback>>,
     last_status_spacer: RefCell<Option<ComponentRef>>,
     last_status_text: RefCell<Option<ComponentRef>>,
@@ -3167,6 +3175,8 @@ impl InteractiveMode {
             extension_widgets_above: RefCell::new(IndexMap::new()),
             extension_widgets_below: RefCell::new(IndexMap::new()),
             extension_overlays: RefCell::new(Vec::new()),
+            extension_editor_dialogs: RefCell::new(Vec::new()),
+            restore_extension_editor_slot: RefCell::new(None),
             on_input_callback: RefCell::new(None),
             last_status_spacer: RefCell::new(None),
             last_status_text: RefCell::new(None),
@@ -6013,8 +6023,11 @@ impl InteractiveMode {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = factory.clone();
 
         let current_text = self.editor().borrow().get_text()?;
+        let dialog_open = !self.extension_editor_dialogs.borrow().is_empty();
         crate::modes::interactive::working_editor::clear_working_editor(&mut *self.editor().borrow_mut());
-        self.editor_container.borrow_mut().clear();
+        if !dialog_open {
+            self.editor_container.borrow_mut().clear();
+        }
 
         let next_editor: Rc<RefCell<dyn EditorComponent>> = match factory {
             Some(factory) => {
@@ -6080,10 +6093,17 @@ impl InteractiveMode {
         let handle: ComponentRef = component(AnyEditorHandle(Rc::clone(&next_editor)));
         *self.editor.borrow_mut() = next_editor;
         *self.editor_handle.borrow_mut() = Rc::clone(&handle);
-        self.editor_container.borrow_mut().add_child(Rc::clone(&handle));
+        if dialog_open {
+            let mode_id = self.ui_id.get();
+            *self.restore_extension_editor_slot.borrow_mut() = Some(Rc::new(move || {
+                with_mode(mode_id, |mode| mode.restore_editor());
+            }));
+        } else {
+            self.editor_container.borrow_mut().add_child(Rc::clone(&handle));
+            self.ui.set_focus(Some(handle));
+        }
         self.update_editor_border_color();
         self.sync_working_editor_state();
-        self.ui.set_focus(Some(handle));
         self.ui.request_render();
         Ok(())
     }
@@ -9269,6 +9289,7 @@ impl InteractiveMode {
     }
 
     fn reset_extension_ui(&self) -> Result<(), CallbackError> {
+        self.clear_extension_editor_dialogs();
         self.restore_editor();
         self.clear_extension_overlays();
         self.clear_extension_terminal_input_listeners();
@@ -9288,6 +9309,79 @@ impl InteractiveMode {
         self.set_working_indicator(None);
         *self.hidden_thinking_label.borrow_mut() = "Thinking...".into();
         Ok(())
+    }
+
+    fn open_extension_editor_dialog(&self, token: Rc<()>, component: ComponentRef, dispose: Rc<dyn Fn()>) {
+        if self.extension_editor_dialogs.borrow().is_empty() {
+            let restore = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
+                Rc::clone(&self.editor_container),
+                Rc::clone(&self.ui),
+            );
+            *self.restore_extension_editor_slot.borrow_mut() = Some(restore);
+        }
+        self.extension_editor_dialogs.borrow_mut().push(ExtensionEditorDialog {
+            token,
+            component,
+            dispose,
+        });
+        self.show_top_extension_editor_dialog();
+    }
+
+    fn close_extension_editor_dialog(&self, token: &Rc<()>) {
+        let dialog = {
+            let mut dialogs = self.extension_editor_dialogs.borrow_mut();
+            let Some(index) = dialogs.iter().position(|dialog| Rc::ptr_eq(&dialog.token, token)) else {
+                return;
+            };
+            dialogs.remove(index)
+        };
+        (dialog.dispose)();
+        if self.extension_editor_dialogs.borrow().is_empty() {
+            if let Some(restore) = self.restore_extension_editor_slot.borrow_mut().take() {
+                restore();
+            }
+        } else {
+            self.show_top_extension_editor_dialog();
+        }
+    }
+
+    fn clear_extension_editor_dialogs(&self) {
+        let dialogs = std::mem::take(&mut *self.extension_editor_dialogs.borrow_mut());
+        for dialog in dialogs.into_iter().rev() {
+            (dialog.dispose)();
+        }
+        if let Some(restore) = self.restore_extension_editor_slot.borrow_mut().take() {
+            restore();
+        }
+    }
+
+    fn show_top_extension_editor_dialog(&self) {
+        let top = self
+            .extension_editor_dialogs
+            .borrow()
+            .last()
+            .map(|dialog| Rc::clone(&dialog.component));
+        if let Some(top) = top {
+            self.editor_container.borrow_mut().clear();
+            self.editor_container.borrow_mut().add_child(Rc::clone(&top));
+            self.ui.set_focus(Some(top));
+            self.ui.request_render();
+        }
+    }
+
+    fn extension_editor_dialog_disposer(component: ComponentRef) -> Rc<dyn Fn()> {
+        Rc::new(move || Self::dispose_extension_editor_component(Rc::clone(&component)))
+    }
+
+    fn dispose_extension_editor_component(component: ComponentRef) {
+        // A dialog can close from its own input callback while that component is borrowed.
+        let Ok(mut component) = component.try_borrow_mut() else {
+            tokio::task::spawn_local(async move {
+                component.borrow_mut().dispose();
+            });
+            return;
+        };
+        component.dispose();
     }
 
     fn close_extension_overlay(&self, overlay: &Rc<RefCell<Option<OverlayHandle>>>) {
@@ -9312,18 +9406,11 @@ impl InteractiveMode {
     }
 
     fn dispose_extension_overlay(registration: ExtensionOverlayRegistration) {
-        let component = registration
-            .component
-            .borrow()
-            .as_ref()
-            .and_then(std::rc::Weak::upgrade);
         let overlay = registration.overlay.borrow_mut().take();
         if let Some(overlay) = overlay {
             overlay.hide();
         }
-        if let Some(component) = component {
-            component.dispose();
-        }
+        registration.component.dispose();
     }
 
     async fn rebind_current_session(self: &Rc<Self>, render_before_bind: bool) -> Result<(), CallbackError> {
@@ -11807,21 +11894,19 @@ impl InteractiveMode {
                 timeout,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let select_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let select_token = Rc::clone(&dialog_token);
                 let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
                     respond_once(&select_respond, Some(option));
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, None);
                 });
                 let selector = ExtensionSelectorComponent::new(
@@ -11846,7 +11931,9 @@ impl InteractiveMode {
                         })),
                     },
                 );
-                self.show_selector(component(selector));
+                let selector = component(selector);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
+                self.open_extension_editor_dialog(dialog_token, selector, dispose);
             }
             UiRequest::Confirm {
                 title,
@@ -11854,21 +11941,19 @@ impl InteractiveMode {
                 timeout,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let yes_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let select_token = Rc::clone(&dialog_token);
                 let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
                     respond_once(&yes_respond, option == "Yes");
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, false);
                 });
                 let selector = ExtensionSelectorComponent::new(
@@ -11885,7 +11970,9 @@ impl InteractiveMode {
                         on_toggle_tools_expanded: None,
                     },
                 );
-                self.show_selector(component(selector));
+                let selector = component(selector);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
+                self.open_extension_editor_dialog(dialog_token, selector, dispose);
             }
             UiRequest::Input {
                 title,
@@ -11894,21 +11981,19 @@ impl InteractiveMode {
                 secret,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let submit_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let submit_token = Rc::clone(&dialog_token);
                 let on_submit: Rc<dyn Fn(JsString)> = Rc::new(move |value| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&submit_token));
                     respond_once(&submit_respond, Some(value));
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, None);
                 });
                 let input = ExtensionInputComponent::new(
@@ -11925,28 +12010,28 @@ impl InteractiveMode {
                         secret,
                     },
                 );
-                self.show_selector(component(input));
+                let input = component(input);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&input));
+                self.open_extension_editor_dialog(dialog_token, input, dispose);
             }
             UiRequest::Editor {
                 title,
                 prefill,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let submit_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let submit_token = Rc::clone(&dialog_token);
                 let on_submit: Rc<dyn Fn(JsString)> = Rc::new(move |value| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&submit_token));
                     respond_once(&submit_respond, Some(value));
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, None);
                 });
                 let editor = ExtensionEditorComponent::new(
@@ -11961,7 +12046,9 @@ impl InteractiveMode {
                         external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
                     },
                 );
-                self.show_selector(component(editor));
+                let editor = component(editor);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&editor));
+                self.open_extension_editor_dialog(dialog_token, editor, dispose);
             }
             UiRequest::Notify { message, notify_type } => match notify_type {
                 Some(NotifyType::Error) => self.show_error(&message),
@@ -12370,17 +12457,12 @@ impl InteractiveMode {
         let context = self.extension_factory_context();
         let respond = Arc::new(std::sync::Mutex::new(Some(respond)));
         let done_respond = Arc::clone(&respond);
-        let component_slot = Rc::new(RefCell::new(None::<std::rc::Weak<dyn ExtensionUiComponent>>));
-        let done_component = Rc::clone(&component_slot);
         let overlay_handle_slot = Rc::new(RefCell::new(None));
         let done_overlay_handle_slot = Rc::clone(&overlay_handle_slot);
+        let dialog_token = Rc::new(());
+        let done_dialog_token = Rc::clone(&dialog_token);
         let mode = self.ui_id.get();
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
-        let restore_slot = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-            Rc::clone(&self.editor_container),
-            Rc::clone(&self.ui),
-        );
-        let done_restore_slot = Rc::clone(&restore_slot);
         let saved_text = self.editor().borrow().get_text()?;
         let done_text = saved_text.clone();
         let closed = Rc::new(Cell::new(false));
@@ -12393,7 +12475,6 @@ impl InteractiveMode {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
-            let component = done_component.borrow().as_ref().and_then(std::rc::Weak::upgrade);
             if overlay {
                 with_mode(mode, |mode| mode.close_extension_overlay(&done_overlay_handle_slot));
             } else {
@@ -12402,11 +12483,8 @@ impl InteractiveMode {
                         .borrow_mut()
                         .set_text(&done_text)
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                    done_restore_slot();
+                    mode.close_extension_editor_dialog(&done_dialog_token);
                 });
-                if let Some(component) = component {
-                    component.dispose();
-                }
             }
             if let Some(respond) = respond {
                 let _ = respond.send(Ok(value));
@@ -12431,7 +12509,7 @@ impl InteractiveMode {
             match result {
                 Ok(inner) => {
                     with_mode(mode, |mode| {
-                        mode.mount_extension_custom(inner.into(), options, component_slot, overlay_handle_slot)
+                        mode.mount_extension_custom(inner.into(), options, dialog_token, overlay_handle_slot)
                     });
                 }
                 Err(error) => {
@@ -12441,7 +12519,6 @@ impl InteractiveMode {
                                 .borrow_mut()
                                 .set_text(&saved_text)
                                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                            restore_slot();
                         }
                     });
                     if let Some(respond) = respond.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
@@ -12457,11 +12534,10 @@ impl InteractiveMode {
         &self,
         inner: Rc<dyn ExtensionUiComponent>,
         options: Option<ExtensionUiCustomOptions>,
-        component_slot: Rc<RefCell<Option<std::rc::Weak<dyn ExtensionUiComponent>>>>,
+        dialog_token: Rc<()>,
         overlay_handle_slot: Rc<RefCell<Option<OverlayHandle>>>,
     ) {
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
-        *component_slot.borrow_mut() = Some(Rc::downgrade(&inner));
         let overlay_options = if overlay {
             options
                 .as_ref()
@@ -12487,7 +12563,7 @@ impl InteractiveMode {
             *overlay_handle_slot.borrow_mut() = Some(overlay_handle.clone());
             self.extension_overlays.borrow_mut().push(ExtensionOverlayRegistration {
                 overlay: overlay_handle_slot,
-                component: component_slot,
+                component: Rc::clone(&inner),
             });
             let handle: Rc<dyn crate::core::extensions::ExtensionUiOverlayHandle> =
                 Rc::new(InteractiveOverlayHandle(overlay_handle));
@@ -12496,7 +12572,12 @@ impl InteractiveMode {
                 on_handle(handle);
             }
         } else {
-            self.show_selector(component_ref);
+            let dispose_component = Rc::clone(&inner);
+            self.open_extension_editor_dialog(
+                dialog_token,
+                component_ref,
+                Rc::new(move || dispose_component.dispose()),
+            );
         }
     }
 
@@ -20362,6 +20443,224 @@ mod ui_tests {
                 mode.handle_ui_requests().await;
                 assert_eq!(result.await.unwrap(), Some(pi_js_compat::js_json!("closed first")));
                 assert!(!mode.ui.has_overlay_entries());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn closing_a_covered_extension_dialog_keeps_the_top_dialog_visible() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let first_done = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let first_capture = Rc::clone(&first_done);
+                let first_disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let first_disposed = first_disposals.clone();
+                let (first_send, first_receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *first_capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                            first_disposed.clone(),
+                        )))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(false),
+                        ..Default::default()
+                    }),
+                    first_send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+                let first_dialog = mode.editor_container.borrow().children()[0].clone();
+
+                let second_done = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let second_capture = Rc::clone(&second_done);
+                let second_disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let second_disposed = second_disposals.clone();
+                let (second_send, second_receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *second_capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                            second_disposed.clone(),
+                        )))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(false),
+                        ..Default::default()
+                    }),
+                    second_send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+                let second_dialog = mode.editor_container.borrow().children()[0].clone();
+                assert!(!Rc::ptr_eq(&first_dialog, &second_dialog));
+
+                first_done.borrow().as_ref().unwrap().call(None);
+                assert_eq!(first_receive.await.unwrap().unwrap(), None);
+                assert_eq!(mode.editor_container.borrow().children().len(), 1);
+                assert!(
+                    Rc::ptr_eq(&second_dialog, &mode.editor_container.borrow().children()[0]),
+                    "closing a covered dialog must keep the top dialog mounted"
+                );
+                assert_eq!(first_disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
+                assert_eq!(second_disposals.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+                second_done.borrow().as_ref().unwrap().call(None);
+                assert_eq!(second_receive.await.unwrap().unwrap(), None);
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+                assert_eq!(second_disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_ui_input_stack_keeps_top_dialog_when_covered_input_cancels() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let editor = mode.editor_handle.borrow().clone();
+                let (first_send, first_receive) = tokio::sync::oneshot::channel();
+                mode.handle_ui_request(UiRequest::Input {
+                    title: "first".into(),
+                    placeholder: None,
+                    timeout: None,
+                    secret: false,
+                    respond: first_send,
+                })
+                .await;
+                let first = mode.editor_container.borrow().children()[0].clone();
+
+                let (second_send, second_receive) = tokio::sync::oneshot::channel();
+                mode.handle_ui_request(UiRequest::Input {
+                    title: "second".into(),
+                    placeholder: None,
+                    timeout: None,
+                    secret: false,
+                    respond: second_send,
+                })
+                .await;
+                let second = mode.editor_container.borrow().children()[0].clone();
+                assert!(!Rc::ptr_eq(&first, &second));
+
+                first.borrow_mut().handle_input(&"\x1b".into());
+                assert_eq!(first_receive.await.unwrap(), None);
+                assert!(
+                    Rc::ptr_eq(&second, &mode.editor_container.borrow().children()[0]),
+                    "canceling a covered input must leave the top input visible"
+                );
+                tokio::task::yield_now().await;
+
+                second.borrow_mut().handle_input(&"\x1b".into());
+                assert_eq!(second_receive.await.unwrap(), None);
+                assert!(Rc::ptr_eq(&editor, &mode.editor_container.borrow().children()[0]));
+                tokio::task::yield_now().await;
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn custom_editor_replacement_waits_for_extension_dialogs_to_close() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let done = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let capture = Rc::clone(&done);
+                let (send, receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(StaticWidget))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(false),
+                        ..Default::default()
+                    }),
+                    send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+                let dialog = mode.editor_container.borrow().children()[0].clone();
+                let factory: ExtensionEditorFactory =
+                    Arc::new(|_, _, _| Rc::new(RefCell::new(TestEditorComponent)) as Rc<RefCell<dyn EditorComponent>>);
+
+                mode.set_custom_editor_component(Some(factory)).unwrap();
+                assert!(
+                    Rc::ptr_eq(&dialog, &mode.editor_container.borrow().children()[0]),
+                    "custom editor replacement must not displace an open dialog"
+                );
+                done.borrow().as_ref().unwrap().call(None);
+                assert_eq!(receive.await.unwrap().unwrap(), None);
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+                assert!(
+                    !Rc::ptr_eq(
+                        &mode.editor(),
+                        &(mode.default_editor.clone() as Rc<RefCell<dyn EditorComponent>>)
+                    ),
+                    "the replacement editor must appear when the dialog closes"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reset_extension_ui_disposes_all_editor_dialogs_without_double_disposal() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let retained = Rc::new(RefCell::new(Vec::new()));
+
+                for _ in 0..2 {
+                    let (send, _receive) = tokio::sync::oneshot::channel();
+                    let disposed = disposals.clone();
+                    let retained_done = Rc::clone(&retained);
+                    mode.show_extension_custom(
+                        Rc::new(move |_, done| {
+                            retained_done.borrow_mut().push(done);
+                            crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                                disposed.clone(),
+                            )))
+                        }),
+                        Some(ExtensionUiCustomOptions {
+                            overlay: Some(false),
+                            ..Default::default()
+                        }),
+                        send,
+                    )
+                    .unwrap();
+                    tokio::task::yield_now().await;
+                }
+
+                mode.reset_extension_ui().unwrap();
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 2);
+                for done in retained.borrow().iter() {
+                    done.call(None);
+                }
+                assert_eq!(
+                    disposals.load(std::sync::atomic::Ordering::SeqCst),
+                    2,
+                    "late Done must not dispose a reset dialog again"
+                );
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
             })
             .await;
     }
