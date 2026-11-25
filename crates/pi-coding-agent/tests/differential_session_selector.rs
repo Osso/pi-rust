@@ -336,6 +336,39 @@ fn session_home_probe() {
     assert_eq!(native(&request), expected["output"]);
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn clears_previous_scope_rows_while_next_scope_loads() {
+    init_theme(Some(&"dark".into()), false).unwrap();
+    KeybindingsManager::new(Vec::new(), None).install();
+    let events = Rc::new(RefCell::new(Vec::<Value>::new()));
+    let loads = Rc::new(RefCell::new(Vec::<Load>::new()));
+    let mut selector = SessionSelectorComponent::new(
+        loader("current", events.clone(), loads.clone()),
+        loader("all", events.clone(), loads.clone()),
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        Rc::new(|| {}),
+        Rc::new(|| {}),
+        pi_coding_agent::modes::interactive::components::session_selector::SessionSelectorOptions {
+            rename_session: None,
+            show_rename_hint: None,
+            keybindings: None,
+            control_db_path: None,
+            archived_sessions_loader: None,
+            current_session_file_path: None,
+        },
+    );
+    let current_load = loads.borrow_mut()[0].sender.take().expect("current load started");
+    assert!(current_load.send(Ok(vec![session("current")])).is_ok());
+    selector.poll(Instant::now());
+    assert!(selector.session_list().borrow().get_selected_session_path().is_some());
+
+    selector.handle_input(&JsString::from("\t"));
+    selector.poll(Instant::now());
+
+    assert!(selector.session_list().borrow().get_selected_session_path().is_none());
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

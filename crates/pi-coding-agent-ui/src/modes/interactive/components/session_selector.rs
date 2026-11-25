@@ -613,7 +613,8 @@ impl SessionList {
         }
         self.selected_index = self
             .selected_index
-            .min(self.filtered_sessions.len().saturating_sub(1) as isize);
+            .min(self.filtered_sessions.len().saturating_sub(1) as isize)
+            .max(0);
     }
 
     fn start_delete_confirmation_for_selected_session(&mut self) {
@@ -696,10 +697,15 @@ impl SessionList {
             return;
         }
         if keybindings.matches(key_data, "app.session.archive") {
-            if let Some(selected) = self.selected_node()
-                && let Some(callback) = &self.callbacks.on_archive_session
-            {
-                callback(selected.session.path.clone());
+            if let Some(selected) = self.selected_node() {
+                let path = selected.session.path.clone();
+                if self.is_current_session_path(&path) {
+                    if let Some(on_error) = &self.callbacks.on_error {
+                        on_error("Cannot archive the active session".into());
+                    }
+                } else if let Some(callback) = &self.callbacks.on_archive_session {
+                    callback(path);
+                }
             }
             return;
         }
@@ -1313,11 +1319,13 @@ impl SessionSelectorComponent {
             SessionScope::All => (&self.all_sessions, self.all_loading),
             SessionScope::Archived => (&self.archived_sessions, self.archived_loading),
         };
-        if let Some(sessions) = cached {
+        let has_cached_sessions = cached.is_some();
+        self.session_list.borrow_mut().set_sessions(
+            cached.as_ref().cloned().unwrap_or_default(),
+            next != SessionScope::Current,
+        );
+        if has_cached_sessions {
             self.header.borrow_mut().set_loading(false);
-            self.session_list
-                .borrow_mut()
-                .set_sessions(sessions.clone(), next != SessionScope::Current);
             (self.request_render)();
             return;
         }
@@ -1398,8 +1406,16 @@ impl SessionSelectorComponent {
             }),
             Some(2000),
         );
+        self.clear_scope_caches();
         self.begin_load_scope(self.scope.get(), LoadReason::Refresh, LoadContinuation::Render);
     }
+
+    fn clear_scope_caches(&mut self) {
+        self.current_sessions = None;
+        self.all_sessions = None;
+        self.archived_sessions = None;
+    }
+
     fn begin_archive(&mut self, path: &JsString) {
         let Some(db) = self.control_db_path.clone().filter(|db| !db.is_empty()) else {
             self.show_status(
@@ -1454,6 +1470,7 @@ impl SessionSelectorComponent {
                 self.finish_load_continuation(context.continuation);
             }
             SelectorCompletion::Rename(Ok(())) => {
+                self.clear_scope_caches();
                 self.begin_load_scope(self.scope.get(), LoadReason::Refresh, LoadContinuation::ExitRename)
             }
             SelectorCompletion::Rename(Err(error)) => {
@@ -1461,8 +1478,7 @@ impl SessionSelectorComponent {
                 return Err(error);
             }
             SelectorCompletion::Delete(path, result) => self.apply_delete_result(&path, result),
-            SelectorCompletion::Archive(result) => {
-                result?;
+            SelectorCompletion::Archive(Ok(())) => {
                 self.header.borrow_mut().set_status_message(
                     Some(StatusMessage {
                         kind: StatusKind::Info,
@@ -1470,7 +1486,11 @@ impl SessionSelectorComponent {
                     }),
                     Some(2000),
                 );
+                self.clear_scope_caches();
                 self.begin_load_scope(self.scope.get(), LoadReason::Refresh, LoadContinuation::Render);
+            }
+            SelectorCompletion::Archive(Err(error)) => {
+                self.show_status(StatusKind::Error, js_format!("Archive failed: {}", error), 3000);
             }
         }
         Ok(())

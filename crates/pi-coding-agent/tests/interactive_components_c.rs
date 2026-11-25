@@ -44,7 +44,9 @@ mod agent_session_fixture;
 
 use pi_coding_agent::core::footer_data_provider::{FooterDataProvider, FooterSessionOverride};
 use pi_coding_agent::modes::interactive::components::footer::{FooterComponent, format_cwd_for_footer, format_tokens};
-use pi_coding_agent::modes::interactive::components::session_selector::{SessionListLoader, SessionSelectorComponent};
+use pi_coding_agent::modes::interactive::components::session_selector::{
+    SessionList, SessionListLoader, SessionSelectorComponent,
+};
 use pi_coding_agent::modes::interactive::components::status_indicator::{
     CompactionStatusIndicator, CompactionStatusReason, IdleStatus, RetryStatusIndicator, WorkingStatusIndicator,
 };
@@ -1883,6 +1885,72 @@ async fn session_selector_archive_requires_control_db_and_archives_with_one() {
     with_db.handle_input(&JsString::from("\u{1}"));
     with_db.run_pending_action().await;
     assert!(plain(&with_db.render(120)).contains("Session archived"));
+}
+
+#[test]
+fn session_selector_refuses_to_archive_the_active_session() {
+    use std::{cell::RefCell, rc::Rc};
+
+    theme();
+    let path = "/sessions/current.jsonl";
+    let current_path = JsString::from(path);
+    let mut list = SessionList::new(
+        vec![session_info(path, Some("Current"), "active prompt", 0, false)],
+        false,
+        pi_coding_agent::modes::interactive::components::session_selector_search::SortMode::Recent,
+        pi_coding_agent::modes::interactive::components::session_selector_search::NameFilter::All,
+        KeybindingsManager::new(Vec::new(), None),
+        Some(&current_path),
+    );
+    let archived = Rc::new(RefCell::new(Vec::new()));
+    let archived_sink = archived.clone();
+    list.callbacks.on_archive_session = Some(Rc::new(move |path| archived_sink.borrow_mut().push(path)));
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    let errors_sink = errors.clone();
+    list.callbacks.on_error = Some(Rc::new(move |message| errors_sink.borrow_mut().push(message)));
+
+    list.handle_input(&JsString::from("\u{1}"));
+
+    assert!(archived.borrow().is_empty());
+    assert_eq!(
+        *errors.borrow(),
+        vec![JsString::from("Cannot archive the active session")]
+    );
+}
+
+#[test]
+fn session_selector_restores_selection_after_empty_search_navigation() {
+    use std::{cell::RefCell, rc::Rc};
+
+    theme();
+    for key in ["\u{1b}[B", "\u{1b}[6~"] {
+        let mut list = SessionList::new(
+            vec![session_info("/sessions/restored.jsonl", None, "hello", 60_000, false)],
+            false,
+            pi_coding_agent::modes::interactive::components::session_selector_search::SortMode::Recent,
+            pi_coding_agent::modes::interactive::components::session_selector_search::NameFilter::All,
+            KeybindingsManager::new(Vec::new(), None),
+            None,
+        );
+        let selected = Rc::new(RefCell::new(None));
+        let selected_sink = selected.clone();
+        list.callbacks.on_select = Some(Rc::new(move |path| *selected_sink.borrow_mut() = Some(path)));
+
+        for _ in 0..6 {
+            list.handle_input(&JsString::from("z"));
+        }
+        list.handle_input(&JsString::from(key));
+        for _ in 0..6 {
+            list.handle_input(&JsString::from("\u{7f}"));
+        }
+        list.handle_input(&JsString::from("\r"));
+
+        assert_eq!(
+            selected.borrow().as_ref(),
+            Some(&JsString::from("/sessions/restored.jsonl")),
+            "navigation key {key:?}"
+        );
+    }
 }
 
 #[tokio::test]
