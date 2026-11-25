@@ -375,18 +375,8 @@ impl BridgeProvider {
             actor.session_key = key.clone();
             actor.is_reentrant = is_reentrant;
             let launch = bridge.prepare_launch(&model, &context, &options, cwd.clone()).await;
-            let (mut result, preserve_shared_session) = run_with_quota_replay(
-                &bridge,
-                &mut actor,
-                &model,
-                &context,
-                &options,
-                &cwd,
-                &key,
-                is_reentrant,
-                launch,
-            )
-            .await;
+            let (mut result, preserve_shared_session) =
+                run_with_quota_replay(&bridge, &mut actor, &model, &context, &options, &cwd, launch).await;
             let mut state = bridge.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if actor.quota_failed {
                 state.quota_retry.insert(key.clone());
@@ -1611,10 +1601,10 @@ async fn prepare_quota_retry_launch(
     context: &Context,
     options: &SimpleStreamOptions,
     cwd: &Path,
-    session_key: &JsString,
     previous_launch: &LaunchOptions,
-    is_reentrant: bool,
 ) -> Result<LaunchOptions, CallbackError> {
+    let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
+    let is_reentrant = actor.is_reentrant;
     bridge
         .logs
         .as_ref()
@@ -1623,7 +1613,7 @@ async fn prepare_quota_retry_launch(
     persist_query_session(
         bridge,
         actor,
-        session_key,
+        &session_key,
         cwd,
         previous_launch.preserve_shared_session,
         false,
@@ -1644,10 +1634,9 @@ async fn run_with_quota_replay(
     context: &Context,
     options: &SimpleStreamOptions,
     cwd: &Path,
-    session_key: &JsString,
-    is_reentrant: bool,
     initial_launch: Result<LaunchOptions, CallbackError>,
 ) -> (Result<(), CallbackError>, bool) {
+    let is_reentrant = actor.is_reentrant;
     let mut launch = match initial_launch {
         Ok(launch) => launch,
         Err(error) => {
@@ -1666,19 +1655,7 @@ async fn run_with_quota_replay(
         if !can_replay_quota_rejection(actor, options) {
             return (attempt, launch.preserve_shared_session);
         }
-        launch = match prepare_quota_retry_launch(
-            bridge,
-            actor,
-            model,
-            context,
-            options,
-            cwd,
-            session_key,
-            &launch,
-            is_reentrant,
-        )
-        .await
-        {
+        launch = match prepare_quota_retry_launch(bridge, actor, model, context, options, cwd, &launch).await {
             Ok(launch) => launch,
             Err(error) => return (Err(error), launch.preserve_shared_session),
         };

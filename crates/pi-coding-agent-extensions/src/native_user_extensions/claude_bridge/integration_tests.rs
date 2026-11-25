@@ -501,8 +501,7 @@ async fn claude_bridge_unowned_tool_results_continue_with_a_fresh_query() {
         "Claude: [Continue the user's task from the completed tool results above.]"
     );
     let first_user =
-        js_json::parse_lossless(&std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap())
-            .unwrap();
+        js_json::parse_lossless(std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap()).unwrap();
     assert_eq!(
         first_user.get("message").unwrap().get("content"),
         Some(
@@ -581,8 +580,7 @@ async fn claude_bridge_fresh_query_clears_a_stale_tool_failure() {
         "Claude: [Continue the user's task from the completed tool results above.]"
     );
     let first_user =
-        js_json::parse_lossless(&std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap())
-            .unwrap();
+        js_json::parse_lossless(std::fs::read_to_string(dir.path().join(".fixture-first-user.json")).unwrap()).unwrap();
     assert_eq!(
         first_user.get("message").unwrap().get("content"),
         Some(
