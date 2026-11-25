@@ -58,8 +58,8 @@ function validateSourceLock() {
 	if (typeof sourceLock.commit !== "string" || !/^[0-9a-f]{40}$/.test(sourceLock.commit)) {
 		throw new Error("source lock commit must be a 40-character hexadecimal string");
 	}
-	if (sourceLock.sourcePackage !== "@earendil-works/pi-protocol") {
-		throw new Error("source lock package is not the pinned Pi protocol package");
+	if (sourceLock.sourcePackage !== "@earendil-works/pi-coding-agent") {
+		throw new Error("source lock package is not the pinned Pi coding-agent package");
 	}
 	if (typeof sourceLock.sourceVersion !== "string" || sourceLock.sourceVersion.length === 0) {
 		throw new Error("source lock version must be a non-empty string");
