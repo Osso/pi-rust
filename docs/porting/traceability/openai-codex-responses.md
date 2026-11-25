@@ -46,7 +46,7 @@ Line references below name the unmodified common pin; the account delta shifts l
 | 1210–1253 error/close extraction | shared native-error carrier, diagnostic projection | three actual close frames before/after start: class, numeric code,1009 default reason, phase, counters exact |
 | 1255–1283 binary decode/native ping | per-message shared TextDecoder and native ping interval | two real binary frames with/without BOM; `sends_native_websocket_pings_while_waiting` checks answered pongs, confirms pongs do not reset idle timing, and checks liveness details; `websocket_pong_timeout_records_frozen_liveness_details` checks the 10-second deadline and failure details; source liveness Vitest passes 2/2 |
 | 1285–1401 parse queue/terminal/error/close/idle/abort | `WsEventSource` | realistic WebSocket event/error, queue, terminal, close, idle and abort scenarios; wrong-typed/exotic JSON frame shapes are approved gaps, not parity targets |
-| 1402–1456 object-rest/JSON equality/input prefix/delta | lossless property spread and cached-input helpers | realistic body/input spread, equality, prefix and delta cases; null callback payloads and wrong-typed/exotic shapes are approved gaps, not parity targets |
+| 1402–1456 object-rest/JSON equality/input prefix/delta | lossless property spread and cached-input helpers | body/input spread, equality, prefix and delta fixtures remain; null callback payloads and wrong-typed/exotic type-class fixtures are not parity requirements under AGENTS.md |
 | 1457–1563 start/process/save/clear/release continuation | process/save/release helpers | real successful/missing-context continuations, literal setup-throw busy retention, concurrent one-shot, per-account reuse/eviction |
 | 1566–1595 HTTP friendly/raw error and request ID precedence | lossless error parser/shared ToString/ToNumber | complete HTTP request-ID/raw JSON coercion matrix, including empty/falsy/plan/reset values |
 | 1598–1609 JWT atob/JSON/truthy account | lossless claim until header coercion |34actual-source JWT/account cases, Latin-1 atob semantics, empty/truthy/nonstring values and ByteString errors |
@@ -101,15 +101,15 @@ Current commands and results are in `/tmp/pi-rust-repin2/ai-core4/ledger.md`; fo
 
 Native `/proc/sys/kernel/osrelease` reading remains strict. It substitutes for frozen `os.release()` (`openai-codex-responses.ts:1636`), not a TS user-file reader; kernel ASCII output, outside authored-file decoding scope. See the [complete file-read audit](../utf8-decoding-sweep.md).
 
-## Re-pin provider diagnostics (2026-11-24)
+## Re-pin provider diagnostics (2026-11-25)
 
 VERIFIED — the `onDiagnostic` callback, metadata-only `ProviderDiagnosticEvent`, and Codex per-attempt observer from pin `258073c32` are covered by the 48/48 common/direct-current Codex differential target and 48/48 native Codex target. The public event-type witness passes 1/1, and the metadata helper tests pass 4/4. The exact field mapping, callback isolation, and approved `simple-options` representation gap are recorded in [provider diagnostics traceability](openai-codex-diagnostics.md).
 
-## Re-pin retry behavior (2026-11-24)
+## Re-pin retry behavior (2026-11-25)
 
 VERIFIED — the 258073c32 source uses the shared HTTP retry/quota and Retry-After helpers. Rust now uses `utils::retry`, `utils::retry_after`, and `ProviderErrorHeaders`; its Codex-local classification and parsing duplicates are removed. VERIFIED — `onRetry.attempt` is the next 1-based attempt number for HTTP, network and WebSocket connection-limit retries, so the first retry reports `2`. The current-pin retry transcript and native HTTP/WebSocket retry tests prove the change.
 
-## Re-pin final HTTP Retry-After (2026-11-24)
+## Re-pin final HTTP Retry-After (2026-11-25)
 
 VERIFIED — Rust carries the parsed final HTTP response delay to `AssistantMessage.retry_after_ms`, preserves zero, clears the delay if a retry later succeeds, and parses the final displayed error text. The 48-test native Codex target and direct 258073c32 differential `current_pin_sse_http_error_preserves_final_retry_after` pass for 1500 and zero. VERIFIED — the shared helper can read `Headers`, but the Codex stream catch receives plain errors: HTTP response headers stay in `failureRetryAfterMs` and are not attached to those errors (`openai-codex-responses.ts:386–407,438–448`). No inspected Codex path passes an `Error` with a `Headers` instance to the helper.
 
