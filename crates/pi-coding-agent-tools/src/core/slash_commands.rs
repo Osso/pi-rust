@@ -1,6 +1,6 @@
 //! Slash command registry (`core/slash-commands.ts`).
 
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::{js_json::JsString, string::is_js_whitespace_unit};
 use serde::{Deserialize, Serialize};
 
 use crate::config::package_config;
@@ -93,7 +93,7 @@ pub fn builtin_slash_commands() -> Vec<BuiltinSlashCommand> {
         BuiltinSlashCommand::new("agents", "Open agent switcher", None),
         BuiltinSlashCommand::new(
             "reload",
-            "Reload keybindings, extensions, skills, prompts, and themes",
+            "Reload keybindings, extensions, skills, prompts, themes, and context files",
             None,
         ),
         BuiltinSlashCommand {
@@ -102,4 +102,32 @@ pub fn builtin_slash_commands() -> Vec<BuiltinSlashCommand> {
             argument_hint: None,
         },
     ]
+}
+
+/// Normalize whitespace after a built-in command name for slash dispatch.
+pub fn normalize_builtin_slash_command_separator(text: &JsString) -> JsString {
+    if !text.starts_with("/") {
+        return text.to_owned();
+    }
+    let Some(separator) = text
+        .units()
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, unit)| is_js_whitespace_unit(*unit).then_some(index))
+    else {
+        return text.to_owned();
+    };
+    let command_name = text.slice(1, separator);
+    if !builtin_slash_commands()
+        .iter()
+        .any(|command| command_name == command.name)
+    {
+        return text.to_owned();
+    }
+
+    let mut normalized = text.slice(0, separator);
+    normalized.push_str(" ");
+    normalized.push_str(text.slice(separator + 1, text.len()));
+    normalized
 }
