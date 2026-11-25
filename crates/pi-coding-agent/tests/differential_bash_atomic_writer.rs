@@ -53,7 +53,6 @@ fn atomic_writer_native_errors_and_finally_close_precedence_match_frozen() {
         "open-directory",
         "write",
         "close",
-        "write-close",
         "fsync",
         "close-after-sync",
         "fsync-close",

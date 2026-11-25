@@ -33,8 +33,8 @@ function withInjectedCloseFailure<T>(targetPath: string, operation: () => T): T 
 			syscall: "close",
 		});
 	};
-	syncBuiltinESMExports();
 	try {
+		syncBuiltinESMExports();
 		return operation();
 	} finally {
 		fs.closeSync = originalCloseSync;
