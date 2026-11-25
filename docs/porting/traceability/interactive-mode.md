@@ -10,6 +10,22 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 `add_message_to_chat` now applies the pinned compaction helper before user-message and skill rendering, while retaining original text for editor history. Own question replies remain visible when coordination hiding is enabled and omit the mailbox envelope/request ID. Coordination messages with a leading periodic-checks tag render only that tag. Actual chat tests cover both outputs; see [coordination visibility trace](coordination-visibility.md).
 
+## Re-pin 258073c32: live child tool results
+
+Frozen interactive mode displays a child tool result when `tool_execution_end` arrives, before the parallel batch writes its results to the child transcript. The Rust child-session adapter now retains ended calls until a matching transcript `ToolResult` arrives and exposes both the retained calls and live event subscriptions. The selected-child view replays retained results after transcript rendering, queues live completions onto the UI thread, checks the selected agent ID, and unsubscribes when the view clears. `selected_live_child_view_replays_and_streams_finished_tool_results` covers an already-ended call, a live completion, and subscription cleanup (1/1); `tracks_tool_ends_until_the_transcript_records_each_result` covers finished-map retention/removal (1/1). Logs: `/tmp/pi-rust-repin2/interactive2/live-child-view-test-expanded.log` and `finished-tool-map-test.log`.
+
+## Re-pin 258073c32: extension terminal-input failures
+
+Frozen interactive mode catches extension terminal-input handler exceptions, reports `Extension terminal input handler failed: <message>` in chat, and returns an unconsumed input result. Rust now catches callback panics through the process-hook-aware `uncaught::catch_panics`, reports the payload message on the UI owner, and returns the default listener result. `terminal_input_handler_panics_are_reported_without_stopping_the_tui` passes 1/1 at `/tmp/pi-rust-repin2/interactive2/terminal-input-failure-test-final.log`.
+
+## Re-pin 258073c32: compacted child context usage
+
+Frozen child-footer token estimates do not trust assistant usage from before the latest compaction unless a non-error, non-aborted assistant reply after that compaction reports positive context usage. Rust now checks the child branch and uses message estimates while only stale usage remains. `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers both stale and fresh usage cases (1/1) at `/tmp/pi-rust-repin2/interactive2/child-context-compaction-test-final.log`.
+
+## Re-pin 258073c32: pending-message expansion
+
+Frozen tool-output expansion toggles loaded resources, chat, and pending messages. Rust now applies the toggle to the pending-message container too. `tool_output_expansion_includes_pending_messages` covers both expanded and collapsed output (1/1) at `/tmp/pi-rust-repin2/interactive2/pending-expansion-test.log`.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
@@ -627,6 +643,10 @@ Formatting paths, compact labels/segments, scope groups and diagnostics propagat
 [Contract](../../specs/interactive-command-dispatch.md). Frozen `setupEditorSubmitHandler` :3969–4196 uses exact command strings except the seven explicit argument forms (`model`, `export`, `import`, `cd`, `name`, `compact`, `login`). Native name/argument splitting formerly consumed `/new extra` as `/new`, replacing the session instead of forwarding the text (RED `interactive-command-dispatch-red.log`). Native now preserves source exactness, removes old-only `/help`, `/thinking`, `/theme`, `/daxnuts` dispatch and deletes the old thinking/theme command-only selectors. The daxnuts easter-egg helper remains because frozen model-selection callbacks still call it.
 
 Actual frozen `setupEditorSubmitHandler` is invoked on a fresh receiver per request (`interactive-command-dispatch-oracle.mts`, receiver/defaultEditor inside the request loop). Native uses a fresh real capture-terminal mode per case with the same `onInputCallback` observation boundary, comparing all 27 literal inputs and unchanged session identity. GREEN `interactive-command-dispatch-green.log`. Forwarding is deliberately not asserted as persisted-user-message success: frozen `agent-session.ts:3041–3044` rejects unknown slash names before `_promptTurn`; its known-name check is :3223–3230.
+
+### Re-pin 258073c32: built-in command separators
+
+The pinned `normalizeBuiltinSlashCommandSeparator` changes only the first ECMAScript whitespace separator after a built-in name to an ASCII space. Native `submit` calls `normalize_builtin_slash_command_separator` after recording editor history, so `/name\nRelease notes` dispatches as `/name Release notes` while history keeps the original newline. Unknown slash-prefixed text remains unchanged. `ui_tests::builtin_command_separators_normalize_before_dispatch_and_keep_history_raw` proves real dispatch/history and unchanged fallback input; `suite_core_5::slash_commands::builtin_separator_normalization_matches_frozen_whitespace_and_name_rules` covers newline, tab, FEFF, and multiline suffixes.
 
 ### Sequence classification: source-equivalent rejection
 

@@ -15,7 +15,7 @@ type ScriptedResponse = {
 	headers: Array<[string, string]>;
 	chunks: string[];
 	abortAtChunk?: number;
-	fetchError?: string;
+	fetchError?: { message: string; cause?: { message: string; code?: string } };
 };
 
 type Request = {
@@ -118,7 +118,12 @@ function createScriptedFetch(
 
 		const step = script.shift();
 		if (!step) throw new Error("no scripted response");
-		if (step.fetchError !== undefined) throw new Error(step.fetchError);
+		if (step.fetchError !== undefined) {
+			const cause = step.fetchError.cause
+				? Object.assign(new Error(step.fetchError.cause.message), { code: step.fetchError.cause.code })
+				: undefined;
+			throw new TypeError(step.fetchError.message, { cause });
+		}
 
 		const chunks = step.chunks;
 		let index = 0;

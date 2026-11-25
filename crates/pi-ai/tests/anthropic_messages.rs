@@ -128,7 +128,7 @@ fn api_key() -> Value {
 }
 
 #[tokio::test]
-async fn frozen_source_discards_initial_text_thinking_and_signature() {
+async fn retains_initial_text_thinking_and_signature_from_block_start() {
     let events = vec![
         event(
             "message_start",
@@ -179,9 +179,9 @@ async fn frozen_source_discards_initial_text_thinking_and_signature() {
     assert_eq!(
         result["content"],
         json!([
-            {"type": "text", "text": " plus delta"},
-            {"type": "thinking", "thinking": " plus delta",
-             "thinkingSignature": " plus delta"}
+            {"type": "text", "text": "Initial text plus delta"},
+            {"type": "thinking", "thinking": "Initial thinking plus delta",
+             "thinkingSignature": "initial signature plus delta"}
         ])
     );
     assert_eq!(result["stopReason"], json!("stop"));
@@ -403,6 +403,62 @@ async fn normalizes_tool_call_ids_in_request_messages() {
     let body: Value = serde_json::from_str(requests[0]["body"].as_str().expect("body")).expect("json");
     assert_eq!(body["messages"][1]["content"][0]["id"], json!("call_1"));
     assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], json!("call_1"));
+}
+
+#[tokio::test]
+async fn consecutive_tool_results_share_one_user_message() {
+    let tool_result = |id: &str, timestamp: i32| {
+        json!({
+            "role": "toolResult",
+            "toolCallId": id,
+            "toolName": "read",
+            "content": [{"type": "text", "text": id}],
+            "isError": false,
+            "timestamp": timestamp,
+        })
+    };
+    let (_events, _result, requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([
+                user(json!("first")),
+                tool_result("call_a", 2),
+                tool_result("call_b", 3),
+                user(json!("next")),
+                tool_result("call_c", 5),
+            ]),
+            None,
+            None,
+        ),
+        api_key(),
+        vec![sse_response(sse(&minimal_events(Some(json!({
+            "input_tokens": 1, "output_tokens": 1
+        })))))],
+        None,
+    )
+    .await;
+
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().expect("body")).expect("JSON");
+    let groups: Vec<Vec<String>> = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|message| {
+            let content = message["content"].as_array()?;
+            let ids: Vec<String> = content
+                .iter()
+                .filter_map(|block| block["tool_use_id"].as_str().map(str::to_owned))
+                .collect();
+            (!ids.is_empty()).then_some(ids)
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            vec!["call_a".to_owned(), "call_b".to_owned()],
+            vec!["call_c".to_owned()]
+        ]
+    );
 }
 
 #[tokio::test]

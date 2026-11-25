@@ -9,10 +9,10 @@ use serde_json::{Map, Value};
 use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkJsonResponse, format_request_error};
 use crate::request::{BoxFuture, CallbackError, ImagesOptions, ProviderImages, now_millis};
 use crate::types::{
-    AssistantImages, ImageContent, ImagesContext, ImagesModel, ImagesStopReason, Modality, ProviderResponse,
-    TextContent, TextOrImageContent, Usage, UsageCost,
+    AssistantImages, ImageContent, ImagesContext, ImagesModel, ImagesStopReason, Modality, ProviderHeaders,
+    ProviderResponse, TextContent, TextOrImageContent, Usage, UsageCost,
 };
-use crate::utils::headers::headers_to_record;
+use crate::utils::headers::{headers_to_record, provider_headers_to_record};
 use crate::utils::provider_retry::{ProviderRetryOptions, retry_provider_request};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
@@ -174,20 +174,15 @@ fn provider_response(response: SdkJsonResponse) -> (JsValue, ProviderResponse) {
 }
 
 fn merged_headers(model: &ImagesModel, options: &ImagesOptions) -> IndexMap<String, Option<JsString>> {
-    let mut merged: IndexMap<String, Option<JsString>> = IndexMap::new();
-    if let Some(headers) = &model.headers {
-        for (name, value) in headers {
-            merged.insert(name.clone(), Some(value.clone()));
-        }
-    }
-    if let Some(headers) = &options.request.headers {
-        for (name, value) in headers {
-            merged.insert(name.clone(), value.clone());
-        }
-    }
-    // `providerHeadersToRecord` drops explicit suppressions before the SDK sees them.
-    merged.retain(|_, value| value.is_some());
-    merged
+    let model_headers: ProviderHeaders = model
+        .headers
+        .iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), Some(value.clone())))
+        .collect();
+    provider_headers_to_record([Some(&model_headers), options.request.headers.as_ref()])
+        .map(|headers| headers.into_iter().map(|(name, value)| (name, Some(value))).collect())
+        .unwrap_or_default()
 }
 
 fn build_params(model: &ImagesModel, context: &ImagesContext) -> Value {
@@ -267,6 +262,13 @@ fn apply_response(output: &mut AssistantImages, data: &JsValue, model: &ImagesMo
     let Some(choice) = choices.as_array().and_then(|choices| choices.first()) else {
         return Ok(());
     };
+    if choice
+        .get("finish_reason")
+        .and_then(JsValue::as_string)
+        .is_some_and(|reason| reason == "content_filter")
+    {
+        return Err("Provider finish_reason: content_filter".into());
+    }
     let message = choice
         .get("message")
         .ok_or_else(|| JsString::from("Cannot read properties of undefined (reading 'content')"))?;
@@ -359,13 +361,8 @@ fn token_counts(raw: &JsValue) -> TokenCounts {
     };
 
     let prompt_tokens = number("prompt_tokens");
-    let reported_cached_tokens = detail("cached_tokens");
+    let cache_read = detail("cached_tokens");
     let cache_write = detail("cache_write_tokens");
-    let cache_read = if cache_write > 0.0 {
-        (reported_cached_tokens - cache_write).max(0.0)
-    } else {
-        reported_cached_tokens
-    };
     TokenCounts {
         input: (prompt_tokens - cache_read - cache_write).max(0.0),
         output: number("completion_tokens"),

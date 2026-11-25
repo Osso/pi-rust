@@ -196,11 +196,13 @@ fn typebox_nullable_union_still_runs_plain_coercion_in_arm_order() {
 }
 
 #[test]
-fn plain_one_of_coerces_the_first_valid_arm_before_checking_later_arms() {
+fn plain_one_of_preserves_an_already_valid_value_before_coercion() {
     let tool = plain_value_schema(json!({
-        "oneOf": [{ "type": "number" }, { "type": "null" }]
+        "oneOf": [{ "type": "number" }, { "type": "integer" }, { "type": "string" }]
     }));
-    assert_eq!(validate(&tool, &value_args(Value::Null)), json!({ "value": 0 }));
+    assert_eq!(validate(&tool, &value_args(json!("42"))), json!({ "value": "42" }));
+    let error = validation_message(&tool, &value_args(json!(42)));
+    assert!(error.contains("must match exactly one schema in oneOf"));
 }
 
 #[test]
@@ -212,12 +214,14 @@ fn plain_nullable_unions_coerce_when_no_arm_matches() {
 }
 
 #[test]
-fn null_is_accepted_for_nullable_arrays_with_items() {
+fn nullable_arrays_validate_both_arms_and_their_items() {
     let tool = plain_value_schema(json!({
         "type": ["array", "null"],
         "items": { "type": "string" }
     }));
     assert_eq!(validate(&tool, &value_args(Value::Null)), json!({ "value": null }));
+    assert_eq!(validate(&tool, &value_args(json!(["ok"]))), json!({ "value": ["ok"] }));
+    assert!(validate_tool_arguments(&tool, &value_args(json!([{}]))).is_err());
 }
 
 #[test]
@@ -378,6 +382,19 @@ fn received_arguments_are_pretty_printed_with_javascript_number_formatting() {
         message.contains("\"emptyObject\": {},\n    \"emptyArray\": []"),
         "{message}"
     );
+}
+
+#[test]
+fn malformed_tool_call_arguments_are_reported_before_schema_validation() {
+    let tool = plain_value_schema(json!({ "type": "string" }));
+    let mut call = value_args(json!("ignored"));
+    call.arguments_error = Some(Box::new("Unexpected token".into()));
+
+    let error = validate_tool_arguments(&tool, &call).expect_err("malformed arguments must fail");
+
+    assert_eq!(error.message(), "Invalid arguments for tool \"echo\": Unexpected token");
+    call.arguments_error = Some(Box::new("".into()));
+    assert_eq!(validate(&tool, &call), json!({ "value": "ignored" }));
 }
 
 #[test]

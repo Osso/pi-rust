@@ -1,4 +1,4 @@
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::fs;
 
 use pi_coding_agent::core::resource_loader::{first_party_extension_name, inline_extension_name, resolve_prompt_input};
@@ -50,8 +50,11 @@ use pi_coding_agent::core::extensions::loader::{ExtensionFactory, ExtensionRegis
 use pi_coding_agent::core::extensions::types::{ExtensionApi, FlagType, FlagValue, ToolDefinition};
 use pi_coding_agent::core::resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, ExtendedResourcePath, InlineExtension, ResourceExtensionPaths,
-    ResourceLoader, RulesScope, load_project_context_files,
+    ResourceLoader, load_project_context_files,
 };
+use pi_coding_agent::core::rules_scope::RulesScope;
+use pi_coding_agent::core::sdk::main_session_rules_scope;
+use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{Settings, SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::package_manager_cli::ProjectTrustExtensionsLoader;
 use serde_json::json;
@@ -331,14 +334,16 @@ async fn rules_load_in_sorted_order_and_respect_scope() {
     let cwd = temp.path().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     let rules_dir = agent_dir.join("rules");
-    std::fs::create_dir_all(rules_dir.join("main")).unwrap();
-    std::fs::create_dir_all(rules_dir.join("child")).unwrap();
+    for scope in ["main", "sub-agent", "supervisor"] {
+        std::fs::create_dir_all(rules_dir.join(scope)).unwrap();
+    }
     std::fs::write(rules_dir.join("20-second.md"), "\nSecond rule.\n").unwrap();
     std::fs::write(rules_dir.join("10-first.md"), "\nFirst rule.\n").unwrap();
     std::fs::write(rules_dir.join("empty.md"), "   \n").unwrap();
     std::fs::write(rules_dir.join("ignore.txt"), "Ignored rule.").unwrap();
     std::fs::write(rules_dir.join("main/coordination.md"), "Main rule.").unwrap();
-    std::fs::write(rules_dir.join("child/worker.md"), "Child rule.").unwrap();
+    std::fs::write(rules_dir.join("sub-agent/worker.md"), "Sub-agent rule.").unwrap();
+    std::fs::write(rules_dir.join("supervisor/supervisor.md"), "Supervisor rule.").unwrap();
 
     let main_loader = loader(&cwd, &agent_dir, true);
     main_loader.reload().await.unwrap();
@@ -348,18 +353,86 @@ async fn rules_load_in_sorted_order_and_respect_scope() {
     );
     assert_eq!(main_loader.get_rules_files().rules_files.len(), 3);
 
-    let child_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-        cwd: cwd.to_string_lossy().into_owned().into(),
-        agent_dir: agent_dir.to_string_lossy().into_owned().into(),
-        settings_manager: Some(settings(cwd.as_path(), &agent_dir, true)),
-        rules_scope: Some(RulesScope::Child),
+    for (scope, expected) in [
+        (RulesScope::Shared, "First rule.\n\nSecond rule."),
+        (RulesScope::SubAgent, "First rule.\n\nSecond rule.\n\nSub-agent rule."),
+        (
+            RulesScope::Supervisor,
+            "First rule.\n\nSecond rule.\n\nMain rule.\n\nSupervisor rule.",
+        ),
+    ] {
+        let scoped_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+            cwd: cwd.to_string_lossy().into_owned().into(),
+            agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+            settings_manager: Some(settings(cwd.as_path(), &agent_dir, true)),
+            rules_scope: Some(scope),
+            ..Default::default()
+        })
+        .unwrap();
+        scoped_loader.reload().await.unwrap();
+        assert_eq!(
+            scoped_loader.get_rules_content().as_ref(),
+            Some(&JsString::from(expected))
+        );
+    }
+}
+
+#[tokio::test]
+async fn matching_supervisor_session_id_selects_and_loads_supervisor_scope() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let rules_dir = agent_dir.join("rules");
+    for (scope, name, content) in [
+        ("", "shared.md", "Shared rule."),
+        ("main", "main.md", "Main rule."),
+        ("supervisor", "supervisor.md", "Supervisor rule."),
+    ] {
+        let directory = if scope.is_empty() {
+            rules_dir.clone()
+        } else {
+            rules_dir.join(scope)
+        };
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(name), content).unwrap();
+    }
+
+    let cwd_value = JsString::from(cwd.to_string_lossy().as_ref());
+    let session_manager = SessionManager::in_memory(Some(&cwd_value), None).unwrap();
+    let other_session = SessionManager::in_memory(Some(&cwd_value), None).unwrap();
+    let supervisor_settings = SettingsManager::in_memory(
+        JsObject::from([(
+            "supervisor".into(),
+            JsValue::Object(JsObject::from([(
+                "sessionId".into(),
+                JsValue::String(session_manager.get_session_id().clone()),
+            )])),
+        )]),
+        SettingsManagerCreateOptions::default(),
+    );
+    assert_eq!(
+        main_session_rules_scope(&supervisor_settings, &session_manager),
+        RulesScope::Supervisor
+    );
+    assert_eq!(
+        main_session_rules_scope(&supervisor_settings, &other_session),
+        RulesScope::Main
+    );
+
+    let scope = main_session_rules_scope(&supervisor_settings, &session_manager);
+    let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: cwd_value,
+        agent_dir: JsString::from(agent_dir.to_string_lossy().as_ref()),
+        settings_manager: Some(Arc::new(Mutex::new(supervisor_settings))),
+        rules_scope: Some(scope),
         ..Default::default()
     })
     .unwrap();
-    child_loader.reload().await.unwrap();
+    resource_loader.reload().await.unwrap();
     assert_eq!(
-        child_loader.get_rules_content().as_ref(),
-        Some(&JsString::from("First rule.\n\nSecond rule.\n\nChild rule."))
+        resource_loader.get_rules_content().as_ref(),
+        Some(&JsString::from("Shared rule.\n\nMain rule.\n\nSupervisor rule."))
     );
 }
 
@@ -490,6 +563,51 @@ async fn literal_prompts_are_not_exposed_as_sources() {
         literal.get_system_prompt().as_ref(),
         Some(&JsString::from("Literal system prompt."))
     );
+}
+
+#[tokio::test]
+async fn invalid_prompt_frontmatter_reports_diagnostic_and_keeps_valid_sibling() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    let prompt_dir = temp.path().join("prompts");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&prompt_dir).unwrap();
+    let invalid_path = prompt_dir.join("invalid.md");
+    std::fs::write(
+        &invalid_path,
+        "---\ndescription: Broken: unquoted colon\n---\nDo something.\n",
+    )
+    .unwrap();
+    std::fs::write(prompt_dir.join("valid.md"), "Valid prompt content.").unwrap();
+
+    let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: cwd.to_string_lossy().into_owned().into(),
+        agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+        settings_manager: Some(settings(&cwd, &agent_dir, true)),
+        additional_prompt_template_paths: vec![prompt_dir.to_string_lossy().into_owned().into()],
+        ..Default::default()
+    })
+    .unwrap();
+    resource_loader.reload().await.unwrap();
+
+    let prompts = resource_loader.get_prompts();
+    assert_eq!(
+        prompts.prompts.iter().map(|prompt| &prompt.name).collect::<Vec<_>>(),
+        [&JsString::from("valid")]
+    );
+    assert_eq!(prompts.diagnostics.len(), 1);
+    let diagnostic = &prompts.diagnostics[0];
+    assert_eq!(
+        diagnostic.diagnostic_type,
+        pi_coding_agent::core::diagnostics::ResourceDiagnosticType::Warning
+    );
+    assert_eq!(
+        diagnostic.path.as_ref(),
+        Some(&JsString::from(invalid_path.to_str().unwrap()))
+    );
+    assert!(diagnostic.message.contains("line 1"), "{diagnostic:?}");
 }
 
 #[tokio::test]

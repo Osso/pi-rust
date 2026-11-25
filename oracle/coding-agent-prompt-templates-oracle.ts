@@ -20,7 +20,7 @@ type PromptTemplatesApi = {
 		agentDir: string;
 		promptPaths: string[];
 		includeDefaults: boolean;
-	}): PromptTemplate[];
+	}): { templates: PromptTemplate[]; diagnostics: unknown[] };
 };
 
 type Request =

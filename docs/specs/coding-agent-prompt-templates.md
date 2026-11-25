@@ -1,0 +1,39 @@
+# Coding-agent prompt templates
+
+This feature parses command arguments, substitutes them into prompt templates, and loads user/project templates with diagnostics. Frozen source: `packages/coding-agent/src/core/prompt-templates.ts`. See the [traceability map](../porting/traceability/prompt-templates.md).
+
+## What it must do
+
+- [x] Keep quoted empty arguments; escape only a matching quote inside a quoted argument; keep apostrophes inside words; treat unmatched opening quotes as text.
+- [x] Support `${@:-default}` and `${ARGUMENTS:-default}` using the joined argument list, with the default when that list is empty.
+- [x] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.
+- [x] Use string-valued `description` and `argument-hint` frontmatter fields; use the first non-empty body line when `description` is not a string, and omit a non-string hint.
+
+## How it works
+
+- [Runtime behavior and proof](../porting/traceability/prompt-templates.md)
+- [Resource-loader integration and diagnostic ordering](../porting/traceability/resource-loader.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-tools/src/core/prompt_templates.rs` — argument parsing, substitution, template loading, and diagnostics.
+- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — prompt diagnostic merge.
+- `crates/pi-coding-agent/tests/prompt_templates.rs` — native parser and substitution tests.
+- `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic and sibling-loading test.
+- `crates/pi-coding-agent/tests/differential_prompt_templates/mod.rs` — pinned-source parser, substitution, expansion, and load comparisons.
+- `oracle/coding-agent-prompt-templates-oracle.ts` — pinned-source adapter.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/prompt_templates.rs`
+- `crates/pi-coding-agent/tests/resource_loader.rs`
+- `crates/pi-coding-agent/tests/differential_prompt_templates/mod.rs`
+
+## Known gaps (current cycle)
+
+None in the prompt-template module beyond the approved YAML parser-message difference listed below.
+
+## Out of scope
+
+- YAML parser message text may differ under [AGENTS.md:34](../../AGENTS.md#L34). The warning type, path, result structure, success/failure, and sibling loading remain required.
+- YAML containing unpaired UTF-16 units remains an approved typed-boundary gap.

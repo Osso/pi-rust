@@ -14,7 +14,7 @@ use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copi
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error};
-use crate::api::simple_options::{build_base_options, clamp_standard_reasoning_level, model_thinking_level};
+use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::api::transform_messages::transform_messages_with;
 use crate::models::{calculate_cost, clamp_thinking_level};
 use crate::request::{
@@ -1778,12 +1778,14 @@ pub fn stream_simple(
     let clamped_reasoning = options
         .reasoning
         .map(|reasoning| clamp_thinking_level(&model, model_thinking_level(reasoning)));
-    let reasoning_effort = clamp_standard_reasoning_level(clamped_reasoning);
+    let reasoning_effort = clamped_reasoning
+        .filter(|effort| *effort != ModelThinkingLevel::Off)
+        .map(model_thinking_level_name);
     let mut stream_options = base;
     if let Some(reasoning_effort) = reasoning_effort {
         stream_options
             .extra
-            .insert("reasoningEffort".to_owned(), Value::String(reasoning_effort));
+            .insert("reasoningEffort".to_owned(), Value::String(reasoning_effort.to_owned()));
     }
     if let Some(tool_choice) = tool_choice {
         stream_options.extra.insert("toolChoice".to_owned(), tool_choice);

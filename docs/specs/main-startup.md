@@ -10,6 +10,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `4f9e6f8a4
 - [x] On startup, migrate legacy OAuth/API-key credentials to `auth.json` before consuming `oauth.json` or `settings.json`. If creating or writing `auth.json` fails, propagate the Node filesystem error and keep both legacy sources available for retry. (Frozen migration source: 258073c32.)
 
 - [x] Interactive main startup and package commands present the real trust selector and persist the selected decision; UI failures propagate.
+- [x] Select runtime rule directories through the [rules-scope contract](rules-scope.md).
 
 ## How it works
 
@@ -22,6 +23,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `4f9e6f8a4
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/main.rs`: isolated-process proxy and recreated-runtime credential tests.
+- `crates/pi-coding-agent/tests/main_process.rs`: configured Supervisor scope in the actual CLI provider request.
 - `crates/pi-coding-agent/tests/differential_migrations.rs`: frozen/native auth-write failure and retry.
 
 ## Known gaps (current cycle)

@@ -425,6 +425,19 @@ async fn differential_openai_completions() {
 
     run_scenario(&mut oracle, Scenario::new(2, openai.clone(), &text).reasoning("high")).await;
 
+    let mut extended_levels = openai.clone();
+    extended_levels["thinkingLevelMap"] = json!({"max":"max","ultra":"ultra"});
+    run_scenario(
+        &mut oracle,
+        Scenario::new(100, extended_levels.clone(), &text).reasoning("max"),
+    )
+    .await;
+    run_scenario(
+        &mut oracle,
+        Scenario::new(101, extended_levels, &text).reasoning("ultra"),
+    )
+    .await;
+
     let openrouter = model("openrouter", "openai/gpt-5", "https://openrouter.ai/api/v1", true);
     run_scenario(
         &mut oracle,

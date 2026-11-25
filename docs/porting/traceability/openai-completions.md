@@ -28,6 +28,7 @@ Frozen: `packages/ai/src/api/openai-completions.ts` at [source lock](../source-l
 - Empty text parts are removed from block user content; an empty resulting block list is omitted. Whitespace-only tool text counts as empty. The no-text/no-image result is `(no output)`; image-only results keep `(see attached image)`.
 - Finished tool-call arguments use the complete JSON parser. Invalid or non-object input yields empty arguments and an `argumentsError` containing the exact received text; partial-stream parsing remains in place until finalization.
 - Status-less provider errors keep both the SDK message and parsed body. OpenRouter mid-stream error codes remain in the final error message and the retry classifier recognizes them.
+- VERIFIED (current-pin differential scenarios100–101): `streamSimple` follows `clampThinkingLevel` directly and omits `off`; Rust preserves explicitly mapped `max`/`ultra` instead of mapping them to `high`.
 
 Current-pin behavioral proof: `long_tool_call_ids_remain_distinct_and_paired_with_results`, `openrouter_tool_ids_empty_user_blocks_and_replayed_reasoning_ids_match_frozen`, `midstream_gateway_error_body_remains_retryable`, `callback_raw_metadata_uses_javascript_string_conversion`, `completions_empty_prompt_and_tool_result_match_literal_source_placeholder`, `completions_replay_ids_empty_prompt_and_empty_tool_result_match_frozen`, and `tool_scratch_preserves_numeric_indices_and_failure_boundaries`. Seven targeted Completions regressions/differentials plus the base module matrix pass.
 

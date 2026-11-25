@@ -7,6 +7,7 @@ use pi_js_compat::js_regex::{JsCaptures, JsRegex};
 use serde::{Deserialize, Serialize};
 
 use crate::config::package_config;
+use crate::core::diagnostics::{ResourceDiagnostic, ResourceDiagnosticType};
 use crate::core::source_info::{SourceInfo, SourceScope, SyntheticSourceInfoOptions, create_synthetic_source_info};
 use crate::utils::frontmatter::parse_frontmatter;
 use crate::utils::paths::{PathInputOptions, node_basename, node_dirname, node_join, process_cwd, resolve_path};
@@ -24,30 +25,67 @@ pub struct PromptTemplate {
     pub file_path: JsString,
 }
 
-/// Parses command arguments, honoring single and double quotes.
+/// Parses command arguments with source-compatible quoting and whitespace handling.
 pub fn parse_command_args(args_string: impl Into<JsString>) -> Vec<JsString> {
+    let args_string = args_string.into();
+    let units = args_string.units();
     let mut args = Vec::new();
     let mut current = JsString::default();
-    let mut quote: Option<u16> = None;
+    let mut quote = None;
+    let mut in_arg = false;
+    let mut index = 0;
 
-    for character in args_string.into().units().iter().copied() {
+    while index < units.len() {
+        let unit = units[index];
         match quote {
-            Some(active) if character == active => quote = None,
-            Some(_) => current.push_unit(character),
-            None if character == 0x22 || character == 0x27 => quote = Some(character),
-            None if char::from_u32(u32::from(character)).is_some_and(is_js_whitespace) => {
-                if !current.is_empty() {
+            Some(active) if unit == u16::from(b'\\') && units.get(index + 1) == Some(&active) => {
+                current.push_unit(active);
+                index += 2;
+                continue;
+            }
+            Some(active) if unit == active => quote = None,
+            Some(_) => current.push_unit(unit),
+            None if !in_arg && is_quote_unit(unit) && has_matching_quote(units, index, unit) => {
+                quote = Some(unit);
+                in_arg = true;
+            }
+            None if char::from_u32(u32::from(unit)).is_some_and(is_js_whitespace) => {
+                if in_arg {
                     args.push(std::mem::take(&mut current));
+                    in_arg = false;
                 }
             }
-            None => current.push_unit(character),
+            None => {
+                current.push_unit(unit);
+                in_arg = true;
+            }
         }
+        index += 1;
     }
 
-    if !current.is_empty() {
+    if in_arg {
         args.push(current);
     }
     args
+}
+
+fn is_quote_unit(unit: u16) -> bool {
+    unit == u16::from(b'"') || unit == u16::from(b'\'')
+}
+
+fn has_matching_quote(units: &[u16], opening_index: usize, quote: u16) -> bool {
+    let mut index = opening_index + 1;
+    while index < units.len() {
+        if units[index] == u16::from(b'\\') && units.get(index + 1) == Some(&quote) {
+            index += 2;
+            continue;
+        }
+        if units[index] == quote {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }
 
 fn is_js_whitespace(character: char) -> bool {
@@ -70,14 +108,20 @@ fn is_js_whitespace(character: char) -> bool {
 /// Substitutes `$1`, `$@`, `$ARGUMENTS`, defaults, and bash-style slices.
 pub fn substitute_args(content: &JsString, args: &[JsString]) -> JsString {
     let all_args = JsString::join(args, " ");
-    let pattern = JsRegex::new(r"\$\{([0-9]+):-([^}]*)\}|\$\{@:([0-9]+)(?::([0-9]+))?\}|\$(ARGUMENTS|@|[0-9]+)")
-        .expect("prompt template substitution regex is valid");
+    let pattern =
+        JsRegex::new(r"\$\{([0-9]+|ARGUMENTS|@):-([^}]*)\}|\$\{@:([0-9]+)(?::([0-9]+))?\}|\$(ARGUMENTS|@|[0-9]+)")
+            .expect("prompt template substitution regex is valid");
     pattern.replace_all_with(content, |captures| substitution_value(captures, args, &all_args))
 }
 
 fn substitution_value(captures: &JsCaptures, args: &[JsString], all_args: &JsString) -> JsString {
     if let Some(target) = captures.get(1) {
-        let value = positional_arg(args, &target.text()).unwrap_or_default();
+        let target = target.text();
+        let value = if target == "@" || target == "ARGUMENTS" {
+            all_args.clone()
+        } else {
+            positional_arg(args, &target).unwrap_or_default()
+        };
         return if value.is_empty() {
             captures.get(2).map(|value| value.text()).unwrap_or_default()
         } else {
@@ -122,8 +166,21 @@ pub struct LoadPromptTemplatesOptions {
     pub include_defaults: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LoadPromptTemplatesResult {
+    pub templates: Vec<PromptTemplate>,
+    pub diagnostics: Vec<ResourceDiagnostic>,
+}
+
+impl LoadPromptTemplatesResult {
+    fn append(&mut self, other: Self) {
+        self.templates.extend(other.templates);
+        self.diagnostics.extend(other.diagnostics);
+    }
+}
+
 /// Loads global, project, and explicit prompt templates in source order.
-pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> Result<Vec<PromptTemplate>, JsString> {
+pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> Result<LoadPromptTemplatesResult, JsString> {
     let process_cwd = process_cwd().map_err(|error| error.message().clone())?;
     let cwd = resolve_path(&options.cwd, &process_cwd, &PathInputOptions::default())
         .map_err(|error| error.message().clone())?;
@@ -132,36 +189,78 @@ pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> Result<Vec
     let global = node_join(&agent_dir, "prompts");
     let project = node_join(node_join(&cwd, &package_config().config_dir_name), "prompts");
     let source_info = |path: &JsString| template_source_info(path, &global, &project);
-    let mut templates = Vec::new();
+    let mut loaded = LoadPromptTemplatesResult::default();
     if options.include_defaults {
-        templates.extend(load_templates_from_dir(&global, &source_info));
-        templates.extend(load_templates_from_dir(&project, &source_info));
+        loaded.append(load_templates_from_dir(&global, &source_info));
+        loaded.append(load_templates_from_dir(&project, &source_info));
     }
     for raw_path in &options.prompt_paths {
-        let path = resolve_path(
-            raw_path,
-            &cwd,
-            &PathInputOptions {
-                trim: true,
-                ..Default::default()
-            },
-        )
-        .map_err(|error| error.message().clone())?;
-        let encoded = encode_node_utf8(&path);
-        if !std::path::Path::new(&encoded).exists() {
-            continue;
-        }
-        let metadata = fs::metadata(&encoded).map_err(|error| JsString::from(error.to_string()))?;
-        if metadata.is_dir() {
-            templates.extend(load_templates_from_dir(&path, &source_info));
-        } else if metadata.is_file() && path.ends_with(".md") {
-            let source = source_info(&path)?;
-            if let Some(template) = load_template_from_file(&path, &source) {
-                templates.push(template);
-            }
-        }
+        loaded.append(load_explicit_prompt_path(raw_path, &cwd, &source_info)?);
     }
-    Ok(templates)
+    Ok(loaded)
+}
+
+fn load_explicit_prompt_path(
+    raw_path: &JsString,
+    cwd: &JsString,
+    source_info: &dyn Fn(&JsString) -> Result<SourceInfo, JsString>,
+) -> Result<LoadPromptTemplatesResult, JsString> {
+    let path = resolve_path(
+        raw_path,
+        cwd,
+        &PathInputOptions {
+            trim: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| error.message().clone())?;
+    let metadata = match read_prompt_metadata(&path) {
+        Ok(Some(metadata)) => metadata,
+        Ok(None) => return Ok(LoadPromptTemplatesResult::default()),
+        Err(message) => {
+            return Ok(LoadPromptTemplatesResult {
+                diagnostics: vec![prompt_warning(message, &path)],
+                ..Default::default()
+            });
+        }
+    };
+    if metadata.is_dir() {
+        return Ok(load_templates_from_dir(&path, source_info));
+    }
+    if metadata.is_file() && path.ends_with(".md") {
+        return Ok(load_explicit_prompt_file(&path, source_info));
+    }
+    Ok(LoadPromptTemplatesResult::default())
+}
+
+fn read_prompt_metadata(path: &JsString) -> Result<Option<std::fs::Metadata>, JsString> {
+    let encoded = encode_node_utf8(path);
+    if !std::path::Path::new(&encoded).exists() {
+        return Ok(None);
+    }
+    fs::metadata(&encoded)
+        .map(Some)
+        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "stat", path))
+}
+
+fn load_explicit_prompt_file(
+    path: &JsString,
+    source_info: &dyn Fn(&JsString) -> Result<SourceInfo, JsString>,
+) -> LoadPromptTemplatesResult {
+    let source = match source_info(path) {
+        Ok(source) => source,
+        Err(message) => {
+            return LoadPromptTemplatesResult {
+                diagnostics: vec![prompt_warning(message, path)],
+                ..Default::default()
+            };
+        }
+    };
+    let (template, diagnostics) = load_template_from_file(path, &source);
+    LoadPromptTemplatesResult {
+        templates: template.into_iter().collect(),
+        diagnostics,
+    }
 }
 
 fn is_under_path(target: &JsString, root: &JsString) -> bool {
@@ -174,7 +273,8 @@ fn template_source_info(path: &JsString, global: &JsString, project: &JsString) 
     } else if is_under_path(path, project) {
         (Some(SourceScope::Project), project.clone())
     } else {
-        let metadata = fs::metadata(encode_node_utf8(path)).map_err(|error| JsString::from(error.to_string()))?;
+        let metadata = fs::metadata(encode_node_utf8(path))
+            .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "stat", path))?;
         (
             None,
             if metadata.is_dir() {
@@ -195,17 +295,39 @@ fn template_source_info(path: &JsString, global: &JsString, project: &JsString) 
     ))
 }
 
-fn load_template_from_file(file_path: &JsString, source_info: &SourceInfo) -> Option<PromptTemplate> {
-    // Frozen loadTemplateFromFile catches the whole read/parse operation.
+fn prompt_warning(message: JsString, path: &JsString) -> ResourceDiagnostic {
+    ResourceDiagnostic {
+        diagnostic_type: ResourceDiagnosticType::Warning,
+        message,
+        path: Some(path.clone()),
+        collision: None,
+    }
+}
+
+fn load_template_from_file(
+    file_path: &JsString,
+    source_info: &SourceInfo,
+) -> (Option<PromptTemplate>, Vec<ResourceDiagnostic>) {
     let bytes = match fs::read(encode_node_utf8(file_path)) {
         Ok(bytes) => bytes,
-        Err(_) => return None,
+        Err(error) => {
+            let message = pi_js_compat::node_fs::node_read_error(&error, file_path);
+            return (None, vec![prompt_warning(message, file_path)]);
+        }
     };
     let raw_content = JsString::from(String::from_utf8_lossy(&bytes).as_ref());
-    let parsed = match parse_frontmatter(&raw_content) {
-        Ok(parsed) => parsed,
-        Err(_) => return None,
-    };
+    match parse_prompt_template(&raw_content, file_path, source_info) {
+        Ok(template) => (Some(template), Vec::new()),
+        Err(message) => (None, vec![prompt_warning(message, file_path)]),
+    }
+}
+
+fn parse_prompt_template(
+    raw_content: &JsString,
+    file_path: &JsString,
+    source_info: &SourceInfo,
+) -> Result<PromptTemplate, JsString> {
+    let parsed = parse_frontmatter(raw_content).map_err(|error| error.message().clone())?;
     let name = node_basename(file_path);
     let name = name.strip_suffix(".md").unwrap_or(name);
     let mut description = parsed
@@ -228,7 +350,7 @@ fn load_template_from_file(file_path: &JsString, source_info: &SourceInfo) -> Op
         .and_then(JsValue::as_string)
         .filter(|hint| !hint.is_empty())
         .cloned();
-    Some(PromptTemplate {
+    Ok(PromptTemplate {
         name,
         description,
         argument_hint,
@@ -241,16 +363,16 @@ fn load_template_from_file(file_path: &JsString, source_info: &SourceInfo) -> Op
 fn load_templates_from_dir(
     dir: &JsString,
     source_info: &dyn Fn(&JsString) -> Result<SourceInfo, JsString>,
-) -> Vec<PromptTemplate> {
-    let mut templates = Vec::new();
-    // readdirSync throws as one operation; never discard individual read_dir errors.
+) -> LoadPromptTemplatesResult {
+    let mut loaded = LoadPromptTemplatesResult::default();
+    // readdirSync throws as one operation; individual file errors become diagnostics.
     let entries = match fs::read_dir(encode_node_utf8(dir)) {
         Ok(entries) => entries,
-        Err(_) => return templates,
+        Err(_) => return loaded,
     };
     let mut entries = match entries.collect::<Result<Vec<_>, _>>() {
         Ok(entries) => entries,
-        Err(_) => return templates,
+        Err(_) => return loaded,
     };
     entries.sort_by(|left, right| {
         left.file_name()
@@ -266,13 +388,15 @@ fn load_templates_from_dir(
         }
         let source = match source_info(&path) {
             Ok(source) => source,
-            Err(_) => return templates,
+            Err(_) => return loaded,
         };
-        if let Some(template) = load_template_from_file(&path, &source) {
-            templates.push(template);
+        let (template, diagnostics) = load_template_from_file(&path, &source);
+        if let Some(template) = template {
+            loaded.templates.push(template);
         }
+        loaded.diagnostics.extend(diagnostics);
     }
-    templates
+    loaded
 }
 
 /// Expands a `/template args` message when the template name matches.

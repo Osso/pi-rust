@@ -1,13 +1,46 @@
 use crate::shared_anthropic as support;
 use crate::shared_oracle as oracle;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pi_ai::api::anthropic_messages::{stream, stream_simple};
+use pi_ai::request::{BoxFuture, CallbackError, Fetch, HttpRequest, HttpResponse};
 use pi_ai::types::Model;
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortReason, AbortSignal};
+use pi_js_compat::js_json::JsValue;
+use pi_js_compat::node_error::NativeNodeError;
 use serde_json::{Value, json};
 use support::*;
+
+struct CauseFetch {
+    error: CallbackError,
+    requests: Mutex<Vec<HttpRequest>>,
+}
+
+impl CauseFetch {
+    fn new(error: CallbackError) -> Self {
+        Self {
+            error,
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().expect("request log lock").clone()
+    }
+}
+
+impl Fetch for CauseFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        _signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        self.requests.lock().expect("request log lock").push(request);
+        let error = self.error.clone();
+        Box::pin(async move { Err(error) })
+    }
+}
 
 fn model(provider: &str, id: &str, compat: Option<Value>) -> Value {
     let mut value = json!({
@@ -705,6 +738,138 @@ fn scenarios() -> Vec<Scenario> {
         ));
     }
 
+    for signature in ["opaque-encrypted", "", " "] {
+        scenarios.push(scenario(
+            "stream",
+            model("anthropic", "claude-haiku-4-5", None),
+            context(
+                json!([
+                    user(json!("before")),
+                    assistant(json!([
+                        {"type":"thinking","thinking":"","thinkingSignature":signature},
+                        {"type":"text","text":"Answer"}
+                    ])),
+                    user(json!("Continue."))
+                ]),
+                None,
+                None,
+            ),
+            json!({"apiKey":"test-key","cacheRetention":"none"}),
+            text_script(),
+        ));
+    }
+
+    for signature in [None, Some(""), Some(" "), Some("opaque-encrypted")] {
+        let mut redacted = json!({
+            "type": "thinking",
+            "thinking": "[Reasoning redacted]",
+            "redacted": true
+        });
+        if let Some(signature) = signature {
+            redacted["thinkingSignature"] = json!(signature);
+        }
+        scenarios.push(scenario(
+            "stream",
+            model("anthropic", "claude-haiku-4-5", None),
+            context(
+                json!([
+                    user(json!("before")),
+                    assistant(json!([redacted])),
+                    user(json!("Continue."))
+                ]),
+                None,
+                None,
+            ),
+            json!({"apiKey":"test-key","cacheRetention":"none"}),
+            text_script(),
+        ));
+    }
+
+    let schema_tool = json!([{
+        "name": "pick",
+        "description": "Pick a color",
+        "parameters": {
+            "type": "object",
+            "title": "Pick",
+            "properties": {"color":{"$ref":"#/$defs/Color"}},
+            "required": ["color"],
+            "additionalProperties": false,
+            "$defs": {"Color":{"type":"string","enum":["red","blue"]}},
+            "definitions": {"Legacy":{"type":"string"}}
+        }
+    }]);
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Pick a color"))]), None, Some(schema_tool)),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    ));
+
+    let mut tool_start_events = text_events()[..1].to_vec();
+    tool_start_events.push(event(
+        "content_block_start",
+        json!({"type":"content_block_start","index":0,"content_block":{
+            "type":"tool_use","id":"toolu_start","name":"read","input":{"path":"/tmp/example.txt"}}}),
+    ));
+    tool_start_events.push(event(
+        "content_block_stop",
+        json!({"type":"content_block_stop","index":0}),
+    ));
+    tool_start_events.push(event(
+        "message_delta",
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{
+            "input_tokens":12,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}),
+    ));
+    tool_start_events.push(event("message_stop", json!({"type":"message_stop"})));
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Read the file"))]), None, None),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![scripted(sse(&tool_start_events))],
+    ));
+
+    let partial_json = r#"{"kind":"seek","clipId":"clip-fl"#;
+    let mut malformed_tool_events = text_events()[..1].to_vec();
+    malformed_tool_events.push(event(
+        "content_block_start",
+        json!({"type":"content_block_start","index":0,"content_block":{
+            "type":"tool_use","id":"toolu_bad","name":"seek","input":{}}}),
+    ));
+    malformed_tool_events.push(event(
+        "content_block_delta",
+        json!({"type":"content_block_delta","index":0,"delta":{
+            "type":"input_json_delta","partial_json":partial_json}}),
+    ));
+    malformed_tool_events.push(event(
+        "content_block_stop",
+        json!({"type":"content_block_stop","index":0}),
+    ));
+    malformed_tool_events.push(event(
+        "message_delta",
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{
+            "input_tokens":12,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}),
+    ));
+    malformed_tool_events.push(event("message_stop", json!({"type":"message_stop"})));
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Run the tool"))]), None, None),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![scripted(sse(&malformed_tool_events))],
+    ));
+
+    let crlf_body = sse(&text_events()).replace('\n', "\r\n");
+    let crlf_chunks: Vec<String> = crlf_body.split_inclusive('\r').map(str::to_owned).collect();
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![json!({"status":200,"headers":[["content-type","text/event-stream"]],"chunks":crlf_chunks})],
+    ));
+
     scenarios
 }
 
@@ -788,6 +953,24 @@ async fn observe(request: &Value, controller: Option<pi_js_compat::abort::AbortC
         let options = stream_options(&request["options"], fetch.clone(), signal);
         collect(stream(model, context, options)).await
     };
+    json!({
+        "requests": requests_json(&fetch.requests()),
+        "events": events_json(&events),
+        "result": message_json(&result),
+    })
+}
+
+async fn observe_connection_error(request: &Value) -> Value {
+    let cause = NativeNodeError::new("Error", "other side closed")
+        .with_property("code", JsValue::String("UND_ERR_SOCKET".into()));
+    let error = NativeNodeError::new("TypeError", "fetch failed").with_cause(AbortReason::Error(cause));
+    let fetch = Arc::new(CauseFetch::new(CallbackError::from_rejection(AbortReason::Error(
+        error,
+    ))));
+    let model = serde_json::from_value(request["model"].clone()).expect("model");
+    let context = serde_json::from_value(request["context"].clone()).expect("context");
+    let options = stream_options(&request["options"], fetch.clone(), None);
+    let (events, result) = collect(stream(model, context, options)).await;
     json!({
         "requests": requests_json(&fetch.requests()),
         "events": events_json(&events),
@@ -899,6 +1082,33 @@ async fn anthropic_source_refusal_explanation_keeps_existing_native_utf16_carrie
     let mut result = pi_js_compat::js_json!(output.result().await.unwrap());
     result["timestamp"] = pi_js_compat::js_json!(0);
     assert_eq!(result, expected["output"]["result"]);
+}
+
+#[tokio::test]
+async fn connection_cause_detail_matches_the_pinned_typescript_module() {
+    let request = json!({
+        "id": 900,
+        "kind": "stream",
+        "model": model("anthropic", "claude-haiku-4-5", None),
+        "context": context(json!([user(json!("hi"))]), None, None),
+        "options": {"apiKey":"test-key","cacheRetention":"none"},
+        "script": [{
+            "status": 0,
+            "headers": [],
+            "chunks": [],
+            "fetchError": {
+                "message": "fetch failed",
+                "cause": {"message":"other side closed","code":"UND_ERR_SOCKET"}
+            }
+        }]
+    });
+    let mut oracle = oracle::TsOracle::spawn(
+        "anthropic-messages-oracle.ts",
+        "packages/ai/src/api/anthropic-messages.ts",
+    );
+    let expected = oracle.request(&request);
+    assert_eq!(expected["ok"], json!(true), "{expected}");
+    assert_eq!(observe_connection_error(&request).await, expected["output"]);
 }
 
 #[tokio::test]

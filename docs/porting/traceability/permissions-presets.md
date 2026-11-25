@@ -1,6 +1,6 @@
 # `core/permissions/presets.ts`
 
-Authority: complete 66-line module at the [common pin](../source-lock.json). Rust: `crates/pi-coding-agent-data/src/core/permissions/presets.rs`. [Contract](../../specs/sandbox-selector.md).
+Authority: complete 70-line module at pinned revision `258073c32`. Rust: `crates/pi-coding-agent-data/src/core/permissions/presets.rs`. [Contract](../../specs/sandbox-selector.md).
 
 | Export | Native mapping | Proof |
 |---|---|---|
@@ -13,6 +13,10 @@ Authority: complete 66-line module at the [common pin](../source-lock.json). Rus
 | SandboxProfile / SandboxProfileName / SandboxProfileScope | immutable record and exact name/scope enums | serialized profile catalog; source selector callback events cover every scope/profile and absent session profile |
 | SANDBOX_PROFILES / isSandboxProfileName | ordered three-profile catalog and single `&JsString` membership predicate | catalog, scalar names and raw-unit corpus |
 | isSandboxPlatformSupported | explicit `&str` authority, equality to linux; selector default resolves process.platform spelling | source/native linux/darwin/win32/freebsd/aix/openbsd/sunos/android; actual source default and native mapped host default; unsupported-selector rendered labels |
+
+## Re-pin 258073c32 audit
+
+`findApprovalPreset` now throws an explicit error when its typed union is violated. Rust's `ApprovalPresetName` enum cannot represent that invalid input, so no runtime change is needed. The frozen catalog and raw UTF-16 membership tests pass 2/2.
 
 ## Reference/consumer audit
 

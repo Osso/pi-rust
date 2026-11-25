@@ -1,4 +1,4 @@
-use pi_ai::api::transform_messages::{transform_messages, transform_messages_with};
+use pi_ai::api::transform_messages::{GroupedMessage, group_tool_results, transform_messages, transform_messages_with};
 use pi_ai::types::{
     AssistantContent, AssistantMessage, ImageContent, Message, Modality, Model, ModelCompat, ModelCost, StopReason,
     TextContent, TextOrImageContent, ThinkingContent, ToolCall, ToolResultMessage, UserContent, UserMessage,
@@ -104,7 +104,7 @@ fn assistant_content(message: &Message) -> &[AssistantContent] {
 }
 
 #[test]
-fn converts_thinking_blocks_to_text_when_the_source_model_differs() {
+fn drops_thinking_blocks_when_source_model_differs() {
     let messages = vec![
         user(1.0, "hello"),
         assistant(
@@ -122,19 +122,173 @@ fn converts_thinking_blocks_to_text_when_the_source_model_differs() {
     ];
     let result = transform_messages(&messages, &anthropic_model(), NOW);
     let content = assistant_content(&result[1]);
-    assert!(
-        !content
-            .iter()
-            .any(|block| matches!(block, AssistantContent::Thinking(_)))
+    assert_eq!(content, [AssistantContent::Text(TextContent::new("Hi there!"))]);
+}
+
+#[test]
+fn moves_late_tool_result_before_the_user_message_that_interrupted_its_batch() {
+    let messages = vec![
+        user(1.0, "read both files"),
+        assistant(
+            vec![tool_call("call_a", "read"), tool_call("call_b", "read")],
+            "google",
+            "google-generative-ai",
+            "gemini-2.5-flash",
+        ),
+        tool_result("call_a", "read", 3.0),
+        user(4.0, "stop and summarize"),
+        tool_result("call_b", "read", 5.0),
+    ];
+
+    let result = transform_messages(
+        &messages,
+        &model("google", "google-generative-ai", "gemini-2.5-flash", true),
+        NOW,
     );
-    let texts: Vec<&pi_js_compat::js_json::JsString> = content
+    let roles: Vec<&str> = result
         .iter()
-        .filter_map(|block| match block {
-            AssistantContent::Text(text) => Some(&text.text),
+        .map(|message| match message {
+            Message::User(_) => "user",
+            Message::Assistant(_) => "assistant",
+            Message::ToolResult(_) => "toolResult",
+        })
+        .collect();
+    let result_ids: Vec<&str> = result
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult(result) => Some(result.tool_call_id.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(texts, ["Let me think about this...", "Hi there!"]);
+
+    assert_eq!(roles, ["user", "assistant", "toolResult", "toolResult", "user"]);
+    assert_eq!(result_ids, ["call_a", "call_b"]);
+    let Message::ToolResult(late) = &result[3] else {
+        panic!("late tool result must move before the interrupting user message")
+    };
+    assert!(!late.is_error);
+    assert_eq!(late.content[0], TextOrImageContent::Text(TextContent::new("output")));
+}
+
+#[test]
+fn does_not_move_a_later_turn_result_that_reuses_a_call_id() {
+    let messages = vec![
+        user(1.0, "read a"),
+        assistant(
+            vec![tool_call("call_0", "read")],
+            "google",
+            "google-generative-ai",
+            "gemini-2.5-flash",
+        ),
+        user(3.0, "read b instead"),
+        assistant(
+            vec![tool_call("call_0", "read")],
+            "google",
+            "google-generative-ai",
+            "gemini-2.5-flash",
+        ),
+        tool_result("call_0", "read", 5.0),
+    ];
+
+    let result = transform_messages(
+        &messages,
+        &model("google", "google-generative-ai", "gemini-2.5-flash", true),
+        NOW,
+    );
+    let results: Vec<&ToolResultMessage> = result
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult(result) => Some(result),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 2);
+    assert!(results[0].is_error);
+    assert_eq!(
+        results[0].content[0],
+        TextOrImageContent::Text(TextContent::new("No result provided"))
+    );
+    assert!(!results[1].is_error);
+    assert_eq!(
+        results[1].content[0],
+        TextOrImageContent::Text(TextContent::new("output"))
+    );
+}
+
+#[test]
+fn buffers_tool_results_in_call_order_before_synthesizing_missing_results() {
+    let messages = vec![
+        user(1.0, "read both files"),
+        assistant(
+            vec![tool_call("call_a", "read"), tool_call("call_b", "read")],
+            "google",
+            "google-generative-ai",
+            "gemini-2.5-flash",
+        ),
+        tool_result("call_b", "read", 3.0),
+        user(4.0, "stop"),
+    ];
+
+    let result = transform_messages(
+        &messages,
+        &model("google", "google-generative-ai", "gemini-2.5-flash", true),
+        NOW,
+    );
+    let results: Vec<&ToolResultMessage> = result
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult(result) => Some(result),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        results
+            .iter()
+            .map(|result| result.tool_call_id.as_str())
+            .collect::<Vec<_>>(),
+        ["call_a", "call_b"]
+    );
+    assert!(results[0].is_error);
+    assert!(!results[1].is_error);
+}
+
+#[test]
+fn groups_only_consecutive_tool_results() {
+    let messages = vec![
+        user(1.0, "start"),
+        tool_result("call_a", "read", 2.0),
+        tool_result("call_b", "read", 3.0),
+        assistant(
+            vec![AssistantContent::Text(TextContent::new("done"))],
+            "openai",
+            "openai-responses",
+            "gpt-5",
+        ),
+        tool_result("call_c", "read", 4.0),
+    ];
+
+    let groups = group_tool_results(&messages);
+
+    assert_eq!(groups.len(), 4);
+    assert!(matches!(groups[0], GroupedMessage::User(_)));
+    let GroupedMessage::ToolResults(first) = &groups[1] else {
+        panic!("consecutive tool results must form a group")
+    };
+    assert_eq!(first.role, "toolResults");
+    assert_eq!(
+        first
+            .results
+            .iter()
+            .map(|result| result.tool_call_id.as_str())
+            .collect::<Vec<_>>(),
+        ["call_a", "call_b"]
+    );
+    assert!(matches!(groups[2], GroupedMessage::Assistant(_)));
+    let GroupedMessage::ToolResults(last) = &groups[3] else {
+        panic!("separate tool result must form its own group")
+    };
+    assert_eq!(last.results[0].tool_call_id, "call_c");
 }
 
 #[test]

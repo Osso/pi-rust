@@ -60,6 +60,17 @@ pub fn validate_tool_call(tools: &[Tool], tool_call: &ToolCall) -> Result<Value,
 
 /// Validates tool call arguments against the tool's schema.
 pub fn validate_tool_arguments(tool: &Tool, tool_call: &ToolCall) -> Result<Value, ValidationError> {
+    if let Some(arguments_error) = tool_call.arguments_error.as_ref().filter(|error| !error.is_empty()) {
+        return Err(ValidationError {
+            message: JsString::join(
+                [
+                    JsString::from(format!("Invalid arguments for tool \"{}\": ", tool_call.name)),
+                    arguments_error.as_ref().clone(),
+                ],
+                "",
+            ),
+        });
+    }
     validate_arguments(
         &Value::from(&tool.parameters),
         &Value::Object(tool_call.arguments.clone()),
@@ -549,6 +560,9 @@ fn coerce_into(schema: &Value, value: &mut Value) -> Conversion {
     let Some(object) = schema.as_object() else {
         return Conversion::InPlace;
     };
+    if array_field(schema, "oneOf").is_some() && check(schema, value) {
+        return Conversion::InPlace;
+    }
     coerce_composition_keywords(schema, value);
     coerce_typed(object, value);
     Conversion::InPlace

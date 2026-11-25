@@ -523,7 +523,6 @@ async fn run_rpc_bash(
                 ExecuteBashOptions {
                     exclude_from_context,
                     operations: event_result.operations,
-                    ..Default::default()
                 },
             )
             .await
