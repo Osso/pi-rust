@@ -12,15 +12,16 @@ Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9
 - [x] Expose typed provider-attempt diagnostics through `StreamOptions.onDiagnostic` and forward the callback through `streamSimple`.
 - [x] Use the shared retry/quota and Retry-After rules. Report `onRetry.attempt` as the next 1-based attempt number, including `2` for the first retry.
 - [x] Clear the session ID for `cacheRetention: "none"`: omit SSE cache affinity and keep one-shot WebSocket requests outside the reusable session continuation.
-- [ ] Keep WebSocket failure statistics keyed by the original session ID after cache clearing.
-- [ ] Key reusable WebSockets by session, account and hosted tools.
+- [x] Keep WebSocket failure statistics keyed by the original session ID after cache clearing.
+- [x] Key reusable WebSockets by session, account and hosted tools.
 - [x] Allow model/caller headers to override default `originator` and `User-Agent`; keep authorization and account headers required.
 - [x] Apply the model's default Off reasoning effort and preserve the `undefined` versus `null` distinction.
 - [x] Preserve a final HTTP response's retry delay in `AssistantMessage.retryAfterMs`, including zero, and parse the final displayed error text as the source does.
 - [x] Price usage with the final request body's service tier.
-- [ ] Parse SSE CR, CRLF and LF delimiters, and emit a trailing frame at EOF.
-- [ ] Reject non-object WebSocket JSON frames as protocol errors.
-- [ ] Fail a WebSocket attempt after a 10-second unanswered ping; record the frozen liveness details and use a 45-minute connection maximum age.
+- [x] Parse SSE CR, CRLF and LF delimiters, and emit a trailing frame at EOF.
+- [x] Reject non-object WebSocket JSON frames as protocol errors.
+- [x] Fail a WebSocket attempt after a 10-second unanswered ping and record the frozen liveness details.
+- [x] Use a 45-minute connection maximum age.
 - [x] Emit one metadata-only error event for each failed SSE/WebSocket attempt, with the actual transport, 1-based attempt, elapsed time and available response metadata. Do not emit an event for pre-request failures or successful attempts.
 - [x] Bound upstream error codes and request IDs to the source rules; do not expose response bodies, prompts, generated content, credentials or arbitrary headers.
 - [x] Isolate immediate and asynchronous diagnostic callback failures. They must not change the provider result.
@@ -60,8 +61,7 @@ Direct streamSimple setup throws are native Result errors. Only the lazy adapter
 
 ## Known gaps (current cycle)
 
-- [ ] Complete the unchecked 258073c32 re-pin contracts above; track evidence in [traceability](../porting/traceability/openai-codex-responses.md).
-- Approved native/owned/scalar/stack and Node-runtime-emission boundaries are enumerated in [traceability](../porting/traceability/openai-codex-responses.md); no silent fallback or old-only continuation recovery remains.
+No unchecked 258073c32 Codex behavior remains. Approved native/owned/scalar/stack and Node-runtime-emission boundaries are enumerated in [traceability](../porting/traceability/openai-codex-responses.md); no silent fallback or old-only continuation recovery remains.
 
 ## Out of scope
 

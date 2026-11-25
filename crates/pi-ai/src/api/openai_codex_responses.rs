@@ -62,6 +62,7 @@ const DEFAULT_MAX_RETRIES: f64 = 0.0;
 const BASE_DELAY_MS: f64 = 1000.0;
 const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS: f64 = 15_000.0;
 const WEBSOCKET_PING_INTERVAL_MS: u64 = 30_000;
+const WEBSOCKET_PONG_TIMEOUT_MS: u64 = 10_000;
 const REQUEST_COMPRESSION_ZSTD_LEVEL: i32 = 3;
 const CODEX_TOOL_CALL_PROVIDERS: [&str; 5] = [
     "openai",
@@ -1602,6 +1603,17 @@ impl SseEventSource {
             })
     }
 
+    fn normalize_line_endings(&mut self, eof: bool) {
+        let held_cr = !eof && self.buffer.ends_with('\r');
+        if held_cr {
+            self.buffer.pop();
+        }
+        self.buffer = self.buffer.replace("\r\n", "\n").replace('\r', "\n");
+        if held_cr {
+            self.buffer.push('\r');
+        }
+    }
+
     async fn read_chunk(&mut self) -> Result<Option<Vec<u8>>, CodexStreamError> {
         let signal = self.signal.clone();
         let body = self.body.as_mut();
@@ -1670,8 +1682,18 @@ impl ResponsesEventSource for SseEventSource {
                     return Ok(None);
                 }
                 match self.read_chunk().await? {
-                    Some(bytes) => self.buffer.push_str(&self.decoder.decode(&bytes)),
-                    None => self.eof = true,
+                    Some(bytes) => {
+                        self.buffer.push_str(&self.decoder.decode(&bytes));
+                        self.normalize_line_endings(false);
+                    }
+                    None => {
+                        self.buffer.push_str(&self.decoder.finish());
+                        self.normalize_line_endings(true);
+                        if !pi_js_compat::string::js_trim(&self.buffer).is_empty() {
+                            self.buffer.push_str("\n\n");
+                        }
+                        self.eof = true;
+                    }
                 }
             }
         })
@@ -2577,13 +2599,12 @@ async fn process_websocket_stream(
         CodexStreamError::Transport("WebSocket transport is not available in this runtime".to_owned().into())
     })?;
     let (mut sink, split_stream) = stream.split();
-    let frame = response_create_frame(&request_body);
-    let frame_json =
-        serde_json::to_string(&frame).map_err(|error| CodexStreamError::Transport(error.to_string().into()))?;
-    if let Err(error) = sink.send(Message::text(frame_json)).await {
+    let liveness = WebSocketLiveness::new();
+    if let Err(error) = send_websocket_create_frame(&mut sink, &request_body).await {
+        append_websocket_liveness_diagnostic(output, &error, &liveness);
         connection.closed = true;
         release_websocket(lease, None, false).await;
-        return Err(CodexStreamError::Transport(websocket_error_message(&error).into()));
+        return Err(error);
     }
 
     let mut source = WsEventSource::new(
@@ -2596,6 +2617,7 @@ async fn process_websocket_stream(
             partial: output.clone(),
             websocket_started,
             start_emitted,
+            liveness,
         },
     );
     let result = process_responses_stream(
@@ -2606,7 +2628,7 @@ async fn process_websocket_stream(
         Some(&codex_stream_options(execution.model, &execution.body)),
     )
     .await;
-    let mut connection = source.into_connection();
+    let (mut connection, liveness) = source.into_connection();
 
     let aborted = is_aborted(execution.options.stream.request.signal.as_ref());
     let result = result.map_err(CodexStreamError::from_responses_failure).and_then(|()| {
@@ -2615,6 +2637,9 @@ async fn process_websocket_stream(
         }
         Ok(())
     });
+    if let Err(error) = &result {
+        append_websocket_liveness_diagnostic(output, error, &liveness);
+    }
     if result.is_err() {
         if let Some(entry) = &entry {
             cache_entry_mutex(entry).continuation = None;
@@ -2624,6 +2649,17 @@ async fn process_websocket_stream(
     let keep_connection = !aborted && result.is_ok();
     release_websocket(lease, Some(connection), keep_connection).await;
     result
+}
+
+fn append_websocket_liveness_diagnostic(
+    output: &mut AssistantMessage,
+    error: &CodexStreamError,
+    liveness: &WebSocketLiveness,
+) {
+    append_assistant_message_diagnostic(
+        &mut output.diagnostics,
+        create_assistant_message_diagnostic("websocket_liveness", &error.thrown_value(), Some(liveness.details())),
+    );
 }
 
 fn save_websocket_continuation(
@@ -2645,6 +2681,17 @@ fn save_websocket_continuation(
         last_response_items: items,
     });
     Ok(())
+}
+
+async fn send_websocket_create_frame(
+    sink: &mut SplitSink<WsStream, Message>,
+    body: &JsValue,
+) -> Result<(), CodexStreamError> {
+    let frame_json = serde_json::to_string(&response_create_frame(body))
+        .map_err(|error| CodexStreamError::Transport(error.to_string().into()))?;
+    sink.send(Message::text(frame_json))
+        .await
+        .map_err(|error| CodexStreamError::Transport(websocket_error_message(&error).into()))
 }
 
 fn response_create_frame(body: &JsValue) -> JsValue {
@@ -2833,8 +2880,56 @@ fn build_cached_websocket_request_body(entry: &mut CacheEntry, body: &JsValue) -
 enum WsWait {
     Message(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
     Ping,
+    PongTimeout,
     Idle,
     Aborted,
+}
+
+struct WebSocketLiveness {
+    started_at: tokio::time::Instant,
+    pings_sent: u64,
+    pongs_received: u64,
+    last_ping_at: Option<tokio::time::Instant>,
+    last_pong_at: Option<tokio::time::Instant>,
+    last_event_at: Option<tokio::time::Instant>,
+    last_event_type: Option<String>,
+}
+
+impl WebSocketLiveness {
+    fn new() -> Self {
+        Self {
+            started_at: tokio::time::Instant::now(),
+            pings_sent: 0,
+            pongs_received: 0,
+            last_ping_at: None,
+            last_pong_at: None,
+            last_event_at: None,
+            last_event_type: None,
+        }
+    }
+
+    fn details(&self) -> Map<String, Value> {
+        let now = tokio::time::Instant::now();
+        let milliseconds_since = |at: Option<tokio::time::Instant>| {
+            at.map(|at| Value::from(now.saturating_duration_since(at).as_millis() as u64))
+                .unwrap_or(Value::Null)
+        };
+        let mut details = Map::new();
+        details.insert(
+            "elapsedMs".to_owned(),
+            Value::from(now.saturating_duration_since(self.started_at).as_millis() as u64),
+        );
+        details.insert("pingsSent".to_owned(), Value::from(self.pings_sent));
+        details.insert("pongsReceived".to_owned(), Value::from(self.pongs_received));
+        details.insert("msSinceLastPing".to_owned(), milliseconds_since(self.last_ping_at));
+        details.insert("msSinceLastPong".to_owned(), milliseconds_since(self.last_pong_at));
+        details.insert("msSinceLastEvent".to_owned(), milliseconds_since(self.last_event_at));
+        details.insert(
+            "lastEventType".to_owned(),
+            self.last_event_type.clone().map_or(Value::Null, Value::String),
+        );
+        details
+    }
 }
 
 struct WsEventSourceConfig {
@@ -2844,6 +2939,7 @@ struct WsEventSourceConfig {
     partial: AssistantMessage,
     websocket_started: Arc<AtomicBool>,
     start_emitted: Arc<AtomicBool>,
+    liveness: WebSocketLiveness,
 }
 
 struct WsEventSource {
@@ -2861,7 +2957,9 @@ struct WsEventSource {
     partial: AssistantMessage,
     websocket_started: Arc<AtomicBool>,
     start_emitted: Arc<AtomicBool>,
+    liveness: WebSocketLiveness,
     ping_interval: tokio::time::Interval,
+    pong_deadline: Option<tokio::time::Instant>,
     idle_deadline: Option<tokio::time::Instant>,
 }
 
@@ -2882,19 +2980,25 @@ impl WsEventSource {
             partial: config.partial,
             websocket_started: config.websocket_started,
             start_emitted: config.start_emitted,
+            liveness: config.liveness,
             ping_interval: tokio::time::interval_at(
                 tokio::time::Instant::now() + Duration::from_millis(WEBSOCKET_PING_INTERVAL_MS),
                 Duration::from_millis(WEBSOCKET_PING_INTERVAL_MS),
             ),
+            pong_deadline: None,
             idle_deadline: None,
         }
     }
 
-    fn into_connection(self) -> WsConnection {
+    fn into_connection(self) -> (WsConnection, WebSocketLiveness) {
         let Self {
-            sink, stream, closed, ..
+            sink,
+            stream,
+            closed,
+            liveness,
+            ..
         } = self;
-        match sink.reunite(stream) {
+        let connection = match sink.reunite(stream) {
             Ok(stream) => WsConnection {
                 stream: Some(stream),
                 closed,
@@ -2903,7 +3007,8 @@ impl WsEventSource {
                 stream: None,
                 closed: true,
             },
-        }
+        };
+        (connection, liveness)
     }
 
     fn emit_start_if_needed(&mut self) {
@@ -2935,9 +3040,9 @@ impl WsEventSource {
                 return;
             }
         };
-        if matches!(parsed, JsValue::Null) {
+        if !matches!(parsed, JsValue::Object(_)) {
             self.fail(CodexStreamError::Protocol {
-                message: "Invalid Codex WebSocket JSON: Cannot read properties of null (reading 'type')".into(),
+                message: "Invalid Codex WebSocket JSON: Expected JSON object".into(),
                 payload: Some(JsValue::String(text.into())),
             });
             return;
@@ -2947,6 +3052,8 @@ impl WsEventSource {
             return;
         }
         let event_type = parsed.get("type").and_then(ingress_metadata_text).unwrap_or_default();
+        self.liveness.last_event_at = Some(tokio::time::Instant::now());
+        self.liveness.last_event_type = Some(event_type.clone());
         let terminal = matches!(
             event_type.as_str(),
             "response.completed" | "response.done" | "response.incomplete"
@@ -2979,8 +3086,15 @@ impl WsEventSource {
                 .get_or_insert_with(|| tokio::time::Instant::now() + codex_timer_duration(timeout_ms));
             tokio::time::sleep_until(deadline)
         });
+        let pong_deadline = self.pong_deadline;
         tokio::select! {
             biased;
+            _ = async {
+                match pong_deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => WsWait::PongTimeout,
             _ = self.ping_interval.tick() => WsWait::Ping,
             message = self.stream.next() => WsWait::Message(message),
             () = async {
@@ -3025,7 +3139,10 @@ impl ResponsesEventSource for WsEventSource {
                 }
 
                 let outcome = self.wait().await;
-                if matches!(outcome, WsWait::Message(_)) {
+                if matches!(
+                    outcome,
+                    WsWait::Message(Some(Ok(Message::Text(_) | Message::Binary(_))))
+                ) {
                     self.idle_deadline = None;
                 }
                 match outcome {
@@ -3045,9 +3162,12 @@ impl ResponsesEventSource for WsEventSource {
                         }
                         self.done = true;
                     }
-                    WsWait::Message(Some(Ok(Message::Ping(_))))
-                    | WsWait::Message(Some(Ok(Message::Pong(_))))
-                    | WsWait::Message(Some(Ok(Message::Frame(_)))) => {}
+                    WsWait::Message(Some(Ok(Message::Ping(_)))) | WsWait::Message(Some(Ok(Message::Frame(_)))) => {}
+                    WsWait::Message(Some(Ok(Message::Pong(_)))) => {
+                        self.liveness.pongs_received += 1;
+                        self.liveness.last_pong_at = Some(tokio::time::Instant::now());
+                        self.pong_deadline = None;
+                    }
                     WsWait::Message(Some(Err(error))) => {
                         self.closed = true;
                         self.fail(CodexStreamError::Transport(format!("WebSocket error: {error}").into()));
@@ -3060,7 +3180,19 @@ impl ResponsesEventSource for WsEventSource {
                         self.done = true;
                     }
                     WsWait::Ping => {
-                        let _ = self.sink.send(Message::Ping(Vec::new().into())).await;
+                        if self.sink.send(Message::Ping(Vec::new().into())).await.is_ok() {
+                            let ping_at = tokio::time::Instant::now();
+                            self.liveness.pings_sent += 1;
+                            self.liveness.last_ping_at = Some(ping_at);
+                            self.pong_deadline
+                                .get_or_insert_with(|| ping_at + Duration::from_millis(WEBSOCKET_PONG_TIMEOUT_MS));
+                        }
+                    }
+                    WsWait::PongTimeout => {
+                        self.close_with(1000, "pong_timeout").await;
+                        self.fail(CodexStreamError::Transport(
+                            format!("WebSocket pong timeout after {WEBSOCKET_PONG_TIMEOUT_MS}ms").into(),
+                        ));
                     }
                     WsWait::Idle => {
                         let timeout_ms = self.idle_timeout_ms.unwrap_or_default();
