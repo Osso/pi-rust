@@ -8972,14 +8972,16 @@ impl InteractiveMode {
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
         });
-        let bash = component(BashExecutionComponent::new(
+        let mut bash_component = BashExecutionComponent::new(
             command.clone(),
             render,
             exclude_from_context,
             BashExecutionOptions {
                 show_elapsed: complete.as_ref().map(|_| false),
             },
-        ));
+        );
+        bash_component.set_expanded(self.tool_output_expanded.get());
+        let bash = component(bash_component);
         if session.is_streaming() {
             self.pending_messages_container.borrow_mut().add_child(Rc::clone(&bash));
             self.pending_bash_components.borrow_mut().push(Rc::clone(&bash));
@@ -21149,6 +21151,26 @@ mod ui_tests {
                         .all(|component| chat.iter().any(|child| Rc::ptr_eq(child, component))),
                     "message_start reuses the submit-time components"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn live_user_bash_respects_tool_output_expansion() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+
+                mode.handle_bash_command("printf collapsed-bash-output".into(), false)
+                    .await;
+                assert!(!chat_text(&mode).contains("collapsed-bash-output"));
+
+                mode.tool_output_expanded.set(true);
+                mode.handle_bash_command("printf expanded-bash-output".into(), false)
+                    .await;
+                assert!(chat_text(&mode).contains("expanded-bash-output"));
+                mode.stop().unwrap();
             })
             .await;
     }

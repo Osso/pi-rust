@@ -30,6 +30,10 @@ Frozen tool-output expansion toggles loaded resources, chat, and pending message
 
 Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; verification is pending.
 
+## Re-pin 258073c32: live bash expansion
+
+Frozen interactive mode applies the current tool-output expansion state when it creates a live user-bash component. Rust now applies that state before it inserts the component into chat or pending messages. `live_user_bash_respects_tool_output_expansion` covers collapsed and expanded output; verification is pending.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
