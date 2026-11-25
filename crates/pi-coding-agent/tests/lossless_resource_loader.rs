@@ -52,7 +52,7 @@ async fn reload_publishes_resources_in_frozen_order_and_keeps_updates_before_rul
     let expected = oracle.request(&json!({"id":2,"root":root.path()}));
     std::fs::remove_file(root.path().join("rules/bad.md")).unwrap();
     let skill = root.path().join("skill");
-    std::fs::create_dir(&skill).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
     let write_skill = |name: &str| {
         std::fs::write(
             skill.join("SKILL.md"),

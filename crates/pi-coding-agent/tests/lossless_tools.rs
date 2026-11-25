@@ -88,7 +88,7 @@ async fn file_write_encodes_only_at_node_boundary_and_keeps_original_success_pat
 #[test]
 fn tool_spill_keeps_raw_tail_and_detail_keys_but_encodes_file_bytes_like_node() {
     let raw = JsString::from_utf16(vec![0xdfff]);
-    let text = JsString::from("x".repeat(pi_agent_core::harness::utils::DEFAULT_MAX_BYTES + 1)) + &raw;
+    let text = JsString::from("x".repeat(pi_agent_core::harness::utils::DEFAULT_MAX_BYTES * 2)) + &raw;
     let details = parse_lossless(r#"{"\ud800":"\udfff"}"#).unwrap();
     let result = AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text.clone()))],
