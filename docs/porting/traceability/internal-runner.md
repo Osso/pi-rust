@@ -4,7 +4,7 @@ Source: `packages/coding-agent/src/internal-runner.ts` at `258073c32c31095f6c887
 
 The bash runner body (`core/detached-bash-runner.ts`) is ported in `core::detached_bash_runner`; the pyrun runner bodies are owned by the pyrun slice. **VERIFIED (pinned source diff):** the current pin adds `PYRUN_SESSION_PROXY_MODE`, which awaits the bundled session proxy and returns handled. Rust dispatches this mode at the executable and `run_cli_entry` boundaries before the manifest-based runners.
 
-Status: **partial pending current-pin proxy and entrypoint tests**.
+Status: **done within the observable CLI contract**.
 
 ## Exported symbols
 
@@ -39,4 +39,4 @@ The mode constants are imported from the runner modules in TypeScript. Rust re-e
 
 ## Proof
 
-Existing proof: `cargo test -p pi-coding-agent --test cli_entry` (9 tests, including the 6 detached-runner cases). Current-pin proof pending: `suite_extensions pyrun_session_proxy::named_sessions_reuse_context_and_isolate_other_names` plus the `cli_entry` target.
+**VERIFIED (Rust):** `cargo test -p pi-coding-agent --test cli_entry` passes 10/10. `suite_extensions pyrun_session_proxy::named_sessions_reuse_context_and_isolate_other_names` passes 1/1 and starts the real `pi` executable (`/tmp/pi-rust-repin2/cli/logs/internal-runner-cli-entry-current-pin.log`, `/tmp/pi-rust-repin2/cli/logs/internal-runner-session-proxy-current-pin.log`).
