@@ -422,7 +422,7 @@ fn set_directory_mode(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        return fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
     }
     #[cfg(not(unix))]
     {
@@ -435,7 +435,7 @@ fn set_file_mode(file: &fs::File) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        return file.set_permissions(fs::Permissions::from_mode(0o600));
+        file.set_permissions(fs::Permissions::from_mode(0o600))
     }
     #[cfg(not(unix))]
     {
@@ -449,8 +449,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use pi_ai::request::{CallbackError, OnDiagnostic, OnRetry};
     use pi_ai::types::{
@@ -603,21 +603,21 @@ mod tests {
     fn invalid_api_and_timestamps_do_not_create_records() {
         let event = error_event();
         let context = context("session-42", 1);
-        let model = model("anthropic-messages", "anthropic", "claude");
+        let anthropic_model = model("anthropic-messages", "anthropic", "claude");
         let identity = ModelIdentity {
-            api: &model.api,
-            provider: &model.provider,
-            id: &model.id,
+            api: &anthropic_model.api,
+            provider: &anthropic_model.provider,
+            id: &anthropic_model.id,
         };
         assert_eq!(serialize_error_record(&event, identity, &context).unwrap(), None);
 
         let mut invalid_timestamp = error_event();
         invalid_timestamp.timestamp = f64::NAN;
-        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let codex_model = model("openai-codex-responses", "openai-codex", "codex-model");
         let identity = ModelIdentity {
-            api: &model.api,
-            provider: &model.provider,
-            id: &model.id,
+            api: &codex_model.api,
+            provider: &codex_model.provider,
+            id: &codex_model.id,
         };
         assert_eq!(
             serialize_error_record(&invalid_timestamp, identity, &context).unwrap(),
