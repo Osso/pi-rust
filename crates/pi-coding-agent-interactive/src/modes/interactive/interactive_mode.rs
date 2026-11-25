@@ -2806,7 +2806,7 @@ pub struct InteractiveMode {
     auto_compaction_loader: RefCell<Option<ComponentRef>>,
     auto_compaction_source_hint: RefCell<Option<crate::core::compaction::CompactionSourceInfo>>,
     thinking_started_at: Cell<Option<f64>>,
-    thinking_follows_tool: Cell<bool>,
+    completed_thinking_ms: Cell<Option<f64>>,
     thinking_timer_next: Cell<Option<f64>>,
     tool_waiting_timer_next: Cell<Option<f64>>,
     child_activity_timer_next: Cell<Option<f64>>,
@@ -3132,7 +3132,7 @@ impl InteractiveMode {
             auto_compaction_loader: RefCell::new(None),
             auto_compaction_source_hint: RefCell::new(None),
             thinking_started_at: Cell::new(None),
-            thinking_follows_tool: Cell::new(false),
+            completed_thinking_ms: Cell::new(None),
             thinking_timer_next: Cell::new(None),
             tool_waiting_timer_next: Cell::new(None),
             child_activity_timer_next: Cell::new(None),
@@ -3532,6 +3532,7 @@ impl InteractiveMode {
     /// `startThinkingTimer`.
     fn start_thinking_timer(&self) {
         self.stop_thinking_timer();
+        self.completed_thinking_ms.set(None);
         self.thinking_started_at.set(Some(self.now_millis()));
         self.update_thinking_working_message();
         self.thinking_timer_next
@@ -3541,6 +3542,9 @@ impl InteractiveMode {
     /// `stopThinkingTimer`.
     fn stop_thinking_timer(&self) {
         self.thinking_timer_next.set(None);
+        if let Some(started_at) = self.thinking_started_at.get() {
+            self.completed_thinking_ms.set(Some(self.now_millis() - started_at));
+        }
         self.thinking_started_at.set(None);
     }
 
@@ -3760,19 +3764,23 @@ impl InteractiveMode {
 
     /// `addCompletedThinkingDurationBeforeToolCall`.
     fn add_completed_thinking_duration_before_tool_call(&self, message: &AssistantMessage) {
-        let has_tool_call = message
-            .content
-            .iter()
-            .any(|content| matches!(content, pi_ai::types::AssistantContent::ToolCall(_)));
-        if !has_tool_call || !self.thinking_follows_tool.get() {
-            return;
-        }
-        let Some(started_at) = self.thinking_started_at.get() else {
+        let elapsed_ms = self
+            .thinking_started_at
+            .get()
+            .map(|started_at| self.now_millis() - started_at)
+            .or_else(|| self.completed_thinking_ms.get());
+        self.completed_thinking_ms.set(None);
+        let Some(elapsed_ms) = elapsed_ms else {
             return;
         };
-        let elapsed_ms = self.now_millis() - started_at;
-        self.thinking_follows_tool.set(false);
         if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
+            return;
+        }
+        if !message
+            .content
+            .iter()
+            .any(|content| matches!(content, pi_ai::types::AssistantContent::ToolCall(_)))
+        {
             return;
         }
         let duration = format_elapsed_duration(elapsed_ms);
@@ -12330,7 +12338,6 @@ impl InteractiveMode {
         match event {
             AgentSessionEvent::Agent(AgentEvent::AgentStart) => {
                 self.close_response_complete_notification();
-                self.thinking_follows_tool.set(false);
                 self.clear_pending_tools();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -12615,7 +12622,6 @@ impl InteractiveMode {
                 self.executing_tool_names.borrow_mut().shift_remove(&tool_call_id);
                 self.executing_tool_started_at.borrow_mut().shift_remove(&tool_call_id);
                 self.stop_tool_waiting_timer_if_idle();
-                self.thinking_follows_tool.set(true);
                 self.set_default_working_message("Thinking...");
                 self.set_working_message_for_active_tools();
                 if had_component {
@@ -12626,7 +12632,6 @@ impl InteractiveMode {
                 if !event.will_retry {
                     self.notify_response_complete();
                 }
-                self.thinking_follows_tool.set(false);
                 self.stop_thinking_timer();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -17873,6 +17878,44 @@ mod ui_tests {
                         .any(|frame| rendered.contains(*frame)),
                     "{rendered:?}"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn completed_thinking_duration_survives_model_request_end_before_tool_call() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
+                    .await;
+                clock.advance(6_000.0);
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd))
+                    .await;
+
+                let mut assistant = faux_assistant_message("", Default::default());
+                assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                    "call-1",
+                    "read",
+                    JsObject::default(),
+                ))];
+                assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+                let message = AgentMessage::Assistant(Box::new(assistant));
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                    message: message.clone(),
+                }))
+                .await;
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }))
+                    .await;
+
+                let chat = chat_text(&mode);
+                assert!(chat.contains("Thought for 6s"), "{chat:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
