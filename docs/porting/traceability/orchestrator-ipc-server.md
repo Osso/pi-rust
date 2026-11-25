@@ -1,7 +1,7 @@
 # Orchestrator ipc-server
 
 Source: `packages/orchestrator/src/ipc/server.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/ipc/server.rs`.
-Status: **partial** pending current-pin stream ordering and split-UTF-8 proof. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **partial** pending current-pin queue ordering and split-UTF-8 behavior. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -14,7 +14,7 @@ Approved delta: [f11463802 lock](../delta-lock.json), server SHA256 `392a5982cdd
 
 ## Re-pin audit — 258073c32
 
-The RPC stream now uses the separate `parseRpcClientMessage` contract; native `queue_stream_requests` uses the matching parser. Blank initial lines and coalesced frames were already covered by the pinned/approved behavior. Current work remains for immediate parse-error output, extension-UI queue bypass, and split-UTF-8 decoding at the server boundary.
+The RPC stream now uses the separate `parseRpcClientMessage` contract. **VERIFIED (Node v26.11.1 + Rust):** blank initial lines and coalesced frames match the pin; `frame_whitespace.rs` compares exact parser errors at initial-request, RPC-stream, and response boundaries. Remaining gaps: source writes parse errors before queued commands settle, `extension_ui_response` bypasses that queue, and split UTF-8 decoding spans socket reads.
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 

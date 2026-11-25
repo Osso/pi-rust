@@ -1,7 +1,7 @@
 # Orchestrator cli
 
 Source: `packages/orchestrator/src/cli.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/cli.rs`.
-Status: **partial** pending the 258073c32 RPC parser/dispatch differential. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **done** for the pinned CLI contract. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -12,7 +12,7 @@ Status: **partial** pending the 258073c32 RPC parser/dispatch differential. Prio
 
 ## Re-pin audit — 258073c32
 
-The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC input. One-shot `extension_ui_response` is rejected; invalid stream frames are written to stderr and skipped. Native parser and CLI paths are updated. One-shot validation and invalid-stream-frame cases have frozen subprocess comparisons; CLI target verification is pending the pinned package-version correction.
+The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC input. One-shot `extension_ui_response` is rejected; invalid stream frames are written to stderr and skipped. Native parser and CLI paths are updated. **VERIFIED (Node v26.11.1):** `cargo test -p pi-orchestrator --test cli` passes 5/5, including one-shot validation and invalid-stream-frame continuation; `cli_serve_process` passes 2/2 with one ignored child helper. Exact package-version output is `1.0.0`.
 
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.

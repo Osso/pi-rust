@@ -8,7 +8,11 @@ Port of frozen `packages/orchestrator/src/ipc/server.ts`. Native boundary decisi
 - [x] ordinary request/error/rpc_stream setup and ordered stream queue: fragmented JSONL, unknown stream, parse/handler error, pending-command event delivery: ipc/supervisor.
 - [x] Server.close: real frozen differential: removes listening socket; established stream survives and responds: errors.
 - [x] approved coalesced-frame post-pin fix: frozen stall pinned separately; byte-equal ordered/partial/coalesced matrix vs locked f11463802 delta: ipc.
-- [ ] At pin 258073c32, validate RPC stream frames, skip blank initial lines, process only the first request before handing buffered bytes to the stream, route `extension_ui_response` outside the serialized request queue, and preserve split UTF-8 characters. Prove parser errors, frame order, UI completion, and socket behavior against frozen TypeScript.
+- [x] At pin 258073c32, validate RPC stream frames, skip blank initial lines, and hand coalesced buffered frames to the stream after the first request: `ipc.rs` and `frame_whitespace.rs`.
+- [x] Return exact request/RPC-frame parser errors at ordinary and stream boundaries: `frame_whitespace.rs`.
+- [ ] Route `extension_ui_response` outside the serialized request queue so it can settle a command that waits for a dialog answer.
+- [ ] Emit a malformed-frame error before a queued command settles, then continue with later frames; compare exact frame order.
+- [ ] Preserve split UTF-8 characters across initial-request and stream-request reads.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-ipc-server.md)
@@ -20,9 +24,10 @@ Port of frozen `packages/orchestrator/src/ipc/server.ts`. Native boundary decisi
 - `crates/pi-orchestrator/tests/ipc.rs`
 - `crates/pi-orchestrator/tests/errors.rs`
 - `crates/pi-orchestrator/tests/supervisor.rs`
+- `crates/pi-orchestrator/tests/frame_whitespace.rs`
 
 ## Known gaps (current cycle)
-- [ ] Complete current-pin validation, UI response queue-bypass, buffered-frame, and split-UTF-8 proofs.
+- [ ] Complete extension-UI queue bypass, parse-error ordering during a pending command, and split-UTF-8 proofs.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.

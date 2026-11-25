@@ -7,8 +7,8 @@ Port of frozen `packages/orchestrator/src/cli.ts`. Native boundary decisions and
 - [x] printHelp; pinned package version `1.0.0`; no args/help/version/unknown/usage: actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli.
 - [x] getFlagValue; list/spawn/status/stop/rpc; printResponse: first-flag semantics, default cwd and JSON request/pretty response bytes compared to frozen: cli.
 - [x] rpcStream: frozen/native complete JSONL stdin, blank lines, unterminated EOF tail, stdout/stderr and exit 0: cli.
-- [ ] At pin 258073c32, validate one-shot RPC commands and reject `extension_ui_response`; in rpc-stream, report invalid JSONL frames to stderr and continue with later valid frames. Prove exact source/Rust output and exit behavior.
-- [ ] The native CLI Serve branch is composed from tested runtime helpers, but lacks a direct embedding-process CLI serve/error exit-code differential.
+- [x] At pin 258073c32, validate one-shot RPC commands and reject `extension_ui_response`; in rpc-stream, report invalid JSONL frames to stderr and continue with later valid frames. Exact source/Rust output and exit behavior pass in `cli.rs`.
+- [x] Serve startup errors return exit 1 with frozen error text; SIGINT/SIGTERM, live IPC, and socket cleanup match in owned subprocesses: `cli_serve_process.rs`.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-cli.md)
@@ -21,8 +21,7 @@ Port of frozen `packages/orchestrator/src/cli.ts`. Native boundary decisions and
 - `crates/pi-orchestrator/tests/supervisor.rs`
 
 ## Known gaps (current cycle)
-- [ ] The native CLI Serve branch is composed from tested runtime helpers, but lacks a direct embedding-process CLI serve/error exit-code differential.
-- [ ] Complete current-pin RPC command validation and stream-frame error differential.
+No current-cycle gap remains for the audited CLI surface.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.

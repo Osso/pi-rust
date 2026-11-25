@@ -1,7 +1,7 @@
 # Orchestrator ipc-client
 
 Source: `packages/orchestrator/src/ipc/client.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/ipc/client.rs`.
-Status: **done** (realistic-input user-observable parity). [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **partial** pending split-UTF-8 response decoding. [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -13,7 +13,7 @@ Proof is bounded to the listed representable runtime/serialization cases; no exh
 
 ## Verifier correction (2026-10-21)
 
-31 padding code points (24 trimmed; 7 rejected) are compared with the pinned request, response, and RPC-client parsers at their real socket boundaries in `frame_whitespace.rs`. The child-process boundary uses the pinned `String.trim` plus `JSON.parse` behavior; malformed frames are ignored before a valid response, also covered by `rpc_process.rs`. The frozen server BOM boundary is independently demonstrated in `verifier_regressions.rs`. Gap: kernel-dependent read/data-event segmentation and pathological Unicode fragmentation are runtime scheduling details outside the current parity bar; split UTF-8 decoding remains under audit.
+31 padding code points (24 trimmed; 7 rejected) are compared with the pinned request, response, and RPC-client parsers at their real socket boundaries in `frame_whitespace.rs`. The child-process boundary uses the pinned `String.trim` plus `JSON.parse` behavior; malformed frames are ignored before a valid response, also covered by `rpc_process.rs`. The frozen server BOM boundary is independently demonstrated in `verifier_regressions.rs`. **VERIFIED (source/Rust code audit):** the pinned client uses `socket.setEncoding("utf8")`, while Rust decodes each read with `String::from_utf8_lossy`; a multibyte sequence split between reads can therefore differ. A deterministic split-byte client proof and port remain open.
 
 Prior unconditional done claim withdrawn. Seven regression mutants (exit EOF, queue abort, four trim sites, successful-body read) were killed by behavioral failures, not compiler failures.
 

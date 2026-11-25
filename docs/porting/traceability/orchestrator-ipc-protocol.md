@@ -1,7 +1,7 @@
 # Orchestrator ipc-protocol
 
 Source: `packages/orchestrator/src/ipc/protocol.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/ipc/protocol.rs`.
-Status: **partial** pending the 258073c32 parser validation differential. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **done** for the pinned parser contract. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -11,7 +11,7 @@ Status: **partial** pending the 258073c32 parser validation differential. Prior-
 
 ## Re-pin audit — 258073c32
 
-The pinned source requires object frames, a non-empty string `type` for requests/RPC-client messages, and a boolean `ok` for responses. Native parsers and call sites are updated; context-specific shape and syntax-error differential is pending.
+The pinned source requires object frames, a non-empty string `type` for requests/RPC-client messages, and a boolean `ok` for responses. **VERIFIED (Node v26.11.1):** the parser shape/error differential passes 1/1 with seven cases for each parser; the framing parser differential passes 1/1 across 31 padding code points and all three parser boundaries.
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 
