@@ -24,8 +24,9 @@ void runOracle(async (api, request) => {
 		const path = join(directory, "activation.json");
 		if (mode === "open-directory") mkdirSync(`${path}.tmp`);
 		const dirFault = mode.startsWith("dir-");
-		process.env.PI_BASH_SPILL_PATH = dirFault ? directory : `${path}.tmp`;
-		process.env.PI_BASH_SPILL_EXACT = "1";
+		process.env.PI_BASH_SPILL_PATH = directory;
+		if (dirFault) process.env.PI_BASH_SPILL_EXACT = "1";
+		else delete process.env.PI_BASH_SPILL_EXACT;
 		if (mode === "success" || mode === "open-directory")
 			delete process.env.PI_BASH_SPILL_FAIL;
 		else process.env.PI_BASH_SPILL_FAIL = dirFault ? mode.slice(4) : mode;
