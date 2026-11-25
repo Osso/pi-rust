@@ -64,6 +64,27 @@ fn requests() -> Vec<Value> {
         json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "*"}),
         json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "*.example.com"}),
         json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": ".example.com"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "EXAMPLE.COM"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": " .Example.com "}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "*example.com"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "[::1]"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "[::1]:443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "[::1]:8443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "::1"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "[::1]:443junk"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "[::1]junk"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:443junk"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:notaport"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:+443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:-443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:0443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:0x1bb"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com: 443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": ":443"}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "*."}),
+        json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "."}),
         json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:443"}),
         json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "example.com:8443"}),
         json!({"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "a.test,b.test c.test"}),
@@ -73,10 +94,15 @@ fn requests() -> Vec<Value> {
         json!({"HTTPS_PROXY": "http://proxy.example:8080/some/path"}),
     ];
     for scoped in scoped_cases {
-        requests.push(json!({"id": id, "target": "https://example.com/", "env": scoped}));
-        id += 1;
-        requests.push(json!({"id": id, "target": "http://example.com/", "env": scoped}));
-        id += 1;
+        for target in [
+            "https://example.com/",
+            "http://example.com/",
+            "https://api.example.com/",
+            "https://[::1]/",
+        ] {
+            requests.push(json!({"id": id, "target": target, "env": scoped}));
+            id += 1;
+        }
     }
     requests
 }
