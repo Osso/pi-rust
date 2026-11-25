@@ -22,6 +22,37 @@ fn env(root: &str) -> Arc<NodeExecutionEnv> {
         ..Default::default()
     }))
 }
+
+// The FIFO API has no open-ready hook; Linux reports this wait channel while open(2) is blocked.
+fn fifo_writer_is_blocked_on_open() -> std::io::Result<bool> {
+    for thread in std::fs::read_dir("/proc/self/task")? {
+        let wait_channel = match std::fs::read_to_string(thread?.path().join("wchan")) {
+            Ok(wait_channel) => wait_channel,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if wait_channel.trim() == "wait_for_partner" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn wait_for_blocked_fifo_open() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match fifo_writer_is_blocked_on_open() {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => panic!("failed to inspect FIFO open readiness in /proc: {error}"),
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "writeFile did not enter the blocked FIFO open"
+        );
+        tokio::task::yield_now().await;
+    }
+}
 fn shell_result(
     result: Result<pi_agent_core::harness::ShellExecResult, OperationFailure<pi_agent_core::harness::ExecutionError>>,
 ) -> JsValue {
@@ -614,7 +645,7 @@ async fn write_file_abort_after_blocked_open_preserves_frozen_written_bytes_and_
         env.write_file(&"write.fifo".into(), FileContent::Text(&"hello".into()), Some(&signal))
             .await
     });
-    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    wait_for_blocked_fifo_open().await;
     controller_token.abort(None);
     let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(path).unwrap())
         .await
