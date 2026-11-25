@@ -6,6 +6,7 @@ Port of frozen `packages/orchestrator/src/storage.ts`. Native boundary decisions
 - [x] loadMachine/saveMachine/deleteMachine: absent, present, delete idempotence, corrupt JSON, TS→Rust→TS bytes: foundation/differential.
 - [x] loadInstances/saveInstances/getInstance/upsertInstance/removeInstance: empty/default, insert/update order, replace/remove and unknown fields: foundation/differential.
 - [x] read/open/mkdir/rm/write failures: errors.rs compares nine real FS failure messages to frozen, including private EACCES fixtures and /dev/full ENOSPC.
+- [x] Current-pin load validation rejects machine/instance records with missing or wrong-typed required fields, null/non-string optional fields, and unknown instance statuses; it preserves unknown fields and adds file context to JSON parse errors. Frozen-source differential matrix passes 2/2.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-storage.md)

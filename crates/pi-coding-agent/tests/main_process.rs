@@ -853,7 +853,10 @@ fn provider_without_model_error_matches_pinned_cli() {
 
     assert_eq!(rust.code, typescript.code, "exit code");
     assert_eq!(rust.stdout, typescript.stdout, "stdout");
-    assert_eq!(rust.stderr, typescript.stderr, "stderr");
+    let rust_stderr = normalize_process_output(&rust.stderr, &rust_fixture).replace("<tmp>/package", "<package>");
+    let source_package = lock.worktree.join("packages/coding-agent").display().to_string();
+    let typescript_stderr = typescript.stderr.replace(&source_package, "<package>");
+    assert_eq!(rust_stderr, typescript_stderr, "stderr");
     assert_eq!(rust.code, 1);
     assert!(rust.stderr.contains("--provider requires --model"));
 }
