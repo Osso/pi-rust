@@ -217,9 +217,9 @@ fn load_explicit_prompt_path(
     let metadata = match read_prompt_metadata(&path) {
         Ok(Some(metadata)) => metadata,
         Ok(None) => return Ok(LoadPromptTemplatesResult::default()),
-        Err(diagnostic) => {
+        Err(message) => {
             return Ok(LoadPromptTemplatesResult {
-                diagnostics: vec![diagnostic],
+                diagnostics: vec![prompt_warning(message, &path)],
                 ..Default::default()
             });
         }
@@ -233,14 +233,14 @@ fn load_explicit_prompt_path(
     Ok(LoadPromptTemplatesResult::default())
 }
 
-fn read_prompt_metadata(path: &JsString) -> Result<Option<std::fs::Metadata>, ResourceDiagnostic> {
+fn read_prompt_metadata(path: &JsString) -> Result<Option<std::fs::Metadata>, JsString> {
     let encoded = encode_node_utf8(path);
     if !std::path::Path::new(&encoded).exists() {
         return Ok(None);
     }
     fs::metadata(&encoded)
         .map(Some)
-        .map_err(|error| prompt_warning(pi_js_compat::node_fs::node_fs_error(&error, "stat", path), path))
+        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "stat", path))
 }
 
 fn load_explicit_prompt_file(
