@@ -5,6 +5,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
+type RpcExtensionUiResponse =
+	| { type: "extension_ui_response"; id: string; value: string }
+	| { type: "extension_ui_response"; id: string; confirmed: boolean }
+	| { type: "extension_ui_response"; id: string; cancelled: true };
+
 type Client = {
 	start(): Promise<void>;
 	stop(): Promise<void>;
@@ -12,6 +17,19 @@ type Client = {
 	collectEvents(timeout: number): Promise<unknown[]>;
 	waitForIdle(timeout: number): Promise<void>;
 	prompt(message: string): Promise<void>;
+	steer(message: string): Promise<void>;
+	followUp(message: string): Promise<void>;
+	abort(): Promise<void>;
+	interrupt(): Promise<void>;
+	setThinkingLevel(level: unknown): Promise<void>;
+	setSteeringMode(mode: "all"): Promise<void>;
+	setFollowUpMode(mode: "all"): Promise<void>;
+	setAutoCompaction(enabled: boolean): Promise<void>;
+	setAutoRetry(enabled: boolean): Promise<void>;
+	abortRetry(): Promise<void>;
+	abortBash(): Promise<void>;
+	setSessionName(name: string): Promise<void>;
+	respondToExtensionUiRequest(response: RpcExtensionUiResponse): Promise<void>;
 	promptAndWait(
 		message: string,
 		images: undefined,
@@ -56,7 +74,9 @@ type Request = {
 		| "promise_lifetime"
 		| "prompt_fail_lifetime"
 		| "startup_signal"
-		| "signal_names";
+		| "signal_names"
+		| "void_command"
+		| "ui_response";
 	reply: unknown;
 	signal?: string;
 	executable?: string;
@@ -74,6 +94,19 @@ type Request = {
 	missingPid?: boolean;
 	listenerRemovesItself?: boolean;
 	method?:
+		| "prompt"
+		| "steer"
+		| "follow_up"
+		| "abort"
+		| "interrupt"
+		| "set_thinking_level"
+		| "set_steering_mode"
+		| "set_follow_up_mode"
+		| "set_auto_compaction"
+		| "set_auto_retry"
+		| "abort_retry"
+		| "abort_bash"
+		| "set_session_name"
 		| "model"
 		| "cycle"
 		| "models"
@@ -82,7 +115,53 @@ type Request = {
 		| "entries"
 		| "tree"
 		| "fork_messages";
+	uiResponse?: RpcExtensionUiResponse;
 };
+
+async function sendVoid(client: Client, method: Request["method"]): Promise<void> {
+	switch (method) {
+		case "prompt":
+			return client.prompt("input");
+		case "steer":
+			return client.steer("input");
+		case "follow_up":
+			return client.followUp("input");
+		case "abort":
+			return client.abort();
+		case "interrupt":
+			return client.interrupt();
+		case "set_thinking_level":
+			return client.setThinkingLevel("high");
+		case "set_steering_mode":
+			return client.setSteeringMode("all");
+		case "set_follow_up_mode":
+			return client.setFollowUpMode("all");
+		case "set_auto_compaction":
+			return client.setAutoCompaction(true);
+		case "set_auto_retry":
+			return client.setAutoRetry(true);
+		case "abort_retry":
+			return client.abortRetry();
+		case "abort_bash":
+			return client.abortBash();
+		case "set_session_name":
+			return client.setSessionName("demo");
+		default:
+			throw new Error("unknown void command");
+	}
+}
+
+async function sendUiResponse(client: Client, response: RpcExtensionUiResponse): Promise<unknown> {
+	const received = new Promise<unknown>((resolve) => {
+		const unsubscribe = client.onEvent((event) => {
+			if (event.type !== "ui_response_received") return;
+			unsubscribe();
+			resolve(event);
+		});
+	});
+	await client.respondToExtensionUiRequest(response);
+	return { ok: true, value: await received };
+}
 
 async function sendTyped(
 	client: Client,
@@ -238,10 +317,22 @@ async function execute(api: Api, request: Request): Promise<unknown> {
 						};
 					},
 				);
+			const unhandledResult = await Promise.race([
+				unhandled,
+				new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
+			]);
 			return {
 				ok: true,
-				value: { unhandled: await unhandled, result: await result },
+				value: { unhandled: unhandledResult, result: await result },
 			};
+		}
+		if (request.operation === "void_command") {
+			await sendVoid(client, request.method);
+			return { ok: true };
+		}
+		if (request.operation === "ui_response") {
+			if (!request.uiResponse) throw new Error("missing UI response fixture");
+			return await sendUiResponse(client, request.uiResponse);
 		}
 		if (request.operation === "pipe_error") {
 			const inputClosed = new Promise<void>((resolve) => {

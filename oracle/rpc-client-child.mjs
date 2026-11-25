@@ -32,6 +32,10 @@ else
 function respond(line) {
 	if (process.env.PI_RPC_EXIT_ON_LINE === "1") process.exit(9);
 	const command = JSON.parse(line);
+	if (command.type === "extension_ui_response") {
+		process.stdout.write(`${JSON.stringify({ type: "ui_response_received", response: command })}\n`);
+		return;
+	}
 	for (const event of JSON.parse(process.env.PI_RPC_EXTRA_EVENTS ?? "[]"))
 		process.stdout.write(`${JSON.stringify(event)}\n`);
 	process.stdout.write(`${JSON.stringify({ id: command.id, ...reply })}\n`);
@@ -45,7 +49,7 @@ function respond(line) {
 	setTimeout(
 		() =>
 			process.stdout.write(
-				`${JSON.stringify({ type: "agent_end", messages: [] })}\n`,
+				`${JSON.stringify({ type: "agent_settled", aborted: false })}\n`,
 			),
 		40,
 	);

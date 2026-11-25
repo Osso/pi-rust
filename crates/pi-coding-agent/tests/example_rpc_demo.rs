@@ -159,5 +159,6 @@ fn all_rpc_dialogs_lifecycle_and_commands_match_protocol_frames() {
     // Compile the actual embeddable factory, not a library re-export.
     let _: fn(
         &pi_coding_agent::core::extensions::ExtensionApi,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<(), pi_coding_agent::core::extensions::HandlerError> = example::rpc_demo_extension;
 }

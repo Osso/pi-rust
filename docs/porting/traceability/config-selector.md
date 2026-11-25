@@ -1,9 +1,11 @@
 # config-selector traceability
 
-Source: `packages/coding-agent/src/cli/config-selector.ts` (56 lines, pinned revision in
-`docs/porting/source-lock.json`). Rust: `crates/pi-coding-agent/src/cli/config_selector.rs`.
+Frozen source: `packages/coding-agent/src/cli/config-selector.ts` at
+`258073c32c31095f6c887f64585f3820893aa130`. Rust:
+`crates/pi-coding-agent/src/cli/config_selector.rs`.
 
-Status: done. The TUI is driven through a scripted `Terminal` in a child probe because
+Status: done. The re-pin loads and installs keybindings from `agentDir/keybindings.json` before
+opening the TUI. The TUI is driven through a scripted `Terminal` in a child probe because
 `init_theme` resolves built-in themes from the package directory and edition 2024 forbids a safe
 `std::env::set_var` in-process.
 
@@ -20,12 +22,13 @@ Status: done. The TUI is driven through a scripted `Terminal` in a child probe b
 | # | Branch | Test |
 | --- | --- | --- |
 | 1 | `initTheme(getTheme(), true)` before the TUI | exercised by every probe (theme watcher started/stopped) |
-| 2 | `new TUI(new ProcessTerminal())`; native terminal injection | probe (fake terminal + agent dir) |
-| 3 | `onClose` → stop, `stopThemeWatcher`, resolve | `escape_closes_the_selector` |
-| 4 | `onExit` → stop, `stopThemeWatcher`, `process.exit(0)` | `ctrl_c_exits_when_the_cancel_binding_excludes_it` |
-| 5 | ctrl+c with the default `tui.select.cancel` binding (`escape`, `ctrl+c`) takes the cancel branch first | `ctrl_c_closes_through_the_default_cancel_binding` |
-| 6 | selector focused, terminal rows passed as `terminalHeight` | probe (renders without panic; focus drives the key handling) |
-| 7 | request-render callback wired to `ui.requestRender()` | probe (`flush_pending` renders) |
+| 2 | `setKeybindings(KeybindingsManager.create(agentDir))` after theme initialization and before the TUI | Rust `loads_user_keybindings_from_agent_dir`; pinned `config-selector-keybindings.test.ts` |
+| 3 | `new TUI(new ProcessTerminal())`; native terminal injection | probe (fake terminal + agent dir) |
+| 4 | `onClose` → stop, `stopThemeWatcher`, resolve | `escape_closes_the_selector` |
+| 5 | `onExit` → stop, `stopThemeWatcher`, `process.exit(0)` | `ctrl_c_exits_when_the_cancel_binding_excludes_it` |
+| 6 | ctrl+c with the default `tui.select.cancel` binding (`escape`, `ctrl+c`) takes the cancel branch first | `ctrl_c_closes_through_the_default_cancel_binding` |
+| 7 | live terminal-row callback controls the resource viewport after resize | Rust `resource_list_uses_terminal_height_after_resize`; pinned `config-selector-resize.test.ts` |
+| 8 | request-render callback wired to `ui.requestRender()` | probe (`flush_pending` renders) |
 
 ## Deviations
 
@@ -44,7 +47,9 @@ Status: done. The TUI is driven through a scripted `Terminal` in a child probe b
 
 ## Proof
 
-`cargo test -p pi-coding-agent --test config_selector_cli` (4 tests + 1 ignored probe entry).
+- **VERIFIED (Node v26.11.1):** pinned `config-selector-keybindings.test.ts` and `config-selector-resize.test.ts` pass 1/1 each (`/tmp/pi-rust-repin2/cli/logs/config-selector-keybindings-source-node-26.11.1.log`, `config-selector-resize-source-node-26.11.1.log`).
+- **VERIFIED:** `cargo test -p pi-coding-agent --test config_selector_cli` passes 5/5 with one ignored child entry; it verifies a temporary `agentDir/keybindings.json` is installed and custom cancel bindings are used (`/tmp/pi-rust-repin2/cli/logs/config-selector-cli-current-pin-targeted-precommit.log`).
+- **VERIFIED:** `cargo test -p pi-coding-agent --test suite_interactive config_selector::` passes 6/6, including live viewport resizing (`/tmp/pi-rust-repin2/cli/logs/config-selector-live-height-current-pin-precommit.log`).
 
 ## Homedir failure propagation
 

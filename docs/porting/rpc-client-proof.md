@@ -1,6 +1,6 @@
-# RPC client/types common-pin proof
+# RPC client/types common-pin proof (historical)
 
-Verified:2026-10-24. Frozen [source lock](source-lock.json), `rpc-client.ts`640lines / `rpc-types.ts`283lines. [Client map](traceability/rpc-client.md), [type map](traceability/rpc-types.md), [contract](../specs/rpc-client.md). This is a whole client/type pair checkpoint, not whole interactive-mode or legacy JSONL serializer acceptance.
+Verified:2026-10-24 against common pin `4f9e6f8a4`; this is not acceptance for current pin `258073c32`. Frozen `rpc-client.ts` had 640 lines and `rpc-types.ts` had 283 lines. Current re-pin deltas and proof are mapped in the [client trace](traceability/rpc-client.md) and [type trace](traceability/rpc-types.md). This was a whole client/type pair checkpoint, not whole interactive-mode or legacy JSONL serializer acceptance.
 
 ## Capability matrix
 

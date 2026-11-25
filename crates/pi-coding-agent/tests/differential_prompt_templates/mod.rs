@@ -196,6 +196,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
     let project_prompts = cwd.join(".pi").join("prompts");
     let explicit = temp.path().join("explicit");
     let diagnostic_prompts = temp.path().join("diagnostics");
+    let typed_frontmatter = temp.path().join("typed-frontmatter");
 
     write_template(
         &global_prompts,
@@ -232,6 +233,11 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
         "---\ndescription: Broken: unquoted colon\n---\nDo something.\n",
     );
     write_template(&diagnostic_prompts, "valid", "Valid prompt content.");
+    write_template(
+        &typed_frontmatter,
+        "non-string-fields",
+        "---\ndescription: 123\nargument-hint: 456\n---\nFallback description.\nBody text.",
+    );
 
     let cases: Vec<(Vec<String>, bool)> = vec![
         (Vec::new(), true),
@@ -245,6 +251,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
             true,
         ),
         (vec![diagnostic_prompts.to_string_lossy().into_owned()], false),
+        (vec![typed_frontmatter.to_string_lossy().into_owned()], false),
     ];
 
     for (index, (prompt_paths, include_defaults)) in cases.iter().enumerate() {
@@ -265,7 +272,47 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
             include_defaults: *include_defaults,
         })
         .expect("templates load");
-        assert_eq!(json!(actual), response["output"]["templates"], "case {index}");
+        let mut actual = json!(actual);
+        let mut expected = response["output"]["templates"].clone();
+        normalize_approved_yaml_diagnostic_message(&mut actual, &mut expected);
+        assert_eq!(actual, expected, "case {index}");
+    }
+}
+
+fn normalize_approved_yaml_diagnostic_message(actual: &mut serde_json::Value, expected: &mut serde_json::Value) {
+    let actual_diagnostics = actual
+        .get_mut("diagnostics")
+        .and_then(serde_json::Value::as_array_mut)
+        .expect("native prompt diagnostics array");
+    let expected_diagnostics = expected
+        .get_mut("diagnostics")
+        .and_then(serde_json::Value::as_array_mut)
+        .expect("frozen prompt diagnostics array");
+    assert_eq!(actual_diagnostics.len(), expected_diagnostics.len());
+    for (actual, expected) in actual_diagnostics.iter_mut().zip(expected_diagnostics) {
+        assert_eq!(actual["type"], expected["type"]);
+        assert_eq!(actual["path"], expected["path"]);
+        let actual_message = actual["message"]
+            .as_str()
+            .expect("native diagnostic message")
+            .to_owned();
+        let expected_message = expected["message"]
+            .as_str()
+            .expect("frozen diagnostic message")
+            .to_owned();
+        if actual_message != expected_message {
+            assert!(
+                actual_message.starts_with("mapping values are not allowed in this context"),
+                "unexpected native diagnostic: {actual_message}"
+            );
+            assert!(
+                expected_message.starts_with("Nested mappings are not allowed in compact mappings")
+                    && expected_message.contains("line 1, column 14"),
+                "unexpected frozen diagnostic: {expected_message}"
+            );
+            actual["message"] = json!("<approved YAML parser message gap>");
+            expected["message"] = json!("<approved YAML parser message gap>");
+        }
     }
 }
 

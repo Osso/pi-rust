@@ -72,4 +72,17 @@ fn standalone_flag_and_resident_console_rejection_precede_startup() {
             .unwrap()
             .contains("resident consoles are unavailable in standalone worker mode")
     );
+
+    let after_terminator = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["--no-supervisor", "--no-session", "--print", "--", "--architect"])
+        .env("PI_CODING_AGENT_DIR", temp.path())
+        .env("PI_CODING_AGENT_STATE_DIR", temp.path())
+        .env("PI_OFFLINE", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8(after_terminator.stderr)
+            .unwrap()
+            .contains("resident consoles are unavailable in standalone worker mode")
+    );
 }

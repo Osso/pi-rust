@@ -10,6 +10,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			childViewAgentId: "child",
 			childViewSessionManager: {
 				buildSessionContext: () => ({ model: request.transcript, thinkingLevel: "off", messages: [] }),
+				getBranch: () => [],
 				readPersistedSessionSettings: () => request.persisted,
 				getCwd: () => request.cwd,
 			},

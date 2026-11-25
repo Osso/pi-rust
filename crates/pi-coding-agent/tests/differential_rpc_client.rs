@@ -1,6 +1,6 @@
 use crate::shared_oracle as oracle;
 
-use pi_coding_agent::modes::rpc::{RpcClient, RpcClientOptions, RpcCommandBody};
+use pi_coding_agent::modes::rpc::{RpcClient, RpcClientOptions, RpcCommandBody, RpcExtensionUiResponse};
 use pi_js_compat::js_json::{self, JsValue};
 use std::time::Duration;
 
@@ -123,6 +123,16 @@ async fn native(request: &JsValue) -> JsValue {
         client.stop().await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         Ok(pi_js_compat::js_json!({"ok":true,"value":{"stderr":client.stderr()}}))
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"void_command".into()) {
+        call_void_command(&client, request)
+            .await
+            .map(|()| pi_js_compat::js_json!({"ok":true}))
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"ui_response".into()) {
+        send_ui_response(&client, request).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"idle".into()) {
+        let (idle, sent) = tokio::join!(client.wait_for_idle(2000.0), client.prompt("input", None));
+        sent.unwrap();
+        idle.map(|()| pi_js_compat::js_json!({"ok":true}))
     } else if request.get("operation").and_then(JsValue::as_string) == Some(&"timeout".into()) {
         let delay = match request.get("delay").unwrap() {
             JsValue::Number(value) => *value,
@@ -212,6 +222,65 @@ async fn native(request: &JsValue) -> JsValue {
         Ok(value) => value,
         Err(error) => pi_js_compat::js_json!({"ok":false,"error":error.value()}),
     }
+}
+
+async fn call_void_command(
+    client: &RpcClient,
+    request: &JsValue,
+) -> Result<(), pi_coding_agent::modes::rpc::RpcClientError> {
+    let method = request
+        .get("method")
+        .and_then(JsValue::as_string)
+        .and_then(|method| method.to_utf8().ok());
+    match method.as_deref() {
+        Some("prompt") => client.prompt("input", None).await,
+        Some("steer") => client.steer("input", None).await,
+        Some("follow_up") => client.follow_up("input", None).await,
+        Some("abort") => client.abort().await,
+        Some("interrupt") => client.interrupt().await,
+        Some("set_thinking_level") => {
+            client
+                .set_thinking_level(pi_agent_core::harness::ThinkingLevel::High)
+                .await
+        }
+        Some("set_steering_mode") => {
+            client
+                .set_steering_mode(pi_coding_agent::modes::rpc::QueueMode::All)
+                .await
+        }
+        Some("set_follow_up_mode") => {
+            client
+                .set_follow_up_mode(pi_coding_agent::modes::rpc::QueueMode::All)
+                .await
+        }
+        Some("set_auto_compaction") => client.set_auto_compaction(true).await,
+        Some("set_auto_retry") => client.set_auto_retry(true).await,
+        Some("abort_retry") => client.abort_retry().await,
+        Some("abort_bash") => client.abort_bash().await,
+        Some("set_session_name") => client.set_session_name("demo").await,
+        _ => panic!("unknown void method"),
+    }
+}
+
+async fn send_ui_response(
+    client: &RpcClient,
+    request: &JsValue,
+) -> Result<JsValue, pi_coding_agent::modes::rpc::RpcClientError> {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let _subscription = client.on_event(move |event| {
+        if event.get("type").and_then(JsValue::as_string) == Some(&"ui_response_received".into()) {
+            let _ = sender.send(event.clone());
+        }
+        Ok(())
+    });
+    let response: RpcExtensionUiResponse =
+        js_json::from_value(request.get("uiResponse").expect("UI response fixture")).unwrap();
+    client.respond_to_extension_ui_request(response).await?;
+    let event = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .expect("child must observe the UI response")
+        .expect("child must emit a UI response receipt");
+    Ok(pi_js_compat::js_json!({"ok":true,"value":event}))
 }
 
 async fn start_outcome(client: &RpcClient) -> JsValue {
@@ -314,7 +383,7 @@ async fn rpc_client_number_timeouts_use_the_shared_node_normalization() {
 
 #[tokio::test]
 async fn rpc_client_collection_unsubscribes_during_the_terminal_notification() {
-    // Frozen :498-500 removes the current listener inside the live dispatch loop.
+    // Frozen removes the collector at agent_settled while still notifying the listener snapshot.
     let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
     let request = pi_js_compat::js_json!({"operation":"collector_skip","reply":{"type":"response","success":true,"command":"prompt"}});
     let expected = source.request(&request);
@@ -322,8 +391,8 @@ async fn rpc_client_collection_unsubscribes_during_the_terminal_notification() {
 }
 
 #[tokio::test]
-async fn rpc_client_listener_throw_and_live_unsubscribe_match_the_caught_source_loop() {
-    // Frozen :539-545 catches callback failures and iterates the live listener array.
+async fn rpc_client_listener_throw_and_snapshot_unsubscribe_match_the_source_loop() {
+    // Frozen :549-580 catches callback failures and dispatches a snapshot of listeners.
     let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
     for (fault, removes) in [(true, false), (false, true)] {
         let request = pi_js_compat::js_json!({"operation":"collect","events":[{"type":"skip"}],"listenerFault":fault,"listenerRemovesItself":removes,"reply":{"type":"response","success":true,"command":"prompt"}});
@@ -333,10 +402,10 @@ async fn rpc_client_listener_throw_and_live_unsubscribe_match_the_caught_source_
 }
 
 #[tokio::test]
-async fn rpc_client_line_dispatch_ignores_null_but_delivers_other_json_values() {
-    // Frozen :523-545 catches null.type; every other primitive boxes and reaches listeners.
+async fn rpc_client_line_dispatch_ignores_non_object_or_untyped_frames() {
+    // Frozen :549-561 ignores non-objects and frames without a string type.
     let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
-    let request = pi_js_compat::js_json!({"operation":"collect","events":[null,false,17,"raw",[],{}],"reply":{"type":"response","success":true,"command":"prompt"}});
+    let request = pi_js_compat::js_json!({"operation":"collect","events":[null,false,17,"raw",[],{}, {"type":17}, {"type":"visible"}],"reply":{"type":"response","success":true,"command":"prompt"}});
     let expected = source.request(&request);
     assert_eq!(native(&request).await, expected);
 }
@@ -434,13 +503,52 @@ async fn rpc_client_error_construction_follows_external_success_truthiness() {
 }
 
 #[tokio::test]
-async fn rpc_client_settles_on_the_first_agent_end_even_when_retrying() {
-    // Frozen rpc-client.ts:491-501 uses only event.type, not willRetry.
-    let request =
-        pi_js_compat::js_json!({"operation":"collect","reply":{"type":"response","command":"prompt","success":true}});
+async fn rpc_client_waits_for_agent_settled_after_agent_end() {
+    // Frozen rpc-client.ts:472-520 waits for agent_settled, including retry and queued work.
     let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
-    let expected = source.request(&request);
-    assert_eq!(native(&request).await, expected);
+    for operation in ["collect", "idle"] {
+        let request = pi_js_compat::js_json!({"operation":operation,"reply":{"type":"response","command":"prompt","success":true}});
+        let expected = source.request(&request);
+        assert_eq!(native(&request).await, expected, "{operation}");
+    }
+}
+
+#[tokio::test]
+async fn rpc_client_void_command_helpers_throw_server_errors() {
+    let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
+    for method in [
+        "prompt",
+        "steer",
+        "follow_up",
+        "abort",
+        "interrupt",
+        "set_thinking_level",
+        "set_steering_mode",
+        "set_follow_up_mode",
+        "set_auto_compaction",
+        "set_auto_retry",
+        "abort_retry",
+        "abort_bash",
+        "set_session_name",
+    ] {
+        let request = pi_js_compat::js_json!({"operation":"void_command","method":method,"reply":{"type":"response","success":false,"error":format!("rejected {method}")}});
+        let expected = source.request(&request);
+        assert_eq!(native(&request).await, expected, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn rpc_client_sends_extension_ui_responses_without_an_rpc_acknowledgement() {
+    let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
+    for response in [
+        r#"{"type":"extension_ui_response","id":"value-\ud800","value":"answer-\udfff"}"#,
+        r#"{"type":"extension_ui_response","id":"confirm","confirmed":true}"#,
+        r#"{"type":"extension_ui_response","id":"cancel","cancelled":true}"#,
+    ] {
+        let request = pi_js_compat::js_json!({"operation":"ui_response","reply":{},"uiResponse":js_json::parse_lossless(response).unwrap()});
+        let expected = source.request(&request);
+        assert_eq!(native(&request).await, expected, "{response}");
+    }
 }
 
 #[tokio::test]

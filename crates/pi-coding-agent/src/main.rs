@@ -1790,7 +1790,9 @@ fn reject_invalid_standalone_worker_startup(args: &[String]) -> bool {
     if parsed.no_supervisor != Some(true) {
         return false;
     }
-    let requests_console = args.iter().any(|arg| arg == "--architect");
+    let requests_console = crate::cli::args::option_args(args)
+        .iter()
+        .any(|arg| arg == "--architect");
     let has_errors = parsed
         .diagnostics
         .iter()
@@ -2362,6 +2364,9 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             multi_agent_store: orchestration
                 .as_ref()
                 .map(|orchestration| Arc::clone(&orchestration.store)),
+            multi_agent_runtime_handles: orchestration
+                .as_ref()
+                .map(|orchestration| orchestration.runtime_handles.clone()),
             wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering,
             steer_multi_agent: Some(controls.steer_multi_agent),
             cancel_multi_agent: controls.cancel_multi_agent,

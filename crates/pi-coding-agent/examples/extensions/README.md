@@ -123,8 +123,10 @@ tests use a sandbox-local fake gh, never GitHub. Question/questionnaire forms
 are now supplied by the [core UI slice](../../../../docs/porting/traceability/core-ui-overlay.md).
 
 `rpc_demo.rs` exports `rpc_demo_extension`; register explicitly with the same
-registry pattern. Demonstrates RPC dialogs, status/widgets/title and editor
-prefill. Dangerous bash calls require confirmation; no UI blocks them.
+registry pattern. Pass the same `Arc<AtomicU64>` when reloading the extension so
+the demo's turn count survives session replacement. It demonstrates RPC dialogs,
+status/widgets/title and editor prefill. Dangerous bash calls require
+confirmation; no UI blocks them.
 `example_rpc_demo` exercises the real RPC transport using private sessions.
 
 GitHub autocomplete uses the approved U+FFFD projection at the existing

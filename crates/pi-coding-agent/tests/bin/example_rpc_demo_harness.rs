@@ -1,5 +1,5 @@
 #[path = "../../examples/extensions/rpc_demo.rs"]
-mod example;
+pub mod example;
 use pi_coding_agent::core::{
     agent_session::AgentSession,
     agent_session_runtime::*,
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
 fn rpc_demo_extension_factory(slot: Arc<Mutex<Option<AgentSession>>>, turn_count: Arc<AtomicU64>) -> ExtensionFactory {
     Arc::new(move |api| {
-        let result = example::rpc_demo_extension_with_turn_count(api, turn_count.clone());
+        let result = example::rpc_demo_extension(api, turn_count.clone());
         let captured = slot.clone();
         let registered = api.register_command(
             "fixture-event",
