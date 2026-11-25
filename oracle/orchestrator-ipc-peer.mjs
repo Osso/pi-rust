@@ -10,7 +10,7 @@ if (mode === "client") {
     const { startIpcServer } = await import(pathToFileURL(serverModule).href);
     const handler = async (request) => request.type === "rpc_stream"
         ? { type: "rpc_ready", ok: true, instance: { id: "i" } }
-        : { type: "list_result", ok: true, instances: [] };
+        : mode === "server-echo" ? request : { type: "list_result", ok: true, instances: [] };
     handler.openRpcStream = (_id, response, event, ui) => ({
         async handleRequest(request) {
             if (request.type === "extension_ui_response") return;

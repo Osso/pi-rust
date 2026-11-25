@@ -103,10 +103,13 @@ async fn remove_stale_socket(path: &JsString) -> Result<(), JsString> {
     }
 }
 
-fn take_line(buffer: &mut String) -> Option<String> {
+fn take_line(buffer: &mut Vec<u8>) -> Option<String> {
     loop {
-        let end = buffer.find('\n')?;
-        let line = pi_js_compat::string::js_trim(&buffer[..end]).to_owned();
+        let end = buffer.iter().position(|byte| *byte == b'\n')?;
+        let line = {
+            let decoded = String::from_utf8_lossy(&buffer[..end]);
+            pi_js_compat::string::js_trim(&decoded)
+        };
         buffer.drain(..=end);
         if !line.is_empty() {
             return Some(line);
@@ -115,7 +118,7 @@ fn take_line(buffer: &mut String) -> Option<String> {
 }
 
 async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHandler>) -> Result<(), JsString> {
-    let mut buffer = String::new();
+    let mut buffer = Vec::new();
     let mut chunk = [0; 8192];
     loop {
         let count = socket
@@ -125,7 +128,7 @@ async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHan
         if count == 0 {
             return Ok(());
         }
-        buffer.push_str(&String::from_utf8_lossy(&chunk[..count]));
+        buffer.extend_from_slice(&chunk[..count]);
         let Some(line) = take_line(&mut buffer) else {
             continue;
         };
@@ -165,7 +168,7 @@ async fn serve_rpc_stream(
     handler: Arc<dyn IpcRequestHandler>,
     request: Value,
     response: Value,
-    mut buffer: String,
+    mut buffer: Vec<u8>,
 ) -> Result<(), JsString> {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let sender_for_errors = sender.clone();
@@ -208,7 +211,7 @@ fn queue_stream_requests(
     });
 }
 
-fn enqueue_complete_requests(buffer: &mut String, requests: &mpsc::UnboundedSender<String>) -> Result<(), JsString> {
+fn enqueue_complete_requests(buffer: &mut Vec<u8>, requests: &mpsc::UnboundedSender<String>) -> Result<(), JsString> {
     while let Some(line) = take_line(buffer) {
         requests.send(line).map_err(|error| JsString::from(error.to_string()))?;
     }
@@ -217,7 +220,7 @@ fn enqueue_complete_requests(buffer: &mut String, requests: &mpsc::UnboundedSend
 
 async fn pump_stream_socket(
     socket: &mut UnixStream,
-    buffer: &mut String,
+    buffer: &mut Vec<u8>,
     requests: &mpsc::UnboundedSender<String>,
     receiver: &mut mpsc::UnboundedReceiver<Value>,
 ) -> Result<(), JsString> {
@@ -230,7 +233,7 @@ async fn pump_stream_socket(
             result = socket.read(&mut chunk) => {
                 let count = result.map_err(|e| JsString::from(e.to_string()))?;
                 if count == 0 { return Ok(()); }
-                buffer.push_str(&String::from_utf8_lossy(&chunk[..count]));
+                buffer.extend_from_slice(&chunk[..count]);
                 enqueue_complete_requests(buffer, requests)?;
             }
         }
