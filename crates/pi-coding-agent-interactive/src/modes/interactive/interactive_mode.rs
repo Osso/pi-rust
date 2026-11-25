@@ -226,6 +226,33 @@ fn payload_is_dead_terminal_error(payload: &(dyn Any + Send)) -> bool {
         .is_some_and(|code| code == "EIO" || code == "EPIPE" || code == "ENOTCONN")
 }
 
+fn extension_terminal_input_error_message(payload: &(dyn Any + Send)) -> JsString {
+    if let Some(error) = payload.downcast_ref::<CallbackError>() {
+        return error
+            .error_or_string_message()
+            .unwrap_or_else(|_| JsString::from("Unknown error occurred"));
+    }
+    if let Some(error) = payload.downcast_ref::<pi_js_compat::node_error::NativeNodeError>() {
+        return error.message.clone();
+    }
+    if let Some(error) = payload.downcast_ref::<crate::utils::uncaught::UncaughtError>() {
+        return error.message.clone();
+    }
+    if let Some(error) = payload.downcast_ref::<std::io::Error>() {
+        return error.to_string().into();
+    }
+    if let Some(message) = payload.downcast_ref::<JsString>() {
+        return message.clone();
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message.as_str().into();
+    }
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        return (*message).into();
+    }
+    "Unknown error occurred".into()
+}
+
 /// `getDirectoryCompletions`: directories under `prefix` resolved against `cwd`.
 pub(crate) fn get_directory_completions(prefix: &JsString, cwd: &JsString) -> Vec<AutocompleteItem> {
     let quoted = prefix.starts_with('"');
@@ -11955,8 +11982,23 @@ impl InteractiveMode {
             UiRequest::AddTerminalInput { handler, respond } => {
                 let handler = Arc::new(handler);
                 let registered: TerminalInputHandler = Arc::clone(&handler);
+                let mode_id = self.ui_id.get();
                 let id = self.ui.add_input_listener(Rc::new(move |data: &JsString| {
-                    let result = handler(data);
+                    let result = match crate::utils::uncaught::catch_panics(|| handler(data)) {
+                        Ok(result) => result,
+                        Err(payload) => {
+                            let message = extension_terminal_input_error_message(payload.as_ref());
+                            let error = js_format!("Extension terminal input handler failed: {}", message);
+                            if let Some(mode) = with_mode(mode_id, |mode| mode) {
+                                mode.show_error(error);
+                            } else {
+                                eprintln!(
+                                    "could not report extension terminal input failure after UI owner shutdown: {error}"
+                                );
+                            }
+                            return TuiInputListenerResult::default();
+                        }
+                    };
                     match result {
                         Some(result) => TuiInputListenerResult {
                             consume: result.consume.unwrap_or(false),
@@ -20902,6 +20944,35 @@ mod ui_tests {
                         .all(|component| chat.iter().any(|child| Rc::ptr_eq(child, component))),
                     "message_start reuses the submit-time components"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn terminal_input_handler_panics_are_reported_without_stopping_the_tui() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let (respond, receiver) = std::sync::mpsc::channel();
+                mode.handle_ui_request(UiRequest::AddTerminalInput {
+                    handler: Arc::new(|_| panic!("terminal callback failed")),
+                    respond,
+                })
+                .await;
+                let listener_id = receiver.recv().expect("registered listener");
+
+                terminal.borrow_mut().send_input("x");
+                mode.ui.process_events();
+                let chat = chat_text(&mode);
+                assert!(
+                    chat.contains("Extension terminal input handler failed: terminal callback failed"),
+                    "{chat:?}"
+                );
+
+                mode.handle_ui_request(UiRequest::RemoveTerminalInput(listener_id))
+                    .await;
+                mode.stop().unwrap();
             })
             .await;
     }

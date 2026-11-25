@@ -14,6 +14,10 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 Frozen interactive mode displays a child tool result when `tool_execution_end` arrives, before the parallel batch writes its results to the child transcript. The Rust child-session adapter now retains ended calls until a matching transcript `ToolResult` arrives and exposes both the retained calls and live event subscriptions. The selected-child view replays retained results after transcript rendering, queues live completions onto the UI thread, checks the selected agent ID, and unsubscribes when the view clears. `selected_live_child_view_replays_and_streams_finished_tool_results` covers an already-ended call, a live completion, and subscription cleanup (1/1); `tracks_tool_ends_until_the_transcript_records_each_result` covers finished-map retention/removal (1/1). Logs: `/tmp/pi-rust-repin2/interactive2/live-child-view-test-expanded.log` and `finished-tool-map-test.log`.
 
+## Re-pin 258073c32: extension terminal-input failures
+
+Frozen interactive mode catches extension terminal-input handler exceptions, reports `Extension terminal input handler failed: <message>` in chat, and returns an unconsumed input result. Rust now catches callback panics through the process-hook-aware `uncaught::catch_panics`, reports the payload message on the UI owner, and returns the default listener result. The native regression test is added; verification is pending.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
