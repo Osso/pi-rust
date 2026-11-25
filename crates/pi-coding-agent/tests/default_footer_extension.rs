@@ -522,6 +522,15 @@ async fn cached_cost_tracks_appends_and_branch_moves_in_a_large_session() {
         let mut session = session.lock().unwrap();
         for _ in 0..20_000 {
             session
+                .append_message(pi_agent_core::agent::AgentMessage::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Text(JsString::from("continue")),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 0.0,
+                }))
+                .expect("append user message");
+            session
                 .append_message(assistant_message(10.0, 1.0, 0.01))
                 .expect("append initial reply");
         }
