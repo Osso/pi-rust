@@ -196,6 +196,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
     let project_prompts = cwd.join(".pi").join("prompts");
     let explicit = temp.path().join("explicit");
     let diagnostic_prompts = temp.path().join("diagnostics");
+    let typed_frontmatter = temp.path().join("typed-frontmatter");
 
     write_template(
         &global_prompts,
@@ -232,6 +233,11 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
         "---\ndescription: Broken: unquoted colon\n---\nDo something.\n",
     );
     write_template(&diagnostic_prompts, "valid", "Valid prompt content.");
+    write_template(
+        &typed_frontmatter,
+        "non-string-fields",
+        "---\ndescription: 123\nargument-hint: 456\n---\nFallback description.\nBody text.",
+    );
 
     let cases: Vec<(Vec<String>, bool)> = vec![
         (Vec::new(), true),
@@ -245,6 +251,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
             true,
         ),
         (vec![diagnostic_prompts.to_string_lossy().into_owned()], false),
+        (vec![typed_frontmatter.to_string_lossy().into_owned()], false),
     ];
 
     for (index, (prompt_paths, include_defaults)) in cases.iter().enumerate() {
