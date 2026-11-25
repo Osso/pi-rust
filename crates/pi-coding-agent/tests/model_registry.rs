@@ -1305,9 +1305,9 @@ async fn model_override_merges_nested_openrouter_routing_fields_and_request_payl
     let compat = serde_json::to_value(model.compat.as_ref().expect("model compat")).unwrap();
     assert_eq!(compat["openRouterRouting"], expected);
 
-    let request_compat = pi_ai::api::openai_completions::get_compat(model);
+    let request_compat = pi_ai::api::openai_completions::get_compat(&model);
     let params = pi_ai::api::openai_completions::build_params(
-        model,
+        &model,
         &empty_context(),
         &pi_ai::request::StreamOptions::default(),
         &pi_ai::api::openai_completions::OpenAICompletionsOptions::default(),
