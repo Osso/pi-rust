@@ -906,7 +906,7 @@ fn status_loader_cases() -> Vec<(Value, Value)> {
         json!(render_status_loader("Working...", ThemeColor::Accent, None, 40)),
     );
 
-    let retry_delay_ms = 2500.0;
+    let retry_delay_ms: f64 = 2500.0;
     let retry_message = js_format!(
         "Retrying (1/3) in {}s... ({} to cancel)",
         (retry_delay_ms / 1000.0).ceil(),
