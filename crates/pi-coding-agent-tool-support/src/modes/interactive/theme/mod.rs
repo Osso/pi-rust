@@ -36,7 +36,7 @@ use pi_tui::terminal_image::get_capabilities;
 
 use crate::config::{embedded_builtin_theme, get_custom_themes_dir, get_themes_dir, package_dir_override};
 use crate::core::source_info::SourceInfo;
-use crate::core::tools::node_fs::{node_fs_error, node_read_error};
+use crate::core::tools::node_fs::{decode_node_path, node_fs_error, node_read_error};
 use crate::utils::chalk::{Chalk, Style};
 use crate::utils::fs_watch::{close_watcher, watch_with_error_handler};
 use crate::utils::syntax_highlight::{
@@ -384,15 +384,16 @@ fn hex_to_rgb(hex: &JsString) -> Result<(f64, f64, f64), ThemeError> {
     if let Some(index) = cleaned.find('#') {
         cleaned.replace_range(index..index + 1, "");
     }
-    if cleaned.len() != 6 {
+    let is_six_hex_digits = cleaned.len() == 6
+        && cleaned
+            .units()
+            .iter()
+            .all(|unit| matches!(*unit, 0x30..=0x39 | 0x41..=0x46 | 0x61..=0x66));
+    if !is_six_hex_digits {
         return Err(ThemeError::InvalidHexColor(hex.into()));
     }
     let channel = |start: usize| parse_int(&cleaned.units()[start..start + 2], 16);
-    let (r, g, b) = (channel(0), channel(2), channel(4));
-    if r.is_nan() || g.is_nan() || b.is_nan() {
-        return Err(ThemeError::InvalidHexColor(hex.into()));
-    }
-    Ok((r, g, b))
+    Ok((channel(0), channel(2), channel(4)))
 }
 
 const CUBE_VALUES: [f64; 6] = [0.0, 95.0, 135.0, 175.0, 215.0, 255.0];
@@ -1246,7 +1247,8 @@ fn get_rgb_color_luminance((r, g, b): (f64, f64, f64)) -> f64 {
 }
 
 fn get_ansi_color_luminance(index: i64) -> f64 {
-    get_rgb_color_luminance(hex_to_rgb(&ansi256_to_hex(index).into()).expect("ansi256 colors are valid hex"))
+    let hex = ansi256_to_hex(index as f64).expect("terminal color index is within the ANSI palette");
+    get_rgb_color_luminance(hex_to_rgb(&hex.into()).expect("ANSI palette colors are valid hex"))
 }
 
 pub fn get_theme_for_rgb_color(rgb: RgbColor) -> TerminalTheme {
@@ -1473,9 +1475,33 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
         return Ok(());
     }
 
-    let custom_themes_dir = get_custom_themes_dir()?;
-    let watched_file_name = watched_theme_name.clone() + ".json";
-    let theme_file = custom_themes_dir.clone() + "/" + &watched_file_name;
+    let registered_source_path = with_state(|state| {
+        state
+            .registered
+            .get(&watched_theme_name)
+            .and_then(|theme| theme.source_path.clone())
+    });
+    let (theme_file, theme_directory, watched_file_name) = match registered_source_path {
+        Some(theme_file) => {
+            let theme_path = PathBuf::from(encode_node_utf8(&theme_file));
+            let Some(file_name) = theme_path.file_name() else {
+                return Ok(());
+            };
+            let theme_directory = theme_path
+                .parent()
+                .filter(|directory| !directory.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf();
+            (theme_file, theme_directory, decode_node_path(file_name))
+        }
+        None => {
+            let custom_themes_dir = get_custom_themes_dir()?;
+            let watched_file_name = watched_theme_name.clone() + ".json";
+            let theme_file = custom_themes_dir.clone() + "/" + &watched_file_name;
+            let theme_directory = PathBuf::from(encode_node_utf8(&custom_themes_dir));
+            (theme_file, theme_directory, watched_file_name)
+        }
+    };
     if !Path::new(&encode_node_utf8(&theme_file)).exists() {
         return Ok(());
     }
@@ -1483,7 +1509,7 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     let errors = sender.clone();
     let watcher = watch_with_error_handler(
-        Path::new(&encode_node_utf8(&custom_themes_dir)),
+        &theme_directory,
         move |_event, filename| {
             let _ = sender.send(ThemeWatchEvent::File(filename));
         },
@@ -1579,14 +1605,21 @@ pub fn stop_theme_watcher() {
 // HTML Export Helpers
 // ============================================================================
 
-fn ansi256_to_hex(index: i64) -> String {
+fn ansi256_to_hex(index: f64) -> Result<String, ThemeError> {
     const BASIC_COLORS: [&str; 16] = [
         "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0", "#808080", "#ff0000",
         "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff",
     ];
-    if index < 16 {
-        return BASIC_COLORS[index as usize].to_owned();
+    if index < 16.0 {
+        if index < 0.0 || index.fract() != 0.0 {
+            return Err(ThemeError::InvalidAnsi256ColorIndex(index));
+        }
+        return BASIC_COLORS
+            .get(index as usize)
+            .map(|color| (*color).to_owned())
+            .ok_or(ThemeError::InvalidAnsi256ColorIndex(index));
     }
+    let index = index as i64;
     if index < 232 {
         let cube_index = index - 16;
         let to_hex = |value: i64| {
@@ -1599,11 +1632,11 @@ fn ansi256_to_hex(index: i64) -> String {
         let r = cube_index / 36;
         let g = (cube_index % 36) / 6;
         let b = cube_index % 6;
-        return format!("#{}{}{}", to_hex(r), to_hex(g), to_hex(b));
+        return Ok(format!("#{}{}{}", to_hex(r), to_hex(g), to_hex(b)));
     }
     let gray = 8 + (index - 232) * 10;
     let gray_hex = format!("{gray:02x}");
-    format!("#{gray_hex}{gray_hex}{gray_hex}")
+    Ok(format!("#{gray_hex}{gray_hex}{gray_hex}"))
 }
 
 /// Resolved theme colors as CSS-compatible hex strings, in theme key order.
@@ -1618,21 +1651,17 @@ pub fn get_resolved_theme_colors(theme_name: Option<&JsString>) -> Result<Vec<(J
     let theme_json = load_theme_json(&name)?;
     let resolved = resolve_theme_colors(&theme_json.colors, &theme_json.vars)?;
     let default_text = if is_light { "#000000" } else { "#e5e5e7" };
-    Ok(resolved
+    resolved
         .into_iter()
         .map(|(key, value)| {
             let css = match value {
-                ColorValue::Index(index) => ansi256_to_hex(index as i64).into(),
+                ColorValue::Index(index) => ansi256_to_hex(index)?.into(),
                 ColorValue::Text(text) if text.is_empty() => default_text.into(),
                 ColorValue::Text(text) => text,
             };
-            (key, css)
+            Ok((key, css))
         })
-        .collect())
-}
-
-pub fn is_light_theme(theme_name: Option<&JsString>) -> bool {
-    theme_name.is_some_and(|name| name == "light")
+        .collect()
 }
 
 /// Explicit HTML export colors from the theme JSON.
@@ -1656,20 +1685,25 @@ pub fn get_theme_export_colors(theme_name: Option<&JsString>) -> ThemeExportColo
     let Some(export_section) = theme_json.export else {
         return ThemeExportColors::default();
     };
-    let resolve = |key: &str| -> Option<JsString> {
-        let value = export_section.get(key)?;
-        match resolve_var_refs(value, &theme_json.vars, &mut HashSet::new()) {
-            Ok(ColorValue::Index(index)) => Some(ansi256_to_hex(index as i64).into()),
-            Ok(ColorValue::Text(text)) if text.is_empty() => None,
-            Ok(ColorValue::Text(text)) => Some(text),
-            Err(_) => None,
+    let resolve = |key: &str| -> Result<Option<JsString>, ThemeError> {
+        let Some(value) = export_section.get(key) else {
+            return Ok(None);
+        };
+        let resolved = resolve_var_refs(value, &theme_json.vars, &mut HashSet::new())?;
+        match resolved {
+            ColorValue::Index(index) => Ok(Some(ansi256_to_hex(index)?.into())),
+            ColorValue::Text(text) if text.is_empty() => Ok(None),
+            ColorValue::Text(text) => Ok(Some(text)),
         }
     };
-    ThemeExportColors {
-        page_bg: resolve("pageBg"),
-        card_bg: resolve("cardBg"),
-        info_bg: resolve("infoBg"),
-    }
+    (|| {
+        Ok(ThemeExportColors {
+            page_bg: resolve("pageBg")?,
+            card_bg: resolve("cardBg")?,
+            info_bg: resolve("infoBg")?,
+        })
+    })()
+    .unwrap_or_default()
 }
 
 // ============================================================================
