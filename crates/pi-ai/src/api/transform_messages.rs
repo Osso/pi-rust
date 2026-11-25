@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{
     AssistantContent, AssistantMessage, Message, Modality, Model, StopReason, TextContent, TextOrImageContent,
-    ToolCall, ToolResultMessage, UserContent,
+    ToolCall, ToolResultMessage, UserContent, UserMessage,
 };
 
 const NON_VISION_USER_IMAGE_PLACEHOLDER: &str = "(image omitted: model does not support images)";
@@ -115,24 +115,23 @@ where
 }
 
 fn transform_thinking(thinking: &crate::types::ThinkingContent, is_same_model: bool) -> Option<AssistantContent> {
-    if thinking.redacted == Some(true) {
-        return is_same_model.then(|| AssistantContent::Thinking(thinking.clone()));
+    if !is_same_model {
+        return None;
     }
-    if is_same_model
-        && thinking
-            .thinking_signature
-            .as_deref()
-            .is_some_and(|signature| !signature.is_empty())
+    if thinking.redacted == Some(true) {
+        return Some(AssistantContent::Thinking(thinking.clone()));
+    }
+    if thinking
+        .thinking_signature
+        .as_deref()
+        .is_some_and(|signature| !signature.is_empty())
     {
         return Some(AssistantContent::Thinking(thinking.clone()));
     }
     if is_blank(&thinking.thinking) {
         return None;
     }
-    if is_same_model {
-        return Some(AssistantContent::Thinking(thinking.clone()));
-    }
-    Some(AssistantContent::Text(TextContent::new(&thinking.thinking)))
+    Some(AssistantContent::Thinking(thinking.clone()))
 }
 
 fn transform_tool_call<N>(
@@ -219,63 +218,108 @@ struct PendingToolCalls {
     calls: Vec<ToolCall>,
     ids: BTreeSet<String>,
     existing_result_ids: BTreeSet<String>,
+    buffered_results: BTreeMap<String, ToolResultMessage>,
+    late_results: BTreeMap<String, (usize, ToolResultMessage)>,
 }
 
 impl PendingToolCalls {
-    fn insert_synthetic(&mut self, result: &mut Vec<Message>, now: f64) {
+    fn insert_synthetic(&mut self, result: &mut Vec<Message>, moved_results: &mut BTreeSet<usize>, now: f64) {
         for tool_call in std::mem::take(&mut self.calls) {
-            if !self.existing_result_ids.contains(&tool_call.id) {
-                result.push(Message::ToolResult(ToolResultMessage {
-                    role: crate::types::ToolResultRole::Tag,
-                    tool_call_id: tool_call.id,
-                    tool_name: tool_call.name,
-                    content: vec![TextOrImageContent::Text(TextContent::new("No result provided"))],
-                    details: None,
-                    is_error: true,
-                    timestamp: now,
-                }));
+            if let Some(buffered) = self.buffered_results.remove(&tool_call.id) {
+                result.push(Message::ToolResult(buffered));
+                continue;
             }
+            if self.existing_result_ids.contains(&tool_call.id) {
+                continue;
+            }
+            if let Some((index, late_result)) = self.late_results.remove(&tool_call.id) {
+                moved_results.insert(index);
+                result.push(Message::ToolResult(late_result));
+                continue;
+            }
+            result.push(Message::ToolResult(ToolResultMessage {
+                role: crate::types::ToolResultRole::Tag,
+                tool_call_id: tool_call.id,
+                tool_name: tool_call.name,
+                content: vec![TextOrImageContent::Text(TextContent::new("No result provided"))],
+                details: None,
+                is_error: true,
+                timestamp: now,
+            }));
         }
         self.ids.clear();
         self.existing_result_ids.clear();
+        self.buffered_results.clear();
+        self.late_results.clear();
     }
 
-    fn track(&mut self, tool_calls: Vec<ToolCall>) {
+    fn track(&mut self, tool_calls: Vec<ToolCall>, late_results: BTreeMap<String, (usize, ToolResultMessage)>) {
         self.ids = tool_calls.iter().map(|tool_call| tool_call.id.clone()).collect();
         self.calls = tool_calls;
         self.existing_result_ids.clear();
+        self.buffered_results.clear();
+        self.late_results = late_results;
     }
+}
+
+fn collect_results_before_next_assistant(
+    messages: &[Message],
+    assistant_index: usize,
+) -> BTreeMap<String, (usize, ToolResultMessage)> {
+    let mut results = BTreeMap::new();
+    for (index, message) in messages.iter().enumerate().skip(assistant_index + 1) {
+        if matches!(message, Message::Assistant(_)) {
+            break;
+        }
+        if let Message::ToolResult(tool_result) = message {
+            results
+                .entry(tool_result.tool_call_id.clone())
+                .or_insert_with(|| (index, tool_result.clone()));
+        }
+    }
+    results
 }
 
 fn insert_synthetic_tool_results(transformed: Vec<Message>, now: f64) -> Vec<Message> {
     let mut result = Vec::new();
     let mut pending = PendingToolCalls::default();
-    for message in transformed {
+    let mut moved_results = BTreeSet::new();
+
+    for (index, message) in transformed.iter().enumerate() {
         match message {
             Message::Assistant(assistant) => {
-                pending.insert_synthetic(&mut result, now);
+                pending.insert_synthetic(&mut result, &mut moved_results, now);
                 if matches!(assistant.stop_reason, StopReason::Error | StopReason::Aborted) {
                     continue;
                 }
-                let calls = tool_calls(&assistant);
+                let calls = tool_calls(assistant);
                 if !calls.is_empty() {
-                    pending.track(calls);
+                    pending.track(calls, collect_results_before_next_assistant(&transformed, index));
                 }
-                result.push(Message::Assistant(assistant));
+                result.push(Message::Assistant(assistant.clone()));
             }
             Message::ToolResult(tool_result) => {
-                if pending.ids.contains(&tool_result.tool_call_id) {
-                    pending.existing_result_ids.insert(tool_result.tool_call_id.clone());
+                if moved_results.contains(&index) {
+                    continue;
                 }
-                result.push(Message::ToolResult(tool_result));
+                if pending.ids.contains(&tool_result.tool_call_id)
+                    && !pending.existing_result_ids.contains(&tool_result.tool_call_id)
+                {
+                    pending.existing_result_ids.insert(tool_result.tool_call_id.clone());
+                    pending
+                        .buffered_results
+                        .insert(tool_result.tool_call_id.clone(), tool_result.clone());
+                    continue;
+                }
+                result.push(Message::ToolResult(tool_result.clone()));
             }
             Message::User(user) => {
-                pending.insert_synthetic(&mut result, now);
-                result.push(Message::User(user));
+                pending.insert_synthetic(&mut result, &mut moved_results, now);
+                result.push(Message::User(user.clone()));
             }
         }
     }
-    pending.insert_synthetic(&mut result, now);
+    pending.insert_synthetic(&mut result, &mut moved_results, now);
     result
 }
 
@@ -288,6 +332,42 @@ fn tool_calls(assistant: &AssistantMessage) -> Vec<ToolCall> {
             _ => None,
         })
         .collect()
+}
+
+/// A consecutive run of tool results as one provider-turn payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolResultGroup {
+    pub role: &'static str,
+    pub results: Vec<ToolResultMessage>,
+}
+
+/// Messages returned by [`group_tool_results`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupedMessage {
+    User(UserMessage),
+    Assistant(Box<AssistantMessage>),
+    ToolResults(ToolResultGroup),
+}
+
+/// Merge each consecutive run of tool results into one group.
+pub fn group_tool_results(messages: &[Message]) -> Vec<GroupedMessage> {
+    let mut groups = Vec::new();
+    for message in messages {
+        match message {
+            Message::User(user) => groups.push(GroupedMessage::User(user.clone())),
+            Message::Assistant(assistant) => {
+                groups.push(GroupedMessage::Assistant(Box::new((**assistant).clone())));
+            }
+            Message::ToolResult(result) => match groups.last_mut() {
+                Some(GroupedMessage::ToolResults(group)) => group.results.push(result.clone()),
+                _ => groups.push(GroupedMessage::ToolResults(ToolResultGroup {
+                    role: "toolResults",
+                    results: vec![result.clone()],
+                })),
+            },
+        }
+    }
+    groups
 }
 
 fn is_blank(value: impl Into<pi_js_compat::js_json::JsString>) -> bool {

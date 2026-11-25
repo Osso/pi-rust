@@ -1,6 +1,6 @@
 # Anthropic messages traceability
 
-Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1238 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
+Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1188 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
 
 ## Whole-module audit (2026-10-25)
 
@@ -9,20 +9,29 @@ Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-l
 | `AnthropicEffort`, `AnthropicThinkingDisplay`, `AnthropicOptions`, `stream`, `streamSimple` | original whole-provider request/event matrix, 26 native behaviors, direct Simple acquisition matrix; native effort retains every mapped string, not enum re-parsing |
 | `resolveCacheRetention`, `getCacheControl`, compatibility defaults | explicit/PI_CACHE_RETENTION/default, none, long TTL capability, cache on system/last user/final tool; original source requests and native cache tests |
 | Claude Code names/version, `isOAuthToken`, `createClient`, merge/has/auth helpers | API-key, OAuth and Copilot branches; Claude Code2.1.75 identity/tool-name roundtrip; beta ordering, session affinity, model/dynamic/caller overrides and header-owned auth; original full wire fixtures |
-| `buildParams`, `convertMessages`, `convertContentBlocks`, tool-result grouping, `convertTools` | exact ordered body bytes; user text/blocks/empty/image filtering, text/thinking/redacted/tool replay, signature capability, consecutive results, source plain properties/required schemas and eager/cache flags; no old strict/deferred/tool-reference paths |
+| `buildParams`, `convertMessages`, `convertContentBlocks`, tool-result grouping, `convertTools` | exact ordered body bytes; user text/blocks/empty/image filtering, text/thinking/redacted/tool replay, signature capability, consecutive results, root `additionalProperties`/`$defs`/`definitions`, and eager/cache flags; no old strict/deferred/tool-reference paths |
 | `normalizeToolCallId` | Native per-UTF-16-unit replacement, then hash-suffix truncation to64 units; current frozen request differential uses two long IDs that share the clipped prefix and differ only in the suffix. |
 | thinking/temperature/metadata/tool choice, `mapThinkingLevelToEffort` | adaptive/budget/disabled/off-null capability, custom native effort mappings, shared budget/context clamp, temperature restrictions, user_id and named/default choices; original request matrix |
 | SDK request retries and per-attempt headers | actual SDK maxRetries; native ignores source-unused maxRetryDelayMs; new2ms-hint/1ms-old-cap regression. [Shared current SDK hint proof](provider-retry.md) covers the zero-ms/seconds precedence in both actual SDKs |
-| `flushSseEvent`, `decodeSseLine`, line splitting, `iterateSseMessages`, `iterateAnthropicEvents` | actual-source stream matrix, unknown/comment/error events, repaired JSON, trailing EOF and required message_stop; new initial-BOM-in-own-chunk regression preserves first ID/usage/events |
-| message start/usage, text/thinking/redacted/tool start, all four delta kinds, block stop/scratch cleanup, message_delta | full push-time snapshots and result equality plus native stream tests; native owns index/partialJson exactly until source removes them; human text/args/errors use existing native carriers |
-| `mapStopReason`, final/catch | stop/length/toolUse/pause/sequence/refusal/sensitive/unknown; new sensitive regression removes invented native text; new refusal explanation preserves raw unmatched UTF16 in existing errorMessage carrier; raw callback catch matrix and cleanup retained |
+| `flushSseEvent`, `decodeSseLine`, line splitting, `iterateSseMessages`, `iterateAnthropicEvents` | actual-source stream matrix, unknown/comment/error events, repaired JSON, CRLF split across chunks, trailing EOF and required message_stop; initial-BOM-in-own-chunk regression preserves first ID/usage/events |
+| message start/usage, text/thinking/redacted/tool start, all four delta kinds, block stop/scratch cleanup, message_delta | full push-time snapshots and result equality plus native stream tests; final tool arguments use `parseToolCallArguments`, preserve start-only input, and retain parse failures as `argumentsError`; human text/args/errors use existing native carriers |
+| `mapStopReason`, final/catch | stop/length/toolUse/pause/sequence/refusal/sensitive/unknown; sensitive/refusal behavior and connection-cause detail match the pinned source; raw callback catch matrix and cleanup retained |
 | lazy factory | [shared lazy proof](api-lazy.md), native wrapper dispatch |
 
 VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature fields at `content_block_start`, then errors before block stop; native event snapshots and final message now retain the supplied start values.
 
-## Re-pin 258073c32 — tool ID truncation
+## Re-pin 258073c32 — complete
 
-The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; the current `anthropic_source_tool_id_replacement_counts_utf16_units` oracle checks that the two different source IDs stay separate in the request and matching tool results. The coverage row remains `todo` until the full row delta audit is complete.
+- VERIFIED — `content_block_start` text, thinking, and signature values are retained before later deltas; `retains_initial_text_thinking_and_signature_from_block_start` passes.
+- VERIFIED — consecutive tool results use `group_tool_results` and produce one Anthropic user message per run; `consecutive_tool_results_share_one_user_message` and `groups_only_consecutive_tool_results` pass.
+- VERIFIED — `cbf9a9b04` replaces prefix-only tool-ID clipping with hash-suffix truncation. Rust uses `utils::hash::truncate_with_hash`; `anthropic_source_tool_id_replacement_counts_utf16_units` passes on the current source worktree.
+- VERIFIED — CRLF pairs split across network chunks decode to the same message as the pinned source.
+- VERIFIED — omitted thinking replays only with a nonempty trimmed signature; redacted thinking is omitted when its signature is absent or empty and preserved for truthy signatures.
+- VERIFIED — final tool parsing preserves start-only input, repairs valid partial JSON, and stores malformed JSON text in `argumentsError`; `differential_json_parse::` also proves non-object parser inputs against the current pin.
+- VERIFIED — tool schemas preserve root `additionalProperties`, `$defs`, and `definitions` in the Anthropic request.
+- VERIFIED — a fake-fetch connection failure preserves the deepest cause and code in `errorMessage`.
+- TYPE-ONLY — `unknown` return/cast changes and indexed-access adjustments do not alter Rust runtime behavior.
+- VERIFIED — `differential_anthropic_messages::` passes 7/7 tests with Node v26.11.1; `anthropic_messages::` passes 27 native tests.
 
 ## Recorded SDK/runtime gaps
 
@@ -32,4 +41,4 @@ The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHas
 | gap | Provider-specific post-header/pending-body cancellation exception objects and lifetimes retain a native SDK runtime boundary; shared SDK request reason/deadline and existing provider event proofs remain authoritative. No new runtime-object carrier or further matrix is added under the 2026-10-25 lighter-proof close-out. See [SDK boundary](openai-sdk.md#shared-sdk-reasondeadline-boundary). |
 | gap | Missing response bodies have no typed native HttpResponse representation. Wrong-typed/exotic runtime JSON, numeric extremes, OS/runtime fault shapes and unmatched units beyond existing opaque/schema carriers use the project bar. An Anthropic `content_block_start.signature` with unmatched UTF-16 units fails explicitly at `ThinkingContent.thinking_signature: Option<String>` under the existing scalar provider-metadata gap; no new carrier is added. |
 
-Current renewal: 23 affected source/SDK tests (one separately invoked diagnostics child), including the original provider matrix and five new Anthropic cases; 26 native Anthropic behaviors. [Exact ledger](../ai-api-repin-proof.md). The first incorrectly filtered behavior command ran zero tests and is not evidence. Approved immutable snapshots/native ownership/fixed native message key order remain unchanged. The Rust-only request.fetch seam is used only for bounded fake-fetch proof, never a live provider.
+Current renewal: 23 affected source/SDK tests (one separately invoked diagnostics child), including the original provider matrix and five new Anthropic cases; 27 native Anthropic behaviors. [Exact ledger](../ai-api-repin-proof.md). The first incorrectly filtered behavior command ran zero tests and is not evidence. Approved immutable snapshots/native ownership/fixed native message key order remain unchanged. The Rust-only request.fetch seam is used only for bounded fake-fetch proof, never a live provider.
