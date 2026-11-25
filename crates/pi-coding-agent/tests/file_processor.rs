@@ -178,6 +178,73 @@ fn skips_empty_files_and_keeps_argument_order() {
 }
 
 #[test]
+fn reports_directory_arguments_with_the_source_message() {
+    runtime().block_on(async {
+        let dir = temp_dir("directory");
+        let child_dir = dir.join("child");
+        std::fs::create_dir(&child_dir).unwrap();
+
+        let error = process_file_arguments(
+            &[child_dir.display().to_string()],
+            None,
+            &JsString::from(&dir.display().to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error.message(),
+            &pi_js_compat::js_format!(
+                "{} is a directory; @ arguments must be files",
+                child_dir.display().to_string()
+            )
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
+fn reports_read_failures_with_the_source_node_message() {
+    use std::os::unix::fs::PermissionsExt;
+
+    runtime().block_on(async {
+        let dir = temp_dir("read-failure");
+        let text_path = dir.join("write-only.txt");
+        std::fs::write(&text_path, "content").unwrap();
+        std::fs::set_permissions(&text_path, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let permission_error = std::fs::File::open(&text_path).err();
+
+        let result = process_file_arguments(
+            &[text_path.display().to_string()],
+            None,
+            &JsString::from(&dir.display().to_string()),
+        )
+        .await;
+
+        if let Some(error) = permission_error {
+            let expected_read_error = pi_js_compat::node_fs::node_promises_read_error(
+                &error,
+                &JsString::from(text_path.display().to_string()),
+            );
+            assert_eq!(
+                result.unwrap_err().message(),
+                &pi_js_compat::js_format!(
+                    "Could not read file {}: {}",
+                    text_path.display().to_string(),
+                    expected_read_error
+                )
+            );
+        } else {
+            assert_eq!(
+                result.unwrap().text,
+                format!("<file name=\"{}\">\ncontent\n</file>\n", text_path.display())
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
 fn reports_missing_files_with_the_source_message() {
     runtime().block_on(async {
         let dir = temp_dir("missing");

@@ -35,8 +35,8 @@ pub mod differential_claude_bash_hook;
 pub mod differential_code_index_tools;
 #[path = "differential_codex_hosted_tools.rs"]
 pub mod differential_codex_hosted_tools;
-#[path = "differential_file_processor_mime_errors.rs"]
-pub mod differential_file_processor_mime_errors;
+#[path = "differential_file_processor_pipe.rs"]
+pub mod differential_file_processor_pipe;
 #[path = "differential_find_abort.rs"]
 pub mod differential_find_abort;
 #[path = "differential_find_numbers.rs"]
