@@ -265,9 +265,7 @@ struct PrintResources {
 
 impl resources::ResourceLoader for PrintResources {
     fn get_extensions(&self) -> LoadExtensionsResult {
-        let mut loaded = self.inner.get_extensions();
-        loaded.runtime = create_extension_runtime();
-        loaded
+        self.inner.get_extensions()
     }
     fn get_skills(&self) -> resources::LoadedSkills {
         self.inner.get_skills()
