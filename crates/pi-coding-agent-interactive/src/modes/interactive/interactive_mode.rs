@@ -11993,7 +11993,7 @@ impl InteractiveMode {
                                 mode.show_error(error);
                             } else {
                                 eprintln!(
-                                    "could not report extension terminal input failure after UI owner shutdown: {error}"
+                                    "could not report extension terminal input failure after UI owner shutdown: {error:?}"
                                 );
                             }
                             return TuiInputListenerResult::default();
