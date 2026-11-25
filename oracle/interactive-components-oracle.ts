@@ -10,6 +10,53 @@ function errorOf(error: unknown): { name: string; message: string } {
 	return error instanceof Error ? { name: error.name, message: error.message } : { name: "Unknown", message: String(error) };
 }
 
+type StatusLoaderPresentation = {
+	color: "accent" | "warning";
+	message: string;
+	indicator?: { frames: string[] };
+};
+
+function interruptCancelHint(api: Api): string {
+	return `(${api.keyText("app.interrupt")} to cancel)`;
+}
+
+async function loadStatusLoaderPresentation(
+	api: Api,
+	request: Request,
+	sourceRoot: string,
+): Promise<StatusLoaderPresentation> {
+	switch (request.kind) {
+		case "working":
+			return { color: "accent", message: request.message };
+		case "retry": {
+			const seconds = Math.ceil(request.delayMs / 1000);
+			return {
+				color: "warning",
+				message: `Retrying (${request.attempt}/${request.maxAttempts}) in ${seconds}s... ${interruptCancelHint(api)}`,
+				indicator: { frames: [] },
+			};
+		}
+		case "compaction": {
+			const modeModule = (await import(
+				pathToFileURL(`${sourceRoot}/modes/interactive/interactive-mode.ts`).href
+			)) as Api;
+			return {
+				color: "accent",
+				message: modeModule.formatCompactionStartLabel(request.reason, interruptCancelHint(api)),
+				indicator: { frames: [] },
+			};
+		}
+		case "branchSummary":
+			return {
+				color: "accent",
+				message: `Summarizing branch... ${interruptCancelHint(api)}`,
+				indicator: { frames: [] },
+			};
+		default:
+			throw new Error(`unknown status kind ${request.kind}`);
+	}
+}
+
 const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) => unknown> = {
 	elapsed: (api, request) => request.values.map((value: number) => api.formatElapsedDuration(value)),
 	visualTruncate: (api, request) =>
@@ -68,24 +115,23 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		loader.dispose();
 		return lines;
 	},
-	statusIndicator: (api, request) => {
-		const tui = { requestComponentRender: () => false };
-		let indicator;
-		if (request.kind === "working") {
-			indicator = new api.WorkingStatusIndicator(tui, request.message);
-		} else if (request.kind === "retry") {
-			indicator = new api.RetryStatusIndicator(tui, request.attempt, request.maxAttempts, request.delayMs);
-		} else if (request.kind === "compaction") {
-			indicator = new api.CompactionStatusIndicator(tui, request.reason);
-		} else if (request.kind === "branchSummary") {
-			indicator = new api.BranchSummaryStatusIndicator(tui);
-		} else if (request.kind === "idle") {
-			indicator = new api.IdleStatus();
-		} else {
-			throw new Error(`unknown status kind ${request.kind}`);
-		}
-		const lines = indicator.render(request.width);
-		indicator.dispose?.();
+	statusLoader: async (api, request, sourceRoot) => {
+		if (request.kind === "idle") return [];
+
+		const loaderModule = (await import(
+			pathToFileURL(`${sourceRoot}/../../tui/src/components/loader.ts`).href
+		)) as Api;
+		const themeModule = (await import(pathToFileURL(`${sourceRoot}/modes/interactive/theme/theme.ts`).href)) as Api;
+		const presentation = await loadStatusLoaderPresentation(api, request, sourceRoot);
+		const loader = new loaderModule.Loader(
+			{ requestComponentRender: () => false },
+			(spinner: string) => themeModule.theme.fg(presentation.color, spinner),
+			(text: string) => themeModule.theme.fg("muted", text),
+			presentation.message,
+			presentation.indicator,
+		);
+		const lines = loader.render(request.width);
+		loader.stop();
 		return lines;
 	},
 	extensionInput: (api, request) => {

@@ -886,7 +886,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 |---|---|---|
 | `coding-agent/extensions/openai-remote-compact/src/index.ts` | done | Removed in `595c6c09e`; provider-native saved-history support remains |
 | `coding-agent/src/core/tools/broadcast.ts` | gap | — |
-| `coding-agent/src/modes/interactive/components/status-indicator.ts` | done | `crates/pi-coding-agent-ui/src/modes/interactive/components/status_indicator.rs` |
+| `coding-agent/src/modes/interactive/components/status-indicator.ts` | done | Retired as a separate module at pin `258073c32`; current Loader behavior is in `interactive-mode.ts` and `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` ([trace](traceability/interactive-status-indicator.md)) |
 | `coding-agent/src/supervisor/main.ts` | done | Retired: no frozen counterpart at pin `258073c32` |
 | `coding-agent/src/utils/deprecation.ts` | done | `crates/pi-coding-agent-base/src/utils/deprecation.rs` |
 | `agent/scripts/generate-telemetry-docs.ts` | gap | — |

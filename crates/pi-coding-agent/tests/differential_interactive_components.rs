@@ -46,17 +46,15 @@ use pi_coding_agent::modes::interactive::components::first_time_setup::{
 use pi_coding_agent::modes::interactive::components::keybinding_hints::{
     KeyTextFormatOptions, format_key_text, key_display_text, key_hint, key_text, raw_key_hint,
 };
-use pi_coding_agent::modes::interactive::components::status_indicator::{
-    BranchSummaryStatusIndicator, CompactionStatusIndicator, CompactionStatusReason, IdleStatus, RetryStatusIndicator,
-    WorkingStatusIndicator,
-};
 use pi_coding_agent::modes::interactive::components::user_message::UserMessageComponent;
 use pi_coding_agent::modes::interactive::components::visual_truncate::truncate_to_visual_lines;
+use pi_coding_agent::modes::interactive::interactive_mode::format_compaction_start_label;
 use pi_coding_agent::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates};
 use pi_coding_agent::modes::interactive::theme::{
     ColorMode, ColorValue, REQUIRED_COLORS, TerminalTheme, Theme, set_theme_instance,
 };
-use pi_tui::{Component, Text};
+use pi_coding_agent::modes::interactive::theme::{ThemeColor, with_theme};
+use pi_tui::{Component, Container, Loader, LoaderIndicatorOptions, Text};
 use serde_json::{Value, json};
 
 fn install_theme() -> Arc<Theme> {
@@ -128,10 +126,10 @@ fn config_selector_matches_the_pinned_typescript_source() {
 }
 
 #[test]
-fn status_indicators_match_the_pinned_typescript_source() {
+fn status_loaders_match_the_pinned_interactive_mode() {
     install_theme();
     let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
-    for (request, actual) in status_indicator_cases() {
+    for (request, actual) in status_loader_cases() {
         let expected = oracle.request(&request);
         assert_eq!(expected["ok"], true, "{expected}");
         assert_eq!(actual, expected["output"], "{request}");
@@ -873,91 +871,126 @@ fn bordered_loader_cases() -> Vec<(Value, Value)> {
     cases
 }
 
-fn status_indicator_cases() -> Vec<(Value, Value)> {
+fn render_status_loader(
+    message: impl Into<JsString>,
+    spinner_color: ThemeColor,
+    indicator: Option<LoaderIndicatorOptions>,
+    width: usize,
+) -> Vec<JsString> {
+    let spinner_color_fn = Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(spinner_color, text)));
+    let message_color_fn = Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text)));
+    let mut loader = Loader::new(Rc::new(|| {}), spinner_color_fn, message_color_fn, message, indicator);
+    let lines = loader.render(width);
+    loader.stop();
+    lines
+}
+
+fn status_loader_cases() -> Vec<(Value, Value)> {
     let mut cases = Vec::new();
     let mut push = |_id: u64, request: Value, output: Value| cases.push((request, output));
+    let key = key_text("app.interrupt");
+    let cancel_hint = js_format!("({} to cancel)", key);
+    let loader_module = "../../tui/src/components/loader.ts";
+    let keybinding_module = "modes/interactive/components/keybinding-hints.ts";
 
-    let mut working = WorkingStatusIndicator::new(std::rc::Rc::new(|| {}), "Working...", None);
     push(
         80,
         json!({
             "id": 80,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
+            "module": keybinding_module,
+            "operation": "statusLoader",
             "kind": "working",
             "message": "Working...",
             "width": 40,
         }),
-        json!(working.render(40)),
+        json!(render_status_loader("Working...", ThemeColor::Accent, None, 40)),
     );
-    working.dispose();
 
-    let mut retry = RetryStatusIndicator::new(std::rc::Rc::new(|| {}), 1.0, 3.0, 2500.0);
+    let retry_delay_ms = 2500.0;
+    let retry_message = js_format!(
+        "Retrying (1/3) in {}s... ({} to cancel)",
+        (retry_delay_ms / 1000.0).ceil(),
+        key
+    );
     push(
         81,
         json!({
             "id": 81,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
+            "module": keybinding_module,
+            "operation": "statusLoader",
             "kind": "retry",
             "attempt": 1,
             "maxAttempts": 3,
-            "delayMs": 2500,
+            "delayMs": retry_delay_ms,
             "width": 80,
         }),
-        json!(retry.render(80)),
+        json!(render_status_loader(
+            retry_message,
+            ThemeColor::Warning,
+            Some(LoaderIndicatorOptions {
+                frames: Some(Vec::new()),
+                interval_ms: None,
+            }),
+            80,
+        )),
     );
-    retry.dispose();
 
-    for (index, (reason, label)) in [
-        (CompactionStatusReason::Manual, "manual"),
-        (CompactionStatusReason::Threshold, "threshold"),
-        (CompactionStatusReason::Overflow, "overflow"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut indicator = CompactionStatusIndicator::new(std::rc::Rc::new(|| {}), reason);
+    for (index, reason) in ["manual", "auto", "overflow"].into_iter().enumerate() {
+        let message = format_compaction_start_label(&JsString::from(reason), &cancel_hint);
         push(
             82 + index as u64,
             json!({
                 "id": 82 + index as u64,
-                "module": "modes/interactive/components/status-indicator.ts",
-                "operation": "statusIndicator",
+                "module": keybinding_module,
+                "operation": "statusLoader",
                 "kind": "compaction",
-                "reason": label,
+                "reason": reason,
                 "width": 90,
             }),
-            json!(indicator.render(90)),
+            json!(render_status_loader(
+                message,
+                ThemeColor::Accent,
+                Some(LoaderIndicatorOptions {
+                    frames: Some(Vec::new()),
+                    interval_ms: None,
+                }),
+                90,
+            )),
         );
-        indicator.dispose();
     }
 
-    let mut branch = BranchSummaryStatusIndicator::new(std::rc::Rc::new(|| {}));
+    let branch_message = js_format!("Summarizing branch... ({} to cancel)", key);
     push(
         85,
         json!({
             "id": 85,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
+            "module": keybinding_module,
+            "operation": "statusLoader",
             "kind": "branchSummary",
             "width": 90,
         }),
-        json!(branch.render(90)),
+        json!(render_status_loader(
+            branch_message,
+            ThemeColor::Accent,
+            Some(LoaderIndicatorOptions {
+                frames: Some(Vec::new()),
+                interval_ms: None,
+            }),
+            90,
+        )),
     );
-    branch.dispose();
 
-    let mut idle = IdleStatus;
+    let mut idle_status = Container::new();
     push(
         86,
         json!({
             "id": 86,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
+            "module": loader_module,
+            "operation": "statusLoader",
             "kind": "idle",
             "width": 20,
         }),
-        json!(idle.render(20)),
+        json!(idle_status.render(20)),
     );
     cases
 }
