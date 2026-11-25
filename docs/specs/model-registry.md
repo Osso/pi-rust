@@ -9,7 +9,7 @@ Port `packages/coding-agent/src/core/model-registry.ts` at the [common pin](../p
 - [x] Read `providers.<provider>.disabledModels` from `models.json` as an optional list of non-empty globs. Match provider names and full model IDs case-insensitively; treat `/` as an ordinary ID character and leading `!`/`#` as literal. Hide matches from `getAll`, `find`, and `getAvailable`; `hasConfiguredAuth` returns false. Expose `is_model_disabled(provider, id)` and `has_disabled_model_id(id)` for consumers. An empty list is valid, and a provider may use this field without `models`.
 - [x] A provider with `disabled: true` is hidden from model lookup and availability, has no configured auth, and rejects request-auth resolution. It may be configured without model definitions.
 - [x] Read top-level `pools` as an ordered map of named member references and expose the configured synthetic pool models in the registry.
-- [ ] Merge provider-level and model-level OpenRouter routing settings at the top level. When both values for a routing field are non-null objects and not arrays, merge their fields one level deep; arrays and scalars replace. Send the merged routing value in the OpenAI-completions request's `provider` field.
+- [x] Merge provider-level and model-level OpenRouter routing settings at the top level. When both values for a routing field are non-null objects and not arrays, merge their fields one level deep; arrays and scalars replace. Send the merged routing value in the OpenAI-completions request's `provider` field.
 - [ ] `create(AuthStorage, optional models path)` and `in_memory(AuthStorage)` synchronously load models; `refresh()` reloads auth/config and reapplies registered providers synchronously.
 - [ ] Custom model validation, default fields, replacement order, provider/model overrides, headers and compat merges match frozen behavior; human strings and unknown model fields remain lossless.
 - [ ] Request auth uses AuthStorage before provider config; provider/model/static header precedence, authHeader errors, status labels and display names match frozen behavior.
@@ -49,7 +49,7 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Known gaps (current cycle)
 
-Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md) and [pool spec](model-pools.md). Parent-merge verification and independent acceptance remain open. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
+Registry configuration, registration, auth, cache, disabled-model, and pool integration are tracked in the [symbol/branch map](../porting/traceability/model-registry.md) and [pool spec](model-pools.md). The final integrated acceptance gate remains parent-owned. RPC has its own serialization proof/approval boundary; this module does not add a second wire representation.
 
 ## Out of scope
 
