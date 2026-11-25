@@ -233,6 +233,45 @@ impl FileSettingsStorage {
             last_error.unwrap_or_else(|| "Failed to acquire settings lock".to_owned()),
         ))
     }
+
+    fn read_settings_file(
+        path: &Path,
+        source_path: &pi_js_compat::js_json::JsString,
+    ) -> Result<String, SettingsFailure> {
+        // readFileSync(path, "utf-8"): invalid bytes become U+FFFD.
+        fs::read(path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .map_err(|error| SettingsFailure::new(pi_js_compat::node_fs::node_read_error(&error, source_path)))
+    }
+
+    fn persist_settings_update(
+        path: &Path,
+        dir: &Path,
+        source_path: &pi_js_compat::js_json::JsString,
+        release: &mut Option<crate::utils::lockfile::LockGuard>,
+        mut next: Option<String>,
+        apply: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> Result<(), SettingsFailure> {
+        if next.is_none() {
+            return Ok(());
+        }
+        if !dir.exists() {
+            fs::create_dir_all(dir).map_err(|error| SettingsFailure::new(error.to_string()))?;
+        }
+        if release.is_none() {
+            *release = Some(Self::acquire_lock_sync_with_retry(path)?);
+            if path.exists() {
+                let current = Self::read_settings_file(path, source_path)?;
+                next = apply(Some(&current));
+            }
+        }
+        if let Some(next) = next {
+            fs::write(path, next).map_err(|error| {
+                SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
+            })?;
+        }
+        Ok(())
+    }
 }
 
 impl SettingsStorage for FileSettingsStorage {
@@ -257,31 +296,13 @@ impl SettingsStorage for FileSettingsStorage {
             None
         };
 
-        let read_current = || {
-            // readFileSync(path, "utf-8"): invalid bytes become U+FFFD.
-            fs::read(path)
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .map_err(|error| SettingsFailure::new(pi_js_compat::node_fs::node_read_error(&error, source_path)))
+        let current = if file_exists {
+            Some(Self::read_settings_file(path, source_path)?)
+        } else {
+            None
         };
-        let current = if file_exists { Some(read_current()?) } else { None };
-        let mut next = apply(current.as_deref());
-        if next.is_some() {
-            if !dir.exists() {
-                fs::create_dir_all(&dir).map_err(|error| SettingsFailure::new(error.to_string()))?;
-            }
-            if release.is_none() {
-                release = Some(Self::acquire_lock_sync_with_retry(path)?);
-                if path.exists() {
-                    let current = read_current()?;
-                    next = apply(Some(&current));
-                }
-            }
-            if let Some(next) = next {
-                fs::write(path, next).map_err(|error| {
-                    SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
-                })?;
-            }
-        }
+        let next = apply(current.as_deref());
+        Self::persist_settings_update(path, &dir, source_path, &mut release, next, apply)?;
         drop(release);
         Ok(())
     }
