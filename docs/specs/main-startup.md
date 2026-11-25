@@ -26,8 +26,8 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/main.rs`: startup helper, model-option, factory-load, proxy and recreated-runtime tests.
-- `crates/pi-coding-agent/tests/main_process.rs`: provider-without-model differential and configured Supervisor scope in the actual CLI provider request.
-- `crates/pi-coding-agent/tests/differential_catalog_startup.rs`: runtime diagnostics printed before model-list output.
+- `crates/pi-coding-agent/tests/main_process.rs`: provider-without-model differential, configured Supervisor scope, and `startup_reports_runtime_diagnostics_before_list_and_print_dispatch` for exact source/native diagnostics before both CLI paths.
+- `crates/pi-coding-agent/tests/differential_catalog_startup.rs`: fresh catalog loading before registry/list-model output and offline-refresh cache preservation.
 - `crates/pi-coding-agent/tests/export_terminal.rs`: existing paths take precedence over external session aliases.
 - `crates/pi-coding-agent/tests/differential_migrations.rs`: frozen/native auth-write failure and retry.
 

@@ -189,7 +189,7 @@ Final process integration first ran29 cases concurrently:19 passed and10 native 
 
 The one-off frozen RPC observation failure (empty source stderr, before import) is a deadline artifact: 19/20 exact-test runs sharing one CPU (`taskset -c 0`) fail identically at the 20 s deadline, while 40/40 ordinary runs pass. It falls under the accepted scheduling/timing gap category; no product change. Evidence: /tmp/accept-intermittents/REPORT.md.
 
-## Re-pin 258073c32 — active
+## Re-pin 258073c32 — current-pin acceptance, 2026-11-25
 
 **VERIFIED (pinned source and stored diffs):** `rpc-input.ts:6–41` starts reading before initial binding, routes startup `extension_ui_response` lines, queues other lines until `start`, and cancels pending dialogs on EOF before startup completes. `rpc-mode.ts:328–345` reports unreported diagnostics to stderr and subscribes before binding; `:382–400` uses shared shutdown signal helpers and exits immediately on a repeated signal; `:598–601` routes Bash through `runRpcBash` (`rpc-bash.ts:6–23`), which records handler results or supplies handler operations to local execution and does not fall back after handler failure.
 
@@ -197,4 +197,4 @@ The one-off frozen RPC observation failure (empty source stderr, before import) 
 
 **VERIFIED (actual-source/native process tests on this host):** startup dialog reply/queued command and startup EOF cancellation pass 1/1 each; runtime-diagnostic rebind passes 1/1; Bash result/operations/failure cases pass 5/5; signal cases pass 6/6. The EOF case asserts both processes exit 0, persist a cancelled (`null`) dialog result, and produce matching stderr. The Rust JSONL reader calls `StartupInput::end` after final-line delivery; detach suppresses the EOF callback. Logs: `/tmp/pi-rust-repin2/cli/logs/rpc-startup-dialog-targeted.log`, `rpc-startup-eof-targeted-final.log`, `rpc-diagnostics-targeted.log`, `rpc-bash-targeted.log`, and `rpc-signals-targeted.log`.
 
-**UNVERIFIED-host:** the TypeScript oracle requirement is Node v26.11.1; this host has v26.13.0. **UNVERIFIED:** the full mode suite and Clippy remain at the integration gate. Rust signal registration remains Unix-only; Windows signal parity is not claimed.
+**VERIFIED (Node v26.11.1 + Rust):** `differential_rpc_mode::` passes 41/41, including the current-source mode comparison, startup input/EOF, runtime diagnostics, Bash routing, signals, command boundaries, and rebinds (`/tmp/pi-rust-repin2/cli/logs/rpc-mode-differential-final-node-26.11.1.log`). Workspace-wide tests and Clippy remain deferred to integration. The approved Node timer-warning/precision gap remains; Rust signal registration is Unix-only, so Windows signal parity is not claimed.
