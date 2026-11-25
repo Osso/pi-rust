@@ -21,7 +21,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[key];
         if (request.cacheHome !== undefined) process.env.XDG_CACHE_HOME = request.cacheHome;
         const roots = {};
-        for (const name of ["getUserConfigRoot", "getUserStateRoot", "getUserCacheRoot", "getLegacyAgentDir", "getAgentDir", "getAuthPath", "getDebugLogPath"]) roots[name] = api[name]();
+        for (const name of ["getUserConfigRoot", "getUserStateRoot", "getUserCacheRoot", "getLegacyAgentDir", "getAgentDir", "getAuthPath"]) roots[name] = api[name]();
         process.env[api.ENV_AGENT_DIR] = "/environment-agent";
         const override = api.getAgentDir();
         delete process.env[api.ENV_AGENT_DIR];

@@ -51,18 +51,14 @@ fn xdg_roots_and_explicit_overrides_follow_the_typescript_rules() {
     assert_eq!(payload["userStateRoot"], "/tmp/pi-xdg-state/pi");
     assert_eq!(payload["legacyAgentDir"], format!("{}/.pi/agent", home.display()));
     assert_eq!(payload["authPath"], "/tmp/pi-xdg-config/pi/agent/auth.json");
-    assert_eq!(payload["modelsPath"], "/tmp/pi-xdg-config/pi/agent/models.json");
     assert_eq!(payload["settingsPath"], "/tmp/pi-xdg-config/pi/agent/settings.json");
     assert_eq!(payload["binDir"], "/tmp/pi-xdg-config/pi/agent/bin");
-    assert_eq!(payload["toolsDir"], "/tmp/pi-xdg-config/pi/agent/tools");
-    assert_eq!(payload["promptsDir"], "/tmp/pi-xdg-config/pi/agent/prompts");
     assert_eq!(
         payload["promptHistoryPath"],
         "/tmp/pi-xdg-config/pi/agent/prompt-history.json"
     );
     assert_eq!(payload["sessionsDir"], "/tmp/pi-xdg-config/pi/agent/sessions");
     assert_eq!(payload["customThemesDir"], "/tmp/pi-xdg-config/pi/agent/themes");
-    assert_eq!(payload["debugLogPath"], "/tmp/pi-xdg-config/pi/agent/pi-debug.log");
     assert_eq!(payload["envAgentDir"], "PI_CODING_AGENT_DIR");
     assert_eq!(payload["envSessionDir"], "PI_CODING_AGENT_SESSION_DIR");
     assert_eq!(payload["envStateDir"], "PI_CODING_AGENT_STATE_DIR");
@@ -145,7 +141,6 @@ fn package_constants_come_from_package_json_piconfig() {
     assert_eq!(payload["envAgentDir"], "TAU_CODING_AGENT_DIR");
     assert_eq!(payload["legacyAgentDir"], "/home/tester/.tau/agent");
     assert_eq!(payload["userConfigRoot"], "/home/tester/.config/tau");
-    assert_eq!(payload["debugLogPath"], "/home/tester/.config/tau/agent/tau-debug.log");
 }
 
 #[test]

@@ -35,8 +35,17 @@ pub fn build_initial_message(input: InitialMessageInput<'_>) -> InitialMessageRe
         parts.push(input.parsed.messages.remove(0).into());
     }
 
+    let initial_message = parts.into_iter().reduce(|text, part| {
+        let separator = if text.is_empty() || text.ends_with("\n") {
+            ""
+        } else {
+            "\n"
+        };
+        JsString::join([text, part], separator)
+    });
+
     InitialMessageResult {
-        initial_message: (!parts.is_empty()).then(|| JsString::join(parts, "")),
+        initial_message,
         initial_images: input
             .file_images
             .filter(|images| !images.is_empty())

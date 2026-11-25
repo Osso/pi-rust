@@ -35,6 +35,20 @@ fn merges_piped_stdin_with_the_first_cli_message_into_one_prompt() {
 }
 
 #[test]
+fn separates_trimmed_stdin_from_the_first_cli_message() {
+    let mut parsed = create_args(&["explain", "Second message"]);
+    let result = build_initial_message(InitialMessageInput {
+        parsed: &mut parsed,
+        file_text: None,
+        file_images: None,
+        stdin_content: Some("fix this error"),
+    });
+
+    assert_eq!(result.initial_message, Some(text("fix this error\nexplain")));
+    assert_eq!(parsed.messages, vec!["Second message".to_owned()]);
+}
+
+#[test]
 fn uses_stdin_as_the_initial_prompt_when_no_cli_message_is_present() {
     let mut parsed = create_args(&[]);
     let result = build_initial_message(InitialMessageInput {
