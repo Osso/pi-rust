@@ -279,6 +279,49 @@ fn prompt_warning(message: JsString, path: &JsString) -> ResourceDiagnostic {
     }
 }
 
+fn reformat_nested_mapping_error(raw_content: &JsString, error_message: &JsString) -> Option<JsString> {
+    let line_number = nested_mapping_error_line(error_message)?;
+    let yaml_line = frontmatter_yaml_line(raw_content, line_number)?;
+    let column = nested_mapping_value_column(&yaml_line)?;
+    Some(
+        format!(
+            "Nested mappings are not allowed in compact mappings at line {line_number}, column {column}:\n\n{yaml_line}\n{}^\n",
+            " ".repeat(column - 1)
+        )
+        .into(),
+    )
+}
+
+fn nested_mapping_error_line(error_message: &JsString) -> Option<usize> {
+    let error_message = error_message.to_utf8().ok()?;
+    let location = error_message.strip_prefix("mapping values are not allowed in this context at line ")?;
+    location.split_once(" column ")?.0.parse().ok()
+}
+
+fn frontmatter_yaml_line(raw_content: &JsString, line_number: usize) -> Option<String> {
+    let normalized = raw_content
+        .strip_prefix("\u{feff}")
+        .unwrap_or(raw_content)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut lines = normalized.to_utf8().ok()?.lines().map(str::to_owned);
+    if lines.next()?.trim_end_matches([' ', '\t']) != "---" {
+        return None;
+    }
+    lines
+        .take_while(|line| line.trim_end_matches([' ', '\t']) != "---")
+        .collect::<Vec<_>>()
+        .get(line_number.checked_sub(1)?)
+        .cloned()
+}
+
+fn nested_mapping_value_column(line: &str) -> Option<usize> {
+    let separator = line.find(':')?;
+    let value = &line[separator + 1..];
+    let leading_space = value.len() - value.trim_start_matches([' ', '\t']).len();
+    Some(line[..separator + 1 + leading_space].encode_utf16().count() + 1)
+}
+
 fn load_template_from_file(
     file_path: &JsString,
     source_info: &SourceInfo,
@@ -293,7 +336,11 @@ fn load_template_from_file(
     let raw_content = JsString::from(String::from_utf8_lossy(&bytes).as_ref());
     let parsed = match parse_frontmatter(&raw_content) {
         Ok(parsed) => parsed,
-        Err(error) => return (None, vec![prompt_warning(error.message().clone(), file_path)]),
+        Err(error) => {
+            let message =
+                reformat_nested_mapping_error(&raw_content, error.message()).unwrap_or_else(|| error.message().clone());
+            return (None, vec![prompt_warning(message, file_path)]);
+        }
     };
     let name = node_basename(file_path);
     let name = name.strip_suffix(".md").unwrap_or(name);
