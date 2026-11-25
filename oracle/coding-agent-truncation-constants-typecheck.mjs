@@ -5,7 +5,7 @@ import {
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -24,9 +24,9 @@ const packageIndexPath = join(
 	sourceWorktree,
 	"packages/coding-agent/src/index.ts",
 );
-const definingImportPath = definingModulePath.slice(0, -3);
-const toolsImportPath = toolsIndexPath.slice(0, -3);
-const packageImportPath = packageIndexPath.slice(0, -3);
+const definingImportPath = definingModulePath;
+const toolsImportPath = toolsIndexPath;
+const packageImportPath = packageIndexPath;
 const highlightDeclarationPath = join(
 	sourceWorktree,
 	"packages/coding-agent/src/utils/highlight-js-lib-index.d.ts",
@@ -334,8 +334,12 @@ function assertExactType(
 
 function createProgramForFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
-	const fixturePath = join(directory, "truncation-constants.ts");
-	writeFileSync(fixturePath, source, "utf8");
+	const fixturePath = join(directory, "truncation-constants.mts");
+	const fixtureSource = source
+		.replaceAll(definingImportPath, relative(dirname(fixturePath), definingModulePath))
+		.replaceAll(toolsImportPath, relative(dirname(fixturePath), toolsIndexPath))
+		.replaceAll(packageImportPath, relative(dirname(fixturePath), packageIndexPath));
+	writeFileSync(fixturePath, fixtureSource, "utf8");
 	const program = ts.createProgram({
 		rootNames: [
 			fixturePath,
@@ -467,7 +471,7 @@ function proveRuntimeImports() {
 	const directory = mkdtempSync(
 		join(tmpdir(), "pi-coding-agent-truncation-constants-runtime-"),
 	);
-	const fixturePath = join(directory, "runtime.ts");
+	const fixturePath = join(directory, "runtime.mts");
 	writeFileSync(fixturePath, runtimeFixtureSource, "utf8");
 	try {
 		const result = spawnSync(
