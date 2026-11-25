@@ -136,7 +136,7 @@ async fn claude_bridge_mcp_schema_validation_matches_source_for_null_and_whitesp
 }
 
 #[tokio::test]
-async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
+async fn claude_bridge_profile_quota_rejection_replays_same_request_and_keeps_selection() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("home");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
@@ -157,14 +157,11 @@ async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
         .result()
         .await
         .unwrap();
-    assert_eq!(first.stop_reason, StopReason::Error);
-    let second = bridge
-        .stream(model(&config), context("account-quota"), Some(options(&dir)))
-        .unwrap()
-        .result()
-        .await
-        .unwrap();
-    assert_eq!(second.stop_reason, StopReason::Stop);
+    assert_eq!(first.stop_reason, StopReason::Stop, "{:?}", first.error_message);
+    let AssistantContent::Text(text) = &first.content[0] else {
+        panic!("account response");
+    };
+    assert_eq!(text.text, "account b");
     assert_eq!(
         account_profiles::read_usage_credentials(&home, Some("b"), None)
             .unwrap()
@@ -178,6 +175,48 @@ async fn claude_bridge_profile_queries_writeback_and_share_quota_selection() {
     );
     let mut peer = account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap();
     assert_eq!(peer.selected_profile().unwrap().as_deref(), Some("b"));
+}
+
+#[tokio::test]
+async fn claude_bridge_quota_rejection_after_output_does_not_replay() {
+    let (dir, config, _) = setup().await;
+    let home = dir.path().join("output-profile-home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(
+            home.join(format!(".claude/{name}.credentials.json")),
+            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+        )
+        .unwrap();
+    }
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap(),
+    ));
+    let output = bridge
+        .stream(
+            model(&config),
+            context("account-quota-after-output"),
+            Some(options(&dir)),
+        )
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Error);
+    assert!(
+        output
+            .error_message
+            .as_ref()
+            .unwrap()
+            .to_utf8()
+            .unwrap()
+            .starts_with("Claude rate limit")
+    );
+    let AssistantContent::Text(text) = &output.content[0] else {
+        panic!("partial provider output");
+    };
+    assert_eq!(text.text, "partial before quota");
 }
 
 #[tokio::test]
