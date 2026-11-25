@@ -142,14 +142,18 @@ fn all_rpc_dialogs_lifecycle_and_commands_match_protocol_frames() {
     };
     let actual = normalize(&json!(actual));
     let expected = normalize(&expected);
-    for (index, (actual, expected)) in actual
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(expected.as_array().unwrap())
-        .enumerate()
-    {
-        assert_eq!(actual, expected, "RPC frame {index}");
+    let actual_frames = actual.as_array().unwrap();
+    let expected_frames = expected.as_array().unwrap();
+    for (index, (actual_frame, expected_frame)) in actual_frames.iter().zip(expected_frames).enumerate() {
+        let first = index.saturating_sub(3);
+        let last = (index + 4).min(actual_frames.len()).min(expected_frames.len());
+        assert_eq!(
+            actual_frame,
+            expected_frame,
+            "RPC frame {index}; actual frames {first}..{last}: {:?}; expected: {:?}",
+            &actual_frames[first..last],
+            &expected_frames[first..last]
+        );
     }
     assert_eq!(actual, expected, "complete RPC transcript");
     // Compile the actual embeddable factory, not a library re-export.
