@@ -6330,7 +6330,8 @@ impl InteractiveMode {
         self.expand_active_header()?;
         let resources = self.loaded_resources_container.borrow().children().to_vec();
         let chat = self.chat_container.borrow().children().to_vec();
-        for child in resources.iter().chain(&chat) {
+        let pending = self.pending_messages_container.borrow().children().to_vec();
+        for child in resources.iter().chain(&chat).chain(&pending) {
             expand_component(child, expanded);
         }
         self.ui.request_render();
@@ -21067,6 +21068,34 @@ mod ui_tests {
                         .all(|component| chat.iter().any(|child| Rc::ptr_eq(child, component))),
                     "message_start reuses the submit-time components"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tool_output_expansion_includes_pending_messages() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let expandable = component(ExpandableText::new(
+                    || JsString::from("collapsed pending output"),
+                    || JsString::from("expanded pending output"),
+                    false,
+                    0,
+                    0,
+                ));
+                mode.pending_messages_container
+                    .borrow_mut()
+                    .add_child(Rc::clone(&expandable));
+
+                mode.set_tools_expanded(true).unwrap();
+                let expanded = JsString::join(mode.pending_messages_container.borrow_mut().render(80), "\n");
+                assert!(expanded.contains("expanded pending output"), "{expanded:?}");
+
+                mode.set_tools_expanded(false).unwrap();
+                let collapsed = JsString::join(mode.pending_messages_container.borrow_mut().render(80), "\n");
+                assert!(collapsed.contains("collapsed pending output"), "{collapsed:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
