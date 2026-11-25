@@ -256,6 +256,17 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
             Some("{\"note\": \"permissionRules\", \"theme\": \"dark\"}\n"),
         ),
         (
+            "string-value",
+            Some(r#"{"theme":"permissionRules","approvalPolicy":"on-request"}"#),
+        ),
+        (
+            "indented-trailing-space",
+            Some(
+                "{\n\t\"theme\": \"dark\",\n\t\"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}}   ,\n\t\"after\": true\n}\n",
+            ),
+        ),
+        ("corrupt-json", Some("{not-valid-json")),
+        (
             "nbsp-before-value",
             Some("{\n  \"a\": 1,\n  \"permissionRules\":\u{a0}{\"allow\": {}},\n  \"b\": 2\n}\n"),
         ),
@@ -354,21 +365,26 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
     let mut writes: Vec<Value> = Vec::new();
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = std::sync::Arc::clone(&recorded);
-    let mut store = PermissionRuleStore::with_writer(Box::new(move |options: &WritePermissionRulesOptions| {
-        sink.lock().unwrap().push(json!({
-            "agentDir": options.agent_dir,
-            "behavior": "allow",
-            "cwd": options.cwd,
-            "destination": match options.destination {
-                PermissionRuleDestination::Session => "session",
-                PermissionRuleDestination::UserSettings => "userSettings",
-                PermissionRuleDestination::ProjectSettings => "projectSettings",
-                PermissionRuleDestination::LocalSettings => "localSettings",
-            },
-            "rules": options.rules,
-            "toolName": options.tool_name,
-        }));
-    }));
+    let mut store = PermissionRuleStore::new(pi_coding_agent::core::rule_store::PermissionRuleStoreOptions {
+        writer: Some(Box::new(move |options: &WritePermissionRulesOptions| {
+            sink.lock().unwrap().push(json!({
+                "agentDir": options.agent_dir,
+                "behavior": "allow",
+                "cwd": options.cwd,
+                "destination": match options.destination {
+                    PermissionRuleDestination::Session => "session",
+                    PermissionRuleDestination::UserSettings => "userSettings",
+                    PermissionRuleDestination::ProjectSettings => "projectSettings",
+                    PermissionRuleDestination::LocalSettings => "localSettings",
+                },
+                "rules": options.rules,
+                "toolName": options.tool_name,
+            }));
+            Ok(())
+        })),
+        ..Default::default()
+    })
+    .unwrap();
     let mut results: Vec<Value> = Vec::new();
     store.add_allow_rules("bash", &["git status".to_owned().into()]);
     results.push(Value::Null);
@@ -380,36 +396,129 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
     )));
     results.push(Value::Null);
     results.push(json!(store.has_allow_rule("read", &JsString::from("/tmp/a"))));
-    store.apply_updated_permissions(
-        "bash",
-        Some(&[
-            PermissionRuleUpdate::new(
-                PermissionRuleDestination::Session,
-                vec!["session-rule".to_owned().into()],
-            ),
-            PermissionRuleUpdate::new(
-                PermissionRuleDestination::ProjectSettings,
-                vec!["project-rule".to_owned().into()],
-            ),
-        ]),
-    );
+    store
+        .apply_updated_permissions(
+            "bash",
+            Some(&[
+                PermissionRuleUpdate::new(
+                    PermissionRuleDestination::Session,
+                    vec!["session-rule".to_owned().into()],
+                ),
+                PermissionRuleUpdate::new(
+                    PermissionRuleDestination::ProjectSettings,
+                    vec!["project-rule".to_owned().into()],
+                ),
+            ]),
+        )
+        .unwrap();
     results.push(Value::Null);
-    store.set_locations(
-        Some(cwd.display().to_string().into()),
-        Some(agent_dir.display().to_string().into()),
-    );
-    store.apply_updated_permissions(
-        "bash",
-        Some(&[PermissionRuleUpdate::new(
-            PermissionRuleDestination::UserSettings,
-            vec!["user-rule".to_owned().into()],
-        )]),
-    );
+    let sink = std::sync::Arc::clone(&recorded);
+    let mut configured = PermissionRuleStore::new(pi_coding_agent::core::rule_store::PermissionRuleStoreOptions {
+        cwd: Some(cwd.display().to_string().into()),
+        agent_dir: Some(agent_dir.display().to_string().into()),
+        writer: Some(Box::new(move |options: &WritePermissionRulesOptions| {
+            sink.lock().unwrap().push(json!({
+                "agentDir": options.agent_dir,
+                "behavior": "allow",
+                "cwd": options.cwd,
+                "destination": "userSettings",
+                "rules": options.rules,
+                "toolName": options.tool_name,
+            }));
+            Ok(())
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+    configured
+        .apply_updated_permissions(
+            "bash",
+            Some(&[PermissionRuleUpdate::new(
+                PermissionRuleDestination::UserSettings,
+                vec!["user-rule".to_owned().into()],
+            )]),
+        )
+        .unwrap();
     results.push(Value::Null);
     writes.extend(recorded.lock().unwrap().iter().cloned());
 
     assert_eq!(Value::Array(results), expected["output"]["results"]);
     assert_eq!(Value::Array(writes), expected["output"]["writes"]);
+
+    let local_path = cwd.join(".pi/settings.local.json");
+    fs::write(
+        &local_path,
+        serde_json::to_string_pretty(&json!({"permissionRules": {"allow": {"read": ["README.md"]}}})).unwrap(),
+    )
+    .unwrap();
+    let global = json!({"permissionRules": {"allow": {"bash": ["git diff"]}}});
+    let project = json!({"permissionRules": {"allow": {"bash": ["git status"]}}});
+    let checks = json!([
+        {"toolName": "bash", "rule": "git diff"},
+        {"toolName": "bash", "rule": "git status"},
+        {"toolName": "read", "rule": "README.md"}
+    ]);
+    for trusted in [true, false] {
+        let response = oracle.request(&json!({
+            "id": "session",
+            "op": "session",
+            "cwd": cwd,
+            "agentDir": agent_dir,
+            "global": global,
+            "project": project,
+            "projectTrusted": trusted,
+            "checks": checks,
+        }));
+        assert_eq!(response["ok"], true, "session oracle failed: {response}");
+        let store = PermissionRuleStore::for_session(
+            &JsValue::from(&global),
+            &JsValue::from(&project),
+            trusted,
+            cwd.display().to_string().into(),
+            agent_dir.display().to_string().into(),
+        )
+        .unwrap();
+        let actual_checks: Vec<Value> = checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|check| {
+                json!({
+                    "toolName": check["toolName"],
+                    "rule": check["rule"],
+                    "allowed": store.has_allow_rule(
+                        check["toolName"].as_str().unwrap(),
+                        &JsString::from(check["rule"].as_str().unwrap()),
+                    ),
+                })
+            })
+            .collect();
+        assert_eq!(json!({"checks": actual_checks}), response["output"]);
+    }
+
+    fs::write(&local_path, "{not-valid-json").unwrap();
+    let response = oracle.request(&json!({
+        "id": "corrupt-local",
+        "op": "session",
+        "cwd": cwd,
+        "agentDir": agent_dir,
+        "global": global,
+        "project": project,
+        "projectTrusted": true,
+        "checks": checks,
+    }));
+    assert_eq!(response["ok"], false, "corrupt local settings must fail");
+    let error = PermissionRuleStore::for_session(
+        &JsValue::from(&global),
+        &JsValue::from(&project),
+        true,
+        cwd.display().to_string().into(),
+        agent_dir.display().to_string().into(),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.to_string(), response["error"]["message"]);
+    assert_eq!(fs::read_to_string(local_path).unwrap(), "{not-valid-json");
 }
 
 // Shared support is compiled once per integration target.

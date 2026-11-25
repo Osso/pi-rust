@@ -94,7 +94,10 @@ async fn permission_notifier_send_and_close_failures_preserve_the_prompt_decisio
             bypass_permissions: false,
             input: Default::default(),
         };
-        let decision = handler(&mut event).await.expect("prompt decision");
+        let decision = handler(&mut event)
+            .await
+            .expect("prompt decision")
+            .expect("deny decision");
         assert_eq!(decision.block, Some(true));
         assert_eq!(decision.reason, Some("denied".into()));
         assert_eq!(json!(calls.load(Ordering::SeqCst)), expected["calls"]);

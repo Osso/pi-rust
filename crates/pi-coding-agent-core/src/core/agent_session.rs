@@ -1496,12 +1496,22 @@ impl AgentSession {
                 .transpose()?,
         };
 
-        let permission_rule_store = {
-            let settings = JsValue::Object(lock(&config.settings_manager).get_merged_settings());
-            let mut store = crate::core::rule_store::PermissionRuleStore::from_settings(Some(&settings));
-            store.set_locations(Some(config.cwd.clone()), Some(agent_dir.clone()));
-            store
+        let (global_settings, project_settings, project_trusted) = {
+            let settings = lock(&config.settings_manager);
+            (
+                settings.get_global_settings(),
+                settings.get_project_settings(),
+                settings.is_project_trusted(),
+            )
         };
+        let permission_rule_store = crate::core::rule_store::PermissionRuleStore::for_session(
+            &JsValue::Object(global_settings),
+            &JsValue::Object(project_settings),
+            project_trusted,
+            config.cwd.clone(),
+            agent_dir.clone(),
+        )
+        .map_err(|error| AgentSessionError::new(error.message().clone()))?;
         let supervisor_decision_requester = config
             .supervisor_decision_requester
             .clone()
@@ -2360,7 +2370,7 @@ impl AgentSession {
                     },
                 );
                 let mut reviewed = event.clone();
-                if let Some(result) = handler(&mut reviewed).await {
+                if let Some(result) = handler(&mut reviewed).await? {
                     write_back_tool_input(&args, &reviewed.input);
                     return Ok(Some(result));
                 }

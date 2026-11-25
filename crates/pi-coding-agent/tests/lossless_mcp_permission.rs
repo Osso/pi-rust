@@ -1,4 +1,4 @@
-use pi_coding_agent::core::extensions::types::{ToolCallEvent, ToolName};
+use pi_coding_agent::core::extensions::types::{ToolCallEvent, ToolCallEventResult, ToolName};
 use pi_coding_agent::core::permissions::mcp_permission_prompt::{
     PermissionPromptHandlerOptions, create_permission_prompt_handler,
 };
@@ -30,6 +30,12 @@ async fn mcp_permission_request_retains_native_cwd() {
         bypass_permissions: false,
         input: JsObject::new(),
     };
-    assert!(handler(&mut event).await.is_none());
+    assert_eq!(
+        handler(&mut event).await.unwrap(),
+        Some(ToolCallEventResult {
+            block: Some(false),
+            ..ToolCallEventResult::default()
+        })
+    );
     assert!(called.load(Ordering::SeqCst));
 }

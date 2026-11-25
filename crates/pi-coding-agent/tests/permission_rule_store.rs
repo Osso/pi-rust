@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::core::rule_store::{
-    PermissionRuleBehavior, PermissionRuleDestination, PermissionRuleStore, PermissionRuleUpdate,
-    WritePermissionRulesOptions, build_permission_rule_content, write_permission_rules,
+    PermissionRuleBehavior, PermissionRuleDestination, PermissionRuleStore, PermissionRuleStoreOptions,
+    PermissionRuleUpdate, RuleStoreError, WritePermissionRulesOptions, build_permission_rule_content,
+    write_permission_rules,
 };
 use serde_json::json;
 
@@ -24,7 +25,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 #[test]
 fn allow_rules_match_by_tool_name_and_exact_content() {
-    let mut store = PermissionRuleStore::new();
+    let mut store = PermissionRuleStore::new(Default::default()).unwrap();
     store.add_allow_rules("bash", &["git status".to_owned().into()]);
     assert!(store.has_allow_rule("bash", &JsString::from("git status")));
     assert!(!store.has_allow_rule("bash", &JsString::from("git diff")));
@@ -204,24 +205,32 @@ fn created_settings_files_are_pretty_json_with_a_trailing_newline() {
 fn apply_updated_permissions_keeps_session_rules_and_persists_the_rest() {
     let recorded: Arc<Mutex<Vec<WritePermissionRulesOptions>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&recorded);
-    let mut store = PermissionRuleStore::with_writer(Box::new(move |options| {
-        sink.lock().unwrap().push(options.clone());
-    }));
-    store.set_locations(Some("/project".to_owned().into()), Some("/agent".to_owned().into()));
+    let mut store = PermissionRuleStore::new(PermissionRuleStoreOptions {
+        cwd: Some("/project".to_owned().into()),
+        agent_dir: Some("/agent".to_owned().into()),
+        writer: Some(Box::new(move |options| {
+            sink.lock().unwrap().push(options.clone());
+            Ok(())
+        })),
+        ..Default::default()
+    })
+    .unwrap();
 
-    store.apply_updated_permissions(
-        "bash",
-        Some(&[
-            PermissionRuleUpdate::new(
-                PermissionRuleDestination::Session,
-                vec!["session-rule".to_owned().into()],
-            ),
-            PermissionRuleUpdate::new(
-                PermissionRuleDestination::ProjectSettings,
-                vec!["project-rule".to_owned().into()],
-            ),
-        ]),
-    );
+    store
+        .apply_updated_permissions(
+            "bash",
+            Some(&[
+                PermissionRuleUpdate::new(
+                    PermissionRuleDestination::Session,
+                    vec!["session-rule".to_owned().into()],
+                ),
+                PermissionRuleUpdate::new(
+                    PermissionRuleDestination::ProjectSettings,
+                    vec!["project-rule".to_owned().into()],
+                ),
+            ]),
+        )
+        .unwrap();
 
     assert!(store.has_allow_rule("bash", &JsString::from("session-rule")));
     assert!(!store.has_allow_rule("bash", &JsString::from("project-rule")));
@@ -235,25 +244,186 @@ fn apply_updated_permissions_keeps_session_rules_and_persists_the_rest() {
 }
 
 #[test]
+fn session_store_unions_global_project_and_trusted_local_rules() {
+    let (cwd, agent_dir) = setup();
+    fs::write(
+        agent_dir.join("settings.json"),
+        serde_json::to_string_pretty(&json!({"permissionRules": {"allow": {"bash": ["git diff"]}}})).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        cwd.join(".pi/settings.json"),
+        serde_json::to_string_pretty(&json!({"permissionRules": {"allow": {"bash": ["git status"]}}})).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        cwd.join(".pi/settings.local.json"),
+        serde_json::to_string_pretty(&json!({"permissionRules": {"allow": {"read": ["README.md"]}}})).unwrap(),
+    )
+    .unwrap();
+    let settings = pi_coding_agent::core::settings_manager::SettingsManager::create(
+        &cwd.display().to_string().into(),
+        Some(&agent_dir.display().to_string().into()),
+        Default::default(),
+    )
+    .unwrap();
+    let store = PermissionRuleStore::for_session(
+        &JsValue::Object(settings.get_global_settings()),
+        &JsValue::Object(settings.get_project_settings()),
+        settings.is_project_trusted(),
+        cwd.display().to_string().into(),
+        agent_dir.display().to_string().into(),
+    )
+    .unwrap();
+
+    assert!(store.has_allow_rule("bash", &JsString::from("git diff")));
+    assert!(store.has_allow_rule("bash", &JsString::from("git status")));
+    assert!(store.has_allow_rule("read", &JsString::from("README.md")));
+}
+
+#[test]
+fn session_store_ignores_local_rules_from_an_untrusted_project() {
+    let (cwd, agent_dir) = setup();
+    fs::write(
+        cwd.join(".pi/settings.local.json"),
+        serde_json::to_string_pretty(&json!({"permissionRules": {"allow": {"bash": ["git status"]}}})).unwrap(),
+    )
+    .unwrap();
+    let store = PermissionRuleStore::new(PermissionRuleStoreOptions {
+        cwd: Some(cwd.display().to_string().into()),
+        agent_dir: Some(agent_dir.display().to_string().into()),
+        project_trusted: false,
+        ..Default::default()
+    })
+    .unwrap();
+
+    assert!(!store.has_allow_rule("bash", &JsString::from("git status")));
+}
+
+#[test]
+fn corrupt_local_settings_report_the_path_without_overwriting_the_file() {
+    let (cwd, agent_dir) = setup();
+    let local_path = cwd.join(".pi/settings.local.json");
+    fs::write(&local_path, "{not-valid-json").unwrap();
+    let error = PermissionRuleStore::new(PermissionRuleStoreOptions {
+        cwd: Some(cwd.display().to_string().into()),
+        agent_dir: Some(agent_dir.display().to_string().into()),
+        project_trusted: true,
+        ..Default::default()
+    })
+    .err()
+    .unwrap();
+
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "Failed to parse settings JSON in {}: Expected property name or '}}' in JSON at position 1 (line 1 column 2)",
+            local_path.display()
+        )
+    );
+    assert_eq!(fs::read_to_string(local_path).unwrap(), "{not-valid-json");
+}
+
+#[test]
+fn replacing_rules_preserves_following_whitespace_and_property_indentation() {
+    let (cwd, agent_dir) = setup();
+    let settings_path = agent_dir.join("settings.json");
+    fs::write(
+        &settings_path,
+        "{\n\t\"theme\": \"dark\",\n\t\"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}}   ,\n\t\"after\": true\n}\n",
+    )
+    .unwrap();
+    write_permission_rules(&WritePermissionRulesOptions {
+        cwd: cwd.display().to_string().into(),
+        agent_dir: agent_dir.display().to_string().into(),
+        destination: PermissionRuleDestination::UserSettings,
+        behavior: PermissionRuleBehavior::Allow,
+        tool_name: "bash".to_owned(),
+        rules: vec!["new".to_owned().into()],
+    })
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(&settings_path).unwrap(),
+        "{\n\t\"theme\": \"dark\",\n\t\"permissionRules\": {\n\t  \"allow\": {\n\t    \"bash\": [\n\t      \"old\",\n\t      \"new\"\n\t    ]\n\t  }\n\t}   ,\n\t\"after\": true\n}\n"
+    );
+}
+
+#[test]
+fn a_permission_rules_string_value_is_not_treated_as_the_property() {
+    let (cwd, agent_dir) = setup();
+    let settings_path = agent_dir.join("settings.json");
+    fs::write(
+        &settings_path,
+        r#"{"theme":"permissionRules","approvalPolicy":"on-request"}"#,
+    )
+    .unwrap();
+    write_permission_rules(&WritePermissionRulesOptions {
+        cwd: cwd.display().to_string().into(),
+        agent_dir: agent_dir.display().to_string().into(),
+        destination: PermissionRuleDestination::UserSettings,
+        behavior: PermissionRuleBehavior::Allow,
+        tool_name: "bash".to_owned(),
+        rules: vec!["git status".to_owned().into()],
+    })
+    .unwrap();
+
+    let settings: serde_json::Value = serde_json::from_str(&fs::read_to_string(settings_path).unwrap()).unwrap();
+    assert_eq!(settings["theme"], "permissionRules");
+    assert_eq!(settings["approvalPolicy"], "on-request");
+    assert_eq!(settings["permissionRules"]["allow"]["bash"], json!(["git status"]));
+}
+
+#[test]
+fn persisted_rule_writer_errors_propagate() {
+    let mut store = PermissionRuleStore::new(PermissionRuleStoreOptions {
+        cwd: Some("/project".to_owned().into()),
+        agent_dir: Some("/agent".to_owned().into()),
+        writer: Some(Box::new(|_| Err(RuleStoreError::new("write failed")))),
+        ..Default::default()
+    })
+    .unwrap();
+    let error = store
+        .apply_updated_permissions(
+            "bash",
+            Some(&[PermissionRuleUpdate::new(
+                PermissionRuleDestination::UserSettings,
+                vec!["git status".to_owned().into()],
+            )]),
+        )
+        .err()
+        .unwrap();
+
+    assert_eq!(error.to_string(), "write failed");
+}
+
+#[test]
 fn non_session_updates_are_skipped_without_locations() {
     let recorded: Arc<Mutex<Vec<WritePermissionRulesOptions>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&recorded);
-    let mut store = PermissionRuleStore::with_writer(Box::new(move |options| {
-        sink.lock().unwrap().push(options.clone());
-    }));
-    store.apply_updated_permissions(
-        "bash",
-        Some(&[
-            PermissionRuleUpdate::new(
-                PermissionRuleDestination::Session,
-                vec!["session-only".to_owned().into()],
-            ),
-            PermissionRuleUpdate::new(
-                PermissionRuleDestination::UserSettings,
-                vec!["user-rule".to_owned().into()],
-            ),
-        ]),
-    );
+    let mut store = PermissionRuleStore::new(PermissionRuleStoreOptions {
+        writer: Some(Box::new(move |options| {
+            sink.lock().unwrap().push(options.clone());
+            Ok(())
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+    store
+        .apply_updated_permissions(
+            "bash",
+            Some(&[
+                PermissionRuleUpdate::new(
+                    PermissionRuleDestination::Session,
+                    vec!["session-only".to_owned().into()],
+                ),
+                PermissionRuleUpdate::new(
+                    PermissionRuleDestination::UserSettings,
+                    vec!["user-rule".to_owned().into()],
+                ),
+            ]),
+        )
+        .unwrap();
     assert!(store.has_allow_rule("bash", &JsString::from("session-only")));
     assert!(recorded.lock().unwrap().is_empty());
     assert_eq!(

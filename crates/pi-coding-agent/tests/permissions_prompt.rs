@@ -14,7 +14,9 @@ use pi_coding_agent::core::permissions::orchestrator::{
     ApprovalOrchestratorOptions, ApprovalReviewer, orchestrate_tool_approval,
 };
 use pi_coding_agent::core::permissions::policy::ApprovalPolicy;
-use pi_coding_agent::core::rule_store::{PermissionRuleDestination, PermissionRuleStore};
+use pi_coding_agent::core::rule_store::{
+    PermissionRuleDestination, PermissionRuleStore, PermissionRuleStoreOptions, RuleStoreError,
+};
 use serde_json::{Map, Value, json};
 
 fn event(input: Map<String, Value>) -> ToolCallEvent {
@@ -424,7 +426,7 @@ async fn allows_tool_calls_without_further_prompting() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, allowed());
+    assert_eq!(handler(&mut event).await.unwrap(), allowed());
     assert_eq!(
         event.input,
         JsValue::from(json!({ "command": "git status" }))
@@ -461,7 +463,7 @@ async fn sends_a_desktop_notification_before_the_prompt() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, allowed());
+    assert_eq!(handler(&mut event).await.unwrap(), allowed());
 
     let notifications = notifier.notifications.lock().unwrap();
     assert_eq!(notifications.len(), 1);
@@ -487,7 +489,7 @@ async fn allows_tool_calls_with_updated_input_in_place() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, allowed());
+    assert_eq!(handler(&mut event).await.unwrap(), allowed());
     assert_eq!(
         event.input,
         JsValue::from(json!({ "command": "git status --short" }))
@@ -510,7 +512,7 @@ async fn blocks_denied_tool_calls() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, blocked("blocked"));
+    assert_eq!(handler(&mut event).await.unwrap(), blocked("blocked"));
 }
 
 #[tokio::test]
@@ -523,7 +525,7 @@ async fn falls_back_when_the_prompt_returns_malformed_output() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, None);
+    assert_eq!(handler(&mut event).await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -537,7 +539,7 @@ async fn falls_back_without_a_configured_prompt_tool_or_with_an_invalid_name() {
             None,
         );
         let mut event = bash_event();
-        assert_eq!(handler(&mut event).await, None);
+        assert_eq!(handler(&mut event).await.unwrap(), None);
         assert!(calls.lock().unwrap().is_empty());
     }
 }
@@ -552,12 +554,12 @@ async fn falls_back_when_the_prompt_call_fails() {
         None,
     );
     let mut event = bash_event();
-    assert_eq!(handler(&mut event).await, None);
+    assert_eq!(handler(&mut event).await.unwrap(), None);
 }
 
 #[tokio::test]
 async fn session_allow_rules_skip_future_prompt_calls() {
-    let rule_store = Arc::new(Mutex::new(PermissionRuleStore::new()));
+    let rule_store = Arc::new(Mutex::new(PermissionRuleStore::new(Default::default()).unwrap()));
     let calls: Calls = Arc::new(Mutex::new(Vec::new()));
     let handler = handler(
         caller(
@@ -572,17 +574,23 @@ async fn session_allow_rules_skip_future_prompt_calls() {
     );
 
     let mut first = bash_event();
-    assert_eq!(handler(&mut first).await, allowed());
+    assert_eq!(handler(&mut first).await.unwrap(), allowed());
     let mut second = bash_event();
-    assert_eq!(handler(&mut second).await, allowed());
+    assert_eq!(handler(&mut second).await.unwrap(), allowed());
     assert_eq!(calls.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn non_session_allow_rules_do_not_skip_follow_up_prompts() {
-    let rule_store = Arc::new(Mutex::new(PermissionRuleStore::with_writer(Box::new(
-        |_options: &pi_coding_agent::core::rule_store::WritePermissionRulesOptions| {},
-    ))));
+    let rule_store = Arc::new(Mutex::new(
+        PermissionRuleStore::new(PermissionRuleStoreOptions {
+            writer: Some(Box::new(
+                |_options: &pi_coding_agent::core::rule_store::WritePermissionRulesOptions| Ok(()),
+            )),
+            ..Default::default()
+        })
+        .unwrap(),
+    ));
     let calls: Calls = Arc::new(Mutex::new(Vec::new()));
     let handler = handler(
         caller(
@@ -597,10 +605,38 @@ async fn non_session_allow_rules_do_not_skip_follow_up_prompts() {
     );
 
     let mut first = bash_event();
-    assert_eq!(handler(&mut first).await, allowed());
+    assert_eq!(handler(&mut first).await.unwrap(), allowed());
     let mut second = bash_event();
-    assert_eq!(handler(&mut second).await, allowed());
+    assert_eq!(handler(&mut second).await.unwrap(), allowed());
     assert_eq!(calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn persisted_rule_writer_failures_propagate_from_the_prompt_handler() {
+    let rule_store = Arc::new(Mutex::new(
+        PermissionRuleStore::new(PermissionRuleStoreOptions {
+            cwd: Some("/repo".to_owned().into()),
+            agent_dir: Some("/agent".to_owned().into()),
+            writer: Some(Box::new(|_| Err(RuleStoreError::new("write failed")))),
+            ..Default::default()
+        })
+        .unwrap(),
+    ));
+    let calls: Calls = Arc::new(Mutex::new(Vec::new()));
+    let handler = handler(
+        caller(
+            Ok(json!(
+                "{\"behavior\":\"allow\",\"updatedPermissions\":[{\"type\":\"addRules\",\"destination\":\"userSettings\",\"behavior\":\"allow\",\"rules\":[\"git status\"]}]}"
+            )),
+            Arc::clone(&calls),
+        ),
+        Some("mcp__approval__prompt"),
+        None,
+        Some(rule_store),
+    );
+    let mut event = bash_event();
+    let error = handler(&mut event).await.expect_err("writer failure must propagate");
+    assert_eq!(error.message, "write failed");
 }
 
 #[tokio::test]
