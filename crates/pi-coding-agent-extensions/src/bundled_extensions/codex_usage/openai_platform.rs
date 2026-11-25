@@ -118,7 +118,7 @@ async fn read_openai_platform_row(
         Ok(None) => return row.with_status(JsString::from("no admin key: ") + admin_key_path),
         Err(error) => return error_row(row, error),
     };
-    let (today, month) = match read_openai_spend(fetch, &admin_key).await {
+    let (today, month) = match read_openai_spend(fetch, &admin_key, pi_js_compat::date::js_now_millis).await {
         Ok(spend) => spend,
         Err(error) => return error_row(row, error),
     };
@@ -129,8 +129,12 @@ async fn read_openai_platform_row(
     }
 }
 
-async fn read_openai_spend(fetch: &dyn Fetch, admin_key: &JsString) -> Result<(String, String), HandlerError> {
-    let now = pi_js_compat::date::js_now_millis();
+async fn read_openai_spend(
+    fetch: &dyn Fetch,
+    admin_key: &JsString,
+    now: impl FnOnce() -> f64,
+) -> Result<(String, String), HandlerError> {
+    let now = now();
     let buckets = read_openai_cost_buckets(fetch, admin_key, now).await?;
     let spend = sum_openai_spend(&buckets, start_of_utc_today(now));
     Ok((format_usd(spend.0), format_usd(spend.1)))
@@ -304,7 +308,7 @@ fn format_platform_columns(cells: [JsString; 5], provider_width: usize, account_
 pub(super) fn format_openai_platform_report(rows: &[OpenAiPlatformRow]) -> UsageSection {
     let provider_width = rows
         .iter()
-        .map(|row| row.provider.len())
+        .map(|row| row.provider.encode_utf16().count())
         .max()
         .unwrap_or(0)
         .max("Provider".len());
@@ -349,11 +353,88 @@ fn finite_number(value: Option<&JsValue>) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pi_ai::request::HttpResponse;
     use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
 
     fn epoch_millis(value: &str) -> f64 {
         let units: Vec<_> = value.encode_utf16().collect();
         pi_js_compat::date::date_parse_utf16(&units)
+    }
+
+    struct MidnightCostFetch {
+        now: Arc<AtomicU64>,
+        after_millis: u64,
+        body: String,
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+
+    impl Fetch for MidnightCostFetch {
+        fn fetch(
+            &self,
+            request: HttpRequest,
+            _signal: Option<pi_js_compat::abort::AbortSignal>,
+        ) -> pi_ai::request::BoxFuture<'_, Result<HttpResponse, pi_ai::request::CallbackError>> {
+            self.requests.lock().expect("request lock").push(request);
+            self.now.store(self.after_millis, Ordering::SeqCst);
+            let body = self.body.clone();
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 200,
+                    status_text: "OK".to_owned(),
+                    headers: Vec::new(),
+                    body: Box::new(CostBody(body)),
+                })
+            })
+        }
+    }
+
+    struct CostBody(String);
+
+    impl pi_ai::request::HttpBody for CostBody {
+        fn next_chunk(
+            &mut self,
+        ) -> pi_ai::request::BoxFuture<'_, Option<Result<Vec<u8>, pi_ai::request::CallbackError>>> {
+            let body = std::mem::take(&mut self.0).into_bytes();
+            Box::pin(async move { (!body.is_empty()).then_some(Ok(body)) })
+        }
+    }
+
+    #[tokio::test]
+    async fn uses_one_clock_reading_when_the_costs_response_crosses_midnight_utc() {
+        let before = epoch_millis("2026-11-30T23:59:59.900Z") as u64;
+        let after = epoch_millis("2026-12-01T00:00:00.100Z") as u64;
+        let month_start = epoch_millis("2026-11-01T00:00:00.000Z") / 1000.0;
+        let today_start = epoch_millis("2026-11-30T00:00:00.000Z") / 1000.0;
+        let body = json!({"data":[
+            {"start_time":month_start,"results":[{"amount":{"value":12,"currency":"usd"}}]},
+            {"start_time":today_start,"results":[{"amount":{"value":3,"currency":"usd"}}]}
+        ]})
+        .to_string();
+        let now = Arc::new(AtomicU64::new(before));
+        let fetch = MidnightCostFetch {
+            now: now.clone(),
+            after_millis: after,
+            body,
+            requests: Mutex::new(Vec::new()),
+        };
+
+        let spend = read_openai_spend(&fetch, &"sk-admin-test".into(), move || {
+            now.load(Ordering::SeqCst) as f64
+        })
+        .await
+        .expect("platform spend");
+
+        assert_eq!(spend, ("$3.00".to_owned(), "$15.00".to_owned()));
+        let requests = fetch.requests.lock().expect("request lock");
+        assert_eq!(requests.len(), 1);
+        let expected_start = pi_js_compat::number::js_number_to_string(month_start.floor());
+        assert!(
+            requests[0]
+                .url
+                .contains(&format!("start_time={expected_start}&bucket_width=1d&limit=31"))
+        );
     }
 
     #[test]
@@ -373,6 +454,23 @@ mod tests {
             ]})),
         ];
         assert_eq!(sum_openai_spend(&buckets, today_start), (3.0, 15.0));
+    }
+
+    #[test]
+    fn formats_provider_column_width_in_utf16_units() {
+        let rows = [OpenAiPlatformRow {
+            provider: "openai-😀".to_owned(),
+            account: "owner@example.com".into(),
+            today: None,
+            month: None,
+            status: None,
+        }];
+        let table = format_openai_platform_report(&rows)
+            .table
+            .to_utf8()
+            .expect("UTF-8 table");
+        assert!(table.contains("Provider   Account"));
+        assert!(table.contains("openai-😀"));
     }
 
     #[test]
