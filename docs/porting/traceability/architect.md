@@ -1,14 +1,14 @@
 # coding-agent architect traceability
 
-Pinned source: `packages/coding-agent/src/architect/*.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Original companion-module port source: `packages/coding-agent/src/architect/*.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`; current re-pin comparison is `4f9e6f8a4` → `258073c32`.
 Rust: `crates/pi-coding-agent/src/architect/` (`prompt.rs`, `observer.rs`, `project_spec.rs`, `main.rs`).
-Focused tests: `crates/pi-coding-agent/tests/architect.rs` (18), `tests/differential_architect_request_loop.rs` (1). Main-module successor audit below uses the common pin; historical mappings for the companion modules remain above.
+Focused tests: `crates/pi-coding-agent/tests/architect.rs`, `tests/differential_architect_request_loop.rs`. Main-module successor audit below uses the common pin; historical mappings for the companion modules remain above.
 
 ## prompt.ts
 
 | TypeScript source | Contract | Rust and proof |
 |---|---|---|
-| `ARCHITECT_SYSTEM_PROMPT` | exact system prompt | `ARCHITECT_SYSTEM_PROMPT` |
+| `ARCHITECT_SYSTEM_PROMPT` | exact system prompt | `ARCHITECT_SYSTEM_PROMPT`; re-pin 258073c32 removes the `broadcast` instruction and retains the global shared-channel restriction; Rust text matches the current source |
 | `buildArchitectPrompt` | three instruction lines + compact observation JSON in `{reason, requests, sessions}` order, `\n\n` joined | `build_architect_prompt`; `prompt_serializes_the_observation_after_the_bounded_instructions` + differential `differential_architect_prompt` |
 
 ## observer.ts
@@ -34,22 +34,28 @@ Focused tests: `crates/pi-coding-agent/tests/architect.rs` (18), `tests/differen
 
 Whole-module common-pin audit: `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, 309 lines, completed 2026-10-25 under the lighter-proof rule.
 
+Re-pin `4f9e6f8a4` → `258073c32`: `runArchitectService` no longer selects the Architect-only rules directory, so the standard Main scope applies. The gate is named `blockArchitectRestrictedTool`; `broadcast` is neither excluded nor blocked, while `channel_post` and `list_sessions` remain blocked. The prompt drops the broadcast instruction but keeps the global shared-channel restriction. A native loader test fails with the prior Architect scope and asserts shared + Main rules with Architect/Supervisor sentinels present.
+
 | TypeScript source | Contract | Rust and proof |
 |---|---|---|
-| `OBSERVER_INTERVAL_MS`, `REQUEST_CLAIM_RENEW_INTERVAL_MS`, `ARCHITECT_SESSION_ID`, `ARCHITECT_RULES_SCOPE`, `ARCHITECT_EXCLUDED_TOOL_NAMES` | exact constants | same-named constants |
+| `OBSERVER_INTERVAL_MS`, `REQUEST_CLAIM_RENEW_INTERVAL_MS`, `ARCHITECT_SESSION_ID`, `ARCHITECT_EXCLUDED_TOOL_NAMES` | exact constants | same-named constants; `ARCHITECT_RULES_SCOPE` is removed because service uses the default Main scope |
 | `ArchitectConsolePromptQueue` | FIFO + waiter wake + interval wait | `ArchitectConsolePromptQueue`; `console_prompt_queue_is_fifo_and_wakes_waiters` |
 | `createArchitectConsoleSnapshot` | service/session/cwd/generation/branch | `create_architect_console_snapshot`; `console_snapshot_and_settings_match_the_service_contract` |
 | `createArchitectSettingsManager` | in-memory read-only sandbox | `create_architect_settings_manager`; same test |
 | `createArchitectMultiAgentStore` | metadata attachment, archive, store restore | `create_architect_multi_agent_store` |
 | `completeSentArchitectRequest` | `architect-request:` thread id, safe integer ≥ 1, main target | `complete_sent_architect_request`; `completes_only_targeted_architect_request_threads` |
-| `blockArchitectGlobalBroadcast` | channel_post/list_sessions reasons; broadcast tool removed by user decision | `block_architect_global_broadcast`; `blocks_global_broadcast_tools_for_the_architect` |
+| `blockArchitectRestrictedTool` | block `channel_post` and `list_sessions`; do not block `broadcast` | `block_architect_restricted_tool`; `blocks_architect_restricted_tools` checks both restrictions and broadcast availability |
 | `runArchitectCycle` | skip without observation, renew every 30s while prompting, cancel renewal on completion/error | `run_architect_cycle`; `architect_cycle_prompts_only_when_an_observation_exists`; native renewal failure RED→GREEN |
 | `createArchitectStopHandler` | idempotent stop, abort, 5s force exit | `create_architect_stop_handler` |
 | `waitForArchitectInterval` | 30s or abort | `wait_for_architect_interval` |
 | `runArchitectServiceLoop` | console lifecycle + cycles + prompt drain | `run_architect_service_loop` |
 | `createArchitectConsoleServer` | resident console host: snapshot, prompt queue, session subscription | `create_architect_console_server`; `console_server_exposes_the_architect_snapshot_and_prompt_queue` |
 | `openArchitectSession` | prepare the resident file, open existing or create fixed-id session | `open_architect_session`; shared prepared-resident/session-manager proofs |
-| `runArchitectService` | HOME nullish cwd, resident open, auth.json + models.json registry, exact sol lookup/error, mailbox callbacks + bwrap + spec/gate/prompt extension, observer role/rules/excluded tools/high thinking, console and signal lifecycle | `run_architect_service`; whole wiring audit plus existing console-server/request-cycle tests |
+| `runArchitectService` | HOME nullish cwd, resident open, auth.json + models.json registry, exact sol lookup/error, mailbox callbacks + bwrap + spec/gate/prompt extension, observer role/default Main rules/excluded tools/high thinking, console and signal lifecycle | `run_architect_service`; whole wiring audit plus existing console-server/request-cycle tests and `architect_service_uses_the_default_main_rules_scope` |
+
+## Re-pin 258073c32 proof
+
+RED before the service change: the new rules-scope test loaded `shared rule` + `architect rule` under the old explicit `RulesScope::Architect`, instead of the expected Main rules (`/tmp/pi-rust-repin2/cli/logs/red-architect-rules-scope.log`). After removing that override, `cargo test -p pi-coding-agent --test architect` passed 21/21, including the Main-scope sentinels, restricted-tool gate, and prompt assertions. `cargo clippy -p pi-coding-agent --all-targets -- -D warnings` passed. The Rust system prompt equals the pinned TypeScript literal exactly (1,859 characters). **UNVERIFIED-host:** the TS oracle was not run because this host has Node v26.13.0, not required v26.11.1.
 
 ## Successor proof
 

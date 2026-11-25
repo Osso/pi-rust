@@ -319,23 +319,27 @@ pub(super) fn format_openai_platform_report(rows: &[OpenAiPlatformRow]) -> Usage
         provider_width,
         account_width,
     );
-    let rows = rows.iter().map(|row| {
-        format_platform_columns(
-            [
-                row.today.as_deref().unwrap_or("-").into(),
-                row.month.as_deref().unwrap_or("-").into(),
-                row.provider.clone().into(),
-                row.account.clone(),
-                row.status.clone().unwrap_or_default(),
-            ],
-            provider_width,
-            account_width,
-        )
-    });
+    let rows = rows
+        .iter()
+        .map(|row| format_openai_platform_row(row, provider_width, account_width));
     UsageSection {
         title: OPENAI_PLATFORM_TITLE.into(),
         table: JsString::join(std::iter::once(header).chain(rows), "\n"),
     }
+}
+
+fn format_openai_platform_row(row: &OpenAiPlatformRow, provider_width: usize, account_width: usize) -> JsString {
+    format_platform_columns(
+        [
+            row.today.as_deref().unwrap_or("-").into(),
+            row.month.as_deref().unwrap_or("-").into(),
+            row.provider.clone().into(),
+            row.account.clone(),
+            row.status.clone().unwrap_or_default(),
+        ],
+        provider_width,
+        account_width,
+    )
 }
 
 fn finite_number(value: Option<&JsValue>) -> Option<f64> {

@@ -9,6 +9,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 - [x] Bundled models win ID collisions; new duplicate IDs keep the first fetched model.
 - [x] Fetch includes only tool-capable models, maps reasoning/image support, parses per-million pricing, and preserves fractional limits. Overflow pricing remains Infinity in memory, negative zero remains signed, and JSON serialization alone projects nonfinite numbers to null.
 - [x] Successful refresh atomically writes the unmerged fetched catalog with the completion-time timestamp and memoizes the merged catalog.
+- [ ] OpenRouter routing overrides spread top-level fields; when both values for a field are non-null objects and not arrays, merge their properties one level deep. Otherwise, the override value replaces the inherited value.
 - Freshness and completion use separate clock evaluations even without a cache. Invalid completion dates reject with RangeError before temporary-file creation or publication.
 - [x] Terminal HTTP, missing/empty data and malformed JSON produce frozen error messages.
 - [x] Request/refresh wrapping preserves branded nested Error causes, plain values, native human text and original error properties. Plain objects with message fields are not Errors; String conversion failures propagate their actual TypeError.
@@ -38,6 +39,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 
 - `crates/pi-coding-agent/tests/differential_model_catalog_cache.rs`: startup boundary, validation, native objects, mapping, persisted bytes and terminal errors.
 - `differential_catalog_startup`: fresh frozen main --list-models process and actual native binary have exact stdout/stderr/exit for a fresh cache-only model, without memo priming; cache bytes stay unchanged. Forced offline refresh failure remains covered.
+- The routing merge and outgoing request field are covered by `crates/pi-coding-agent/tests/model_registry.rs::model_override_merges_nested_openrouter_routing_fields_and_request_payload` and `crates/pi-ai/tests/differential_openai_completions.rs::differential_openai_completions`.
 
 ## Known gaps (current cycle)
 

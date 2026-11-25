@@ -1,9 +1,11 @@
 //! Coding-agent keybindings (`core/keybindings.ts`), layered on the TUI registry.
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::node_fs::node_read_error;
 use pi_tui::keybindings::{
     KeyId, KeybindingDefinition, KeybindingsConfig, KeybindingsManager as TuiKeybindingsManager, tui_keybindings,
 };
+use std::sync::{Arc, Mutex};
 
 use crate::config::get_agent_dir;
 use pi_js_compat::js_json;
@@ -339,16 +341,18 @@ fn compare_utf16(left: &JsString, right: &JsString) -> std::cmp::Ordering {
     left.units().cmp(right.units())
 }
 
-fn load_raw_config(path: &JsString) -> Option<JsObject> {
+fn load_raw_config(path: &JsString) -> Result<Option<JsObject>, JsString> {
     let encoded_path = js_json::encode_node_utf8(path);
     if !std::path::Path::new(&encoded_path).exists() {
-        return None;
+        return Ok(None);
     }
     // readFileSync(path, "utf-8"): invalid bytes become U+FFFD.
-    let bytes = std::fs::read(&encoded_path).ok()?;
-    match js_json::parse_lossless(String::from_utf8_lossy(&bytes).into_owned()).ok()? {
-        JsValue::Object(object) => Some(object),
-        _ => None,
+    let bytes = std::fs::read(&encoded_path).map_err(|error| node_read_error(&error, path))?;
+    let parsed =
+        js_json::parse_lossless(String::from_utf8_lossy(&bytes).into_owned()).map_err(|error| error.into_message())?;
+    match parsed {
+        JsValue::Object(object) => Ok(Some(object)),
+        _ => Err("expected a JSON object".into()),
     }
 }
 
@@ -374,6 +378,7 @@ fn to_keybindings_config(value: &JsObject) -> KeybindingsConfig {
 pub struct KeybindingsManager {
     config_path: Option<JsString>,
     inner: TuiKeybindingsManager,
+    load_error: Arc<Mutex<Option<JsString>>>,
 }
 
 impl KeybindingsManager {
@@ -381,6 +386,7 @@ impl KeybindingsManager {
         Self {
             config_path,
             inner: TuiKeybindingsManager::new(keybindings(), user_bindings),
+            load_error: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -391,8 +397,10 @@ impl KeybindingsManager {
             None => get_agent_dir()?,
         };
         let config_path = crate::utils::paths::node_join(&agent_dir, "keybindings.json");
-        let user_bindings = Self::load_from_file(&config_path);
-        Ok(Self::new(user_bindings, Some(config_path)))
+        let (user_bindings, load_error) = Self::load_from_file(&config_path);
+        let manager = Self::new(user_bindings, Some(config_path));
+        manager.replace_load_error(load_error);
+        Ok(manager)
     }
 
     /// Install this manager as the process-wide TUI keybinding registry
@@ -405,8 +413,16 @@ impl KeybindingsManager {
         let Some(config_path) = &self.config_path else {
             return;
         };
-        let user_bindings = Self::load_from_file(config_path);
+        let (user_bindings, load_error) = Self::load_from_file(config_path);
+        self.replace_load_error(load_error);
         self.inner.set_user_bindings(user_bindings);
+    }
+
+    pub fn get_error(&self) -> Option<JsString> {
+        self.load_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn get_effective_config(&self) -> KeybindingsConfig {
@@ -430,10 +446,21 @@ impl KeybindingsManager {
         self.inner.get_conflicts()
     }
 
-    fn load_from_file(path: &JsString) -> KeybindingsConfig {
-        let Some(raw_config) = load_raw_config(path) else {
-            return KeybindingsConfig::new();
-        };
-        to_keybindings_config(&migrate_keybindings_config(&raw_config).config)
+    fn replace_load_error(&self, error: Option<JsString>) {
+        *self
+            .load_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = error;
+    }
+
+    fn load_from_file(path: &JsString) -> (KeybindingsConfig, Option<JsString>) {
+        match load_raw_config(path) {
+            Ok(Some(raw_config)) => (
+                to_keybindings_config(&migrate_keybindings_config(&raw_config).config),
+                None,
+            ),
+            Ok(None) => (KeybindingsConfig::new(), None),
+            Err(error) => (KeybindingsConfig::new(), Some(error)),
+        }
     }
 }

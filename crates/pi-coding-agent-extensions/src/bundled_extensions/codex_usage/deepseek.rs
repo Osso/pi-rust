@@ -265,28 +265,32 @@ pub fn format_deepseek_usage(rows: &[DeepseekRow]) -> JsString {
         balance_width,
         provider_width,
     );
-    let rows = rows.iter().map(|row| {
-        let resets = pi_js_compat::js_format!(
-            "{} | {} | {}",
-            display_reset(row.day),
-            display_reset(row.week),
-            display_reset(row.month)
-        );
-        let status = row.status.clone().unwrap_or(resets);
-        format_deepseek_columns(
-            [
-                display_percent(row.day),
-                display_percent(row.week),
-                display_percent(row.month),
-                row.balance.clone().unwrap_or_else(|| "-".to_owned()).into(),
-                row.provider.clone().into(),
-                status,
-            ],
-            balance_width,
-            provider_width,
-        )
-    });
+    let rows = rows
+        .iter()
+        .map(|row| format_deepseek_row(row, balance_width, provider_width));
     JsString::join(std::iter::once(header).chain(rows), "\n")
+}
+
+fn format_deepseek_row(row: &DeepseekRow, balance_width: usize, provider_width: usize) -> JsString {
+    let resets = pi_js_compat::js_format!(
+        "{} | {} | {}",
+        display_reset(row.day),
+        display_reset(row.week),
+        display_reset(row.month)
+    );
+    let status = row.status.clone().unwrap_or(resets);
+    format_deepseek_columns(
+        [
+            display_percent(row.day),
+            display_percent(row.week),
+            display_percent(row.month),
+            row.balance.clone().unwrap_or_else(|| "-".to_owned()).into(),
+            row.provider.clone().into(),
+            status,
+        ],
+        balance_width,
+        provider_width,
+    )
 }
 
 fn format_deepseek_columns(cells: [JsString; 6], balance_width: usize, provider_width: usize) -> JsString {
@@ -316,16 +320,28 @@ pub(super) async fn read_deepseek_rows(ctx: &ExtensionCommandContext, fetch: &dy
 
 async fn read_deepseek_row(ctx: &ExtensionCommandContext, fetch: &dyn Fetch, provider: &str) -> DeepseekRow {
     let row = DeepseekRow::empty(provider);
-    let registry = match ctx.model_registry() {
-        Ok(registry) => registry,
+    let api_key = match read_provider_api_key(ctx, provider).await {
+        Ok(Some(api_key)) => api_key,
+        Ok(None) => return row.with_status("not logged in"),
         Err(error) => {
             return row.with_status(JsString::from("error: ") + bridge::sanitize_usage_text(&error.message));
         }
     };
-    if !registry.auth_storage().has(provider) {
-        return row.with_status("not logged in");
+    match read_provider_usage(fetch, provider, &api_key).await {
+        Ok(usage) => row.with_usage(usage),
+        Err(error) => row.with_status(JsString::from("error: ") + bridge::sanitize_usage_text(&error.message)),
     }
-    let api_key = match registry
+}
+
+async fn read_provider_api_key(
+    ctx: &ExtensionCommandContext,
+    provider: &str,
+) -> Result<Option<JsString>, HandlerError> {
+    let registry = ctx.model_registry()?;
+    if !registry.auth_storage().has(provider) {
+        return Ok(None);
+    }
+    registry
         .auth_storage()
         .get_api_key(
             provider,
@@ -335,17 +351,8 @@ async fn read_deepseek_row(ctx: &ExtensionCommandContext, fetch: &dyn Fetch, pro
             },
         )
         .await
-    {
-        Ok(Some(key)) if !key.is_empty() => key,
-        Ok(_) => return row.with_status("not logged in"),
-        Err(error) => {
-            return row.with_status(JsString::from("error: ") + bridge::sanitize_usage_text(error.message()));
-        }
-    };
-    match read_provider_usage(fetch, provider, &api_key).await {
-        Ok(usage) => row.with_usage(usage),
-        Err(error) => row.with_status(JsString::from("error: ") + bridge::sanitize_usage_text(&error.message)),
-    }
+        .map(|api_key| api_key.filter(|api_key| !api_key.is_empty()))
+        .map_err(|error| HandlerError::new(error.message()))
 }
 
 async fn read_provider_usage(
@@ -481,6 +488,14 @@ async fn fetch_json(
         )
         .await
         .map_err(super::callback_error)?;
+    parse_usage_response(response, label, mode).await
+}
+
+async fn parse_usage_response(
+    response: pi_ai::request::HttpResponse,
+    label: &str,
+    mode: FetchJsonMode,
+) -> Result<JsValue, HandlerError> {
     let status = response.status;
     let status_text = response.status_text.clone();
     let text = read_body_text(response.body).await.map_err(super::callback_error)?;

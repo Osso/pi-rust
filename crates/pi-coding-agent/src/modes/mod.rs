@@ -5,6 +5,7 @@ pub use pi_coding_agent_interactive::modes::interactive;
 pub mod json_event;
 pub mod print_mode;
 pub mod rpc;
+pub mod runtime_diagnostics;
 
 pub use interactive::{
     InteractiveMode, InteractiveModeOptions, InteractiveTuiHandle, InteractiveTuiOptions, Renderer,

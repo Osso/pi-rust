@@ -376,6 +376,64 @@ async fn native_audit_user_bash_failures_are_reported_without_local_fallback() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
+    tokio::task::LocalSet::new().run_until(async {
+        let agent_dir = tempfile::tempdir().unwrap();
+        let keybindings_path = agent_dir.path().join("keybindings.json");
+        std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y", }"#).unwrap();
+        let setup = TestModeSetup {
+            cwd: Some(agent_dir.path().display().to_string()),
+            ..Default::default()
+        };
+        let (mode, _, _, _mode_temp) = build_mode_with_extra_providers(
+            StaticResourceLoader::new(),
+            None,
+            SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+            Vec::new(),
+            serde_json::Map::new(),
+            false,
+            setup,
+        )
+        .await;
+        assert!(mode.keybindings.get_error().is_some());
+        assert!(!mode.keybindings.get_keys("app.model.select").contains(&JsString::from("ctrl+y")));
+        let render_chat = || {
+            let messages: Vec<_> = mode
+                .chat_container
+                .borrow_mut()
+                .render(120)
+                .into_iter()
+                .map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim())
+                .filter(|line| !line.is_empty())
+                .collect();
+            JsString::join(messages, " ")
+        };
+
+        mode.init().await.unwrap();
+        let startup = render_chat();
+        assert!(startup.contains("keybindings.json error:"), "{startup:?}");
+        assert!(startup.contains("using default keybindings"), "{startup:?}");
+
+        mode.chat_container.borrow_mut().clear();
+        mode.handle_reload_command().await;
+        let reload_error = render_chat();
+        assert!(reload_error.contains("keybindings.json error:"), "{reload_error:?}");
+        assert!(reload_error.contains("using default keybindings"), "{reload_error:?}");
+        assert!(!mode.keybindings.get_keys("app.model.select").contains(&JsString::from("ctrl+y")));
+
+        std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y" }"#).unwrap();
+        mode.chat_container.borrow_mut().clear();
+        mode.handle_reload_command().await;
+        assert_eq!(mode.keybindings.get_error(), None);
+        assert_eq!(mode.keybindings.get_keys("app.model.select"), vec!["ctrl+y"]);
+        let recovered = render_chat();
+        assert!(!recovered.contains("keybindings.json error:"), "{recovered:?}");
+        mode.stop().unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_audit_manual_compaction_has_single_event_display_authority() {
     tokio::task::LocalSet::new()
         .run_until(async {
