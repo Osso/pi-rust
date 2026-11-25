@@ -77,6 +77,7 @@ const session = {
 };
 const runtime = {
 	session,
+	diagnostics: [],
 	setRebindSession: () => {},
 	dispose: async () => {},
 };
