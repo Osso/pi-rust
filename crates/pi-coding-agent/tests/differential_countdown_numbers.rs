@@ -102,9 +102,16 @@ fn countdown_and_retry_preserve_all_javascript_number_values() {
         loader.borrow_mut().stop();
         let retired =
             usize::from(timer.next_deadline().is_some()) + usize::from(loader.borrow().next_deadline().is_some());
+        let actual = json!({
+            "ticks": *ticks.borrow(),
+            "expired": expired.get(),
+            "requests": requests.get(),
+            "frames": frames,
+            "active": active,
+            "retired": retired,
+        });
         assert_eq!(
-            json!({"ticks":*ticks.borrow(),"expired":expired.get(),"requests":requests.get(),"frames":frames,"active":active,"retired":retired}),
-            expected["output"],
+            actual, expected["output"],
             "delay={delay} attempt={attempt} maxAttempts={max_attempts}"
         );
     }
