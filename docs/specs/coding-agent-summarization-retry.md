@@ -31,7 +31,8 @@ The summarization retry helper retries transient provider error responses while 
 ## Known gaps (current cycle)
 
 - [x] Targeted unit and summary-generation tests pass; see the [behavior trace](../porting/traceability/coding-agent-summarization-retry.md).
-- [ ] Keep the source row partial until the parent integration gate, source inventory, and touched-crate Clippy pass.
+- [ ] The OS entropy-failure error-shape difference remains untested; no fallback is in scope.
+- [ ] Parent integration gate, source inventory, and touched-crate Clippy remain pending.
 
 ## Out of scope
 

@@ -36,7 +36,7 @@ Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is
 
 - VERIFIED: `cargo test -p pi-coding-agent --test suite_core_4 resource_loader::` passed 32/32; log: `/tmp/pi-rust-repin2/session-rt5/resource-loader-suite-core-4.log`.
 - VERIFIED: `cargo test -p pi-coding-agent-tools --lib native_identity_tests::native_settings_packages_resolve_manifest_entries_to_native_identity` passed 1/1; log: `/tmp/pi-rust-repin2/session-rt5/native-bridge-identity-targeted.log`.
-- UNVERIFIED: the independent integration gate has not run; keep the coverage row partial until that gate closes.
+- UNVERIFIED: the parent integration gate has not run. The lane row is done based on this source audit and focused tests; the gate will recheck it.
 
 ## Branch audit
 

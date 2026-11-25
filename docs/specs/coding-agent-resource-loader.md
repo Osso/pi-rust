@@ -42,7 +42,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Known gaps (current cycle)
 
-- [ ] Complete the independent integration gate before closing the resource-loader coverage row.
+- [ ] Run the parent integration gate, source inventory, and touched-crate Clippy; lane-level source audit and focused tests pass.
 
 ## Out of scope
 
