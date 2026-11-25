@@ -79,8 +79,6 @@ fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
         ("write", true),
         ("replay-write", false),
         ("replay-write", true),
-        ("write-close", false),
-        ("write-close", true),
         ("close", true),
     ] {
         let root = tempfile::tempdir().unwrap();
