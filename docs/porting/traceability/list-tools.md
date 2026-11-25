@@ -1,25 +1,33 @@
 # Coding-agent list tools traceability
 
-Pinned source: `packages/coding-agent/src/cli/list-tools.ts` at common pin `4f9e6f8a4`.
+Pinned source: `packages/coding-agent/src/cli/list-tools.ts` at `258073c32c31095f6c887f64585f3820893aa130` (73 lines).
 
-Rust: `crates/pi-coding-agent-tools/src/cli/list_tools.rs`; frozen facade path re-exports it. Main-approved2026-10-25 relocation keeps the implementation byte-identical, providing one authority for CLI and interactive consumers. Current common-pin revalidation: `display-list-tools.log` passes3 tests, including four frozen inventories, newline and raw split-surrogate retention.
+Rust: `crates/pi-coding-agent-tools/src/cli/list_tools.rs`; the coding-agent facade re-exports it. CLI and interactive consumers use the same formatter.
 
-Differential: `tests/differential_list_tools.rs` compares `formatToolInventory` byte-for-byte across four fixtures (`28500..=28503`): empty, sources/active flags, description truncation, and locale name ordering.
+## Current-pin deltas
 
-| TypeScript source | Observable behavior | Rust proof |
-|---|---|---|
-| `list-tools.ts:9` | Description width 54 | Truncation fixture `28502` |
-| `list-tools.ts:15-26` | Source labels: `extension:` verbatim, `sdk`, `builtin` for `<builtin:>` paths, else the raw source | Fixture `28501` |
-| `list-tools.ts:28-33` | Truncate to 51 UTF-16 units, trim end, append `...` | Fixture `28502`, astral unit test |
-| `list-tools.ts:35-68` | Header/dash/row widths, two-space separators, trailing-space trimming | All fixtures |
-| `list-tools.ts:70-88` | Empty inventory message; sort by name with `localeCompare`; active set | Fixtures `28500..=28503` |
-| `list-tools.ts:90-92` | `listTools` prints the inventory plus a newline | `list_tools_appends_the_console_log_newline` |
+**VERIFIED (pinned source diff):** Descriptions replace each ECMAScript whitespace run with one space and trim both ends. The formatter returns normalized text when its visible width is at most 54 columns; otherwise, it takes a strict 51-column slice, trims its end, and appends `...`. Table widths, right padding, and dash separators use visible terminal columns.
 
-## Semantics
+Rust now normalizes with `is_js_whitespace_unit`, truncates with `pi_tui::slice_by_column(..., true)`, and uses `pi_tui::visible_width` for column widths and padding. It preserves source labels, active flags, locale name sorting, two-space separators, line trimming, empty output, and the `console.log` newline.
 
-- Widths and truncation use UTF-16 code units like `String.prototype.length`/`slice`.
-- A truncated astral character retains its lone UTF-16 unit in the returned JsString. Replacement occurs only at Node-compatible stdout encoding; the raw-return unit test and byte-level output fixtures cover those separate boundaries.
+## Behavior and proof mapping
+
+| TypeScript behavior | Rust proof |
+|---|---|
+| Empty list returns `Available tools: none` | `list_tools_matches_the_pinned_typescript_source`, fixture 28500 |
+| Preserve `extension:` and `sdk` source labels; map `<builtin:...>` paths to `builtin`; otherwise use the raw source | Pinned differential fixture 28501 |
+| Collapse whitespace runs, trim both ends, and do not truncate when normalized visible width is at most 54 | Pinned differential fixtures 28502, 28504, and 28505 |
+| Truncate over-width descriptions with a strict visible-column slice plus `...`; do not split a wide grapheme at the boundary | Pinned differential fixture 28502; `astral_truncation_respects_display_columns_without_splitting_wide_characters` |
+| Measure names, sources, descriptions, padding, and dash runs by visible width | Pinned differential fixture 28505 (CJK names/source and combining-mark description) |
+| Sort tool names with locale comparison and mark active names | Pinned differential fixture 28503 and fixtures 28501–28502 |
+| Append the `console.log` newline | `list_tools_appends_the_console_log_newline` |
+
+The source oracle runs from `crates/pi-coding-agent/tests/differential_list_tools.rs` against the pinned TypeScript module. Six fixtures cover empty output, source/active flags, ASCII/CJK/astral truncation, locale ordering, whitespace normalization, and combining-mark/CJK column widths. The source module has no standalone TypeScript test file.
+
+## Test status
+
+**UNVERIFIED (current execution):** Run `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_tools differential_list_tools:: -- --nocapture` after commit. This target runs the source differential and the focused truncation/newline tests.
 
 ## Discrepancies
 
-None found.
+No semantic deviation is intended. Current-pin source-oracle proof is pending.
