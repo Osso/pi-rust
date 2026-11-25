@@ -791,19 +791,6 @@ fn set_header(headers: &mut CodexHeaders, name: &str, value: impl Into<JsString>
     Ok(())
 }
 
-fn append_codex_header(headers: &mut CodexHeaders, name: String, value: String) -> Result<(), CodexStreamError> {
-    let name = normalize_codex_header_name(&name, "Headers.append")?;
-    let value = normalize_codex_header_value(&value, "Headers.append")?;
-    let separate_values = name == "set-cookie";
-    let values = headers.entry(name).or_default();
-    if separate_values || values.is_empty() {
-        values.push(value);
-    } else {
-        values[0] = JsString::join([values[0].clone(), value], ", ");
-    }
-    Ok(())
-}
-
 fn delete_header(headers: &mut CodexHeaders, name: &str) -> Result<(), CodexStreamError> {
     let name = crate::request::header_value(&name.into())?;
     let name = normalize_codex_header_name(&name, "Headers.delete")?;

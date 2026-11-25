@@ -4,14 +4,26 @@ import { pathToFileURL } from "node:url";
 type Request = {
 	id: string;
 	operation?: "sse" | "websocket";
+	simple?: boolean;
+	modelId?: string;
+	modelHeaders?: Record<string, string>;
+	modelReasoning?: boolean;
+	modelOffEffort?: string | null;
+	reasoningEffort?: string;
+	additionalHeaders?: Record<string, string | null>;
+	sessionId?: string;
+	cacheRetention?: "none" | "short" | "long";
+	captureRequest?: boolean;
+	payloadServiceTier?: string;
 	retryStatus?: number;
 	retryBody?: string;
 	retryHeaders?: Array<[string, string]>;
 	maxRetries?: number;
 	networkFailure?: boolean;
 	rawPayload?: string;
+	usage?: { input_tokens: number; output_tokens: number; total_tokens: number };
+	responseServiceTier?: string;
 	transport?: "websocket" | "websocket-cached" | "auto";
-	sessionId?: string;
 	errors?: Array<Record<string, unknown>>;
 };
 
@@ -43,19 +55,22 @@ function mockToken(): string {
 	return `aaa.${payload}.bbb`;
 }
 
-function model(): Record<string, unknown> {
-	return {
-		id: "gpt-5.1-codex",
+function model(request: Partial<Request> = {}): Record<string, unknown> {
+	const value: Record<string, unknown> = {
+		id: request.modelId ?? "gpt-5.1-codex",
 		name: "GPT-5.1 Codex",
 		api: "openai-codex-responses",
 		provider: "openai-codex",
 		baseUrl: "https://chatgpt.com/backend-api",
-		reasoning: true,
+		reasoning: request.modelReasoning ?? true,
 		input: ["text"],
 		cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.25 },
 		contextWindow: 400000,
 		maxTokens: 128000,
 	};
+	if (request.modelHeaders !== undefined) value.headers = request.modelHeaders;
+	if (Object.hasOwn(request, "modelOffEffort")) value.thinkingLevelMap = { off: request.modelOffEffort };
+	return value;
 }
 
 function context(): Record<string, unknown> {
@@ -83,9 +98,12 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 	let calls = 0;
 	const diagnostics: unknown[] = [];
 	const retries: unknown[] = [];
+	const payloads: unknown[] = [];
+	const requestHeaders: Record<string, string>[] = [];
 	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async () => {
+	globalThis.fetch = (async (_input, init) => {
 		calls++;
+		requestHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
 		if (calls === 1 && request.networkFailure) throw new TypeError("secret network detail");
 		if (calls === 1 && request.retryStatus !== undefined) {
 			return new Response(request.retryBody ?? "", {
@@ -97,7 +115,8 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 			type: "response.completed",
 			response: {
 				status: "completed",
-				usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+				...(request.responseServiceTier !== undefined ? { service_tier: request.responseServiceTier } : {}),
+				usage: request.usage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
 			},
 		};
 		return new Response(request.rawPayload ?? `data: ${JSON.stringify(completion)}\n\n`, {
@@ -107,15 +126,35 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 	}) as typeof fetch;
 
 	try {
-		const stream = api.streamSimple(model(), context(), {
+		const captureRequest = request.captureRequest === true;
+		const payloadServiceTier = request.payloadServiceTier;
+		const startStream = request.simple === false ? api.stream : api.streamSimple;
+		const stream = startStream(model(request), context(), {
 			apiKey: mockToken(),
 			transport: "sse",
 			maxRetries: request.maxRetries,
+			sessionId: request.sessionId,
+			cacheRetention: request.cacheRetention,
+			reasoningEffort: request.reasoningEffort,
+			headers: request.additionalHeaders,
 			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
 			onRetry: (event: unknown) => retries.push(event),
+			...(captureRequest || payloadServiceTier !== undefined
+				? {
+					onPayload: (payload: unknown) => {
+						const outgoing =
+							payloadServiceTier !== undefined && typeof payload === "object" && payload !== null
+								? { ...(payload as Record<string, unknown>), service_tier: payloadServiceTier }
+								: payload;
+						if (captureRequest) payloads.push(outgoing);
+						return outgoing;
+					},
+				}
+				: {}),
 		});
 		await drainStream(stream);
-		return { requestCount: calls, diagnostics, retries, result: await stream.result() };
+		const requestTranscript = captureRequest ? { requestHeaders, payloads } : {};
+		return { requestCount: calls, ...requestTranscript, diagnostics, retries, result: await stream.result() };
 	} finally {
 		globalThis.fetch = originalFetch;
 	}

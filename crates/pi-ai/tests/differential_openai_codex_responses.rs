@@ -37,6 +37,7 @@ fn mock_token() -> String {
     format!("aaa.{encoded}.bbb")
 }
 
+// Common-pin fixtures isolate the approved baseline from the current-pin default-Off delta.
 fn model(base_url: &str) -> Model {
     serde_json::from_value(json!({
         "id": "gpt-5.1-codex",
@@ -44,7 +45,7 @@ fn model(base_url: &str) -> Model {
         "api": "openai-codex-responses",
         "provider": "openai-codex",
         "baseUrl": base_url,
-        "reasoning": true,
+        "reasoning": false,
         "input": ["text"],
         "cost": {"input": 1.0, "output": 2.0, "cacheRead": 0.5, "cacheWrite": 0.25},
         "contextWindow": 400000,
@@ -1118,13 +1119,14 @@ async fn codex_all_sdk_service_tiers_preserve_null_body_and_pricing() {
 
 #[tokio::test]
 async fn current_pin_codex_header_precedence_keeps_required_credentials() {
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
     let expected = oracle.request(&json!({
         "id": "header-precedence",
-        "operation": "sse",
-        "events": text_events(),
-        "modelOverrides": {"headers": {"originator": "my-app"}},
-        "options": {"headers": {"user-agent": "my-app/1.0", "Authorization": "Bearer ignored"}},
+        "simple": false,
+        "captureRequest": true,
+        "sessionId": SESSION_ID,
+        "modelHeaders": {"originator": "my-app"},
+        "additionalHeaders": {"user-agent": "my-app/1.0", "Authorization": "Bearer ignored"},
         "maxRetries": 0
     }));
     assert_eq!(expected["ok"], true, "{expected}");
@@ -1138,88 +1140,97 @@ async fn current_pin_codex_header_precedence_keeps_required_credentials() {
         serde_json::from_value(json!({"user-agent": "my-app/1.0", "Authorization": "Bearer ignored"}))
             .expect("request headers"),
     );
-    let (events, result) = collect(stream(native_model, context(), opts)).await;
-    let requests = json!(fetch.requests().iter().map(request_value).collect::<Vec<_>>());
+    collect(stream(native_model, context(), opts)).await;
+    let actual_headers = request_value(&fetch.requests()[0])["headers"].clone();
+    let expected_headers = &expected["output"]["requestHeaders"][0];
 
-    assert_eq!(
-        normalize_requests(&requests),
-        normalize_requests(&expected["output"]["requests"])
-    );
-    assert_events(&events, &expected["output"]["events"], "header-precedence");
-    assert_eq!(result, expected["output"]["result"]);
+    assert_eq!(actual_headers, *expected_headers);
+    assert_eq!(actual_headers["originator"], "my-app");
+    assert_eq!(actual_headers["user-agent"], "my-app/1.0");
+    assert_eq!(actual_headers["authorization"], format!("Bearer {}", mock_token()));
 }
 
 #[tokio::test]
 async fn current_pin_codex_default_off_reasoning_matches_request_bodies() {
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
     let cases = [
-        ("default-off", json!({}), json!({})),
-        ("mapped-off", json!({"thinkingLevelMap": {"off": "minimal"}}), json!({})),
-        ("null-off", json!({"thinkingLevelMap": {"off": null}}), json!({})),
-        (
-            "explicit-none-null-off",
-            json!({"thinkingLevelMap": {"off": null}}),
-            json!({"reasoningEffort": "none"}),
-        ),
+        ("default-off", None, false),
+        ("mapped-off", Some(json!("minimal")), false),
+        ("null-off", Some(Value::Null), false),
+        ("explicit-none-null-off", Some(Value::Null), true),
     ];
 
-    for (id, model_overrides, source_options) in cases {
-        let events = text_events();
-        let expected = oracle.request(&json!({
+    for (id, off_effort, explicit_none) in cases {
+        let mut request = json!({
             "id": id,
-            "operation": "sse",
-            "events": events,
-            "modelOverrides": model_overrides.clone(),
-            "options": source_options.clone(),
+            "simple": false,
+            "captureRequest": true,
+            "sessionId": SESSION_ID,
             "maxRetries": 0
-        }));
+        });
+        if let Some(effort) = &off_effort {
+            request["modelOffEffort"] = effort.clone();
+        }
+        if explicit_none {
+            request["reasoningEffort"] = json!("none");
+        }
+        let expected = oracle.request(&request);
         assert_eq!(expected["ok"], true, "{expected}");
 
-        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+        let response = json!({
+            "type": "response.completed",
+            "response": {
+                "status": "completed",
+                "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+            }
+        });
+        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&[response])])]);
         let mut native_model = model("https://chatgpt.com/backend-api");
-        if let Some(map) = model_overrides.get("thinkingLevelMap") {
-            native_model.thinking_level_map = Some(serde_json::from_value(map.clone()).expect("thinking map"));
+        native_model.reasoning = true;
+        if let Some(effort) = off_effort {
+            native_model.thinking_level_map =
+                Some(serde_json::from_value(json!({"off": effort})).expect("thinking map"));
         }
         let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
         opts.stream.request.max_retries = Some(0.0);
-        if source_options.get("reasoningEffort").and_then(Value::as_str) == Some("none") {
+        if explicit_none {
             opts.reasoning_effort = Some(pi_ai::api::openai_codex_responses::CodexReasoningEffort::None);
         }
-        let (events, result) = collect(stream(native_model, context(), opts)).await;
-        let requests = json!(fetch.requests().iter().map(request_value).collect::<Vec<_>>());
+        collect(stream(native_model, context(), opts)).await;
+        let actual_body = request_value(&fetch.requests()[0])["body"].clone();
 
-        assert_eq!(
-            normalize_requests(&requests),
-            normalize_requests(&expected["output"]["requests"]),
-            "{id}"
-        );
-        assert_events(&events, &expected["output"]["events"], id);
-        assert_eq!(result, expected["output"]["result"], "{id}");
+        assert_eq!(actual_body, expected["output"]["payloads"][0], "{id}");
     }
 }
 
 #[tokio::test]
 async fn current_pin_on_payload_service_tier_controls_codex_pricing() {
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    let mut response_events = text_events();
-    let completion = response_events.last_mut().expect("completion event");
-    completion["response"]["service_tier"] = json!("default");
-    completion["response"]["usage"]["input_tokens"] = json!(1_000_000);
-    completion["response"]["usage"]["output_tokens"] = json!(1_000_000);
-    completion["response"]["usage"]["total_tokens"] = json!(2_000_000);
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
     let expected = oracle.request(&json!({
         "id": "on-payload-service-tier",
-        "operation": "sse",
-        "events": response_events.clone(),
-        "modelOverrides": {"id": "gpt-5.5"},
+        "simple": false,
+        "captureRequest": true,
+        "sessionId": SESSION_ID,
+        "modelId": "gpt-5.5",
         "payloadServiceTier": "priority",
+        "usage": {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "total_tokens": 2_000_000},
+        "responseServiceTier": "default",
         "maxRetries": 0
     }));
     assert_eq!(expected["ok"], true, "{expected}");
 
-    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&response_events)])]);
+    let response = json!({
+        "type": "response.completed",
+        "response": {
+            "status": "completed",
+            "service_tier": "default",
+            "usage": {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "total_tokens": 2_000_000}
+        }
+    });
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&[response])])]);
     let mut native_model = model("https://chatgpt.com/backend-api");
     native_model.id = "gpt-5.5".into();
+    native_model.reasoning = true;
     let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
     opts.stream.request.max_retries = Some(0.0);
     opts.stream.request.on_payload = Some(Arc::new(|mut body, _| {
@@ -1230,15 +1241,12 @@ async fn current_pin_on_payload_service_tier_controls_codex_pricing() {
             Ok(Some(body))
         })
     }));
-    let (events, result) = collect(stream(native_model, context(), opts)).await;
-    let requests = json!(fetch.requests().iter().map(request_value).collect::<Vec<_>>());
+    let (_, result) = collect(stream(native_model, context(), opts)).await;
+    let actual_request = request_value(&fetch.requests()[0]);
 
-    assert_eq!(
-        normalize_requests(&requests),
-        normalize_requests(&expected["output"]["requests"])
-    );
-    assert_events(&events, &expected["output"]["events"], "on-payload-service-tier");
-    assert_eq!(result, expected["output"]["result"]);
+    assert_eq!(actual_request["headers"], expected["output"]["requestHeaders"][0]);
+    assert_eq!(actual_request["body"], expected["output"]["payloads"][0]);
+    assert_eq!(result["usage"]["cost"], expected["output"]["result"]["usage"]["cost"]);
     assert_eq!(result["usage"]["cost"]["input"], 2.5);
     assert_eq!(result["usage"]["cost"]["output"], 5.0);
     assert_eq!(result["usage"]["cost"]["total"], 7.5);
@@ -1892,19 +1900,39 @@ async fn codex_header_construction_matches_frozen_validation_merge_and_deletion(
 }
 
 #[tokio::test]
-async fn codex_cache_retention_none_clears_frozen_session_affinity() {
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    let expected = oracle.request(&json!({"id":"cache-retention-none","operation":"sse","events":text_events(),"options":{"cacheRetention":"none"},"maxRetries":0}));
-    assert_eq!(expected["ok"], true);
-    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+async fn current_pin_codex_cache_retention_none_clears_sse_affinity() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let expected = oracle.request(&json!({
+        "id": "cache-retention-none",
+        "simple": false,
+        "captureRequest": true,
+        "sessionId": SESSION_ID,
+        "cacheRetention": "none",
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let response = json!({
+        "type": "response.completed",
+        "response": {
+            "status": "completed",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+        }
+    });
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&[response])])]);
+    let mut native_model = model("https://chatgpt.com/backend-api");
+    native_model.reasoning = true;
     let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
     opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
     opts.stream.request.max_retries = Some(0.0);
-    let (events, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), opts)).await;
-    let requests = Value::Array(fetch.requests().iter().map(request_value).collect());
-    assert_eq!(requests, expected["output"]["requests"]);
-    assert_events(&events, &expected["output"]["events"], "cache-retention-none");
-    assert_eq!(result, expected["output"]["result"]);
+    collect(stream(native_model, context(), opts)).await;
+    let actual_request = request_value(&fetch.requests()[0]);
+
+    assert_eq!(actual_request["headers"], expected["output"]["requestHeaders"][0]);
+    assert_eq!(actual_request["body"], expected["output"]["payloads"][0]);
+    assert!(actual_request["headers"].get("session-id").is_none());
+    assert!(actual_request["headers"].get("x-client-request-id").is_none());
+    assert!(actual_request["body"].get("prompt_cache_key").is_none());
 }
 
 #[tokio::test]
@@ -2454,13 +2482,12 @@ async fn differential_sse_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn differential_websocket_cached_continuation() {
-    for (missing_context, reorder_payload, no_retention_hint, second_account) in [
-        (false, Some("input"), false, None),
-        (false, Some("body"), false, None),
-        (false, None, false, None),
-        (true, None, false, None),
-        (false, None, true, None),
-        (false, None, false, Some("acc_other")),
+    for (missing_context, reorder_payload, second_account) in [
+        (false, Some("input"), None),
+        (false, Some("body"), None),
+        (false, None, None),
+        (true, None, None),
+        (false, None, Some("acc_other")),
     ] {
         reset_openai_codex_websocket_debug_stats(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
         close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
@@ -2478,14 +2505,11 @@ async fn differential_websocket_cached_continuation() {
 
         let oracle_server = start_ws_server(script.clone()).await;
         let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-        let mut oracle_request = json!({
+        let oracle_request = json!({
             "id": "ws_cached", "operation": "ws_cached",
             "wsUrl": oracle_server.url, "reorderSecondPayload": reorder_payload,
             "secondAccountId": second_account
         });
-        if no_retention_hint {
-            oracle_request["cacheRetention"] = json!("none");
-        }
         let oracle_output = oracle.request(&oracle_request);
         assert_eq!(oracle_output["ok"], true, "oracle failed: {oracle_output}");
         let expected = &oracle_output["output"];
@@ -2500,7 +2524,6 @@ async fn differential_websocket_cached_continuation() {
             Some("diff-ws-cached"),
             None,
         );
-        first_options.stream.cache_retention = no_retention_hint.then_some(pi_ai::types::CacheRetention::None);
         let first = collect(stream(model(&rust_server.url), first_context.clone(), first_options)).await;
         let mut second_context = first_context;
         second_context.messages.push(pi_ai::types::Message::Assistant(Box::new(
@@ -2515,7 +2538,6 @@ async fn differential_websocket_cached_continuation() {
             Some("diff-ws-cached"),
             None,
         );
-        second_options.stream.cache_retention = no_retention_hint.then_some(pi_ai::types::CacheRetention::None);
         if let Some(account) = second_account {
             let payload = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account}});
             let encoded = pi_js_compat::base64::btoa(payload.to_string().as_bytes());
@@ -2543,7 +2565,7 @@ async fn differential_websocket_cached_continuation() {
 
         assert_eq!(
             rust_records, oracle_records,
-            "websocket frames/headers mismatch, missing_context={missing_context}, reorder_payload={reorder_payload:?}, no_retention_hint={no_retention_hint}, second_account={second_account:?}"
+            "websocket frames/headers mismatch, missing_context={missing_context}, reorder_payload={reorder_payload:?}, second_account={second_account:?}"
         );
         assert_events(&first.0, &expected["firstEvents"], "first");
         assert_eq!(first.1, expected["first"], "first result mismatch");

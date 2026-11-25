@@ -1268,27 +1268,70 @@ async fn websocket_reports_missing_cached_continuation_without_an_old_only_retry
 }
 
 #[tokio::test]
-async fn websocket_reuses_session_when_cache_retention_is_none() {
+async fn websocket_cache_retention_none_uses_one_shot_connection() {
+    let session_id = "one-off-summary";
     let fetch = RecordingFetch::new(Vec::new());
-    let server = start_ws_server(Arc::new(|_, _| completed_event("resp", Some("ok"), None))).await;
-    let mut opts = ws_options(
-        fetch.clone(),
-        Transport::Auto,
-        Some("one-off-summary"),
-        &mock_token("acc_test"),
+    let server = start_ws_server(Arc::new(|connection, frame| {
+        completed_event(&format!("resp_{connection}_{frame}"), Some("reply"), None)
+    }))
+    .await;
+    let token = mock_token("acc_test");
+    let first_context = context();
+    let first = collect(stream(
+        ws_model(&server.url),
+        first_context.clone(),
+        ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token),
+    ))
+    .await
+    .1;
+
+    let summary_context = serde_json::from_value(json!({
+        "systemPrompt": "Summarize.",
+        "messages": [{"role": "user", "content": "conversation text", "timestamp": 2}]
+    }))
+    .expect("summary context");
+    let mut one_shot_options = ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token);
+    one_shot_options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    collect(stream(ws_model(&server.url), summary_context, one_shot_options)).await;
+
+    let mut final_context = first_context;
+    final_context
+        .messages
+        .push(pi_ai::types::Message::Assistant(Box::new(first)));
+    final_context.messages.push(
+        serde_json::from_value(json!({"role": "user", "content": "Now finish", "timestamp": 3}))
+            .expect("final user message"),
     );
-    opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    collect(stream(
+        ws_model(&server.url),
+        final_context,
+        ws_options(fetch, Transport::WebsocketCached, Some(session_id), &token),
+    ))
+    .await;
 
-    collect(stream(ws_model(&server.url), context(), opts.clone())).await;
-    collect(stream(ws_model(&server.url), context(), opts)).await;
+    let connections = server.records.connections.lock().unwrap();
+    assert_eq!(connections.len(), 2);
+    assert_eq!(connections[0].frames.len(), 2);
+    assert_eq!(connections[1].frames.len(), 1);
+    assert_eq!(connections[0].frames[0]["prompt_cache_key"], session_id);
+    assert_eq!(connections[0].frames[1]["previous_response_id"], "resp_0_0");
+    assert_eq!(connections[0].frames[1]["input"][0]["content"][0]["text"], "Now finish");
+    assert!(connections[1].frames[0].get("prompt_cache_key").is_none());
+    assert_eq!(connections[1].frames[0]["input"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        connections[1].frames[0]["input"][0]["content"][0]["text"],
+        "conversation text"
+    );
+    let one_shot_request_id = connections[1]
+        .headers
+        .get("x-client-request-id")
+        .expect("one-shot request ID");
+    assert_ne!(one_shot_request_id, session_id);
+    assert_eq!(connections[1].headers.get("session-id"), Some(one_shot_request_id));
+    drop(connections);
 
-    assert_eq!(server.records.connections.lock().unwrap().len(), 1);
-    let stats = get_openai_codex_websocket_debug_stats(&"one-off-summary".into()).unwrap();
-    assert_eq!(stats.requests, 2);
-    assert_eq!(stats.connections_created, 1);
-    assert_eq!(stats.connections_reused, 1);
-    close_openai_codex_websocket_sessions(Some(&"one-off-summary".into()));
-    reset_openai_codex_websocket_debug_stats(Some(&"one-off-summary".into()));
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
 }
 #[tokio::test]
 async fn response_done_is_normalized_to_completed() {

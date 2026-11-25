@@ -28,7 +28,6 @@ interface SseRequest {
 	onPayloadError?: string;
 	onPayloadRejection?: unknown;
 	onPayloadReplacement?: unknown;
-	payloadServiceTier?: string;
 	onResponseError?: string;
 	onResponseRejection?: unknown;
 	onRetryError?: string;
@@ -123,7 +122,8 @@ function model(
 		api: "openai-codex-responses",
 		provider: "openai-codex",
 		baseUrl,
-		reasoning: true,
+		// Keep common-pin request fixtures outside the current-pin default-Off delta.
+		reasoning: false,
 		input: ["text"],
 		cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.25 },
 		contextWindow: 400000,
@@ -268,13 +268,6 @@ async function runSse(api: Api, request: SseRequest): Promise<unknown> {
 	}
 	if ("onPayloadReplacement" in request)
 		options.onPayload = () => request.onPayloadReplacement;
-	const payloadServiceTier = request.payloadServiceTier;
-	if (payloadServiceTier !== undefined) {
-		options.onPayload = (body: Record<string, unknown>) => ({
-			...body,
-			service_tier: payloadServiceTier,
-		});
-	}
 	const suppliedSignal = request.omitSignal ? undefined : controller.signal;
 	if (suppliedSignal) options.signal = suppliedSignal;
 	if (request.maxRetries !== undefined) options.maxRetries = request.maxRetries;
