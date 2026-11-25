@@ -2120,20 +2120,13 @@ enum AcquireDecision {
 }
 
 fn hosted_tools_cache_identity(body: &JsValue) -> Result<String, CodexStreamError> {
-    if matches!(body, JsValue::Null | JsValue::Undefined) {
-        let value_type = if matches!(body, JsValue::Null) {
-            "null"
-        } else {
-            "undefined"
-        };
-        let message = format!("Cannot read properties of {value_type} (reading 'tools')");
-        return Err(format_codex_callback_error(codex_type_error(message)));
+    if matches!(body, JsValue::Null) {
+        return Err(format_codex_callback_error(codex_type_error(
+            "Cannot read properties of null (reading 'tools')",
+        )));
     }
 
-    let Some(tools) = body
-        .get("tools")
-        .filter(|tools| !matches!(tools, JsValue::Null | JsValue::Undefined))
-    else {
+    let Some(tools) = body.get("tools").filter(|tools| !matches!(tools, JsValue::Null)) else {
         return Ok("[]".to_owned());
     };
     let Some(tools) = tools.as_array() else {
@@ -2141,17 +2134,10 @@ fn hosted_tools_cache_identity(body: &JsValue) -> Result<String, CodexStreamErro
             "body.tools.filter is not a function",
         )));
     };
-    if let Some(tool) = tools
-        .iter()
-        .find(|tool| matches!(tool, JsValue::Null | JsValue::Undefined))
-    {
-        let value_type = if matches!(tool, JsValue::Null) {
-            "null"
-        } else {
-            "undefined"
-        };
-        let message = format!("Cannot read properties of {value_type} (reading 'type')");
-        return Err(format_codex_callback_error(codex_type_error(message)));
+    if tools.iter().any(|tool| matches!(tool, JsValue::Null)) {
+        return Err(format_codex_callback_error(codex_type_error(
+            "Cannot read properties of null (reading 'type')",
+        )));
     }
 
     let hosted_tools = tools.iter().filter(|tool| !is_function_tool(tool)).cloned().collect();
