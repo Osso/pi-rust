@@ -483,12 +483,10 @@ fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Re
             session.set_auto_retry_enabled(core_field(command, "enabled", "set_auto_retry.enabled", "a boolean")?)
         }
         "set_session_name" => {
-            let name = match command.get("name") {
-                Some(JsValue::String(name)) => name.trim(),
-                None => return Err(type_error("Cannot read properties of undefined (reading 'trim')")),
-                Some(JsValue::Null) => return Err(type_error("Cannot read properties of null (reading 'trim')")),
-                Some(_) => return Err(type_error("command.name.trim is not a function")),
+            let Some(JsValue::String(raw_name)) = command.get("name") else {
+                return Err(type_error("name must be a string"));
             };
+            let name = raw_name.trim();
             if name.is_empty() {
                 return Err("Session name cannot be empty".into());
             }
@@ -575,7 +573,11 @@ async fn dispatch_operation(
             Ok(None)
         }
         "export_html" => {
-            let output = truthy_string(command, "outputPath", "export_html.outputPath")?;
+            let output = match command.get("outputPath") {
+                None | Some(JsValue::Null) => None,
+                Some(JsValue::String(path)) => Some(path.clone()),
+                Some(_) => return Err(boundary_error("export_html.outputPath", "a string or null")),
+            };
             let path = session.export_to_html(output.as_ref()).await?;
             Ok(Some(pi_js_compat::js_json!({"path":path})))
         }

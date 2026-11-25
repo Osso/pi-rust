@@ -568,41 +568,35 @@ fn rpc_unknown_command_retains_raw_type_and_error_text() {
 }
 
 #[test]
-fn rpc_external_unknown_command_echoes_original_json_values() {
+fn rpc_external_non_string_command_types_are_rejected_at_ingress() {
     let (mut session, _root) = Session::start();
-    let mut pairs = Vec::new();
-    for (index, (tag, label)) in [
-        (json!(false), "false"),
-        (json!(17), "17"),
-        (Value::Null, "null"),
-        (json!([1, 2]), "1,2"),
-        (json!({"label":"x"}), "[object Object]"),
-        (json!({"toString":0}), "Cannot convert object to primitive value"),
+    for (index, tag) in [
+        json!(false),
+        json!(17),
+        Value::Null,
+        json!([1, 2]),
+        json!({"label":"x"}),
+        json!({"toString":0}),
     ]
     .into_iter()
     .enumerate()
     {
-        let (source, native) = session.command(json!({"id":format!("unknown-{index}"),"type":tag}));
+        session.send_both(&json!({"id":format!("unknown-{index}"),"type":tag}).to_string());
+        let source = session.ts.wait_for(|line| line.contains("\"command\":\"parse\""));
+        let native = session.rust.wait_for(|line| line.contains("\"command\":\"parse\""));
+        session.assert_same(&source, &native);
         let parsed: Value = serde_json::from_str(&source).unwrap();
-        assert_eq!(parsed["command"], tag);
-        let expected_error = if index == 5 {
-            label.to_owned()
-        } else {
-            format!("Unknown command: {label}")
-        };
-        assert_eq!(parsed["error"], expected_error);
-        pairs.push((source, native));
+        assert_eq!(parsed["command"], "parse");
+        assert_eq!(parsed["success"], false);
+        assert_eq!(
+            parsed["error"],
+            "Failed to parse command: expected JSON object with string type"
+        );
     }
     let (_, source_code, source_error) = session.ts.finish();
     let (_, native_code, native_error) = session.rust.finish();
     assert_eq!(source_code, native_code);
     assert_eq!(source_error, native_error);
-    for (source, native) in pairs {
-        assert_eq!(
-            session.normalizer.normalize(&source),
-            session.normalizer.normalize(&native)
-        );
-    }
 }
 
 #[test]
@@ -771,8 +765,8 @@ fn rpc_external_falsey_follow_up_images_use_the_first_core_truthiness_test() {
 }
 
 #[test]
-fn rpc_external_falsey_steer_images_and_export_path_follow_core_truthiness() {
-    let (mut session, _root) = Session::start();
+fn rpc_external_steer_truthiness_and_export_html_nullish_paths_match_frozen() {
+    let (mut session, root) = Session::start();
     let (source, native) =
         session.command(json!({"id":"steer-images","type":"steer","message":"hello","images":false}));
     session.assert_same(&source, &native);
@@ -781,11 +775,37 @@ fn rpc_external_falsey_steer_images_and_export_path_follow_core_truthiness() {
     session.assert_same(&source, &native);
     session.ts.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
-    for (index, output) in [Value::Null, json!(false), json!(0), json!("")].into_iter().enumerate() {
+
+    let outputs = [
+        (Value::Null, true),
+        (json!(false), false),
+        (json!(0), false),
+        (json!(""), false),
+        (json!("relative.html"), true),
+    ];
+    for (index, (output, expected_success)) in outputs.into_iter().enumerate() {
         let (source, native) =
-            session.command(json!({"id":format!("export-{index}"),"type":"export_html","outputPath":output}));
-        assert_eq!(serde_json::from_str::<Value>(&source).unwrap()["success"], true);
-        session.assert_same(&source, &native);
+            session.command(json!({"id":format!("export-{index}"),"type":"export_html","outputPath":output.clone()}));
+        let source_response: Value = serde_json::from_str(&source).unwrap();
+        let native_response: Value = serde_json::from_str(&native).unwrap();
+        assert_eq!(source_response["success"], expected_success, "outputPath={output}");
+        assert_eq!(native_response["success"], expected_success, "outputPath={output}");
+        if output.is_null() || output.is_string() {
+            session.assert_same(&source, &native);
+        } else {
+            assert_eq!(
+                native_response["error"],
+                "RPC field export_html.outputPath requires a string or null at the typed core boundary"
+            );
+        }
+        if output == json!("relative.html") {
+            let expected_path = root.path().join("cwd/relative.html");
+            assert_eq!(
+                source_response["data"]["path"],
+                expected_path.display().to_string(),
+                "relative export path uses the session cwd"
+            );
+        }
     }
     let (_, source_code, source_error) = session.ts.finish();
     let (_, native_code, native_error) = session.rust.finish();

@@ -46,7 +46,7 @@ dialog broker.
 | `bash` :584–589 (historical 4f) | Call `executeBash` directly; no `user_bash` hook | This was the old-pin behavior only. The 258073c32 source adds `runRpcBash`; current behavior is specified and mapped below. |
 | `get_session_stats`, `export_html`, `get_entries`, `get_tree`, `get_last_assistant_text`, `get_messages`, `get_commands`, `get_fork_messages`, `set_session_name` | Exact data shapes; `leafId: null` for empty sessions; `text` omitted when absent; `Entry not found: <id>`; `Session name cannot be empty` | `handle_command`; differential |
 | `handleInputLine` parse failure | `Failed to parse command: <V8 message>` | `js_json::parse`; differential malformed line |
-| `handleInputLine` unknown command | Echo the raw JSON tag/id and JS String error subject; ToPrimitive throws enter the command catch | `input::handle_command` and raw wire response; `rpc_external_unknown_command_echoes_original_json_values`, raw UTF16 and raw id tests |
+| `handleInputLine` unknown command | For string tags, echo the raw tag/id and string error subject. Non-string tags fail the JSONL command-shape check before dispatch. | `input::handle_command` and raw wire response; `rpc_unknown_command_retains_raw_type_and_error_text`, raw UTF16 and raw id tests; `rpc_external_non_string_command_types_are_rejected_at_ingress` |
 | `extension_ui_response` routing | Resolve the pending request and emit nothing | `route_extension_ui_response`; unit test |
 | `shutdownHandler`, `checkShutdownRequested`, `shutdown` | Schedule checks; defer while commands are in flight or the session is streaming; repeated requests do not interrupt active disposal | `shutdown_wake`, `commands_in_flight`, `check_shutdown_requested`, `shutdown`; `rpc_extension_shutdown_request_exits_after_prompt_finishes` proves prompt-completion exit, and `session_delete_process::rpc_delete_closes_pending_child_deletes_transcripts_and_exits_process` proves /delete cleanup before exit |
 | Input end | `shutdown(0)` | channel close → `shutdown`; differential exit code |
@@ -91,15 +91,15 @@ Callable prerequisite history: baseline7/7 actual-source process tests GREEN at2
 
 ## 2026-10-24 external-ingress ruling and field matrix
 
-The parent approved replacing the server's typed command filter with literal `JsValue` dispatch; native client DTOs stay typed. (a) RPC-local property access, strict model/id lookup, truthiness, trim and ToString/ToPrimitive throws are exact. This includes raw `id`/`type` echoes, provider/modelId error subjects, `get_entries.since`, `set_session_name.name`, and falsey `new_session.parentSession`. External raw values are not excluded wholesale by the native-core typed-API rule.
+The parent approved replacing the server's typed command filter with literal `JsValue` dispatch; native client DTOs stay typed. (a) RPC-local property access, strict model/id lookup, truthiness, trim and ToString/ToPrimitive throws are exact. This includes raw `id` echoes, string-only `type` ingress, provider/modelId error subjects, `get_entries.since`, `set_session_name.name` validation/trim, and falsey `new_session.parentSession`. External raw values are not excluded wholesale by the native-core typed-API rule.
 
-(b) First core operations, using shared truthiness authority:
+(b) First core operations:
 
 | Field | Frozen first use | Native boundary |
 |---|---|---|
 | `steer.images` | agent-session.ts:3416–3420, `if(images)` before spreading | Falsey values produce no images; truthy image arrays remain exact |
 | `follow_up.images` | `_queueFollowUp`, `if(images)` before spreading | Same falsey conversion |
-| `export_html.outputPath` | core/export-html/index.ts:275, truthy path or default | Falsey values select the default; truthy strings stay exact |
+| `export_html.outputPath` | `rpc-mode.ts:616` passes the field unchanged; `export-html/index.ts:281–286` defaults only with `??` and resolves against `sm.getCwd()` | Absent/null use the default; strings, including `""`, reach the core path resolver. Non-null non-string values are explicitly rejected at the native typed boundary (approved error-shape gap). |
 
 (c) Approved per-field gaps under the 2026-10-24 ingress ruling: missing required values and unrepresentable deep core values reject explicitly with `RPC field <field> requires <shape> at the typed core boundary`; they are never coerced or silently dropped. Optional missing properties remain absent. These are boundary gaps, not claims about frozen's failure messages/side effects for those invalid deep inputs.
 
@@ -121,7 +121,7 @@ The parent approved replacing the server's typed command filter with literal `Js
 | `set_auto_retry.enabled` | Boolean | :5791; stored unchanged by settings |
 | `bash.command` | UTF-16 string | :5807; shell prefix/execution/history |
 | `bash.excludeFromContext` | Boolean, absent | :5841; stored in bash message |
-| `export_html.outputPath` | Reject truthy non-string | export-html/index.ts:275; normalizePath/filesystem |
+| `export_html.outputPath` | UTF-16 string or absent/null; reject all other non-null types at the native boundary | `rpc-mode.ts:616` passes raw input; `export-html/index.ts:281–286` uses nullish defaulting then `resolvePath(..., sm.getCwd())` |
 | `switch_session.sessionPath` | UTF-16 string | runtime.switchSession/restore/path handling |
 | `fork.entryId` | UTF-16 string | runtime.fork/session lookup/lifecycle |
 
@@ -142,7 +142,7 @@ Image representability ruling (parent2026-10-24): reject, do not project or drop
 | `follow_up.images[].mimeType` | Reject non-string or unpaired units explicitly |
 | `follow_up.images[].<unknown property>` | Same shared decoder/carrier; retired unknown-property rejection gap |
 
-Implementation: `rpc_mode/input.rs`; no typed-command fallback remains. Tests: `rpc_external_unknown_command_echoes_original_json_values`, `rpc_external_model_lookup_uses_strict_raw_value_equality`, `rpc_external_local_trim_and_since_use_frozen_js_operations`, `rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping`, and falsey-images/export tests. Initial RPC-local RED2/2 is `rpc-mode-external-json-red.log`; GREEN in final process29/29 and owned module9/9; see current checkpoint proof.
+Implementation: `rpc_mode/input.rs`; no typed-command fallback remains. Tests: `rpc_external_non_string_command_types_are_rejected_at_ingress`, `rpc_unknown_command_retains_raw_type_and_error_text`, `rpc_external_model_lookup_uses_strict_raw_value_equality`, `rpc_external_local_trim_and_since_use_frozen_js_operations`, `rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping`, and `rpc_external_steer_truthiness_and_export_html_nullish_paths_match_frozen`. Initial RPC-local RED2/2 is `rpc-mode-external-json-red.log`; current-pin targeted results are recorded below.
 
 ## Raw extension UI response boundary
 
