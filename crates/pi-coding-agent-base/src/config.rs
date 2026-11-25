@@ -435,36 +435,21 @@ pub fn get_agent_dir() -> Result<JsString, ConfigError> {
 pub fn get_custom_themes_dir() -> Result<JsString, ConfigError> {
     Ok(node_join(get_agent_dir()?, "themes"))
 }
-pub fn get_models_path() -> Result<JsString, ConfigError> {
-    Ok(node_join(get_agent_dir()?, "models.json"))
-}
 pub fn get_auth_path() -> Result<JsString, ConfigError> {
     Ok(node_join(get_agent_dir()?, "auth.json"))
 }
 pub fn get_settings_path() -> Result<JsString, ConfigError> {
     Ok(node_join(get_agent_dir()?, "settings.json"))
 }
-pub fn get_tools_dir() -> Result<JsString, ConfigError> {
-    Ok(node_join(get_agent_dir()?, "tools"))
-}
 /// Managed binaries directory (fd, rg).
 pub fn get_bin_dir() -> Result<JsString, ConfigError> {
     Ok(node_join(get_agent_dir()?, "bin"))
-}
-pub fn get_prompts_dir() -> Result<JsString, ConfigError> {
-    Ok(node_join(get_agent_dir()?, "prompts"))
 }
 pub fn get_prompt_history_path() -> Result<JsString, ConfigError> {
     Ok(node_join(get_agent_dir()?, "prompt-history.json"))
 }
 pub fn get_sessions_dir() -> Result<JsString, ConfigError> {
     Ok(node_join(get_agent_dir()?, "sessions"))
-}
-pub fn get_debug_log_path() -> Result<JsString, ConfigError> {
-    Ok(node_join(
-        get_agent_dir()?,
-        js_format!("{}-debug.log", package_config().app_name),
-    ))
 }
 
 // =============================================================================

@@ -1,10 +1,13 @@
-# config — common-pin closure
+# config — re-pin to 258073c32
 
 Baseline gap fixture (2026-10-25): the NUL application-name case asserts native default `/fixture-home/.config/PI_PACKAGE_ENV\0name/agent` separately from frozen's override `/environment-agent`; Node truncates environment names at NUL (approved runtime-oddity gap). Every remaining field, including that default directory, and every realistic package case remain exact differentials.
 
-Source: `packages/coding-agent/src/config.ts`, immutable `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (602 lines); package metadata at `258073c32` supplies VERSION `1.0.0`. Rust: `crates/pi-coding-agent-base/src/config.rs`. Verified: 2026-11-23.
+Source: `packages/coding-agent/src/config.ts`, immutable `258073c32c31095f6c887f64585f3820893aa130` (582 lines); package metadata at this pin supplies VERSION `1.0.0`. Rust: `crates/pi-coding-agent-base/src/config.rs`. Verified: 2026-11-24.
 
-Status: **done within the explicit runtime mapping and typed-input contract below**. Historical `532f7d12` evidence is not substituted for these common-pin proofs. Compiler/lint milestone gates remain separate from source coverage.
+**VERIFIED (pinned source diff):** pin `258073c32` removes `getModelsPath`, `getToolsDir`, `getPromptsDir`, and `getDebugLogPath`; the matching Rust exports and probe/test fields are removed.
+**INFERRED (required regex capture):** the two pnpm `match[1] ?? ""` additions are type-only because the capture group always participates after a match; Rust's existing `Option` handling already distinguishes match from no match.
+
+Status: **partial pending current-pin focused config tests**. Historical `4f9e6f8a4` proofs below remain baseline evidence; compiler/lint milestone gates remain separate.
 
 ## Symbol and branch map
 
@@ -39,10 +42,9 @@ Status: **done within the explicit runtime mapping and typed-input contract belo
 | 503–509 DEFAULT_SHARE_VIEWER_URL, `getShareViewerUrl` | Nonempty env override or default, literal hash plus arbitrary JsString ID | Four frozen path scenarios; scalar and lossless getter contract |
 | 516–521 `getUserConfigRoot` | XDG expansion or homedir/.config, then raw APP_NAME join | Paths/NSS matrices, manifest differential |
 | 523–532 `getUserStateRoot` | Nonempty native ENV_STATE_DIR first; XDG expansion or homedir/.local/state; APP_NAME join | Paths/override/NSS matrices and manifest differential |
-| 534–539 `getUserCacheRoot` | XDG_CACHE_HOME expansion or homedir/.cache, APP_NAME join; normalization's native failures propagate | Cache RED/GREEN, 19-getter matrix, raw manifest fixtures |
+| 534–539 `getUserCacheRoot` | XDG_CACHE_HOME expansion or homedir/.cache, APP_NAME join; normalization's native failures propagate | Cache RED/GREEN, 15-getter matrix, raw manifest fixtures |
 | 541–550 `getLegacyAgentDir`, `getAgentDir` | Legacy CONFIG_DIR_NAME join; nonempty agent override or user root/agent | Paths, override/native-error matrices and raw manifest fixtures |
-| 555–597 `getCustomThemesDir`, `getModelsPath`, `getAuthPath`, `getSettingsPath`, `getToolsDir`, `getBinDir`, `getPromptsDir`, `getPromptHistoryPath`, `getSessionsDir` | Same original JsString getters, Node joining, inherited errors | Full paths payload plus 19-getter native-source matrix |
-| 600–602 `getDebugLogPath` | Raw APP_NAME-debug.log joined to agent root | Actual frozen raw manifest/root comparison |
+| 555–582 `getCustomThemesDir`, `getAuthPath`, `getSettingsPath`, `getBinDir`, `getPromptHistoryPath`, `getSessionsDir` | Remaining JsString getters, Node joining, inherited errors | Full paths payload plus 15-getter native-source matrix |
 
 ## Accepted mappings and exclusions
 
