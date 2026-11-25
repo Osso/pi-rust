@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use pi_ai::api::openai_codex_responses::{
@@ -54,12 +55,16 @@ impl Fetch for PendingHeaderFetch {
 }
 
 struct PendingBodyFetch {
-    payload: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
 }
 
 impl PendingBodyFetch {
     fn new(payload: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self { payload })
+        Self::new_chunks(vec![payload])
+    }
+
+    fn new_chunks(chunks: Vec<Vec<u8>>) -> Arc<Self> {
+        Arc::new(Self { chunks })
     }
 }
 
@@ -69,26 +74,26 @@ impl Fetch for PendingBodyFetch {
         _request: HttpRequest,
         _signal: Option<pi_js_compat::abort::AbortSignal>,
     ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
-        let payload = self.payload.clone();
+        let chunks = self.chunks.clone();
         Box::pin(async {
             Ok(HttpResponse {
                 status: 200,
                 status_text: String::new(),
                 headers: vec![("content-type".to_owned(), "text/event-stream".to_owned())],
-                body: Box::new(PendingBody { payload: Some(payload) }),
+                body: Box::new(PendingBody { chunks: chunks.into() }),
             })
         })
     }
 }
 
 struct PendingBody {
-    payload: Option<Vec<u8>>,
+    chunks: VecDeque<Vec<u8>>,
 }
 
 impl HttpBody for PendingBody {
     fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
-        if let Some(payload) = self.payload.take() {
-            return Box::pin(async move { Some(Ok(payload)) });
+        if let Some(chunk) = self.chunks.pop_front() {
+            return Box::pin(async move { Some(Ok(chunk)) });
         }
         Box::pin(async { std::future::pending().await })
     }
@@ -208,6 +213,52 @@ fn decode_body(request: &HttpRequest) -> Value {
 // =============================================================================
 // SSE behavior
 // =============================================================================
+
+#[tokio::test]
+async fn parses_cr_and_mixed_crlf_sse_before_eof_and_flushes_final_frame() {
+    let created = json!({"type":"response.created","response":{"id":"resp_1"}});
+    let completed = json!({"type":"response.completed","response":{
+        "id":"resp_1","status":"completed",
+        "usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}
+    }});
+    let mixed = format!("data: {created}\r\rdata: {completed}\r\n\n");
+    let split = mixed.rfind('\r').expect("mixed delimiter") + 1;
+    let fetch = PendingBodyFetch::new_chunks(vec![
+        mixed[..split].as_bytes().to_vec(),
+        mixed[split..].as_bytes().to_vec(),
+    ]);
+    let mut opts = options(fetch, Transport::Sse);
+    opts.stream.request.timeout_ms = Some(250.0);
+    opts.stream.request.max_retries = Some(0.0);
+    let (_, result) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        collect(stream(model(), context(), opts)),
+    )
+    .await
+    .expect("mixed-ending frame completes while the body stays open");
+    assert_eq!(
+        result.stop_reason,
+        StopReason::Stop,
+        "error message: {}",
+        result
+            .error_message
+            .as_ref()
+            .and_then(|message| message.to_utf8().ok())
+            .unwrap_or_default()
+    );
+
+    let unterminated = text_sse("completed", None).trim_end().to_owned();
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&unterminated])]);
+    let (_, result) = collect(stream(model(), context(), options(fetch, Transport::Sse))).await;
+    assert_eq!(result.stop_reason, StopReason::Stop);
+    assert_eq!(
+        result.content.iter().find_map(|block| match block {
+            pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
+            _ => None,
+        }),
+        Some("Hello".into())
+    );
+}
 
 #[tokio::test]
 async fn streams_sse_text_and_codex_headers() {

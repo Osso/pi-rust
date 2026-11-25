@@ -1602,6 +1602,17 @@ impl SseEventSource {
             })
     }
 
+    fn normalize_line_endings(&mut self, eof: bool) {
+        let held_cr = !eof && self.buffer.ends_with('\r');
+        if held_cr {
+            self.buffer.pop();
+        }
+        self.buffer = self.buffer.replace("\r\n", "\n").replace('\r', "\n");
+        if held_cr {
+            self.buffer.push('\r');
+        }
+    }
+
     async fn read_chunk(&mut self) -> Result<Option<Vec<u8>>, CodexStreamError> {
         let signal = self.signal.clone();
         let body = self.body.as_mut();
@@ -1670,8 +1681,18 @@ impl ResponsesEventSource for SseEventSource {
                     return Ok(None);
                 }
                 match self.read_chunk().await? {
-                    Some(bytes) => self.buffer.push_str(&self.decoder.decode(&bytes)),
-                    None => self.eof = true,
+                    Some(bytes) => {
+                        self.buffer.push_str(&self.decoder.decode(&bytes));
+                        self.normalize_line_endings(false);
+                    }
+                    None => {
+                        self.buffer.push_str(&self.decoder.finish());
+                        self.normalize_line_endings(true);
+                        if !pi_js_compat::string::js_trim(&self.buffer).is_empty() {
+                            self.buffer.push_str("\n\n");
+                        }
+                        self.eof = true;
+                    }
                 }
             }
         })
