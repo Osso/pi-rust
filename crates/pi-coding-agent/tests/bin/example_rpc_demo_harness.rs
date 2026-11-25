@@ -35,7 +35,7 @@ fn rpc_demo_extension_factory(slot: Arc<Mutex<Option<AgentSession>>>) -> Extensi
 }
 
 async fn run_fixture_event(
-    args: JsValue,
+    args: JsString,
     ctx: ExtensionCommandContext,
     session: AgentSession,
 ) -> Result<(), HandlerError> {
