@@ -1069,6 +1069,31 @@ fn merge_compat_properties(base: Option<&JsValue>, overrides: Option<&JsValue>) 
     merged
 }
 
+fn merge_openrouter_routing(base: Option<&JsValue>, overrides: Option<&JsValue>) -> JsObject {
+    let mut merged = merge_compat_properties(base, overrides);
+    let (Some(base), Some(overrides)) = (
+        base.and_then(JsValue::as_object),
+        overrides.and_then(JsValue::as_object),
+    ) else {
+        return merged;
+    };
+
+    for (key, override_value) in js_json::object_entries_lossless(overrides) {
+        let Some(base_value) = base.get(key).and_then(JsValue::as_object) else {
+            continue;
+        };
+        let Some(override_value) = override_value.as_object() else {
+            continue;
+        };
+        let mut nested = base_value.clone();
+        for (nested_key, value) in js_json::object_entries_lossless(override_value) {
+            nested.insert(nested_key.clone(), value.clone());
+        }
+        merged.insert(key.clone(), JsValue::Object(nested));
+    }
+    merged
+}
+
 fn merge_compat(base: Option<&JsValue>, overrides: Option<&JsValue>) -> Option<JsValue> {
     // Frozen282 preserves the base when there is no truthy override. With an
     // override, :286/:292-310 spread both values, even if one is absent.
@@ -1080,7 +1105,12 @@ fn merge_compat(base: Option<&JsValue>, overrides: Option<&JsValue>) -> Option<J
         let base = base.and_then(|base| base.get(key));
         let overrides = overrides.and_then(|overrides| overrides.get(key));
         if base.is_some_and(js_json::is_truthy) || overrides.is_some_and(js_json::is_truthy) {
-            merged.insert(key.into(), JsValue::Object(merge_compat_properties(base, overrides)));
+            let properties = if key == "openRouterRouting" {
+                merge_openrouter_routing(base, overrides)
+            } else {
+                merge_compat_properties(base, overrides)
+            };
+            merged.insert(key.into(), JsValue::Object(properties));
         }
     }
     Some(JsValue::Object(merged))
