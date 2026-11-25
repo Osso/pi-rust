@@ -509,7 +509,7 @@ async fn run_rpc_bash(
     let event = crate::core::extensions::types::UserBashEvent {
         command: command.clone(),
         exclude_from_context: exclude_from_context.unwrap_or(false),
-        cwd: session.session_manager().get_cwd(),
+        cwd: session.session_manager().get_cwd().clone(),
     };
     let event_result = session
         .extension_runner()
