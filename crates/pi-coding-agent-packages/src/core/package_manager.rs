@@ -27,6 +27,7 @@ use pi_js_compat::{
 mod npm_semver;
 use npm_semver::{
     highest_version, installed_version_satisfies, is_exact_npm_version, max_satisfying, node_version_range,
+    version_is_greater,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,7 +42,7 @@ use crate::utils::child_process::node_spawn_error_message;
 use crate::utils::git::{GitSource, parse_git_url};
 use crate::utils::paths::{
     PathInputOptions, canonicalize_path, is_local_path, mark_path_ignored_by_cloud_sync, node_basename, node_dirname,
-    node_join, relative_path, resolve_path,
+    node_join, normalize_path, relative_path, resolve_path,
 };
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::JsString;
@@ -902,12 +903,23 @@ fn matches_any_pattern(file_path: &JsString, patterns: &[JsString], base_dir: &J
     })
 }
 
-fn normalize_exact_pattern(pattern: &JsString) -> JsString {
-    let normalized = pattern
-        .strip_prefix("./")
-        .or_else(|| pattern.strip_prefix(".\\"))
-        .unwrap_or_else(|| pattern.clone());
-    to_posix_path(&normalized)
+fn normalize_patterns(patterns: &[JsString], exact: bool) -> Result<Vec<JsString>, PackageManagerError> {
+    patterns
+        .iter()
+        .map(|pattern| {
+            let pattern = if exact {
+                pattern
+                    .strip_prefix("./")
+                    .or_else(|| pattern.strip_prefix(".\\"))
+                    .unwrap_or_else(|| pattern.clone())
+            } else {
+                pattern.clone()
+            };
+            normalize_path(pattern, &Default::default())
+                .map(|pattern| to_posix_path(&pattern))
+                .map_err(PackageManagerError::from)
+        })
+        .collect()
 }
 
 fn matches_any_exact_pattern(file_path: &JsString, patterns: &[JsString], base_dir: &JsString) -> bool {
@@ -920,16 +932,15 @@ fn matches_any_exact_pattern(file_path: &JsString, patterns: &[JsString], base_d
     let is_skill_file = name == "SKILL.md";
     let parent = is_skill_file.then(|| skill_parent_paths(file_path)).flatten();
 
-    patterns.iter().any(|pattern| {
-        let normalized = normalize_exact_pattern(pattern);
-        if normalized == rel || normalized == file_path_posix {
+    patterns.iter().any(|normalized| {
+        if normalized == &rel || normalized == &file_path_posix {
             return true;
         }
         let Some((parent_dir, parent_dir_posix, _)) = parent.as_ref() else {
             return false;
         };
         let parent_rel = to_posix_path(&relative_path(base_dir, parent_dir).expect("resolved pattern paths"));
-        normalized == parent_rel || normalized == *parent_dir_posix
+        normalized == &parent_rel || normalized == parent_dir_posix
     })
 }
 
@@ -941,16 +952,44 @@ fn get_override_patterns(entries: &[JsString]) -> Vec<JsString> {
         .collect()
 }
 
-fn is_enabled_by_overrides(file_path: &JsString, patterns: &[JsString], base_dir: &JsString) -> bool {
-    let excludes: Vec<JsString> = get_override_patterns(patterns)
+fn normalize_override_patterns(
+    overrides: &[JsString],
+    marker: char,
+    exact: bool,
+) -> Result<Vec<JsString>, PackageManagerError> {
+    let patterns = overrides
         .iter()
-        .filter_map(|pattern| pattern.strip_prefix('!'))
-        .collect();
-    !matches_any_pattern(file_path, &excludes, base_dir)
+        .filter_map(|pattern| pattern.strip_prefix(marker))
+        .map(|pattern| pattern.to_owned())
+        .collect::<Vec<_>>();
+    normalize_patterns(&patterns, exact)
+}
+
+fn is_enabled_by_overrides(
+    file_path: &JsString,
+    patterns: &[JsString],
+    base_dir: &JsString,
+) -> Result<bool, PackageManagerError> {
+    let overrides = get_override_patterns(patterns);
+    let excludes = normalize_override_patterns(&overrides, '!', false)?;
+    let force_includes = normalize_override_patterns(&overrides, '+', true)?;
+    let force_excludes = normalize_override_patterns(&overrides, '-', true)?;
+
+    if matches_any_exact_pattern(file_path, &force_excludes, base_dir) {
+        return Ok(false);
+    }
+    if matches_any_exact_pattern(file_path, &force_includes, base_dir) {
+        return Ok(true);
+    }
+    Ok(!matches_any_pattern(file_path, &excludes, base_dir))
 }
 
 /// Apply include/exclude/force patterns and return the enabled path set.
-fn apply_patterns(all_paths: &[JsString], patterns: &[JsString], base_dir: &JsString) -> HashSet<JsString> {
+fn apply_patterns(
+    all_paths: &[JsString],
+    patterns: &[JsString],
+    base_dir: &JsString,
+) -> Result<HashSet<JsString>, PackageManagerError> {
     let mut includes = Vec::new();
     let mut excludes = Vec::new();
     let mut force_includes = Vec::new();
@@ -966,6 +1005,10 @@ fn apply_patterns(all_paths: &[JsString], patterns: &[JsString], base_dir: &JsSt
             includes.push(pattern.clone());
         }
     }
+    let includes = normalize_patterns(&includes, false)?;
+    let excludes = normalize_patterns(&excludes, false)?;
+    let force_includes = normalize_patterns(&force_includes, true)?;
+    let force_excludes = normalize_patterns(&force_excludes, true)?;
 
     let mut result: Vec<JsString> = if includes.is_empty() {
         all_paths.to_vec()
@@ -993,7 +1036,7 @@ fn apply_patterns(all_paths: &[JsString], patterns: &[JsString], base_dir: &JsSt
         result.retain(|path| !matches_any_exact_pattern(path, &force_excludes, base_dir));
     }
 
-    result.into_iter().collect()
+    Ok(result.into_iter().collect())
 }
 
 /// node-semver `validRange` text for the range forms npm packages use.
@@ -1584,7 +1627,7 @@ impl DefaultPackageManager {
             &source.name
         };
         Ok(match self.get_latest_npm_version(spec, source.range.as_ref()).await {
-            Ok(target) => target != installed_version,
+            Ok(target) => version_is_greater(&target, &installed_version).unwrap_or(true),
             Err(_) => true,
         })
     }
@@ -1759,7 +1802,7 @@ impl DefaultPackageManager {
                         installed_path = self.get_npm_install_path(&npm, *scope)?;
                     }
                     metadata.base_dir = Some(installed_path.clone());
-                    self.collect_package_resources(&installed_path, accumulator, filter, metadata);
+                    self.collect_package_resources(&installed_path, accumulator, filter, metadata)?;
                 }
                 ParsedSource::Git(git) => {
                     let installed_path = self.get_git_install_path(&git, *scope)?;
@@ -1772,7 +1815,7 @@ impl DefaultPackageManager {
                         self.refresh_temporary_git_source(&git, &source_str).await;
                     }
                     metadata.base_dir = Some(installed_path.clone());
-                    self.collect_package_resources(&installed_path, accumulator, filter, metadata);
+                    self.collect_package_resources(&installed_path, accumulator, filter, metadata)?;
                 }
                 ParsedSource::Local(_) => {}
             }
@@ -1794,18 +1837,31 @@ impl DefaultPackageManager {
         };
         if stat.is_file() {
             metadata.base_dir = Some(node_dirname(&resolved));
+            let base_dir = node_dirname(&resolved);
+            let enabled = match filter.and_then(|filter| filter.extensions.as_ref()) {
+                None => true,
+                Some(patterns) => match apply_patterns(std::slice::from_ref(&resolved), patterns, &base_dir) {
+                    Ok(enabled) => !patterns.is_empty() && enabled.contains(&resolved),
+                    // Frozen resolveLocalExtensionSource catches discovery/filter failures.
+                    Err(_) => return Ok(()),
+                },
+            };
             add_resource(
                 accumulator.target(ResourceType::Extensions),
                 &resolved,
                 metadata.clone(),
-                true,
+                enabled,
             );
             return Ok(());
         }
         if stat.is_dir() {
             metadata.base_dir = Some(resolved.clone());
-            let has_resources = self.collect_package_resources(&resolved, accumulator, filter, metadata.clone());
-            if !has_resources {
+            let resources = match self.collect_package_resources(&resolved, accumulator, filter, metadata.clone()) {
+                Ok(resources) => resources,
+                // Frozen resolveLocalExtensionSource catches discovery/filter failures.
+                Err(_) => return Ok(()),
+            };
+            if !resources {
                 add_resource(
                     accumulator.target(ResourceType::Extensions),
                     &resolved,
@@ -1965,7 +2021,7 @@ impl DefaultPackageManager {
             &source.name
         };
         match self.get_latest_npm_version(spec, source.range.as_ref()).await {
-            Ok(target) => target != installed_version,
+            Ok(target) => version_is_greater(&target, &installed_version).unwrap_or(false),
             Err(_) => false,
         }
     }
@@ -2000,8 +2056,9 @@ impl DefaultPackageManager {
         if raw.is_empty() {
             return Err(PackageManagerError::new("Empty response from npm view"));
         }
-        let parsed: JsValue =
-            js_json::parse_lossless(raw).map_err(|error| PackageManagerError::new(error.message().clone()))?;
+        let parsed: JsValue = js_json::parse_lossless(raw).map_err(|error| {
+            PackageManagerError::new(js_format!("Invalid JSON response from npm view: {}", error.message()))
+        })?;
         if let Some(version) = parsed.as_string() {
             return Ok(version.to_owned());
         }
@@ -2656,7 +2713,7 @@ impl DefaultPackageManager {
 
     fn get_npm_install_root(&self, scope: SourceScope, temporary: bool) -> Result<JsString, PackageManagerError> {
         if temporary {
-            return self.get_temporary_dir(&"npm".into(), None);
+            return self.get_temporary_dir(&"npm".into(), None, None);
         }
         if scope == SourceScope::Project {
             self.assert_project_trusted_for_scope(scope)?;
@@ -2725,7 +2782,7 @@ impl DefaultPackageManager {
         scope: SourceScope,
     ) -> Result<JsString, PackageManagerError> {
         if scope == SourceScope::Temporary {
-            let root = self.get_temporary_dir(&"npm".into(), None)?;
+            let root = self.get_temporary_dir(&"npm".into(), None, None)?;
             return Ok(node_join(node_join(&root, "node_modules"), &source.name).clone());
         }
         if scope == SourceScope::Project {
@@ -2763,7 +2820,11 @@ impl DefaultPackageManager {
 
     fn get_git_install_path(&self, source: &GitSource, scope: SourceScope) -> Result<JsString, PackageManagerError> {
         if scope == SourceScope::Temporary {
-            return self.get_temporary_dir(&js_format!("git-{}", source.host), Some(&source.path));
+            return self.get_temporary_dir(
+                &js_format!("git-{}", source.host),
+                Some(&source.path),
+                source.reference.as_ref(),
+            );
         }
         let install_root = self
             .get_git_install_root(scope)?
@@ -2784,14 +2845,25 @@ impl DefaultPackageManager {
         Ok(Some(node_join(&self.agent_dir, "git")))
     }
 
-    fn get_temporary_dir(&self, prefix: &JsString, suffix: Option<&JsString>) -> Result<JsString, PackageManagerError> {
+    fn get_temporary_dir(
+        &self,
+        prefix: &JsString,
+        suffix: Option<&JsString>,
+        reference: Option<&JsString>,
+    ) -> Result<JsString, PackageManagerError> {
         let temp_folder = get_extension_temp_folder(&self.agent_dir)?;
         let root = self.resolve_managed_path(&temp_folder, &[prefix])?;
+        let suffix = suffix.cloned().unwrap_or_default();
+        let reference = reference.filter(|reference| !reference.is_empty());
+        let hash_input = match reference {
+            Some(reference) => js_format!("{}-{}@{}", prefix, suffix, reference),
+            None => js_format!("{}-{}", prefix, suffix),
+        };
         let mut hasher = Sha256::new();
-        hasher.update(encode_node_utf8(&js_format!("{}-{}", prefix, suffix.cloned().unwrap_or_default())).as_bytes());
+        hasher.update(encode_node_utf8(&hash_input).as_bytes());
         let hash = JsString::from(format!("{:x}", hasher.finalize()));
         let hash = hash.slice(0, 8);
-        self.resolve_managed_path(&root, &[&hash, &suffix.cloned().unwrap_or_default()])
+        self.resolve_managed_path(&root, &[&hash, &suffix])
     }
 
     fn resolve_managed_path(&self, root: &JsString, parts: &[&JsString]) -> Result<JsString, PackageManagerError> {
@@ -2832,17 +2904,17 @@ impl DefaultPackageManager {
         accumulator: &mut ResourceAccumulator,
         filter: Option<&PackageFilter>,
         metadata: PathMetadata,
-    ) -> bool {
+    ) -> Result<bool, PackageManagerError> {
         if let Some(filter) = filter {
             for resource_type in ResourceType::ALL {
                 let patterns = filter_patterns(filter, resource_type);
                 if let Some(patterns) = patterns {
-                    self.apply_package_filter(package_root, patterns, resource_type, accumulator, &metadata);
+                    self.apply_package_filter(package_root, patterns, resource_type, accumulator, &metadata)?;
                 } else {
-                    self.collect_default_resources(package_root, resource_type, accumulator, &metadata);
+                    self.collect_default_resources(package_root, resource_type, accumulator, &metadata)?;
                 }
             }
-            return true;
+            return Ok(true);
         }
 
         if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
@@ -2853,9 +2925,9 @@ impl DefaultPackageManager {
                     resource_type,
                     accumulator,
                     &metadata,
-                );
+                )?;
             }
-            return true;
+            return Ok(true);
         }
 
         let mut has_any_dir = false;
@@ -2868,7 +2940,7 @@ impl DefaultPackageManager {
                 has_any_dir = true;
             }
         }
-        has_any_dir
+        Ok(has_any_dir)
     }
 
     fn collect_default_resources(
@@ -2877,14 +2949,16 @@ impl DefaultPackageManager {
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
-    ) {
-        let manifest = read_pi_manifest(&node_join(package_root, "package.json"));
-        if let Some(entries) = manifest
-            .as_ref()
-            .and_then(|manifest| resource_type.manifest_entries(manifest))
-        {
-            self.add_manifest_entries(Some(entries), package_root, resource_type, accumulator, metadata);
-            return;
+    ) -> Result<(), PackageManagerError> {
+        if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
+            self.add_manifest_entries(
+                resource_type.manifest_entries(&manifest),
+                package_root,
+                resource_type,
+                accumulator,
+                metadata,
+            )?;
+            return Ok(());
         }
         let dir = node_join(package_root, resource_type.directory_name());
         if path_exists(&dir) {
@@ -2892,6 +2966,7 @@ impl DefaultPackageManager {
                 add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
             }
         }
+        Ok(())
     }
 
     fn apply_package_filter(
@@ -2901,15 +2976,15 @@ impl DefaultPackageManager {
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
-    ) {
-        let all_files = self.collect_manifest_files(package_root, resource_type);
+    ) -> Result<(), PackageManagerError> {
+        let all_files = self.collect_manifest_files(package_root, resource_type)?;
         if user_patterns.is_empty() {
             for file in &all_files {
                 add_resource(accumulator.target(resource_type), file, metadata.clone(), false);
             }
-            return;
+            return Ok(());
         }
-        let enabled_by_user = apply_patterns(&all_files, user_patterns, package_root);
+        let enabled_by_user = apply_patterns(&all_files, user_patterns, package_root)?;
         for file in &all_files {
             add_resource(
                 accumulator.target(resource_type),
@@ -2918,29 +2993,31 @@ impl DefaultPackageManager {
                 enabled_by_user.contains(file),
             );
         }
+        Ok(())
     }
 
-    fn collect_manifest_files(&self, package_root: &JsString, resource_type: ResourceType) -> Vec<JsString> {
-        let manifest = read_pi_manifest(&node_join(package_root, "package.json"));
-        if let Some(entries) = manifest
-            .as_ref()
-            .and_then(|manifest| resource_type.manifest_entries(manifest))
-            .filter(|entries| !entries.is_empty())
-        {
+    fn collect_manifest_files(
+        &self,
+        package_root: &JsString,
+        resource_type: ResourceType,
+    ) -> Result<Vec<JsString>, PackageManagerError> {
+        if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
+            let empty = Vec::new();
+            let entries = resource_type.manifest_entries(&manifest).unwrap_or(&empty);
             let all_files = self.collect_files_from_manifest_entries(entries, package_root, resource_type);
             let manifest_patterns = get_override_patterns(entries);
             if manifest_patterns.is_empty() {
-                return all_files;
+                return Ok(all_files);
             }
-            let enabled = apply_patterns(&all_files, &manifest_patterns, package_root);
-            return all_files.into_iter().filter(|file| enabled.contains(file)).collect();
+            let enabled = apply_patterns(&all_files, &manifest_patterns, package_root)?;
+            return Ok(all_files.into_iter().filter(|file| enabled.contains(file)).collect());
         }
 
         let convention_dir = node_join(package_root, resource_type.directory_name());
         if !path_exists(&convention_dir) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        collect_resource_files(&convention_dir, resource_type)
+        Ok(collect_resource_files(&convention_dir, resource_type))
     }
 
     fn add_manifest_entries(
@@ -2950,18 +3027,19 @@ impl DefaultPackageManager {
         resource_type: ResourceType,
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
-    ) {
+    ) -> Result<(), PackageManagerError> {
         let Some(entries) = entries else {
-            return;
+            return Ok(());
         };
         let all_files = self.collect_files_from_manifest_entries(entries, root, resource_type);
         let patterns = get_override_patterns(entries);
-        let enabled_paths = apply_patterns(&all_files, &patterns, root);
+        let enabled_paths = apply_patterns(&all_files, &patterns, root)?;
         for file in &all_files {
             if enabled_paths.contains(file) {
                 add_resource(accumulator.target(resource_type), file, metadata.clone(), true);
             }
         }
+        Ok(())
     }
 
     fn collect_files_from_manifest_entries(
@@ -3003,7 +3081,7 @@ impl DefaultPackageManager {
             .map(|entry| resolve_input(entry, base_dir))
             .collect::<Result<_, _>>()?;
         let all_files = self.collect_files_from_paths(&resolved_plain, resource_type);
-        let enabled_paths = apply_patterns(&all_files, &patterns, base_dir);
+        let enabled_paths = apply_patterns(&all_files, &patterns, base_dir)?;
         for file in &all_files {
             add_resource(
                 accumulator.target(resource_type),
@@ -3069,7 +3147,7 @@ impl DefaultPackageManager {
                 &project_metadata,
                 &project_settings.extensions,
                 project_base_dir,
-            );
+            )?;
             self.add_resources(
                 accumulator,
                 ResourceType::Skills,
@@ -3077,7 +3155,7 @@ impl DefaultPackageManager {
                 &project_metadata,
                 &project_settings.skills,
                 project_base_dir,
-            );
+            )?;
         }
 
         for agents_skills_dir in &project_agents_skill_dirs {
@@ -3093,7 +3171,7 @@ impl DefaultPackageManager {
                 &metadata,
                 &project_settings.skills,
                 &agents_base_dir,
-            );
+            )?;
         }
 
         for tool_skills_dir in &project_tool_skill_dirs {
@@ -3109,7 +3187,7 @@ impl DefaultPackageManager {
                 &metadata,
                 &project_settings.skills,
                 &tool_base_dir,
-            );
+            )?;
         }
 
         if project_trusted {
@@ -3120,7 +3198,7 @@ impl DefaultPackageManager {
                 &project_metadata,
                 &project_settings.prompts,
                 project_base_dir,
-            );
+            )?;
             self.add_resources(
                 accumulator,
                 ResourceType::Themes,
@@ -3128,7 +3206,7 @@ impl DefaultPackageManager {
                 &project_metadata,
                 &project_settings.themes,
                 project_base_dir,
-            );
+            )?;
         }
 
         self.add_resources(
@@ -3138,7 +3216,7 @@ impl DefaultPackageManager {
             &user_metadata,
             &global_settings.extensions,
             global_base_dir,
-        );
+        )?;
         self.add_resources(
             accumulator,
             ResourceType::Skills,
@@ -3146,7 +3224,7 @@ impl DefaultPackageManager {
             &user_metadata,
             &global_settings.skills,
             global_base_dir,
-        );
+        )?;
 
         let user_agents_base_dir = node_dirname(&user_agents_skills_dir);
         let agents_metadata = PathMetadata {
@@ -3160,7 +3238,7 @@ impl DefaultPackageManager {
             &agents_metadata,
             &global_settings.skills,
             &user_agents_base_dir,
-        );
+        )?;
 
         self.add_resources(
             accumulator,
@@ -3169,7 +3247,7 @@ impl DefaultPackageManager {
             &user_metadata,
             &global_settings.prompts,
             global_base_dir,
-        );
+        )?;
         self.add_resources(
             accumulator,
             ResourceType::Themes,
@@ -3177,7 +3255,7 @@ impl DefaultPackageManager {
             &user_metadata,
             &global_settings.themes,
             global_base_dir,
-        );
+        )?;
         Ok(())
     }
 
@@ -3189,11 +3267,12 @@ impl DefaultPackageManager {
         metadata: &PathMetadata,
         overrides: &[JsString],
         base_dir: &JsString,
-    ) {
+    ) -> Result<(), PackageManagerError> {
         for path in paths {
-            let enabled = is_enabled_by_overrides(&path, overrides, base_dir);
+            let enabled = is_enabled_by_overrides(&path, overrides, base_dir)?;
             add_resource(accumulator.target(resource_type), &path, metadata.clone(), enabled);
         }
+        Ok(())
     }
 
     fn collect_files_from_paths(&self, paths: &[JsString], resource_type: ResourceType) -> Vec<JsString> {

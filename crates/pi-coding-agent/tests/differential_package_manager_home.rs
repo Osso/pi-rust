@@ -163,6 +163,93 @@ async fn package_home_child() {
     println!("RESULT:{value}");
 }
 
+#[test]
+fn top_level_skill_patterns_expand_home_in_exclusions_and_exact_overrides() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().join("home");
+    let cwd = directory.path().join("project");
+    let agent = directory.path().join("agent");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&agent).unwrap();
+    for name in ["keep", "glob-excluded", "exact-excluded"] {
+        let skill = home.join("extra/skills").join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name}\n---\n"),
+        )
+        .unwrap();
+    }
+    let patterns = vec![
+        "~/extra/skills".to_owned(),
+        "!~/extra/skills/glob-*".to_owned(),
+        "-~/extra/skills/exact-excluded".to_owned(),
+    ];
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "package-manager-oracle.ts",
+        "packages/coding-agent/src/core/package-manager.ts",
+        &[("HOME", home.as_os_str().to_owned())],
+    );
+    let expected: Value = source.request(&json!({
+        "id":"home-patterns",
+        "operation":"resolve",
+        "scenario":{
+            "cwd":cwd,
+            "agentDir":agent,
+            "global":{"skills":patterns},
+            "trusted":false
+        }
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "home_pattern_child", "--nocapture"])
+        .env("HOME", &home)
+        .env("PI_TEST_PACKAGE_CWD", &cwd)
+        .env("PI_TEST_PACKAGE_AGENT", &agent)
+        .env("PI_OFFLINE", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let actual: Value =
+        serde_json::from_str(stdout.lines().find_map(|line| line.strip_prefix("RESULT:")).unwrap()).unwrap();
+    assert_eq!(actual, expected["output"]["resolved"]);
+    let skills = actual["skills"].as_array().unwrap();
+    assert!(
+        skills
+            .iter()
+            .any(|skill| { skill["enabled"] == true && skill["path"].as_str().unwrap().ends_with("keep/SKILL.md") })
+    );
+    for name in ["glob-excluded", "exact-excluded"] {
+        assert!(skills.iter().any(|skill| {
+            skill["enabled"] == false && skill["path"].as_str().unwrap().ends_with(&format!("{name}/SKILL.md"))
+        }));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "isolated HOME pattern child"]
+async fn home_pattern_child() {
+    let mut values = Settings::new();
+    values.insert(
+        "skills".into(),
+        pi_js_compat::js_json!([
+            "~/extra/skills",
+            "!~/extra/skills/glob-*",
+            "-~/extra/skills/exact-excluded"
+        ]),
+    );
+    let settings = SettingsManager::in_memory(values, SettingsManagerCreateOptions::default());
+    let manager = DefaultPackageManager::new(
+        &std::env::var("PI_TEST_PACKAGE_CWD").unwrap().into(),
+        &std::env::var("PI_TEST_PACKAGE_AGENT").unwrap().into(),
+        Arc::new(SettingsManagerStore::new(settings)),
+    )
+    .unwrap();
+    let resolved = manager.resolve(None).await.unwrap();
+    println!("RESULT:{}", json!(resolved));
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
