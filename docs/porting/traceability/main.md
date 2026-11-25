@@ -1,9 +1,21 @@
 # Coding-agent main
 
-Frozen: `packages/coding-agent/src/main.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (1,420 lines).
+Frozen: `packages/coding-agent/src/main.ts` at `258073c32` (1,420 lines).
 Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
-**Done at the user-observable parity bar (2026-10-25).** Whole-module audit and existing tests, with native regressions for discrepancies; no new main differential or proof matrix. [Contracts](../../specs/main-startup.md), [session cwd](../../specs/session-cwd.md), [HTTP authority](http-dispatcher.md).
+**Baseline audit:** parity with `4f9e6f8a4` was established on 2026-10-25. [Contracts](../../specs/main-startup.md), [session cwd](../../specs/session-cwd.md), [HTTP authority](http-dispatcher.md).
+
+## Re-pin audit — 258073c32
+
+The implementation below is present. Focused proof is pending; do not treat the row as complete until the logged tests pass.
+
+| Pinned source delta | Rust mapping | Proof status |
+| --- | --- | --- |
+| Register `claude-bridge`, `exit-command`, `periodic-checks`, `supervisor-session`, and `t3-code` in source order. | `FIRST_PARTY_EXTENSION_NAMES`, `create_first_party_extension_factories`, and `register_small_extensions`; Claude Bridge uses the existing native implementation with the package source path. | Pending: `tests/main.rs` factory load and `tests/bundled_extensions_commands.rs` registry behavior. |
+| Require `--model` when a nonempty `--provider` is set; read `--offline` from parsed options; resolve initial file arguments from the selected startup `cwd`. | `build_session_options`, `offline_argument_is_enabled`, and `prepare_initial_message`. | Pending: main-process differential, option/argument unit tests, and file-argument working-directory test. |
+| Report runtime diagnostics once before `--list-models` and mode dispatch; report a recovered-model fallback as a warning, and pass the no-model message to interactive login guidance only. | `take_unreported_diagnostics`, `write_diagnostics_to_stderr`, `model_fallback_diagnostic`, and `interactive_model_fallback_message`. | Pending: catalog-startup differential and focused fallback tests. |
+| Allow an external-alias-shaped argument when its resolved filesystem path exists; keep missing aliases read-only and rejected. | `cli/export_terminal.rs` resolves the candidate before applying the alias rejection. | Pending: `tests/export_terminal.rs` existing/missing path tests. |
+| Preserve the already-matched startup session ID for incoming control claims, main rules scope, trust fallback, empty model-scope result, API-key unauthenticated scope, and restart event. | Existing Rust startup and runtime code. Interactive live child lookup uses `multi_agent_runtime_handles`, and cancellation binds to the owner session ID. | Existing behavior remains unchanged; no `interactive-mode.ts` algorithms were added in this row. |
 
 ## Exports
 

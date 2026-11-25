@@ -229,7 +229,7 @@ fn terminal_export_id_directory_precedence_and_compacted_projection_match_frozen
 }
 
 #[test]
-fn terminal_export_missing_id_and_external_alias_do_not_create_state() {
+fn terminal_export_missing_id_and_missing_external_alias_do_not_create_state() {
     let root = tempfile::tempdir().unwrap();
     for (session, code, message) in [
         (
@@ -249,4 +249,30 @@ fn terminal_export_missing_id_and_external_alias_do_not_create_state() {
         assert_eq!(String::from_utf8(output.stderr).unwrap(), message);
     }
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn terminal_export_allows_an_existing_path_that_matches_an_external_alias() {
+    let root = tempfile::tempdir().unwrap();
+    let alias_path = root.path().join("claude/abc");
+    std::fs::create_dir_all(alias_path.parent().unwrap()).unwrap();
+    let header = json!({"type":"session","version":3,"id":"11111111-1111-4111-8111-111111111111","timestamp":"2026-01-01T00:00:00.000Z","cwd":root.path()});
+    let message = json!({"type":"message","id":"first","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"Alias path history","timestamp":1}});
+    std::fs::write(&alias_path, format!("{header}\n{message}\n")).unwrap();
+
+    let output = run_export(
+        root.path(),
+        &["--export-terminal", "claude/abc", "--export-columns", "80"],
+    );
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    assert!(String::from_utf8(output.stdout).unwrap().contains("Alias path history"));
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(alias_path.parent().unwrap()).unwrap().count(), 1);
 }

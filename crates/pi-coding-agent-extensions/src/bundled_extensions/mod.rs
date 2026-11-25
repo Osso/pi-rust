@@ -194,6 +194,13 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
             Box::pin(async move { result })
         }),
     );
+    registry.register(
+        "<first-party:periodic-checks>",
+        Arc::new(|pi| {
+            let result = periodic_checks::periodic_checks_extension(pi);
+            Box::pin(async move { result })
+        }),
+    );
     let supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions {
         fetch: options.fetch.clone().unwrap_or_else(pi_ai::http::default_fetch),
         ..Default::default()

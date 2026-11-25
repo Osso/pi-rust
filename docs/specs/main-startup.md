@@ -1,6 +1,6 @@
 # Main startup
 
-The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `4f9e6f8a4`. [Module audit](../porting/traceability/main.md).
+The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32`. [Module audit](../porting/traceability/main.md).
 
 ## What it must do
 
@@ -11,6 +11,9 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `4f9e6f8a4
 
 - [x] Interactive main startup and package commands present the real trust selector and persist the selected decision; UI failures propagate.
 - [x] Select runtime rule directories through the [rules-scope contract](rules-scope.md).
+- [x] Register first-party extensions in pinned order, including `claude-bridge`, `exit-command`, `periodic-checks`, `supervisor-session`, and `t3-code`.
+- [x] Reject a nonempty `--provider` without a nonempty `--model`; resolve file arguments from the startup working directory after worktree selection.
+- [x] Report runtime diagnostics once. Show no-model login guidance only when no model was restored.
 
 ## How it works
 
@@ -22,13 +25,15 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `4f9e6f8a4
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/main.rs`: isolated-process proxy and recreated-runtime credential tests.
-- `crates/pi-coding-agent/tests/main_process.rs`: configured Supervisor scope in the actual CLI provider request.
+- `crates/pi-coding-agent/tests/main.rs`: startup helper, model-option, factory-load, proxy and recreated-runtime tests.
+- `crates/pi-coding-agent/tests/main_process.rs`: provider-without-model differential and configured Supervisor scope in the actual CLI provider request.
+- `crates/pi-coding-agent/tests/differential_catalog_startup.rs`: runtime diagnostics printed before model-list output.
+- `crates/pi-coding-agent/tests/export_terminal.rs`: existing paths take precedence over external session aliases.
 - `crates/pi-coding-agent/tests/differential_migrations.rs`: frozen/native auth-write failure and retry.
 
 ## Known gaps (current cycle)
 
-No open realistic-input item; final integration verification belongs to the parent.
+No known behavior gap remains in the pinned main.ts delta; focused proof is tracked in the main trace. Final integration verification belongs to the parent.
 
 ## Out of scope
 
