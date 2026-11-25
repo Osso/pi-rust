@@ -127,7 +127,7 @@ Theme RGB-to-256 gray rounding now uses shared `pi_js_compat::number::math_round
 
 RED logs `theme-discovery-red.log` (empty name), `theme-sourcepath-red.log` (empty sourcePath), `theme-enumeration-red.log` (indexed key order), `theme-adapters-red.log` (Markdown strikethrough wrongly required initialized theme). GREEN `theme-final-focused-green.log` covers complete updated API/discovery corpora. Style methods, Bash border and all adapter callbacks now execute against raw text and live theme swaps, not merely construction. `theme-existing-regressions.log`:19 passed +12 child-probe entries for existing source/native/error/controller suites; discovery also reran affected native theme cases8/8 in `theme-discovery-green.log`.
 
-Whole-module row is done; parent owns final clippy/readability/independent/workspace gates. No watcher or RGB numeric-domain gap remains.
+Whole-module row is done. Current check, focused Clippy, and differential proofs are recorded in [interactive-mode verification](interactive-mode.md#current-verification-after-master-ea2568ed7). `rust-code-analysis-cli` is unavailable; the changed Rust lines received a manual readability audit. No watcher or RGB numeric-domain gap remains.
 
 ## Native ThemeError values
 
