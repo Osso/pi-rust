@@ -2,7 +2,10 @@ use pi_js_compat::{
     js_json as json,
     js_json::{JsString, JsValue as Value, encode_node_utf8},
 };
-use pi_orchestrator::{ipc::protocol::encode_message, storage::Storage};
+use pi_orchestrator::{
+    ipc::protocol::{encode_message, parse_request_line, parse_response_line, parse_rpc_client_message},
+    storage::Storage,
+};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -75,6 +78,57 @@ fn frozen_protocol_storage_bidirectional_file_bytes() {
     store.delete_machine().unwrap();
     store.delete_machine().unwrap();
     assert!(store.load_machine().unwrap().is_none());
+}
+
+fn capture_protocol_parse(result: Result<Value, JsString>) -> Value {
+    match result {
+        Ok(value) => json!({"ok":true,"value":value}),
+        Err(error) => json!({"ok":false,"error":error}),
+    }
+}
+
+#[test]
+fn frozen_protocol_parser_shape_validation_matches_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = json!({
+        "requests":[
+            r#"{"type":"list"}"#,
+            "{}",
+            r#"{"type":""}"#,
+            r#"{"type":1}"#,
+            "[]",
+            "null",
+            "{"
+        ],
+        "responses":[
+            r#"{"type":"list_result","ok":true}"#,
+            r#"{"type":"error","ok":false}"#,
+            "{}",
+            r#"{"type":"","ok":true}"#,
+            r#"{"type":"error","ok":"false"}"#,
+            "[]",
+            "{"
+        ],
+        "rpcClient":[
+            r#"{"type":"get_state"}"#,
+            r#"{"type":"extension_ui_response"}"#,
+            "{}",
+            r#"{"type":""}"#,
+            r#"{"type":1}"#,
+            "[]",
+            "{"
+        ]
+    });
+    let expected = oracle(
+        json!({"op":"protocol_validation_matrix","cases":cases.clone()}),
+        dir.path(),
+    );
+    let actual = json!({
+        "requests":cases["requests"].as_array().unwrap().iter().map(|line| capture_protocol_parse(parse_request_line(line.as_string().unwrap()))).collect::<Vec<_>>(),
+        "responses":cases["responses"].as_array().unwrap().iter().map(|line| capture_protocol_parse(parse_response_line(line.as_string().unwrap()))).collect::<Vec<_>>(),
+        "rpcClient":cases["rpcClient"].as_array().unwrap().iter().map(|line| capture_protocol_parse(parse_rpc_client_message(line.as_string().unwrap()))).collect::<Vec<_>>()
+    });
+    assert_eq!(actual, expected);
 }
 
 fn write_storage_fixture(path: &Path, contents: &Value) {

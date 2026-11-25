@@ -8,6 +8,7 @@ use pi_orchestrator::ipc::{
     server::{IpcRequestHandler, OnMessage, RpcStream, start_ipc_server},
 };
 use std::sync::Arc;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 struct Handler;
 impl IpcRequestHandler for Handler {
     fn handle(&self, request: Value) -> BoxFuture<'_, Result<Value, JsString>> {
@@ -32,6 +33,21 @@ impl RpcStream for Stream {
         })
     }
     fn close(&self) {}
+}
+struct EchoHandler;
+impl IpcRequestHandler for EchoHandler {
+    fn handle(&self, request: Value) -> BoxFuture<'_, Result<Value, JsString>> {
+        Box::pin(async move {
+            Ok(if request["type"] == json!("rpc_stream") {
+                json!({"type":"rpc_ready","ok":true,"instance":{"id":"i"}})
+            } else {
+                request
+            })
+        })
+    }
+    fn open_rpc_stream(&self, _id: &JsString, on_message: OnMessage) -> Option<Arc<dyn RpcStream>> {
+        Some(Arc::new(Stream(on_message)))
+    }
 }
 #[tokio::test]
 async fn fragmented_jsonl_and_live_socket_rejection() {
@@ -114,6 +130,128 @@ fn peer(dir: &std::path::Path, mode: &str) -> tokio::process::Command {
         .kill_on_drop(true);
     command
 }
+async fn write_split_utf8_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &str) {
+    let split = frame.find('é').expect("frame contains é") + 1;
+    writer.write_all(&frame.as_bytes()[..split]).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    writer.write_all(&frame.as_bytes()[split..]).await.unwrap();
+}
+
+async fn send_split_initial_frame(path: &std::path::Path, frame: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut socket = tokio::net::UnixStream::connect(path).await.unwrap();
+    write_split_utf8_frame(&mut socket, frame).await;
+    socket.shutdown().await.unwrap();
+    let mut output = Vec::new();
+    socket.read_to_end(&mut output).await.unwrap();
+    String::from_utf8(output).unwrap()
+}
+
+async fn send_split_stream_frame(path: &std::path::Path, frame: &str) -> String {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let socket = tokio::net::UnixStream::connect(path).await.unwrap();
+    let (read, mut write) = socket.into_split();
+    let mut reader = BufReader::new(read);
+    let mut output = String::new();
+    let mut line = String::new();
+    write
+        .write_all(b"{\"type\":\"rpc_stream\",\"instanceId\":\"i\"}\n")
+        .await
+        .unwrap();
+    reader.read_line(&mut line).await.unwrap();
+    output.push_str(&line);
+    write_split_utf8_frame(&mut write, frame).await;
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    output.push_str(&line);
+    output
+}
+
+fn spawn_split_response_peer(path: &std::path::Path) -> tokio::task::JoinHandle<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let listener = tokio::net::UnixListener::bind(path).unwrap();
+    tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, mut write) = socket.into_split();
+        let mut reader = BufReader::new(read);
+        let mut request = String::new();
+        reader.read_line(&mut request).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&request).unwrap(),
+            json!({"type":"status","instanceId":"a"})
+        );
+        write_split_utf8_frame(
+            &mut write,
+            "{\"type\":\"status_result\",\"ok\":true,\"instance\":{\"id\":\"a\",\"cwd\":\"/tmp\",\"status\":\"online\",\"label\":\"café\"}}\n",
+        )
+        .await;
+    })
+}
+
+#[tokio::test]
+async fn split_utf8_server_frames_match_frozen_peer() {
+    use tokio::io::AsyncBufReadExt;
+    let initial = "{\"type\":\"list\",\"label\":\"café\"}\n";
+    let stream_request = "{\"type\":\"get_state\",\"id\":\"café\"}\n";
+    let source_dir = tempfile::tempdir().unwrap();
+    let source_path = source_dir.path().join("orchestrator.sock");
+    let mut source = peer(source_dir.path(), "server-echo").spawn().unwrap();
+    let mut ready = String::new();
+    tokio::io::BufReader::new(source.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .await
+        .unwrap();
+    assert_eq!(ready, "ready\n");
+    let frozen_initial = send_split_initial_frame(&source_path, initial).await;
+    let frozen_stream = send_split_stream_frame(&source_path, stream_request).await;
+    source.kill().await.unwrap();
+    source.wait().await.unwrap();
+
+    let native_dir = tempfile::tempdir().unwrap();
+    let native_path = native_dir.path().join("orchestrator.sock");
+    let server = start_ipc_server(
+        &JsString::from(native_path.to_str().expect("utf-8 test path")),
+        Arc::new(EchoHandler),
+    )
+    .await
+    .unwrap();
+    assert_eq!(send_split_initial_frame(&native_path, initial).await, frozen_initial);
+    assert_eq!(
+        send_split_stream_frame(&native_path, stream_request).await,
+        frozen_stream
+    );
+    server.close().await;
+}
+
+#[tokio::test]
+async fn split_utf8_client_response_matches_frozen_peer() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let source_path = source_dir.path().join("orchestrator.sock");
+    let source_writer = spawn_split_response_peer(&source_path);
+    let request = json!({"type":"status","instanceId":"a"});
+    let frozen = peer(source_dir.path(), "client")
+        .arg(pi_js_compat::js_json::stringify_lossless(&request))
+        .output()
+        .await
+        .unwrap();
+    source_writer.await.unwrap();
+    assert!(frozen.status.success(), "{}", String::from_utf8_lossy(&frozen.stderr));
+    let frozen: Value = serde_json::from_slice(&frozen.stdout).unwrap();
+
+    let native_dir = tempfile::tempdir().unwrap();
+    let native_path = native_dir.path().join("orchestrator.sock");
+    let native_writer = spawn_split_response_peer(&native_path);
+    let native = send_ipc_request(
+        &JsString::from(native_path.to_str().expect("utf-8 test path")),
+        &request,
+    )
+    .await
+    .unwrap();
+    native_writer.await.unwrap();
+    assert_eq!(native, frozen);
+    assert_eq!(native["instance"]["label"], json!("café"));
+}
+
 #[tokio::test]
 async fn frozen_ts_client_to_rust_server() {
     let dir = tempfile::tempdir().unwrap();
@@ -139,7 +277,7 @@ async fn frozen_ts_client_to_rust_server() {
     server.close().await;
 }
 #[tokio::test]
-async fn rust_client_to_frozen_ts_server_pins_approved_coalesced_discrepancy() {
+async fn rust_client_to_frozen_ts_server_drains_coalesced_frames_at_pin() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orchestrator.sock");
@@ -177,13 +315,10 @@ async fn rust_client_to_frozen_ts_server_pins_approved_coalesced_discrepancy() {
             json!({"type":"rpc_ready","ok":true,"instance":{"id":"i"}})
         );
         line.clear();
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(40), reader.read_line(&mut line))
-                .await
-                .is_err()
-        );
-        write.write_all(b"\n").await.unwrap();
-        reader.read_line(&mut line).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), reader.read_line(&mut line))
+            .await
+            .expect("pinned server drains buffered stream commands")
+            .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&line).unwrap(),
             json!({"type":"response","command":"get_state","success":true,"id":"one"})
