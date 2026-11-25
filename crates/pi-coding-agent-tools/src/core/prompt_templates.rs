@@ -214,14 +214,10 @@ fn load_explicit_prompt_path(
         },
     )
     .map_err(|error| error.message().clone())?;
-    let encoded = encode_node_utf8(&path);
-    if !std::path::Path::new(&encoded).exists() {
-        return Ok(LoadPromptTemplatesResult::default());
-    }
-    let metadata = match fs::metadata(&encoded) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            let diagnostic = prompt_warning(pi_js_compat::node_fs::node_fs_error(&error, "stat", &path), &path);
+    let metadata = match read_prompt_metadata(&path) {
+        Ok(Some(metadata)) => metadata,
+        Ok(None) => return Ok(LoadPromptTemplatesResult::default()),
+        Err(diagnostic) => {
             return Ok(LoadPromptTemplatesResult {
                 diagnostics: vec![diagnostic],
                 ..Default::default()
@@ -231,23 +227,40 @@ fn load_explicit_prompt_path(
     if metadata.is_dir() {
         return Ok(load_templates_from_dir(&path, source_info));
     }
-    if !metadata.is_file() || !path.ends_with(".md") {
-        return Ok(LoadPromptTemplatesResult::default());
+    if metadata.is_file() && path.ends_with(".md") {
+        return Ok(load_explicit_prompt_file(&path, source_info));
     }
-    let source = match source_info(&path) {
+    Ok(LoadPromptTemplatesResult::default())
+}
+
+fn read_prompt_metadata(path: &JsString) -> Result<Option<std::fs::Metadata>, ResourceDiagnostic> {
+    let encoded = encode_node_utf8(path);
+    if !std::path::Path::new(&encoded).exists() {
+        return Ok(None);
+    }
+    fs::metadata(&encoded)
+        .map(Some)
+        .map_err(|error| prompt_warning(pi_js_compat::node_fs::node_fs_error(&error, "stat", path), path))
+}
+
+fn load_explicit_prompt_file(
+    path: &JsString,
+    source_info: &dyn Fn(&JsString) -> Result<SourceInfo, JsString>,
+) -> LoadPromptTemplatesResult {
+    let source = match source_info(path) {
         Ok(source) => source,
         Err(message) => {
-            return Ok(LoadPromptTemplatesResult {
-                diagnostics: vec![prompt_warning(message, &path)],
+            return LoadPromptTemplatesResult {
+                diagnostics: vec![prompt_warning(message, path)],
                 ..Default::default()
-            });
+            };
         }
     };
-    let (template, diagnostics) = load_template_from_file(&path, &source);
-    Ok(LoadPromptTemplatesResult {
+    let (template, diagnostics) = load_template_from_file(path, &source);
+    LoadPromptTemplatesResult {
         templates: template.into_iter().collect(),
         diagnostics,
-    })
+    }
 }
 
 fn is_under_path(target: &JsString, root: &JsString) -> bool {
