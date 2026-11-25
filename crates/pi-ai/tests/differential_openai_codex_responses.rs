@@ -2137,8 +2137,10 @@ async fn response_and_retry_raw_rejections_follow_frozen_catch_boundaries() {
             assert_eq!(events, expected["output"]["events"], "{boundary}/{raw}");
             assert_eq!(result, expected["output"]["result"], "{boundary}/{raw}");
             let mut actual_retries = JsValue::Array(retries.lock().unwrap().clone());
+            let mut expected_retries = expected["output"]["retries"].clone();
             normalize_common_pin_retry_attempts_lossless(&mut actual_retries);
-            assert_eq!(actual_retries, expected["output"]["retries"], "{boundary}/{raw}");
+            normalize_common_pin_retry_attempts_lossless(&mut expected_retries);
+            assert_eq!(actual_retries, expected_retries, "{boundary}/{raw}");
             assert_eq!(
                 JsValue::from(json!(*responses.lock().unwrap())),
                 expected["output"]["responseStatuses"],
