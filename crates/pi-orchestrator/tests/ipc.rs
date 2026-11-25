@@ -49,6 +49,51 @@ impl IpcRequestHandler for EchoHandler {
         Some(Arc::new(Stream(on_message)))
     }
 }
+struct DialogHandler {
+    answer: Arc<tokio::sync::Notify>,
+}
+struct DialogStream {
+    answer: Arc<tokio::sync::Notify>,
+    on_message: OnMessage,
+}
+impl RpcStream for DialogStream {
+    fn handle_request(&self, request: Value) -> BoxFuture<'_, Result<(), JsString>> {
+        Box::pin(async move {
+            if request["type"] == json!("new_session") {
+                (self.on_message)(json!({"type":"dialog_waiting"}));
+                self.answer.notified().await;
+            } else if request["type"] == json!("extension_ui_response") {
+                self.answer.notify_one();
+                return Ok(());
+            }
+            (self.on_message)(json!({
+                "type":"response",
+                "command":request["type"],
+                "success":true,
+                "id":request["id"]
+            }));
+            Ok(())
+        })
+    }
+    fn close(&self) {}
+}
+impl IpcRequestHandler for DialogHandler {
+    fn handle(&self, request: Value) -> BoxFuture<'_, Result<Value, JsString>> {
+        Box::pin(async move {
+            Ok(if request["type"] == json!("rpc_stream") {
+                json!({"type":"rpc_ready","ok":true,"instance":{"id":"i"}})
+            } else {
+                json!({"type":"list_result","ok":true,"instances":[]})
+            })
+        })
+    }
+    fn open_rpc_stream(&self, _id: &JsString, on_message: OnMessage) -> Option<Arc<dyn RpcStream>> {
+        Some(Arc::new(DialogStream {
+            answer: self.answer.clone(),
+            on_message,
+        }))
+    }
+}
 #[tokio::test]
 async fn fragmented_jsonl_and_live_socket_rejection() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -109,6 +154,65 @@ async fn fragmented_jsonl_and_live_socket_rejection() {
     drop(write);
     drop(reader);
     server.close().await;
+}
+
+async fn observe_dialog_queue(path: &std::path::Path) -> Vec<Value> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let socket = tokio::net::UnixStream::connect(path).await.unwrap();
+    let (read, mut write) = socket.into_split();
+    let mut reader = BufReader::new(read);
+    let mut frames = Vec::new();
+    let mut line = String::new();
+    write
+        .write_all(b"{\"type\":\"rpc_stream\",\"instanceId\":\"i\"}\n")
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    frames.push(serde_json::from_str::<Value>(&line).unwrap());
+    assert_eq!(frames[0]["type"], json!("rpc_ready"));
+
+    write
+        .write_all(b"{\"type\":\"new_session\",\"id\":\"first\"}\n")
+        .await
+        .unwrap();
+    line.clear();
+    tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    frames.push(serde_json::from_str::<Value>(&line).unwrap());
+    assert_eq!(frames[1]["type"], json!("dialog_waiting"));
+
+    write
+        .write_all(b"[]\n{\"type\":\"get_state\",\"id\":\"queued\"}\n")
+        .await
+        .unwrap();
+    line.clear();
+    tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line))
+        .await
+        .expect("parser error must not wait for the pending command")
+        .unwrap();
+    frames.push(serde_json::from_str::<Value>(&line).unwrap());
+    assert_eq!(frames[2]["type"], json!("error"));
+
+    write
+        .write_all(b"{\"type\":\"extension_ui_response\",\"id\":\"dialog\"}\n")
+        .await
+        .unwrap();
+    for expected_id in ["first", "queued"] {
+        line.clear();
+        tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line))
+            .await
+            .expect("UI response must release the queued command")
+            .unwrap();
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], json!(expected_id));
+        frames.push(response);
+    }
+    frames
 }
 
 fn peer(dir: &std::path::Path, mode: &str) -> tokio::process::Command {
@@ -220,6 +324,34 @@ async fn split_utf8_server_frames_match_frozen_peer() {
         send_split_stream_frame(&native_path, stream_request).await,
         frozen_stream
     );
+    server.close().await;
+}
+
+#[tokio::test]
+async fn malformed_rpc_errors_and_dialog_answers_bypass_pending_commands() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let source_path = source_dir.path().join("orchestrator.sock");
+    let mut source = peer(source_dir.path(), "server-dialog").spawn().unwrap();
+    let mut ready = String::new();
+    tokio::io::BufReader::new(source.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .await
+        .unwrap();
+    assert_eq!(ready, "ready\n");
+    let frozen = observe_dialog_queue(&source_path).await;
+    source.kill().await.unwrap();
+    source.wait().await.unwrap();
+
+    let native_dir = tempfile::tempdir().unwrap();
+    let native_path = native_dir.path().join("orchestrator.sock");
+    let handler = Arc::new(DialogHandler {
+        answer: Arc::new(tokio::sync::Notify::new()),
+    });
+    let server = start_ipc_server(&JsString::from(native_path.to_str().expect("utf-8 test path")), handler)
+        .await
+        .unwrap();
+    let native = observe_dialog_queue(&native_path).await;
+    assert_eq!(native, frozen);
     server.close().await;
 }
 

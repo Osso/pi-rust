@@ -11,13 +11,33 @@ if (mode === "client") {
     const handler = async (request) => request.type === "rpc_stream"
         ? { type: "rpc_ready", ok: true, instance: { id: "i" } }
         : mode === "server-echo" ? request : { type: "list_result", ok: true, instances: [] };
-    handler.openRpcStream = (_id, response, event, ui) => ({
-        async handleRequest(request) {
-            if (request.type === "extension_ui_response") return;
-            response({ type: "response", command: request.type, success: true, id: request.id });
-        },
-        close() {},
-    });
+    handler.openRpcStream = (_id, response, event, ui) => {
+        if (mode === "server-dialog") {
+            let releaseDialog;
+            return {
+                async handleRequest(request) {
+                    if (request.type === "new_session") {
+                        event({ type: "dialog_waiting" });
+                        await new Promise((resolve) => {
+                            releaseDialog = resolve;
+                        });
+                    } else if (request.type === "extension_ui_response") {
+                        releaseDialog?.();
+                        return;
+                    }
+                    response({ type: "response", command: request.type, success: true, id: request.id });
+                },
+                close() {},
+            };
+        }
+        return {
+            async handleRequest(request) {
+                if (request.type === "extension_ui_response") return;
+                response({ type: "response", command: request.type, success: true, id: request.id });
+            },
+            close() {},
+        };
+    };
     const server = await startIpcServer(handler);
     process.stdout.write("ready\n");
     process.stdin.resume();
