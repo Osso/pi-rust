@@ -6,7 +6,7 @@
 
 `raw_theme_native.rs` tests native file metadata/registry/get-set, raw variable resolution/errors, and frozen source differential 24 file scenarios: high/low/pair × valid, slash-name error, raw variable validation error, missing reference, partial/invalid surrogate hex channels, circular reference and missing file. Paths themselves contain raw units and map to Node UTF8 only at file IO. Actual theme/controller/chalk/watch modules compile in the isolated harness; settings/source-info/highlighter/config fixtures bound proof to explicit theme files. That initial Q18 harness alone did not establish watcher/controller integration; the current whole-module proofs below supply those boundaries. `/tmp/q18-theme-native-source-green3.log` records GREEN. Parent owns SettingsManager native migration and whole-coding gate.
 
-Source: `packages/coding-agent/src/modes/interactive/theme/theme.ts` (1289 lines). Rust: `crates/pi-coding-agent-tool-support/src/modes/interactive/theme/mod.rs`. JSON asset identity, actual inclusion paths and unresolved schema distribution are mapped separately in [theme assets](theme-assets.md).
+Source: `packages/coding-agent/src/modes/interactive/theme/theme.ts` (1281 lines). Rust: `crates/pi-coding-agent-tool-support/src/modes/interactive/theme/mod.rs`. JSON asset identity, actual inclusion paths and unresolved schema distribution are mapped separately in [theme assets](theme-assets.md).
 
 ## Exported symbols
 
@@ -36,7 +36,6 @@ Source: `packages/coding-agent/src/modes/interactive/theme/theme.ts` (1289 lines
 | `onThemeChange(callback)` | `on_theme_change(Rc<dyn Fn()>)` | `theme_global_probe` |
 | `stopThemeWatcher()` | `stop_theme_watcher()` | real-file watcher cancellation/switch sequence |
 | `getResolvedThemeColors(name?)` | `get_resolved_theme_colors(Option<&str>) -> Result<Vec<(String,String)>>` | `theme_resolved_probe` |
-| `isLightTheme(name?)` | `is_light_theme(Option<&str>)` | `theme_language_probe` |
 | `getThemeExportColors(name?)` | `get_theme_export_colors(Option<&str>) -> ThemeExportColors` | `theme_export_probe` |
 | `highlightCode(code, lang?)` | `highlight_code(&JsString, Option<&HighlightLanguage>) -> Result<Vec<JsString>, Box<NativeNodeError>>` | Named/grammar corpus; prototype-generated rejections retired under approved runtime-oddity exclusion |
 | `getLanguageFromPath(path)` | `get_language_from_path(&JsString) -> Option<HighlightLanguage>` | Explicit named language or None; theme helpers/write sequences; own_key_tables asserts excluded prototype-like names stay absent |
@@ -57,29 +56,38 @@ Former prototype descriptor/error emulation and exclusive differential cases are
 
 | TypeScript branch | Rust branch | Tests |
 |---|---|---|
-| `hexToRgb`: length != 6 / NaN channel | `hex_to_rgb` → `InvalidHexColor` | differential `bad-hex`, extra-color case |
+| `hexToRgb`: validate six ASCII hex digits across the full string | `hex_to_rgb` → `InvalidHexColor` | `differential_theme_api`: signed, partial, and trailing-junk hex inputs reject like the frozen constructor |
 | `rgbTo256` cube/gray distance, `spread < 10` | `rgb_to_256` | differential `dark256`/`full-vars-256` |
 | `fgAnsi`/`bgAnsi`: empty, number, `#`, invalid | same match arms | differential full-vars (empty/0/15/231/232/255) |
-| `resolveVarRefs`: literal, circular, missing, recursion | same | differential `circular`, `missing-var`, `full-vars` alias chain |
+| `resolveVarRefs`: literal, circular, missing, recursion | same | differential `circular`, `missing-var`, `full-vars` alias chain; own `undefined` cannot come from JSON.parse, and the source lookup change leaves inherited-property behavior unchanged |
 | `createTheme` bg key partition | `create_theme` | differential all cases |
 | TypeBox validation (required + union errors, 8-error iterator cap) | `validate_theme_json` + `MAX_VALIDATION_ERRORS` | differential `missing`, `bad-types`, `many-bad`, `required-truncated`, `no-name*` |
 | `assertThemeNameIsValid` (only on parsed files/registration) | `assert_theme_name_is_valid` | differential `slash` |
 | `parseThemeJsonContent` JSON.parse failure | `ThemeError::Parse` with `SyntaxError: <V8 message>` | differential `invalid-json`/`truncated-json`/`trailing-json`/`empty-json` |
 | `getBuiltinThemes` read/parse failure | `ThemeError::Io` (Node fs text) / `ThemeError::Syntax` (raw V8 message, `label()` = `SyntaxError`) | `theme_missing_builtin_probe`, `main_process::{missing,invalid}_builtin_theme_differential` |
+| `loadThemeJson` builtin lookup (`name in` → value check) | same lookup | No runtime delta for ordinary names or inherited properties; builtins remain JSON-loaded objects |
 | `getCustomThemeInfos` `readdirSync` failure | `ThemeError::Io` (`scandir`) | `theme_missing_builtin_probe` (absent dir is empty, matching `existsSync`) |
 | builtin cache (`BUILTIN_THEMES`) | `ThemeState.builtin` thread-local cache | `theme_picker_probe`, `theme_resolved_probe` |
 | custom theme discovery, invalid ignored | `get_custom_theme_infos` | `theme_picker_probe` (broken.json ignored) |
 | duplicate-name dedupe + `localeCompare` sort | `get_available_themes_with_paths` | `theme_picker_probe` |
-| registered theme with/without/empty `sourcePath` | `load_theme_json` | `differential_theme_discovery`: actual valid file export plus absent/empty source path errors |
-| `getThemeExportColors` error swallowing | `get_theme_export_colors` | `theme_export_probe` (missing theme → defaults) |
-| `ansi256ToHex` basic/cube/gray | `ansi256_to_hex` | `theme_export_probe` (24 → `#005f87`), `theme_resolved_probe` |
+| registered theme with/without/empty `sourcePath` | `load_theme_json` / `start_theme_watcher` | `differential_theme_discovery` covers export paths/errors; `differential_theme_sourcepath_watcher` proves watcher directory and basename follow a registered source file that differs from the theme name |
+| `getThemeExportColors` error swallowing | `get_theme_export_colors` | `theme_export_probe` (missing theme → defaults); `theme_invalid_builtin_color_probe` proves a basic-index error returns an empty export object |
+| `ansi256ToHex` basic/cube/gray and invalid basic lookup | `ansi256_to_hex` → `InvalidAnsi256ColorIndex` | valid cases: `theme_export_probe` (24 → `#005f87`) and `theme_resolved_probe`; negative built-in index/error and export catch: `theme_invalid_builtin_color_probe` |
 | COLORFGBG last-valid-index scan | `get_color_fg_bg_background_index` | differential helpers |
 | luminance thresholds | `get_rgb_color_luminance` | differential helpers |
 | `detectTerminalThemeForAuto` scheme early return before sequential background query (frozen:771–782) | `detect_terminal_theme_for_auto` | `differential_auto_theme` six delayed scenario traces; `theme_detection_probe` |
 | `initTheme` fallback to dark, no watcher; fallback failure escapes | `init_theme` | `theme_global_probe`, `theme_missing_builtin_probe` |
 | `setTheme` fallback + callback + error text; fallback failure escapes | `set_theme` | `theme_global_probe`, `theme_missing_builtin_probe` |
 | `setThemeInstance` sets `<in-memory>` | `set_theme_instance` | `theme_global_probe` |
-| theme file watcher (:901–984; directory watch,100ms debounce,reload,callback) | LocalSet event receiver + cancelable retained timer | `differential_theme_lifecycle`:10 exact real-file source/native snapshots; quiet-idle callback, basename filtering/sibling ignore, debounce, invalid/missing file retention, atomic replacement, watched-name registry key, stop/switch cancellation |
+| theme file watcher (:901–984; source-path directory watch,100ms debounce,reload,callback) | LocalSet event receiver + cancelable retained timer | `differential_theme_lifecycle`: real-file snapshots, debounce, invalid/missing retention, atomic replacement, stop/switch cancellation; `differential_theme_sourcepath_watcher`: registered path directory/basename differing from theme name |
+
+## Re-pin 258073c32 delta audit
+
+- `hexToRgb` now rejects any non-hex code unit in its six-character payload; `hex_to_rgb` does the same before parsing channels.
+- `startThemeWatcher` watches the registered theme's `sourcePath` directory and basename, with `<customThemesDir>/<name>.json` only when the registry has no source path. Empty source paths still do not start a watcher.
+- `ansi256ToHex` now throws for an invalid basic-color index. Rust returns a `ThemeError` with the same message; resolved colors propagate it and export colors suppress it to the source's empty-object result.
+- Removed `isLightTheme` from Rust because the pinned module no longer exports it; `getLanguageFromPath` remains covered independently.
+- The `??` indexed-access edits are type guards for in-bounds fixed arrays and split-string indices. The `resolveVarRefs` change only distinguishes an own `undefined` (not representable in parsed theme JSON) and leaves TypeScript's inherited lookup unchanged; these edits add no source-runtime delta for file-backed themes.
 
 ## Behavioral notes / deviations
 
