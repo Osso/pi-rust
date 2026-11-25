@@ -14,7 +14,7 @@ Whole-module audit closed 2026-10-25. Current commands, revisions and results: [
 | loadProjectContextFiles | load_project_context_files | actual frozen 8-tree context differential, directory warnings and root-error differential |
 | loadRulesFilesFromDir / loadRulesFromDir | same snake-case functions | actual frozen rule differential, locale sorting, empty files, EISDIR failure |
 | RulesScope | `core::rules_scope::RulesScope` | shared/Main/SubAgent/Supervisor selection and trusted-project rules; [scope trace](rules-scope.md) |
-| DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and 23 resource behavioral tests |
+| DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and 25 focused resource-loader behavioral tests |
 | InlineExtension | native factory/name representation | factory failures, disabled inline IDs, conflict and trust tests |
 
 ## Branch audit
