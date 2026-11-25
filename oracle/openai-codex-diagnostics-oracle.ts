@@ -203,16 +203,23 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 	}
 }
 
-async function runWebSocket(api: Api, request: Request): Promise<unknown> {
-	let connections = 0;
-	const diagnostics: unknown[] = [];
-	const retries: unknown[] = [];
+type ConnectionCounter = { count: number };
+
+function dispatchWebSocketEvents(socket: EventTarget, events: unknown[]): void {
+	for (const event of events) {
+		socket.dispatchEvent(
+			Object.assign(new Event("message"), { data: JSON.stringify(event) }),
+		);
+	}
+}
+
+function createMockWebSocket(
+	request: Request,
+	connections: ConnectionCounter,
+): typeof WebSocket {
 	const errors = request.errors ?? [];
-	const sessionId = request.sessionId ?? "diagnostic-session";
-	const originalWebSocket = globalThis.WebSocket;
-	api.resetOpenAICodexWebSocketDebugStats(sessionId);
 	class MockWebSocket extends EventTarget {
-		private readonly connection = connections++;
+		private readonly connection = connections.count++;
 
 		constructor(..._args: unknown[]) {
 			super();
@@ -224,41 +231,54 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 				queueMicrotask(() => this.dispatchEvent(new Event("error")));
 				return;
 			}
-			const error = errors[this.connection] ?? errors[errors.length - 1] ?? { code: "server_error" };
+			const error =
+				errors[this.connection] ??
+				errors[errors.length - 1] ??
+				{ code: "server_error" };
 			const events = request.events ?? [{ type: "error", error }];
-			queueMicrotask(() => {
-				for (const event of events) {
-					this.dispatchEvent(
-						Object.assign(new Event("message"), {
-							data: JSON.stringify(event),
-						}),
-					);
-				}
-			});
+			queueMicrotask(() => dispatchWebSocketEvents(this, events));
 		}
 
 		close(): void {}
 	}
-	globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+	return MockWebSocket as unknown as typeof WebSocket;
+}
+
+function createWebSocketStream(
+	api: Api,
+	request: Request,
+	sessionId: string,
+	diagnostics: unknown[],
+	retries: unknown[],
+): ReturnType<Api["stream"]> {
+	const hasPayloadReplacement = Object.hasOwn(request, "onPayloadReplacement");
+	return api.stream(model(), context(), {
+		apiKey: mockToken(),
+		transport: request.transport ?? "websocket",
+		sessionId,
+		cacheRetention: request.cacheRetention,
+		onDiagnostic: (event: unknown) =>
+			diagnostics.push(normalizeDiagnostic(event)),
+		onRetry: (event: unknown) => retries.push(event),
+		...(hasPayloadReplacement
+			? { onPayload: () => request.onPayloadReplacement }
+			: {}),
+	});
+}
+
+async function runWebSocket(api: Api, request: Request): Promise<unknown> {
+	const connections: ConnectionCounter = { count: 0 };
+	const diagnostics: unknown[] = [];
+	const retries: unknown[] = [];
+	const sessionId = request.sessionId ?? "diagnostic-session";
+	const originalWebSocket = globalThis.WebSocket;
+	api.resetOpenAICodexWebSocketDebugStats(sessionId);
+	globalThis.WebSocket = createMockWebSocket(request, connections);
 	try {
-		const hasPayloadReplacement = Object.hasOwn(
-			request,
-			"onPayloadReplacement",
-		);
-		const stream = api.stream(model(), context(), {
-			apiKey: mockToken(),
-			transport: request.transport ?? "websocket",
-			sessionId,
-			cacheRetention: request.cacheRetention,
-			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
-			onRetry: (event: unknown) => retries.push(event),
-			...(hasPayloadReplacement
-				? { onPayload: () => request.onPayloadReplacement }
-				: {}),
-		});
+		const stream = createWebSocketStream(api, request, sessionId, diagnostics, retries);
 		await drainStream(stream);
 		return {
-			connections,
+			connections: connections.count,
 			diagnostics,
 			retries,
 			stats: api.getOpenAICodexWebSocketDebugStats(sessionId),
