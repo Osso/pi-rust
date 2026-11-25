@@ -2,7 +2,7 @@ import { selectTypecheckReference } from "./typecheck-reference.mjs";
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSourceTsconfig } from "./source-tsconfig.mjs";
 import { runCompiler } from "./typecheck-report.mjs";
@@ -349,7 +349,11 @@ function runValidFixture(fixturePath) {
 function createProgramForFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
 	const fixturePath = join(directory, "edit-record.mts");
-	writeFileSync(fixturePath, source, "utf8");
+	const fixtureSource = source.replaceAll(
+		editDiffImportPath,
+		relative(dirname(fixturePath), editDiffPath),
+	);
+	writeFileSync(fixturePath, fixtureSource, "utf8");
 	const program = ts.createProgram({
 		rootNames: [fixturePath, editDiffPath, highlightDeclarationPath],
 		options: { ...options, noEmit: true },

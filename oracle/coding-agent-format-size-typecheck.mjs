@@ -2,7 +2,7 @@ import { selectTypecheckReference } from "./typecheck-reference.mjs";
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -186,7 +186,11 @@ function assertFormatSizeSignature(checker, symbol, sourceFile, label) {
 function createFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
 	const fixturePath = join(directory, "format-size.mts");
-	writeFileSync(fixturePath, source, "utf8");
+	const fixtureSource = source
+		.replaceAll(definingImportPath, relative(dirname(fixturePath), definingModulePath))
+		.replaceAll(toolsImportPath, relative(dirname(fixturePath), toolsIndexPath))
+		.replaceAll(packageImportPath, relative(dirname(fixturePath), packageIndexPath));
+	writeFileSync(fixturePath, fixtureSource, "utf8");
 	const program = ts.createProgram({
 		rootNames: [fixturePath, definingModulePath, toolsIndexPath, packageIndexPath, highlightDeclarationPath],
 		options: { ...options, noEmit: true },

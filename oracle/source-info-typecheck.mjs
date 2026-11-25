@@ -2,7 +2,7 @@ import { selectTypecheckReference } from "./typecheck-reference.mjs";
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -212,7 +212,11 @@ function assertPackageBoundaries(checker, packageIndexFile, sourceInfoSymbol, sy
 function createFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
 	const fixturePath = join(directory, "source-info.mts");
-	writeFileSync(fixturePath, source, "utf8");
+	const fixtureSource = source.replaceAll(
+		publicIndexImportPath,
+		relative(dirname(fixturePath), publicIndexPath),
+	);
+	writeFileSync(fixturePath, fixtureSource, "utf8");
 	const program = ts.createProgram({ rootNames: [fixturePath, publicIndexPath, sourceInfoPath, highlightDeclarationPath], options: { ...options, noEmit: true } });
 	return { directory, fixturePath, program };
 }
