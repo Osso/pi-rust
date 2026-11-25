@@ -142,17 +142,16 @@ fn format_section(tag: &str, entries: &[JsString]) -> JsString {
 
 /// Serialize LLM messages to plain text for agent-core summarization prompts.
 pub fn serialize_conversation(messages: &[Message]) -> JsString {
-    serialize_conversation_inner(messages, &serialize_agent_tool_call_argument, truncate_agent_summary)
+    serialize_conversation_inner(messages, &serialize_agent_tool_call_argument, truncate_summary_head)
 }
 
-/// [`serialize_conversation`] with a caller-supplied tool-argument serializer.
-///
-/// Coding-agent callers retain their pinned UTF-16 code-unit truncation behavior.
+/// [`serialize_conversation`] with caller-supplied argument and tool-result serializers.
 pub fn serialize_conversation_with_arguments(
     messages: &[Message],
     serialize_argument: &dyn Fn(&Value) -> JsString,
+    truncate_text: fn(&JsString, usize) -> JsString,
 ) -> JsString {
-    serialize_conversation_inner(messages, serialize_argument, truncate_code_units)
+    serialize_conversation_inner(messages, serialize_argument, truncate_text)
 }
 
 fn serialize_conversation_inner(
@@ -249,14 +248,11 @@ fn serialize_tool_arguments(arguments: &JsObject, serialize_argument: &dyn Fn(&V
 
 fn serialize_agent_tool_call_argument(value: &Value) -> JsString {
     let serialized = JsString::from(pi_js_compat::js_json::stringify_lossless(value));
-    truncate_agent_summary(&serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
+    truncate_summary_head(&serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
 }
 
-fn truncate_code_units(text: &JsString, max_chars: usize) -> JsString {
-    truncate_for_summary(text.clone(), max_chars)
-}
-
-fn truncate_agent_summary(text: &JsString, max_chars: usize) -> JsString {
+/// Truncate summary text to a UTF-16 head without splitting a surrogate pair.
+pub fn truncate_summary_head(text: &JsString, max_chars: usize) -> JsString {
     if text.len() <= max_chars {
         return text.clone();
     }

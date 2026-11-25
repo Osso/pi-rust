@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -10,9 +10,8 @@ use serde::Serialize;
 
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_js_compat::{
-    collator::locale_compare_utf16,
     js_format,
-    js_json::{JsString, encode_node_utf8},
+    js_json::{JsString, JsValue, encode_node_utf8, parse_lossless},
 };
 
 use crate::config::package_config;
@@ -84,33 +83,76 @@ pub struct RuleFile {
     pub content: JsString,
 }
 
-/// Loads non-empty `.md` rule files in locale order.
+/// Whether a candidate path disappeared or has a non-directory parent.
+fn is_missing_or_not_directory(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+fn read_nearest_package_name(extension_path: &JsString) -> Option<JsString> {
+    let mut directory = PathBuf::from(encode_node_utf8(extension_path));
+    let resolved_path_is_directory = fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir());
+    if !resolved_path_is_directory {
+        directory = directory.parent()?.to_path_buf();
+    }
+
+    loop {
+        let manifest_path = directory.join("package.json");
+        if manifest_path.exists() {
+            let bytes = fs::read(manifest_path).ok()?;
+            let manifest = parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).ok()?;
+            return manifest.get("name").and_then(JsValue::as_string).cloned();
+        }
+
+        let parent = directory.parent()?;
+        if parent == directory {
+            return None;
+        }
+        directory = parent.to_path_buf();
+    }
+}
+
+fn read_rule_file_names(dir_path: &JsString, path: &Path) -> Result<Vec<JsString>, JsString> {
+    let entries =
+        fs::read_dir(path).map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path))?;
+    let entries = entries
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = JsString::from(entry.file_name().to_string_lossy().as_ref());
+        if !name.ends_with(".md") {
+            continue;
+        }
+
+        let file_path = node_join(dir_path, name.clone());
+        let metadata = match fs::metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(error) if is_missing_or_not_directory(&error) => continue,
+            Err(error) => {
+                return Err(pi_js_compat::node_fs::node_fs_error(&error, "stat", &file_path));
+            }
+        };
+        if metadata.is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Loads non-empty `.md` rule files in UTF-16 code-unit filename order.
 pub fn load_rules_files_from_dir(dir_path: &JsString) -> Result<Vec<RuleFile>, JsString> {
     let encoded = encode_node_utf8(dir_path);
     let path = Path::new(&encoded);
     if !path.exists() || !path.is_dir() {
         return Ok(Vec::new());
     }
-    let entries =
-        fs::read_dir(path).map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path))?;
-    let mut entries = entries
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path))?;
-    entries.sort_by(|left, right| {
-        left.file_name()
-            .as_encoded_bytes()
-            .cmp(right.file_name().as_encoded_bytes())
-    });
-    let mut names = Vec::new();
-    for entry in entries {
-        let name = JsString::from(entry.file_name().to_string_lossy().as_ref());
-        if name.ends_with(".md") {
-            names.push(name);
-        }
-    }
-    names.sort_by(|left, right| locale_compare_utf16(left.units(), right.units()));
+
     let mut files = Vec::new();
-    for name in names {
+    for name in read_rule_file_names(dir_path, path)? {
         let file_path = node_join(dir_path, name);
         let content = read_text_file(&file_path)
             .map_err(|error| pi_js_compat::node_fs::node_read_error(&error, &file_path))?
@@ -150,11 +192,16 @@ fn warn_resource_read(message: JsString) {
     eprintln!("{}", encode_node_utf8(&warning));
 }
 
-fn read_context_file(file_path: &JsString) -> Result<LoadedContextFile, JsString> {
-    let content =
-        read_text_file(file_path).map_err(|error| pi_js_compat::node_fs::node_read_error(&error, file_path))?;
-    let real_path = fs::canonicalize(encode_node_utf8(file_path))
-        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "realpath", file_path))?;
+enum ContextFileReadError {
+    Read(std::io::Error),
+    Realpath(std::io::Error),
+}
+
+fn read_context_file(file_path: &JsString) -> Result<LoadedContextFile, ContextFileReadError> {
+    let content = fs::read(encode_node_utf8(file_path))
+        .map(|bytes| JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
+        .map_err(ContextFileReadError::Read)?;
+    let real_path = fs::canonicalize(encode_node_utf8(file_path)).map_err(ContextFileReadError::Realpath)?;
     Ok(LoadedContextFile {
         path: file_path.clone(),
         content,
@@ -162,16 +209,41 @@ fn read_context_file(file_path: &JsString) -> Result<LoadedContextFile, JsString
     })
 }
 
+fn context_file_error_message(file_path: &JsString, error: ContextFileReadError) -> Option<JsString> {
+    match error {
+        ContextFileReadError::Read(error) if is_missing_or_not_directory(&error) => None,
+        ContextFileReadError::Read(error) => Some(pi_js_compat::node_fs::node_read_error(&error, file_path)),
+        ContextFileReadError::Realpath(error) if is_missing_or_not_directory(&error) => None,
+        ContextFileReadError::Realpath(error) => {
+            Some(pi_js_compat::node_fs::node_fs_error(&error, "realpath", file_path))
+        }
+    }
+}
+
 fn load_context_files_from_dir(dir: &JsString, candidates: &[&str]) -> Vec<LoadedContextFile> {
     let mut context_files = Vec::new();
     for filename in candidates {
         let file_path = node_join(dir, *filename);
-        if !path_exists(&file_path) {
+        let metadata = match fs::metadata(encode_node_utf8(&file_path)) {
+            Ok(metadata) => metadata,
+            Err(error) if is_missing_or_not_directory(&error) => continue,
+            Err(error) => {
+                let error = pi_js_compat::node_fs::node_fs_error(&error, "stat", &file_path);
+                warn_resource_read(js_format!("Warning: Could not read {}: Error: {}", file_path, error));
+                continue;
+            }
+        };
+        if !metadata.is_file() {
             continue;
         }
+
         match read_context_file(&file_path) {
             Ok(file) => context_files.push(file),
-            Err(error) => warn_resource_read(js_format!("Warning: Could not read {}: Error: {}", file_path, error)),
+            Err(error) => {
+                if let Some(error) = context_file_error_message(&file_path, error) {
+                    warn_resource_read(js_format!("Warning: Could not read {}: Error: {}", file_path, error));
+                }
+            }
         }
     }
     context_files
@@ -238,6 +310,33 @@ fn resolve_from_process_cwd(input: &JsString) -> Result<JsString, JsString> {
     crate::utils::paths::node_resolve("", input).map_err(|error| error.message().clone())
 }
 
+fn append_project_context_files(
+    context_files: &mut Vec<ContextFile>,
+    seen_paths: &mut HashSet<JsString>,
+    ancestor_dirs: &[JsString],
+    files_by_dir: &[Vec<LoadedContextFile>],
+    global_project_memory_real_path: &JsString,
+) {
+    for (index, ancestor_dir) in ancestor_dirs.iter().enumerate() {
+        append_unique_context_files(
+            context_files,
+            files_by_dir.get(index + 1).cloned().unwrap_or_default(),
+            seen_paths,
+        );
+
+        let project_memory_path = node_join(ancestor_dir, PROJECT_MEMORY_RELATIVE_PATH.join("/"));
+        let project_memory_real_path = canonicalize_path(project_memory_path);
+        if &project_memory_real_path == global_project_memory_real_path {
+            continue;
+        }
+        append_unique_context_files(
+            context_files,
+            load_context_files_from_dir(ancestor_dir, &[&PROJECT_MEMORY_RELATIVE_PATH.join("/")]),
+            seen_paths,
+        );
+    }
+}
+
 /// Loads `AGENTS.md`/`CLAUDE.md` context files from the agent dir and cwd ancestors.
 pub fn load_project_context_files(cwd: &JsString, agent_dir: &JsString) -> Result<Vec<ContextFile>, CallbackError> {
     let base = crate::utils::paths::process_cwd().map_err(CallbackError::from)?;
@@ -258,21 +357,13 @@ pub fn load_project_context_files(cwd: &JsString, agent_dir: &JsString) -> Resul
         &mut seen_paths,
     );
 
-    for (index, ancestor_dir) in ancestor_dirs.iter().enumerate() {
-        let project_memory_path = node_join(ancestor_dir, PROJECT_MEMORY_RELATIVE_PATH.join("/"));
-        let mut loaded_context_files = files_by_dir.get(index + 1).cloned().unwrap_or_default();
-        loaded_context_files.extend(load_context_files_from_dir(
-            ancestor_dir,
-            &[&PROJECT_MEMORY_RELATIVE_PATH.join("/")],
-        ));
-        let project_context_files: Vec<LoadedContextFile> = loaded_context_files
-            .into_iter()
-            .filter(|context_file| {
-                context_file.path != project_memory_path || context_file.real_path != global_project_memory_real_path
-            })
-            .collect();
-        append_unique_context_files(&mut context_files, project_context_files, &mut seen_paths);
-    }
+    append_project_context_files(
+        &mut context_files,
+        &mut seen_paths,
+        &ancestor_dirs,
+        &files_by_dir,
+        &global_project_memory_real_path,
+    );
 
     Ok(context_files)
 }
@@ -697,6 +788,27 @@ impl DefaultResourceLoader {
         .map_err(|error| error.message().clone())
     }
 
+    fn filter_bundled_bridge_package_paths(&self, paths: Vec<JsString>) -> Result<Vec<JsString>, JsString> {
+        let bundled_bridge_active = self.extension_factories.iter().any(|factory| {
+            factory
+                .explicit_extension_path()
+                .is_some_and(|path| path == "<first-party:claude-bridge>")
+        });
+        if !bundled_bridge_active {
+            return Ok(paths);
+        }
+
+        let bridge_package_name = JsString::from("pi-claude-bridge");
+        let mut filtered = Vec::new();
+        for path in paths {
+            let resolved_path = self.resolve_extension_load_path(&path)?;
+            if read_nearest_package_name(&resolved_path).as_ref() != Some(&bridge_package_name) {
+                filtered.push(path);
+            }
+        }
+        Ok(filtered)
+    }
+
     fn merge_paths(&self, primary: &[JsString], additional: &[JsString]) -> Result<Vec<JsString>, JsString> {
         let mut merged = Vec::new();
         let mut seen = HashSet::new();
@@ -869,6 +981,7 @@ impl DefaultResourceLoader {
             self.merge_paths(&resource_sets.cli_extensions, &resource_sets.enabled_extensions)?
         };
         let extension_paths = self.filter_disabled_extension_paths(primary_paths)?;
+        let extension_paths = self.filter_bundled_bridge_package_paths(extension_paths)?;
         let mut extensions_result = self
             .load_final_extension_set(&extension_paths, pre_trust_extensions)
             .await?;
@@ -1076,6 +1189,7 @@ impl DefaultResourceLoader {
         } else {
             self.merge_paths(&cli_enabled_extensions, &enabled_extensions)?
         })?;
+        let extension_paths = self.filter_bundled_bridge_package_paths(extension_paths)?;
         let mut extensions_result = self.load_extensions_cached(&extension_paths, None).await?;
         if !include_inline_factories {
             return Ok(extensions_result);

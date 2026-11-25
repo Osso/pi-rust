@@ -1,7 +1,12 @@
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
 
-use pi_coding_agent::core::resource_loader::{first_party_extension_name, inline_extension_name, resolve_prompt_input};
+use pi_coding_agent::core::resource_loader::{
+    first_party_extension_name, inline_extension_name, load_rules_from_dir, resolve_prompt_input,
+};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tempfile::TempDir;
 
 #[test]
@@ -42,9 +47,6 @@ fn resolves_prompt_input_files_and_literals() {
     assert_eq!(resolve_prompt_input(None, "system prompt"), None);
 }
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use pi_coding_agent::core::event_bus::create_event_bus;
 use pi_coding_agent::core::extensions::loader::{ExtensionFactory, ExtensionRegistry};
 use pi_coding_agent::core::extensions::types::{ExtensionApi, FlagType, FlagValue, ToolDefinition};
@@ -58,6 +60,26 @@ use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{Settings, SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::package_manager_cli::ProjectTrustExtensionsLoader;
 use serde_json::json;
+
+fn run_resource_loader_startup(project: &Path, agent_dir: &Path, home: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args([
+            "-p",
+            "hi",
+            "--provider",
+            "startup-fixture-missing",
+            "--model",
+            "missing",
+        ])
+        .current_dir(project)
+        .env("HOME", home)
+        .env("PI_CODING_AGENT_DIR", agent_dir)
+        .env("PI_CODING_AGENT_STATE_DIR", home.join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("pi starts up")
+}
 
 fn settings(cwd: &Path, agent_dir: &Path, trusted: bool) -> Arc<Mutex<SettingsManager>> {
     Arc::new(Mutex::new(
@@ -305,6 +327,83 @@ async fn context_file_variants_dedupe_and_directories_are_ignored() {
     assert!(nested_files.iter().any(|file| file.content == "Fallback instructions"));
 }
 
+#[test]
+fn startup_skips_directory_context_candidates_without_warning() {
+    let temp = TempDir::new().unwrap();
+    let project = temp.path().join("project");
+    let agent_dir = temp.path().join("agent");
+    std::fs::create_dir_all(project.join("AGENTS.md")).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::write(project.join("CLAUDE.md"), "Fallback instructions.").unwrap();
+
+    let output = run_resource_loader_startup(&project, &agent_dir, temp.path());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        !stderr.contains(&format!(
+            "Warning: Could not read {}",
+            project.join("AGENTS.md").display()
+        )),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn startup_does_not_read_global_memory_through_a_project_symlink() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = TempDir::new().unwrap();
+    let project = temp.path().join("project");
+    let agent_dir = temp.path().join("agent");
+    let global_memory = agent_dir.join("docs/local/memory.md");
+    let project_memory = project.join("docs/local/memory.md");
+    std::fs::create_dir_all(project_memory.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(global_memory.parent().unwrap()).unwrap();
+    std::fs::write(&global_memory, "Global memory must not be read.").unwrap();
+    std::fs::set_permissions(&global_memory, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&global_memory).is_ok() {
+        // A privileged test process can read mode-000 files, so this host cannot prove the skip.
+        std::fs::set_permissions(&global_memory, std::fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
+    symlink(&global_memory, &project_memory).unwrap();
+
+    let output = run_resource_loader_startup(&project, &agent_dir, temp.path());
+    std::fs::set_permissions(&global_memory, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains("memory.md"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn startup_warns_when_context_candidate_stat_is_denied() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new().unwrap();
+    let project = temp.path().join("project");
+    let agent_dir = temp.path().join("agent");
+    let memory_dir = project.join("docs/local");
+    let memory = memory_dir.join("memory.md");
+    std::fs::create_dir_all(&memory_dir).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::write(project.join("AGENTS.md"), "Project instructions.").unwrap();
+    std::fs::write(&memory, "Project memory.").unwrap();
+    std::fs::set_permissions(&memory_dir, std::fs::Permissions::from_mode(0o600)).unwrap();
+    if std::fs::metadata(&memory).is_ok() {
+        // A privileged test process can stat this path, so this host cannot prove the warning.
+        std::fs::set_permissions(&memory_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+
+    let output = run_resource_loader_startup(&project, &agent_dir, temp.path());
+    std::fs::set_permissions(&memory_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!("Warning: Could not read {}", memory.display())),
+        "{stderr}"
+    );
+}
+
 #[tokio::test]
 async fn no_context_files_skips_all_discovery() {
     let temp = TempDir::new().unwrap();
@@ -325,6 +424,27 @@ async fn no_context_files_skips_all_discovery() {
     .unwrap();
     resource_loader.reload().await.unwrap();
     assert!(resource_loader.get_agents_files().agents_files.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn rule_files_use_code_unit_order_and_skip_non_files() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::new().unwrap();
+    let rules_dir = temp.path().join("rules");
+    std::fs::create_dir_all(rules_dir.join("archive.md")).unwrap();
+    std::fs::write(rules_dir.join("10-a.md"), "a rule.").unwrap();
+    std::fs::write(rules_dir.join("10-B.md"), "B rule.").unwrap();
+    let target = rules_dir.join("target");
+    std::fs::write(&target, "linked rule.").unwrap();
+    symlink(&target, rules_dir.join("10-c.md")).unwrap();
+    symlink(rules_dir.join("missing-target.md"), rules_dir.join("broken.md")).unwrap();
+
+    assert_eq!(
+        load_rules_from_dir(&JsString::from(rules_dir.to_str().unwrap())).unwrap(),
+        Some(JsString::from("B rule.\n\na rule.\n\nlinked rule."))
+    );
 }
 
 #[tokio::test]
@@ -608,6 +728,33 @@ async fn invalid_prompt_frontmatter_reports_diagnostic_and_keeps_valid_sibling()
         Some(&JsString::from(invalid_path.to_str().unwrap()))
     );
     assert!(diagnostic.message.contains("line 1"), "{diagnostic:?}");
+}
+
+#[tokio::test]
+async fn prompt_load_warnings_precede_collision_diagnostics() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    let agent_prompts = agent_dir.join("prompts");
+    let project_prompts = cwd.join(".pi/prompts");
+    std::fs::create_dir_all(&agent_prompts).unwrap();
+    std::fs::create_dir_all(&project_prompts).unwrap();
+    std::fs::write(
+        agent_prompts.join("invalid.md"),
+        "---\ndescription: Broken: unquoted colon\n---\nDo something.\n",
+    )
+    .unwrap();
+    std::fs::write(agent_prompts.join("duplicate.md"), "User prompt.").unwrap();
+    std::fs::write(project_prompts.join("duplicate.md"), "Project prompt.").unwrap();
+
+    let resource_loader = loader(&cwd, &agent_dir, true);
+    resource_loader.reload().await.unwrap();
+
+    let prompts = resource_loader.get_prompts();
+    assert_eq!(prompts.prompts.len(), 1);
+    assert_eq!(prompts.diagnostics.len(), 2);
+    assert!(prompts.diagnostics[0].message.contains("line 1"));
+    assert_eq!(prompts.diagnostics[1].message, "name \"/duplicate\" collision");
 }
 
 #[tokio::test]
@@ -905,6 +1052,81 @@ async fn missing_additional_extension_path_is_reported() {
             .iter()
             .any(|error| error.error == format!("Extension path does not exist: {}", missing.to_string_lossy()))
     );
+}
+
+#[tokio::test]
+async fn bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_phases() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    let bridge_package = temp.path().join("Repos/pi-claude-bridge");
+    let bridge_entry = bridge_package.join("src/index.ts");
+    let unrelated_path = cwd.join("unrelated.ts");
+    std::fs::create_dir_all(bridge_entry.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(
+        bridge_package.join("package.json"),
+        r#"{"name":"pi-claude-bridge","pi":{"extensions":["./src/index.ts"]}}"#,
+    )
+    .unwrap();
+    std::fs::write(&bridge_entry, "").unwrap();
+    std::fs::write(&unrelated_path, "").unwrap();
+
+    for bridge_path in [&bridge_package, &bridge_entry] {
+        for load_with_project_trust in [false, true] {
+            let bridge_loads = Arc::new(AtomicUsize::new(0));
+            let mut registry = ExtensionRegistry::new();
+            let bridge_loads_counter = Arc::clone(&bridge_loads);
+            registry.register_hidden(
+                "<native:pi-claude-bridge>",
+                factory(move |_| {
+                    bridge_loads_counter.fetch_add(1, Ordering::SeqCst);
+                }),
+            );
+            registry.register(JsString::from(unrelated_path.to_str().unwrap()), factory(|_| {}));
+            let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+                cwd: cwd.to_string_lossy().into_owned().into(),
+                agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+                settings_manager: Some(settings(&cwd, &agent_dir, true)),
+                extension_registry: Some(Arc::new(registry)),
+                additional_extension_paths: vec![
+                    bridge_path.to_string_lossy().into_owned().into(),
+                    unrelated_path.to_string_lossy().into_owned().into(),
+                ],
+                extension_factories: vec![InlineExtension::Factory {
+                    extension_path: Some("<first-party:claude-bridge>".to_owned().into()),
+                    factory: factory(|_| {}),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+
+            if load_with_project_trust {
+                resource_loader
+                    .reload_with(Some(Arc::new(|_| Box::pin(async { Ok(true) }))))
+                    .await
+                    .unwrap();
+            } else {
+                resource_loader.reload().await.unwrap();
+            }
+
+            let extensions = resource_loader.get_extensions();
+            assert!(extensions.errors.is_empty(), "{:?}", extensions.errors);
+            assert_eq!(bridge_loads.load(Ordering::SeqCst), 0);
+            let paths: Vec<JsString> = extensions
+                .extensions
+                .iter()
+                .map(|extension| extension.read().path.clone())
+                .collect();
+            assert_eq!(paths.len(), 2);
+            assert!(paths.contains(&JsString::from(unrelated_path.to_str().unwrap())));
+            assert!(paths.contains(&JsString::from("<first-party:claude-bridge>")));
+            assert!(!paths.contains(&JsString::from(bridge_entry.to_str().unwrap())));
+        }
+    }
 }
 
 #[tokio::test]
