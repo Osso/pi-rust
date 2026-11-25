@@ -50,6 +50,32 @@ VERIFIED: pinned `editorDialogs` keeps only the newest editor-slot dialog visibl
 
 VERIFIED: pinned `handleBashCommand` relies on the extension runner's error event, displays `Extension "<path>" error: <message>` and a trimmed stack, then returns without local Bash execution (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:6422–6430, 1493–1494, 2495–2507`). Rust now routes `ExtensionBindings.on_error` through the UI request queue, renders the same message and stack lines, and keeps the fail-closed return. `failed_user_bash_extension_is_reported_without_local_execution` passes 1/1: it asserts the visible message and stack, and verifies a temp marker file was not created. Log: `/tmp/pi-rust-repin2/interactive2/user-bash-extension-error-green.log`.
 
+## Re-pin 258073c32: rebind ordering and deferred renders
+
+VERIFIED: hunk 41 adds a source-session identity check after asynchronous extension binding. Rust's owner runtime orders rebind callbacks; `runtime_rebind_holds_gate_and_preserves_worker_owner_submission_order` compares the pinned behavior and passes 1/1 at `/tmp/pi-rust-repin2/interactive2/runtime-rebind-serialization.log`. INFERRED: serialized owner callbacks prevent an older rebind from completing after a newer session has replaced it.
+
+VERIFIED: hunks 73–74 schedule transcript-tail and partial-tool redraws through the deferred render path. Rust's `TuiExt::request_render(false)` coalesces requests before a scheduled render. INFERRED: this preserves the visible result while Rust invalidates the whole TUI instead of only the transcript-tail region; render-granularity equivalence is not claimed.
+
+## Re-pin 258073c32: current tree filter after selection
+
+VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a row is selected and reuse it when the summary prompt is canceled. Rust now passes the selected `FilterMode` through the tree-selector callback and reopens with that mode. `native_audit_tree_filter_survives_summary_prompt_cancel` changes the filter to User only, selects an earlier entry, cancels the summary prompt, and checks the reopened selector still shows `[user]`; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/tree-filter-regression-green.log`. The tree component tests pass 10/10, the pinned component differential passes 1/1, and the tree-selector differential passes 5/5 with one private probe ignored; logs are under `/tmp/pi-rust-repin2/interactive2/tree-filter-*.log`.
+
+## Re-pin 258073c32: output padding on session rebind
+
+VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings before rebuilding session messages. Rust now updates `output_pad` in `apply_runtime_settings`; `native_audit_session_rebind_refreshes_output_padding` changes the setting from 1 to 0, rebinds, and checks the rebuilt message starts without indentation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/rebind-output-pad-green.log`.
+
+## Re-pin 258073c32: startup prompt steering
+
+VERIFIED: pinned hunks 32–33 and 35 pass `streamingBehavior: "steer"` for the initial message, startup message list, and control-DB message. Rust now routes all three through `prompt_startup_message`, which uses `StreamingBehavior::Steer` and preserves optional images. `native_audit_startup_prompt_steers_into_a_running_turn` blocks an active response, submits the startup message, and checks that it enters the steering queue; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/startup-steer-regression.log`.
+
+## Re-pin 258073c32: startup continuation and compaction labels
+
+VERIFIED: hunk 109's startup continuation flow matches Rust's `run` → `start_resumed_run_at_startup` path: it waits for `AgentStart` or for continuation to finish, while continuation errors are shown in the UI. VERIFIED: hunks 119–120 remove the source-specific progress suffix, and Rust's compaction-start label has no source argument or remote suffix. VERIFIED: hunk 121 removes the remote completion text; Rust's local/unspecified completion messages contain no remote endpoint details. INFERRED: the Rust `CompactionSourceType` currently has only `Local`, so the TypeScript remote source branch is not representable in this Rust type; the comparison proves parity for modeled inputs, not remote-source reachability.
+
+## Re-pin 258073c32: 121-hunk audit closure
+
+VERIFIED: The complete `02-interactive-mode.diff` contains 121 hunks. The additional Rust gaps found in this audit were startup steering (32–33, 35), output padding after rebind (40, 111), and tree-filter retention after summary cancellation (102–103); each has a targeted regression above. Hunk 116's extension-handler error is covered in [extension handler errors](#re-pin-258073c32-extension-handler-errors). VERIFIED: hunk 109's startup continuation and hunks 119–121's compaction-label changes match the Rust code for modeled inputs. INFERRED: hunk 41's serialized runtime rebind provides the same stale-session protection as the source identity check, and hunks 73–74 preserve eventual visible frames through coalesced redraws despite broader invalidation. UNVERIFIED: the final touched-crate integration gate is pending; the coverage row is `done` based on this audit and the passing targeted tests.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.

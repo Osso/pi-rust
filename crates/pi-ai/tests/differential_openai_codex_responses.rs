@@ -21,7 +21,7 @@ use pi_ai::api::openai_codex_responses::{
 use pi_ai::request::{
     BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse, ProviderRequestOptions, StreamOptions,
 };
-use pi_ai::types::{Context, Model, Transport};
+use pi_ai::types::{CacheRetention, Context, Model, Transport};
 use pi_ai::utils::event_stream::AssistantMessageEventStream;
 use pi_js_compat::js_json::JsValue;
 use recording_fetch::{RecordingFetch, ScriptedResponse};
@@ -785,6 +785,71 @@ async fn current_pin_sse_diagnostic_uses_merged_request_id_header() {
     assert_eq!(result["stopReason"], json!("error"));
     assert_eq!(fetch.requests().len(), 1);
     assert!(received.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn current_pin_sse_http_error_preserves_final_retry_after() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let body = r#"{"error":{"message":"permanent provider rejection"}}"#;
+    let expected = oracle.request(&json!({
+        "id": "final-http-retry-after",
+        "retryStatus": 403,
+        "retryBody": body,
+        "retryHeaders": [["retry-after-ms", "1500"]],
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+    assert_eq!(expected["output"]["result"]["retryAfterMs"], json!(1500));
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(403, body).with_header("retry-after-ms", "1500"),
+    ]);
+    let mut options = options(fetch.clone(), Transport::Sse, Some("final-http-retry-after"), None);
+    options.stream.request.max_retries = Some(0.0);
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(result["retryAfterMs"], expected["output"]["result"]["retryAfterMs"]);
+    assert_eq!(fetch.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn current_pin_websocket_failure_stats_use_original_session_without_cache() {
+    let session_id = "one-shot-websocket-failure";
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let expected = oracle.request(&json!({
+        "id": session_id,
+        "operation": "websocket",
+        "transport": "websocket-cached",
+        "sessionId": session_id,
+        "cacheRetention": "none",
+        "transportFailure": true
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+    assert_eq!(expected["output"]["stats"]["websocketFailures"], json!(1));
+
+    let server = start_ws_server(Arc::new(|_, _| Vec::new())).await;
+    let mut options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::WebsocketCached,
+        Some(session_id),
+        None,
+    );
+    options.stream.cache_retention = Some(CacheRetention::None);
+    options.stream.request.timeout_ms = Some(25.0);
+    let (_, result) = collect(stream(model(&server.url), context(), options)).await;
+    let stats = pi_ai::api::openai_codex_responses::get_openai_codex_websocket_debug_stats(&session_id.into())
+        .expect("original session failure stats");
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(
+        stats.websocket_failures,
+        expected["output"]["stats"]["websocketFailures"]
+            .as_u64()
+            .expect("source failure count"),
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

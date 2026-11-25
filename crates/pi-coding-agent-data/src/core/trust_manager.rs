@@ -369,15 +369,13 @@ impl ProjectTrustStore {
 /// gated by project trust. The user-level `~/.agents/skills`, `~/.codex/skills`, and
 /// `~/.claude/skills` directories are always trusted and ignored.
 pub fn has_trust_requiring_project_resources(cwd: &JsString) -> Result<bool, PathError> {
-    let home_dir = canonicalize_path(resolve_from_process_cwd(&home_directory()?)?);
-    let user_agents_skills_dir = node_join(node_join(&home_dir, ".agents"), "skills");
-    let user_tool_skill_dirs = [
-        node_join(node_join(&home_dir, ".codex"), "skills"),
-        node_join(node_join(&home_dir, ".claude"), "skills"),
-    ];
-    let mut current_dir = canonicalize_path(resolve_from_process_cwd(cwd)?);
+    let home_dir = resolve_from_process_cwd(&home_directory()?)?;
+    let user_skill_dirs =
+        [".agents", ".codex", ".claude"].map(|tool| canonicalize_path(node_join(node_join(&home_dir, tool), "skills")));
+    let logical_cwd = resolve_from_process_cwd(cwd)?;
+    let canonical_cwd = canonicalize_path(logical_cwd.clone());
 
-    let config_dir = node_join(&current_dir, &package_config().config_dir_name);
+    let config_dir = node_join(&canonical_cwd, &package_config().config_dir_name);
     if TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES
         .iter()
         .any(|entry| path_exists(&node_join(&config_dir, *entry)))
@@ -385,24 +383,27 @@ pub fn has_trust_requiring_project_resources(cwd: &JsString) -> Result<bool, Pat
         return Ok(true);
     }
 
+    if has_project_skill_dirs(&canonical_cwd, &user_skill_dirs)
+        || has_project_skill_dirs(&logical_cwd, &user_skill_dirs)
+    {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn has_project_skill_dirs(start_dir: &JsString, user_skill_dirs: &[JsString; 3]) -> bool {
+    let mut current_dir = start_dir.clone();
     loop {
-        let agents_skills_dir = node_join(node_join(&current_dir, ".agents"), "skills");
-        if agents_skills_dir != user_agents_skills_dir && path_exists(&agents_skills_dir) {
-            return Ok(true);
-        }
-        let codex_skills_dir = node_join(node_join(&current_dir, ".codex"), "skills");
-        let claude_skills_dir = node_join(node_join(&current_dir, ".claude"), "skills");
-        let has_project_codex_skills =
-            !user_tool_skill_dirs.contains(&codex_skills_dir) && path_exists(&codex_skills_dir);
-        let has_project_claude_skills =
-            !user_tool_skill_dirs.contains(&claude_skills_dir) && path_exists(&claude_skills_dir);
-        if has_project_codex_skills || has_project_claude_skills {
-            return Ok(true);
+        for tool in [".agents", ".codex", ".claude"] {
+            let skills_dir = node_join(node_join(&current_dir, tool), "skills");
+            if path_exists(&skills_dir) && !user_skill_dirs.contains(&canonicalize_path(skills_dir)) {
+                return true;
+            }
         }
 
         let parent_dir = node_dirname(&current_dir);
         if parent_dir == current_dir {
-            return Ok(false);
+            return false;
         }
         current_dir = parent_dir;
     }
