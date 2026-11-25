@@ -2410,7 +2410,8 @@ async fn binds_extension_relocation_handlers_on_the_session() {
     runner
         .create_context()
         .relocate_after_tool_result("call-1", &JsString::from("/next"))
-        .expect("schedule relocation");
+        .expect("schedule relocation")
+        .unwrap();
     runner
         .deliver_tool_result_relocation("call-1")
         .await

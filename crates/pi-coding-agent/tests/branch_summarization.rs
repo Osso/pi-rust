@@ -178,6 +178,7 @@ struct CapturedCall {
     prompt: JsString,
     max_tokens: Option<f64>,
     cache_retention: Option<pi_ai::types::CacheRetention>,
+    session_id: Option<JsString>,
 }
 
 fn first_user_text(context: &Context) -> JsString {
@@ -205,6 +206,7 @@ fn stream_fn(log: Arc<Mutex<Vec<CapturedCall>>>, message: AssistantMessage) -> S
                 prompt: first_user_text(&context),
                 max_tokens: options.stream.max_tokens,
                 cache_retention: options.stream.cache_retention,
+                session_id: options.stream.session_id.clone(),
             });
         let message = message.clone();
         Box::pin(async move {
@@ -319,6 +321,34 @@ fn prepares_all_branch_messages_without_a_budget() {
 }
 
 #[test]
+fn tracks_file_operations_before_applying_the_token_budget() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![
+        factory.message(&tool_call_message("read", "read-old", json!({"path": "old-read.ts"}))),
+        factory.message(&tool_call_message(
+            "write",
+            "write-old",
+            json!({"path": "old-write.ts"}),
+        )),
+        factory.message(&user(&"x".repeat(8_000))),
+        factory.message(&assistant_text("Recent reply")),
+    ];
+
+    for token_budget in [0.0, 1_000.0] {
+        let preparation = prepare_branch_entries(&entries, token_budget).expect("branch preparation");
+        let file_lists = compute_file_lists(&preparation.file_ops);
+        assert_eq!(file_lists.read_files, [JsString::from("old-read.ts")]);
+        assert_eq!(file_lists.modified_files, [JsString::from("old-write.ts")]);
+        if token_budget == 0.0 {
+            assert_eq!(preparation.messages.len(), 4);
+        } else {
+            assert_eq!(preparation.messages.len(), 1);
+            assert_eq!(preparation.messages[0].role(), "assistant");
+        }
+    }
+}
+
+#[test]
 fn carries_branch_summary_details_and_compaction_entries_into_preparation() {
     let mut factory = EntryFactory::new();
     let entries = vec![
@@ -350,6 +380,58 @@ fn carries_branch_summary_details_and_compaction_entries_into_preparation() {
     assert_eq!(
         compaction_message.get("durationMs").and_then(JsValue::as_f64),
         Some(12.5)
+    );
+}
+
+#[test]
+fn includes_only_pi_generated_compaction_file_lists() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![
+        factory.entry(json!({
+            "type": "compaction",
+            "summary": "Pi summary",
+            "firstKeptEntryId": "entry-0",
+            "tokensBefore": 100,
+            "details": { "readFiles": ["pi-read.ts"], "modifiedFiles": ["pi-edit.ts"] },
+        })),
+        factory.entry(json!({
+            "type": "compaction",
+            "summary": "Hook summary",
+            "firstKeptEntryId": "entry-1",
+            "tokensBefore": 100,
+            "details": { "readFiles": ["hook-read.ts"], "modifiedFiles": ["hook-edit.ts"] },
+            "fromHook": true,
+        })),
+    ];
+
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
+    let file_lists = compute_file_lists(&preparation.file_ops);
+
+    assert_eq!(file_lists.read_files, [JsString::from("pi-read.ts")]);
+    assert_eq!(file_lists.modified_files, [JsString::from("pi-edit.ts")]);
+}
+
+#[test]
+fn orders_compaction_file_lists_before_the_entries_it_kept() {
+    let mut factory = EntryFactory::new();
+    let earlier_read = factory.message(&tool_call_message("read", "read-old", json!({"path": "a.ts"})));
+    let kept_read = factory.message(&tool_call_message("read", "read-kept", json!({"path": "recent.ts"})));
+    let first_kept_entry_id = kept_read.id().expect("kept entry id").clone();
+    let compaction = factory.entry(json!({
+        "type": "compaction",
+        "summary": "Read a.ts and old.ts",
+        "firstKeptEntryId": first_kept_entry_id,
+        "tokensBefore": 100,
+        "details": { "readFiles": ["a.ts", "old.ts"], "modifiedFiles": [] },
+    }));
+    let entries = vec![earlier_read, kept_read, compaction];
+
+    let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
+    let file_lists = compute_file_lists(&preparation.file_ops);
+
+    assert_eq!(
+        file_lists.read_files,
+        ["a.ts", "old.ts", "recent.ts"].map(JsString::from)
     );
 }
 
@@ -465,6 +547,24 @@ async fn generates_a_preambled_summary_with_file_lists() {
         ))
     );
     assert!(calls[0].prompt.starts_with("<conversation>\n[User]: explore\n\n[Assistant tool calls]: edit(path=\"src/a.ts\")\n</conversation>\n\nCreate a structured summary"));
+}
+
+#[tokio::test]
+async fn forwards_session_id_to_the_branch_summary_request() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![factory.message(&user("explore"))];
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let model = model(128_000.0);
+    let stream_fn = stream_fn(Arc::clone(&log), response("summary"));
+    let mut options = options(&model, Some(&stream_fn));
+    options.session_id = Some(JsString::from("session-abc"));
+
+    generate_branch_summary(&entries, &options)
+        .await
+        .expect("branch request");
+
+    let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    assert_eq!(calls[0].session_id, Some(JsString::from("session-abc")));
 }
 
 #[tokio::test]

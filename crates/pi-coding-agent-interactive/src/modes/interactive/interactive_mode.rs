@@ -14301,6 +14301,7 @@ mod ui_tests {
                 runner
                     .create_context()
                     .relocate_after_tool_result("worker-call", &target)
+                    .unwrap()
                     .unwrap();
                 let worker = std::thread::spawn(move || {
                     tokio::runtime::Builder::new_current_thread()

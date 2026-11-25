@@ -506,8 +506,20 @@ async function mutationsScenario(harness: Harness) {
 async function providerRequestScenario(harness: Harness) {
 	const { runner, tempDir } = harness;
 	harness.bind();
+	const model = {
+		id: "serving-model",
+		name: "Serving Model",
+		api: "openai-completions",
+		provider: "placeholder",
+		baseUrl: "https://example.test/v1",
+		reasoning: false,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 10000,
+		maxTokens: 1000,
+	};
 	const steps = [
-		{ payload: await runner.emitBeforeProviderRequest({ base: true }) },
+		{ payload: await runner.emitBeforeProviderRequest({ base: true }, model) },
 		{ log: [...logs()] },
 	];
 	return { steps: normalize(steps, tempDir), errors: harness.errors.map((error) => normalize(error, tempDir)) };
@@ -708,7 +720,8 @@ const SCENARIOS: Record<string, Array<[string, string]>> = {
 	],
 	provider_request: [
 		["a.ts", `export default function(pi) {
-	pi.on("before_provider_request", (e) => ({ ...e.payload, a: 1 }));
+	const log = (m) => globalThis.__extLogs.push(m);
+	pi.on("before_provider_request", (e) => { log("model:" + e.model.id + ":" + e.model.provider); return { ...e.payload, a: 1 }; });
 	pi.on("before_provider_request", (e) => { e.payload.b = 2; });
 	pi.on("before_provider_request", () => null);
 }`],

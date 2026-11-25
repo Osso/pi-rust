@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::core::extensions::types::ContextTool;
-use pi_coding_agent::core::extensions::{ExtensionContext, ExtensionRunner, RelocateCallback};
+use pi_coding_agent::core::extensions::{ExtensionContext, ExtensionRunner, HandlerError, RelocateCallback};
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager};
 use pi_coding_agent::core::tools::change_working_directory::ChangeWorkingDirectoryTool;
 use pi_js_compat::js_json::{JsString, JsValue};
@@ -105,7 +105,7 @@ impl Fixture {
         manager
     }
 
-    async fn context(&self, relocate: Option<Arc<RelocateRecorder>>) -> (ExtensionRunner, ExtensionContext) {
+    async fn unbound_context(&self) -> (ExtensionRunner, ExtensionContext) {
         let current_path = self
             .current
             .get_session_file()
@@ -113,16 +113,23 @@ impl Fixture {
             .to_owned();
         let reader = SessionManager::open(&current_path, Some(&JsString::from(self.session_dir.as_str())), None)
             .expect("reopen current session");
-        let (mut runner, context) =
-            crate::tool_context::TestContextBuilder::new(&self.root_cwd, Arc::new(Mutex::new(reader)))
-                .build()
-                .await;
-        if let Some(recorder) = relocate {
-            runner.set_tool_result_relocation_handlers(
-                relocate_callback(recorder),
-                Arc::new(|| Box::pin(async { Ok(()) })),
-            );
-        }
+        crate::tool_context::TestContextBuilder::new(&self.root_cwd, Arc::new(Mutex::new(reader)))
+            .build()
+            .await
+    }
+
+    async fn context(&self, relocate: Option<Arc<RelocateRecorder>>) -> (ExtensionRunner, ExtensionContext) {
+        let (mut runner, _) = self.unbound_context().await;
+        let prepare = relocate.map(relocate_callback).unwrap_or_else(|| {
+            Arc::new(|_target: &JsString| {
+                Box::pin(async { Ok(()) }) as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
+            })
+        });
+        runner.set_tool_result_relocation_handlers(
+            prepare,
+            Arc::new(|| Box::pin(async { Ok(()) }) as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>),
+        );
+        let context = runner.create_context();
         (runner, context)
     }
 }
@@ -136,6 +143,19 @@ async fn execute(
     ChangeWorkingDirectoryTool::new()
         .execute("change-cwd".to_owned(), json!(params), None, None, Some(context), None)
         .await
+}
+
+#[tokio::test]
+async fn repin_rejects_when_session_mode_has_no_relocation_handler() {
+    let fixture = Fixture::new();
+    let (_, context) = fixture.unbound_context().await;
+    let error = execute(context, json!({ "path": "/missing/project" }))
+        .await
+        .expect_err("unsupported session mode must fail");
+    assert_eq!(
+        error.to_string(),
+        "change_working_directory is not available in this session mode"
+    );
 }
 
 #[tokio::test]

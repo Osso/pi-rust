@@ -3,7 +3,8 @@ use pi_coding_agent::utils::paths::node_join;
 use pi_js_compat::js_json::JsString;
 use std::collections::BTreeMap;
 
-pub const VERSION: &str = "0.80.3";
+// Matches packages/orchestrator/package.json; Cargo uses a placeholder crate version.
+pub const VERSION: &str = "1.0.0";
 pub const IS_BUN_BINARY: bool = false;
 
 pub fn orchestrator_dir(env: &BTreeMap<String, JsString>, home: &JsString) -> JsString {

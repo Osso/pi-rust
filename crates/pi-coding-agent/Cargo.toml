@@ -575,6 +575,10 @@ name = "differential_theme_lifecycle"
 path = "tests/differential_theme_lifecycle.rs"
 
 [[test]]
+name = "differential_theme_sourcepath_watcher"
+path = "tests/differential_theme_sourcepath_watcher.rs"
+
+[[test]]
 name = "differential_tmpdir_consumers"
 path = "tests/differential_tmpdir_consumers.rs"
 

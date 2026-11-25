@@ -25,6 +25,7 @@ use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::paths::{PathInputOptions, resolve_path};
 
 pub const NAME: &str = "change_working_directory";
+const RELOCATION_UNAVAILABLE: &str = "change_working_directory is not available in this session mode";
 pub const LABEL: &str = "change_working_directory";
 pub const DESCRIPTION: &str = "Change the current Pi session working directory without switching session identity. Pass a directory path, or a Pi session ID to adopt that session's recorded cwd. The referenced session is not modified.";
 pub const PROMPT_SNIPPET: &str =
@@ -267,6 +268,9 @@ impl ContextTool<Option<ExtensionContext>> for ChangeWorkingDirectoryTool {
                     "change_working_directory is not available from child agent runtimes",
                 ));
             }
+            if !context.has_relocate_after_tool_result() {
+                return Err(ToolError::new(RELOCATION_UNAVAILABLE));
+            }
             let target = normalize_target(&params)?;
             let cwd = context.cwd().map_err(|error| ToolError::new(error.message))?;
             let session = context
@@ -279,7 +283,8 @@ impl ContextTool<Option<ExtensionContext>> for ChangeWorkingDirectoryTool {
             let resolved = load_target_cwd(&target, &cwd, &session, control_db_path.as_ref())?;
             context
                 .relocate_after_tool_result(&tool_call_id, &resolved.cwd)
-                .map_err(|error| ToolError::new(error.message))?;
+                .map_err(|error| ToolError::new(error.message))?
+                .ok_or_else(|| ToolError::new(RELOCATION_UNAVAILABLE))?;
             let mut details = Map::new();
             details.insert("previousCwd".into(), Value::String(previous_cwd));
             details.insert("cwd".into(), Value::String(resolved.cwd.clone()));

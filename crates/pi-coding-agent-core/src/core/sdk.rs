@@ -2,6 +2,7 @@
 //!
 //! See `docs/porting/traceability/sdk.md`.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use crate::core::messages::convert_to_llm;
@@ -25,6 +26,9 @@ use crate::core::extensions::runner::ExtensionRunner;
 use crate::core::extensions::types::{AfterProviderResponseEvent, ExtensionEvent};
 use crate::core::model_registry::{ModelRegistry, PoolMemberStream, ResolvedRequestAuth};
 use crate::core::model_resolver::{FindInitialModelOptions, find_initial_model};
+use crate::core::provider_diagnostics::{
+    ProviderDiagnosticContext, ProviderDiagnosticsLogger, wrap_on_diagnostic, wrap_on_retry,
+};
 use crate::core::resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
 };
@@ -390,19 +394,29 @@ async fn create_agent_session_internal(
     };
 
     let extension_runner_ref: Arc<Mutex<Option<ExtensionRunner>>> = Arc::new(Mutex::new(None));
+    let provider_diagnostics = Arc::new(ProviderDiagnosticsLogger::new(&agent_dir, |warning| {
+        eprintln!("{warning}")
+    }));
+    let logical_request_number = Arc::new(AtomicU64::new(0));
 
     let stream_model: SdkStreamModel = {
         let settings = Arc::clone(&settings);
         let model_registry = model_registry.clone();
         let cwd = cwd.clone();
+        let session_manager = Arc::clone(&session_manager);
         let session_ref = Arc::clone(&session_ref);
         let extension_runner_ref = Arc::clone(&extension_runner_ref);
+        let provider_diagnostics = Arc::clone(&provider_diagnostics);
+        let logical_request_number = Arc::clone(&logical_request_number);
         Arc::new(move |model, context, mut options, member_auth| {
             let settings = Arc::clone(&settings);
             let model_registry = model_registry.clone();
             let cwd = cwd.clone();
+            let session_manager = Arc::clone(&session_manager);
             let session_ref = Arc::clone(&session_ref);
             let extension_runner_ref = Arc::clone(&extension_runner_ref);
+            let provider_diagnostics = Arc::clone(&provider_diagnostics);
+            let logical_request_number = Arc::clone(&logical_request_number);
             Box::pin(async move {
                 let auth = match member_auth {
                     Some(auth) => auth,
@@ -412,6 +426,15 @@ async fn create_agent_session_internal(
                     ResolvedRequestAuth::Ok { api_key, headers, env } => (api_key, headers, env),
                     ResolvedRequestAuth::Err { error } => return Err(CallbackError::new(error)),
                 };
+                let diagnostic_context = ProviderDiagnosticContext::for_next_request(
+                    lock(&session_manager).get_session_id().to_owned(),
+                    &logical_request_number,
+                );
+                options.stream.on_diagnostic = Some(wrap_on_diagnostic(
+                    Arc::clone(&provider_diagnostics),
+                    diagnostic_context.clone(),
+                    options.stream.on_diagnostic.take(),
+                ));
                 let env = match (env, options.stream.request.env.take()) {
                     (None, None) => None,
                     (auth, request) => Some(
@@ -495,14 +518,17 @@ async fn create_agent_session_internal(
                     },
                 ));
                 let session_for_retry = Arc::clone(&session_ref);
-                options.stream.on_retry = Some(Arc::new(
-                    move |event: pi_ai::types::ProviderRetryEvent, _model: &Model| {
-                        let notifier = lock(&session_for_retry).clone();
-                        if let Some(notifier) = notifier {
-                            notifier(event);
-                        }
-                        Ok(())
-                    },
+                let session_notifier: RetryNotifier = Arc::new(move |event| {
+                    let notifier = lock(&session_for_retry).clone();
+                    if let Some(notifier) = notifier {
+                        notifier(event);
+                    }
+                });
+                options.stream.on_retry = Some(wrap_on_retry(
+                    Arc::clone(&provider_diagnostics),
+                    diagnostic_context,
+                    options.stream.on_retry.take(),
+                    session_notifier,
                 ));
                 pi_ai::compat::stream_simple(model, context, options)
             })

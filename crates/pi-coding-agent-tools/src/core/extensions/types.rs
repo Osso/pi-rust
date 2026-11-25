@@ -95,6 +95,12 @@ pub type WithSessionCallback =
 pub type RelocateCallback = Arc<dyn Fn(&JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
 pub type ActivateToolResultRelocationHandler =
     Arc<dyn Fn() -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
+
+#[derive(Clone)]
+pub(super) struct ToolResultRelocationHandlers {
+    pub(super) prepare: RelocateCallback,
+    pub(super) activate: ActivateToolResultRelocationHandler,
+}
 pub type NewSessionCallback = Arc<
     dyn Fn(Option<NewSessionOptions>) -> BoxFuture<'static, Result<SessionTransitionResult, HandlerError>>
         + Send
@@ -901,9 +907,8 @@ pub struct ExtensionContextState {
     pub(super) compact_fn: Arc<dyn Fn(Option<CompactOptions>) + Send + Sync>,
     pub(super) get_system_prompt_fn: Arc<dyn Fn() -> JsString + Send + Sync>,
     pub(super) get_system_prompt_options_fn: Option<Arc<dyn Fn() -> BuildSystemPromptOptions + Send + Sync>>,
-    pub(super) relocate_handler: RelocateCallback,
-    pub(super) prepare_tool_result_relocation_handler: RelocateCallback,
-    pub(super) activate_tool_result_relocation_handler: ActivateToolResultRelocationHandler,
+    pub(super) relocate_handler: Option<RelocateCallback>,
+    pub(super) tool_result_relocation_handlers: Option<ToolResultRelocationHandlers>,
     pub(super) pending_tool_result_relocations: IndexMap<String, JsString>,
     pub(super) show_approval_selector_handler: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync>,
     pub(super) show_sandbox_selector_handler: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync>,
@@ -958,21 +963,8 @@ impl ExtensionContextState {
             compact_fn: Arc::new(|_| {}),
             get_system_prompt_fn: Arc::new(JsString::default),
             get_system_prompt_options_fn: None,
-            relocate_handler: Arc::new(|_| {
-                Box::pin(async {
-                    Err(HandlerError::new(
-                        "Working-directory changes are not available in this session mode",
-                    ))
-                })
-            }),
-            prepare_tool_result_relocation_handler: Arc::new(|_| {
-                Box::pin(async {
-                    Err(HandlerError::new(
-                        "Tool-result working-directory changes are not available in this session mode",
-                    ))
-                })
-            }),
-            activate_tool_result_relocation_handler: Arc::new(|| Box::pin(async { Ok(()) })),
+            relocate_handler: None,
+            tool_result_relocation_handlers: None,
             pending_tool_result_relocations: IndexMap::new(),
             show_approval_selector_handler: Arc::new(|| Ok(())),
             show_sandbox_selector_handler: Arc::new(|| Ok(())),
@@ -1027,6 +1019,8 @@ pub struct ExtensionContext {
     state: Arc<Mutex<ExtensionContextState>>,
     system_prompt_override: Option<Arc<dyn Fn() -> JsString + Send + Sync>>,
     get_model: Arc<dyn Fn() -> Option<Model> + Send + Sync>,
+    relocate_handler: Option<RelocateCallback>,
+    has_tool_result_relocation: bool,
     viewed_session_target: Option<ViewedSessionMutationTargetResolver>,
 }
 
@@ -1035,13 +1029,22 @@ pub type ViewedSessionMutationTargetResolver =
 
 impl ExtensionContext {
     pub(super) fn new(state: Arc<Mutex<ExtensionContextState>>) -> Self {
-        let get_model = Arc::clone(&state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get_model);
+        let (get_model, relocate_handler, has_tool_result_relocation) = {
+            let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (
+                Arc::clone(&state.get_model),
+                state.relocate_handler.clone(),
+                state.tool_result_relocation_handlers.is_some(),
+            )
+        };
         Self {
             tool_execution_started_at: None,
             tool_execution_agent_id: None,
             state,
             system_prompt_override: None,
             get_model,
+            relocate_handler,
+            has_tool_result_relocation,
             viewed_session_target: None,
         }
     }
@@ -1274,18 +1277,39 @@ impl ExtensionContext {
         self.callback(|state| Arc::clone(&state.get_system_prompt_fn))
     }
 
+    /// Whether this context was created with a `relocate` handler.
+    pub fn has_relocate(&self) -> bool {
+        self.relocate_handler.is_some()
+    }
+
     pub fn relocate(
         &self,
         target_cwd: &JsString,
-    ) -> Result<BoxFuture<'static, Result<(), HandlerError>>, HandlerError> {
-        let handler = self.read(|state| Arc::clone(&state.relocate_handler))?;
-        Ok(handler(target_cwd))
+    ) -> Result<Option<BoxFuture<'static, Result<(), HandlerError>>>, HandlerError> {
+        let Some(handler) = &self.relocate_handler else {
+            return Ok(None);
+        };
+        self.assert_active()?;
+        Ok(Some(handler(target_cwd)))
     }
 
-    pub fn relocate_after_tool_result(&self, tool_call_id: &str, target_cwd: &JsString) -> Result<(), HandlerError> {
+    /// Whether this context was created with a `relocateAfterToolResult` handler.
+    pub fn has_relocate_after_tool_result(&self) -> bool {
+        self.has_tool_result_relocation
+    }
+
+    pub fn relocate_after_tool_result(
+        &self,
+        tool_call_id: &str,
+        target_cwd: &JsString,
+    ) -> Result<Option<()>, HandlerError> {
+        if !self.has_tool_result_relocation {
+            return Ok(None);
+        }
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.assert_active()?;
-        state.schedule_tool_result_relocation(tool_call_id, target_cwd)
+        state.schedule_tool_result_relocation(tool_call_id, target_cwd)?;
+        Ok(Some(()))
     }
 
     pub fn switch_session(
@@ -2126,7 +2150,7 @@ pub struct ToolExecutionUpdateEvent {
     pub tool_call_id: String,
     pub tool_name: String,
     pub args: JsValue,
-    pub partial_result: JsValue,
+    pub partial_result: AgentToolResult,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2134,7 +2158,7 @@ pub struct ToolExecutionUpdateEvent {
 pub struct ToolExecutionEndEvent {
     pub tool_call_id: String,
     pub tool_name: String,
-    pub result: Value,
+    pub result: AgentToolResult,
     pub is_error: bool,
 }
 
@@ -2839,6 +2863,20 @@ impl FlagValue {
             Self::String(value) => Some(value),
         }
     }
+
+    fn type_name(&self) -> &'static str {
+        match self {
+            Self::Boolean(_) => "boolean",
+            Self::String(_) => "string",
+        }
+    }
+
+    fn matches_type(&self, flag_type: FlagType) -> bool {
+        matches!(
+            (flag_type, self),
+            (FlagType::Boolean, Self::Boolean(_)) | (FlagType::String, Self::String(_))
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2859,6 +2897,15 @@ pub struct ExtensionFlag {
 pub enum FlagType {
     Boolean,
     String,
+}
+
+impl FlagType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Boolean => "boolean",
+            Self::String => "string",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -3620,6 +3667,15 @@ impl ExtensionApi {
         default: Option<FlagValue>,
     ) -> Result<(), String> {
         self.runtime.assert_active()?;
+        if let Some(default) = &default
+            && !default.matches_type(flag_type)
+        {
+            return Err(format!(
+                "Invalid default for flag \"{name}\": expected {}, got {}",
+                flag_type.as_str(),
+                default.type_name(),
+            ));
+        }
         let mut extension = self.extension_lock();
         let extension_path = extension.path.clone();
         let flag = ExtensionFlag {

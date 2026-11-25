@@ -7,6 +7,7 @@ Port of frozen `packages/orchestrator/src/rpc-process.ts`. Native boundary decis
 - [x] RpcProcessInstance/createRpcProcessInstance: native spawn method; sibling pi --mode rpc and cwd proved by copied embedding test with sandbox fake sibling.
 - [x] send; handleLine; handleUiResponse; pending requests: concurrent IDs, events/UI routing, duplicate ID orphan lifetime, exit/disposal errors, EOF-tail and Node UTF-8 decoding: rpc_process.
 - [x] setUiRequestHandler/onEvent/onExit and unsubscribes: frozen Set identity, repeated callback deduplication and unsubscribe counts: rpc_process; raw supervisor stream tests.
+- [x] At pin 258073c32, ignore malformed JSON and parsed non-object/array child frames; dispatch a later valid response from the same process. The real-child source differential passes.
 - [x] spawn/stdin/exit/dispose: six real spawn failure messages, closed stdin EPIPE, SIGKILL/code errors, disposal pending rejection and fatal→serve cleanup: errors/rpc_process/supervisor.
 
 ## How it works

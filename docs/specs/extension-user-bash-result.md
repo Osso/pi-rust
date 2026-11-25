@@ -1,6 +1,6 @@
 # User Bash result handling
 
-The pinned `packages/coding-agent/src/core/extensions/user-bash-result.ts` validates results from `user_bash` handlers. This spec records the native contract and points to the [implementation map](../wiki/systems/extension-user-bash-result.md).
+The pinned `packages/coding-agent/src/core/extensions/user-bash-result.ts` at `258073c32` validates results from `user_bash` handlers. This spec records the native contract and points to the [implementation map](../porting/traceability/user-bash-result.md).
 
 ## What it must do
 
@@ -22,12 +22,14 @@ See the [porting traceability map](../porting/traceability/user-bash-result.md).
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/extensions.rs::repin_user_bash_rejects_operations_and_result_together`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::native_audit_user_bash_failures_are_reported_without_local_fallback`
 
 ## Known gaps (current cycle)
 
-- [ ] `JsValue` cannot represent an own property whose value is `undefined`. The native carrier treats missing `exitCode` as the accepted `undefined` case; it cannot distinguish that from a source object with an own `exitCode: undefined` property.
+- None. The approved typed-boundary gap is listed under Out of scope.
 
 ## Out of scope
 
 - Raw JavaScript `operations` objects. The native API represents these as a typed `BashOperations` trait object, so malformed or missing `exec` functions are not constructible through that API.
+- approved: `JsValue` cannot represent an own property whose value is `undefined`. The native carrier treats missing `exitCode` as the accepted `undefined` case; it cannot distinguish that from a source object with an own `exitCode: undefined` property.

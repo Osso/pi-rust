@@ -7,7 +7,7 @@ This spec covers the frozen `packages/coding-agent/src/core/agent-session-compac
 - [x] Persist an edited compaction summary and rebuild the active message context from the session branch. A failed write must leave the active messages unchanged.
 - [x] Discard and abort background compaction prepared from the old summary before the updated context is installed.
 - [x] For materialization, reject missing entries, non-compaction entries, missing checkpoints, and provider/API mismatches before a provider request.
-- [x] Materialize a matching provider-native checkpoint to plaintext without changing the stored compaction entry.
+- [x] Materialize a matching provider-native checkpoint to plaintext without changing the stored compaction entry. Forward the active session ID, and reject token-cap-truncated output instead of returning partial text.
 - [x] Abort an active materialization through its request signal, return the aborted result, and clear the busy state. After an authentication failure, a later request must reach authentication again instead of reporting that materialization is already running.
 
 ## How it works
@@ -26,6 +26,7 @@ This spec covers the frozen `packages/coding-agent/src/core/agent-session-compac
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs` — active-context refresh, persistence failure, and stale background-cache cancellation.
 - `crates/pi-coding-agent/tests/agent_session.rs` — entry/model validation, unchanged stored entries, provider-request cancellation, busy-state cleanup, and retry after authentication failure.
 - `crates/pi-coding-agent/tests/suite_session_1.rs` — provider-native generation, abort outcomes, and frozen request/outcome differential.
+- `crates/pi-coding-agent/tests/compaction_generation.rs` — exact session-ID forwarding and token-cap rejection for materialization.
 
 ## Known gaps (current cycle)
 

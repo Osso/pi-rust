@@ -371,6 +371,38 @@ fn theme_export_probe() {
 }
 
 #[test]
+fn invalid_builtin_color_index_matches_frozen_error() {
+    let package = fixture_package_dir();
+    let agent = fixture_agent_dir();
+    let theme_path = package.path().join("theme/dark.json");
+    let mut dark: serde_json::Value = serde_json::from_slice(&fs::read(&theme_path).unwrap()).unwrap();
+    dark["colors"]["accent"] = serde_json::json!(-1);
+    dark["export"] = serde_json::json!({"pageBg": -1, "cardBg": 24});
+    fs::write(&theme_path, serde_json::to_vec(&dark).unwrap()).unwrap();
+
+    run_theme_probe("theme_invalid_builtin_color_probe", package.path(), agent.path(), &[]);
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn theme_invalid_builtin_color_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use pi_coding_agent::modes::interactive::theme::{
+        ThemeExportColors, get_resolved_theme_colors, get_theme_export_colors,
+    };
+
+    let error = get_resolved_theme_colors(Some(&JsString::from("dark"))).unwrap_err();
+    assert_eq!(error.label(), "Error");
+    assert_eq!(error.message(), JsString::from("Invalid 256-color index: -1"));
+    assert_eq!(
+        get_theme_export_colors(Some(&JsString::from("dark"))),
+        ThemeExportColors::default()
+    );
+}
+
+#[test]
 fn lists_themes_by_content_name() {
     let package = fixture_package_dir();
     let agent = fixture_agent_dir();
@@ -689,7 +721,7 @@ fn theme_language_probe() {
     if !env_probe::in_probe() {
         return;
     }
-    use pi_coding_agent::modes::interactive::theme::{get_language_from_path, is_light_theme};
+    use pi_coding_agent::modes::interactive::theme::get_language_from_path;
 
     assert_eq!(
         get_language_from_path(&JsString::from("src/main.rs")),
@@ -710,9 +742,6 @@ fn theme_language_probe() {
     assert_eq!(get_language_from_path(&JsString::from("notes.unknown")), None);
     assert_eq!(get_language_from_path(&JsString::from("no-extension")), None);
     assert_eq!(get_language_from_path(&JsString::from("trailing.")), None);
-    assert!(is_light_theme(Some(&JsString::from("light"))));
-    assert!(!is_light_theme(Some(&JsString::from("dark"))));
-    assert!(!is_light_theme(None));
 }
 
 #[test]

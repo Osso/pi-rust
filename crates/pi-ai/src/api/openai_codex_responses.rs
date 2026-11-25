@@ -1198,7 +1198,7 @@ fn retry_error_as_native_error(error: CallbackError) -> Result<CallbackError, Co
 }
 
 enum SseAttemptFailure {
-    Transport(CallbackError),
+    Transport(Box<CallbackError>),
     HttpResponse {
         error: Box<CallbackError>,
         retry_after_ms: Option<f64>,
@@ -1207,7 +1207,7 @@ enum SseAttemptFailure {
 
 impl From<CallbackError> for SseAttemptFailure {
     fn from(error: CallbackError) -> Self {
-        Self::Transport(error)
+        Self::Transport(Box::new(error))
     }
 }
 
@@ -1337,7 +1337,7 @@ async fn fetch_sse_with_retries(
             Ok(None) => {}
             Err(failure) => {
                 let error = match failure {
-                    SseAttemptFailure::Transport(error) => error,
+                    SseAttemptFailure::Transport(error) => *error,
                     SseAttemptFailure::HttpResponse { error, retry_after_ms } => {
                         *failure_retry_after_ms = retry_after_ms;
                         *error

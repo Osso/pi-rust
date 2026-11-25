@@ -127,6 +127,19 @@ fn assistant_message(text: &str, usage: Value) -> Value {
     })
 }
 
+fn read_tool_call_message(path: &str, id: &str) -> Value {
+    json!({
+        "role": "assistant",
+        "content": [{"type": "toolCall", "id": id, "name": "read", "arguments": {"path": path}}],
+        "api": "anthropic-messages",
+        "provider": "anthropic",
+        "model": "claude-sonnet-4-5",
+        "usage": usage(0.0, 0.0, 0.0, 0.0),
+        "stopReason": "stop",
+        "timestamp": 0,
+    })
+}
+
 fn entry(id: &str, parent: Option<&str>, timestamp: &str, body: Value) -> Value {
     let mut object = body.as_object().expect("entry body").clone();
     object.insert("id".to_owned(), json!(id));
@@ -749,6 +762,35 @@ fn differential_prepare_branch_entries() {
                 message_entry("2", Some("1"), user_message("a")),
             ],
             "tokenBudget": 10,
+        },
+        {
+            "entries": [
+                message_entry("1", None, read_tool_call_message("before.ts", "read-before")),
+                entry("2", Some("1"), "2026-01-01T00:00:00.000Z", json!({
+                    "type": "compaction",
+                    "summary": "compacted",
+                    "firstKeptEntryId": "4",
+                    "tokensBefore": 12,
+                    "details": {"readFiles": ["compaction.ts"], "modifiedFiles": ["compaction-edit.ts"]},
+                })),
+                message_entry("3", Some("2"), read_tool_call_message("middle.ts", "read-middle")),
+                message_entry("4", Some("3"), read_tool_call_message("kept.ts", "read-kept")),
+            ],
+            "tokenBudget": 0,
+        },
+        {
+            "entries": [
+                message_entry("1", None, read_tool_call_message("before.ts", "read-before")),
+                entry("2", Some("1"), "2026-01-01T00:00:00.000Z", json!({
+                    "type": "compaction",
+                    "summary": "compacted",
+                    "firstKeptEntryId": "outside-range",
+                    "tokensBefore": 12,
+                    "details": {"readFiles": ["outside.ts"]},
+                })),
+                message_entry("3", Some("2"), read_tool_call_message("after.ts", "read-after")),
+            ],
+            "tokenBudget": 0,
         },
     ]);
 

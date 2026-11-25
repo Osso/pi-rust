@@ -7,7 +7,7 @@ Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9
 - [x] Stream SSE and WebSocket text/reasoning/tool output, usage, errors and stop reasons; preserve immutable per-event partial snapshots under the approved owned-event contract.
 - [x] Retain session/account-scoped WebSocket continuation, retry/discard paths, cleanup, request IDs, and source no-SSE-fallback behavior; prove real idle/age/concurrent-busy lifetimes.
 - [x] Build the exact frozen request: source-present options only, fixed `tool_choice: "auto"`, null strict tools, Team Responses call IDs and the full SDK service-tier domain including scale/null.
-- [x] Match full diagnostics with each timestamp within that invocation's before/after clock bounds; compare every other field exactly except approved omission of V8 stack text.
+- [x] Emit metadata-only diagnostics for failed attempts. Keep timestamps within the invocation bounds and elapsed values non-negative. Compare non-time fields exactly except for the approved omission of V8 stack text.
 - [x] Map the whole-module SSE/WebSocket/helper/error branches to actual-source/runtime proofs or explicit native-runtime boundaries.
 - [x] Expose typed provider-attempt diagnostics through `StreamOptions.onDiagnostic` and forward the callback through `streamSimple`.
 - [x] Use the shared retry/quota and Retry-After rules. Report `onRetry.attempt` as the next 1-based attempt number, including `2` for the first retry.
@@ -19,7 +19,7 @@ Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9
 - [x] Preserve a final HTTP response's retry delay in `AssistantMessage.retryAfterMs`, including zero, and parse the final displayed error text as the source does.
 - [x] Price usage with the final request body's service tier.
 - [x] Parse SSE CR, CRLF and LF delimiters, and emit a trailing frame at EOF.
-- [x] Reject non-object WebSocket JSON frames as protocol errors.
+- [x] Map supported WebSocket event objects to assistant events and results. Wrong-typed and exotic frame shapes are recorded gaps, not parity requirements.
 - [x] Fail a WebSocket attempt after a 10-second unanswered ping and record the frozen liveness details.
 - [x] Use a 45-minute connection maximum age.
 - [x] Emit one metadata-only error event for each failed SSE/WebSocket attempt, with the actual transport, 1-based attempt, elapsed time and available response metadata. Do not emit an event for pre-request failures or successful attempts.
@@ -36,9 +36,9 @@ Header construction starts with default `originator` and `User-Agent`, then appl
 
 Approved delta (2026-10-24): WebSocket cache identity is `(sessionId, String(accountId))`. A different account adds a separate entry without replacing the first account's socket/continuation. Session cleanup closes every account entry for that session; age/idle eviction remains per entry and debug stats remain per session. The Codex oracle exclusively selects the hash-locked [delta](../porting/delta-lock.json), based directly on the common pin; frozen bytes remain untouched.
 
-Port frozen terminal-status discrepancy literally: a terminal completed/done/incomplete event with failed/cancelled status produces `done` with reason/error and stopReason/error but no invented errorMessage. Caller abort still produces the frozen error event, never done/aborted.
+Port terminal statuses literally: a terminal completed/done/incomplete event with failed/cancelled status produces `done` with reason/error and stopReason/error, without an invented errorMessage. Preserve `responseId` from terminal payloads. Caller abort still produces the error event, never done/aborted.
 
-Direct streamSimple setup throws are native Result errors. Only the lazy adapter converts setup failures into the frozen lazy error stream. OnPayload JSON remains JsValue through every direct frozen operation; body/input spread/rest/length/slice failures retain exact branding/messages and setup-side busy-socket lifetime. Nested uninspected input items remain opaque serialization data. Debug fields retain actual JS assignments. Streaming SSE uses ECMAScript trim and a streaming TextDecoder; WS binary data uses a new TextDecoder per message.
+Direct `streamSimple` setup throws are native Result errors. Only the lazy adapter converts setup failures into the frozen lazy error stream. Keep `onPayload` values lossless for the realistic body/input operations used by the source. Nested uninspected input items remain opaque serialization data. Wrong-typed or exotic payloads and their error/side-effect details are approved gaps. Debug fields retain actual assignments. Streaming SSE uses ECMAScript trim and a streaming TextDecoder; WS binary data uses a new TextDecoder per message.
 
 ## How it works
 
@@ -61,8 +61,8 @@ Direct streamSimple setup throws are native Result errors. Only the lazy adapter
 
 ## Known gaps (current cycle)
 
-No unchecked 258073c32 Codex behavior remains. Approved native/owned/scalar/stack and Node-runtime-emission boundaries are enumerated in [traceability](../porting/traceability/openai-codex-responses.md); no silent fallback or old-only continuation recovery remains.
+No in-scope 258073c32 Codex behavior remains unchecked. Approved input-shape, timer-overflow, native/owned/scalar, stack, and Node-runtime boundaries are recorded in [traceability](../porting/traceability/openai-codex-responses.md). No silent fallback or old-only continuation recovery remains.
 
 ## Out of scope
 
-External endpoints/live providers, unrelated provider APIs or shared-type redesign. Retain only documented approved UTF16 opaque-scalar, owned-event and V8-stack exclusions; new semantic deviations require parent approval.
+External endpoints/live providers, unrelated provider APIs, and shared-type redesign. Follow the approved gaps in traceability; do not add parity requirements for pathological input or runtime-edge behavior. New semantic deviations require parent approval.

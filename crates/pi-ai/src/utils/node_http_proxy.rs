@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
+use pi_js_compat::number::parse_int;
+use pi_js_compat::string::is_js_whitespace_unit;
 use url::Url;
 
 use crate::http::send_reqwest;
@@ -118,29 +120,13 @@ fn get_proxy_for_url(
 }
 
 fn target_host_and_port(parsed: &Url) -> Option<(String, f64)> {
-    let host = parsed.host()?;
-    let host_with_port = match parsed.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_string(),
-    };
-    let hostname = strip_port_suffix(&host_with_port);
+    let hostname = parsed.host()?.to_string();
     let port = parsed
         .port()
         .map(f64::from)
         .or_else(|| default_proxy_port(parsed.scheme()))
         .unwrap_or(0.0);
     Some((hostname, port))
-}
-
-fn strip_port_suffix(host: &str) -> String {
-    let Some((candidate, suffix)) = host.rsplit_once(':') else {
-        return host.to_owned();
-    };
-    if suffix.chars().all(|character| character.is_ascii_digit()) {
-        candidate.to_owned()
-    } else {
-        host.to_owned()
-    }
 }
 
 fn default_proxy_port(protocol: &str) -> Option<f64> {
@@ -159,12 +145,7 @@ fn should_proxy_hostname(
     env: Option<&ProviderEnv>,
     process_env: &impl Fn(&str) -> Option<String>,
 ) -> bool {
-    // WHATWG URL hostnames never hold U+FFFD or surrogates, so an entry with
-    // an unpaired unit can match neither before nor after replacement; the
-    // separators are ASCII. The lossy view is exact for this match.
-    let no_proxy = get_proxy_env("no_proxy", env, process_env)
-        .to_lowercase()
-        .to_utf8_lossy();
+    let no_proxy = get_proxy_env("no_proxy", env, process_env).to_lowercase();
     if no_proxy.is_empty() {
         return true;
     }
@@ -172,36 +153,87 @@ fn should_proxy_hostname(
         return false;
     }
 
+    let normalized_target_host = strip_brackets(&JsString::from(hostname).to_lowercase());
     no_proxy
-        .split(|character: char| character == ',' || character.is_whitespace())
-        .all(|proxy| !proxy_matches(proxy, hostname, port))
+        .units()
+        .split(|unit| *unit == u16::from(b',') || is_js_whitespace_unit(*unit))
+        .map(|entry| JsString::from_utf16(entry.to_vec()))
+        .all(|entry| {
+            parse_no_proxy_entry(&entry)
+                .is_none_or(|parsed| !no_proxy_entry_matches(&parsed, &normalized_target_host, port))
+        })
 }
 
-fn proxy_matches(proxy: &str, hostname: &str, port: f64) -> bool {
-    if proxy.is_empty() {
-        return false;
+struct NoProxyEntry {
+    host: JsString,
+    port: f64,
+}
+
+fn strip_brackets(host: &JsString) -> JsString {
+    if host.starts_with("[") && host.ends_with("]") {
+        host.slice(1, host.len().saturating_sub(1))
+    } else {
+        host.clone()
+    }
+}
+
+fn parse_no_proxy_entry(entry: &JsString) -> Option<NoProxyEntry> {
+    let trimmed = entry.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return None;
     }
 
-    let (proxy_hostname, proxy_port) = match proxy.rsplit_once(':') {
-        Some((host, suffix))
-            if !host.is_empty() && !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            (host, suffix.parse::<f64>().ok())
-        }
-        _ => (proxy, None),
-    };
-    if let Some(proxy_port) = proxy_port
-        && proxy_port != port
+    if trimmed.starts_with("[")
+        && let Some(closing_bracket) = trimmed.find("]")
     {
+        let host = trimmed.slice(1, closing_bracket);
+        let rest = trimmed.slice(closing_bracket + 1, trimmed.len());
+        let port = if rest.starts_with(":") {
+            let port = parse_int(rest.slice(1, rest.len()).units(), 10);
+            if port.is_nan() { 0.0 } else { port }
+        } else {
+            0.0
+        };
+        return Some(NoProxyEntry { host, port });
+    }
+
+    let colon_count = trimmed.units().iter().filter(|unit| **unit == u16::from(b':')).count();
+    if colon_count > 1 {
+        return Some(NoProxyEntry {
+            host: trimmed,
+            port: 0.0,
+        });
+    }
+
+    if colon_count == 1
+        && let Some(colon_index) = trimmed.find(":")
+    {
+        let host = trimmed.slice(0, colon_index);
+        let port = parse_int(trimmed.slice(colon_index + 1, trimmed.len()).units(), 10);
+        if !port.is_nan() {
+            return Some(NoProxyEntry { host, port });
+        }
+    }
+
+    Some(NoProxyEntry {
+        host: trimmed,
+        port: 0.0,
+    })
+}
+
+fn no_proxy_entry_matches(entry: &NoProxyEntry, target_host: &JsString, port: f64) -> bool {
+    if entry.port != 0.0 && entry.port != port {
         return false;
     }
 
-    if !proxy_hostname.starts_with(['.', '*']) {
-        return hostname == proxy_hostname;
+    let mut domain = strip_brackets(&entry.host);
+    if domain.starts_with("*.") {
+        domain = domain.slice(2, domain.len());
+    } else if domain.starts_with(".") || domain.starts_with("*") {
+        domain = domain.slice(1, domain.len());
     }
 
-    let suffix = proxy_hostname.strip_prefix('*').unwrap_or(proxy_hostname);
-    hostname.ends_with(suffix)
+    !domain.is_empty() && (target_host == &domain || target_host.ends_with(JsString::from(".") + &domain))
 }
 
 fn get_proxy_env(key: &str, env: Option<&ProviderEnv>, process_env: &impl Fn(&str) -> Option<String>) -> JsString {
@@ -226,19 +258,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strip_port_suffix_matches_the_typescript_regex() {
-        assert_eq!(strip_port_suffix("example.com:8080"), "example.com");
-        assert_eq!(strip_port_suffix("example.com:"), "example.com");
-        assert_eq!(strip_port_suffix("example.com"), "example.com");
-        assert_eq!(strip_port_suffix("[::1]:8080"), "[::1]");
-        assert_eq!(strip_port_suffix("[::1]"), "[::1]");
-        assert_eq!(strip_port_suffix("example.com:notaport"), "example.com:notaport");
-    }
-
-    #[test]
-    fn ipv6_hosts_keep_brackets_for_no_proxy_matching() {
+    fn ipv6_hosts_are_normalized_for_no_proxy_matching() {
         let parsed = Url::parse("https://[::1]:8443/path").expect("valid URL");
-        assert_eq!(parsed.host(), Some(url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST)));
-        assert_eq!(parsed.port(), Some(8443));
+        assert_eq!(target_host_and_port(&parsed), Some(("[::1]".to_owned(), 8443.0)));
+        assert_eq!(strip_brackets(&JsString::from("[::1]")), "::1");
     }
 }

@@ -9,6 +9,7 @@ use pi_ai::request::CallbackError;
 use pi_ai::types::ImageContent;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_tui::canonical_key_id;
 use pi_tui::keybindings::{KeyId, KeybindingsConfig};
 use serde::{Deserialize, Serialize};
 
@@ -149,7 +150,7 @@ fn build_builtin_keybindings(resolved: &KeybindingsConfig) -> IndexMap<KeyId, Bu
             .iter()
             .any(|reserved| keybinding == *reserved);
         for key in keys {
-            let normalized = key.to_lowercase();
+            let normalized = canonical_key_id(key);
             if builtin
                 .get(&normalized)
                 .is_some_and(|existing: &BuiltInKeyBinding| existing.restrict_override && !restrict_override)
@@ -513,7 +514,7 @@ impl ExtensionRunner {
     }
 
     pub fn set_relocate_handler(&mut self, handler: RelocateCallback) {
-        self.live().relocate_handler = handler;
+        self.live().relocate_handler = Some(handler);
     }
 
     pub fn set_tool_result_relocation_handlers(
@@ -521,9 +522,7 @@ impl ExtensionRunner {
         prepare: RelocateCallback,
         activate: crate::core::extensions::types::ActivateToolResultRelocationHandler,
     ) {
-        let mut state = self.live();
-        state.prepare_tool_result_relocation_handler = prepare;
-        state.activate_tool_result_relocation_handler = activate;
+        self.live().tool_result_relocation_handlers = Some(ToolResultRelocationHandlers { prepare, activate });
     }
 
     pub async fn deliver_tool_result_relocation(&self, tool_call_id: &str) -> Result<(), HandlerError> {
@@ -535,8 +534,10 @@ impl ExtensionRunner {
     }
 
     pub async fn prepare_working_directory_relocation(&self, target_cwd: &JsString) -> Result<(), HandlerError> {
-        let prepare = self.live().prepare_tool_result_relocation_handler.clone();
-        prepare(target_cwd).await?;
+        let handlers = self.live().tool_result_relocation_handlers.clone().ok_or_else(|| {
+            HandlerError::new("Tool-result working-directory changes are not available in this session mode")
+        })?;
+        (handlers.prepare)(target_cwd).await?;
         self.is_tool_result_relocation_prepared.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -549,8 +550,11 @@ impl ExtensionRunner {
         if !self.is_tool_result_relocation_prepared.swap(false, Ordering::SeqCst) {
             return Ok(());
         }
-        let activate = self.live().activate_tool_result_relocation_handler.clone();
-        activate().await
+        let handlers = self.live().tool_result_relocation_handlers.clone();
+        if let Some(handlers) = handlers {
+            (handlers.activate)().await?;
+        }
+        Ok(())
     }
 
     pub fn bind_command_context(&mut self, actions: Option<ExtensionCommandContextActions>) {
@@ -697,7 +701,7 @@ impl ExtensionRunner {
 
         for extension in &self.extensions {
             for (key, shortcut) in &extension.read().shortcuts {
-                let normalized = key.to_lowercase();
+                let normalized = canonical_key_id(key);
                 if let Some(built_in) = builtin.get(&normalized) {
                     if built_in.restrict_override {
                         add_diagnostic(
@@ -819,6 +823,7 @@ impl ExtensionRunner {
                 "model_request_start" => !handlers.model_request_start.is_empty(),
                 "model_request_end" => !handlers.model_request_end.is_empty(),
                 "agent_end" => !handlers.agent_end.is_empty(),
+                "agent_settled" => !handlers.agent_settled.is_empty(),
                 "turn_start" => !handlers.turn_start.is_empty(),
                 "turn_end" => !handlers.turn_end.is_empty(),
                 "message_start" => !handlers.message_start.is_empty(),

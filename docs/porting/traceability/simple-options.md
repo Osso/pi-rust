@@ -29,5 +29,7 @@ VERIFIED (pinned source and Rust implementation): the 258073c32 source removes `
 
 VERIFIED (pinned source and Rust implementation): `buildBaseOptions` forwards `onDiagnostic`, and `build_base_options` copies it into `StreamOptions`; the current-pin simple-stream differential observes the provider-attempt event through that pass-through. INFERRED (source spread/nullish logic and Rust `Option<f64>`): explicit JavaScript `undefined` in a custom budget field overwrites that level's default and falls back to the minimal budget in TypeScript, while Rust treats the field like omission and uses that level's default. This budget representation gap remains.
 
+VERIFIED (2026-11-25): `cargo test -p pi-ai --lib api::simple_options::` passed 4/4, and `cargo test -p pi-ai --test suite_core_1 differential_simple_options::` passed 2/2 against the common-pin oracle on Node v26.11.1. Direct-current `max`/`ultra` and diagnostic pass-through cases are in the Codex differential. The simple-stream diagnostic pass-through also passed within the 48/48 Codex current-pin differential. Logs are under `/tmp/pi-rust-repin2/ai-core4/`.
+
 ## Gaps
 - `undefined` versus absent is represented as `None`; both are omitted from request bodies. This also means Rust cannot distinguish an explicit JavaScript `undefined` budget field from an omitted field.
