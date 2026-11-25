@@ -26,6 +26,8 @@ type Request = {
 	transport?: "websocket" | "websocket-cached" | "auto";
 	transportFailure?: boolean;
 	errors?: Array<Record<string, unknown>>;
+	events?: unknown[];
+	onPayloadReplacement?: unknown;
 };
 
 type Api = {
@@ -223,12 +225,15 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 				return;
 			}
 			const error = errors[this.connection] ?? errors[errors.length - 1] ?? { code: "server_error" };
+			const events = request.events ?? [{ type: "error", error }];
 			queueMicrotask(() => {
-				this.dispatchEvent(
-					Object.assign(new Event("message"), {
-						data: JSON.stringify({ type: "error", error }),
-					}),
-				);
+				for (const event of events) {
+					this.dispatchEvent(
+						Object.assign(new Event("message"), {
+							data: JSON.stringify(event),
+						}),
+					);
+				}
 			});
 		}
 
@@ -236,6 +241,10 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 	}
 	globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 	try {
+		const hasPayloadReplacement = Object.hasOwn(
+			request,
+			"onPayloadReplacement",
+		);
 		const stream = api.stream(model(), context(), {
 			apiKey: mockToken(),
 			transport: request.transport ?? "websocket",
@@ -243,6 +252,9 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 			cacheRetention: request.cacheRetention,
 			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
 			onRetry: (event: unknown) => retries.push(event),
+			...(hasPayloadReplacement
+				? { onPayload: () => request.onPayloadReplacement }
+				: {}),
 		});
 		await drainStream(stream);
 		return {
