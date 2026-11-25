@@ -9825,9 +9825,16 @@ impl InteractiveMode {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        if !auth.is_ok_and(|status| status.success()) {
-            self.show_error("GitHub CLI is not logged in. Run 'gh auth login' first.");
-            return;
+        match auth {
+            Err(_) => {
+                self.show_error("GitHub CLI (gh) is not installed. Install it from https://cli.github.com/");
+                return;
+            }
+            Ok(status) if !status.success() => {
+                self.show_error("GitHub CLI is not logged in. Run 'gh auth login' first.");
+                return;
+            }
+            Ok(_) => {}
         }
 
         let tmp_path = node_join(pi_js_compat::node_os::tmpdir(), "session.html");
