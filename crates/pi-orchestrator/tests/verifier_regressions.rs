@@ -182,7 +182,14 @@ async fn all_queued_commands_finish_in_order_after_disconnect_like_frozen() {
         reader.read_line(&mut line).await.unwrap();
         reader
             .get_mut()
-            .write_all(b"{\"id\":\"one\"}\n{\"id\":\"two\"}\n{\"id\":\"three\"}\n")
+            .write_all(
+                concat!(
+                    "{\"type\":\"prompt\",\"id\":\"one\",\"message\":\"one\"}\n",
+                    "{\"type\":\"prompt\",\"id\":\"two\",\"message\":\"two\"}\n",
+                    "{\"type\":\"prompt\",\"id\":\"three\",\"message\":\"three\"}\n",
+                )
+                .as_bytes(),
+            )
             .await
             .unwrap();
         line.clear();
