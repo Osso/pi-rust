@@ -62,7 +62,15 @@ Post-commit proof on `cb929a50` (implementation `ca1e4c57`, parent `8d20164a`): 
 
 ## Re-pin 258073c32 skill-ignore delta
 
-The pinned `package-manager.ts` removes its local prefix helper and imports `prefixIgnorePattern` from `pi-agent-core`. Rust now uses `pi_agent_core::prefix_ignore_pattern` instead of its local helper. The five-rule package-manager behavior test and the ResourceLoader discovery test both pass. This closes only the shared skill-ignore helper delta; the remaining pinned package-manager deltas keep this source row open. See the [resource-loader contract](../../specs/coding-agent-resource-loader.md).
+The pinned `package-manager.ts` removes its local prefix helper and imports `prefixIgnorePattern` from `pi-agent-core`. Rust now uses `pi_agent_core::prefix_ignore_pattern` instead of its local helper. The five-rule package-manager behavior test and the ResourceLoader discovery test both pass. See the [resource-loader contract](../../specs/coding-agent-resource-loader.md).
+
+## Re-pin package-manager delta (258073c32)
+
+- `normalizePath` applies before exact and glob pattern matching. Force-excludes beat force-includes, which beat ordinary excludes; package filters cannot restore manifest-excluded or omitted resources.
+- An empty extension filter rejects a single-file local extension. Temporary Git checkouts include the pinned ref in their hash, so two refs do not share a directory.
+- npm update comparison uses semver `gt`; it does not offer a registry version older than the installed version. Invalid `npm view` JSON retains the `Invalid JSON response from npm view: ` prefix. pnpm global lookup ignores malformed or non-array JSON.
+- Behavioral proofs: `package_manager::auto_discovery_force_excludes_win_over_force_includes_and_globs`, `package_manager::package_filters_cannot_enable_manifest_omitted_or_empty_resource_types`, `package_manager::single_file_local_extensions_respect_empty_and_exclusion_filters`, `package_manager::npm_updates_skip_an_installed_version_newer_than_the_registry`, `package_manager_process_tests::{temporary_git_checkouts_are_keyed_by_pinned_ref,npm_view_invalid_json_keeps_the_frozen_error_prefix,pnpm_global_lookup_ignores_non_array_json}`.
+- VERIFIED (2026-11-25): the package behavior, differential, version, process, and HOME-path targets pass. Existing approved runtime gaps remain; no pinned behavior delta remains open.
 
 ## Integration seam
 

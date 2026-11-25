@@ -19,6 +19,11 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 - [x] Treat non-string YAML `name` and `description` values as missing. Use the skill directory name when `name` is missing; emit the required-description warning and skip the skill when `description` is missing or non-string.
 - [x] Apply nested `.gitignore` rules within the subtree that contains the file. Preserve basename matching (`drafts/` matches at any depth), leading-slash anchoring (`/drafts/` matches only direct children), path-qualified rules, negation, and escaped literal `!`/`#` names.
 
+### Package resource filters
+
+- [x] Normalize paths before exact and glob package-filter matching. Force-exclude rules take precedence over force-include rules, which take precedence over ordinary excludes.
+- [x] Apply package filters after manifest rules. A package filter cannot restore a manifest-excluded path or a resource type omitted by the manifest. An empty extension filter disables a single-file local extension.
+
 ### Resource metadata
 
 - [x] Preserve resolved package metadata when extension-discovered resources are added after reload, so skills, prompts, and themes retain their package or extension source information.

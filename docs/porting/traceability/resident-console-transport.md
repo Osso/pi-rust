@@ -22,4 +22,4 @@ The pinned `ResidentConsoleService` type contains only `"architect"`. The Rust e
 - Malformed nested payloads, extreme numeric values, OS edge cases, and Node scheduling differences remain the approved runtime/input gap.
 - Preserved source behavior: a `probed` snapshot can satisfy attach and an `attached` snapshot can satisfy probe; response tags are not correlated with request type.
 
-VERIFIED: post-merge Architect transport proof passes in `suite_core_2 resident_console` (2/2 reciprocal frozen-wire tests), `suite_core_3 resident_console` (3/3), and `suite_core_4 resident_console` (26/26 command and transport tests). The documented runtime/input gaps remain.
+VERIFIED (2026-11-25): Architect transport proof passes in `suite_core_2 resident_console` (2/2 reciprocal frozen-wire tests), `suite_core_3 resident_console` (3/3), and `suite_core_4 resident_console` (26/26 command and transport tests). The non-object cases include both arrays and `null` for attach and runtime JSON records. The documented runtime/input gaps remain.

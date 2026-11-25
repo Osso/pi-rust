@@ -8,12 +8,13 @@ Model pools expose an ordered set of configured provider models as one selectabl
 - [x] Resolve pool member references by provider and model ID, then expose a named synthetic model.
 - [x] Expose the configured name and provider/API identity, and derive the context-window and output-token limits from the smallest member limits.
 - [x] Intersect the members' input modalities, reasoning support, and thinking levels; copy the first member's cost rates.
-- [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool.
+- [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool. AgentSession must also accept that response for idle eligibility and context-overflow recovery, and use the member's API/model when it calculates the idle deadline.
 
 ### Streaming and authentication
 - [x] Resolve each attempted member's credentials through the registry and stream through the normal SDK path. Member credentials must not be replaced by credentials attached to the synthetic pool.
 - [x] If a member returns a quota error before visible output, try the next eligible member in configured order.
 - [x] Rotate on rate limits and over-cap retry delays; retain per-member cooldowns across refresh, expire timed cooldowns, preserve abort identity, forward partial output without retry, report streams without a final event, and return an error when no member is eligible.
+- [x] When a pool member reports context overflow, perform one overflow compaction and retry the selected pool once; do not treat the response as an unrelated model or repeat overflow recovery.
 - [x] If a member stream fails before its first output event, emit one error for that member and do not try later members.
 
 ## How it works
@@ -32,6 +33,8 @@ Model pools expose an ordered set of configured provider models as one selectabl
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/model_registry.rs` — pool config, metadata, auth, cooldown, abort, and stream-failure behavior.
+- `crates/pi-coding-agent/tests/agent_session.rs` — idle eligibility and member-specific cache deadline.
+- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs` — one pool-member overflow compaction and retry.
 - `crates/pi-coding-agent/tests/sdk.rs` — per-member SDK request path and options.
 
 ## Known gaps (current cycle)

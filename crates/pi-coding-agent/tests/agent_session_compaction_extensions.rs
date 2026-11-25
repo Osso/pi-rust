@@ -197,6 +197,15 @@ async fn env_with(
     before: Option<BeforeHook>,
     compaction_hook: Option<CompactionHook>,
 ) -> Env {
+    env_with_pool(compaction, before, compaction_hook, None).await
+}
+
+async fn env_with_pool(
+    compaction: serde_json::Value,
+    before: Option<BeforeHook>,
+    compaction_hook: Option<CompactionHook>,
+    pools: Option<serde_json::Value>,
+) -> Env {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").display().to_string();
     std::fs::create_dir_all(&cwd).expect("cwd");
@@ -208,7 +217,26 @@ async fn env_with(
         models: Some(vec![faux_model()]),
         ..Default::default()
     });
-    let runtime = model_registry(&faux).await;
+    let runtime = match pools {
+        Some(pools) => {
+            let models_path = dir.path().join("models.json");
+            std::fs::write(
+                &models_path,
+                serde_json::to_vec(&json!({"providers": {}, "pools": pools})).unwrap(),
+            )
+            .unwrap();
+            let mut data = serde_json::Map::new();
+            data.insert("faux".to_owned(), json!({"type": "api_key", "key": "faux-key"}));
+            let runtime = ModelRegistry::create(
+                AuthStorage::in_memory(data),
+                Some(models_path.display().to_string().into()),
+            )
+            .unwrap();
+            scripted_registry::register_scripted_provider(&runtime, Arc::clone(&faux.provider));
+            runtime
+        }
+        None => model_registry(&faux).await,
+    };
     let model = faux.get_model(None).expect("model");
     let mut manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
         .expect("session manager");
@@ -687,6 +715,99 @@ async fn resumed_manual_compaction_releases_turn_start_for_streaming_input() {
         matches!(input, Ok(Ok(()))),
         "streaming prompt must be accepted while compact awaits resumed turn: {input:?}"
     );
+}
+
+#[tokio::test]
+async fn pool_member_context_overflow_compacts_and_retries_once() {
+    let env = env_with_pool(
+        json!({"enabled": true, "keepRecentMessages": 1, "reserveTokens": 5_000}),
+        None,
+        Some(Arc::new(|event| {
+            Some(CompactionEventResult {
+                cancel: None,
+                compaction: Some(extension_result("pool overflow summary", &event.preparation)),
+            })
+        })),
+        Some(json!({"overflow": ["faux/faux-1"]})),
+    )
+    .await;
+    let pool = env
+        .session
+        .model_registry()
+        .find("pool", "overflow")
+        .expect("configured pool");
+    env.session.set_model(pool).await.expect("set pool model");
+    env.session.set_auto_retry_enabled(false);
+    env.faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message(
+            vec![
+                pi_ai::providers::faux::faux_text("recovered after pool overflow"),
+                faux_tool_call(
+                    "end_turn",
+                    pi_js_compat::js_json!({"reason": "recovered after pool overflow"})
+                        .as_object()
+                        .expect("end-turn arguments")
+                        .clone(),
+                    Some("pool-overflow-end-turn".to_owned()),
+                ),
+            ],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+
+    env.session
+        .prompt("trigger pool overflow recovery", Default::default())
+        .await
+        .expect("pool overflow recovery");
+
+    assert_eq!(env.captured.lock().unwrap().compaction.len(), 1);
+    let events = env.events.lock().unwrap();
+    let last_compaction = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentSessionEvent::CompactionEnd(event) => Some(event),
+            _ => None,
+        })
+        .next_back()
+        .expect("compaction end");
+    assert_eq!(last_compaction.reason, "overflow");
+    assert!(!last_compaction.aborted);
+    assert!(last_compaction.will_retry);
+    assert_eq!(
+        env.faux.state().lock().unwrap().call_count,
+        2,
+        "compactions={} events={:?}",
+        env.captured.lock().unwrap().compaction.len(),
+        events
+    );
+    let messages = env.session.messages();
+    let last_assistant = messages
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            pi_agent_core::agent::types::AgentMessage::Assistant(message) => Some(message.as_ref()),
+            _ => None,
+        })
+        .expect("recovered assistant");
+    assert_eq!(last_assistant.provider, "faux");
+    assert_eq!(last_assistant.model, "faux-1");
+    assert!(last_assistant.content.iter().any(|content| matches!(
+        content,
+        pi_ai::types::AssistantContent::Text(text) if text.text == "recovered after pool overflow"
+    )));
 }
 
 #[tokio::test]
