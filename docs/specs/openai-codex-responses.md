@@ -11,10 +11,13 @@ Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9
 - [x] Map the whole-module SSE/WebSocket/helper/error branches to actual-source/runtime proofs or explicit native-runtime boundaries.
 - [x] Expose typed provider-attempt diagnostics through `StreamOptions.onDiagnostic` and forward the callback through `streamSimple`.
 - [x] Use the shared retry/quota and Retry-After rules. Report `onRetry.attempt` as the next 1-based attempt number, including `2` for the first retry.
-- [ ] Apply session clearing for `cacheRetention: "none"`; key reusable WebSockets by session, account and hosted tools.
-- [ ] Allow model/caller headers to override default `originator` and `User-Agent`; keep authorization and account headers required.
-- [ ] Apply the model's default Off reasoning effort and preserve the `undefined` versus `null` distinction.
-- [ ] Preserve final HTTP retry delay in `AssistantMessage.retryAfterMs`; price usage with the final request body's service tier.
+- [x] Clear the session ID for `cacheRetention: "none"`: omit SSE cache affinity and keep one-shot WebSocket requests outside the reusable session continuation.
+- [ ] Keep WebSocket failure statistics keyed by the original session ID after cache clearing.
+- [ ] Key reusable WebSockets by session, account and hosted tools.
+- [x] Allow model/caller headers to override default `originator` and `User-Agent`; keep authorization and account headers required.
+- [x] Apply the model's default Off reasoning effort and preserve the `undefined` versus `null` distinction.
+- [ ] Preserve final HTTP retry delay in `AssistantMessage.retryAfterMs`.
+- [x] Price usage with the final request body's service tier.
 - [ ] Parse SSE CR, CRLF and LF delimiters, and emit a trailing frame at EOF.
 - [ ] Reject non-object WebSocket JSON frames as protocol errors.
 - [ ] Fail a WebSocket attempt after a 10-second unanswered ping; record the frozen liveness details and use a 45-minute connection maximum age.
@@ -28,7 +31,7 @@ JWT payloads follow atob's Latin-1 string then JSON.parse. Truthy account values
 
 Header construction starts with default `originator` and `User-Agent`, then applies the complete model/caller header record so those defaults can be overridden. Apply additional set/delete operations next, then set required authorization and account headers. Failures occur before HTTP retries, including fields later overwritten; values use HTTP whitespace normalization, ByteString bounds and NUL/CR/LF checks. Preserve separate Set-Cookie entries through SSE and the frozen WebSocket record projection.
 
-`cacheRetention: "none"` removes the caller session ID from the request/cache path: omit SSE session headers and `prompt_cache_key`, and use a fresh UUID instead of the caller ID for WebSocket headers and cache affinity. WebSocket failure statistics still use the originally supplied ID. Other cache-retention values preserve session behavior. With caching enabled, a truthy session ID retains header/cache affinity; empty IDs do not identify a WebSocket cache entry or add SSE session headers. Session headers/request IDs use the raw supplied ID; only body `prompt_cache_key` is clamped to64code points. Keep an empty `prompt_cache_key` when the supplied ID is empty, matching frozen.
+`cacheRetention: "none"` removes the caller session ID from the request/cache path: omit SSE session headers and `prompt_cache_key`, and use a fresh UUID instead of the caller ID for WebSocket headers and cache affinity. WebSocket failure statistics still use the originally supplied ID. Other cache-retention values preserve session behavior. With caching enabled, a truthy session ID retains header/cache affinity; empty IDs do not identify a WebSocket cache entry or add SSE session headers. Session headers/request IDs use the raw supplied ID when caching; only body `prompt_cache_key` is clamped to 64 code points. Keep an empty `prompt_cache_key` when the supplied ID is empty, matching frozen.
 
 Approved delta (2026-10-24): WebSocket cache identity is `(sessionId, String(accountId))`. A different account adds a separate entry without replacing the first account's socket/continuation. Session cleanup closes every account entry for that session; age/idle eviction remains per entry and debug stats remain per session. The Codex oracle exclusively selects the hash-locked [delta](../porting/delta-lock.json), based directly on the common pin; frozen bytes remain untouched.
 
@@ -45,14 +48,14 @@ Direct streamSimple setup throws are native Result errors. Only the lazy adapter
 - `crates/pi-ai/src/api/openai_codex_responses.rs`: request, event, retry, SSE/WebSocket, cache and provider-diagnostic contracts.
 - `crates/pi-ai/src/api/openai_codex_diagnostics.rs`: per-attempt diagnostic creation and bounded metadata extraction.
 - `crates/pi-ai/src/api/openai_responses_shared.rs`: shared conversion/event consumer; separately tracked, no unrelated changes authorized.
-- `oracle/openai-codex-responses-oracle.ts`: actual frozen module with injected fake HTTP and loopback WebSocket fixtures.
-- `oracle/openai-codex-diagnostics-oracle.ts`: actual frozen diagnostics source with offline HTTP/WebSocket error fixtures.
+- `oracle/openai-codex-responses-oracle.ts`: common-pin/approved-delta module with injected fake HTTP and loopback WebSocket fixtures.
+- `oracle/openai-codex-diagnostics-oracle.ts`: direct 258073 source with offline HTTP/WebSocket failure and request-construction fixtures.
 
 ## Tests asserting this spec
 
 - `crates/pi-ai/src/api/openai_codex_diagnostics.rs` (metadata unit tests).
 - `crates/pi-ai/tests/openai_codex_responses.rs`.
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs` (current-pin diagnostic scenarios).
+- `crates/pi-ai/tests/differential_openai_codex_responses.rs` (current-pin request-construction and diagnostic scenarios).
 - `crates/pi-ai/tests/types.rs` (public event-type witness).
 
 ## Known gaps (current cycle)

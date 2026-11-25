@@ -30,19 +30,19 @@ Line references below name the unmodified common pin; the account delta shifts l
 | 88–115 options and request domain | typed options, `ServiceTier::Scale/Null`, lossless body | `codex_all_sdk_service_tiers_preserve_null_body_and_pricing`:48cases across six SDK values, two models, four returned tiers; null remains explicit in body |
 | 124–167 retry classification, Number/Date headers,429-only cap | retry helpers, shared Number/Date authorities | `sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejection`; native exponential/date/empty-header/cap tests |
 | 169–186 sleep/timeout validation | reason-bearing signals, shared Node timer normalization | header timeout invalid-u32/identity/lifetime tests; three2147483648ms overflow deadlines |
-| 235–277 key/account/body/callback/header ordering | `execute_stream` | JWT34cases; header27cases; raw session4cases; callback-before-header failures |
+| 235–277 key/account/body/callback/header ordering | `execute_stream` | JWT34cases; header27cases; `current_pin_codex_header_precedence_keeps_required_credentials`; `current_pin_codex_cache_retention_none_clears_sse_affinity`; raw session4cases; callback-before-header failures |
 | 281–338 WS retry/abort/diagnostic dispatch | `execute_websocket` | connection-limit reconnect once, no SSE fallback, missing-context no retry; bounded idle/connect/close diagnostics |
 | 342–453 SSE compression, retries/catches/response/body/abort | SSE attempt/timeout/event source | complete retry transcript, raw callback24cases, pending-header/body tests, abort midstream and post-completion signals |
 | 459–490 direct simple setup and reasoning clamp | Result direct export; lazy setup catch | `direct_stream_simple_missing_key_is_a_synchronous_rejection`; `simple_lazy_setup_catches_missing_keys_and_both_exports_stream_valid_requests`; native xhigh/minimal clamp |
-| 495–546 body/tools/reasoning | `build_request_body` and shared Responses conversion | fixed auto/null strict-tool fixtures; old hints ignored; Team call/item IDs; effort/verbosity/temperature/session requests |
-| 552–595 service tier pricing | pricing/resolver helpers | full48-case matrix includes gpt-5.5 priority2.5x, flex0.5x and default-response paid-request resolution |
+| 495–546 body/tools/reasoning | `build_request_body` and shared Responses conversion | fixed auto/null strict-tool fixtures; old hints ignored; Team call/item IDs; `current_pin_codex_default_off_reasoning_matches_request_bodies`; effort/verbosity/temperature/session requests |
+| 552–595 service tier pricing | pricing/resolver helpers | full48-case matrix includes gpt-5.5 priority2.5x, flex0.5x and default-response paid-request resolution; `current_pin_on_payload_service_tier_controls_codex_pricing` proves pricing from the final callback body |
 | 599–611 URL resolution | URL helpers/shared URL authority | full SSE request URL and real WS endpoint transcripts |
 | 617–740 event/API/protocol errors, status normalization, request IDs | `map_codex_event`, native error carrier | HTTP raw21case and SSE event15case matrices; WS32error/ID/status cases; terminal status21cases |
 | 752–840 streaming SSE decoding/framing/read/abort cleanup | `SseEventSource`, shared `Utf8StreamDecoder`/`js_trim` | six BOM/whitespace/data-line cases with one-byte native chunks; malformed JSON, pending body and delivered-delta abort |
 | 900–950 stats/get/reset/close/register cleanup | cache/stats stores and session-resource hook | all-account lifecycle plus real debug_close frames; source-absent lastWebsocketError casing corrected |
 | 1025–1044 idle/max-age lifecycle | per-entry expiry and acquire decision | Prior proof covers ten-call/two-account staggered idle expiry and busy55min age. The 258073c32 source reduces maximum age to45minutes; current-pin proof remains pending. |
 | 1047–1123 connect open/error/close/abort/deadline | `connect_websocket` | real handshake/connect deadline and configured overflow; no fallback |
-| 1124–1208 acquire reusable/busy/expired/fresh; release keep/discard | lease/cache lifecycle | `websocket_concurrent_busy_call_is_one_shot_and_does_not_replace_the_cached_entry`; account and idle/age matrices |
+| 1124–1208 acquire reusable/busy/expired/fresh; release keep/discard | lease/cache lifecycle | `websocket_concurrent_busy_call_is_one_shot_and_does_not_replace_the_cached_entry`; `websocket_cache_retention_none_uses_one_shot_connection`; direct TS `keeps uncached summary requests off the session's websocket and prompt cache key`; account and idle/age matrices |
 | 1210–1253 error/close extraction | shared native-error carrier, diagnostic projection | three actual close frames before/after start: class, numeric code,1009 default reason, phase, counters exact |
 | 1255–1283 binary decode/native ping | per-message shared TextDecoder and native ping interval | two real binary frames with/without BOM; `sends_native_websocket_pings_while_waiting` |
 | 1285–1401 parse queue/terminal/error/close/idle/abort | `WsEventSource` | full WS scenarios; null JSON stays in protocol catch; start only after a mapped event; bounded timeouts/close diagnostics |
@@ -83,21 +83,21 @@ Parent2026-10-24 ruling: onPayload returns JsValue. Port only operations frozen 
 
 Direct streamSimple's former error-stream deviation is **removed**, not retained as a gap. The selected lazy adapter alone performs the required setup-error conversion. Source conversion errors no longer silently become empty continuation items; only frozen function_call_output is filtered. Unknown source-absent tool-choice/recovery behavior is not retained. The 258073c32 `cacheRetention: "none"` behavior is a current-source re-pin contract.
 
-## Named old-only contracts retired
+## Common-pin baseline contracts and current re-pin overrides
 
-| Retired native contract | Surviving frozen contract/proof |
+| Common-pin behavior / retired native contract | Current behavior and proof |
 |---|---|
 | `fails_when_retry_delay_exceeds_limit` | `retry_after_limits_cap_only_rate_limit_delays` and complete retry transcript |
 | `forwards_tool_choice_with_frozen_null_strict_tools` | fixed auto choice, surviving null strict fields and ignored-hint differential |
-| `clamps_session_headers_and_omits_cache_affinity_for_none` | raw session headers/retained affinity; only body cache key clamps64code points |
-| `websocket_one_shot_when_cache_retention_is_none` | cached connection reuse despite ignored retention hint |
+| `clamps_session_headers_and_omits_cache_affinity_for_none` | Common-pin baseline keeps raw headers for cached requests; 258073 `cacheRetention: "none"` clears request/cache affinity, proven by `current_pin_codex_cache_retention_none_clears_sse_affinity` and `websocket_cache_retention_none_uses_one_shot_connection`. |
+| `websocket_one_shot_when_cache_retention_is_none` | Common-pin baseline ignores retention; 258073 uses a one-shot connection and preserves the cached session continuation. The direct TS test `keeps uncached summary requests off the session's websocket and prompt cache key` and the native lifecycle test prove this. |
 | `websocket_recovers_missing_cached_continuation` | reports missing context without source-absent retry |
 
 ## Reproducible proof and logs
 
-Runtime commands: `cargo test -j4 -p pi-ai --test openai_codex_responses` and `cargo test -j4 -p pi-ai --test differential_openai_codex_responses`. The latter includes the selected lazy module, real account/idle/age/concurrency lifetimes and all bounded input classes. Strict TS checking uses `buildSourceTsconfig` with the frozen compiler plus the exact selected delta and oracle; Biome checks the changed oracle. Cargo proofs run through the mandatory isolated runner.
+Focused proofs use `CARGO_BUILD_JOBS=4`. Rust source-oracle tests use `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64`; the direct source cache-retention test also passes under pinned Vitest. Strict `tsc` checks both Codex oracle files. The full `differential_openai_codex_responses` integration run remains pending.
 
-Logs and exact revisions: `/tmp/pi-rust-repin-delta-ai/q15-proof-ledger.md`, latestQ15e sections. Named RED/GREEN artifacts include `q15e-codex-{simple-throw,ws-close,ws-binary,ws-null-event,input-types,service-tier,sse-framing,timer-overflow}*`, `q15e-codex-cache-{busy-green,age-1}.log`, and the account delta/lifecycle logs. Final checkpoint commands/results are appended to that ledger; historical counts are not substituted for current integration evidence.
+Current commands and results are in `/tmp/pi-rust-repin2/ai-core4/ledger.md`; focused logs are under `/tmp/pi-rust-repin2/ai-core4/`. Historical Q15 proof artifacts remain under `/tmp/pi-rust-repin-delta-ai/` and do not replace current integration evidence.
 
 ## Retained UTF-8 boundary (2026-10-26)
 
@@ -117,10 +117,12 @@ VERIFIED — the 258073c32 source uses the shared HTTP retry/quota and Retry-Aft
 | --- | --- | --- |
 | Metadata-only Codex diagnostics and `onDiagnostic` pass-through | VERIFIED | [Diagnostic map](openai-codex-diagnostics.md); current-pin and native tests pass. |
 | Shared retry/quota rules and next-attempt `onRetry` numbering | VERIFIED | Direct-current HTTP, network and WebSocket retry callback cases; native retry tests pass. |
-| `cacheRetention: "none"`, session/account/hosted-tool cache identity and 45-minute maximum age | TODO | Source diff captured; current Rust cache key omits hosted tools and its maximum age is 55 minutes. Add current-source and native cache-lifecycle tests. |
-| Model/caller override of default `originator` and `User-Agent` | TODO | Current source test requires both overrides; Rust currently sets defaults after caller headers. |
-| Default Off reasoning and explicit null/absent map behavior | TODO | Current source matrix covers default, mapped, null and explicit `none`; Rust currently adds reasoning only for explicit effort. |
+| Clear request/cache affinity for `cacheRetention: "none"` | VERIFIED | `current_pin_codex_cache_retention_none_clears_sse_affinity`, `websocket_cache_retention_none_uses_one_shot_connection`, and the direct TypeScript test `keeps uncached summary requests off the session's websocket and prompt cache key`. |
+| Original session ID for WebSocket failure statistics | TODO | Source uses the original `opts.sessionId` after clearing the request options; add a failure-stat test for `cacheRetention: "none"`. |
+| Session/account/hosted-tool WebSocket cache identity and 45-minute maximum age | TODO | The current Rust key omits hosted tools and its maximum age is 55 minutes; add current-source and native cache-lifecycle proofs. |
+| Model/caller override of default `originator` and `User-Agent` | VERIFIED | `current_pin_codex_header_precedence_keeps_required_credentials` compares current-source headers and confirms required authorization. |
+| Default Off reasoning and explicit null/absent map behavior | VERIFIED | `current_pin_codex_default_off_reasoning_matches_request_bodies` covers default, mapped, explicit null and `reasoningEffort: "none"`. |
 | Final HTTP/error retry delay in `AssistantMessage.retryAfterMs` | TODO | Source sets the field from response headers, structured errors and final error text; add direct-current error cases. |
 | SSE CR/CRLF/LF normalization and trailing frame at EOF | TODO | Captured source diff changes delimiter handling and residual EOF dispatch; prove split CRLF and unterminated final frames. |
 | WebSocket JSON-object validation, pong deadline and `websocket_liveness` details | TODO | Source rejects non-object frames and fails after an unanswered 10-second ping; prove pong success, timeout, cleanup and exact details. |
-| Pricing by the final request body's `service_tier` | TODO | Source tests cover `onPayload` setting the tier; Rust currently passes the option value to shared Responses pricing. |
+| Pricing by the final request body's `service_tier` | VERIFIED | `current_pin_on_payload_service_tier_controls_codex_pricing` proves that `onPayload` priority controls pricing when the response says `default`; the 48-case matrix covers the SDK tier domain. |
