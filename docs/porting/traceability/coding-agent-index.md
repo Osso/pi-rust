@@ -1,9 +1,11 @@
 # Coding-agent public root index
 
-Frozen source: `packages/coding-agent/src/index.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
+Frozen source: `packages/coding-agent/src/index.ts` at `258073c32c31095f6c887f64585f3820893aa130` (434 lines; verified 2026-11-24).
 Native barrel: `crates/pi-coding-agent/src/lib.rs`.
 
-The frozen file contains only named re-exports: 388 source names. All runtime functions, classes and constants forward directly to the existing native implementations. Nine existing native auth/event/footer/model types were missing from the root; external import RED demonstrated the missing public contract before forwarding them. No wrapper carrier or alternate runtime path is added.
+The frozen file contains only named re-exports: 390 source names. All runtime functions, classes and constants forward directly to the existing native implementations. Nine existing native auth/event/footer/model types were missing from the root; external import RED demonstrated the missing public contract before forwarding them. **VERIFIED (pinned source diff):** pin `258073c32` adds `AgentSettledEvent` and `formatReadLineRange`; Rust now re-exports their existing native definitions without wrappers.
+
+Status: **done**. The prior 388-export mapping remains baseline evidence; the current pin's two additions now pass crate-root import tests.
 
 TypeScript-only narrowing/schema/base interfaces map to the existing native representations below. Native enums carry literal discriminators; JSON-schema argument/detail aliases stay lossless JsValue. Source-absent old table entries (including readStoredCredential and generateSummaryWithUsage) are not counted as frozen exports. Runtime semantics and approved gaps remain owned by each implementation module's trace.
 
@@ -57,6 +59,7 @@ TypeScript-only narrowing/schema/base interfaces map to the existing native repr
 | `EventBus` | `EventBus` | `crate::core::event_bus::EventBus` |  |
 | `EventBusController` | `EventBusController` | `crate::core::event_bus::EventBusController` |  |
 | `AgentEndEvent` | `AgentEndEvent` | `crate::core::agent_session::AgentEndEvent` |  |
+| `AgentSettledEvent` | `AgentSettledEvent` | `crate::core::extensions::types::AgentSettledEvent` | Added by pin `258073c32`; direct type re-export. |
 | `AgentStartEvent` | `AgentStartEvent` | `crate::core::extensions::types::AgentStartEvent` |  |
 | `AgentToolResult` | `AgentToolResult` | `pi_agent_core::agent::types::AgentToolResult` |  |
 | `AgentToolUpdateCallback` | `AgentToolUpdateCallback` | `pi_agent_core::agent::types::AgentToolUpdateCallback` |  |
@@ -323,6 +326,7 @@ TypeScript-only narrowing/schema/base interfaces map to the existing native repr
 | `WriteToolInput` | Tool arguments/details | `pi_js_compat::js_json::JsValue` | TS schema-only alias; native tool schema validation and lossless values are the runtime contract. |
 | `WriteToolOptions` | `WriteToolOptions` | `crate::core::tools::write::WriteToolOptions` |  |
 | `withFileMutationQueue` | `with_file_mutation_queue` | `crate::core::tools::file_mutation_queue::with_file_mutation_queue` |  |
+| `formatReadLineRange` | `format_read_line_range` | `crate::core::tools::render_utils::format_read_line_range` | Added by pin `258073c32`; behavior remains owned by the renderer trace. |
 | `hasTrustRequiringProjectResources` | `has_trust_requiring_project_resources` | `crate::core::trust_manager::has_trust_requiring_project_resources` |  |
 | `ProjectTrustDecision` | `ProjectTrustDecision` | `crate::core::trust_manager::ProjectTrustDecision` |  |
 | `ProjectTrustStore` | `ProjectTrustStore` | `crate::core::trust_manager::ProjectTrustStore` |  |
@@ -400,7 +404,7 @@ TypeScript-only narrowing/schema/base interfaces map to the existing native repr
 
 ## Proof
 
-`tests/package_index.rs` imports the crate as an external consumer. The existing root test imports argument/config/truncation/session/tool/theme/event/SDK forwards and checks representative constants/formatting; the new test exercises full credential wire values and in-memory auth/status through root exports, native footer text and OAuth token access, and imports the newly forwarded event/model types. Public-import RED: `/tmp/settings-models-root-index-red.log`. Both external-consumer tests pass (`/tmp/settings-models-root-final.log`), including exact credential wire values and footer UTF-16. Changed-line clippy and manual Rust readability are clean. Whole frozen export audit confirms all 388 names map to existing native authorities; imported modules retain separate coverage rows.
+`tests/package_index.rs` imports the crate as an external consumer. **VERIFIED (prior-pin proof):** existing tests cover the earlier root forwards, credentials, auth/status, footer text and OAuth token access (`/tmp/settings-models-root-final.log`). **VERIFIED (pinned Node v26.11.1 + Rust):** `suite_extensions extension_session_read_view::core_and_sdk_barrels_forward_frozen_public_contracts` and `suite_interactive differential_render_utils` pass 1/1 each (`/tmp/pi-rust-repin2/cli/logs/index-root-imports-suite-extensions-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli/logs/index-root-imports-render-utils-node-26.11.1.log`). The 390 current-pin exports map to existing native authorities; imported modules retain separate coverage rows.
 
 ## Gap
 

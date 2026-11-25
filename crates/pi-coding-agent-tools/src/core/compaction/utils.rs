@@ -6,6 +6,7 @@
 
 use indexmap::IndexSet;
 use pi_agent_core::agent::AgentMessage;
+use pi_agent_core::harness::compaction::utils::truncate_summary_head;
 use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason};
 use pi_js_compat::js_json::{JsString, JsValue as Value, to_js_string};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,11 @@ pub const TOOL_RESULT_MAX_CHARS: usize = 2000;
 
 /// Most recently used file paths retained in compaction and branch summaries.
 pub const MAX_SUMMARY_FILE_LIST_ENTRIES: usize = 100;
+
+const READ_FILES_OPEN: &str = "\n\n<read-files>\n";
+const READ_FILES_CLOSE: &str = "\n</read-files>";
+const MODIFIED_FILES_OPEN: &str = "\n\n<modified-files>\n";
+const MODIFIED_FILES_CLOSE: &str = "\n</modified-files>";
 
 /// Explain why a summary response cannot be persisted.
 pub fn summarization_failure_reason(response: &AssistantMessage) -> JsString {
@@ -131,29 +137,77 @@ fn retain_recent_paths(paths: Vec<JsString>) -> Vec<JsString> {
     paths.into_iter().skip(first_kept).collect()
 }
 
-/// Remove an appended read-files and modified-files block before carrying a summary forward.
+/// Remove the trailing file-operation suffix before carrying a summary forward.
 pub fn strip_file_operations(summary: &JsString) -> JsString {
-    let without_modified = strip_section_suffix(summary, "\n\n<modified-files>\n", "\n</modified-files>")
-        .unwrap_or_else(|| summary.clone());
-    strip_section_suffix(&without_modified, "\n\n<read-files>\n", "\n</read-files>").unwrap_or(without_modified)
+    find_file_operation_suffix_start(summary)
+        .map(|start| summary.slice(0, start))
+        .unwrap_or_else(|| summary.clone())
 }
 
-fn strip_section_suffix(text: &JsString, opening: &str, closing: &str) -> Option<JsString> {
-    let opening = JsString::from(opening);
-    let closing = JsString::from(closing);
-    let mut start_search = 0;
-    while let Some(start) = text.find_from(opening.clone(), start_search) {
-        let content_start = start + opening.len();
-        let mut closing_search = content_start;
-        while let Some(end) = text.find_from(closing.clone(), closing_search) {
-            if end + closing.len() == text.len() {
-                return Some(text.slice(0, start));
+#[derive(Clone, Copy)]
+enum FileOperationSection {
+    Read,
+    Modified,
+}
+
+fn find_file_operation_suffix_start(summary: &JsString) -> Option<usize> {
+    let read_open = JsString::from(READ_FILES_OPEN);
+    let modified_open = JsString::from(MODIFIED_FILES_OPEN);
+    let mut search_from = 0;
+
+    loop {
+        let read_start = summary.find_from(read_open.clone(), search_from);
+        let modified_start = summary.find_from(modified_open.clone(), search_from);
+        let (start, section) = match (read_start, modified_start) {
+            (None, None) => return None,
+            (Some(start), None) => (start, FileOperationSection::Read),
+            (None, Some(start)) => (start, FileOperationSection::Modified),
+            (Some(read), Some(modified)) if read <= modified => (read, FileOperationSection::Read),
+            (Some(_), Some(modified)) => (modified, FileOperationSection::Modified),
+        };
+        let suffix_matches = match section {
+            FileOperationSection::Read => read_section_matches_suffix(summary, start + read_open.len()),
+            FileOperationSection::Modified => {
+                closing_section_reaches_end(summary, start + modified_open.len(), MODIFIED_FILES_CLOSE)
             }
-            closing_search = end + 1;
+        };
+        if suffix_matches {
+            return Some(start);
         }
-        start_search = start + 1;
+        search_from = start + 1;
     }
-    None
+}
+
+fn read_section_matches_suffix(summary: &JsString, content_start: usize) -> bool {
+    let read_close = JsString::from(READ_FILES_CLOSE);
+    let modified_open = JsString::from(MODIFIED_FILES_OPEN);
+    let mut search_from = content_start;
+
+    while let Some(read_end) = summary.find_from(read_close.clone(), search_from) {
+        let after_read = read_end + read_close.len();
+        if after_read == summary.len() {
+            return true;
+        }
+        if summary.find_from(modified_open.clone(), after_read) == Some(after_read)
+            && closing_section_reaches_end(summary, after_read + modified_open.len(), MODIFIED_FILES_CLOSE)
+        {
+            return true;
+        }
+        search_from = read_end + 1;
+    }
+    false
+}
+
+fn closing_section_reaches_end(summary: &JsString, content_start: usize, closing: &str) -> bool {
+    let closing = JsString::from(closing);
+    let mut search_from = content_start;
+    while let Some(end) = summary.find_from(closing.clone(), search_from) {
+        if end + closing.len() == summary.len() {
+            return true;
+        }
+        search_from = end + 1;
+    }
+    false
 }
 
 /// Serialize LLM messages to text for coding-agent summarization prompts.
@@ -161,10 +215,11 @@ pub fn serialize_conversation(messages: &[Message]) -> JsString {
     pi_agent_core::harness::compaction::utils::serialize_conversation_with_arguments(
         messages,
         &serialize_tool_call_argument,
+        truncate_summary_head,
     )
 }
 
 fn serialize_tool_call_argument(value: &Value) -> JsString {
-    let serialized = pi_js_compat::js_json::stringify_lossless(value);
-    pi_agent_core::harness::compaction::utils::truncate_for_summary(serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
+    let serialized = JsString::from(pi_js_compat::js_json::stringify_lossless(value));
+    truncate_summary_head(&serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
 }

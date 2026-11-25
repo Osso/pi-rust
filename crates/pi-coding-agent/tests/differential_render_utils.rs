@@ -3,9 +3,9 @@ use crate::shared_oracle as oracle;
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::render_utils::{
-    format_read_line_range, get_text_output, invalid_arg_text, normalize_display_text, render_tool_path, replace_tabs,
-    shorten_path, str_value,
+    get_text_output, invalid_arg_text, normalize_display_text, render_tool_path, replace_tabs, shorten_path, str_value,
 };
+use pi_coding_agent::format_read_line_range;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use serde_json::{Value, json};

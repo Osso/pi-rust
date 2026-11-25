@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::api::lazy::{LazyApi, lazy_api};
+use crate::api::openai_codex_diagnostics::CodexDiagnosticObserver;
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_responses_shared::{
     ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, OpenAIResponsesStreamOptions, ResponsesEventSource,
@@ -39,7 +40,8 @@ use crate::request::{
 use crate::session_resources::register_session_resource_cleanup;
 use crate::types::{
     AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Message as ChatMessage, Model,
-    ModelThinkingLevel, ProviderRetryEvent, StopReason, ThinkingLevel, Transport, Usage,
+    ModelThinkingLevel, ProviderDiagnosticFailureKind, ProviderDiagnosticTransport, ProviderRetryEvent, StopReason,
+    ThinkingLevel, Transport, Usage,
 };
 use crate::utils::diagnostics::{
     DiagnosticErrorInfo, ThrownValue, append_assistant_message_diagnostic, create_assistant_message_diagnostic,
@@ -48,15 +50,16 @@ use crate::utils::diagnostics::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
+use crate::utils::provider_retry::ProviderErrorHeaders;
 use crate::utils::random_uuid::random_uuid;
-use pi_js_compat::date::date_parse;
-use pi_js_compat::number::{js_number_value, parse_number};
+use crate::utils::retry::{is_quota_exhaustion_error_text, is_retryable_http_error};
+use crate::utils::retry_after::{DEFAULT_MAX_RETRY_DELAY_MS, get_retry_after_ms, get_retry_after_ms_from_text};
+use pi_js_compat::number::js_number_value;
 
 pub const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 const DEFAULT_MAX_RETRIES: f64 = 0.0;
 const BASE_DELAY_MS: f64 = 1000.0;
-const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
 const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS: f64 = 15_000.0;
 const WEBSOCKET_PING_INTERVAL_MS: u64 = 30_000;
 const REQUEST_COMPRESSION_ZSTD_LEVEL: i32 = 3;
@@ -337,7 +340,12 @@ async fn run_stream(
     sender: AssistantMessageEventSender,
 ) {
     let mut output = AssistantMessage::empty(&model.api, &model.provider, &model.id, now_millis() as f64);
-    let result = execute_stream(&model, &context, &options, &mut output, &sender).await;
+    let mut diagnostic = options
+        .stream
+        .on_diagnostic
+        .as_ref()
+        .map(|callback| CodexDiagnosticObserver::new(callback.clone(), model.clone()));
+    let result = execute_stream(&model, &context, &options, &mut output, &sender, diagnostic.as_mut()).await;
     match result {
         Ok(()) => match done_reason(output.stop_reason) {
             Ok(reason) => {
@@ -346,9 +354,22 @@ async fn run_stream(
                     message: output,
                 });
             }
-            Err(message) => fail_stream(&mut output, &options, &sender, &message),
+            Err(message) => {
+                if let Some(diagnostic) = diagnostic.as_mut() {
+                    diagnostic.fail(ProviderDiagnosticFailureKind::Aborted, None);
+                }
+                fail_stream(&mut output, &options, &sender, &message);
+            }
         },
-        Err(error) => fail_stream(&mut output, &options, &sender, error.message()),
+        Err(error) => {
+            if let Some(diagnostic) = diagnostic.as_mut() {
+                diagnostic.fail(
+                    error.diagnostic_failure_kind(options.stream.request.signal.as_ref()),
+                    error.diagnostic_payload(),
+                );
+            }
+            fail_stream(&mut output, &options, &sender, error.message());
+        }
     }
 }
 
@@ -369,7 +390,11 @@ fn fail_stream(
     } else {
         StopReason::Error
     };
-    output.error_message = Some(message.into());
+    let message = message.into();
+    output.retry_after_ms = output
+        .retry_after_ms
+        .or_else(|| get_retry_after_ms_from_text(Some(&message)));
+    output.error_message = Some(message);
     sender.push(AssistantMessageEvent::Error {
         reason: if aborted {
             ErrorReason::Aborted
@@ -409,6 +434,7 @@ async fn execute_stream(
     options: &OpenAICodexResponsesOptions,
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
+    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
     let api_key = options
         .stream
@@ -418,7 +444,11 @@ async fn execute_stream(
         .filter(|key| !key.is_empty())
         .ok_or_else(|| CodexStreamError::Transport(format!("No API key for provider: {}", model.provider).into()))?;
     let account_id = extract_account_id(api_key)?;
-    let session_id = options.stream.session_id.as_ref();
+    let session_id = options
+        .stream
+        .session_id
+        .as_ref()
+        .filter(|_| options.stream.cache_retention.as_ref() != Some(&crate::types::CacheRetention::None));
     let cache_session_id = session_id.filter(|id| !id.is_empty());
     let prompt_cache_key = clamp_openai_prompt_cache_key(session_id);
     let body = build_request_body(model, context, options, prompt_cache_key.as_ref())?;
@@ -471,7 +501,14 @@ async fn execute_stream(
             cache_session_id,
             account_id: &account_id,
         };
-        return execute_websocket(&execution, output, sender, &mut start_emitted).await;
+        return execute_websocket(
+            &execution,
+            output,
+            sender,
+            &mut start_emitted,
+            diagnostic.as_deref_mut(),
+        )
+        .await;
     }
 
     let compressed_body = compress_request_body_zstd(&body_json);
@@ -481,7 +518,16 @@ async fn execute_stream(
     }
     let sse_body = compressed_body.unwrap_or_else(|| body_json.into_bytes());
 
-    let response = fetch_sse_with_retries(model, options, &sse_headers, sse_body, http_timeout_ms).await?;
+    let response = fetch_sse_with_retries(
+        model,
+        options,
+        &sse_headers,
+        sse_body,
+        http_timeout_ms,
+        &mut output.retry_after_ms,
+        diagnostic,
+    )
+    .await?;
 
     if !start_emitted {
         sender.push(AssistantMessageEvent::Start {
@@ -500,7 +546,7 @@ async fn execute_stream(
         output,
         sender,
         model,
-        Some(&codex_stream_options(model, options)),
+        Some(&codex_stream_options(model, &body)),
     )
     .await;
     drop(mapped);
@@ -511,10 +557,14 @@ async fn execute_stream(
     Ok(())
 }
 
-fn codex_stream_options(model: &Model, options: &OpenAICodexResponsesOptions) -> OpenAIResponsesStreamOptions {
+fn codex_stream_options(model: &Model, request_body: &JsValue) -> OpenAIResponsesStreamOptions {
     let model_id = model.id.clone();
+    let service_tier = request_body
+        .get("service_tier")
+        .and_then(JsValue::as_string)
+        .and_then(|service_tier| service_tier.to_utf8().ok());
     OpenAIResponsesStreamOptions {
-        service_tier: options.service_tier.and_then(ServiceTier::as_str).map(str::to_owned),
+        service_tier,
         resolve_service_tier: Some(Arc::new(|response_tier, request_tier| {
             resolve_codex_service_tier(response_tier, request_tier).map(str::to_owned)
         })),
@@ -595,8 +645,7 @@ fn build_request_body(
         );
     }
     if let Some(reasoning_effort) = options.reasoning_effort {
-        let effort = reasoning_effort_value(model, reasoning_effort);
-        if let Some(effort) = effort {
+        if let Some(effort) = reasoning_effort_value(model, reasoning_effort) {
             body.insert(
                 "reasoning".into(),
                 object(vec![
@@ -614,15 +663,27 @@ fn build_request_body(
                 ]),
             );
         }
+    } else if model.reasoning
+        && let Some(effort) = off_reasoning_effort_value(model)
+    {
+        body.insert("reasoning".into(), object(vec![("effort", JsValue::String(effort))]));
     }
 
     Ok(JsValue::Object(body))
 }
 
-// Frozen536-537 applies ?? to off/selected values; the result stays native JSON text.
+fn off_reasoning_effort_value(model: &Model) -> Option<JsString> {
+    model
+        .thinking_level_map
+        .as_ref()
+        .and_then(|map| map.get(&ModelThinkingLevel::Off))
+        .cloned()
+        .unwrap_or_else(|| Some("none".into()))
+}
+
 fn reasoning_effort_value(model: &Model, effort: CodexReasoningEffort) -> Option<JsString> {
     let key = match effort {
-        CodexReasoningEffort::None => ModelThinkingLevel::Off,
+        CodexReasoningEffort::None => return off_reasoning_effort_value(model),
         CodexReasoningEffort::Minimal => ModelThinkingLevel::Minimal,
         CodexReasoningEffort::Low => ModelThinkingLevel::Low,
         CodexReasoningEffort::Medium => ModelThinkingLevel::Medium,
@@ -633,7 +694,6 @@ fn reasoning_effort_value(model: &Model, effort: CodexReasoningEffort) -> Option
     };
     match model.thinking_level_map.as_ref().and_then(|map| map.get(&key)) {
         Some(Some(mapped)) => Some(mapped.clone()),
-        // TypeScript uses `??`, so an explicit `null` falls back to the logical effort.
         Some(None) | None => Some(effort.as_str().into()),
     }
 }
@@ -744,28 +804,11 @@ fn set_header(headers: &mut CodexHeaders, name: &str, value: impl Into<JsString>
     Ok(())
 }
 
-fn append_codex_header(headers: &mut CodexHeaders, name: String, value: String) -> Result<(), CodexStreamError> {
-    let name = normalize_codex_header_name(&name, "Headers.append")?;
-    let value = normalize_codex_header_value(&value, "Headers.append")?;
-    let separate_values = name == "set-cookie";
-    let values = headers.entry(name).or_default();
-    if separate_values || values.is_empty() {
-        values.push(value);
-    } else {
-        values[0] = JsString::join([values[0].clone(), value], ", ");
-    }
-    Ok(())
-}
-
 fn delete_header(headers: &mut CodexHeaders, name: &str) -> Result<(), CodexStreamError> {
     let name = crate::request::header_value(&name.into())?;
     let name = normalize_codex_header_name(&name, "Headers.delete")?;
     headers.shift_remove(&name);
     Ok(())
-}
-
-fn header_value<'a>(headers: &'a IndexMap<String, String>, name: &str) -> Option<&'a str> {
-    headers.get(&name.to_ascii_lowercase()).map(String::as_str)
 }
 
 fn apply_provider_headers(
@@ -795,12 +838,16 @@ fn apply_provider_headers(
 fn build_initial_codex_headers(
     init_headers: Option<&IndexMap<String, JsString>>,
 ) -> Result<CodexHeaders, CodexStreamError> {
+    let mut headers = IndexMap::new();
+    set_header(&mut headers, "originator", "pi")?;
+    set_header(&mut headers, "user-agent", codex_user_agent())?;
+
     let record: JsObject = init_headers
         .into_iter()
         .flatten()
         .map(|(name, value)| (name.as_str().into(), JsValue::String(value.clone())))
         .collect();
-    // WebIDL converts the entire record before Headers.append validates fields.
+    // Convert the full caller record before applying Headers.set in Object.entries order.
     let initial = js_json::object_entries_lossless(&record)
         .into_iter()
         .map(|(name, value)| {
@@ -808,9 +855,8 @@ fn build_initial_codex_headers(
             convert_codex_header_pair(&name, value.as_string().expect("initial header values are strings"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut headers = IndexMap::new();
     for (name, value) in initial {
-        append_codex_header(&mut headers, name, value)?;
+        set_header(&mut headers, &name, value)?;
     }
     Ok(headers)
 }
@@ -830,8 +876,6 @@ fn build_base_codex_headers(
     )?;
     let account_id = js_json::to_js_string(account_id).map_err(codex_conversion_error)?;
     set_header(&mut headers, "chatgpt-account-id", account_id)?;
-    set_header(&mut headers, "originator", "pi")?;
-    set_header(&mut headers, "user-agent", codex_user_agent())?;
     Ok(headers)
 }
 
@@ -981,6 +1025,27 @@ impl CodexStreamError {
         matches!(self, Self::Api { .. } | Self::Protocol { .. })
     }
 
+    fn diagnostic_failure_kind(&self, signal: Option<&AbortSignal>) -> ProviderDiagnosticFailureKind {
+        if is_aborted(signal)
+            || self.message() == "Request was aborted"
+            || matches!(self, Self::Native(error) if error.name == "AbortError")
+        {
+            return ProviderDiagnosticFailureKind::Aborted;
+        }
+        match self {
+            Self::Api { .. } => ProviderDiagnosticFailureKind::Api,
+            Self::Protocol { .. } => ProviderDiagnosticFailureKind::Protocol,
+            Self::Transport(_) | Self::Native(_) => ProviderDiagnosticFailureKind::Transport,
+        }
+    }
+
+    fn diagnostic_payload(&self) -> Option<&JsValue> {
+        match self {
+            Self::Api { payload, .. } => payload.as_ref(),
+            Self::Protocol { .. } | Self::Transport(_) | Self::Native(_) => None,
+        }
+    }
+
     fn is_websocket_connection_limit_reached(&self) -> bool {
         matches!(
             self,
@@ -1045,53 +1110,12 @@ impl From<CallbackError> for CodexStreamError {
     }
 }
 
-fn is_terminal_rate_limit_error(error_text: &str) -> bool {
-    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    PATTERN
-        .get_or_init(|| {
-            regex::Regex::new(
-                "(?i)GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|insufficient_quota|out of budget|quota exceeded|billing",
-            )
-            .expect("terminal rate-limit pattern is valid")
-        })
-        .is_match(error_text)
-}
-
-fn is_retryable_error(status: u16, error_text: &str) -> bool {
-    if status == 429 && is_terminal_rate_limit_error(error_text) {
-        return false;
-    }
-    if matches!(status, 429 | 500 | 502 | 503 | 504) {
-        return true;
-    }
-    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    PATTERN
-        .get_or_init(|| {
-            regex::Regex::new("(?i)rate.?limit|overloaded|service.?unavailable|upstream.?connect|connection.?refused")
-                .expect("retryable error pattern is valid")
-        })
-        .is_match(error_text)
-}
-
 fn get_retry_after_delay_ms(headers: &IndexMap<String, String>) -> Option<f64> {
-    if let Some(retry_after_ms) = header_value(headers, "retry-after-ms") {
-        let millis = parse_number(retry_after_ms);
-        if millis.is_finite() {
-            return Some(millis.max(0.0));
-        }
+    let mut provider_headers = ProviderErrorHeaders::new();
+    for (name, value) in headers {
+        provider_headers.insert(name.as_str(), value.as_str());
     }
-
-    let retry_after = header_value(headers, "retry-after").filter(|value| !value.is_empty())?;
-    let seconds = parse_number(retry_after);
-    if seconds.is_finite() {
-        return Some((seconds * 1000.0).max(0.0));
-    }
-
-    let date = date_parse(retry_after);
-    if date.is_nan() {
-        return None;
-    }
-    Some((date - now_millis() as f64).max(0.0))
+    get_retry_after_ms(Some(&provider_headers))
 }
 
 fn cap_retry_delay_ms(delay_ms: f64, options: &OpenAICodexResponsesOptions) -> f64 {
@@ -1172,6 +1196,20 @@ fn retry_error_as_native_error(error: CallbackError) -> Result<CallbackError, Co
     Ok(error)
 }
 
+enum SseAttemptFailure {
+    Transport(CallbackError),
+    HttpResponse {
+        error: CallbackError,
+        retry_after_ms: Option<f64>,
+    },
+}
+
+impl From<CallbackError> for SseAttemptFailure {
+    fn from(error: CallbackError) -> Self {
+        Self::Transport(error)
+    }
+}
+
 async fn fetch_sse_attempt(
     model: &Model,
     options: &OpenAICodexResponsesOptions,
@@ -1179,8 +1217,9 @@ async fn fetch_sse_attempt(
     body: &[u8],
     http_timeout_ms: Option<f64>,
     attempt: f64,
-    max_retries: f64,
-) -> Result<Option<HttpResponse>, CallbackError> {
+    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<Option<HttpResponse>, SseAttemptFailure> {
+    let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
     let request = HttpRequest {
         method: "POST".into(),
         url: crate::request::request_url(&resolve_codex_url(&model.base_url))?,
@@ -1202,11 +1241,20 @@ async fn fetch_sse_attempt(
         http_timeout_ms,
     )
     .await?;
+    let header_map = crate::utils::headers::headers_to_record(response.headers.iter().cloned());
+    let retry_after_ms = get_retry_after_delay_ms(&header_map);
+    if let Some(diagnostic) = diagnostic.as_deref_mut() {
+        diagnostic.receive_response(
+            response.status,
+            header_map.get("x-request-id").map(String::as_str),
+            retry_after_ms,
+        );
+    }
     if let Some(on_response) = &options.stream.request.on_response {
         on_response(
             crate::types::ProviderResponse {
                 status: f64::from(response.status),
-                headers: crate::utils::headers::headers_to_record(response.headers.iter().cloned()),
+                headers: header_map.clone(),
             },
             model.clone(),
         )
@@ -1216,8 +1264,11 @@ async fn fetch_sse_attempt(
         return Ok(Some(response));
     }
     let error_text = crate::request::read_body_text(response.body).await?;
-    let header_map = crate::utils::headers::headers_to_record(response.headers.iter().cloned());
-    if attempt < max_retries && is_retryable_error(response.status, &error_text) {
+    if let Some(diagnostic) = diagnostic {
+        diagnostic.fail_http(&error_text);
+    }
+    let error_text_value = JsString::from(error_text.clone());
+    if attempt < max_retries && is_retryable_http_error(f64::from(response.status), &error_text_value) {
         let delay_ms = match get_retry_after_delay_ms(&header_map) {
             Some(delay) if response.status == 429 => cap_retry_delay_ms(delay, options),
             Some(delay) => delay,
@@ -1225,7 +1276,7 @@ async fn fetch_sse_attempt(
         };
         notify_retry(
             options,
-            attempt + 1.0,
+            attempt + 2.0,
             max_retries + 1.0,
             delay_ms,
             format!("HTTP {}", response.status),
@@ -1242,7 +1293,10 @@ async fn fetch_sse_attempt(
     let request_id = header_id.as_ref().or(info.request_id.as_ref());
     let message = info.friendly_message.map(JsValue::String).unwrap_or(info.message);
     let message = pi_js_compat::js_json::to_js_string(&message).map_err(codex_conversion_error)?;
-    Err(CallbackError::new(format_codex_request_id(message, request_id)))
+    Err(SseAttemptFailure::HttpResponse {
+        error: CallbackError::new(format_codex_request_id(message, request_id)),
+        retry_after_ms,
+    })
 }
 
 async fn fetch_sse_with_retries(
@@ -1251,6 +1305,8 @@ async fn fetch_sse_with_retries(
     headers: &CodexHeaders,
     body: Vec<u8>,
     http_timeout_ms: Option<f64>,
+    failure_retry_after_ms: &mut Option<f64>,
+    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<HttpResponse, CodexStreamError> {
     let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
     let mut attempt = 0.0;
@@ -1259,19 +1315,53 @@ async fn fetch_sse_with_retries(
         if is_aborted(options.stream.request.signal.as_ref()) {
             return Err(CodexStreamError::Transport("Request was aborted".into()));
         }
-        match fetch_sse_attempt(model, options, headers, &body, http_timeout_ms, attempt, max_retries).await {
-            Ok(Some(response)) => return Ok(response),
+        if let Some(diagnostic) = diagnostic.as_deref_mut() {
+            diagnostic.begin(ProviderDiagnosticTransport::Sse, attempt + 1.0, Some(max_retries + 1.0));
+        }
+        match fetch_sse_attempt(
+            model,
+            options,
+            headers,
+            &body,
+            http_timeout_ms,
+            attempt,
+            diagnostic.as_deref_mut(),
+        )
+        .await
+        {
+            Ok(Some(response)) => {
+                *failure_retry_after_ms = None;
+                return Ok(response);
+            }
             Ok(None) => {}
-            Err(error) => {
+            Err(failure) => {
+                let error = match failure {
+                    SseAttemptFailure::Transport(error) => error,
+                    SseAttemptFailure::HttpResponse { error, retry_after_ms } => {
+                        *failure_retry_after_ms = retry_after_ms;
+                        error
+                    }
+                };
+                if let Some(diagnostic) = diagnostic.as_deref_mut() {
+                    let failure_kind = if is_aborted(options.stream.request.signal.as_ref())
+                        || error.name == "AbortError"
+                        || error.message == "Request was aborted"
+                    {
+                        ProviderDiagnosticFailureKind::Aborted
+                    } else {
+                        ProviderDiagnosticFailureKind::Transport
+                    };
+                    diagnostic.fail(failure_kind, None);
+                }
                 if error.name == "AbortError" || error.message == "Request was aborted" {
                     return Err(CodexStreamError::Transport("Request was aborted".into()));
                 }
                 let error = retry_error_as_native_error(error)?;
-                if attempt < max_retries && !error.message.contains("usage limit") {
+                if attempt < max_retries && !is_quota_exhaustion_error_text(&error.message) {
                     let delay_ms = BASE_DELAY_MS * 2f64.powf(attempt);
                     notify_retry(
                         options,
-                        attempt + 1.0,
+                        attempt + 2.0,
                         max_retries + 1.0,
                         delay_ms,
                         error.message.clone(),
@@ -2237,6 +2327,7 @@ async fn execute_websocket(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
     start_emitted: &mut bool,
+    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
     register_websocket_cleanup();
     let transport = execution.options.stream.transport.unwrap_or(Transport::Auto);
@@ -2244,6 +2335,13 @@ async fn execute_websocket(
     let mut retried_connection_limit = false;
 
     loop {
+        if let Some(diagnostic) = diagnostic.as_deref_mut() {
+            diagnostic.begin(
+                ProviderDiagnosticTransport::Websocket,
+                if retried_connection_limit { 2.0 } else { 1.0 },
+                None,
+            );
+        }
         let websocket_started = Arc::new(AtomicBool::new(false));
         let start_emitted_flag = Arc::new(AtomicBool::new(*start_emitted));
         let result = process_websocket_stream(
@@ -2253,6 +2351,7 @@ async fn execute_websocket(
             use_cached_context,
             websocket_started.clone(),
             start_emitted_flag.clone(),
+            diagnostic.as_deref_mut(),
         )
         .await;
         *start_emitted = start_emitted_flag.load(Ordering::SeqCst);
@@ -2265,6 +2364,12 @@ async fn execute_websocket(
                 return Ok(());
             }
             Err(error) => {
+                if let Some(diagnostic) = diagnostic.as_deref_mut() {
+                    diagnostic.fail(
+                        error.diagnostic_failure_kind(execution.options.stream.request.signal.as_ref()),
+                        error.diagnostic_payload(),
+                    );
+                }
                 let aborted = is_aborted(execution.options.stream.request.signal.as_ref());
                 let started = websocket_started.load(Ordering::SeqCst);
                 let connection_limit_before_start = !started && error.is_websocket_connection_limit_reached();
@@ -2273,7 +2378,7 @@ async fn execute_websocket(
                     if let Some(on_retry) = &execution.options.stream.on_retry {
                         on_retry(
                             ProviderRetryEvent {
-                                attempt: 1.0,
+                                attempt: 2.0,
                                 max_attempts: None,
                                 delay_ms: None,
                                 reason: "WebSocket connection limit reached, reconnecting".into(),
@@ -2318,7 +2423,7 @@ async fn execute_websocket(
                         Some(details),
                     ),
                 );
-                record_websocket_failure(execution.cache_session_id, &error);
+                record_websocket_failure(execution.options.stream.session_id.as_ref(), &error);
                 return Err(error);
             }
         }
@@ -2350,6 +2455,7 @@ async fn process_websocket_stream(
     use_cached_context: bool,
     websocket_started: Arc<AtomicBool>,
     start_emitted: Arc<AtomicBool>,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
     let mut lease = acquire_websocket(
         &resolve_codex_websocket_url(&execution.model.base_url),
@@ -2361,6 +2467,13 @@ async fn process_websocket_stream(
     )
     .await?;
     let entry = lease.entry.clone();
+    if let Some(diagnostic) = diagnostic {
+        diagnostic.set_transport(if use_cached_context && entry.is_some() {
+            ProviderDiagnosticTransport::WebsocketCached
+        } else {
+            ProviderDiagnosticTransport::Websocket
+        });
+    }
     let request_body = if use_cached_context {
         match &entry {
             Some(entry) => {
@@ -2462,7 +2575,7 @@ async fn process_websocket_stream(
         output,
         sender,
         execution.model,
-        Some(&codex_stream_options(execution.model, execution.options)),
+        Some(&codex_stream_options(execution.model, &execution.body)),
     )
     .await;
     let mut connection = source.into_connection();

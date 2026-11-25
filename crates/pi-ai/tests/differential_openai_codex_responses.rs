@@ -2,6 +2,7 @@
 pub mod provider_normalize;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "support/abort_reason.rs"]
 mod abort_reason;
@@ -36,6 +37,7 @@ fn mock_token() -> String {
     format!("aaa.{encoded}.bbb")
 }
 
+// Common-pin fixtures isolate the approved baseline from the current-pin default-Off delta.
 fn model(base_url: &str) -> Model {
     serde_json::from_value(json!({
         "id": "gpt-5.1-codex",
@@ -43,7 +45,7 @@ fn model(base_url: &str) -> Model {
         "api": "openai-codex-responses",
         "provider": "openai-codex",
         "baseUrl": base_url,
-        "reasoning": true,
+        "reasoning": false,
         "input": ["text"],
         "cost": {"input": 1.0, "output": 2.0, "cacheRead": 0.5, "cacheWrite": 0.25},
         "contextWindow": 400000,
@@ -129,6 +131,36 @@ fn normalize(value: &Value) -> Value {
     normalized
 }
 
+fn normalize_diagnostic_clock(mut event: Value) -> Value {
+    if let Some(fields) = event.as_object_mut() {
+        fields.remove("timestamp");
+        fields.remove("elapsedMs");
+    }
+    event
+}
+
+fn normalize_common_pin_retry_attempts(mut retries: Value) -> Value {
+    for retry in retries.as_array_mut().expect("common-pin retry transcript is an array") {
+        retry
+            .as_object_mut()
+            .expect("common-pin retry event is an object")
+            .remove("attempt");
+    }
+    retries
+}
+
+fn capture_diagnostic_callback(sender: tokio::sync::mpsc::UnboundedSender<Value>) -> pi_ai::request::OnDiagnostic {
+    Arc::new(move |event, _model| {
+        let sender = sender.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            sender
+                .send(serde_json::to_value(event).expect("diagnostic serializes"))
+                .map_err(|_| CallbackError::new("diagnostic receiver closed"))
+        });
+        Ok(future)
+    })
+}
+
 fn sse_payload(events: &[Value]) -> String {
     events.iter().map(|event| format!("data: {event}\n\n")).collect()
 }
@@ -157,6 +189,24 @@ impl CaptureSignalFetch {
             };
             pi_js_compat::js_json!({"sameAsCaller":same,"state":state})
         }).collect())
+    }
+}
+
+struct FailFirstFetch {
+    failed: AtomicBool,
+    inner: Arc<dyn Fetch>,
+}
+
+impl Fetch for FailFirstFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        if !self.failed.swap(true, Ordering::SeqCst) {
+            return Box::pin(async { Err(CallbackError::new("secret network detail")) });
+        }
+        self.inner.fetch(request, signal)
     }
 }
 
@@ -565,7 +615,11 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
             normalize_requests(&expected["output"]["requests"]),
             "status={status},response_error={response_error:?}"
         );
-        assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+        assert_eq!(
+            normalize_common_pin_retry_attempts(json!(*retries.lock().unwrap())),
+            normalize_common_pin_retry_attempts(expected["output"]["retries"].clone()),
+            "258073c32 changes retry.attempt to the next 1-based attempt",
+        );
         assert_eq!(
             json!(*responses.lock().unwrap()),
             expected["output"]["responseStatuses"]
@@ -573,6 +627,273 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
         assert_events(&events, &expected["output"]["events"], "retry-transcript");
         assert_eq!(result, expected["output"]["result"]);
     }
+}
+
+#[tokio::test]
+async fn simple_stream_forwards_diagnostic_events_matching_current_source() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let body = r#"{"error":{"code":"server_error","request_id":"req_body","message":"temporary"}}"#;
+    let request = json!({
+        "id":"diagnostic-simple-stream",
+        "retryStatus":500,
+        "retryHeaders":[["x-request-id","req_header"],["retry-after-ms","0"]],
+        "retryBody":body,
+        "maxRetries":1
+    });
+    let expected = oracle.request(&request);
+    assert_eq!(expected["ok"], true, "{expected}");
+    let expected_diagnostics = expected["output"]["diagnostics"]
+        .as_array()
+        .expect("oracle records observed diagnostics");
+    assert_eq!(expected_diagnostics.len(), 1, "{expected}");
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(500, body)
+            .with_header("x-request-id", "req_header")
+            .with_header("retry-after-ms", "0"),
+        ScriptedResponse::sse(&[&sse_payload(&text_events())]),
+    ]);
+    let mut options = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
+    options.stream.request.max_retries = Some(1.0);
+    let (diagnostics, mut received) = tokio::sync::mpsc::unbounded_channel();
+    options.stream.on_diagnostic = Some(capture_diagnostic_callback(diagnostics));
+    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let recorded_retries = retries.clone();
+    options.stream.on_retry = Some(Arc::new(move |event, _model| {
+        recorded_retries
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
+    let simple = pi_ai::request::SimpleStreamOptions {
+        stream: options.stream,
+        ..Default::default()
+    };
+
+    let started_at = pi_ai::request::now_millis() as f64;
+    let stream =
+        pi_ai::api::openai_codex_responses::stream_simple(model("https://chatgpt.com/backend-api"), context(), simple)
+            .expect("simple stream options acquire");
+    let (events, result) = collect(stream).await;
+    let diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+        .await
+        .expect("diagnostic callback completes")
+        .expect("one failed attempt emits a diagnostic");
+    let finished_at = pi_ai::request::now_millis() as f64;
+
+    assert!(diagnostic["timestamp"].as_f64().unwrap() >= started_at);
+    assert!(diagnostic["timestamp"].as_f64().unwrap() <= finished_at);
+    assert!(diagnostic["elapsedMs"].as_f64().unwrap() >= 0.0);
+    assert_eq!(normalize_diagnostic_clock(diagnostic), expected_diagnostics[0]);
+    assert!(received.try_recv().is_err());
+    assert_eq!(fetch.requests().len(), 2);
+    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+    assert_eq!(result["stopReason"], json!("stop"));
+    assert_eq!(events.last().unwrap()["type"], json!("done"));
+}
+
+#[tokio::test]
+async fn current_pin_sse_diagnostics_classify_network_and_protocol_attempts() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let raw_payload = "data: not-json-secret\n\n";
+    let expected = oracle.request(&json!({
+        "id":"diagnostic-network-protocol",
+        "networkFailure":true,
+        "rawPayload":raw_payload,
+        "maxRetries":1
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let success = RecordingFetch::new(vec![ScriptedResponse::sse(&[raw_payload])]);
+    let fetch: Arc<dyn Fetch> = Arc::new(FailFirstFetch {
+        failed: AtomicBool::new(false),
+        inner: success,
+    });
+    let mut options = options(fetch, Transport::Sse, Some("diagnostic-network-protocol"), None);
+    options.stream.request.max_retries = Some(1.0);
+    let (diagnostics, mut received) = tokio::sync::mpsc::unbounded_channel();
+    options.stream.on_diagnostic = Some(capture_diagnostic_callback(diagnostics));
+    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let recorded_retries = retries.clone();
+    options.stream.on_retry = Some(Arc::new(move |event, _model| {
+        recorded_retries
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    let actual = vec![
+        tokio::time::timeout(std::time::Duration::from_secs(3), received.recv())
+            .await
+            .expect("network failure diagnostic arrives")
+            .expect("network failure diagnostic exists"),
+        tokio::time::timeout(std::time::Duration::from_secs(3), received.recv())
+            .await
+            .expect("protocol failure diagnostic arrives")
+            .expect("protocol failure diagnostic exists"),
+    ];
+    assert_eq!(
+        Value::Array(actual.into_iter().map(normalize_diagnostic_clock).collect()),
+        expected["output"]["diagnostics"]
+    );
+    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+    assert_eq!(result["stopReason"], json!("error"));
+    assert!(received.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn current_pin_sse_diagnostic_uses_merged_request_id_header() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let body = r#"{"error":{"message":"denied","request_id":"req_body"}}"#;
+    let expected = oracle.request(&json!({
+        "id": "diagnostic-duplicate-request-id",
+        "retryStatus": 403,
+        "retryBody": body,
+        "retryHeaders": [["x-request-id", "req_first"], ["X-Request-Id", "req_second"]],
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+    assert!(expected["output"]["diagnostics"][0].get("requestId").is_none());
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(403, body)
+            .with_header("x-request-id", "req_first")
+            .with_header("X-Request-Id", "req_second"),
+    ]);
+    let mut options = options(
+        fetch.clone(),
+        Transport::Sse,
+        Some("diagnostic-duplicate-request-id"),
+        None,
+    );
+    options.stream.request.max_retries = Some(0.0);
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    options.stream.on_diagnostic = Some(capture_diagnostic_callback(sender));
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+    let diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+        .await
+        .expect("HTTP failure diagnostic arrives")
+        .expect("one HTTP failure emits a diagnostic");
+
+    assert_eq!(
+        normalize_diagnostic_clock(diagnostic),
+        expected["output"]["diagnostics"][0]
+    );
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(fetch.requests().len(), 1);
+    assert!(received.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_pin_websocket_diagnostics_match_failed_attempts_and_actual_transport() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let retry_errors = vec![
+        json!({"code":"websocket_connection_limit_reached","request_id":"req_ws","message":"WS original"}),
+        json!({"code":"server_error","request_id":"req_ws","message":"WS original"}),
+    ];
+    let expected_retry = oracle.request(&json!({
+        "id":"diagnostic-ws-retry",
+        "operation":"websocket",
+        "transport":"websocket",
+        "sessionId":"diagnostic-ws-retry",
+        "errors":retry_errors
+    }));
+    assert_eq!(expected_retry["ok"], true, "{expected_retry}");
+
+    let retry_server = start_ws_server(Arc::new(|connection, _| {
+        let code = if connection == 0 {
+            "websocket_connection_limit_reached"
+        } else {
+            "server_error"
+        };
+        vec![json!({"type":"error","error":{"code":code,"request_id":"req_ws","message":"WS original"}})]
+    }))
+    .await;
+    let mut retry_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::Websocket,
+        Some("diagnostic-ws-retry"),
+        None,
+    );
+    let (retry_tx, mut retry_rx) = tokio::sync::mpsc::unbounded_channel();
+    retry_options.stream.on_diagnostic = Some(capture_diagnostic_callback(retry_tx));
+    let retry_callbacks = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let recorded_callbacks = retry_callbacks.clone();
+    retry_options.stream.on_retry = Some(Arc::new(move |event, _model| {
+        recorded_callbacks
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
+    let retry_start = pi_ai::request::now_millis() as f64;
+    let (retry_events, retry_result) = collect(stream(model(&retry_server.url), context(), retry_options)).await;
+    let retry_diagnostics = vec![
+        tokio::time::timeout(std::time::Duration::from_secs(2), retry_rx.recv())
+            .await
+            .expect("first attempt diagnostic arrives")
+            .expect("first attempt diagnostic exists"),
+        tokio::time::timeout(std::time::Duration::from_secs(2), retry_rx.recv())
+            .await
+            .expect("second attempt diagnostic arrives")
+            .expect("second attempt diagnostic exists"),
+    ];
+    let retry_finish = pi_ai::request::now_millis() as f64;
+    for diagnostic in &retry_diagnostics {
+        assert!(diagnostic["timestamp"].as_f64().unwrap() >= retry_start);
+        assert!(diagnostic["timestamp"].as_f64().unwrap() <= retry_finish);
+        assert!(diagnostic["elapsedMs"].as_f64().unwrap() >= 0.0);
+    }
+    assert!(retry_rx.try_recv().is_err());
+    assert_eq!(
+        json!(*retry_callbacks.lock().unwrap()),
+        expected_retry["output"]["retries"]
+    );
+    assert_eq!(
+        Value::Array(retry_diagnostics.into_iter().map(normalize_diagnostic_clock).collect(),),
+        expected_retry["output"]["diagnostics"]
+    );
+    assert_eq!(retry_server.records.connections.lock().unwrap().len(), 2);
+    assert_eq!(retry_result["stopReason"], json!("error"));
+    assert_eq!(retry_events.last().unwrap()["type"], json!("error"));
+
+    let auto_errors = vec![json!({"code":"server_error","request_id":"req_auto","message":"auto failure"})];
+    let expected_auto = oracle.request(&json!({
+        "id":"diagnostic-ws-auto",
+        "operation":"websocket",
+        "transport":"auto",
+        "sessionId":"diagnostic-ws-auto",
+        "errors":auto_errors
+    }));
+    assert_eq!(expected_auto["ok"], true, "{expected_auto}");
+
+    let auto_server = start_ws_server(Arc::new(|_, _| {
+        vec![json!({"type":"error","error":{"code":"server_error","request_id":"req_auto","message":"auto failure"}})]
+    }))
+    .await;
+    let mut auto_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::Auto,
+        Some("diagnostic-ws-auto"),
+        None,
+    );
+    let (auto_tx, mut auto_rx) = tokio::sync::mpsc::unbounded_channel();
+    auto_options.stream.on_diagnostic = Some(capture_diagnostic_callback(auto_tx));
+    let auto_stream = stream(model(&auto_server.url), context(), auto_options);
+    let (_, auto_result) = collect(auto_stream).await;
+    let auto_diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), auto_rx.recv())
+        .await
+        .expect("auto transport diagnostic arrives")
+        .expect("auto transport diagnostic exists");
+    assert_eq!(
+        normalize_diagnostic_clock(auto_diagnostic),
+        expected_auto["output"]["diagnostics"][0]
+    );
+    assert_eq!(auto_result["stopReason"], json!("error"));
+    close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diagnostic-ws-auto")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -794,6 +1115,141 @@ async fn codex_all_sdk_service_tiers_preserve_null_body_and_pricing() {
         }
     }
     assert!(failures.is_empty(), "{}", json!(failures));
+}
+
+#[tokio::test]
+async fn current_pin_codex_header_precedence_keeps_required_credentials() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let expected = oracle.request(&json!({
+        "id": "header-precedence",
+        "simple": false,
+        "captureRequest": true,
+        "sessionId": SESSION_ID,
+        "modelHeaders": {"originator": "my-app"},
+        "additionalHeaders": {"user-agent": "my-app/1.0", "Authorization": "Bearer ignored"},
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+    let mut native_model = model("https://chatgpt.com/backend-api");
+    native_model.headers = Some(serde_json::from_value(json!({"originator": "my-app"})).expect("model headers"));
+    let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
+    opts.stream.request.max_retries = Some(0.0);
+    opts.stream.request.headers = Some(
+        serde_json::from_value(json!({"user-agent": "my-app/1.0", "Authorization": "Bearer ignored"}))
+            .expect("request headers"),
+    );
+    collect(stream(native_model, context(), opts)).await;
+    let actual_headers = request_value(&fetch.requests()[0])["headers"].clone();
+    let expected_headers = &expected["output"]["requestHeaders"][0];
+
+    assert_eq!(actual_headers, *expected_headers);
+    assert_eq!(actual_headers["originator"], "my-app");
+    assert_eq!(actual_headers["user-agent"], "my-app/1.0");
+    assert_eq!(actual_headers["authorization"], format!("Bearer {}", mock_token()));
+}
+
+#[tokio::test]
+async fn current_pin_codex_default_off_reasoning_matches_request_bodies() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let cases = [
+        ("default-off", None, false),
+        ("mapped-off", Some(json!("minimal")), false),
+        ("null-off", Some(Value::Null), false),
+        ("explicit-none-null-off", Some(Value::Null), true),
+    ];
+
+    for (id, off_effort, explicit_none) in cases {
+        let mut request = json!({
+            "id": id,
+            "simple": false,
+            "captureRequest": true,
+            "sessionId": SESSION_ID,
+            "maxRetries": 0
+        });
+        if let Some(effort) = &off_effort {
+            request["modelOffEffort"] = effort.clone();
+        }
+        if explicit_none {
+            request["reasoningEffort"] = json!("none");
+        }
+        let expected = oracle.request(&request);
+        assert_eq!(expected["ok"], true, "{expected}");
+
+        let response = json!({
+            "type": "response.completed",
+            "response": {
+                "status": "completed",
+                "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+            }
+        });
+        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&[response])])]);
+        let mut native_model = model("https://chatgpt.com/backend-api");
+        native_model.reasoning = true;
+        if let Some(effort) = off_effort {
+            native_model.thinking_level_map =
+                Some(serde_json::from_value(json!({"off": effort})).expect("thinking map"));
+        }
+        let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
+        opts.stream.request.max_retries = Some(0.0);
+        if explicit_none {
+            opts.reasoning_effort = Some(pi_ai::api::openai_codex_responses::CodexReasoningEffort::None);
+        }
+        collect(stream(native_model, context(), opts)).await;
+        let actual_body = request_value(&fetch.requests()[0])["body"].clone();
+
+        assert_eq!(actual_body, expected["output"]["payloads"][0], "{id}");
+    }
+}
+
+#[tokio::test]
+async fn current_pin_on_payload_service_tier_controls_codex_pricing() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let expected = oracle.request(&json!({
+        "id": "on-payload-service-tier",
+        "simple": false,
+        "captureRequest": true,
+        "sessionId": SESSION_ID,
+        "modelId": "gpt-5.5",
+        "payloadServiceTier": "priority",
+        "usage": {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "total_tokens": 2_000_000},
+        "responseServiceTier": "default",
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let response = json!({
+        "type": "response.completed",
+        "response": {
+            "status": "completed",
+            "service_tier": "default",
+            "usage": {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "total_tokens": 2_000_000}
+        }
+    });
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&[response])])]);
+    let mut native_model = model("https://chatgpt.com/backend-api");
+    native_model.id = "gpt-5.5".into();
+    native_model.reasoning = true;
+    let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
+    opts.stream.request.max_retries = Some(0.0);
+    opts.stream.request.on_payload = Some(Arc::new(|mut body, _| {
+        Box::pin(async move {
+            body.as_object_mut()
+                .expect("Codex request body is an object")
+                .insert("service_tier".into(), JsValue::String("priority".into()));
+            Ok(Some(body))
+        })
+    }));
+    let (_, result) = collect(stream(native_model, context(), opts)).await;
+    let actual_request = request_value(&fetch.requests()[0]);
+
+    assert_eq!(actual_request["headers"], expected["output"]["requestHeaders"][0]);
+    assert_eq!(actual_request["body"], expected["output"]["payloads"][0]);
+    assert_eq!(result["usage"]["cost"], expected["output"]["result"]["usage"]["cost"]);
+    assert_eq!(result["usage"]["cost"]["input"], 2.5);
+    assert_eq!(result["usage"]["cost"]["output"], 5.0);
+    assert_eq!(result["usage"]["cost"]["total"], 7.5);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1444,19 +1900,39 @@ async fn codex_header_construction_matches_frozen_validation_merge_and_deletion(
 }
 
 #[tokio::test]
-async fn codex_cache_retention_none_preserves_frozen_session_affinity() {
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    let expected = oracle.request(&json!({"id":"cache-retention-none","operation":"sse","events":text_events(),"options":{"cacheRetention":"none"},"maxRetries":0}));
-    assert_eq!(expected["ok"], true);
-    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+async fn current_pin_codex_cache_retention_none_clears_sse_affinity() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let expected = oracle.request(&json!({
+        "id": "cache-retention-none",
+        "simple": false,
+        "captureRequest": true,
+        "sessionId": SESSION_ID,
+        "cacheRetention": "none",
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let response = json!({
+        "type": "response.completed",
+        "response": {
+            "status": "completed",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+        }
+    });
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&[response])])]);
+    let mut native_model = model("https://chatgpt.com/backend-api");
+    native_model.reasoning = true;
     let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
     opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
     opts.stream.request.max_retries = Some(0.0);
-    let (events, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), opts)).await;
-    let requests = Value::Array(fetch.requests().iter().map(request_value).collect());
-    assert_eq!(requests, expected["output"]["requests"]);
-    assert_events(&events, &expected["output"]["events"], "cache-retention-none");
-    assert_eq!(result, expected["output"]["result"]);
+    collect(stream(native_model, context(), opts)).await;
+    let actual_request = request_value(&fetch.requests()[0]);
+
+    assert_eq!(actual_request["headers"], expected["output"]["requestHeaders"][0]);
+    assert_eq!(actual_request["body"], expected["output"]["payloads"][0]);
+    assert!(actual_request["headers"].get("session-id").is_none());
+    assert!(actual_request["headers"].get("x-client-request-id").is_none());
+    assert!(actual_request["body"].get("prompt_cache_key").is_none());
 }
 
 #[tokio::test]
@@ -2006,13 +2482,12 @@ async fn differential_sse_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn differential_websocket_cached_continuation() {
-    for (missing_context, reorder_payload, no_retention_hint, second_account) in [
-        (false, Some("input"), false, None),
-        (false, Some("body"), false, None),
-        (false, None, false, None),
-        (true, None, false, None),
-        (false, None, true, None),
-        (false, None, false, Some("acc_other")),
+    for (missing_context, reorder_payload, second_account) in [
+        (false, Some("input"), None),
+        (false, Some("body"), None),
+        (false, None, None),
+        (true, None, None),
+        (false, None, Some("acc_other")),
     ] {
         reset_openai_codex_websocket_debug_stats(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
         close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
@@ -2030,14 +2505,11 @@ async fn differential_websocket_cached_continuation() {
 
         let oracle_server = start_ws_server(script.clone()).await;
         let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-        let mut oracle_request = json!({
+        let oracle_request = json!({
             "id": "ws_cached", "operation": "ws_cached",
             "wsUrl": oracle_server.url, "reorderSecondPayload": reorder_payload,
             "secondAccountId": second_account
         });
-        if no_retention_hint {
-            oracle_request["cacheRetention"] = json!("none");
-        }
         let oracle_output = oracle.request(&oracle_request);
         assert_eq!(oracle_output["ok"], true, "oracle failed: {oracle_output}");
         let expected = &oracle_output["output"];
@@ -2046,13 +2518,12 @@ async fn differential_websocket_cached_continuation() {
 
         let rust_server = start_ws_server(script).await;
         let first_context = context();
-        let mut first_options = options(
+        let first_options = options(
             RecordingFetch::new(Vec::new()),
             Transport::WebsocketCached,
             Some("diff-ws-cached"),
             None,
         );
-        first_options.stream.cache_retention = no_retention_hint.then_some(pi_ai::types::CacheRetention::None);
         let first = collect(stream(model(&rust_server.url), first_context.clone(), first_options)).await;
         let mut second_context = first_context;
         second_context.messages.push(pi_ai::types::Message::Assistant(Box::new(
@@ -2067,7 +2538,6 @@ async fn differential_websocket_cached_continuation() {
             Some("diff-ws-cached"),
             None,
         );
-        second_options.stream.cache_retention = no_retention_hint.then_some(pi_ai::types::CacheRetention::None);
         if let Some(account) = second_account {
             let payload = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account}});
             let encoded = pi_js_compat::base64::btoa(payload.to_string().as_bytes());
@@ -2095,7 +2565,7 @@ async fn differential_websocket_cached_continuation() {
 
         assert_eq!(
             rust_records, oracle_records,
-            "websocket frames/headers mismatch, missing_context={missing_context}, reorder_payload={reorder_payload:?}, no_retention_hint={no_retention_hint}, second_account={second_account:?}"
+            "websocket frames/headers mismatch, missing_context={missing_context}, reorder_payload={reorder_payload:?}, second_account={second_account:?}"
         );
         assert_events(&first.0, &expected["firstEvents"], "first");
         assert_eq!(first.1, expected["first"], "first result mismatch");

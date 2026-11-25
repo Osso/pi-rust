@@ -2,15 +2,15 @@
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
-use std::path::Path;
 
 use pi_ai::types::ImageContent;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::node_promises_read_error;
 
 use crate::core::tools::path_utils::resolve_read_path;
 use crate::utils::image_process::{ProcessImageOptions, ProcessImageResult, process_image};
-use crate::utils::mime::detect_supported_image_mime_type_from_file;
+use crate::utils::mime::detect_supported_image_mime_type;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProcessedFiles {
@@ -66,18 +66,24 @@ async fn read_file_argument(
     path: &JsString,
     auto_resize_images: Option<bool>,
 ) -> Result<ProcessedFiles, FileProcessorError> {
-    let metadata = tokio::fs::metadata(encode_node_utf8(path))
+    let fs_path = encode_node_utf8(path);
+    let metadata = tokio::fs::metadata(&fs_path)
         .await
         .map_err(|_| FileProcessorError::new(js_format!("File not found: {}", path)))?;
-    if metadata.len() == 0 {
+    if metadata.is_dir() {
+        return Err(FileProcessorError::new(js_format!(
+            "{} is a directory; @ arguments must be files",
+            path
+        )));
+    }
+    let content = tokio::fs::read(&fs_path).await.map_err(|error| {
+        let message = node_promises_read_error(&error, path);
+        FileProcessorError::new(js_format!("Could not read file {}: {}", path, message))
+    })?;
+    if content.is_empty() {
         return Ok(ProcessedFiles::default());
     }
-    let mime_type = detect_supported_image_mime_type_from_file(Path::new(&encode_node_utf8(path)))
-        .await
-        .map_err(|error| FileProcessorError::new(error.message))?;
-    let content = tokio::fs::read(encode_node_utf8(path))
-        .await
-        .map_err(|error| FileProcessorError::new(js_format!("Could not read file {}: {}", path, error.to_string())))?;
+    let mime_type = detect_supported_image_mime_type(&content);
     if let Some(mime_type) = mime_type {
         return Ok(process_image_argument(path, &content, &mime_type, auto_resize_images).await);
     }
