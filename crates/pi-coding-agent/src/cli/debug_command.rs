@@ -116,13 +116,43 @@ pub async fn handle_debug_command(
     Ok(DebugCommandOutcome::handled(None))
 }
 
+#[cfg(unix)]
+const SOCKET_READ_BUFFER_SIZE: usize = 8192;
+
 /// `attachDebugRepl`: handshake with the owning process, then pipe stdio.
 #[cfg(unix)]
 pub fn attach_debug_repl(socket_path: &JsString, session_id: &JsString) -> Result<(), JsString> {
-    use std::os::unix::net::UnixStream;
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout().lock();
+    attach_debug_repl_with_io(socket_path, session_id, stdin, &mut stdout)
+}
 
-    let mut socket = UnixStream::connect(encode_node_utf8(socket_path))
-        .map_err(|error| node_unix_connect_error(&error, socket_path))?;
+#[cfg(unix)]
+fn attach_debug_repl_with_io<R, W>(
+    socket_path: &JsString,
+    session_id: &JsString,
+    input: R,
+    output: &mut W,
+) -> Result<(), JsString>
+where
+    R: Read + Send + 'static,
+    W: Write,
+{
+    let mut socket = connect_debug_socket(socket_path)?;
+    write_debug_handshake(&mut socket, session_id)?;
+    let input_socket = socket.try_clone().map_err(|error| JsString::from(error.to_string()))?;
+    spawn_input_forwarder(input, input_socket)?;
+    copy_socket_output(&mut socket, output)
+}
+
+#[cfg(unix)]
+fn connect_debug_socket(socket_path: &JsString) -> Result<std::os::unix::net::UnixStream, JsString> {
+    std::os::unix::net::UnixStream::connect(encode_node_utf8(socket_path))
+        .map_err(|error| node_unix_connect_error(&error, socket_path))
+}
+
+#[cfg(unix)]
+fn write_debug_handshake(socket: &mut std::os::unix::net::UnixStream, session_id: &JsString) -> Result<(), JsString> {
     // Lossless JSON escapes unpaired units, so the handshake text is well-formed.
     let handshake = stringify_lossless(&JsValue::Object(
         [
@@ -134,36 +164,122 @@ pub fn attach_debug_repl(socket_path: &JsString, session_id: &JsString) -> Resul
     ));
     socket
         .write_all(format!("{handshake}\n").as_bytes())
-        .map_err(|error| JsString::from(error.to_string()))?;
+        .map_err(|error| JsString::from(error.to_string()))
+}
 
-    let mut input_socket = socket.try_clone().map_err(|error| JsString::from(error.to_string()))?;
-    let input = std::thread::spawn(move || {
-        let mut stdin = std::io::stdin().lock();
-        let _ = std::io::copy(&mut stdin, &mut input_socket);
-        let _ = input_socket.shutdown(std::net::Shutdown::Write);
-    });
+#[cfg(unix)]
+fn spawn_input_forwarder<R>(input: R, mut socket: std::os::unix::net::UnixStream) -> Result<(), JsString>
+where
+    R: Read + Send + 'static,
+{
+    // The source resolves on socket close without waiting for stdin EOF.
+    std::thread::Builder::new()
+        .spawn(move || {
+            let mut input = input;
+            let _ = std::io::copy(&mut input, &mut socket);
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+        })
+        .map(|_| ())
+        .map_err(|error| JsString::from(error.to_string()))
+}
 
-    let mut stdout = std::io::stdout().lock();
-    let mut buffer = [0_u8; 8192];
+#[cfg(unix)]
+fn copy_socket_output<W>(socket: &mut std::os::unix::net::UnixStream, output: &mut W) -> Result<(), JsString>
+where
+    W: Write,
+{
+    let mut buffer = [0_u8; SOCKET_READ_BUFFER_SIZE];
     loop {
         match socket.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                let _ = stdout.write_all(&buffer[..read]);
-                let _ = stdout.flush();
+                let _ = output.write_all(&buffer[..read]);
+                let _ = output.flush();
             }
-            Err(error) => {
-                let _ = input.join();
-                return Err(JsString::from(error.to_string()));
-            }
+            Err(error) => return Err(JsString::from(error.to_string())),
         }
     }
-    let _ = stdout.flush();
-    let _ = input.join();
+    let _ = output.flush();
     Ok(())
 }
 
 #[cfg(not(unix))]
 pub fn attach_debug_repl(_socket_path: &JsString, _session_id: &JsString) -> Result<(), JsString> {
     Err(JsString::from("Debug REPL attach requires a Unix socket"))
+}
+
+#[cfg(all(unix, test))]
+mod tests {
+    use super::attach_debug_repl_with_io;
+    use pi_js_compat::js_json::JsString;
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, SystemTime};
+
+    const ATTACH_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+    #[test]
+    fn attach_returns_when_socket_closes_while_input_remains_open() {
+        let unique = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("pi-debug-attach-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let socket_path = directory.join("debug.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let (input_reader, mut input_writer) = UnixStream::pair().unwrap();
+        let (server_sender, server_receiver) = channel();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let handshake = read_line(&mut socket);
+            let payload = read_line(&mut socket);
+            socket.write_all(b"reply\n").unwrap();
+            server_sender.send((handshake, payload)).unwrap();
+        });
+
+        let session_id = JsString::from("session-1");
+        let attach_path = JsString::from(socket_path.display().to_string());
+        let (attach_sender, attach_receiver) = channel();
+        let attach = std::thread::spawn(move || {
+            let mut output = Vec::new();
+            let result = attach_debug_repl_with_io(&attach_path, &session_id, input_reader, &mut output);
+            attach_sender.send((result, output)).unwrap();
+        });
+        input_writer.write_all(b"payload\n").unwrap();
+
+        let early_result = attach_receiver.recv_timeout(ATTACH_CLOSE_TIMEOUT);
+        let returned_early = early_result.is_ok();
+        drop(input_writer);
+        let (result, output) = match early_result {
+            Ok(value) => value,
+            Err(_) => attach_receiver.recv_timeout(ATTACH_CLOSE_TIMEOUT).unwrap(),
+        };
+        attach.join().unwrap();
+        let (handshake, payload) = server_receiver.recv_timeout(ATTACH_CLOSE_TIMEOUT).unwrap();
+        server.join().unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+
+        assert!(returned_early, "attach waited for open stdin after socket close");
+        assert_eq!(result, Ok(()));
+        assert_eq!(output, b"reply\n");
+        assert_eq!(
+            handshake,
+            format!("{{\"pid\":{},\"sessionId\":\"session-1\"}}\n", std::process::id()).into_bytes()
+        );
+        assert_eq!(payload, b"payload\n");
+    }
+
+    fn read_line(socket: &mut UnixStream) -> Vec<u8> {
+        let mut line = Vec::new();
+        let mut byte = [0_u8; 1];
+        loop {
+            socket.read_exact(&mut byte).unwrap();
+            line.push(byte[0]);
+            if byte[0] == b'\n' {
+                return line;
+            }
+        }
+    }
 }
