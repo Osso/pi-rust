@@ -159,6 +159,53 @@ async fn starts_empty_and_discovers_skills_and_prompts() {
 }
 
 #[tokio::test]
+async fn nested_skill_ignore_rules_match_directories_after_reload() {
+    let ignore_cases: [(&str, &[&str]); 5] = [
+        ("drafts/", &["bang", "hash", "kept", "outside"]),
+        ("/drafts/", &["bang", "deep-draft", "hash", "kept", "outside"]),
+        ("tools/drafts/", &["bang", "direct", "hash", "kept", "outside"]),
+        ("SKILL.md\n!tools/kept/SKILL.md", &["kept", "outside"]),
+        ("\\!literal/\n\\#literal/", &["deep-draft", "direct", "kept", "outside"]),
+    ];
+    let skill_paths = [
+        "collection/drafts/direct",
+        "collection/tools/drafts/deep-draft",
+        "collection/tools/kept",
+        "collection/tools/!literal/bang",
+        "collection/tools/#literal/hash",
+        "outside/drafts/outside",
+    ];
+
+    for (pattern, expected_names) in ignore_cases {
+        let temp = TempDir::new().unwrap();
+        let cwd = temp.path().join("project");
+        let agent_dir = temp.path().join("agent");
+        let skills_dir = agent_dir.join("skills");
+        std::fs::create_dir_all(&cwd).unwrap();
+        for path in skill_paths {
+            let skill_dir = skills_dir.join(path);
+            std::fs::create_dir_all(&skill_dir).unwrap();
+            std::fs::write(
+                skill_dir.join("SKILL.md"),
+                "---\ndescription: Test skill\n---\nContent\n",
+            )
+            .unwrap();
+        }
+        std::fs::write(skills_dir.join("collection/.gitignore"), format!("{pattern}\n")).unwrap();
+
+        let resource_loader = loader(&cwd, &agent_dir, true);
+        resource_loader.reload().await.unwrap();
+        let result = resource_loader.get_skills();
+        assert!(result.diagnostics.is_empty(), "pattern: {pattern}");
+        let mut names: Vec<_> = result.skills.iter().map(|skill| skill.name.clone()).collect();
+        names.sort();
+        let mut expected_names: Vec<_> = expected_names.iter().map(|name| JsString::from(*name)).collect();
+        expected_names.sort();
+        assert_eq!(names, expected_names, "pattern: {pattern}");
+    }
+}
+
+#[tokio::test]
 async fn project_resources_win_name_collisions() {
     let temp = TempDir::new().unwrap();
     let agent_dir = temp.path().join("agent");

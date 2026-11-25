@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt};
+use pi_agent_core::prefix_ignore_pattern;
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
 use pi_js_compat::node_ignore::Ignore;
@@ -562,31 +563,6 @@ impl IgnoreState {
             .ignores(path)
             .expect("discovery supplies a nonempty root-relative path")
     }
-}
-
-fn prefix_ignore_pattern(line: &JsString, prefix: &JsString) -> Option<JsString> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with('#') && !trimmed.starts_with("\\#") {
-        return None;
-    }
-
-    let mut pattern = line.clone();
-    let mut negated = false;
-    if let Some(rest) = pattern.strip_prefix('!') {
-        negated = true;
-        pattern = rest;
-    } else if let Some(rest) = pattern.strip_prefix("\\!") {
-        pattern = rest;
-    }
-    if let Some(rest) = pattern.strip_prefix('/') {
-        pattern = rest;
-    }
-
-    let prefixed = js_format!("{}{}", prefix, pattern);
-    Some(if negated { js_format!("!{}", prefixed) } else { prefixed })
 }
 
 fn add_ignore_rules(state: &mut IgnoreState, dir: &JsString, root_dir: &JsString) {

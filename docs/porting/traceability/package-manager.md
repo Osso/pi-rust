@@ -60,6 +60,10 @@ Post-commit proof on `cb929a50` (implementation `ca1e4c57`, parent `8d20164a`): 
 
 `q15b-package-home-getter-red.log`: frozen getInstalledPath threw the real delayed homedir SystemError; native returned undefined. Extended existing NSS preload harness now compares constructor/resolve/install/getInstalledPath/identity/list/remove/add-match/checkForAvailableUpdates; no live state or remote commands. `q15b-package-progress-red.log`: supplied-false start callback was ignored and native completed instead of rejecting false. Fallible callback propagation now matches start outside catch, complete inside catch, error callback replacement, failing raw ToString, native UTF-16 TypeError/cause/code and clearing the handler from itself. GREEN2 grouped tests (`q15b-package-carrier-green-1.log`), including all9/25 cases. Public successful-result consumers explicitly unwrap or propagate the new Results; CLI listing and progress adapters migrated without dropping errors.
 
+## Re-pin 258073c32 skill-ignore delta
+
+The pinned `package-manager.ts` removes its local prefix helper and imports `prefixIgnorePattern` from `pi-agent-core`. Rust now uses `pi_agent_core::prefix_ignore_pattern` instead of its local helper. The five-rule package-manager behavior test and the ResourceLoader discovery test both pass. This closes only the shared skill-ignore helper delta; the remaining pinned package-manager deltas keep this source row open. See the [resource-loader contract](../../specs/coding-agent-resource-loader.md).
+
 ## Integration seam
 
 `DefaultPackageManager` takes `Arc<dyn PackageSettingsStore>` instead of the
@@ -114,7 +118,7 @@ tests can use in-memory fakes.
 | manifest globs and manifest-level overrides | `manifest_globs_...`, `package_filters_...`, differential |
 | extension discovery (top-level files, subdir `index.ts`/manifest only) | multi-file test |
 | skill discovery (pi root markdown, `SKILL.md`, `.agents`, `.codex`, `.claude`, ancestors, user vs project) | `discovers_ancestor_agents_and_tool_skill_directories`, differential auto scenario |
-| `.gitignore`/`.ignore`/`.fdignore` per directory, prefixed rules, negation | gitignore test |
+| `.gitignore`/`.ignore`/`.fdignore` per directory; shared prefix rebasing preserves basename matching, anchoring, negation and escaped markers | `nested_skill_ignore_patterns_filter_package_manager_discovery` (five concrete rules) |
 | project trust gates project installs and project auto-discovery | `untrusted_project_*`, differential untrusted |
 | npm managed root/legacy pnpm/global root resolution, temporary hash dirs | installed-package test, temporary scope test |
 | npm argv for npm/bun/pnpm, `npmCommand` prefixes, `--omit=dev` | bun/pnpm test, prefix test, probe tests |

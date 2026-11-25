@@ -1,6 +1,6 @@
 # Coding-agent resource loader
 
-The resource loader discovers extensions, skills, prompts, themes, context files, rules, and system prompts for a coding-agent runtime. Frozen source: `packages/coding-agent/src/core/resource-loader.ts`. See the [resource-loader traceability](../porting/traceability/resource-loader.md).
+The resource loader discovers extensions, skills, prompts, themes, context files, rules, and system prompts for a coding-agent runtime. Frozen sources: `packages/coding-agent/src/core/resource-loader.ts`, `packages/coding-agent/src/core/skills.ts`, and `packages/coding-agent/src/core/package-manager.ts`. See the [resource-loader traceability](../porting/traceability/resource-loader.md), [skills traceability](../porting/traceability/skills.md), and [package-manager traceability](../porting/traceability/package-manager.md).
 
 ## What it must do
 
@@ -14,6 +14,11 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 - [x] Load only regular `.md` files, follow symlinks to regular files, skip directories and broken symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
 
+### Skills
+
+- [x] Treat non-string YAML `name` and `description` values as missing. Use the skill directory name when `name` is missing; emit the required-description warning and skip the skill when `description` is missing or non-string.
+- [x] Apply nested `.gitignore` rules within the subtree that contains the file. Preserve basename matching (`drafts/` matches at any depth), leading-slash anchoring (`/drafts/` matches only direct children), path-qualified rules, negation, and escaped literal `!`/`#` names.
+
 ### Resource metadata
 
 - [x] Preserve resolved package metadata when extension-discovered resources are added after reload, so skills, prompts, and themes retain their package or extension source information.
@@ -21,6 +26,8 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ## How it works
 
 - [Resource-loader branch map and proof](../porting/traceability/resource-loader.md)
+- [Skill loading and validation proof](../porting/traceability/skills.md)
+- [Package-manager discovery proof](../porting/traceability/package-manager.md)
 - [Prompt-template parsing and diagnostics](coding-agent-prompt-templates.md)
 - [Native user-extension identity and bridge coexistence](native-user-extensions.md)
 - [Runtime rule scopes](rules-scope.md)
@@ -28,6 +35,8 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — context, rule, resource, and prompt discovery.
+- `crates/pi-coding-agent-tools/src/core/skills.rs` — skill frontmatter validation, directory loading, and ignore-rule rebasing.
+- `crates/pi-coding-agent-packages/src/core/package_manager.rs` — auto-skill discovery and ignore-rule rebasing.
 - `crates/pi-coding-agent-tools/src/core/rules_scope.rs` — shared and scoped rule-directory mapping.
 - `crates/pi-coding-agent-tools/src/core/extensions/loader.rs` — extension path resolution and native factory lookup.
 - `crates/pi-coding-agent/tests/resource_loader.rs` — focused context, rules, metadata, extension, and prompt-order behavior.
@@ -37,12 +46,14 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/resource_loader.rs`
+- `crates/pi-coding-agent/tests/skills.rs`
+- `crates/pi-coding-agent/tests/package_manager.rs`
 - `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`
 - `crates/pi-coding-agent/tests/native_user_extensions_process.rs`
 
 ## Known gaps (current cycle)
 
-- [ ] Run the parent integration gate, source inventory, and touched-crate Clippy; lane-level source audit and focused tests pass.
+- [ ] Run the parent integration gate; focused tests, formatting, touched-crate Clippy, and source inventory pass for this slice.
 
 ## Out of scope
 
