@@ -1,9 +1,16 @@
 # Coding-agent package-manager CLI
 
-Frozen: `packages/coding-agent/src/package-manager-cli.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (779 lines).
+Frozen: `packages/coding-agent/src/package-manager-cli.ts` at `258073c32` (782 lines; prior full audit at `4f9e6f8a4`, 779 lines).
 Native: `crates/pi-coding-agent/src/package_manager_cli.rs`.
 
-**Done at the user-observable parity bar (2026-10-25).** Whole-module audit plus existing tests. Native regressions cover each found discrepancy; no new frozen differential or matrix. [Contract](../../specs/package-command-errors.md).
+**Done at the user-observable parity bar.** Whole-module audit plus existing tests. Native regressions cover each found discrepancy; no new frozen differential or matrix. [Contract](../../specs/package-command-errors.md).
+
+## Re-pin audit — 258073c32
+
+- **VERIFIED (pinned source diff):** positional lookup now uses `rest[index] ?? ""`; install/remove return handled when `source` is falsy after the earlier missing-source validation.
+- **INFERRED (control-flow audit):** ordinary CLI argument lists are dense, so the indexed fallback does not change CLI behavior. The later install/remove guard is unreachable after the existing falsy-source validation. Only sparse direct arrays distinguish the fallback, and native CLI argument slices do not represent holes.
+- **VERIFIED (Node v26.11.1 + Rust):** `suite_modes package_manager_cli::` passes 11/11, including current-source help/validation differentials. Log: `/tmp/pi-rust-repin2/cli/logs/package-manager-cli-current-pin-node-26.11.1.log`.
+- No Rust runtime change is required for this pin delta. [Contract](../../specs/package-command-errors.md).
 
 ## Exports and branches
 

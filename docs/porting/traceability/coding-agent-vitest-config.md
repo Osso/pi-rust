@@ -2,6 +2,6 @@
 
 | Frozen source | Status | Boundary |
 | --- | --- | --- |
-| `coding-agent/vitest.config.ts` at `4f9e6f8a4` | gap | Vitest globals/setup/Node environment/30s timeout/dependency externalization/source aliases are JS test-toolchain configuration, not runtime behavior; the2026-10-20 waiver is revalidated, with native tests owned by Cargo/run-tests.sh. |
+| `coding-agent/vitest.config.ts` at `258073c32` | gap | **VERIFIED (pinned source diff):** adds an alias from `@earendil-works/pi-coding-agent` to local `src/index.ts`. The alias changes Vitest module resolution only; Rust behavior tests use Cargo targets, so the existing test-toolchain gap remains. |
 
-GAP (2026-10-25 user decision): frozen `coding-agent/vitest.config.ts` contains Vitest setup, timeout and test import aliases; it is not ported to Rust, whose tests use the existing Cargo harness.
+GAP (user decision 2026-10-25, revalidated at pin `258073c32`): Vitest setup, timeout, dependency externalization, and source aliases are JavaScript test-toolchain behavior. Rust has no Vitest configuration counterpart.
