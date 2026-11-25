@@ -7,7 +7,12 @@ Port of frozen `packages/orchestrator/src/ipc/server.ts`. Native boundary decisi
 - [x] startIpcServer; IpcRequestHandler; stale/live socket: bidirectional IPC, live rejection, stale removal, bind and unlink error identity: ipc/errors.
 - [x] ordinary request/error/rpc_stream setup and ordered stream queue: fragmented JSONL, unknown stream, parse/handler error, pending-command event delivery: ipc/supervisor.
 - [x] Server.close: real frozen differential: removes listening socket; established stream survives and responds: errors.
-- [x] approved coalesced-frame post-pin fix: frozen stall pinned separately; byte-equal ordered/partial/coalesced matrix vs locked f11463802 delta: ipc.
+- [x] Current-pin and approved f11463802 servers drain complete coalesced stream frames in order; current-pin and locked-delta socket matrices pass: `ipc.rs`.
+- [x] At pin 258073c32, validate RPC stream frames, skip blank initial lines, and hand coalesced buffered frames to the stream after the first request: `ipc.rs` and `frame_whitespace.rs`.
+- [x] Return exact request/RPC-frame parser errors at ordinary and stream boundaries: `frame_whitespace.rs`.
+- [x] Route `extension_ui_response` outside the serialized request queue so it can settle a command that waits for a dialog answer; compare the pinned source and Rust frame sequences: `ipc.rs`.
+- [x] Emit a malformed-frame error before a queued command settles, then continue with later frames; compare exact frame order: `ipc.rs`.
+- [x] Preserve split UTF-8 characters across initial-request and stream-request reads: source-paired socket tests in `ipc.rs`.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-ipc-server.md)
@@ -19,9 +24,10 @@ Port of frozen `packages/orchestrator/src/ipc/server.ts`. Native boundary decisi
 - `crates/pi-orchestrator/tests/ipc.rs`
 - `crates/pi-orchestrator/tests/errors.rs`
 - `crates/pi-orchestrator/tests/supervisor.rs`
+- `crates/pi-orchestrator/tests/frame_whitespace.rs`
 
 ## Known gaps (current cycle)
-No additional in-slice gap beyond the proof boundary above.
+No current-cycle gap remains for the pinned server behavior.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.

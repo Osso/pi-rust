@@ -23,8 +23,10 @@ Rust already matches both removals: `parse_resident_console_args` accepts only `
 
 ## Test status
 
-**VERIFIED (pinned Node v26.11.1 + Rust):** `test/resident-console-command.test.ts` passes 4/4 and `cargo test -p pi-coding-agent --test suite_core_4 resident_console_command:: -- --nocapture` passes 10/10. The new Rust test sends a streamed `toolResult` named `supervisor_response` and asserts its text is absent (`/tmp/pi-rust-repin2/cli/logs/resident-console-source-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli/logs/resident-console-targeted-current-pin.log`).
+**VERIFIED (pinned Node v26.11.1 + Rust):** `test/resident-console-command.test.ts` passes 4/4 and `cargo test -p pi-coding-agent --test suite_core_4 resident_console_command:: -- --nocapture` passes 10/10. The new Rust test sends a streamed `toolResult` named `supervisor_response` and asserts its text is absent (`/tmp/pi-rust-repin2/cli/logs/resident-console-source-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli-console/resident-ten.log`).
 
-## Known runtime difference
+## Approved recorded runtime gap
 
-The TypeScript runner uses the TUI render loop and waits for UI close events. Rust pumps TUI events every 5 ms and awaits prompt submission inline. This pre-existing lifecycle difference is outside the two current-pin removals and remains unverified; keep the coverage row `partial`. Do not treat the two removal tests as proof of runner lifecycle parity.
+**VERIFIED (git history):** The 5 ms event-pump / inline-prompt lifecycle difference was recorded in the initial resident-console port `3136088f6` (2026-10-19) and carried into the re-pin trace by `473644dff` (2026-11-25).
+
+approved: Per the lane instruction for differences approved or recorded before this task, the coverage row is `gap`. The TypeScript runner uses the TUI render loop and waits for UI close events; Rust pumps TUI events every 5 ms and awaits prompt submission inline. The two removal tests prove the current-pin delta, not runner lifecycle parity.

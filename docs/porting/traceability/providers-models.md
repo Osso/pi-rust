@@ -1,15 +1,15 @@
 # Frozen chat literal catalogs
 
-Source: [common pin](../source-lock.json), `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (read-only). Contract: [chat catalogs](../../specs/chat-catalogs.md).
+Source: [common pin](../source-lock.json), `258073c32c31095f6c887f64585f3820893aa130` (read-only). Contract: [chat catalogs](../../specs/chat-catalogs.md).
 
-Rust: `providers/models_data.rs`, `model_catalogs_generated.rs`, and exactly 36 `data/providers/*.json` records. Source `as const` data is embedded; returned native owned copies do not claim mutable JS alias/reference semantics. No factory imports or calls in the loader. The reader now uses lossless `JsValue` parsing and Model deserialization: human names retain exact UTF16, opaque IDs reject unpaired units explicitly. The generator/reader boundary is separately proved in [generator traceability](model-catalog-generator.md).
+Rust: `providers/models_data.rs`, `model_catalogs_generated.rs`, and exactly 36 `data/providers/*.json` records containing 1,062 models. Source `as const` data is embedded; returned native owned copies do not claim mutable JS alias/reference semantics. No factory imports or calls in the loader. The reader now uses lossless `JsValue` parsing and Model deserialization: human names retain exact UTF16, opaque IDs reject unpaired units explicitly. The generator/reader boundary is separately proved in [generator traceability](model-catalog-generator.md).
 
 ## Symbols and branches
 
 | Export/branch | Native representation | Focused proof |
 |---|---|---|
 | `models.generated.ts::MODELS` | ordered static include table | every_literal_value_order_and_lookup_matches_source: every provider key, model key/value, absent key/provider; development RED → GREEN (all providers/records) |
-| Every literal model field, omission, nested map/array | existing Model, no shared-type changes | every_source_record_roundtrips_native_model_without_field_loss: all 1058 values, GREEN |
+| Every literal model field, omission, nested map/array | existing Model, no shared-type changes | every_source_record_roundtrips_native_model_without_field_loss: all 1062 values, GREEN |
 | Literal GC/Team vs operational Codex aliases | independent literal records vs unchanged default-loader/rewrite factory | codex_factory_aliases_use_default_while_literal_aliases_remain_distinct_and_fresh: actual source values and independent fresh native copies; RED → GREEN |
 
 All shard exports map to the same direct loader and both full-value tests above, not separate provider factory proofs:
@@ -37,12 +37,12 @@ All shard exports map to the same direct loader and both full-value tests above,
 | `moonshotai-cn.models.ts` | `MOONSHOTAI_CN_MODELS` | 9 |
 | `nvidia.models.ts` | `NVIDIA_MODELS` | 20 |
 | `openai.models.ts` | `OPENAI_MODELS` | 47 |
-| `openai-codex.models.ts` | `OPENAI_CODEX_MODELS` | 10 |
-| `openai-codex-gc.models.ts` | `OPENAI_CODEX_GC_MODELS` | 10 |
-| `openai-codex-team.models.ts` | `OPENAI_CODEX_TEAM_MODELS` | 10 |
+| `openai-codex.models.ts` | `OPENAI_CODEX_MODELS` | 11 |
+| `openai-codex-gc.models.ts` | `OPENAI_CODEX_GC_MODELS` | 11 |
+| `openai-codex-team.models.ts` | `OPENAI_CODEX_TEAM_MODELS` | 11 |
 | `opencode.models.ts` | `OPENCODE_MODELS` | 54 |
 | `opencode-go.models.ts` | `OPENCODE_GO_MODELS` | 13 |
-| `openrouter.models.ts` | `OPENROUTER_MODELS` | 270 |
+| `openrouter.models.ts` | `OPENROUTER_MODELS` | 271 |
 | `together.models.ts` | `TOGETHER_MODELS` | 20 |
 | `vercel-ai-gateway.models.ts` | `VERCEL_AI_GATEWAY_MODELS` | 194 |
 | `xai.models.ts` | `XAI_MODELS` | 8 |
@@ -59,13 +59,23 @@ All shard exports map to the same direct loader and both full-value tests above,
 
 At this pin GC/Team literal values equal default+provider rewrite; the literals remain separately keyed/cataloged. No unequal-pricing claim is made.
 
-All 1058 source keys equal model.id. IDs repeat across providers (774 globally distinct); each provider's full ordered record is compared without global deduplication. Runtime exported records have unique keys by JavaScript object semantics. No old grouped flatten/dedup contract is carried into the direct loader.
+All 1062 source keys equal model.id. IDs repeat across providers (776 globally distinct); each provider's full ordered record is compared without global deduplication. Runtime exported records have unique keys by JavaScript object semantics. No old grouped flatten/dedup contract is carried into the direct loader.
 
 Deleted old-only azure-openai-responses, baseten, qwen-token-plan, qwen-token-plan-cn, qwen-token-plan-individual artifacts; added Team. Public data-URL helper deleted (only in-repo test consumers). Timestamp API was staged for model_runtime; that consumer is now removed and the timestamp helpers/tests are deleted. See [current barrel revalidation](providers-all.md#current-pin-six-case-revalidation-2026-10-23).
 
 The generator's old grouped/manifest writer is retired by its [whole-module re-port](model-catalog-generator.md). The frozen-absent model_data_tools/checker are now [removed](model-data-tools.md); no checker API, mode or grouped maintenance format remains. The committed `.manifest.json` here is test-only frozen-source/payload provenance, not a runtime refresh output. The historical provider differential imported a removed timestamp export; current Q15 revalidation removes that call and exercises actual model-aware auth boundaries. Whole providers/all.ts, provider helpers/factories, global Model APIs, readonly-vs-mutable TS alias identity, image catalogs and maintenance generators retain their own coverage labels.
 
-All37 source rows close after2026-10-24 revalidation through the current lossless reader: the full4-test actual-source differential passes, every1058record/order/membership/lookup and all37provenance files remain exact. Current workspace/all-target check has0errors/0warnings, and warning-mode clippy has0owned changed-line findings. These gates do not establish factory/all.ts, provider protocol/auth, image catalog or checker parity.
+At the old pin, all 37 source rows closed through the lossless reader: the four-test actual-source differential passed for 1,058 records/order/membership/lookups and all 37 provenance files. Those workspace/clippy gates are historical and do not establish factory/all.ts, provider protocol/auth, image catalog or checker parity at the current pin.
+
+## Re-pin 258073c32 closure (2026-11-25)
+
+- VERIFIED: the pinned literal export contains 36 providers and 1,062 records; default/GC/Team Codex each contain 11 records, and OpenRouter contains 271. `every_literal_value_order_and_lookup_matches_source` asserts these counts plus every ordered key, full value and lookup.
+- VERIFIED: the three Codex shards contain exact `gpt-6.1-terra` records, including `thinkingLevelMap` `max → max`, `xhigh → xhigh`, `minimal → low`; `terra_catalog_and_registry_match_pinned_source` and `terra_generated_catalog_matches_pinned_source` pass.
+- VERIFIED: OpenRouter adds `google/gemini-4-hydrogen` and `thinkingLevelMap.off = null` on seven mandatory-reasoning Gemini records. The native payload test and five-scenario pinned wire differential pass, including omission of default `reasoning` and the Gemini 3 Flash control's `reasoning.effort = "none"`.
+- VERIFIED: `.manifest.json` pins source commit `258073c32`, all 37 actual imported source hashes and all 36 native payload hashes; the four-test catalog differential passes. OpenRouter JSON was materialized through the native generator's `materialize_provider`/`NativeCatalogFileSystem` path from the sandboxed pinned export, then formatted without changing values.
+- Evidence: `/tmp/pi-rust-repin2/catalogs/{chat-catalog-green,terra-green,openrouter-wire-green,openrouter-differential-green,provider-inventory-green}.log`.
+
+The old-pin evidence below remains historical and does not prove this pin.
 
 ## Current revalidation and historical development evidence
 

@@ -6,7 +6,7 @@
   "lockedOn": "2026-11-22",
   "modelCatalog": {
     "path": "packages/ai/src/models.generated.ts",
-    "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust provider data remains unchanged pending re-pin parity work."
+    "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust provider JSON is regenerated from the pinned literal export through the native catalog materializer and proved by exact entry/order/provenance tests."
   },
   "typecheckReference": {
     "status": "unmodified",

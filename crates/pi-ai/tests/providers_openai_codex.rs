@@ -7,7 +7,7 @@ use pi_ai::providers::models_data;
 use pi_ai::providers::openai_codex::{openai_codex_provider, openai_codex_provider_with_id};
 
 #[test]
-fn terra_catalog_and_registry_match_locked_typescript() {
+fn terra_catalog_and_registry_match_pinned_source() {
     let mut ts = oracle::TsOracle::spawn(
         "codex-terra-oracle.ts",
         "packages/ai/src/providers/openai-codex.models.ts",
@@ -25,7 +25,7 @@ fn terra_catalog_and_registry_match_locked_typescript() {
 }
 
 #[test]
-fn terra_generated_catalog_matches_locked_typescript() {
+fn terra_generated_catalog_matches_pinned_source() {
     use pi_ai::model_catalog_generator::{Generator, HttpResponse};
     use pi_js_compat::js_json::{JsValue, stringify_lossless};
 

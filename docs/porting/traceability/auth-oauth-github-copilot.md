@@ -1,6 +1,6 @@
 # GitHub Copilot OAuth — common-pin audit
 
-Whole `packages/ai/src/utils/oauth/github-copilot.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` audited 2026-10-25. Native: `crates/pi-ai/src/auth/oauth/github_copilot.rs`; legacy modifier/callback bridge in `oauth_registry.rs`. [Contract](../../specs/oauth-common-pin.md), [final ledger](../ai-core-successor-proof.md).
+Whole `packages/ai/src/utils/oauth/github-copilot.ts` at `258073c32` audited against the prior `4f9e6f8a4` whole-module port. Native: `crates/pi-ai/src/auth/oauth/github_copilot.rs`; legacy modifier/callback bridge in `oauth_registry.rs`. [Contract](../../specs/oauth-common-pin.md), [final ledger](../ai-core-successor-proof.md).
 
 ## Whole-module branch audit
 
@@ -23,3 +23,7 @@ The current actual-source `differential_github_copilot_oauth` refresh/toAuth cas
 New native regressions reproduce empty proxy matches, signal forwarding, raw poll rejection replacement, SyntaxError brand, empty enterprise endpoint and policy-body consumption. The last test observed28 unwanted body reads before repair. These are fixes to ordinary source branches, not new frozen differentials/matrices. Full commands/revisions/results are in the [checkpoint](../ai-core-successor-proof.md).
 
 Gap: wrong-typed/exotic JSON or metadata, IDNA edge cases, numeric extremes and Node/V8 timer/network scheduling or fault shapes use the standing exclusions; existing lossless carriers remain exact. No live Copilot calls.
+
+## Re-pin 258073c32 delta
+
+Commit `62f5abfc9` adds `if (proxyHost === undefined) return null` after the regex match. Rust's loop already accepts only a nonempty `proxy-ep` value and represents absence as `None`, so the guarded branch cannot occur in the typed port. `copilot_proxy_pattern_skips_empty_matches`, `normalizes_domains_and_derives_base_urls` and the current-pin OAuth differential prove the observable behavior. No production fallback or API change was added.

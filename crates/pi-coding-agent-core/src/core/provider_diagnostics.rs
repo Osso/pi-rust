@@ -603,11 +603,11 @@ mod tests {
     fn invalid_api_and_timestamps_do_not_create_records() {
         let event = error_event();
         let context = context("session-42", 1);
-        let anthropic_model = model("anthropic-messages", "anthropic", "claude");
+        let non_codex_model = model("anthropic-messages", "anthropic", "claude");
         let identity = ModelIdentity {
-            api: &anthropic_model.api,
-            provider: &anthropic_model.provider,
-            id: &anthropic_model.id,
+            api: &non_codex_model.api,
+            provider: &non_codex_model.provider,
+            id: &non_codex_model.id,
         };
         assert_eq!(serialize_error_record(&event, identity, &context).unwrap(), None);
 

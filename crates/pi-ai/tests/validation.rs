@@ -434,13 +434,16 @@ fn validation_error_exposes_its_message() {
 
 #[test]
 fn string_enum_builds_a_google_compatible_string_schema() {
+    let mut values = ["add", "subtract"];
     let schema = string_enum(
-        &["add", "subtract"],
+        &values,
         StringEnumOptions {
             description: Some("The operation".to_owned()),
             default: Some("add".to_owned()),
         },
     );
+    values[0] = "multiply";
+    assert_eq!(values, ["multiply", "subtract"]);
     assert_eq!(
         schema.value(),
         &json!({

@@ -1,11 +1,11 @@
 # utils/typebox-helpers traceability
 
-Pinned source: `packages/ai/src/utils/typebox-helpers.ts` at commit `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/ai/src/utils/typebox-helpers.ts` at `258073c32`.
 Rust: `crates/pi-ai/src/utils/typebox_helpers.rs`.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
-| `StringEnum(values, options?)` | Builds a TypeBox `Type.Unsafe` schema `{ type: "string", enum: values }` with `description` and `default` only when the option is truthy (empty strings are omitted). | `string_enum(&[&str], StringEnumOptions) -> TypeBoxSchema`. Test: `string_enum_builds_a_google_compatible_string_schema` (exact JSON, insertion order, empty-option omission) plus the `typebox-unsafe-string-enum` differential case. |
+| `StringEnum(values, options?)` | Builds a TypeBox `Type.Unsafe` schema `{ type: "string", enum: values }` with `description` and `default` only when the option is truthy (empty strings are omitted). The pinned `enum: [...values]` makes the schema independent of later input-array mutation. | `string_enum(&[&str], StringEnumOptions) -> TypeBoxSchema`. Test: `string_enum_builds_a_google_compatible_string_schema` (exact JSON, insertion order, empty-option omission and input mutation isolation) plus the `typebox-unsafe-string-enum` differential case. |
 | `TUnsafe<T[number]>` return type | The schema is a TypeBox schema, so downstream `Value.Convert` treats it as TypeBox origin. | `TypeBoxSchema` newtype; `Tool::typebox` sets `Tool::typebox_kind`. See [validation traceability](validation.md) for the origin representation. |
 
 ## Representation decisions
@@ -19,6 +19,10 @@ Rust: `crates/pi-ai/src/utils/typebox_helpers.rs`.
 ## Gaps
 
 - None. The module has no other exports or branches.
+
+## Re-pin 258073c32 delta
+
+Commit `360fe7ac4` replaces the `any` cast with `enum: [...values]`. Rust already constructs a fresh owned `Value::Array`, so no production change is needed. The behavioral test mutates the source array after construction and asserts that the schema keeps the original enum values.
 
 ## Discrepancies
 
