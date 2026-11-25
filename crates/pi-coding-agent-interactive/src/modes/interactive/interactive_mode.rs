@@ -2894,37 +2894,6 @@ fn agent_event(event: &AgentSessionEvent) -> Option<&AgentEvent> {
     }
 }
 
-fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[AgentMessage]) -> f64 {
-    let Some(compaction_index) = branch_entries
-        .iter()
-        .rposition(|entry| entry.entry_type() == "compaction")
-    else {
-        return crate::core::compaction::estimate_context_tokens(messages).tokens;
-    };
-    let has_post_compaction_usage = branch_entries
-        .get(compaction_index + 1..)
-        .unwrap_or_default()
-        .iter()
-        .any(|entry| {
-            let known = entry.known();
-            let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
-                return false;
-            };
-            let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
-                return false;
-            };
-            !matches!(
-                assistant.stop_reason,
-                pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
-            ) && crate::core::compaction::calculate_context_tokens(&assistant.usage) > 0.0
-        });
-    if has_post_compaction_usage {
-        crate::core::compaction::estimate_context_tokens(messages).tokens
-    } else {
-        messages.iter().map(crate::core::compaction::estimate_tokens).sum()
-    }
-}
-
 /// Selected child agent transcript shown in place of the main conversation.
 struct ChildAgentView {
     transcript_path: Option<JsString>,
@@ -4380,7 +4349,8 @@ impl InteractiveMode {
             selected_model.and_then(|model| self.session().model_registry().find(&model.provider, &model.model_id));
         let context_window = model.as_ref().map_or(0.0, |model| model.context_window);
         let branch_entries = manager.get_branch(None);
-        let tokens = estimate_branch_context_tokens(&branch_entries, &session_context.messages);
+        let tokens =
+            crate::core::agent_session::estimate_branch_context_tokens(&branch_entries, &session_context.messages);
         let context_usage = (context_window > 0.0).then(|| ContextUsage {
             tokens: Some(tokens),
             context_window,
@@ -15742,7 +15712,10 @@ mod ui_tests {
                 let estimated_tokens: f64 = messages.iter().map(crate::core::compaction::estimate_tokens).sum();
                 let stale_usage_tokens = crate::core::compaction::estimate_context_tokens(&messages).tokens;
                 assert_ne!(estimated_tokens, stale_usage_tokens);
-                assert_eq!(estimate_branch_context_tokens(&branch, &messages), estimated_tokens);
+                assert_eq!(
+                    crate::core::agent_session::estimate_branch_context_tokens(&branch, &messages),
+                    estimated_tokens
+                );
                 let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
                 assert_eq!(footer.context_usage.unwrap().tokens, Some(estimated_tokens));
 
@@ -15761,7 +15734,10 @@ mod ui_tests {
                     (manager.get_branch(None), manager.build_session_context().messages)
                 };
                 let fresh_usage_tokens = crate::core::compaction::estimate_context_tokens(&messages).tokens;
-                assert_eq!(estimate_branch_context_tokens(&branch, &messages), fresh_usage_tokens);
+                assert_eq!(
+                    crate::core::agent_session::estimate_branch_context_tokens(&branch, &messages),
+                    fresh_usage_tokens
+                );
                 let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
                 assert_eq!(footer.context_usage.unwrap().tokens, Some(fresh_usage_tokens));
 

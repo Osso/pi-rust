@@ -18,7 +18,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 ## Implementation inventory
 
 - `packages/coding-agent/src/core/context-usage-estimate.ts` — chooses between post-compaction usage and message estimates.
-- `crates/pi-coding-agent-core/src/core/agent_session.rs` — implements `AgentSession::get_context_usage` and sums per-message estimates.
+- `crates/pi-coding-agent-core/src/core/agent_session.rs` — implements `estimate_branch_context_tokens`; `AgentSession::get_context_usage` and the interactive child footer share it.
 - `crates/pi-coding-agent/tests/agent_session.rs` — checks compaction-aware context usage through concrete session entries.
 - `crates/pi-coding-agent/tests/differential_compaction.rs` — compares the shared usage and token-estimation helpers with the pinned TypeScript source.
 
@@ -27,6 +27,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_after_compaction_estimates_messages_until_fresh_usage`
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail`
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply`
 - `crates/pi-coding-agent/tests/differential_compaction.rs::differential_token_calculation_and_estimation`
 - `crates/pi-coding-agent/tests/differential_compaction.rs::differential_last_assistant_usage_skips_errors_aborts_and_zero_usage`
 

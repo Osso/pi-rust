@@ -6,7 +6,7 @@ Pinned source: `packages/coding-agent/src/core/context-usage-estimate.ts` at `25
 
 | Source behavior | Rust mapping | Evidence |
 | --- | --- | --- |
-| Find the latest compaction entry, then inspect only later branch entries for fresh usage. | `AgentSession::get_context_usage` in `crates/pi-coding-agent-core/src/core/agent_session.rs` uses `get_latest_compaction_entry` and scans after its position. | VERIFIED: `context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies` places a valid usage record between two compactions and proves it does not anchor the rebuilt context. |
+| Find the latest compaction entry, then inspect only later branch entries for fresh usage. | `estimate_branch_context_tokens` in `crates/pi-coding-agent-core/src/core/agent_session.rs` is shared by `AgentSession::get_context_usage` and the interactive child footer. | VERIFIED: `context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies` places a valid usage record between two compactions and proves it does not anchor the rebuilt context; `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers the selected child footer. |
 | Fresh usage requires an assistant message, a stop reason other than `aborted` or `error`, and positive calculated context tokens. | The branch-entry scan filters for `AgentMessage::Assistant`, excludes both stop reasons, and checks `calculate_context_tokens(...) > 0`. | VERIFIED: the same session test places positive-usage aborted and error replies after the latest compaction and proves both are ignored; `differential_last_assistant_usage_skips_errors_aborts_and_zero_usage` checks the shared helper against the pinned source. |
 | Without fresh post-compaction usage, estimate every current message. | `estimate_messages_tokens` sums `estimate_tokens` over `self.messages()`. | VERIFIED: `context_usage_after_compaction_estimates_messages_until_fresh_usage` compares the result to the concrete per-message sum. |
 | With fresh post-compaction usage, use the regular context estimate. | `estimate_context_tokens` provides the normal usage-anchor-plus-trailing-message estimate. | VERIFIED: `context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail` checks a valid post-compaction anchor and a later zero-usage message. |
@@ -16,7 +16,7 @@ Pinned source: `packages/coding-agent/src/core/context-usage-estimate.ts` at `25
 
 VERIFIED: the new TypeScript module selects a token-estimation strategy; it does not define the per-message token heuristic or compaction operation. Those helpers remain in the separate compaction module and have their own traceability record.
 
-INFERRED: no standalone Rust function is needed for this wrapper because `AgentSession::get_context_usage` already owns the branch-entry state and exposes the same token estimate to its callers.
+VERIFIED: `estimate_branch_context_tokens` owns the shared branch-entry rule. `AgentSession::get_context_usage` and the interactive child footer use it, so live sessions and transcript-only child views do not duplicate compaction handling.
 
 ## Proof
 

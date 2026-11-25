@@ -1022,6 +1022,35 @@ fn estimate_messages_tokens(messages: &[AgentMessage]) -> f64 {
     messages.iter().map(estimate_tokens).sum()
 }
 
+/// Estimate branch context tokens without using assistant usage from before the latest compaction.
+pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[AgentMessage]) -> f64 {
+    let Some(compaction_index) = get_latest_compaction_entry(branch_entries)
+        .and_then(|compaction| branch_entries.iter().position(|entry| entry == compaction))
+    else {
+        return estimate_context_tokens(messages).tokens;
+    };
+    let has_post_compaction_usage = branch_entries
+        .iter()
+        .skip(compaction_index + 1)
+        .rev()
+        .find_map(|entry| {
+            let message = entry.as_message()?;
+            let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
+                return None;
+            };
+            if assistant.stop_reason == StopReason::Aborted || assistant.stop_reason == StopReason::Error {
+                return None;
+            }
+            (calculate_context_tokens(&assistant.usage) > 0.0).then_some(())
+        })
+        .is_some();
+    if has_post_compaction_usage {
+        estimate_context_tokens(messages).tokens
+    } else {
+        estimate_messages_tokens(messages)
+    }
+}
+
 fn normalize_required_request_auth_error(message: JsString, provider: &str) -> AgentSessionError {
     if message == "authHeader requires a resolved API key" {
         return crate::core::auth_guidance::format_no_api_key_found_message(provider)
@@ -7778,44 +7807,13 @@ impl AgentSession {
     }
 
     pub fn get_context_usage(&self) -> Option<ContextUsage> {
-        let model = self.inner.agent.model();
-        let context_window = model.context_window;
+        let context_window = self.inner.agent.model().context_window;
         if context_window <= 0.0 {
             return None;
         }
         let branch_entries = lock(&self.inner.session_manager).get_branch(None);
-        let latest_compaction = get_latest_compaction_entry(&branch_entries).cloned();
-        if let Some(latest_compaction) = latest_compaction {
-            let compaction_index = branch_entries
-                .iter()
-                .position(|entry| entry == &latest_compaction)
-                .unwrap_or(0);
-            let has_post_compaction_usage = branch_entries
-                .iter()
-                .skip(compaction_index + 1)
-                .rev()
-                .find_map(|entry| {
-                    let message = entry.as_message()?;
-                    let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
-                        return None;
-                    };
-                    if assistant.stop_reason == StopReason::Aborted || assistant.stop_reason == StopReason::Error {
-                        return None;
-                    }
-                    let context_tokens = calculate_context_tokens(&assistant.usage);
-                    (context_tokens > 0.0).then_some(())
-                })
-                .is_some();
-            if !has_post_compaction_usage {
-                let tokens = estimate_messages_tokens(&self.messages());
-                return Some(ContextUsage {
-                    tokens,
-                    context_window,
-                    percent: (tokens / context_window) * 100.0,
-                });
-            }
-        }
-        let ContextUsageEstimate { tokens, .. } = estimate_context_tokens(&self.messages());
+        let messages = self.messages();
+        let tokens = estimate_branch_context_tokens(&branch_entries, &messages);
         Some(ContextUsage {
             tokens,
             context_window,
