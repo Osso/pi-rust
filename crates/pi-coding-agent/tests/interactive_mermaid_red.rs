@@ -65,7 +65,7 @@ fn interactive_mermaid_renders_answer_but_not_thinking() {
         Duration::from_secs(20),
     );
     child.write_input("Render fixture\r");
-    child.wait_for("Turn ended: done", Duration::from_secs(20));
+    child.wait_for("MERMAID_TEST_AGENT_SETTLED", Duration::from_secs(20));
     std::thread::sleep(Duration::from_millis(250));
     let mut terminal = VirtualTerminal::new(120, 40);
     terminal.write(&child.output().into());
@@ -113,36 +113,12 @@ fn interactive_mermaid_renders_answer_but_not_thinking() {
     );
 }
 
-fn trace_mermaid_session_event(event: &pi_coding_agent::core::agent_session::AgentSessionEvent) {
-    use pi_coding_agent::core::agent_session::AgentSessionEvent;
-
-    match event {
-        AgentSessionEvent::Agent(agent_event) => trace_mermaid_agent_event(agent_event),
-        AgentSessionEvent::Message(message) => trace_mermaid_agent_event(&message.event),
-        AgentSessionEvent::AgentEnd(_) => eprintln!("MERMAID_EVENT=session_agent_end"),
-        AgentSessionEvent::AgentSettled(_) => eprintln!("MERMAID_EVENT=agent_settled"),
-        _ => {}
-    }
-}
-
-fn trace_mermaid_agent_event(event: &pi_agent_core::agent::types::AgentEvent) {
-    use pi_agent_core::agent::types::AgentEvent;
-
-    match event {
-        AgentEvent::AgentStart => eprintln!("MERMAID_EVENT=agent_start"),
-        AgentEvent::ModelRequestStart => eprintln!("MERMAID_EVENT=model_request_start"),
-        AgentEvent::ModelRequestEnd => eprintln!("MERMAID_EVENT=model_request_end"),
-        AgentEvent::MessageStart { .. } => eprintln!("MERMAID_EVENT=message_start"),
-        AgentEvent::MessageEnd { .. } => eprintln!("MERMAID_EVENT=message_end"),
-        AgentEvent::ToolExecutionStart { tool_name, .. } => eprintln!("MERMAID_EVENT=tool_start:{tool_name}"),
-        AgentEvent::ToolExecutionEnd {
-            tool_name, is_error, ..
-        } => {
-            eprintln!("MERMAID_EVENT=tool_end:{tool_name}:error={is_error}");
-        }
-        AgentEvent::TurnEnd { .. } => eprintln!("MERMAID_EVENT=turn_end"),
-        AgentEvent::AgentEnd { .. } => eprintln!("MERMAID_EVENT=agent_end"),
-        _ => {}
+fn emit_mermaid_test_completion_marker(event: &pi_coding_agent::core::agent_session::AgentSessionEvent) {
+    if matches!(
+        event,
+        pi_coding_agent::core::agent_session::AgentSessionEvent::AgentSettled(_)
+    ) {
+        eprintln!("MERMAID_TEST_AGENT_SETTLED");
     }
 }
 
@@ -190,19 +166,7 @@ fn mermaid_interactive_child() {
             let runtime = create_agent_session_runtime(factory, &cwd, &agent_dir, manager, None, None).await.unwrap();
             let _event_subscription = runtime
                 .session()
-                .subscribe(Arc::new(trace_mermaid_session_event));
-            let provider_state = faux.state();
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let call_count = match provider_state.lock() {
-                    Ok(state) => state.call_count,
-                    Err(_) => {
-                        eprintln!("MERMAID_FAUX_STATE_LOCK_POISONED");
-                        return;
-                    }
-                };
-                eprintln!("MERMAID_FAUX_CALL_COUNT={call_count}");
-            });
+                .subscribe(Arc::new(emit_mermaid_test_completion_marker));
             let mode = InteractiveMode::new(runtime, InteractiveModeOptions::default(), None).await.unwrap();
             mode.run().await.unwrap();
         })
