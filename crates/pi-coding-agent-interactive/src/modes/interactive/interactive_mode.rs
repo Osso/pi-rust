@@ -21162,14 +21162,15 @@ mod ui_tests {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
                 let _events = start(&mode).await;
 
-                mode.handle_bash_command("printf collapsed-bash-output".into(), false)
-                    .await;
-                assert!(!chat_text(&mode).contains("collapsed-bash-output"));
+                let command: JsString =
+                    "printf '\\106\\111\\122\\123\\124\\n'; for i in {1..24}; do printf 'line-%s\\n' \"$i\"; done"
+                        .into();
+                mode.handle_bash_command(command.clone(), false).await;
+                assert!(!chat_text(&mode).contains("FIRST"));
 
                 mode.tool_output_expanded.set(true);
-                mode.handle_bash_command("printf expanded-bash-output".into(), false)
-                    .await;
-                assert!(chat_text(&mode).contains("expanded-bash-output"));
+                mode.handle_bash_command(command, false).await;
+                assert!(chat_text(&mode).contains("FIRST"));
                 mode.stop().unwrap();
             })
             .await;
