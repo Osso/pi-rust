@@ -75,7 +75,7 @@ async fn registry_with_pool_members(
     (dir, registry)
 }
 
-fn pool_context() -> Context {
+fn empty_context() -> Context {
     Context {
         system_prompt: None,
         messages: Vec::new(),
@@ -84,7 +84,7 @@ fn pool_context() -> Context {
 }
 
 fn stream_pool(pool: Model, options: SimpleStreamOptions) -> AssistantMessageEventStream {
-    pi_ai::compat::stream_simple(pool, pool_context(), options).unwrap()
+    pi_ai::compat::stream_simple(pool, empty_context(), options).unwrap()
 }
 
 fn test_model(id: &str) -> Model {
@@ -1072,7 +1072,7 @@ fn pool_stream_without_runtime_returns_a_clear_error() {
     let pool = registry.find("pool", "flash").unwrap();
     drop(setup_runtime);
 
-    let stream = pi_ai::compat::stream_simple(pool, pool_context(), SimpleStreamOptions::default()).unwrap();
+    let stream = pi_ai::compat::stream_simple(pool, empty_context(), SimpleStreamOptions::default()).unwrap();
     let result_runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1259,5 +1259,63 @@ async fn disabled_provider_is_hidden_and_rejects_request_auth() {
         disabled.get_api_key_and_headers(&model).await.unwrap().error(),
         Some(&JsString::from("Provider \"anthropic\" is disabled in models.json"))
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn model_override_merges_nested_openrouter_routing_fields_and_request_payload() {
+    let dir = temp_dir("openrouter-routing-override");
+    let path = dir.join("models.json");
+    fs::write(
+        &path,
+        json!({
+            "providers": {"openrouter": {
+                "compat": {"openRouterRouting": {
+                    "max_price": {"prompt": 1, "completion": 2},
+                    "sort": {"by": "price", "partition": "model"},
+                    "preferred_max_latency": {"p50": 2, "p90": 5},
+                    "order": ["anthropic", "together"],
+                    "data_collection": "deny"
+                }},
+                "modelOverrides": {"anthropic/claude-sonnet-4": {
+                    "compat": {"openRouterRouting": {
+                        "max_price": {"completion": 0.5},
+                        "sort": {"by": "latency"},
+                        "preferred_max_latency": {"p90": 3},
+                        "order": ["together"]
+                    }}
+                }}
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    let model = registry
+        .find("openrouter", "anthropic/claude-sonnet-4")
+        .expect("bundled OpenRouter model");
+    let expected = json!({
+        "max_price": {"prompt": 1, "completion": 0.5},
+        "sort": {"by": "latency", "partition": "model"},
+        "preferred_max_latency": {"p50": 2, "p90": 3},
+        "order": ["together"],
+        "data_collection": "deny"
+    });
+    let compat = serde_json::to_value(model.compat.as_ref().expect("model compat")).unwrap();
+    assert_eq!(compat["openRouterRouting"], expected);
+
+    let request_compat = pi_ai::api::openai_completions::get_compat(model);
+    let params = pi_ai::api::openai_completions::build_params(
+        model,
+        &empty_context(),
+        &pi_ai::request::StreamOptions::default(),
+        &pi_ai::api::openai_completions::OpenAICompletionsOptions::default(),
+        &request_compat,
+        pi_ai::types::CacheRetention::Short,
+    );
+    let params = serde_json::to_value(params).unwrap();
+    assert_eq!(params["provider"], expected);
+
     fs::remove_dir_all(dir).unwrap();
 }
