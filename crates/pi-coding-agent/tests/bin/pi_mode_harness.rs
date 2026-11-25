@@ -124,6 +124,16 @@ fn scalar_field(value: &JsValue, field: &str) -> String {
         .unwrap_or_else(|| panic!("{field} must be a scalar string"))
 }
 
+fn response_stop_reason(value: &JsValue) -> Option<StopReason> {
+    string_field(value, "stopReason").map(|reason| match reason.to_utf8().as_deref() {
+        Ok("error") => StopReason::Error,
+        Ok("aborted") => StopReason::Aborted,
+        Ok("length") => StopReason::Length,
+        Ok("toolUse") => StopReason::ToolUse,
+        _ => panic!("unsupported stop reason"),
+    })
+}
+
 fn response_step(value: &JsValue) -> FauxResponseStep {
     if value["pending"] == JsValue::Bool(true) {
         return FauxResponseStep::Factory(Arc::new(|_, options, _, _| {
@@ -141,7 +151,11 @@ fn response_step(value: &JsValue) -> FauxResponseStep {
         let blocks = pi_js_compat::js_json::from_value(content).expect("typed assistant fixture content");
         return faux_assistant_message(
             pi_ai::providers::faux::FauxContent::Blocks(blocks),
-            FauxAssistantMessageOptions::default(),
+            FauxAssistantMessageOptions {
+                stop_reason: response_stop_reason(value),
+                error_message: string_field(value, "errorMessage").cloned(),
+                ..FauxAssistantMessageOptions::default()
+            },
         )
         .into();
     }
@@ -172,13 +186,7 @@ fn response_step(value: &JsValue) -> FauxResponseStep {
             Some(scalar_field(value, "toolId")),
         ));
     }
-    let stop_reason = string_field(value, "stopReason").map(|reason| match reason.to_utf8().as_deref() {
-        Ok("error") => StopReason::Error,
-        Ok("aborted") => StopReason::Aborted,
-        Ok("length") => StopReason::Length,
-        Ok("toolUse") => StopReason::ToolUse,
-        _ => panic!("unsupported stop reason"),
-    });
+    let stop_reason = response_stop_reason(value);
     let content = if blocks.is_empty() {
         pi_ai::providers::faux::FauxContent::Text(Default::default())
     } else {
