@@ -11,6 +11,37 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+static FAKE_RG_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct FakeRgEnvironment {
+    path: Option<String>,
+    protocol: Option<String>,
+}
+
+impl FakeRgEnvironment {
+    fn install(path: &str) -> Self {
+        let original = Self {
+            path: pi_js_compat::process_env::get("PATH"),
+            protocol: pi_js_compat::process_env::get("PI_FAKE_RG_PROTOCOL"),
+        };
+        pi_js_compat::process_env::set("PATH", path);
+        original
+    }
+}
+
+impl Drop for FakeRgEnvironment {
+    fn drop(&mut self) {
+        match &self.path {
+            Some(value) => pi_js_compat::process_env::set("PATH", value),
+            None => pi_js_compat::process_env::remove("PATH"),
+        }
+        match &self.protocol {
+            Some(value) => pi_js_compat::process_env::set("PI_FAKE_RG_PROTOCOL", value),
+            None => pi_js_compat::process_env::remove("PI_FAKE_RG_PROTOCOL"),
+        }
+    }
+}
+
 fn event(path: JsString, line: f64, text: Option<JsString>) -> JsValue {
     let mut value = json!({"type":"match","data":{"path":{"text":path},"line_number":line,"lines":{}}});
     if let Some(text) = text {
@@ -36,6 +67,20 @@ fn wire(events: &[JsValue], separator: &str) -> String {
 }
 fn event_values(path: JsValue, text: JsValue) -> JsValue {
     json!({"type":"match","data":{"path":{"text":path},"line_number":3,"lines":{"text":text}}})
+}
+
+const LIMIT_STOP_STDERR_DELAY_MS: u64 = 1_000;
+
+fn limit_with_stderr_case() -> JsValue {
+    json!({
+        "stdout":wire(&(0..5).map(|line|event("/repo/search/a.txt".into(),line as f64+1.0,Some("needle\n".into()))).collect::<Vec<_>>(),"\n"),
+        "stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n",
+        "code":2,
+        "limit":1,
+        "waitForStop":true,
+        "stderrAfterLimit":true,
+        "stderrDelayMs":LIMIT_STOP_STDERR_DELAY_MS,
+    })
 }
 fn cases() -> Vec<JsValue> {
     let normal = event("/repo/search/a.txt".into(), 3.0, Some("normal\n".into()));
@@ -88,7 +133,7 @@ fn cases() -> Vec<JsValue> {
         json!({"stdout":wire(&[json!({"type":"match","data":{"path":{"bytes":"L3JlcG8vc2VhcmNoL2EudHh0"},"lines":{"bytes":"bmVlZGxlCg=="},"line_number":3}})],"\n")}),
         json!({"stdout":wire(&[json!({"type":"match","data":{"path":{"text":"/repo/search/a.txt"},"lines":{"omitted":true},"line_number":3}})],"\n")}),
         json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n","code":2}),
-        json!({"stdout":wire(&(0..5).map(|line|event("/repo/search/a.txt".into(),line as f64+1.0,Some("needle\n".into()))).collect::<Vec<_>>(),"\n"),"stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n","code":2,"limit":1}),
+        limit_with_stderr_case(),
         json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":format!("rg: {}locked: Permission denied (os error 13)\n","d".repeat(220)),"code":2}),
     ];
     for path in [
@@ -144,12 +189,41 @@ fn fake_rg(root: &std::path::Path) -> String {
     let node = String::from_utf8(node.stdout).unwrap();
     let body = r#"if(process.argv[2]==='--version')process.exit(0);
 const fs=require('node:fs');const p=JSON.parse(process.env.PI_FAKE_RG_PROTOCOL);
-fs.writeSync(1,p.stdoutBytes?Buffer.from(p.stdoutBytes):(p.stdout||''));
-fs.writeSync(2,p.stderrBytes?Buffer.from(p.stderrBytes):(p.stderr||''));process.exit(p.code||0);
+const stdout=p.stdoutBytes?Buffer.from(p.stdoutBytes):(p.stdout||'');
+const stderr=p.stderrBytes?Buffer.from(p.stderrBytes):(p.stderr||'');
+if(p.waitForStop)process.on('SIGTERM',()=>process.exit(0));
+if(p.stderrFirst)fs.writeSync(2,stderr);
+fs.writeSync(1,stdout);
+if(p.stderrAfterLimit)setTimeout(()=>{fs.writeSync(2,stderr);process.exit(p.code||0)},p.stderrDelayMs);
+else if(p.waitForStop)setTimeout(()=>process.exit(p.code||0),p.stderrDelayMs);
+else{if(!p.stderrFirst)fs.writeSync(2,stderr);process.exit(p.code||0)}
 "#;
     executable_script::write_executable_script(&bin.join("rg"), &format!("#!{}\n{body}", node.trim()));
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
 }
+async fn run_native_case(case: &JsValue) -> JsValue {
+    pi_js_compat::process_env::set("PI_FAKE_RG_PROTOCOL", &js_json::stringify_lossless(case));
+    let operations = Arc::new(Operations {
+        case: case.clone(),
+        calls: Mutex::new(Vec::new()),
+    });
+    let tool = GrepTool::with_options(
+        "/repo",
+        GrepToolOptions {
+            operations: Some(operations.clone()),
+        },
+    );
+    let mut args = json!({"pattern":"x","path":"search"});
+    for key in ["context", "limit"] {
+        if let Some(value) = case.get(key) {
+            args.as_object_mut().unwrap().insert(key.into(), value.clone());
+        }
+    }
+    let execution = tool.execute("grep-protocol".into(), args, None, Arc::new(|_| Ok(())), None);
+    let result = observe_native_execution(tokio::spawn(execution).await);
+    json!({"result":result,"calls":operations.calls.lock().unwrap().clone()})
+}
+
 fn observe_native_execution(result: Result<Result<AgentToolResult, ToolError>, tokio::task::JoinError>) -> JsValue {
     match result {
         Ok(Ok(value)) => json!({"ok":true,"value":js_json::to_value(&value).unwrap()}),
@@ -165,6 +239,7 @@ fn observe_native_execution(result: Result<Result<AgentToolResult, ToolError>, t
 }
 #[tokio::test]
 async fn grep_raw_protocol_counting_decoding_and_cached_read_failures_match_frozen() {
+    let _environment_lock = FAKE_RG_ENV_LOCK.lock().unwrap();
     let root = tempfile::tempdir().unwrap();
     let path = fake_rg(root.path());
     let cases = cases();
@@ -176,30 +251,23 @@ async fn grep_raw_protocol_counting_decoding_and_cached_read_failures_match_froz
     let expected: JsValue = source.request(&json!({"id":1,"cases":cases}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
     assert_eq!(expected["output"].as_array().unwrap().len(), cases.len());
-    let old_path = pi_js_compat::process_env::get("PATH").unwrap();
-    pi_js_compat::process_env::set("PATH", &path);
+    let limit_case_index = cases
+        .iter()
+        .position(|case| case["stderrAfterLimit"] == JsValue::Bool(true))
+        .expect("late-stderr case");
+    let frozen_limit_result = &expected["output"][limit_case_index]["result"]["value"];
+    assert_eq!(frozen_limit_result["details"]["matchLimitReached"], json!(1));
+    let frozen_limit_text = frozen_limit_result["content"][0]["text"].as_string().unwrap();
+    assert!(
+        !frozen_limit_text
+            .to_utf8()
+            .unwrap()
+            .contains("Some paths could not be searched")
+    );
+    let _environment = FakeRgEnvironment::install(&path);
     let mut failures = Vec::new();
     for (index, case) in cases.iter().enumerate() {
-        pi_js_compat::process_env::set("PI_FAKE_RG_PROTOCOL", &js_json::stringify_lossless(case));
-        let operations = Arc::new(Operations {
-            case: case.clone(),
-            calls: Mutex::new(Vec::new()),
-        });
-        let tool = GrepTool::with_options(
-            "/repo",
-            GrepToolOptions {
-                operations: Some(operations.clone()),
-            },
-        );
-        let mut args = json!({"pattern":"x","path":"search"});
-        for key in ["context", "limit"] {
-            if let Some(value) = case.get(key) {
-                args.as_object_mut().unwrap().insert(key.into(), value.clone());
-            }
-        }
-        let execution = tool.execute("grep-protocol".into(), args, None, Arc::new(|_| Ok(())), None);
-        let result = observe_native_execution(tokio::spawn(execution).await);
-        let actual = json!({"result":result,"calls":operations.calls.lock().unwrap().clone()});
+        let actual = run_native_case(case).await;
         if actual != expected["output"][index] {
             failures.push(format!(
                 "case {index}: {} != {}",
@@ -208,8 +276,47 @@ async fn grep_raw_protocol_counting_decoding_and_cached_read_failures_match_froz
             ));
         }
     }
-    pi_js_compat::process_env::set("PATH", &old_path);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn limit_stop_suppresses_buffered_stderr_but_plain_exit_two_keeps_it() {
+    let _environment_lock = FAKE_RG_ENV_LOCK.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let path = fake_rg(root.path());
+    let _environment = FakeRgEnvironment::install(&path);
+
+    let mut buffered_case = limit_with_stderr_case();
+    buffered_case["stderrAfterLimit"] = JsValue::Bool(false);
+    buffered_case["stderrFirst"] = JsValue::Bool(true);
+    let buffered_result = run_native_case(&buffered_case).await;
+    assert_eq!(buffered_result["result"]["ok"], JsValue::Bool(true));
+    let buffered_value = &buffered_result["result"]["value"];
+    assert_eq!(buffered_value["details"]["matchLimitReached"], json!(1));
+    let buffered_text = buffered_value["content"][0]["text"].as_string().unwrap();
+    assert!(
+        !buffered_text
+            .to_utf8()
+            .unwrap()
+            .contains("Some paths could not be searched")
+    );
+
+    let ordinary_case = json!({
+        "stdout":wire(&[event("/repo/search/a.txt".into(),1.0,Some("needle\n".into()))],"\n"),
+        "stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n",
+        "code":2,
+    });
+    let ordinary_result = run_native_case(&ordinary_case).await;
+    assert_eq!(ordinary_result["result"]["ok"], JsValue::Bool(true));
+    let ordinary_text = ordinary_result["result"]["value"]["content"][0]["text"]
+        .as_string()
+        .unwrap();
+    assert!(
+        ordinary_text
+            .to_utf8()
+            .unwrap()
+            .contains("Some paths could not be searched")
+    );
 }
 
 // Shared support is compiled once per integration target.

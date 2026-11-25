@@ -632,7 +632,7 @@ fn check_rg_exit(
     match_count: f64,
 ) -> Result<Vec<JsString>, ToolError> {
     let code = status.code();
-    let search_errors = if (code == Some(2) || killed_due_to_limit) && match_count > 0.0 {
+    let search_errors = if code == Some(2) && !killed_due_to_limit && match_count > 0.0 {
         let trimmed = stderr.trim_matches(pi_js_compat::string::is_js_whitespace_char);
         if trimmed.is_empty() {
             Vec::new()
