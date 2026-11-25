@@ -34,7 +34,7 @@ use crate::utils::event_stream::{
 };
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
-use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json};
+use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
@@ -554,16 +554,20 @@ fn convert_assistant_content(
             }
             AssistantContent::Thinking(thinking) => {
                 if thinking.redacted == Some(true) {
-                    let mut object = JsObject::new();
-                    object.insert("type".into(), JsValue::String("redacted_thinking".into()));
-                    if let Some(signature) = &thinking.thinking_signature {
+                    if let Some(signature) = thinking
+                        .thinking_signature
+                        .as_ref()
+                        .filter(|signature| !signature.is_empty())
+                    {
+                        let mut object = JsObject::new();
+                        object.insert("type".into(), JsValue::String("redacted_thinking".into()));
                         object.insert("data".into(), JsValue::String(signature.clone().into()));
+                        blocks.push(JsValue::Object(object));
                     }
-                    blocks.push(JsValue::Object(object));
                     continue;
                 }
                 let signature = thinking.thinking_signature.as_deref();
-                if js_trimmed_is_empty(&thinking.thinking) && signature.unwrap_or("").is_empty() {
+                if js_trimmed_is_empty(&thinking.thinking) && signature.is_none_or(js_trimmed_is_empty) {
                     continue;
                 }
                 if signature.is_none_or(js_trimmed_is_empty) {
@@ -644,6 +648,11 @@ fn convert_tools(
             schema.insert("type".into(), JsValue::String("object".into()));
             schema.insert("properties".into(), properties);
             schema.insert("required".into(), required);
+            for key in ["additionalProperties", "$defs", "definitions"] {
+                if let Some(value) = parameters.get(key) {
+                    schema.insert(key.into(), value.clone());
+                }
+            }
             let mut object = JsObject::new();
             let name = if is_oauth {
                 to_claude_code_name(&tool.name)
@@ -932,13 +941,18 @@ async fn drive_stream(
         Some(on_payload) => match on_payload(params.clone(), model.clone()).await {
             Ok(Some(next)) => next,
             Ok(None) => params,
-            Err(error) => return Err(error.error_or_json_message()),
+            Err(error) => {
+                return Err(anthropic_sdk::append_callback_cause(
+                    &error.error_or_json_message(),
+                    &error,
+                ));
+            }
         },
         None => params,
     };
     let request: SdkRequest =
         anthropic_sdk::build_request(model, &params, client.auth, &client.headers, options.request.timeout_ms)
-            .map_err(|error| error.message)?;
+            .map_err(|error| anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error))?;
     let fetch = options.request.fetch.clone().unwrap_or_else(default_fetch);
     let retry_options = ProviderRetryOptions {
         max_retries: max_retries(options.request.max_retries),
@@ -971,7 +985,7 @@ async fn drive_stream(
         };
         on_response(provider_response, model.clone())
             .await
-            .map_err(|error| error.error_or_json_message())?;
+            .map_err(|error| anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error))?;
     }
 
     sender.push(AssistantMessageEvent::Start {
@@ -1032,7 +1046,9 @@ fn max_retries(value: Option<f64>) -> usize {
 fn provider_request_error_message(error: ProviderRequestError<CallbackError>) -> pi_js_compat::js_json::JsString {
     match error {
         ProviderRequestError::Provider(error) => error.message,
-        ProviderRequestError::Other(error) => error.message,
+        ProviderRequestError::Other(error) => {
+            anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error)
+        }
         ProviderRequestError::Abort(_) => "Request aborted".into(),
         ProviderRequestError::RetryDelayLimit(error) => error.message(),
     }
@@ -1242,10 +1258,19 @@ fn apply_content_block_stop(sender: &AssistantMessageEventSender, output: &mut A
         }
         Some(AssistantContent::ToolCall(block)) => {
             block.index = None;
-            block.arguments = parse_streaming_json(block.partial_json.take().as_ref())
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
+            if let Some(partial_json) = block.partial_json.take().filter(|json| !json.is_empty()) {
+                let parsed = parse_tool_call_arguments(Some(&partial_json));
+                block.arguments = parsed
+                    .get("arguments")
+                    .and_then(JsValue::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                block.arguments_error = parsed
+                    .get("argumentsError")
+                    .and_then(JsValue::as_string)
+                    .cloned()
+                    .map(Box::new);
+            }
             let tool_call = block.clone();
             sender.push(AssistantMessageEvent::ToolCallEnd {
                 content_index: position,
@@ -1381,7 +1406,7 @@ impl AnthropicEventReader {
                 None => {
                     self.finished = true;
                     let text = decode_available(&mut self.pending, true);
-                    self.push_text(&text);
+                    self.push_text(&text, true);
                     if !self.buffer.is_empty() {
                         let line = std::mem::take(&mut self.buffer);
                         if let Some(event) = self.state.decode_line(&line) {
@@ -1396,18 +1421,21 @@ impl AnthropicEventReader {
                     if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
                         return Err("Request was aborted".to_owned().into());
                     }
-                    return Err(error.message);
+                    return Err(anthropic_sdk::append_callback_cause(
+                        &error.error_or_json_message(),
+                        &error,
+                    ));
                 }
                 Some(Ok(bytes)) => {
                     self.pending.extend_from_slice(&bytes);
                     let text = decode_available(&mut self.pending, false);
-                    self.push_text(&text);
+                    self.push_text(&text, false);
                 }
             }
         }
     }
 
-    fn push_text(&mut self, text: &str) {
+    fn push_text(&mut self, text: &str, is_final: bool) {
         let text = if self.at_start && !text.is_empty() {
             self.at_start = false;
             text.strip_prefix('\u{feff}').unwrap_or(text)
@@ -1416,7 +1444,7 @@ impl AnthropicEventReader {
         };
         self.buffer.push_str(text);
         loop {
-            let Some((line_end, next)) = next_line_break(&self.buffer) else {
+            let Some((line_end, next)) = next_line_break(&self.buffer, is_final) else {
                 return;
             };
             let line = self.buffer[..line_end].to_owned();
@@ -1473,7 +1501,7 @@ fn is_message_event(event: Option<&str>) -> bool {
     )
 }
 
-fn next_line_break(text: &str) -> Option<(usize, usize)> {
+fn next_line_break(text: &str, is_final: bool) -> Option<(usize, usize)> {
     let carriage_return = text.find('\r');
     let newline = text.find('\n');
     let index = match (carriage_return, newline) {
@@ -1481,6 +1509,9 @@ fn next_line_break(text: &str) -> Option<(usize, usize)> {
         (Some(index), None) | (None, Some(index)) => index,
         (Some(carriage), Some(newline)) => carriage.min(newline),
     };
+    if !is_final && index + 1 == text.len() && text.as_bytes()[index] == b'\r' {
+        return None;
+    }
     let mut next = index + 1;
     if text.as_bytes().get(index) == Some(&b'\r') && text.as_bytes().get(next) == Some(&b'\n') {
         next += 1;
