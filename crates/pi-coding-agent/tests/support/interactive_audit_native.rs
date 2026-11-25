@@ -152,6 +152,44 @@ async fn native_audit_tree_filter_survives_summary_prompt_cancel() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_audit_startup_prompt_steers_into_a_running_turn() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, faux, _temp) = build_mode().await;
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let response_entered = Arc::clone(&entered);
+            let response_release = Arc::clone(&release);
+            faux.set_responses(vec![
+                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                    let entered = Arc::clone(&response_entered);
+                    let release = Arc::clone(&response_release);
+                    Box::pin(async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(faux_assistant_message("Resumed response", Default::default()))
+                    })
+                })),
+                faux_assistant_message("Startup follow-up", Default::default()).into(),
+            ]);
+
+            let session = mode.session();
+            let in_flight = tokio::task::spawn_local(async move {
+                session.prompt("Resumed prompt", PromptOptions::default()).await
+            });
+            entered.notified().await;
+            mode.prompt_startup_message(&JsString::from("Startup prompt"), None)
+                .await
+                .unwrap();
+            assert_eq!(mode.session().get_steering_messages(), vec!["Startup prompt"]);
+
+            release.notify_one();
+            in_flight.await.expect("resumed prompt task").unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_audit_mode_applies_output_padding_to_messages_and_errors() {
     tokio::task::LocalSet::new()
         .run_until(async {

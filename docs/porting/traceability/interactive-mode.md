@@ -54,6 +54,10 @@ VERIFIED: pinned `handleBashCommand` relies on the extension runner's error even
 
 VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a row is selected and reuse it when the summary prompt is canceled. Rust now passes the selected `FilterMode` through the tree-selector callback and reopens with that mode. `native_audit_tree_filter_survives_summary_prompt_cancel` changes the filter to User only, selects an earlier entry, cancels the summary prompt, and checks the reopened selector still shows `[user]`.
 
+## Re-pin 258073c32: startup prompt steering
+
+VERIFIED: pinned hunks 32–33 and 35 pass `streamingBehavior: "steer"` for the initial message, startup message list, and control-DB message. Rust now routes all three through `prompt_startup_message`, which uses `StreamingBehavior::Steer` and preserves optional images. `native_audit_startup_prompt_steers_into_a_running_turn` blocks an active response, submits the startup message, and checks that it enters the steering queue.
+
 ## Re-pin 258073c32: startup continuation and compaction labels
 
 VERIFIED: hunk 109's startup continuation flow matches Rust's `run` → `start_resumed_run_at_startup` path: it waits for `AgentStart` or for continuation to finish, while continuation errors are shown in the UI. VERIFIED: hunks 119–120 remove the source-specific progress suffix, and Rust's compaction-start label has no source argument or remote suffix. VERIFIED: hunk 121 removes the remote completion text; Rust's local/unspecified completion messages contain no remote endpoint details. INFERRED: the Rust `CompactionSourceType` currently has only `Local`, so the TypeScript remote source branch is not representable in this Rust type; the comparison proves parity for modeled inputs, not remote-source reachability.
