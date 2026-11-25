@@ -53,6 +53,7 @@ pub fn build_base_options(
         cache_retention: stream.cache_retention,
         session_id: stream.session_id.clone(),
         on_retry: stream.on_retry.clone(),
+        on_diagnostic: stream.on_diagnostic.clone(),
         websocket_connect_timeout_ms: stream.websocket_connect_timeout_ms,
         metadata: stream.metadata.clone(),
         extra: Default::default(),

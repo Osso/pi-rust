@@ -2,6 +2,7 @@
 pub mod provider_normalize;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "support/abort_reason.rs"]
 mod abort_reason;
@@ -129,6 +130,26 @@ fn normalize(value: &Value) -> Value {
     normalized
 }
 
+fn normalize_diagnostic_clock(mut event: Value) -> Value {
+    if let Some(fields) = event.as_object_mut() {
+        fields.remove("timestamp");
+        fields.remove("elapsedMs");
+    }
+    event
+}
+
+fn capture_diagnostic_callback(sender: tokio::sync::mpsc::UnboundedSender<Value>) -> pi_ai::request::OnDiagnostic {
+    Arc::new(move |event, _model| {
+        let sender = sender.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            sender
+                .send(serde_json::to_value(event).expect("diagnostic serializes"))
+                .map_err(|_| CallbackError::new("diagnostic receiver closed"))
+        });
+        Ok(future)
+    })
+}
+
 fn sse_payload(events: &[Value]) -> String {
     events.iter().map(|event| format!("data: {event}\n\n")).collect()
 }
@@ -157,6 +178,24 @@ impl CaptureSignalFetch {
             };
             pi_js_compat::js_json!({"sameAsCaller":same,"state":state})
         }).collect())
+    }
+}
+
+struct FailFirstFetch {
+    failed: AtomicBool,
+    inner: Arc<dyn Fetch>,
+}
+
+impl Fetch for FailFirstFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        if !self.failed.swap(true, Ordering::SeqCst) {
+            return Box::pin(async { Err(CallbackError::new("secret network detail")) });
+        }
+        self.inner.fetch(request, signal)
     }
 }
 
@@ -573,6 +612,240 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
         assert_events(&events, &expected["output"]["events"], "retry-transcript");
         assert_eq!(result, expected["output"]["result"]);
     }
+}
+
+#[tokio::test]
+async fn simple_stream_forwards_diagnostic_events_matching_current_source() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let body = r#"{"error":{"code":"server_error","request_id":"req_body","message":"temporary"}}"#;
+    let request = json!({
+        "id":"diagnostic-simple-stream",
+        "retryStatus":500,
+        "retryHeaders":[["x-request-id","req_header"],["retry-after-ms","0"]],
+        "retryBody":body,
+        "maxRetries":1
+    });
+    let expected = oracle.request(&request);
+    assert_eq!(expected["ok"], true, "{expected}");
+    let expected_diagnostics = expected["output"]["diagnostics"]
+        .as_array()
+        .expect("oracle records observed diagnostics");
+    assert_eq!(expected_diagnostics.len(), 1, "{expected}");
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(500, body)
+            .with_header("x-request-id", "req_header")
+            .with_header("retry-after-ms", "0"),
+        ScriptedResponse::sse(&[&sse_payload(&text_events())]),
+    ]);
+    let mut options = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
+    options.stream.request.max_retries = Some(1.0);
+    let (diagnostics, mut received) = tokio::sync::mpsc::unbounded_channel();
+    options.stream.on_diagnostic = Some(capture_diagnostic_callback(diagnostics));
+    let simple = pi_ai::request::SimpleStreamOptions {
+        stream: options.stream,
+        ..Default::default()
+    };
+
+    let started_at = pi_ai::request::now_millis() as f64;
+    let stream =
+        pi_ai::api::openai_codex_responses::stream_simple(model("https://chatgpt.com/backend-api"), context(), simple)
+            .expect("simple stream options acquire");
+    let (events, result) = collect(stream).await;
+    let diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+        .await
+        .expect("diagnostic callback completes")
+        .expect("one failed attempt emits a diagnostic");
+    let finished_at = pi_ai::request::now_millis() as f64;
+
+    assert!(diagnostic["timestamp"].as_f64().unwrap() >= started_at);
+    assert!(diagnostic["timestamp"].as_f64().unwrap() <= finished_at);
+    assert!(diagnostic["elapsedMs"].as_f64().unwrap() >= 0.0);
+    assert_eq!(normalize_diagnostic_clock(diagnostic), expected_diagnostics[0]);
+    assert!(received.try_recv().is_err());
+    assert_eq!(fetch.requests().len(), 2);
+    assert_eq!(result["stopReason"], json!("stop"));
+    assert_eq!(events.last().unwrap()["type"], json!("done"));
+}
+
+#[tokio::test]
+async fn current_pin_sse_diagnostics_classify_network_and_protocol_attempts() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let raw_payload = "data: not-json-secret\n\n";
+    let expected = oracle.request(&json!({
+        "id":"diagnostic-network-protocol",
+        "networkFailure":true,
+        "rawPayload":raw_payload,
+        "maxRetries":1
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let success = RecordingFetch::new(vec![ScriptedResponse::sse(&[raw_payload])]);
+    let fetch: Arc<dyn Fetch> = Arc::new(FailFirstFetch {
+        failed: AtomicBool::new(false),
+        inner: success,
+    });
+    let mut options = options(fetch, Transport::Sse, Some("diagnostic-network-protocol"), None);
+    options.stream.request.max_retries = Some(1.0);
+    let (diagnostics, mut received) = tokio::sync::mpsc::unbounded_channel();
+    options.stream.on_diagnostic = Some(capture_diagnostic_callback(diagnostics));
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    let actual = vec![
+        tokio::time::timeout(std::time::Duration::from_secs(3), received.recv())
+            .await
+            .expect("network failure diagnostic arrives")
+            .expect("network failure diagnostic exists"),
+        tokio::time::timeout(std::time::Duration::from_secs(3), received.recv())
+            .await
+            .expect("protocol failure diagnostic arrives")
+            .expect("protocol failure diagnostic exists"),
+    ];
+    assert_eq!(
+        Value::Array(actual.into_iter().map(normalize_diagnostic_clock).collect()),
+        expected["output"]["diagnostics"]
+    );
+    assert_eq!(result["stopReason"], json!("error"));
+    assert!(received.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn current_pin_sse_diagnostic_uses_merged_request_id_header() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let body = r#"{"error":{"message":"denied","request_id":"req_body"}}"#;
+    let expected = oracle.request(&json!({
+        "id": "diagnostic-duplicate-request-id",
+        "retryStatus": 403,
+        "retryBody": body,
+        "retryHeaders": [["x-request-id", "req_first"], ["X-Request-Id", "req_second"]],
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+    assert!(expected["output"]["diagnostics"][0].get("requestId").is_none());
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(403, body)
+            .with_header("x-request-id", "req_first")
+            .with_header("X-Request-Id", "req_second"),
+    ]);
+    let mut options = options(
+        fetch.clone(),
+        Transport::Sse,
+        Some("diagnostic-duplicate-request-id"),
+        None,
+    );
+    options.stream.request.max_retries = Some(0.0);
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    options.stream.on_diagnostic = Some(capture_diagnostic_callback(sender));
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+    let diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+        .await
+        .expect("HTTP failure diagnostic arrives")
+        .expect("one HTTP failure emits a diagnostic");
+
+    assert_eq!(
+        normalize_diagnostic_clock(diagnostic),
+        expected["output"]["diagnostics"][0]
+    );
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(fetch.requests().len(), 1);
+    assert!(received.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_pin_websocket_diagnostics_match_failed_attempts_and_actual_transport() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let retry_errors = vec![
+        json!({"code":"websocket_connection_limit_reached","request_id":"req_ws","message":"WS original"}),
+        json!({"code":"server_error","request_id":"req_ws","message":"WS original"}),
+    ];
+    let expected_retry = oracle.request(&json!({
+        "id":"diagnostic-ws-retry",
+        "operation":"websocket",
+        "transport":"websocket",
+        "sessionId":"diagnostic-ws-retry",
+        "errors":retry_errors
+    }));
+    assert_eq!(expected_retry["ok"], true, "{expected_retry}");
+
+    let retry_server = start_ws_server(Arc::new(|connection, _| {
+        let code = if connection == 0 {
+            "websocket_connection_limit_reached"
+        } else {
+            "server_error"
+        };
+        vec![json!({"type":"error","error":{"code":code,"request_id":"req_ws","message":"WS original"}})]
+    }))
+    .await;
+    let mut retry_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::Websocket,
+        Some("diagnostic-ws-retry"),
+        None,
+    );
+    let (retry_tx, mut retry_rx) = tokio::sync::mpsc::unbounded_channel();
+    retry_options.stream.on_diagnostic = Some(capture_diagnostic_callback(retry_tx));
+    let retry_start = pi_ai::request::now_millis() as f64;
+    let (retry_events, retry_result) = collect(stream(model(&retry_server.url), context(), retry_options)).await;
+    let retry_diagnostics = vec![
+        tokio::time::timeout(std::time::Duration::from_secs(2), retry_rx.recv())
+            .await
+            .expect("first attempt diagnostic arrives")
+            .expect("first attempt diagnostic exists"),
+        tokio::time::timeout(std::time::Duration::from_secs(2), retry_rx.recv())
+            .await
+            .expect("second attempt diagnostic arrives")
+            .expect("second attempt diagnostic exists"),
+    ];
+    let retry_finish = pi_ai::request::now_millis() as f64;
+    for diagnostic in &retry_diagnostics {
+        assert!(diagnostic["timestamp"].as_f64().unwrap() >= retry_start);
+        assert!(diagnostic["timestamp"].as_f64().unwrap() <= retry_finish);
+        assert!(diagnostic["elapsedMs"].as_f64().unwrap() >= 0.0);
+    }
+    assert!(retry_rx.try_recv().is_err());
+    assert_eq!(
+        Value::Array(retry_diagnostics.into_iter().map(normalize_diagnostic_clock).collect(),),
+        expected_retry["output"]["diagnostics"]
+    );
+    assert_eq!(retry_server.records.connections.lock().unwrap().len(), 2);
+    assert_eq!(retry_result["stopReason"], json!("error"));
+    assert_eq!(retry_events.last().unwrap()["type"], json!("error"));
+
+    let auto_errors = vec![json!({"code":"server_error","request_id":"req_auto","message":"auto failure"})];
+    let expected_auto = oracle.request(&json!({
+        "id":"diagnostic-ws-auto",
+        "operation":"websocket",
+        "transport":"auto",
+        "sessionId":"diagnostic-ws-auto",
+        "errors":auto_errors
+    }));
+    assert_eq!(expected_auto["ok"], true, "{expected_auto}");
+
+    let auto_server = start_ws_server(Arc::new(|_, _| {
+        vec![json!({"type":"error","error":{"code":"server_error","request_id":"req_auto","message":"auto failure"}})]
+    }))
+    .await;
+    let mut auto_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::Auto,
+        Some("diagnostic-ws-auto"),
+        None,
+    );
+    let (auto_tx, mut auto_rx) = tokio::sync::mpsc::unbounded_channel();
+    auto_options.stream.on_diagnostic = Some(capture_diagnostic_callback(auto_tx));
+    let auto_stream = stream(model(&auto_server.url), context(), auto_options);
+    let (_, auto_result) = collect(auto_stream).await;
+    let auto_diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), auto_rx.recv())
+        .await
+        .expect("auto transport diagnostic arrives")
+        .expect("auto transport diagnostic exists");
+    assert_eq!(
+        normalize_diagnostic_clock(auto_diagnostic),
+        expected_auto["output"]["diagnostics"][0]
+    );
+    assert_eq!(auto_result["stopReason"], json!("error"));
+    close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diagnostic-ws-auto")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -16,8 +16,8 @@ use pi_js_compat::abort::AbortSignal;
 
 use crate::types::{AssistantMessage, AssistantMessageEvent, ErrorReason, StopReason};
 use crate::types::{
-    CacheRetention, Context, ImagesContext, ImagesModel, JsonObject, Model, ProviderEnv, ProviderHeaders,
-    ProviderResponse, ProviderRetryEvent, ThinkingBudgets, ThinkingLevel, Transport,
+    CacheRetention, Context, ImagesContext, ImagesModel, JsonObject, Model, ProviderDiagnosticEvent, ProviderEnv,
+    ProviderHeaders, ProviderResponse, ProviderRetryEvent, ThinkingBudgets, ThinkingLevel, Transport,
 };
 use crate::utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream};
 
@@ -34,6 +34,12 @@ pub type OnResponse =
     Arc<dyn Fn(ProviderResponse, Model) -> BoxFuture<'static, Result<(), CallbackError>> + Send + Sync>;
 /// `onRetry(event, model)`.
 pub type OnRetry = Arc<dyn Fn(ProviderRetryEvent, &Model) -> Result<(), CallbackError> + Send + Sync>;
+/// `onDiagnostic(event, model)`: detached from provider completion; immediate and future errors are isolated.
+pub type OnDiagnostic = Arc<
+    dyn Fn(ProviderDiagnosticEvent, Model) -> Result<BoxFuture<'static, Result<(), CallbackError>>, CallbackError>
+        + Send
+        + Sync,
+>;
 
 /// One HTTP request handed to a [`Fetch`] implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +147,7 @@ pub struct StreamOptions {
     pub cache_retention: Option<CacheRetention>,
     pub session_id: Option<JsString>,
     pub on_retry: Option<OnRetry>,
+    pub on_diagnostic: Option<OnDiagnostic>,
     pub websocket_connect_timeout_ms: Option<f64>,
     pub metadata: Option<pi_js_compat::js_json::JsObject>,
     /// API-specific fields (`AnthropicOptions`, `OpenAICompletionsOptions`, ...) in camelCase JSON.

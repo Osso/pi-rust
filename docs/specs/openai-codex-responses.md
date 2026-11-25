@@ -1,6 +1,6 @@
 # OpenAI Codex Responses
 
-Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9e6f8a4`. [Transport/branch mapping and existing proof](../porting/traceability/openai-codex-responses.md).
+Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9e6f8a4`, including the provider-diagnostic additions at `258073c32`. [Transport/branch mapping and existing proof](../porting/traceability/openai-codex-responses.md); [diagnostic mapping and proof](../porting/traceability/openai-codex-diagnostics.md).
 
 ## What it must do
 
@@ -9,6 +9,10 @@ Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9
 - [x] Build the exact frozen request: source-present options only, fixed `tool_choice: "auto"`, null strict tools, Team Responses call IDs and the full SDK service-tier domain including scale/null.
 - [x] Match full diagnostics with each timestamp within that invocation's before/after clock bounds; compare every other field exactly except approved omission of V8 stack text.
 - [x] Map the whole-module SSE/WebSocket/helper/error branches to actual-source/runtime proofs or explicit native-runtime boundaries.
+- [x] Expose typed provider-attempt diagnostics through `StreamOptions.onDiagnostic` and forward the callback through `streamSimple`.
+- [x] Emit one metadata-only error event for each failed SSE/WebSocket attempt, with the actual transport, 1-based attempt, elapsed time and available response metadata. Do not emit an event for pre-request failures or successful attempts.
+- [x] Bound upstream error codes and request IDs to the source rules; do not expose response bodies, prompts, generated content, credentials or arbitrary headers.
+- [x] Isolate immediate and asynchronous diagnostic callback failures. They must not change the provider result.
 
 Cached continuation eligibility compares serialized request/body-prefix JSON, including property order, exactly as frozen JSON.stringify. Reordered but structurally equal callback payloads must send full context rather than a delta.
 
@@ -30,14 +34,18 @@ Direct streamSimple setup throws are native Result errors. Only the lazy adapter
 
 ## Implementation inventory
 
-- `crates/pi-ai/src/api/openai_codex_responses.rs`: request, event, retry, SSE/WebSocket and cache contracts.
+- `crates/pi-ai/src/api/openai_codex_responses.rs`: request, event, retry, SSE/WebSocket, cache and provider-diagnostic contracts.
+- `crates/pi-ai/src/api/openai_codex_diagnostics.rs`: per-attempt diagnostic creation and bounded metadata extraction.
 - `crates/pi-ai/src/api/openai_responses_shared.rs`: shared conversion/event consumer; separately tracked, no unrelated changes authorized.
 - `oracle/openai-codex-responses-oracle.ts`: actual frozen module with injected fake HTTP and loopback WebSocket fixtures.
+- `oracle/openai-codex-diagnostics-oracle.ts`: actual frozen diagnostics source with offline HTTP/WebSocket error fixtures.
 
 ## Tests asserting this spec
 
+- `crates/pi-ai/src/api/openai_codex_diagnostics.rs` (metadata unit tests).
 - `crates/pi-ai/tests/openai_codex_responses.rs`.
-- `crates/pi-ai/tests/differential_openai_codex_responses.rs`.
+- `crates/pi-ai/tests/differential_openai_codex_responses.rs` (current-pin diagnostic scenarios).
+- `crates/pi-ai/tests/types.rs` (public event-type witness).
 
 ## Known gaps (current cycle)
 

@@ -1,6 +1,6 @@
 import type {
     AssistantImages, AssistantMessage, AssistantMessageEvent, Context, ImagesModel, Model,
-    ProviderNativeContext, ProviderResponse, ProviderRetryEvent, TextSignatureV1, ToolResultMessage,
+    ProviderDiagnosticEvent, ProviderNativeContext, ProviderResponse, ProviderRetryEvent, TextSignatureV1, ToolResultMessage,
     UserMessage, Usage,
 } from "@pi-oracle-source/ai/src/types.ts";
 import { createInterface } from "node:readline";
@@ -17,6 +17,19 @@ const images = {api:"custom",provider:"custom",model:"image",output:[{type:"text
 const context = {systemPrompt:"system\ud800",messages:[user,assistant,toolResult],tools:[{name:"run",description:"Description\udc00",parameters:{type:"object",properties:{value:{type:"string"}},required:["value"]}}]} satisfies Context;
 const response = {status:200,headers:{"x-second":"2","x-first":"1"}} satisfies ProviderResponse;
 const retry = {attempt:1,maxAttempts:3,delayMs:1250.5,reason:"retry\ud800",fallbackTransport:"websocket-cached"} satisfies ProviderRetryEvent;
+const providerDiagnostic = {
+    phase: "error",
+    timestamp: 123.5,
+    elapsedMs: 2.5,
+    transport: "websocket-cached",
+    attempt: 2,
+    maxAttempts: 3,
+    failureKind: "api",
+    httpStatus: 503,
+    retryAfterMs: 10.5,
+    upstreamErrorCode: "server_error",
+    requestId: "req_abc",
+} satisfies ProviderDiagnosticEvent;
 const signature = {v:1,id:"opaque",phase:"final_answer"} satisfies TextSignatureV1;
 const events = [
     {type:"start",partial:assistant},
@@ -33,5 +46,5 @@ const events = [
     {type:"error",reason:"aborted",error:assistant},
 ] satisfies AssistantMessageEvent[];
 for await (const _line of createInterface({input:process.stdin})) {
-    process.stdout.write(`${JSON.stringify({usage,native,user,assistant,toolResult,model,imageModel,images,context,response,retry,signature,events})}\n`);
+    process.stdout.write(`${JSON.stringify({usage,native,user,assistant,toolResult,model,imageModel,images,context,response,retry,providerDiagnostic,signature,events})}\n`);
 }

@@ -102,3 +102,9 @@ Logs and exact revisions: `/tmp/pi-rust-repin-delta-ai/q15-proof-ledger.md`, lat
 ## Retained UTF-8 boundary (2026-10-26)
 
 Native `/proc/sys/kernel/osrelease` reading remains strict. It substitutes for frozen `os.release()` (`openai-codex-responses.ts:1636`), not a TS user-file reader; kernel ASCII output, outside authored-file decoding scope. See the [complete file-read audit](../utf8-decoding-sweep.md).
+
+## Re-pin provider diagnostics (2026-11-24)
+
+VERIFIED — the new `onDiagnostic` callback, metadata-only `ProviderDiagnosticEvent`, and Codex per-attempt observer from pin `258073c32` are mapped and tested. The exact source/Rust field mapping, current-pin differential matrix, callback isolation and approved `simple-options` representation gap are recorded in [provider diagnostics traceability](openai-codex-diagnostics.md).
+
+This does not close the `openai-codex-responses.ts` coverage row. Its remaining re-pin delta still requires audit; the diagnostics slice is complete on its own.

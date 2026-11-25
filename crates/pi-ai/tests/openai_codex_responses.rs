@@ -288,6 +288,114 @@ async fn reports_sse_http_retries_through_on_retry() {
 }
 
 #[tokio::test]
+async fn diagnostic_callback_rejection_does_not_change_provider_failure() {
+    let response = || {
+        RecordingFetch::new(vec![ScriptedResponse::json(
+            403,
+            r#"{"error":{"message":"permanent provider rejection"}}"#,
+        )])
+    };
+    let (_, baseline) = collect(stream(model(), context(), options(response(), Transport::Sse))).await;
+
+    let fetch = response();
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    let callback_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = callback_ran.clone();
+    let callback: pi_ai::request::OnDiagnostic = Arc::new(move |_event, _model| {
+        let observed = observed.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(CallbackError::new("private observer failure"))
+        });
+        Ok(future)
+    });
+    opts.stream.on_diagnostic = Some(callback);
+    let (_, actual) = collect(stream(model(), context(), opts)).await;
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !callback_ran.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("diagnostic callback runs");
+    let sync_fetch = response();
+    let mut sync_opts = options(sync_fetch.clone(), Transport::Sse);
+    let sync_callback: pi_ai::request::OnDiagnostic =
+        Arc::new(|_event, _model| Err(CallbackError::new("private synchronous observer failure")));
+    sync_opts.stream.on_diagnostic = Some(sync_callback);
+    let (_, sync_actual) = collect(stream(model(), context(), sync_opts)).await;
+
+    assert_eq!(actual.stop_reason, baseline.stop_reason);
+    assert_eq!(sync_actual.stop_reason, baseline.stop_reason);
+    assert_eq!(actual.error_message, baseline.error_message);
+    assert_eq!(sync_actual.error_message, baseline.error_message);
+    assert_eq!(actual.content, baseline.content);
+    assert_eq!(actual.usage, baseline.usage);
+    assert!(!actual.error_message.unwrap().contains("private observer failure"));
+    assert_eq!(fetch.requests().len(), 1);
+    assert_eq!(sync_fetch.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn diagnostic_marks_aborted_attempts_but_skips_pre_request_failures() {
+    let controller = pi_js_compat::abort::AbortController::new();
+    let fetch = RecordingFetch::with_abort_after_chunks(
+        vec![ScriptedResponse::sse(&[&text_sse("completed", None)])],
+        0,
+        controller.clone(),
+    );
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    opts.stream.request.signal = Some(controller.signal());
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    opts.stream.on_diagnostic = Some(Arc::new(move |event, _model| {
+        let sender = sender.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            sender
+                .send(event)
+                .map_err(|_| CallbackError::new("diagnostic receiver closed"))
+        });
+        Ok(future)
+    }));
+
+    let (_, aborted) = collect(stream(model(), context(), opts)).await;
+    let diagnostic = tokio::time::timeout(std::time::Duration::from_secs(1), received.recv())
+        .await
+        .expect("aborted attempt diagnostic arrives")
+        .expect("aborted attempt diagnostic");
+    assert_eq!(aborted.stop_reason, StopReason::Aborted);
+    assert_eq!(diagnostic.failure_kind, pi_ai::ProviderDiagnosticFailureKind::Aborted);
+    assert_eq!(diagnostic.transport, pi_ai::ProviderDiagnosticTransport::Sse);
+    assert_eq!(diagnostic.attempt, 1.0);
+    assert_eq!(diagnostic.http_status, Some(200.0));
+    assert!(diagnostic.elapsed_ms >= 0.0);
+    assert!(received.try_recv().is_err());
+
+    let fetch = RecordingFetch::new(Vec::new());
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    opts.stream.request.api_key = None;
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let callback_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = callback_called.clone();
+    opts.stream.on_diagnostic = Some(Arc::new(move |event, _model| {
+        observed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let sender = sender.clone();
+        let future: BoxFuture<'static, Result<(), CallbackError>> = Box::pin(async move {
+            sender
+                .send(event)
+                .map_err(|_| CallbackError::new("diagnostic receiver closed"))
+        });
+        Ok(future)
+    }));
+
+    let (_, invalid) = collect(stream(model(), context(), opts)).await;
+    assert_eq!(invalid.stop_reason, StopReason::Error);
+    assert!(!callback_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(received.try_recv().is_err());
+    assert!(fetch.requests().is_empty());
+}
+
+#[tokio::test]
 async fn extracts_account_id_from_unpadded_jwt_payload() {
     // JWT segments drop `=` padding; `atob` accepts the unpadded payload.
     let padded = mock_token("acc_x");
