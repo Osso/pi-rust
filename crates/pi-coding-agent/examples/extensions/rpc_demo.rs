@@ -13,7 +13,11 @@ static RECURSIVE_RM: LazyLock<JsRegex> =
 static SUDO: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::with_flags(r"\bsudo\b", "i").expect("literal sudo regex"));
 
 pub fn rpc_demo_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    register_lifecycle(pi)?;
+    rpc_demo_extension_with_turn_count(pi, Arc::new(AtomicU64::new(0)))
+}
+
+pub(crate) fn rpc_demo_extension_with_turn_count(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<(), HandlerError> {
+    register_lifecycle(pi, turns)?;
     pi.on_tool_call(|event, ctx| {
         Box::pin(confirm_dangerous(event, ctx)) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
     })?;
@@ -48,8 +52,7 @@ pub fn rpc_demo_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     )
     .map_err(HandlerError::new)
 }
-fn register_lifecycle(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let turns = Arc::new(AtomicU64::new(0));
+fn register_lifecycle(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<(), HandlerError> {
     let count = turns.clone();
     pi.on_session_start(move |event: SessionStartEvent, ctx: ExtensionContext| {
         let count = count.clone();

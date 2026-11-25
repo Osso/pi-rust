@@ -12,11 +12,11 @@ use pi_coding_agent::core::{
 };
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
-fn rpc_demo_extension_factory(slot: Arc<Mutex<Option<AgentSession>>>) -> ExtensionFactory {
+fn rpc_demo_extension_factory(slot: Arc<Mutex<Option<AgentSession>>>, turn_count: Arc<AtomicU64>) -> ExtensionFactory {
     Arc::new(move |api| {
-        let result = example::rpc_demo_extension(api);
+        let result = example::rpc_demo_extension_with_turn_count(api, turn_count.clone());
         let captured = slot.clone();
         let registered = api.register_command(
             "fixture-event",
@@ -71,10 +71,11 @@ async fn run_fixture_event(
 async fn load_rpc_demo_resource_loader(
     cwd: &JsString,
     slot: Arc<Mutex<Option<AgentSession>>>,
+    turn_count: Arc<AtomicU64>,
 ) -> Arc<dyn ResourceLoader> {
     let runtime = create_extension_runtime();
     let extension = load_extension_from_factory(
-        rpc_demo_extension_factory(slot),
+        rpc_demo_extension_factory(slot, turn_count),
         cwd,
         Arc::new(pi_coding_agent::core::event_bus::create_event_bus()),
         runtime.clone(),
@@ -100,7 +101,8 @@ async fn main() {
     let cwd = JsString::from(cwd_arg.as_str());
     let agent = JsString::from(agent_path.display().to_string());
     let slot: Arc<Mutex<Option<AgentSession>>> = Arc::default();
-    let loader = load_rpc_demo_resource_loader(&cwd, slot.clone()).await;
+    let turn_count = Arc::new(AtomicU64::new(0));
+    let loader = load_rpc_demo_resource_loader(&cwd, slot.clone(), turn_count.clone()).await;
     let auth_storage = AuthStorage::in_memory(Vec::<(JsString, JsValue)>::new());
     let models = ModelRegistry::in_memory(auth_storage.clone()).unwrap();
     let settings = Arc::new(Mutex::new(
@@ -136,11 +138,13 @@ async fn main() {
         .unwrap();
     *slot.lock().unwrap() = Some(initial.session.clone());
     let services_next = services.clone();
+    let turn_count_next = turn_count.clone();
     let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |input| {
         let services = services_next.clone();
         let slot = slot.clone();
+        let turn_count = turn_count_next.clone();
         Box::pin(async move {
-            let resource_loader = load_rpc_demo_resource_loader(&input.cwd, slot.clone()).await;
+            let resource_loader = load_rpc_demo_resource_loader(&input.cwd, slot.clone(), turn_count).await;
             let result = create_agent_session(CreateAgentSessionOptions {
                 cwd: Some(input.cwd),
                 agent_dir: Some(input.agent_dir),
