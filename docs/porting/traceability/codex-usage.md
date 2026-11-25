@@ -94,8 +94,7 @@ Proof: [lane ledger](../bundled-ext-b-proof.md). Auth lookup now calls `authStor
 
 The Rust tests use stored fixture credentials, temporary model/admin-key files,
 and mock fetch responses. They assert URLs, headers, rows, error isolation and
-report order without live providers. Strict Clippy passes for
-`pi-coding-agent-extensions` and `pi-coding-agent`.
+report order without live providers. `cargo clippy -p pi-coding-agent-extensions --all-targets --no-deps -- -D warnings` passes. The dependency-inclusive command is blocked by an unrelated `pi-ai` `result_large_err` warning in `api/openai_codex_responses.rs`; this lane does not change that code.
 
 ## Whole-module re-pin audit (2026-11-25)
 
