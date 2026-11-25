@@ -63,7 +63,7 @@ function runTypecheck(fixturePath) {
 function main() {
   validateSourceLock();
   const directory = mkdtempSync(join(tmpdir(), "pi-cli-mode-typecheck-"));
-  const fixturePath = join(directory, "cli-mode.ts");
+  const fixturePath = join(directory, "cli-mode.mts");
   writeFileSync(fixturePath, fixtureSource, "utf8");
   try {
     return runTypecheck(fixturePath);

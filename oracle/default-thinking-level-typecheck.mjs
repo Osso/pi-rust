@@ -63,7 +63,7 @@ function runRuntimeValueProof(fixturePath) {
 function main() {
   validateSourceLock();
   const directory = mkdtempSync(join(tmpdir(), "pi-default-thinking-level-typecheck-"));
-  const fixturePath = join(directory, "default-thinking-level.ts");
+  const fixturePath = join(directory, "default-thinking-level.mts");
   writeFileSync(fixturePath, fixtureSource, "utf8");
   try {
     const typecheckStatus = runTypecheck(fixturePath);

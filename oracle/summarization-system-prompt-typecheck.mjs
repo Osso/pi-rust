@@ -60,7 +60,7 @@ function runTypecheck(fixturePath) {
 
 function typecheckFixture() {
 	const temporaryDirectory = mkdtempSync(join(tmpdir(), "pi-summarization-system-prompt-typecheck-"));
-	const fixturePath = join(temporaryDirectory, "summarization-system-prompt.ts");
+	const fixturePath = join(temporaryDirectory, "summarization-system-prompt.mts");
 	writeFileSync(fixturePath, fixtureSource, "utf8");
 	try {
 		return runTypecheck(fixturePath);

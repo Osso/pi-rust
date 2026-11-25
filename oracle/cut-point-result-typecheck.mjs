@@ -77,7 +77,7 @@ function runTypecheck(fixturePath) {
 
 function typecheckFixture() {
 	const temporaryDirectory = mkdtempSync(join(tmpdir(), "pi-cut-point-result-typecheck-"));
-	const fixturePath = join(temporaryDirectory, "cut-point-result.ts");
+	const fixturePath = join(temporaryDirectory, "cut-point-result.mts");
 	writeFileSync(fixturePath, fixtureSource, "utf8");
 	try {
 		return runTypecheck(fixturePath);

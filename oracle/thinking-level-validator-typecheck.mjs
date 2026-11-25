@@ -22,8 +22,7 @@ const tsxPath = join(sourceLock.runtimeWorktree, "node_modules/.bin/tsx");
 const fixtureSource = `
 import { isValidThinkingLevel } from ${JSON.stringify(argsModulePath)};
 import type { ThinkingLevel } from ${JSON.stringify(thinkingLevelModulePath)};
-// @ts-expect-error VALID_THINKING_LEVELS is private and not exported.
-import { VALID_THINKING_LEVELS } from ${JSON.stringify(argsModulePath)};
+import * as argsModule from ${JSON.stringify(argsModulePath)};
 
 type Exact<Actual, Expected> = [Actual] extends [Expected]
   ? [Expected] extends [Actual] ? true : false
@@ -68,7 +67,11 @@ for (const value of invalidValues) {
 }
 
 const predicateIsExact: PredicateIsExact = true;
-void VALID_THINKING_LEVELS;
+// @ts-expect-error VALID_THINKING_LEVELS is private and not exported.
+void argsModule.VALID_THINKING_LEVELS;
+if ("VALID_THINKING_LEVELS" in argsModule) {
+  throw new Error("VALID_THINKING_LEVELS must not be exported");
+}
 void predicateIsExact;
 `;
 
@@ -102,7 +105,7 @@ function runProcess(command, args) {
 function main() {
   validateSourceLock();
   const directory = mkdtempSync(join(tmpdir(), "pi-thinking-level-validator-typecheck-"));
-  const fixturePath = join(directory, "thinking-level-validator.ts");
+  const fixturePath = join(directory, "thinking-level-validator.mts");
   writeFileSync(fixturePath, fixtureSource, "utf8");
   try {
     const typecheckStatus = runCompiler(tsgoPath, typecheckArguments(fixturePath), repoRoot);

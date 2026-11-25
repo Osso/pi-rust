@@ -32,7 +32,7 @@ void exactKeys;
 `;
 
 const directory = mkdtempSync(join(tmpdir(), "pi-compaction-details-typecheck-"));
-const fixturePath = join(directory, "compaction-details.ts");
+const fixturePath = join(directory, "compaction-details.mts");
 writeFileSync(fixturePath, fixture, "utf8");
 try {
   const configPath = join(dirname(fixturePath), "tsconfig.json");

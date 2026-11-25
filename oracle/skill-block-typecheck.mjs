@@ -67,7 +67,7 @@ function runTypecheck(fixturePath) {
 
 function typecheckFixture() {
 	const temporaryDirectory = mkdtempSync(join(tmpdir(), "pi-skill-block-typecheck-"));
-	const fixturePath = join(temporaryDirectory, "skill-block.ts");
+	const fixturePath = join(temporaryDirectory, "skill-block.mts");
 	writeFileSync(fixturePath, fixtureSource, "utf8");
 	try {
 		return runTypecheck(fixturePath);

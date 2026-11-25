@@ -90,7 +90,7 @@ function runTypecheck(fixturePath) {
 
 function typecheckFixture() {
 	const temporaryDirectory = mkdtempSync(join(tmpdir(), "pi-context-usage-estimate-typecheck-"));
-	const fixturePath = join(temporaryDirectory, "context-usage-estimate.ts");
+	const fixturePath = join(temporaryDirectory, "context-usage-estimate.mts");
 	writeFileSync(fixturePath, fixtureSource, "utf8");
 	try {
 		return runTypecheck(fixturePath);
