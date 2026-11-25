@@ -23,7 +23,7 @@ The Rust port now uses a `JsString` reduction with the same separator rule. It p
 
 **VERIFIED (Node v26.11.1):** The pinned `test/initial-message.test.ts` suite passes 5/5 (`/tmp/pi-rust-repin2/cli/logs/initial-message-source-node-26.11.1.log`).
 
-The Rust test `separates_trimmed_stdin_from_the_first_cli_message` was added to cover the missing-trailing-newline boundary and first-message shift. **UNVERIFIED (native execution):** Run `cargo test -p pi-coding-agent --test suite_core_3 initial_message:: -- --nocapture` after commit; this test result is pending.
+The Rust test `separates_trimmed_stdin_from_the_first_cli_message` covers the missing-trailing-newline boundary and first-message shift. **VERIFIED (Rust):** `cargo test -p pi-coding-agent --test suite_core_3 initial_message:: -- --nocapture` passes 6/6 (`/tmp/pi-rust-repin2/cli/logs/initial-message-targeted-current-pin.log`).
 
 ## Discrepancies
 
