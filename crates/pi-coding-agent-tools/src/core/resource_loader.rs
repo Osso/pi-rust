@@ -28,6 +28,7 @@ use crate::core::package_manager::{
     DefaultPackageManager, MetadataOrigin, PathMetadata, ResolvedResource, SettingsManagerStore,
 };
 use crate::core::prompt_templates::{LoadPromptTemplatesOptions, PromptTemplate, load_prompt_templates};
+use crate::core::rules_scope::RulesScope;
 use crate::core::settings_manager::SettingsManager;
 use crate::core::skills::{LoadSkillsOptions, Skill, load_skills};
 use crate::core::source_info::{
@@ -131,27 +132,6 @@ pub fn load_rules_from_dir(dir_path: &JsString) -> Result<Option<JsString>, JsSt
         .map(|file| file.content)
         .collect();
     Ok((!contents.is_empty()).then(|| JsString::join(contents, "\n\n")))
-}
-
-/// Rule directories loaded in addition to the shared top-level rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RulesScope {
-    Shared,
-    Main,
-    Child,
-    Architect,
-}
-
-impl RulesScope {
-    /// Returns the exact TypeScript source literal.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Shared => "shared",
-            Self::Main => "main",
-            Self::Child => "child",
-            Self::Architect => "architect",
-        }
-    }
 }
 
 const AGENTS_CONTEXT_FILE_CANDIDATES: [&str; 4] = ["AGENTS.md", "AGENTS.local.md", "AGENTS.MD", "AGENTS.local.MD"];
@@ -1792,10 +1772,9 @@ enum PathCheck {
 
 fn load_rule_scope_files(shared_dir: &JsString, scope: RulesScope) -> Result<Vec<RuleFile>, JsString> {
     let mut files = load_rules_files_from_dir(shared_dir)?;
-    if scope == RulesScope::Shared {
-        return Ok(files);
+    for directory in scope.directories() {
+        files.extend(load_rules_files_from_dir(&node_join(shared_dir, *directory))?);
     }
-    files.extend(load_rules_files_from_dir(&node_join(shared_dir, scope.as_str()))?);
     Ok(files)
 }
 

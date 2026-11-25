@@ -11,7 +11,7 @@ Q18: convert-to-LLM callback propagates native AgentError from core conversion b
 | `createAgentSessionWithInternalOptions` | same | — |
 | `CreateAgentSessionOptions` | same, plus Rust-native `base_tool_definitions`, `custom_tool_definitions`, `multi_agent_store`, `disable_runtime_coordination_inbound` carriers | `create_agent_session_forwards_observer_coordination_options` |
 | `CreateAgentSessionResult` | same (`extensions_result: LoadExtensionsResult`) | export/runtime tests |
-| `rulesScopeForRuntimeRole` | `rules_scope_for_runtime_role` | DefaultResourceLoader tests |
+| `rulesScopeForRuntimeRole` / `mainSessionRulesScope` | `rules_scope_for_runtime_role` / `main_session_rules_scope` | SDK role-precedence test; loader and main-process scope tests |
 | `restorePersistedSessionSettings` | inline restore of sandbox profile | `create_agent_session_*` |
 | Re-exported tool factories / `withFileMutationQueue` | direct SDK forwards | `core_and_sdk_barrels_forward_frozen_public_contracts` |
 
@@ -22,7 +22,9 @@ Q18: convert-to-LLM callback propagates native AgentError from core conversion b
   default model with `thinkingLevel: "off"`; prompting then fails on authentication,
   matching TS (`create_agent_session_keeps_running_without_models`).
 - `DefaultResourceLoader` is created and reloaded when `resourceLoader` is omitted;
-  `extensionFactories` and `rulesScope` are forwarded.
+  `extensionFactories` and `rulesScope` are forwarded. Child maps to SubAgent,
+  Observer maps to Shared, and a main runtime maps to Supervisor only when its
+  session ID matches `settings.supervisor.sessionId`; otherwise it maps to Main.
 - Persisted sandbox profile, model, and thinking level are restored from control-db
   metadata before model selection; control-db read failures propagate instead of
   being dropped.
@@ -66,6 +68,10 @@ Frozen reloads default resources, builds existing-session context, then restores
 ## Historical model restoration audit (2026-10-25)
 
 Whole-module comparison found an old-only fallback from persisted metadata to the session context's last `model_change`. Frozen SDK restores only metadata; historical entries without metadata must use configured defaults. Removed that fallback. Actual frozen/native RED `/tmp/ext-api3-sdk-legacy-red.log` selects `preferred` versus native `historical` from the same two-model catalog and session entry. `historical_model_entries_do_not_override_settings_without_persisted_metadata` covers the ordinary in-memory/imported-session boundary; post-commit GREEN pending.
+
+## Re-pin 258073c32: runtime rules scope
+
+`main_session_rules_scope` reads the merged Supervisor session ID. The role mapper keeps Child and Observer scopes ahead of this main-session selection. The main CLI applies the same helper when it builds its default resource loader. Proof: `rules_scope_tests::runtime_roles_override_matching_supervisor_session_scope`, `resource_loader::matching_supervisor_session_id_selects_and_loads_supervisor_scope`, and `main_process::configured_supervisor_session_loads_supervisor_rules_in_main_process`.
 
 ## Gaps
 
