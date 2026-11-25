@@ -2246,14 +2246,7 @@ impl Component for Editor {
 
         self.prompt_position = prompt_position;
         self.update_prompt_cell_placement();
-        if content_width < min_text_width {
-            result
-                .iter()
-                .map(|line| truncate_to_width_with(line, width, "", false))
-                .collect()
-        } else {
-            result
-        }
+        result
     }
 
     fn handle_input(&mut self, data: &JsString) {
