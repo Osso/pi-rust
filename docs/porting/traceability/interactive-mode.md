@@ -20,7 +20,7 @@ Frozen interactive mode catches extension terminal-input handler exceptions, rep
 
 ## Re-pin 258073c32: compacted child context usage
 
-Frozen child-footer token estimates do not trust assistant usage from before the latest compaction unless a non-error, non-aborted assistant reply after that compaction reports positive context usage. Rust now checks the child branch and uses message estimates while only stale usage remains. `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers both the stale-usage and fresh-usage cases; verification is pending.
+Frozen child-footer token estimates do not trust assistant usage from before the latest compaction unless a non-error, non-aborted assistant reply after that compaction reports positive context usage. Rust now checks the child branch and uses message estimates while only stale usage remains. `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers both stale and fresh usage cases (1/1) at `/tmp/pi-rust-repin2/interactive2/child-context-compaction-test-final.log`.
 
 ## Whole-module closure (2026-10-25)
 
