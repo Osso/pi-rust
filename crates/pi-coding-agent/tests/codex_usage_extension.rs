@@ -1094,14 +1094,16 @@ async fn differential_new_usage_provider_requests_and_tables_match_frozen() {
     deepseek_handler("deepseek".into(), deepseek_harness.command_context())
         .await
         .expect("DeepSeek report");
-    let deepseek_messages = deepseek_harness.actions.messages.lock().unwrap();
-    let CustomMessageContent::Text(deepseek_text) = &deepseek_messages[0].content else {
-        panic!("DeepSeek text report expected");
-    };
-    assert_eq!(
-        extract_report_table(deepseek_text, "DeepSeek pool usage"),
-        expected[0]["table"].as_str().expect("DeepSeek oracle table")
-    );
+    {
+        let deepseek_messages = deepseek_harness.actions.messages.lock().unwrap();
+        let CustomMessageContent::Text(deepseek_text) = &deepseek_messages[0].content else {
+            panic!("DeepSeek text report expected");
+        };
+        assert_eq!(
+            extract_report_table(deepseek_text, "DeepSeek pool usage"),
+            expected[0]["table"].as_str().expect("DeepSeek oracle table")
+        );
+    }
     assert_eq!(normalized_fetch_requests(&deepseek_fetch), expected[0]["requests"]);
 
     let platform_runtime = create_extension_runtime();

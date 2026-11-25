@@ -238,6 +238,8 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
             footer_data,
             get_agent_counts: Some(Arc::new(move || counts)),
             get_selected_agent: Some(Arc::new(move || selected_agent.clone())),
+            get_pull_request: None,
+            get_reply_speed: None,
             theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
         });
         let width = case.get("width").and_then(Value::as_u64).unwrap_or(160) as usize;
@@ -349,6 +351,8 @@ async fn footer_render_keeps_raw_session_and_selected_agent_text() {
                 slot_index: Some(2),
             })
         })),
+        get_pull_request: None,
+        get_reply_speed: None,
     });
     let lines: Vec<JsString> = footer
         .render_checked(240)

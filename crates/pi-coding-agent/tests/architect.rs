@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::architect::main::{
     ARCHITECT_EXCLUDED_TOOL_NAMES, ArchitectConsolePromptQueue, REQUEST_CLAIM_RENEW_INTERVAL_MS, SentArchitectMessage,
-    block_architect_global_broadcast, complete_sent_architect_request, create_architect_console_snapshot,
+    block_architect_restricted_tool, complete_sent_architect_request, create_architect_console_snapshot,
     create_architect_settings_manager, run_architect_cycle,
 };
 use pi_coding_agent::architect::observer::{
@@ -14,6 +14,7 @@ use pi_coding_agent::architect::observer::{
 };
 use pi_coding_agent::architect::project_spec::read_project_spec;
 use pi_coding_agent::architect::prompt::{ARCHITECT_SYSTEM_PROMPT, build_architect_prompt};
+use pi_coding_agent::core::resource_loader::{DefaultResourceLoader, DefaultResourceLoaderOptions, ResourceLoader};
 use pi_coding_agent::core::session_control_db::{ArchitectRequest, ArchitectRequestStatus};
 use pi_coding_agent::core::sqlite::create_sqlite_database;
 use tempfile::TempDir;
@@ -331,6 +332,7 @@ fn prompt_serializes_the_observation_after_the_bounded_instructions() {
     );
     assert!(ARCHITECT_SYSTEM_PROMPT.contains("threadId \"architect-request:<request id>\""));
     assert!(ARCHITECT_SYSTEM_PROMPT.contains("Never use the global shared channel"));
+    assert!(!ARCHITECT_SYSTEM_PROMPT.contains("Never use broadcast"));
 }
 
 #[test]
@@ -497,7 +499,7 @@ fn completes_only_targeted_architect_request_threads() {
 }
 
 #[test]
-fn blocks_global_broadcast_tools_for_the_architect() {
+fn blocks_architect_restricted_tools() {
     for (tool, reason) in [
         (
             "channel_post",
@@ -508,12 +510,52 @@ fn blocks_global_broadcast_tools_for_the_architect() {
             "Pi Architect must use its bounded structured observer snapshot, not list_sessions.",
         ),
     ] {
-        let blocked = block_architect_global_broadcast(tool).unwrap();
+        let blocked = block_architect_restricted_tool(tool).unwrap();
         assert_eq!(blocked.block, Some(true));
         assert_eq!(blocked.reason.clone(), Some(JsString::from(reason)));
     }
-    assert!(block_architect_global_broadcast("read").is_none());
+    assert!(block_architect_restricted_tool("read").is_none());
+    assert!(block_architect_restricted_tool("broadcast").is_none());
+    assert!(!ARCHITECT_EXCLUDED_TOOL_NAMES.contains(&"broadcast"));
     assert_eq!(ARCHITECT_EXCLUDED_TOOL_NAMES.len(), 4);
+}
+
+#[tokio::test]
+async fn architect_service_uses_the_default_main_rules_scope() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let rules_dir = agent_dir.join("rules");
+    std::fs::create_dir_all(&rules_dir).unwrap();
+    std::fs::write(rules_dir.join("shared.md"), "shared rule").unwrap();
+    for (scope, rule) in [
+        ("main", "main rule"),
+        ("architect", "architect rule"),
+        ("supervisor", "supervisor rule"),
+    ] {
+        std::fs::create_dir_all(rules_dir.join(scope)).unwrap();
+        std::fs::write(rules_dir.join(scope).join("rule.md"), rule).unwrap();
+    }
+
+    let loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: cwd.to_string_lossy().into_owned().into(),
+        agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+        settings_manager: Some(Arc::new(Mutex::new(create_architect_settings_manager()))),
+        no_extensions: true,
+        no_skills: true,
+        no_prompt_templates: true,
+        no_themes: true,
+        no_context_files: true,
+        ..Default::default()
+    })
+    .unwrap();
+    loader.reload().await.unwrap();
+
+    assert_eq!(
+        loader.get_rules_content().as_ref(),
+        Some(&JsString::from("shared rule\n\nmain rule"))
+    );
 }
 
 #[test]
