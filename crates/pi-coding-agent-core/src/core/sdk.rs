@@ -433,10 +433,8 @@ async fn create_agent_session_internal(
                     lock(&session_manager).get_session_id().to_owned(),
                     &logical_request_number,
                 );
-                *lock(&last_diagnostic_request) = Some(ProviderDiagnosticRequest {
-                    model: model.clone(),
-                    context: diagnostic_context.clone(),
-                });
+                *lock(&last_diagnostic_request) =
+                    Some(ProviderDiagnosticRequest::new(&model, diagnostic_context.clone()));
                 options.stream.on_diagnostic = Some(wrap_on_diagnostic(
                     Arc::clone(&provider_diagnostics),
                     diagnostic_context.clone(),

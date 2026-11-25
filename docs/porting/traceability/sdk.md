@@ -79,7 +79,7 @@ Frozen `sdk.ts` passes the request model to `emitBeforeProviderRequest`. Rust `s
 
 ## Re-pin 258073c32: session retry diagnostics
 
-Frozen `sdk.ts` retains the latest request model and diagnostic context, then subscribes to
+Frozen `sdk.ts` retains the latest request's allowlisted model identity (`api`, `provider`, `id`) and diagnostic context, then subscribes to
 `auto_retry_start` after session construction. Rust stores the same `ProviderDiagnosticRequest` in
 `sdk.rs`; the existing `AgentSessionEvent::AutoRetryStart` supplies attempt, maximum, and delay. The
 SDK appends `retryLayer: "session"` with both counters advanced by one and never copies the retry

@@ -24,8 +24,21 @@ type SessionRetryNotifier = Arc<dyn Fn(ProviderRetryEvent) + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct ProviderDiagnosticRequest {
-    pub(crate) model: Model,
-    pub(crate) context: ProviderDiagnosticContext,
+    api: String,
+    provider: String,
+    id: String,
+    context: ProviderDiagnosticContext,
+}
+
+impl ProviderDiagnosticRequest {
+    pub(crate) fn new(model: &Model, context: ProviderDiagnosticContext) -> Self {
+        Self {
+            api: model.api.clone(),
+            provider: model.provider.clone(),
+            id: model.id.clone(),
+            context,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -335,7 +348,12 @@ fn serialize_session_retry_record(
     delay_ms: f64,
     timestamp: f64,
 ) -> Result<Option<String>, serde_json::Error> {
-    if request.model.api != PROVIDER_DIAGNOSTICS_API {
+    let model = ModelIdentity {
+        api: &request.api,
+        provider: &request.provider,
+        id: &request.id,
+    };
+    if model.api != PROVIDER_DIAGNOSTICS_API {
         return Ok(None);
     }
     let Some(timestamp) = safe_timestamp(timestamp) else {
@@ -347,7 +365,7 @@ fn serialize_session_retry_record(
         max_attempts: incremented_safe_integer(max_attempts),
         retry_layer: Some("session"),
         delay_ms: nonnegative_number(delay_ms),
-        ..ProviderDiagnosticRecord::base("retry", timestamp, model_identity(&request.model), &request.context)
+        ..ProviderDiagnosticRecord::base("retry", timestamp, model, &request.context)
     };
     serde_json::to_string(&record).map(Some)
 }
@@ -593,10 +611,7 @@ mod tests {
     #[test]
     fn session_retry_uses_only_exact_safe_incremented_attempts() {
         let retry_model = model("openai-codex-responses", "openai-codex", "codex-model");
-        let request = ProviderDiagnosticRequest {
-            model: retry_model,
-            context: context("session-42", 7),
-        };
+        let request = ProviderDiagnosticRequest::new(&retry_model, context("session-42", 7));
         let record = |attempt, max_attempts| {
             let line = serialize_session_retry_record(&request, attempt, max_attempts, 0.0, 1_700_000_000_124.0)
                 .expect("session retry record should serialize")

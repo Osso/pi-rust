@@ -12,7 +12,7 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
 | `ProviderDiagnosticInput` | Error callbacks use `ProviderDiagnosticEvent`; retry callbacks use `ProviderRetryEvent` plus the SDK timestamp/layer | Typed Rust boundary excludes wrong-typed JavaScript payloads |
 | `ProviderDiagnosticModel` | `ModelIdentity` projection of `api`, `provider`, and `id` | `retry_serialization_never_copies_the_reason_or_model_headers` |
 | `ProviderDiagnosticContext` | `ProviderDiagnosticContext { session_id: JsString, logical_request_number: u64 }` | `logical_request_numbers_are_one_based_and_independent_of_attempts` |
-| SDK `lastDiagnosticRequest` | `ProviderDiagnosticRequest { model, context }` retained by `sdk.rs` | `sdk_provider_diagnostics_session_retry_matches_frozen_sdk` |
+| SDK `lastDiagnosticRequest` | `ProviderDiagnosticRequest { api, provider, id, context }` retaining only model identity fields | `sdk_provider_diagnostics_session_retry_matches_frozen_sdk` |
 | `ProviderDiagnosticsLoggerOptions` | `ProviderDiagnosticsLogger::new(agent_dir, warn)` | File, permission, and warning tests |
 | `nonnegativeNumber` | `nonnegative_number` | Invalid negative/nonfinite elapsed, delay, and retry-after values are omitted |
 | `positiveInteger` | `positive_integer`, `positive_counter`, `http_status` | Zero, fractional, nonfinite, unsafe, and out-of-range values are omitted |
