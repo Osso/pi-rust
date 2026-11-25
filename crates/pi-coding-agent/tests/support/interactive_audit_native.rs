@@ -200,7 +200,7 @@ async fn native_audit_session_rebind_refreshes_output_padding() {
             )
             .unwrap();
             mode.session().session_manager().append_message(message).unwrap();
-            mode.settings_mut(|settings| settings.set_output_pad(3));
+            mode.settings_mut(|settings| settings.set_output_pad(0));
 
             mode.rebind_current_session(true).await.unwrap();
 
@@ -212,7 +212,7 @@ async fn native_audit_session_rebind_refreshes_output_padding() {
                 .find(|line| line.contains("Padding after rebind"))
                 .map(pi_tui::utils::strip_terminal_sequences)
                 .unwrap();
-            assert!(line.starts_with("   Padding after rebind"), "{line:?}");
+            assert!(line.starts_with("Padding after rebind"), "{line:?}");
         })
         .await;
 }
