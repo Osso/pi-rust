@@ -35,7 +35,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - `crates/pi-coding-agent-base/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. `rpc_startup_eof_cancels_pending_dialogs_and_shuts_down` passes 1/1; the remaining new re-pin cases await the integration gate.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and Clippy remain at the integration gate.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: dialog behavior tests.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 
