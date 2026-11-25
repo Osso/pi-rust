@@ -220,6 +220,6 @@ pub fn serialize_conversation(messages: &[Message]) -> JsString {
 }
 
 fn serialize_tool_call_argument(value: &Value) -> JsString {
-    let serialized = pi_js_compat::js_json::stringify_lossless(value);
+    let serialized = JsString::from(pi_js_compat::js_json::stringify_lossless(value));
     truncate_summary_head(&serialized, TOOL_CALL_ARGUMENT_MAX_CHARS)
 }
