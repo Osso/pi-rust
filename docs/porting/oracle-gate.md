@@ -50,8 +50,7 @@ Focused infrastructure regressions pass; no acceptance, broad discovery, clippy 
 replacement for [source-lock.json](source-lock.json). Each `deltas` entry records
 an immutable checkout path, exact commit, approval/base provenance and a `modules`
 map of source-relative module paths to SHA256. Additional approved commits can
-be appended as separate entries (including a later `/home/osso/.worktrees/pi-delta-26c8050f`
-checkout); no filesystem discovery or latest-branch selection occurs.
+be appended as separate entries; no filesystem discovery or latest-branch selection occurs.
 
 Before mounting reference inputs, `scripts/test-sandbox.py` verifies every locked
 checkout's actual HEAD and every listed module's bytes. Missing checkout/module,

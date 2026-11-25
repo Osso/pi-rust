@@ -8,7 +8,7 @@ Auth sync and async lockers use 30,000ms stale policy; async heartbeat updates e
 
 Async backend rejects a compromised lock before callback, after callback and after write. Unlock errors are ignored on async completion; synchronous release errors propagate. Successful OAuth rotation must be rescued by the source-equivalent refresh path.
 
-Successful OAuth refresh spends the old credential. The source attempts locked persistence, then fresh-storage rescue preserving unrelated providers. Public refresh/get_api_key follows the frozen module plus approved 2026-10-21 delta `0c9f0390` (locked checkout `26c8050f`). If locked write, rescue set, and reload all fail, memory retains the rotated credential but get_api_key returns None, or throws the authentication wrapper with the persistence error as cause when requested. Only successful reload can prove another instance persisted a usable credential. No same-provider newer-token arbitration is approved.
+Successful OAuth refresh spends the old credential. The source attempts locked persistence, then fresh-storage rescue preserving unrelated providers. Public refresh/get_api_key follows the frozen 258073c32 module, which contains the former approved 2026-10-21 delta `0c9f0390`. If locked write, rescue set, and reload all fail, memory retains the rotated credential but get_api_key returns None, or throws the authentication wrapper with the persistence error as cause when requested. Only successful reload can prove another instance persisted a usable credential. No same-provider newer-token arbitration is approved.
 
 ## OAuth refresh settlement
 

@@ -663,12 +663,12 @@ async fn approved_delta_skips_blank_initial_lines_without_stalling_plain_request
 }
 
 #[tokio::test]
-async fn approved_locked_ts_delta_matches_native_coalesced_and_partial_frames_byte_for_byte() {
+async fn pinned_ts_server_matches_native_coalesced_and_partial_frames_byte_for_byte() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orchestrator.sock");
     let mut child = peer(dir.path(), "server")
-        .env("PI_APPROVED_DELTA", "1")
+        .env_remove("PI_APPROVED_DELTA")
         .spawn()
         .unwrap();
     let mut ready = String::new();

@@ -8,9 +8,9 @@ Status: **done** for the pinned server contract. Prior-pin proof: [Q3 proof and 
 | startIpcServer; IpcRequestHandler; stale/live socket | bidirectional IPC, live rejection, stale removal, bind and unlink error identity: ipc/errors |
 | ordinary request/error/rpc_stream setup and ordered stream queue | fragmented JSONL, unknown stream, parse/handler error, pending-command event delivery: ipc/supervisor |
 | Server.close | real frozen differential: removes listening socket; established stream survives and responds: errors |
-| coalesced stream frames | current-pin source drains buffered commands; frozen/Rust ordered/partial/coalesced matrix and locked f11463802 delta matrix: ipc |
+| coalesced stream frames | current-pin source drains buffered commands; frozen/Rust ordered/partial/coalesced matrix: ipc |
 
-Approved delta: [f11463802 lock](../delta-lock.json), server SHA256 `392a5982cdd40ba6880bc314d8cbc077f8b5467874ef7f7cb77b682fc0fbfe5d`. The pinned source and approved delta both drain coalesced stream requests; `rust_client_to_frozen_ts_server_drains_coalesced_frames_at_pin` proves the current pin, while the explicit delta matrix sets `PI_APPROVED_DELTA=1`. Ordinary requests still close after one response.
+Former approved delta f11463802 is an ancestor of 258073c32 and its entry is pruned from the delta lock. `rust_client_to_frozen_ts_server_drains_coalesced_frames_at_pin` and `pinned_ts_server_matches_native_coalesced_and_partial_frames_byte_for_byte` prove the current pin. Ordinary requests still close after one response.
 
 ## Re-pin audit — 258073c32
 

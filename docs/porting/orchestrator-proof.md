@@ -9,7 +9,7 @@ All 13 frozen orchestrator source modules have Rust counterparts in `crates/pi-o
 - Library-only crate; native child command is sibling `pi --mode rpc`. A copied embedding executable and private fake sibling prove actual argv and cwd without live agents.
 - Async serve returns Result after signal/fatal cleanup; CLI embedding returns exit code 0/1. JS uncaughtException/unhandledRejection map to propagated errors, not process-global panic hooks.
 - Duplicate in-flight request IDs retain the original unresolved caller through disposal, matching the overwritten frozen resolver. Malformed child JSON and stdin errors use the normal fatal cleanup path.
-- Frozen IPC coalesced-line stall is an approved source bug. [Locked delta](delta-lock.json) `f11463802d385787413b3c434dd71d171a58ac37` fixes blank prefixes and immediate buffered-frame draining. Rust preserves the frozen discrepancy assertion and has a separate byte-identical comparison to the verified delta module. Ordinary connections still end after one response.
+- Frozen IPC coalesced-line stall is an approved source bug. [Locked delta](delta-lock.json) `f11463802d385787413b3c434dd71d171a58ac37` fixes blank prefixes and immediate buffered-frame draining. The 258073c32 pin contains that fix, so the delta-lock entry is pruned; `pinned_ts_server_matches_native_coalesced_and_partial_frames_byte_for_byte` compares Rust byte-for-byte against the pinned server. Ordinary connections still end after one response.
 
 ## Capability matrix
 
