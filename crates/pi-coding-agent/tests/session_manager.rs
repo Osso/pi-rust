@@ -512,7 +512,7 @@ fn finds_most_recent_session_by_mtime_and_cwd() {
 }
 
 #[test]
-fn persists_only_after_the_first_assistant_message() {
+fn persists_after_the_first_user_message() {
     let dir = temp_dir("session-persist");
     let mut session = SessionManager::create(
         &JsString::from(&dir.display().to_string()),
@@ -537,7 +537,7 @@ fn persists_only_after_the_first_assistant_message() {
     assert!(!Path::new(&encode_node_utf8(&file)).exists());
 
     session.append_message(user_message("hello", 1)).unwrap();
-    assert!(!Path::new(&encode_node_utf8(&file)).exists());
+    assert!(Path::new(&encode_node_utf8(&file)).exists());
     session.append_message(assistant_message("world", 2)).unwrap();
     assert!(Path::new(&encode_node_utf8(&file)).exists());
 
@@ -1220,7 +1220,7 @@ fn branched_session_does_not_duplicate_entries() {
     session.append_message(user_message("second question", 3)).unwrap();
     session.append_message(assistant_message("second answer", 4)).unwrap();
     let new_file = session.create_branched_session(&id1).unwrap().unwrap();
-    assert!(!Path::new(&encode_node_utf8(&new_file)).exists());
+    assert!(Path::new(&encode_node_utf8(&new_file)).exists());
     session
         .append_custom_entry(
             &JsString::from("preset-state"),

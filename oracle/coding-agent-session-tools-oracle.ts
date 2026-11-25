@@ -11,6 +11,16 @@ type Request = {
 	operation: string;
 	[property: string]: unknown;
 };
+type QuestionPanel = { handleInput(data: string): void };
+type PanelFactory = (
+	tui: { requestRender(): void },
+	theme: object,
+	keybindings: unknown,
+	done: (value: unknown) => void,
+) => QuestionPanel;
+type QuestionPanelParams = {
+	questions: Array<{ options?: Array<{ label: string }> }>;
+};
 
 function errorOf(error: unknown): { name: string; message: string } {
 	return error instanceof Error
@@ -129,12 +139,32 @@ async function toolContext(src: string, request: Request): Promise<any> {
 		sessionManager,
 	};
 	if (request.uiScript) {
-		const selects = [...((request.uiScript as any).selects ?? [])];
-		const inputs = [...((request.uiScript as any).inputs ?? [])];
+		const uiScript = request.uiScript as {
+			selects?: Array<string | null>;
+			inputs?: Array<string | null>;
+		};
+		const selects = [...(uiScript.selects ?? [])];
+		const inputs = [...(uiScript.inputs ?? [])];
+		const keybindingsModule = (await load(src, "core/keybindings.ts")) as {
+			KeybindingsManager: new () => unknown;
+		};
+		const { KeybindingsManager } = keybindingsModule;
 		context.hasUI = true;
 		context.mode = "tui";
 		context.ui = {
-            custom: async () => (request.uiScript as any).panelResult,
+			custom: async (factory: PanelFactory) => {
+				let result: unknown;
+				const panel = factory(
+					{ requestRender: () => {} },
+					{},
+					new KeybindingsManager(),
+					(value: unknown) => {
+						result = value;
+					},
+				);
+				driveQuestionPanel(panel, request.params as QuestionPanelParams, selects, inputs);
+				return result;
+			},
 			select: async () => selects.shift(),
 			input: async () => inputs.shift(),
 		};
@@ -171,6 +201,39 @@ async function toolContext(src: string, request: Request): Promise<any> {
 		(request as any).relocations = relocations;
 	}
 	return context;
+}
+
+function driveQuestionPanel(
+	panel: QuestionPanel,
+	params: QuestionPanelParams,
+	selects: Array<string | null>,
+	inputs: Array<string | null>,
+): void {
+	const question = params.questions[0];
+	if (!question) throw new Error("Question panel fixture requires one question");
+
+	for (const selection of selects) {
+		if (selection === null) continue;
+		if (selection === "Cancel") {
+			panel.handleInput("\x1b");
+			return;
+		}
+		if (selection === "Done") {
+			panel.handleInput("\t");
+			panel.handleInput("\r");
+			return;
+		}
+
+		const optionNumber = Number(selection.match(/(\d+)\./)?.[1] ?? 1);
+		const optionIndex = selection === "Other" ? (question.options?.length ?? 0) : optionNumber - 1;
+		for (let index = 0; index < optionIndex; index++) panel.handleInput("\x1b[B");
+		panel.handleInput("\r");
+		if (selection === "Other") {
+			const text = inputs.shift();
+			if (text) panel.handleInput(text);
+			panel.handleInput("\r");
+		}
+	}
 }
 
 const handlers: Record<string, (src: string, request: Request) => Promise<unknown>> = {

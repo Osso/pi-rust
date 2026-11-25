@@ -16,6 +16,9 @@ use pi_js_compat::{
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+// The fixture API provider registry is process-global.
+static PROVIDER_REGISTRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Script {
     responses: VecDeque<JsValue>,
     calls: Vec<JsValue>,
@@ -105,6 +108,7 @@ fn model_registry(agent_dir: &JsString) -> Arc<ModelRegistry> {
 
 #[tokio::test]
 async fn stateless_instruction_evaluation_matches_frozen_provider_contract() {
+    let _provider_guard = PROVIDER_REGISTRY_LOCK.lock().await;
     let directory = tempfile::tempdir().unwrap();
     write_models(directory.path());
     let agent_dir = JsString::from(directory.path().to_str().unwrap());
@@ -179,6 +183,7 @@ async fn stateless_instruction_evaluation_matches_frozen_provider_contract() {
 
 #[tokio::test]
 async fn configured_supervisor_model_matches_frozen_selection_and_auth_errors() {
+    let _provider_guard = PROVIDER_REGISTRY_LOCK.lock().await;
     let directory = tempfile::tempdir().unwrap();
     write_models(directory.path());
     let agent_dir = JsString::from(directory.path().to_str().unwrap());
