@@ -8923,14 +8923,19 @@ impl InteractiveMode {
     }
 
     async fn cancel_streaming_and_submit_queued_messages(&self) -> Result<(), CallbackError> {
-        let (steering, follow_up) = self.clear_all_queues();
-        let queued: Vec<_> = steering.into_iter().chain(follow_up).collect();
-        if queued.is_empty() {
+        let session = self.session();
+        let compaction_queue_empty = self.compaction_queued_messages.borrow().is_empty();
+        if session.pending_message_count() == 0 && compaction_queue_empty {
             self.update_pending_messages_display();
-            return self.session().abort().await.map_err(CallbackError::from);
+            return session.abort().await.map_err(CallbackError::from);
         }
-        let queued_text = JsString::join(queued, "\n\n");
-        let current = self.editor().borrow().get_text()?;
+        let queued_text = {
+            let mut queued = self.compaction_queued_messages.borrow_mut();
+            let text = JsString::join(queued.iter().map(|message| message.text.clone()), "\n\n");
+            queued.clear();
+            text
+        };
+        let current = self.editor().borrow().get_expanded_text()?;
         let combined = JsString::join(
             [queued_text, current]
                 .into_iter()
@@ -8939,7 +8944,7 @@ impl InteractiveMode {
         );
         self.editor().borrow_mut().set_text(&JsString::default())?;
         self.update_pending_messages_display();
-        self.session()
+        session
             .interrupt(&combined, pi_ai::types::InputSource::Interactive)
             .await
             .map_err(CallbackError::from)
@@ -21151,6 +21156,84 @@ mod ui_tests {
                         .all(|component| chat.iter().any(|child| Rc::ptr_eq(child, component))),
                     "message_start reuses the submit-time components"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn interrupt_keeps_queued_images_until_session_repackages_input() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let captured = Arc::new(Mutex::new(Vec::new()));
+                let first_entered = Arc::clone(&entered);
+                let second_captured = Arc::clone(&captured);
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
+                        let entered = Arc::clone(&first_entered);
+                        Box::pin(async move {
+                            let signal = options
+                                .expect("initial request options")
+                                .stream
+                                .request
+                                .signal
+                                .expect("initial request abort signal");
+                            entered.notify_one();
+                            signal.wait().await;
+                            Ok(faux_assistant_message(
+                                "aborted response",
+                                pi_ai::providers::faux::FauxAssistantMessageOptions {
+                                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                                    ..Default::default()
+                                },
+                            ))
+                        })
+                    })),
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+                        let captured = Arc::clone(&second_captured);
+                        Box::pin(async move {
+                            let user_content = context
+                                .messages
+                                .iter()
+                                .rev()
+                                .find_map(|message| match message {
+                                    pi_ai::types::Message::User(user) => Some(user.content.clone()),
+                                    _ => None,
+                                })
+                                .expect("replacement user message");
+                            captured.lock().unwrap().push(user_content);
+                            Ok(faux_assistant_message("replacement response", Default::default()))
+                        })
+                    })),
+                ]);
+
+                let session = mode.session();
+                let initial = tokio::task::spawn_local(async move {
+                    session.prompt("initial request", PromptOptions::default()).await
+                });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("initial provider request starts");
+                let image = pi_ai::types::ImageContent::new("AQID", "image/png");
+                mode.session()
+                    .follow_up("", std::slice::from_ref(&image))
+                    .await
+                    .unwrap();
+
+                mode.cancel_streaming_and_submit_queued_messages().await.unwrap();
+                initial.await.unwrap().unwrap();
+
+                assert_eq!(
+                    *captured.lock().unwrap(),
+                    vec![pi_ai::types::UserContent::Blocks(vec![
+                        pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new("")),
+                        pi_ai::types::TextOrImageContent::Image(image),
+                    ])]
+                );
+                assert_eq!(mode.session().pending_message_count(), 0);
+                mode.stop().unwrap();
             })
             .await;
     }
