@@ -1094,14 +1094,26 @@ async fn websocket_cache_identity_includes_hosted_tools() {
 
     let (connection_count, first_tools, hosted_type, hosted_frames) = {
         let connections = server.records.connections.lock().unwrap();
+        let first_tools = connections
+            .first()
+            .and_then(|connection| connection.frames.first())
+            .and_then(|frame| frame.get("tools"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let hosted_type = connections
+            .get(1)
+            .and_then(|connection| connection.frames.first())
+            .and_then(|frame| frame.get("tools"))
+            .and_then(Value::as_array)
+            .and_then(|tools| tools.first())
+            .and_then(|tool| tool.get("type"))
+            .cloned();
         (
             connections.len(),
-            connections[0].frames[0]["tools"]
-                .as_array()
-                .expect("first tools")
-                .clone(),
-            connections[1].frames[0]["tools"][0]["type"].clone(),
-            connections[1].frames.len(),
+            first_tools,
+            hosted_type,
+            connections.get(1).map_or(0, |connection| connection.frames.len()),
         )
     };
     let stats = get_openai_codex_websocket_debug_stats(&session_id.into()).expect("stats");
@@ -1110,7 +1122,7 @@ async fn websocket_cache_identity_includes_hosted_tools() {
 
     assert_eq!(connection_count, 2);
     assert!(first_tools.iter().all(|tool| tool["type"] == "function"));
-    assert_eq!(hosted_type, json!("web_search"));
+    assert_eq!(hosted_type, Some(json!("web_search")));
     assert_eq!(hosted_frames, 2);
     assert_eq!(stats.connections_created, 2);
     assert_eq!(stats.connections_reused, 1);
