@@ -28,6 +28,7 @@ interface SseRequest {
 	onPayloadError?: string;
 	onPayloadRejection?: unknown;
 	onPayloadReplacement?: unknown;
+	payloadServiceTier?: string;
 	onResponseError?: string;
 	onResponseRejection?: unknown;
 	onRetryError?: string;
@@ -267,6 +268,13 @@ async function runSse(api: Api, request: SseRequest): Promise<unknown> {
 	}
 	if ("onPayloadReplacement" in request)
 		options.onPayload = () => request.onPayloadReplacement;
+	const payloadServiceTier = request.payloadServiceTier;
+	if (payloadServiceTier !== undefined) {
+		options.onPayload = (body: Record<string, unknown>) => ({
+			...body,
+			service_tier: payloadServiceTier,
+		});
+	}
 	const suppliedSignal = request.omitSignal ? undefined : controller.signal;
 	if (suppliedSignal) options.signal = suppliedSignal;
 	if (request.maxRetries !== undefined) options.maxRetries = request.maxRetries;

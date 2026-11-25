@@ -541,7 +541,7 @@ async fn abort_mid_stream_stops_after_delivered_delta() {
 }
 
 #[tokio::test]
-async fn uses_raw_session_headers_and_keeps_affinity_for_cache_retention_none() {
+async fn raw_session_headers_and_cache_retention_none_match_frozen_behavior() {
     let fetch = RecordingFetch::new(vec![
         sse_response(&text_sse("completed", None)),
         sse_response(&text_sse("completed", None)),
@@ -560,9 +560,9 @@ async fn uses_raw_session_headers_and_keeps_affinity_for_cache_retention_none() 
     assert_eq!(header(&requests[0], "session-id"), Some(long_session.as_str()));
     assert_eq!(header(&requests[0], "x-client-request-id"), Some(long_session.as_str()));
     assert_eq!(decode_body(&requests[0])["prompt_cache_key"], "x".repeat(64));
-    assert_eq!(header(&requests[1], "session-id"), Some("one-off-summary"));
-    assert_eq!(header(&requests[1], "x-client-request-id"), Some("one-off-summary"));
-    assert_eq!(decode_body(&requests[1])["prompt_cache_key"], "one-off-summary");
+    assert_eq!(header(&requests[1], "session-id"), None);
+    assert_eq!(header(&requests[1], "x-client-request-id"), None);
+    assert!(decode_body(&requests[1]).get("prompt_cache_key").is_none());
 }
 
 #[tokio::test]

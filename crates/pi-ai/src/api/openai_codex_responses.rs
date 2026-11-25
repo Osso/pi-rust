@@ -440,7 +440,11 @@ async fn execute_stream(
         .filter(|key| !key.is_empty())
         .ok_or_else(|| CodexStreamError::Transport(format!("No API key for provider: {}", model.provider).into()))?;
     let account_id = extract_account_id(api_key)?;
-    let session_id = options.stream.session_id.as_ref();
+    let session_id = options
+        .stream
+        .session_id
+        .as_ref()
+        .filter(|_| options.stream.cache_retention.as_ref() != Some(&crate::types::CacheRetention::None));
     let cache_session_id = session_id.filter(|id| !id.is_empty());
     let prompt_cache_key = clamp_openai_prompt_cache_key(session_id);
     let body = build_request_body(model, context, options, prompt_cache_key.as_ref())?;
@@ -529,7 +533,7 @@ async fn execute_stream(
         output,
         sender,
         model,
-        Some(&codex_stream_options(model, options)),
+        Some(&codex_stream_options(model, &body)),
     )
     .await;
     drop(mapped);
@@ -540,10 +544,14 @@ async fn execute_stream(
     Ok(())
 }
 
-fn codex_stream_options(model: &Model, options: &OpenAICodexResponsesOptions) -> OpenAIResponsesStreamOptions {
+fn codex_stream_options(model: &Model, request_body: &JsValue) -> OpenAIResponsesStreamOptions {
     let model_id = model.id.clone();
+    let service_tier = request_body
+        .get("service_tier")
+        .and_then(JsValue::as_string)
+        .and_then(|service_tier| service_tier.to_utf8().ok());
     OpenAIResponsesStreamOptions {
-        service_tier: options.service_tier.and_then(ServiceTier::as_str).map(str::to_owned),
+        service_tier,
         resolve_service_tier: Some(Arc::new(|response_tier, request_tier| {
             resolve_codex_service_tier(response_tier, request_tier).map(str::to_owned)
         })),
@@ -624,8 +632,7 @@ fn build_request_body(
         );
     }
     if let Some(reasoning_effort) = options.reasoning_effort {
-        let effort = reasoning_effort_value(model, reasoning_effort);
-        if let Some(effort) = effort {
+        if let Some(effort) = reasoning_effort_value(model, reasoning_effort) {
             body.insert(
                 "reasoning".into(),
                 object(vec![
@@ -643,15 +650,27 @@ fn build_request_body(
                 ]),
             );
         }
+    } else if model.reasoning
+        && let Some(effort) = off_reasoning_effort_value(model)
+    {
+        body.insert("reasoning".into(), object(vec![("effort", JsValue::String(effort))]));
     }
 
     Ok(JsValue::Object(body))
 }
 
-// Frozen536-537 applies ?? to off/selected values; the result stays native JSON text.
+fn off_reasoning_effort_value(model: &Model) -> Option<JsString> {
+    model
+        .thinking_level_map
+        .as_ref()
+        .and_then(|map| map.get(&ModelThinkingLevel::Off))
+        .cloned()
+        .unwrap_or_else(|| Some("none".into()))
+}
+
 fn reasoning_effort_value(model: &Model, effort: CodexReasoningEffort) -> Option<JsString> {
     let key = match effort {
-        CodexReasoningEffort::None => ModelThinkingLevel::Off,
+        CodexReasoningEffort::None => return off_reasoning_effort_value(model),
         CodexReasoningEffort::Minimal => ModelThinkingLevel::Minimal,
         CodexReasoningEffort::Low => ModelThinkingLevel::Low,
         CodexReasoningEffort::Medium => ModelThinkingLevel::Medium,
@@ -662,7 +681,6 @@ fn reasoning_effort_value(model: &Model, effort: CodexReasoningEffort) -> Option
     };
     match model.thinking_level_map.as_ref().and_then(|map| map.get(&key)) {
         Some(Some(mapped)) => Some(mapped.clone()),
-        // TypeScript uses `??`, so an explicit `null` falls back to the logical effort.
         Some(None) | None => Some(effort.as_str().into()),
     }
 }
@@ -820,12 +838,16 @@ fn apply_provider_headers(
 fn build_initial_codex_headers(
     init_headers: Option<&IndexMap<String, JsString>>,
 ) -> Result<CodexHeaders, CodexStreamError> {
+    let mut headers = IndexMap::new();
+    set_header(&mut headers, "originator", "pi")?;
+    set_header(&mut headers, "user-agent", codex_user_agent())?;
+
     let record: JsObject = init_headers
         .into_iter()
         .flatten()
         .map(|(name, value)| (name.as_str().into(), JsValue::String(value.clone())))
         .collect();
-    // WebIDL converts the entire record before Headers.append validates fields.
+    // Convert the full caller record before applying Headers.set in Object.entries order.
     let initial = js_json::object_entries_lossless(&record)
         .into_iter()
         .map(|(name, value)| {
@@ -833,9 +855,8 @@ fn build_initial_codex_headers(
             convert_codex_header_pair(&name, value.as_string().expect("initial header values are strings"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut headers = IndexMap::new();
     for (name, value) in initial {
-        append_codex_header(&mut headers, name, value)?;
+        set_header(&mut headers, &name, value)?;
     }
     Ok(headers)
 }
@@ -855,8 +876,6 @@ fn build_base_codex_headers(
     )?;
     let account_id = js_json::to_js_string(account_id).map_err(codex_conversion_error)?;
     set_header(&mut headers, "chatgpt-account-id", account_id)?;
-    set_header(&mut headers, "originator", "pi")?;
-    set_header(&mut headers, "user-agent", codex_user_agent())?;
     Ok(headers)
 }
 
@@ -2376,7 +2395,7 @@ async fn execute_websocket(
                         Some(details),
                     ),
                 );
-                record_websocket_failure(execution.cache_session_id, &error);
+                record_websocket_failure(execution.options.stream.session_id.as_ref(), &error);
                 return Err(error);
             }
         }
@@ -2528,7 +2547,7 @@ async fn process_websocket_stream(
         output,
         sender,
         execution.model,
-        Some(&codex_stream_options(execution.model, execution.options)),
+        Some(&codex_stream_options(execution.model, execution.body)),
     )
     .await;
     let mut connection = source.into_connection();
