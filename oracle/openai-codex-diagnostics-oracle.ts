@@ -24,11 +24,14 @@ type Request = {
 	usage?: { input_tokens: number; output_tokens: number; total_tokens: number };
 	responseServiceTier?: string;
 	transport?: "websocket" | "websocket-cached" | "auto";
+	transportFailure?: boolean;
 	errors?: Array<Record<string, unknown>>;
 };
 
 type Api = {
 	closeOpenAICodexWebSocketSessions: (sessionId?: string) => void;
+	getOpenAICodexWebSocketDebugStats: (sessionId: string) => unknown;
+	resetOpenAICodexWebSocketDebugStats: (sessionId?: string) => void;
 	streamSimple: (
 		model: unknown,
 		context: unknown,
@@ -205,6 +208,7 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 	const errors = request.errors ?? [];
 	const sessionId = request.sessionId ?? "diagnostic-session";
 	const originalWebSocket = globalThis.WebSocket;
+	api.resetOpenAICodexWebSocketDebugStats(sessionId);
 	class MockWebSocket extends EventTarget {
 		private readonly connection = connections++;
 
@@ -214,6 +218,10 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 		}
 
 		send(): void {
+			if (request.transportFailure) {
+				queueMicrotask(() => this.dispatchEvent(new Event("error")));
+				return;
+			}
 			const error = errors[this.connection] ?? errors[errors.length - 1] ?? { code: "server_error" };
 			queueMicrotask(() => {
 				this.dispatchEvent(
@@ -232,13 +240,21 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 			apiKey: mockToken(),
 			transport: request.transport ?? "websocket",
 			sessionId,
+			cacheRetention: request.cacheRetention,
 			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
 			onRetry: (event: unknown) => retries.push(event),
 		});
 		await drainStream(stream);
-		return { connections, diagnostics, retries, result: await stream.result() };
+		return {
+			connections,
+			diagnostics,
+			retries,
+			stats: api.getOpenAICodexWebSocketDebugStats(sessionId),
+			result: await stream.result(),
+		};
 	} finally {
 		api.closeOpenAICodexWebSocketSessions(sessionId);
+		api.resetOpenAICodexWebSocketDebugStats(sessionId);
 		globalThis.WebSocket = originalWebSocket;
 	}
 }

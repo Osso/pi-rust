@@ -32,7 +32,7 @@ Line references below name the unmodified common pin; the account delta shifts l
 | 169–186 sleep/timeout validation | reason-bearing signals, shared Node timer normalization | header timeout invalid-u32/identity/lifetime tests; three2147483648ms overflow deadlines |
 | 235–277 key/account/body/callback/header ordering | `execute_stream` | JWT34cases; header27cases; `current_pin_codex_header_precedence_keeps_required_credentials`; `current_pin_codex_cache_retention_none_clears_sse_affinity`; raw session4cases; callback-before-header failures |
 | 281–338 WS retry/abort/diagnostic dispatch | `execute_websocket` | connection-limit reconnect once, no SSE fallback, missing-context no retry; bounded idle/connect/close diagnostics |
-| 342–453 SSE compression, retries/catches/response/body/abort | SSE attempt/timeout/event source | complete retry transcript, raw callback24cases, pending-header/body tests, abort midstream and post-completion signals |
+| 342–453 SSE compression, retries/catches/response/body/abort | SSE attempt/timeout/event source | complete retry transcript, raw callback24cases, pending-header/body tests, abort midstream and post-completion signals; final HTTP Retry-After and final error-text fallback are covered by native and direct-current tests |
 | 459–490 direct simple setup and reasoning clamp | Result direct export; lazy setup catch | `direct_stream_simple_missing_key_is_a_synchronous_rejection`; `simple_lazy_setup_catches_missing_keys_and_both_exports_stream_valid_requests`; native xhigh/minimal clamp |
 | 495–546 body/tools/reasoning | `build_request_body` and shared Responses conversion | fixed auto/null strict-tool fixtures; old hints ignored; Team call/item IDs; `current_pin_codex_default_off_reasoning_matches_request_bodies`; effort/verbosity/temperature/session requests |
 | 552–595 service tier pricing | pricing/resolver helpers | full48-case matrix includes gpt-5.5 priority2.5x, flex0.5x and default-response paid-request resolution; `current_pin_on_payload_service_tier_controls_codex_pricing` proves pricing from the final callback body |
@@ -111,6 +111,10 @@ VERIFIED — the new `onDiagnostic` callback, metadata-only `ProviderDiagnosticE
 
 VERIFIED — the 258073c32 source uses the shared HTTP retry/quota and Retry-After helpers. Rust now uses `utils::retry`, `utils::retry_after`, and `ProviderErrorHeaders`; its Codex-local classification and parsing duplicates are removed. VERIFIED — `onRetry.attempt` is the next 1-based attempt number for HTTP, network and WebSocket connection-limit retries, so the first retry reports `2`. The current-pin retry transcript and native HTTP/WebSocket retry tests prove the change.
 
+## Re-pin final HTTP Retry-After (2026-11-24)
+
+VERIFIED — Rust carries the parsed final HTTP response delay to `AssistantMessage.retry_after_ms`, preserves zero, clears the delay if a retry later succeeds, and parses the final displayed error text. The 42-test native Codex target and direct 258073c32 differential `current_pin_sse_http_error_preserves_final_retry_after` pass. The separate thrown-error `Headers` branch remains unverified.
+
 ## Remaining 258073c32 behavior matrix
 
 | Feature | Status | Evidence / proof |
@@ -122,7 +126,8 @@ VERIFIED — the 258073c32 source uses the shared HTTP retry/quota and Retry-Aft
 | Session/account/hosted-tool WebSocket cache identity and 45-minute maximum age | TODO | The current Rust key omits hosted tools and its maximum age is 55 minutes; add current-source and native cache-lifecycle proofs. |
 | Model/caller override of default `originator` and `User-Agent` | VERIFIED | `current_pin_codex_header_precedence_keeps_required_credentials` compares current-source headers and confirms required authorization. |
 | Default Off reasoning and explicit null/absent map behavior | VERIFIED | `current_pin_codex_default_off_reasoning_matches_request_bodies` covers default, mapped, explicit null and `reasoningEffort: "none"`. |
-| Final HTTP/error retry delay in `AssistantMessage.retryAfterMs` | TODO | Source sets the field from response headers, structured errors and final error text; add direct-current error cases. |
+| Final HTTP response Retry-After and final error-text fallback in `AssistantMessage.retryAfterMs` | VERIFIED | `preserves_final_sse_http_retry_after_on_assistant_error` covers 1500 and zero; `does_not_keep_retry_after_from_recovered_sse_failure` proves success does not retain a stale delay; `parses_retry_delay_from_final_sse_error_message` covers text fallback; `current_pin_sse_http_error_preserves_final_retry_after` compares the 258073c32 result. |
+| Retry-After from a thrown error's `Headers` instance | TODO | UNVERIFIED — the current tests cover final HTTP `Response` headers and displayed error text, not the separate `getErrorRetryAfterMs(error)` path. |
 | SSE CR/CRLF/LF normalization and trailing frame at EOF | TODO | Captured source diff changes delimiter handling and residual EOF dispatch; prove split CRLF and unterminated final frames. |
 | WebSocket JSON-object validation, pong deadline and `websocket_liveness` details | TODO | Source rejects non-object frames and fails after an unanswered 10-second ping; prove pong success, timeout, cleanup and exact details. |
 | Pricing by the final request body's `service_tier` | VERIFIED | `current_pin_on_payload_service_tier_controls_codex_pricing` proves that `onPayload` priority controls pricing when the response says `default`; the 48-case matrix covers the SDK tier domain. |

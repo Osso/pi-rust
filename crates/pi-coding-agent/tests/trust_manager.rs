@@ -247,3 +247,28 @@ fn trust_requiring_resources_are_detected_from_project_layouts() {
         probe(&nested)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn trust_resources_check_logical_ancestors_of_symlinked_cwds() {
+    let temp = temp_dir("symlink-resources");
+    let home = temp.join("home");
+    let physical_repo = temp.join("physical/repo");
+    let logical = temp.join("logical");
+    let logical_repo = logical.join("repo");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&physical_repo).unwrap();
+    fs::create_dir_all(logical.join(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink(&physical_repo, &logical_repo).unwrap();
+
+    let probe = |cwd: &Path| trust_probe::spawn(cwd.to_str().unwrap(), home.to_str().unwrap());
+    assert!(!probe(&physical_repo));
+    assert!(probe(&logical_repo));
+
+    let user_project = home.join("project");
+    fs::create_dir_all(home.join(".agents/skills")).unwrap();
+    fs::create_dir_all(&user_project).unwrap();
+    let home_link = temp.join("home-link");
+    std::os::unix::fs::symlink(&home, &home_link).unwrap();
+    assert!(!probe(&home_link.join("project")));
+}

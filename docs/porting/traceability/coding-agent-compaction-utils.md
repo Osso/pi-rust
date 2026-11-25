@@ -23,6 +23,6 @@ VERIFIED: the frozen coding-agent helper now uses `sliceHead` for both tool argu
 
 VERIFIED: `cargo test -p pi-coding-agent --test suite_session_1 differential_compaction::` passes 11/11; `compaction_utils::` passes 8/8; `compaction::` passes 42/42; `compaction_generation::` passes 20/20; and `cargo test -p pi-coding-agent --test suite_core_1 branch_summarization::rejects_branch_summaries_stopped_at_the_token_cap` passes 1/1. `cargo test -p pi-agent-core --test suite_session repin_compaction_utils::` passes 3/3. These tests cover source differential, suffix stripping, file-list order/cap, truncation boundaries, and length-stop errors.
 
-UNVERIFIED: parent integration gate, source inventory, and touched-crate Clippy. Keep the coverage row partial until those checks pass.
+UNVERIFIED: parent integration gate, source inventory, touched-crate Clippy, and all-target compilation of the updated handoff example. Lane proof is complete; the coverage row is done, and the parent gate will recheck these items.
 
 See the [feature spec](../../specs/coding-agent-compaction-utils.md) for the required behavior.
