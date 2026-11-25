@@ -134,3 +134,6 @@ async fn times_out_after_two_seconds_without_warning() {
         "both tmux queries must time out after two seconds"
     );
 }
+
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
