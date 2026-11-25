@@ -47,6 +47,9 @@ pub fn select_config(
 ) -> Result<SelectConfigOutcome, pi_ai::request::CallbackError> {
     let theme = options.settings_manager.borrow().get_theme_setting().cloned();
     init_theme(theme.as_ref(), true).map_err(|error| error.message().clone())?;
+    crate::core::keybindings::KeybindingsManager::create(Some(&options.agent_dir))
+        .map_err(pi_ai::request::CallbackError::from)?
+        .install();
 
     let agent_dir = options.agent_dir.clone();
     let ui = TUI::with_options(terminal, None, Some(PathBuf::from(encode_node_utf8(&agent_dir))));

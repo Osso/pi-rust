@@ -98,6 +98,9 @@ fn terminal_export_args_match_frozen() {
             "--no-supervisor",
             "--no-session",
         ],
+        &["--provider", "--export-terminal"],
+        &["--model", "--export-columns"],
+        &["--", "--export-terminal", "abc", "--export-columns", "80"],
     ];
     for (id, argv) in cases.iter().enumerate() {
         let argv = argv.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
@@ -510,6 +513,17 @@ fn parse_cases() -> Vec<ParseCase> {
                 "value",
             ],
         ),
+        (28_045, "mode leaves flag-like value unconsumed", &["--mode", "--help"]),
+        (28_046, "mode with missing value", &["--mode"]),
+        (28_047, "empty model patterns", &["--models", " ,  a ,, , b ,, "]),
+        (
+            28_048,
+            "end of options",
+            &["--help", "--", "--version", "tools", "@file", "-x"],
+        ),
+        (28_049, "command after message", &["hello", "tools"]),
+        (28_050, "command after file", &["@file", "extensions"]),
+        (28_051, "command after print", &["--print", "tools"]),
     ];
 
     raw.into_iter()
@@ -618,6 +632,7 @@ fn args_json(args: &Args) -> Value {
     insert_bool(&mut output, "noExtensions", args.no_extensions);
     insert_bool(&mut output, "print", args.print);
     insert_string(&mut output, "export", &args.export);
+    insert_bool(&mut output, "terminalExport", args.terminal_export);
     insert_string(&mut output, "exportTerminal", &args.export_terminal);
     if let Some(columns) = args.export_columns {
         output.insert("exportColumns".to_owned(), json!(columns));

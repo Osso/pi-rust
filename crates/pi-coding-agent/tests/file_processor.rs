@@ -96,6 +96,29 @@ fn processes_bmp_images_from_disk_as_png_attachments() {
 }
 
 #[test]
+fn processes_at_prefixed_paths_retained_by_cli_parser() {
+    runtime().block_on(async {
+        let dir = temp_dir("at-prefix");
+        let text_path = dir.join("test.txt");
+        std::fs::write(&text_path, "Hello, world!").unwrap();
+
+        let result = process_file_arguments(
+            &[format!("@{}", text_path.display())],
+            None,
+            &JsString::from(&dir.display().to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            result.text,
+            format!("<file name=\"{}\">\nHello, world!\n</file>\n", text_path.display())
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
 fn processes_text_files_normally() {
     runtime().block_on(async {
         let dir = temp_dir("text");
