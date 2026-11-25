@@ -26,7 +26,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ### Resolved values and commands
 
-- [ ] Pass scoped environment values to command children, with scoped keys overriding inherited process values.
+- [x] Pass scoped environment values to command children, with scoped keys overriding inherited process values.
 - [x] Key command-cache entries by the command and explicit environment; cache success and failure until the cache is cleared.
 - [x] Let uncached command resolution bypass the cache while still receiving the scoped environment.
 - [x] Keep throwing resolution uncached and preserve source-specific command/environment errors.
@@ -73,7 +73,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ## Known gaps (current cycle)
 
-- [ ] Run the child-process differential that proves a scoped command value overrides the inherited process value; the other focused tests pass.
+None for the Unix-supported command path. Windows configured-shell execution remains the approved platform gap below.
 
 ## Out of scope
 

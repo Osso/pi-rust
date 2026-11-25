@@ -117,7 +117,7 @@ VERIFIED (`model-catalog-cache.ts:332–343` and `model-registry.ts:296–314, 3
 
 ## Re-pin: skip overridden provider headers (258073c32)
 
-The pinned caller resolves model headers first, then passes their keys as a skip map when it resolves provider headers. Rust already follows that order. `model_registry_lossless_config::model_headers_skip_unresolvable_provider_header_values` compares the frozen request with a provider header command that fails and a model header that overrides it. The config-value helper delta is tracked in [config-value traceability](config-value-references.md).
+The pinned caller resolves model headers first, then passes their keys as a skip map when it resolves provider headers. Rust already follows that order. VERIFIED: `model_registry_lossless_config::model_headers_skip_unresolvable_provider_header_values` passes in the four-test target and compares the frozen request with a failing provider-header command overridden by a model header. The config-value helper delta is tracked in [config-value traceability](config-value-references.md).
 
 ## Acceptance isolation (2026-10-25)
 
