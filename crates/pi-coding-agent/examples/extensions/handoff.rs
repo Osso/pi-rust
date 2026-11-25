@@ -159,6 +159,7 @@ async fn run_handoff(args: JsString, ctx: ExtensionCommandContext) -> Result<(),
                 TOOL_CALL_ARGUMENT_MAX_CHARS,
             )
         },
+        |text, max_chars| truncate_for_summary(text.clone(), max_chars),
     );
     let prompt = js_format!(
         "## Conversation History\n\n{}\n\n## User's Goal for New Thread\n\n{}",

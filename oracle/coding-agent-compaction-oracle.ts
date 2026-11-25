@@ -231,6 +231,8 @@ const handlers: Record<string, Handler> = {
 	},
 	serializeConversation: (api, request) =>
 		api.serializeConversation(request.messages),
+	stripFileOperations: (api, request) =>
+		api.stripFileOperations(request.summary),
 	fileLists: (api, request) => {
 		const fileOps = api.createFileOps() as {
 			read: Set<string>;
