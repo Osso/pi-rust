@@ -18,15 +18,21 @@ The explicitly authorized historical `532f7d12` setting restores `markdown.merma
 
 ## Re-pin removal — `9801cac58`
 
-The pinned TypeScript manager has no reminder delivery-session accessor. Rust removed `get_reminders_delivery_session_id` and its feature-specific unit/differential assertions. Unknown settings remain lossless generic data; the bidirectional fixture uses an ordinary `futureField` to test nested preservation. This does not close the settings-manager re-pin row.
+The pinned TypeScript manager has no reminder delivery-session accessor. Rust removed `get_reminders_delivery_session_id` and its feature-specific unit/differential assertions. Unknown settings remain lossless generic data; the bidirectional fixture uses an ordinary `futureField` to test nested preservation. The current-pin row closure is recorded below.
 
 ## Current status
 
 **Done at the user-observable parity bar (2026-10-25).** Successor whole-module audit covers file/memory storage, migrations, scoped clone/merge/read/write/error queues, all getters/setters and shared drain. Existing five frozen differential tests pass at parent `3672fd002` (`/tmp/settings-models-settings-differential.log`), including exact file text, stale/concurrent writers, reciprocal TS/Rust writes and queued ordering. Successful persistence algorithms and serialization remain unchanged by the successor error-only fixes. Native error REDs reproduce directory-as-settings reads during construction and queued persistence and invalid timeout text. The corrections use Node read/open errors and JS String conversion. Historical phase notes below describe earlier checkpoints, not remaining blockers. Consumers have separate coverage rows.
 
-DISCREPANCY (preserved): frozen `deepMergeSettings` promises recursive merging in its comment but merges only one object level; nested grandchildren are replaced, as the existing differential and native test assert.
+Re-pin correction: current frozen `deepMergeSettings` merges nested plain objects recursively; the earlier one-level discrepancy no longer applies.
 
-Gap: adversarial/wrong-typed JSON, numeric extremes, unsupported OS/runtime fault shapes and scheduling races follow the repository parity bar; existing lossless carriers remain intact.
+Gap: adversarial/wrong-typed JSON, numeric extremes, unsupported OS/runtime fault shapes and other scheduling races follow the repository parity bar; the absent-file creation race is directly tested below. Existing lossless carriers remain intact.
+
+## Re-pin 258073c32 closure (2026-11-25)
+
+Whole-module deltas were audited against the pinned module and changed source tests. Rust preserves the recursive global/project/override layers across reload and save; runtime overrides stay out of persistence. Approval preset selection honors higher-scope policy, sandbox getters honor runtime overrides, warning updates persist only supplied children, and non-object settings create scoped load errors. `FileSettingsStorage::with_lock` now rereads the file under lock when a writer creates it after the initial absent-file read.
+
+Behavior proof: `repinned_settings_merge_recursively_and_keep_runtime_overrides`, the three-case `higher_scope_approval_policy_replaces_a_conflicting_preset`, `non_object_settings_files_report_errors_for_both_scopes`, and `file_settings_storage_reloads_a_file_created_before_lock_acquisition`; actual loader integration `sdk_settings_overrides_survive_resource_reload_and_unrelated_save`; five `differential_settings_manager` source comparisons. Focused tests, Clippy, formatting, and inventory are recorded in the lane ledger. No new dependencies or user settings were used.
 The common-pin cache/selector deletion removed get/set_show_cache_miss_notices; historical Mermaid mode APIs were later restored as described above. [Removal classification](cache-stats.md). PackageFilter.autoload was removed in the successor persistence correction; any legacy JSON key remains ordinary unknown data.
 
 ## Exported types / lifecycle

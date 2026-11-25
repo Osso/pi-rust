@@ -257,29 +257,30 @@ impl SettingsStorage for FileSettingsStorage {
             None
         };
 
-        let current = if file_exists {
+        let read_current = || {
             // readFileSync(path, "utf-8"): invalid bytes become U+FFFD.
-            Some(
-                fs::read(path)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .map_err(|error| {
-                        SettingsFailure::new(pi_js_compat::node_fs::node_read_error(&error, source_path))
-                    })?,
-            )
-        } else {
-            None
+            fs::read(path)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .map_err(|error| SettingsFailure::new(pi_js_compat::node_fs::node_read_error(&error, source_path)))
         };
-        let next = apply(current.as_deref());
-        if let Some(next) = next {
+        let current = if file_exists { Some(read_current()?) } else { None };
+        let mut next = apply(current.as_deref());
+        if next.is_some() {
             if !dir.exists() {
                 fs::create_dir_all(&dir).map_err(|error| SettingsFailure::new(error.to_string()))?;
             }
             if release.is_none() {
                 release = Some(Self::acquire_lock_sync_with_retry(path)?);
+                if path.exists() {
+                    let current = read_current()?;
+                    next = apply(Some(&current));
+                }
             }
-            fs::write(path, next).map_err(|error| {
-                SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
-            })?;
+            if let Some(next) = next {
+                fs::write(path, next).map_err(|error| {
+                    SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
+                })?;
+            }
         }
         drop(release);
         Ok(())

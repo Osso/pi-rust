@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use pi_coding_agent::core::permissions::presets::{ApprovalPresetName, SandboxProfileName};
 use pi_coding_agent::core::settings_manager::{
-    DefaultProjectTrust, DoubleEscapeAction, Settings, SettingsManager, SettingsManagerCreateOptions, SettingsScope,
-    TreeFilterMode,
+    DefaultProjectTrust, DoubleEscapeAction, FileSettingsStorage, Settings, SettingsManager,
+    SettingsManagerCreateOptions, SettingsScope, SettingsStorage, TreeFilterMode,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -74,6 +74,40 @@ fn read_json(path: &Path) -> Value {
 
 fn settings(value: Value) -> Settings {
     JsValue::from(value).as_object().unwrap().clone()
+}
+
+#[test]
+fn file_settings_storage_reloads_a_file_created_before_lock_acquisition() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let project_dir = temp.path().join("project");
+    fs::create_dir_all(&project_dir).unwrap();
+    let agent_dir_js = JsString::from(agent_dir.to_string_lossy().as_ref());
+    let project_dir_js = JsString::from(project_dir.to_string_lossy().as_ref());
+    let mut storage = FileSettingsStorage::new(&project_dir_js, &agent_dir_js).unwrap();
+    let settings_path = agent_dir.join("settings.json");
+    let mut calls = 0;
+
+    storage
+        .with_lock(SettingsScope::Global, &mut |current| {
+            calls += 1;
+            if calls == 1 {
+                fs::create_dir_all(&agent_dir).unwrap();
+                fs::write(&settings_path, r#"{"theme":"light"}"#).unwrap();
+            }
+            let mut settings = current
+                .map(|text| serde_json::from_str(text).unwrap())
+                .unwrap_or_else(|| json!({}));
+            settings["defaultModel"] = json!("model-a");
+            Some(settings.to_string())
+        })
+        .unwrap();
+
+    assert_eq!(calls, 2, "storage must reload after the file appears");
+    assert_eq!(
+        read_json(&settings_path),
+        json!({"theme":"light","defaultModel":"model-a"})
+    );
 }
 
 #[test]
@@ -187,6 +221,7 @@ fn repinned_settings_merge_recursively_and_keep_runtime_overrides() {
     assert_eq!(merged["nested"]["child"]["shared"], JsValue::from(json!("project")));
     assert_eq!(manager.get_supervisor_model(), Some(&JsString::from("openai/override")));
     assert_eq!(manager.get_configured_sandbox_profile(), SandboxProfileName::FullAccess);
+    assert_eq!(manager.get_sandbox_profile(), SandboxProfileName::FullAccess);
     let compaction = manager.get_compaction_settings().unwrap();
     assert_eq!(compaction.threshold_tokens, Some(120000.0));
     assert_eq!(
@@ -223,11 +258,28 @@ fn removed_compaction_percentage_is_reported_on_load() {
 
 #[test]
 fn higher_scope_approval_policy_replaces_a_conflicting_preset() {
-    let workspace = Workspace::new();
-    workspace.write_global(r#"{"approvalPolicy":"auto-approve","approvalPreset":"auto-approve"}"#);
-    workspace.write_project(r#"{"approvalPolicy":"never"}"#);
-    let manager = workspace.manager();
-    assert_eq!(manager.get_approval_preset(), ApprovalPresetName::NeverAskDeny);
+    for (global, project, expected) in [
+        (
+            r#"{"approvalPreset":"never-ask-deny","approvalPolicy":"never"}"#,
+            r#"{"approvalPolicy":"auto-approve"}"#,
+            ApprovalPresetName::AutoApprove,
+        ),
+        (
+            r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+            r#"{"approvalPolicy":"never"}"#,
+            ApprovalPresetName::NeverAskDeny,
+        ),
+        (
+            r#"{"approvalPreset":"llm-approved-ask","approvalPolicy":"on-request"}"#,
+            "{}",
+            ApprovalPresetName::LlmApprovedAsk,
+        ),
+    ] {
+        let workspace = Workspace::new();
+        workspace.write_global(global);
+        workspace.write_project(project);
+        assert_eq!(workspace.manager().get_approval_preset(), expected);
+    }
 }
 
 #[test]
@@ -246,6 +298,24 @@ fn empty_and_non_object_settings_files_are_reported() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].scope, SettingsScope::Global);
     assert_eq!(errors[0].message, "Settings must be a JSON object");
+}
+
+#[test]
+fn non_object_settings_files_report_errors_for_both_scopes() {
+    let workspace = Workspace::new();
+    workspace.write_global("[]");
+    workspace.write_project("null");
+    let mut manager = workspace.manager();
+
+    let errors = manager.drain_errors();
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0].scope, SettingsScope::Global);
+    assert_eq!(errors[1].scope, SettingsScope::Project);
+    assert!(
+        errors
+            .iter()
+            .all(|error| error.message == "Settings must be a JSON object")
+    );
 }
 
 #[test]
