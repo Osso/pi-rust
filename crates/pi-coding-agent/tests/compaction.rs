@@ -74,10 +74,14 @@ fn default_assistant(text: &str) -> AgentMessage {
 }
 
 fn hidden_bash_execution(command: &str) -> AgentMessage {
+    hidden_bash_execution_with_output(command, "/tmp")
+}
+
+fn hidden_bash_execution_with_output(command: &str, output: &str) -> AgentMessage {
     let object = serde_json::from_value::<pi_js_compat::js_json::JsObject>(json!({
         "role": "bashExecution",
         "command": command,
-        "output": "/tmp",
+        "output": output,
         "exitCode": 0,
         "cancelled": false,
         "truncated": false,
@@ -278,6 +282,22 @@ fn estimates_context_from_last_non_zero_usage_anchor() {
     assert_eq!(estimate.last_usage_index, Some(1.0));
     assert!(estimate.trailing_tokens > 0.0);
     assert_eq!(estimate.tokens, 150.0 + estimate.trailing_tokens);
+}
+
+#[test]
+fn hidden_bash_output_after_the_last_usage_does_not_increase_context_tokens() {
+    let messages = vec![
+        user("Hello"),
+        assistant("Hi", usage(900.0, 100.0, 0.0, 0.0)),
+        hidden_bash_execution_with_output("cat huge.log", &"x".repeat(400_000)),
+    ];
+
+    let estimate = estimate_context_tokens(&messages);
+
+    assert_eq!(estimate.tokens, 1000.0);
+    assert_eq!(estimate.usage_tokens, 1000.0);
+    assert_eq!(estimate.trailing_tokens, 0.0);
+    assert_eq!(estimate.last_usage_index, Some(1.0));
 }
 
 #[test]
@@ -768,6 +788,36 @@ fn retains_recent_file_operations_carried_from_a_compaction() {
     );
     assert_eq!(lists.modified_files.len(), 100);
     assert_eq!(lists.modified_files.last(), Some(&JsString::from("new-edit.ts")));
+}
+
+#[test]
+fn ignores_usage_from_kept_messages_before_the_latest_compaction() {
+    let mut builder = EntryBuilder::new();
+    let first_user = builder.message(&user("first"));
+    let first_answer = builder.message(&assistant("first answer", usage(150_000.0, 100.0, 0.0, 0.0)));
+    let second_user = builder.message(&user("second"));
+    let second_answer = builder.message(&assistant("second answer", usage(160_000.0, 100.0, 0.0, 0.0)));
+    let previous_compaction = builder.compaction("Summary of the first turn", entry_id(&second_user));
+    let latest_user = builder.message(&user("hello again"));
+    let entries = vec![
+        first_user,
+        first_answer,
+        second_user,
+        second_answer,
+        previous_compaction,
+        latest_user,
+    ];
+    let settings = CompactionSettings {
+        keep_recent_messages: 1.0,
+        ..DEFAULT_COMPACTION_SETTINGS
+    };
+
+    let preparation = prepare_compaction(&entries, settings)
+        .expect("compaction preparation succeeds")
+        .expect("new messages require compaction");
+
+    assert!(preparation.tokens_before > 0.0);
+    assert!(preparation.tokens_before < 1000.0);
 }
 
 #[test]

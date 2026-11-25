@@ -2,7 +2,7 @@
 use super::differential_compaction::TsOracle;
 
 use pi_agent_core::agent::{AgentMessage, StreamFn};
-use pi_ai::types::{AssistantMessage, Model, ProviderEnv, ProviderHeaders, StopReason};
+use pi_ai::types::{AssistantContent, AssistantMessage, Model, ProviderEnv, ProviderHeaders, StopReason, ToolCall};
 use pi_coding_agent::core::compaction::branch_summarization::{GenerateBranchSummaryOptions, generate_branch_summary};
 use pi_coding_agent::core::compaction::{
     CompactionPreparation, CompactionSummaryOptions, DEFAULT_COMPACTION_SETTINGS, GenerateSummaryOptions,
@@ -10,7 +10,7 @@ use pi_coding_agent::core::compaction::{
     generate_summary, materialize_compaction_summary,
 };
 use pi_coding_agent::core::session_manager::SessionEntry;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -26,7 +26,27 @@ fn model() -> Model {
     .expect("fixture model")
 }
 fn user() -> AgentMessage {
-    serde_json::from_value(json!({"role": "user", "content": "Inspect src/lib.rs", "timestamp": 0})).unwrap()
+    user_with_text("Inspect src/lib.rs")
+}
+fn user_with_text(text: &str) -> AgentMessage {
+    serde_json::from_value(json!({"role": "user", "content": text, "timestamp": 0})).unwrap()
+}
+fn read_tool_call() -> AgentMessage {
+    let mut arguments = JsObject::new();
+    arguments.insert(JsString::from("path"), JsValue::String(JsString::from("package.json")));
+    let mut message = response("");
+    message.content = vec![AssistantContent::ToolCall(ToolCall::new("read-1", "read", arguments))];
+    AgentMessage::Assistant(Box::new(message))
+}
+fn message_entry(id: &str, parent_id: Option<&str>, message: AgentMessage) -> SessionEntry {
+    serde_json::from_value(json!({
+        "type": "message",
+        "id": id,
+        "parentId": parent_id,
+        "timestamp": "2026-01-01T00:00:00.000Z",
+        "message": message,
+    }))
+    .expect("session message entry")
 }
 fn entry() -> SessionEntry {
     serde_json::from_value(json!({"type": "message", "id": "history", "parentId": null,
@@ -143,6 +163,44 @@ async fn branch_generation_matches_frozen_result_and_instruction_truthiness() {
             &requests,
         );
     }
+}
+
+#[tokio::test]
+async fn branch_generation_matches_frozen_no_content_file_lists() {
+    let mut oracle = oracle();
+    let mut model = model();
+    model.context_window = 1_001.0;
+    let entries = vec![
+        message_entry("read", None, read_tool_call()),
+        message_entry("large", Some("read"), user_with_text(&"x".repeat(16_000))),
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stream = stream(Vec::new(), Arc::clone(&requests));
+    let result = generate_branch_summary(
+        &entries,
+        &GenerateBranchSummaryOptions {
+            model: &model,
+            api_key: Some("fixture-key".into()),
+            headers: Some(headers()),
+            env: Some(env()),
+            session_id: Some("fixture-session".into()),
+            signal: None,
+            custom_instructions: None,
+            replace_instructions: false,
+            reserve_tokens: Some(1_000.0),
+            stream_fn: Some(&stream),
+        },
+    )
+    .await;
+
+    compare(
+        &mut oracle,
+        json!({"id": 1, "module": "core/compaction/branch-summarization.ts", "operation": "generation", "kind": "branch",
+        "entries": entries, "model": model, "responses": [], "customInstructions": null,
+        "replaceInstructions": false, "sessionId": "fixture-session"}),
+        outcome(result),
+        &requests,
+    );
 }
 
 #[tokio::test]

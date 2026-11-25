@@ -248,7 +248,7 @@ pub fn format_deepseek_usage(rows: &[DeepseekRow]) -> JsString {
         .max("Balance".len());
     let provider_width = rows
         .iter()
-        .map(|row| row.provider.len())
+        .map(|row| row.provider.encode_utf16().count())
         .max()
         .unwrap_or(0)
         .max("Provider".len());
@@ -602,6 +602,42 @@ mod tests {
         assert_eq!(mapped.month.expect("monthly reset column").percent, 25.0);
         assert_eq!(mapped.week, None);
 
+        let reset = epoch_seconds("2026-12-01T00:00:00.000Z").round();
+        let daily = value(json!({"data": {
+            "limit": 100.0, "limit_remaining": 75.0, "limit_reset": "daily",
+            "effective_budget": {"resets_at": "2026-12-01T00:00:00.000Z"}
+        }}));
+        assert_eq!(
+            map_openrouter_usage(&daily, &credits),
+            DeepseekUsageData {
+                day: Some(DeepseekWindow {
+                    percent: 25.0,
+                    resets_at: Some(reset)
+                }),
+                balance: Some("$176.69".to_owned()),
+                ..DeepseekUsageData::default()
+            }
+        );
+
+        let unknown = value(json!({"data": {"limit": 100.0, "limit_remaining": 75.0, "limit_reset": null}}));
+        assert_eq!(
+            map_openrouter_usage(&unknown, &credits),
+            DeepseekUsageData {
+                balance: Some("$176.69".to_owned()),
+                ..DeepseekUsageData::default()
+            }
+        );
+
+        let epoch_zero = value(json!({"data": {
+            "limit": 100.0, "limit_remaining": 50.0,
+            "effective_budget": {"resets_at": "1970-01-01T00:00:00.000Z"}
+        }}));
+        let epoch_window = map_openrouter_usage(&epoch_zero, &credits)
+            .week
+            .expect("weekly reset column");
+        assert_eq!(epoch_window.percent, 50.0);
+        assert_eq!(epoch_window.resets_at, None);
+
         let no_limit = value(json!({"data": {"limit": 0.0, "limit_remaining": 0.0, "limit_reset": "daily"}}));
         assert_eq!(map_openrouter_usage(&no_limit, &credits).day, None);
     }
@@ -626,6 +662,21 @@ mod tests {
             Some(epoch_seconds("2026-12-04T21:58:11.000Z"))
         );
         assert_eq!(usage.balance.as_deref(), Some("$10.00"));
+    }
+
+    #[test]
+    fn formats_provider_column_width_in_utf16_units() {
+        let rows = [DeepseekRow {
+            provider: "opencode-😀".to_owned(),
+            day: None,
+            week: None,
+            month: None,
+            balance: None,
+            status: None,
+        }];
+        let table = format_deepseek_usage(&rows).to_utf8().expect("UTF-8 report");
+        assert!(table.contains("Provider     Resets Central"));
+        assert!(table.contains("opencode-😀  - | - | -"));
     }
 
     #[test]

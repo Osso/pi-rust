@@ -278,11 +278,13 @@ async function main(): Promise<void> {
 				throw new Error("dynamic provider must expose refreshModels");
 			const first = refresh(),
 				second = refresh();
+			await Promise.resolve();
 			const before = { calls, models: ids(provider.getModels()) };
 			pending().resolve(refreshed);
 			await Promise.all([first, second]);
 			const after = { calls, models: ids(provider.getModels()) };
 			const failed = refresh();
+			await Promise.resolve();
 			pending().reject(request.cause);
 			let failure;
 			try {
@@ -292,6 +294,7 @@ async function main(): Promise<void> {
 			}
 			const retained = { calls, models: ids(provider.getModels()) };
 			const retried = refresh();
+			await Promise.resolve();
 			pending().resolve(initial);
 			await retried;
 			return {
@@ -301,6 +304,26 @@ async function main(): Promise<void> {
 				retained,
 				retried: { calls, models: ids(provider.getModels()) },
 			};
+		}
+		if (request.operation === "sync_refresh_retry") {
+			let calls = 0;
+			const provider = api.createProvider(
+				input("dynamic", initial, () => {
+					calls++;
+					if (calls === 1) throw new Error("loader not ready");
+					return Promise.resolve(refreshed);
+				}),
+			);
+			const refresh = provider.refreshModels;
+			if (!refresh) throw new Error("dynamic provider must expose refreshModels");
+			let failure;
+			try {
+				await refresh();
+			} catch (error) {
+				failure = describeAbortReason(error);
+			}
+			await refresh();
+			return { calls, failure, models: ids(provider.getModels()) };
 		}
 		if (request.operation === "concurrent_all") {
 			const starts: string[] = [],

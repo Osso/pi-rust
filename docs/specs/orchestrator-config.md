@@ -3,7 +3,7 @@
 Port of frozen `packages/orchestrator/src/config.ts`. Native boundary decisions and proof scope: [Q3 proof](../porting/orchestrator-proof.md).
 
 ## What it must do
-- [x] isBunBinary, VERSION: native flag and frozen package version in differential config matrix.
+- [x] isBunBinary and `VERSION=1.0.0`, matching the pinned `packages/orchestrator/package.json`; differential config matrix.
 - [x] getOrchestratorDir; getAuthPath/getMachinePath/getInstancesPath/getSocketPath: default/empty/explicit precedence, relative dot-segment normalization and HOME-absent OS lookup: foundation + differential.
 
 ## How it works

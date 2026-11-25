@@ -9,7 +9,10 @@ async fn tool_result_persists_then_awaits_relocation_before_agent_end_and_activa
     definition.execute = Arc::new(|id, _, _, _, ctx| {
         Box::pin(async move {
             ctx.expect("runner context")
-                .relocate_after_tool_result(&id, &"/next".into())?;
+                .relocate_after_tool_result(&id, &"/next".into())?
+                .ok_or_else(|| {
+                    HandlerError::new("Tool-result working-directory changes are not available in this session mode")
+                })?;
             Ok(pi_agent_core::AgentToolResult::text("relocating"))
         })
     });

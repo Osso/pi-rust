@@ -861,6 +861,34 @@ fn provider_without_model_error_matches_pinned_cli() {
     assert!(rust.stderr.contains("--provider requires --model"));
 }
 
+#[test]
+fn startup_reports_runtime_diagnostics_before_list_and_print_dispatch() {
+    let lock = source_lock();
+    assert_matches(
+        &lock,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "--api-key",
+            "fixture",
+            "--list-models",
+        ],
+    );
+    assert_matches(
+        &lock,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "--print",
+            "--api-key",
+            "fixture",
+            "hello",
+        ],
+    );
+}
+
 /// `pi extensions` loads the first-party factories registered by `main.ts`.
 /// The inventory is sorted by path, so this proves presence and the ported gap
 /// list, not registration order (covered by `tests/main.rs`).

@@ -891,3 +891,41 @@ fn print_json_streams_session_start_and_shutdown_entries() {
         .count();
     assert_eq!(shutdown_markers, 2, "{events:#?}");
 }
+
+#[test]
+fn print_runtime_diagnostics_report_only_unreported_messages_across_rebinds() {
+    let fixture = Fixture::new();
+    let responses = json!([{"printFixture":{"rebindProbe":true}}]);
+    let initial = json!([
+        {"type":"error","message":"startup failure"},
+        {"type":"warning","message":"startup warning"},
+        {"type":"warning","message":"startup warning"}
+    ])
+    .to_string();
+    let replacement = json!([
+        {"type":"warning","message":"startup warning"},
+        {"type":"info","message":"replacement info"}
+    ])
+    .to_string();
+    let mut ts_env = fixture.ts_env("print-json", &["/print-rebind-probe"], responses.clone());
+    let mut rust_env = fixture.rust_env("print-json", &["/print-rebind-probe"], responses);
+    for env in [&mut ts_env, &mut rust_env] {
+        env.push(("PI_HARNESS_RUNTIME_DIAGNOSTICS", initial.clone()));
+        env.push(("PI_HARNESS_REPLACEMENT_DIAGNOSTICS", replacement.clone()));
+        env.push(("NO_COLOR", "1".into()));
+    }
+
+    let lock = read_source_lock();
+    verify_source_head(&lock);
+    let source = ModeHarness::spawn_typescript(&lock, PRINT_MODE_MODULE, &ts_env, Path::new(&fixture.cwd)).finish();
+    let native = ModeHarness::spawn_rust(&rust_env, Path::new(&fixture.cwd)).finish();
+
+    assert_eq!(source.1, 0, "source stderr: {}", source.2);
+    assert_eq!(native.1, 0, "native stderr: {}", native.2);
+    assert_eq!(
+        source.2,
+        "Error: startup failure\nWarning: startup warning\nreplacement info\n"
+    );
+    assert_eq!(native.2, source.2);
+    compare_outcomes(&fixture, source, native);
+}

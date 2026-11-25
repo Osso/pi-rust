@@ -236,10 +236,8 @@ async fn parses_cr_and_mixed_crlf_sse_before_eof_and_flushes_final_frame() {
     }});
     let mixed = format!("data: {created}\r\rdata: {completed}\r\n\n");
     let split = mixed.rfind('\r').expect("mixed delimiter") + 1;
-    let fetch = PendingBodyFetch::new_chunks(vec![
-        mixed.as_bytes()[..split].to_vec(),
-        mixed.as_bytes()[split..].to_vec(),
-    ]);
+    let mixed_bytes = mixed.as_bytes();
+    let fetch = PendingBodyFetch::new_chunks(vec![mixed_bytes[..split].to_vec(), mixed_bytes[split..].to_vec()]);
     let mut opts = options(fetch, Transport::Sse);
     opts.stream.request.timeout_ms = Some(250.0);
     opts.stream.request.max_retries = Some(0.0);

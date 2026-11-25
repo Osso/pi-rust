@@ -1,6 +1,6 @@
-# models.ts common-pin rewrite
+# models.ts current-pin audit
 
-Frozen `packages/ai/src/models.ts:1–451` at4f9e6f8a4; native `pi-ai/src/models.rs`. Collection implementation and consumer migration are complete; source differential matrix below covers the module's own branches. Underlying [auth-resolve](auth-resolve.md) now has direct locked-state/error/env/dispatch proof within its explicit typed exclusions; shared auth/types remains a separate partial module.
+Frozen `packages/ai/src/models.ts:1–451` at `258073c32`; native `pi-ai/src/models.rs`. Collection implementation and consumer migration are complete; source differential matrix below covers the module's own branches. Underlying [auth-resolve](auth-resolve.md) now has direct locked-state/error/env/dispatch proof within its explicit typed exclusions; shared auth/types remains a separate partial module.
 
 | Frozen surface | Native | Proof/status |
 |---|---|---|
@@ -11,6 +11,14 @@ Frozen `packages/ai/src/models.ts:1–451` at4f9e6f8a4; native `pi-ai/src/models
 | stream/complete/simple variants (:259–291) | lazy dispatch, native ModelsError carriers | all four variants for each of six source cases (24 full message results), exact provider capture/auth result; only runtime timestamps normalized after native clock-bound assertions |
 | createProvider (:299–373) | replace whole list on successful refresh, shared inflight, retry after failure, per-api dispatch | actual-source inflight call count/last-known model snapshots/success/failure/retry; replacement RED→GREEN; stream matrix + retained mixed-API native test |
 | cost/thinking/equality (:385–451) | base rates only, owned cost return, exact level filters/clamp and id/provider equality | differential_ai_runtime: five cost cases (missing/zero/positive long-cache writes, fractional/negative short component, ignored tier metadata), six thinking maps × eight requested levels, seven equality pairs (nulls, API-irrelevance, provider/ID/canonical-Unicode differences) |
+
+## Re-pin 258073c32 delta (2026-11-25)
+
+- VERIFIED: `createProvider.refreshModels` now invokes the loader through `Promise.resolve().then(refreshModels)`, so a synchronous throw cannot run `finally` before `inflightRefresh` is assigned. Rust stores the shared in-flight future after spawning the loader task; it has no synchronous-thread panic path. The typed immediate-error case rejects, retains the last list, clears in-flight state and retries on the next call.
+- VERIFIED: `models_contract::configured_provider_retries_after_immediate_loader_failure` ports the changed TS `providers.test.ts` case and passes against the pinned source. The in-flight oracle now awaits the deferred loader microtask before settling each refresh; all eight `models_contract` tests pass.
+- VERIFIED: the two `candidate !== undefined` guards in `clampThinkingLevel` are type-only under `noUncheckedIndexedAccess`. Rust iterates a fixed eight-entry enum array, so the guards have no runtime counterpart and no behavior changes.
+- VERIFIED: the whole 451-line module audit found no other runtime delta. Existing collection/auth/dispatch/cost/thinking proofs remain applicable; no fallback or new API was added.
+- Evidence: `/tmp/pi-rust-repin2/catalogs/models-contract-green3.log`.
 
 ## Required stream-acquisition propagation (2026-10-24)
 

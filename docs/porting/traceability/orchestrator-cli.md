@@ -1,14 +1,18 @@
 # Orchestrator cli
 
 Source: `packages/orchestrator/src/cli.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/cli.rs`.
-Status: **done** (realistic-input user-observable parity). [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **done** for the pinned CLI contract. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
-| printHelp; package version; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
+| printHelp; pinned package version `1.0.0`; no args/help/version/unknown/usage | actual frozen subprocess stdout/stderr/exit codes compared byte-for-byte: cli |
 | getFlagValue; list/spawn/status/stop/rpc; printResponse | first-flag semantics, default cwd and JSON request/pretty response bytes compared to frozen: cli |
 | rpcStream | frozen/native complete JSONL stdin, blank lines, unterminated EOF tail, stdout/stderr and exit 0: cli |
 | main serve and native propagated errors | Approved library run entry returns code rather than exiting; owned native/frozen subprocesses prove normal SIGINT/SIGTERM, live IPC, socket removal, and exact startup-error message/exit1. |
+
+## Re-pin audit — 258073c32
+
+The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC input. One-shot `extension_ui_response` is rejected; invalid stream frames are written to stderr and skipped. Native parser and CLI paths are updated. **VERIFIED (Node v26.11.1):** `cargo test -p pi-orchestrator --test cli` passes 5/5, including one-shot validation and invalid-stream-frame continuation; `cli_serve_process` passes 2/2 with one ignored child helper. Exact package-version output is `1.0.0`.
 
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.

@@ -1334,7 +1334,10 @@ async fn create_agent_session_wires_extension_provider_hooks() {
 
 #[tokio::test]
 async fn custom_provider_response_preserves_header_order_through_sdk_and_json() {
-    use pi_coding_agent::core::extensions::{AfterProviderResponseEvent, ExtensionContext, LoadExtensionsResult};
+    use pi_coding_agent::core::extensions::{
+        AfterProviderResponseEvent, BeforeProviderRequestEvent, BoxFuture, ExtensionContext, HandlerError,
+        LoadExtensionsResult,
+    };
     use pi_coding_agent::core::model_registry::ProviderConfigInput;
 
     let temp = tempfile::tempdir().unwrap();
@@ -1342,17 +1345,32 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
     let runtime = faux_runtime(&faux).await;
     let mut model = faux.get_model(None).unwrap();
     model.provider = "ordered-custom".to_owned();
+    let expected_model = format!("{}:{}", model.provider, model.id);
     let observed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let before_request_models = Arc::new(Mutex::new(Vec::<String>::new()));
     let extension_runtime = extensions_support::runtime();
     let extension_cwd = temp.path().display().to_string();
     let extension = {
         let observed = observed.clone();
+        let before_request_models = Arc::clone(&before_request_models);
         let model = model.clone();
         extensions_support::extension(
             &extension_runtime,
             &extension_cwd,
             "<inline:ordered-custom>",
             move |api| {
+                let before_request_models = Arc::clone(&before_request_models);
+                api.on_before_provider_request(move |event: BeforeProviderRequestEvent, _context: ExtensionContext| {
+                    let before_request_models = Arc::clone(&before_request_models);
+                    Box::pin(async move {
+                        before_request_models
+                            .lock()
+                            .unwrap()
+                            .push(format!("{}:{}", event.model.provider, event.model.id));
+                        Ok(Some(event.payload))
+                    }) as BoxFuture<'static, Result<Option<JsValue>, HandlerError>>
+                })
+                .unwrap();
                 api.register_provider(
                     "ordered-custom",
                     ProviderConfigInput {
@@ -1365,6 +1383,12 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
                         stream_simple: Some(Arc::new(|model, _context, options| {
                             let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
                             tokio::spawn(async move {
+                                let options = options.expect("SDK stream options");
+                                let on_payload =
+                                    options.stream.request.on_payload.as_ref().expect("SDK on_payload hook");
+                                on_payload(JsValue::from(json!({"fixture": true})), model.clone())
+                                    .await
+                                    .expect("before provider request hook");
                                 let response = pi_ai::types::ProviderResponse {
                                     status: 201.0,
                                     headers: [
@@ -1374,9 +1398,13 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
                                     .into_iter()
                                     .collect(),
                                 };
-                                options.unwrap().stream.request.on_response.unwrap()(response, model)
-                                    .await
-                                    .unwrap();
+                                let on_response = options
+                                    .stream
+                                    .request
+                                    .on_response
+                                    .as_ref()
+                                    .expect("SDK on_response hook");
+                                on_response(response, model).await.unwrap();
                                 let message = faux_assistant_message("ordered", FauxAssistantMessageOptions::default());
                                 sender.push(pi_ai::types::AssistantMessageEvent::Done {
                                     reason: pi_ai::types::DoneReason::Stop,
@@ -1448,6 +1476,15 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
     .await
     .unwrap();
     result.session.prompt("hi", PromptOptions::default()).await.unwrap();
+    let received_models = before_request_models.lock().unwrap().clone();
+    assert!(
+        !received_models.is_empty(),
+        "SDK must emit before_provider_request through onPayload",
+    );
+    assert!(
+        received_models.iter().all(|model| model == &expected_model),
+        "onPayload must forward the provider model to before_provider_request: {received_models:?}",
+    );
     let observed = observed.lock().unwrap();
     assert!(!observed.is_empty());
     // JSON.stringify({"z-first": ..., "a-second": ...}) in pinned TS preserves this order.

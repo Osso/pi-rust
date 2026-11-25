@@ -286,6 +286,11 @@ impl Scenario {
         self
     }
 
+    fn simple(mut self) -> Self {
+        self.simple = true;
+        self
+    }
+
     fn abort_after(mut self, chunks: usize) -> Self {
         self.abort_after_chunks = Some(chunks);
         self
@@ -1044,6 +1049,37 @@ async fn completions_empty_prompt_and_tool_result_match_literal_source_placehold
         Scenario::new(210, base, &text).context(json!({"systemPrompt":"","messages":[call,result]})),
     )
     .await;
+}
+
+#[tokio::test]
+async fn openrouter_mandatory_gemini_catalog_and_wire_match_pinned_source() {
+    let mut catalogs = TsOracle::spawn("chat-catalog-oracle.ts", "packages/ai/src/models.generated.ts");
+    let exported = catalogs.request(&json!({"id": 1}));
+    assert_eq!(exported["ok"], Value::Bool(true), "{exported}");
+    let source_models = &exported["output"]["models"]["openrouter"];
+    let text = text_events("Hi");
+    let mut scenarios = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+    for (index, id) in [
+        "google/gemini-2.5-pro",
+        "google/gemini-3.1-pro-preview",
+        "google/gemini-3.5-flash",
+        "google/gemini-4-hydrogen",
+        "google/gemini-3-flash-preview",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let native = pi_ai::providers::all::get_builtin_model("openrouter", id).expect(id);
+        assert_eq!(serde_json::to_value(native).unwrap(), source_models[id], "{id} catalog");
+        run_scenario(
+            &mut scenarios,
+            Scenario::new(230 + index as i64, source_models[id].clone(), &text).simple(),
+        )
+        .await;
+    }
 }
 
 #[tokio::test]

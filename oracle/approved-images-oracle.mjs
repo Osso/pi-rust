@@ -1,9 +1,9 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
-const module = selectApprovedModule(process.argv[2], "packages/ai/src/image-models.ts");
-const api = await import(pathToFileURL(module).href);
+const modulePath = process.argv[2];
+if (modulePath === undefined) throw new Error("image copy oracle requires a source module path");
+const api = await import(pathToFileURL(modulePath).href);
 const provider = "openrouter";
 const id = "google/gemini-2.5-flash-image";
 function probeMutation(getter) {

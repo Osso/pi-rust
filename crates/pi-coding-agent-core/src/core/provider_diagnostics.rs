@@ -617,21 +617,21 @@ mod tests {
     fn invalid_api_and_timestamps_do_not_create_records() {
         let event = error_event();
         let context = context("session-42", 1);
-        let unsupported_model = model("anthropic-messages", "anthropic", "claude");
+        let non_codex_model = model("anthropic-messages", "anthropic", "claude");
         let identity = ModelIdentity {
-            api: &unsupported_model.api,
-            provider: &unsupported_model.provider,
-            id: &unsupported_model.id,
+            api: &non_codex_model.api,
+            provider: &non_codex_model.provider,
+            id: &non_codex_model.id,
         };
         assert_eq!(serialize_error_record(&event, identity, &context).unwrap(), None);
 
         let mut invalid_timestamp = error_event();
         invalid_timestamp.timestamp = f64::NAN;
-        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let codex_model = model("openai-codex-responses", "openai-codex", "codex-model");
         let identity = ModelIdentity {
-            api: &model.api,
-            provider: &model.provider,
-            id: &model.id,
+            api: &codex_model.api,
+            provider: &codex_model.provider,
+            id: &codex_model.id,
         };
         assert_eq!(
             serialize_error_record(&invalid_timestamp, identity, &context).unwrap(),

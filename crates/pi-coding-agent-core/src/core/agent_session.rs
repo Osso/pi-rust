@@ -8284,7 +8284,7 @@ impl AgentSession {
                     tool_call_id: tool_call_id.clone(),
                     tool_name: tool_name.clone(),
                     args: args.clone(),
-                    partial_result: pi_js_compat::js_json::to_value(partial_result).expect("partial result serializes"),
+                    partial_result: partial_result.clone(),
                 });
                 runner.emit(&mut extension_event).await;
                 None
@@ -8299,7 +8299,7 @@ impl AgentSession {
                 let mut extension_event = ExtensionEvent::ToolExecutionEnd(ToolExecutionEndEvent {
                     tool_call_id: tool_call_id.clone(),
                     tool_name: tool_name.clone(),
-                    result: serde_json::to_value(result).unwrap_or(Value::Null),
+                    result: result.clone(),
                     is_error: *is_error,
                 });
                 runner.emit(&mut extension_event).await;

@@ -72,7 +72,7 @@ struct CapturedCall {
     prompt: JsString,
     max_tokens: Option<f64>,
     cache_retention: Option<pi_ai::types::CacheRetention>,
-    session_id_is_set: bool,
+    session_id: Option<JsString>,
     api_key: Option<JsString>,
 }
 
@@ -107,7 +107,7 @@ fn scripted_stream(log: Arc<Mutex<Vec<CapturedCall>>>, responses: Vec<AssistantM
                 prompt: first_user_text(&context),
                 max_tokens: options.stream.max_tokens,
                 cache_retention: options.stream.cache_retention,
-                session_id_is_set: options.stream.session_id.is_some(),
+                session_id: options.stream.session_id.clone(),
                 api_key: options.stream.request.api_key.clone(),
             });
         let message = responses
@@ -217,7 +217,7 @@ async fn materializes_native_context_and_returns_the_summary() {
     assert_eq!(calls[0].api_key.as_ref(), Some(&JsString::from("test-key")));
     assert_eq!(calls[0].max_tokens, Some(8192.0));
     assert_eq!(calls[0].cache_retention, Some(pi_ai::types::CacheRetention::None));
-    assert!(calls[0].session_id_is_set);
+    assert_eq!(calls[0].session_id, Some(JsString::from("session-abc")));
     assert!(calls[0].prompt.contains("complete plaintext continuation summary"));
     assert!(calls[0].prompt.contains("Return only the summary text"));
 }
@@ -292,6 +292,37 @@ async fn materialization_fails_without_summary_text() {
     .await
     .expect_err("empty summary must fail");
     assert_eq!(error.message(), "Compaction summary materialization returned no text");
+}
+
+#[tokio::test]
+async fn materialization_rejects_a_response_stopped_at_the_token_cap() {
+    let entry = compaction_entry(Some(native_context()));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![response(StopReason::Length, "partial summary", None)],
+    );
+
+    let error = materialize_compaction_summary(
+        &entry,
+        &model(),
+        &MaterializeCompactionSummaryOptions {
+            reserve_tokens: 16_384.0,
+            api_key: None,
+            headers: None,
+            env: None,
+            signal: None,
+            stream_fn: Some(&stream_fn),
+            session_id: None,
+        },
+    )
+    .await
+    .expect_err("truncated materialization must fail");
+
+    assert_eq!(
+        error.message(),
+        "Compaction summary materialization failed: generation hit the token cap and the summary is incomplete"
+    );
 }
 
 #[tokio::test]
@@ -543,6 +574,39 @@ async fn reports_summarization_failures_with_provider_detail() {
 }
 
 #[tokio::test]
+async fn rejects_a_summary_stopped_at_the_token_cap() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![response(StopReason::Length, "partial summary", None)],
+    );
+    let model = model();
+    let messages = vec![user("Summarize this.")];
+
+    let error = generate_summary(&GenerateSummaryOptions {
+        current_messages: &messages,
+        model: &model,
+        reserve_tokens: 2000.0,
+        api_key: None,
+        headers: None,
+        signal: None,
+        custom_instructions: None,
+        previous_summary: None,
+        thinking_level: None,
+        stream_fn: Some(&stream_fn),
+        env: None,
+        session_id: None,
+    })
+    .await
+    .expect_err("truncated summary must fail");
+
+    assert_eq!(
+        error.message(),
+        "Summarization failed: generation hit the token cap and the summary is incomplete"
+    );
+}
+
+#[tokio::test]
 async fn compacts_with_file_operations_and_source_details() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let stream_fn = scripted_stream(Arc::clone(&log), vec![response(StopReason::Stop, "Summary", None)]);
@@ -573,7 +637,10 @@ async fn compacts_with_file_operations_and_source_details() {
     assert_eq!(result.first_kept_entry_id, "kept-1");
     assert_eq!(result.tokens_before, 42_000.0);
     assert!(result.duration_ms.is_some());
-    assert!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[0].session_id_is_set);
+    assert_eq!(
+        log.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[0].session_id,
+        Some(JsString::from("session-abc"))
+    );
     let source = result.source.as_ref().expect("source");
     assert_eq!(source.r#type, CompactionSourceType::Local);
     assert_eq!(source.provider, "anthropic");
@@ -643,7 +710,7 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
             thinking_level: None,
             stream_fn: Some(&stream_fn),
             env: None,
-            session_id: None,
+            session_id: Some(JsString::from("session-abc")),
         },
     )
     .await
@@ -656,6 +723,8 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
     );
     let calls = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].session_id, Some(JsString::from("session-abc")));
+    assert_eq!(calls[1].session_id, Some(JsString::from("session-abc")));
     assert_eq!(calls[1].max_tokens, Some(1000.0));
     assert!(
         calls[1]

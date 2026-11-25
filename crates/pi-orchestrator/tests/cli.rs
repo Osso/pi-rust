@@ -11,7 +11,7 @@ fn cli_actions_preserve_first_flags_usage_and_json() {
     assert_eq!(
         parse_args(&args(&["--version"]), &JsString::from("/cwd")).unwrap(),
         CliAction::Output {
-            stdout: "0.80.3\n".into(),
+            stdout: "1.0.0\n".into(),
             stderr: JsString::from(String::new()),
             exit_code: 0
         }
@@ -97,8 +97,11 @@ async fn cli_one_shot_request_outputs_match_frozen() {
     use std::sync::Arc;
     struct Echo;
     impl IpcRequestHandler for Echo {
-        fn handle(&self, request: Value) -> pi_ai::request::BoxFuture<'_, Result<Value, JsString>> {
-            Box::pin(async move { Ok(request) })
+        fn handle(&self, mut request: Value) -> pi_ai::request::BoxFuture<'_, Result<Value, JsString>> {
+            Box::pin(async move {
+                request["ok"] = json!(true);
+                Ok(request)
+            })
         }
         fn open_rpc_stream(&self, _id: &JsString, _callback: OnMessage) -> Option<Arc<dyn RpcStream>> {
             None
@@ -193,7 +196,7 @@ async fn rpc_stream_only_forwards_complete_jsonl_stdin_lines() {
         }
         all_requests
     });
-    let input = "\u{feff}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\n\u{feff}{\"type\":\"abort\",\"id\":\"complete\"}\u{feff}\n{\"type\":\"get_state\",\"id\":\"incomplete\"}".as_bytes();
+    let input = "\u{feff}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\n[]\n\u{feff}{\"type\":\"abort\",\"id\":\"complete\"}\u{feff}\n{\"type\":\"get_state\",\"id\":\"incomplete\"}".as_bytes();
     let mut stdout = vec![];
     let mut stderr = vec![];
     assert_eq!(
@@ -231,4 +234,49 @@ async fn rpc_stream_only_forwards_complete_jsonl_stdin_lines() {
     assert_eq!(stderr, output.stderr);
     let expected = vec![json!({"type":"abort","id":"complete"})];
     assert_eq!(task.await.unwrap(), vec![expected.clone(), expected]);
+}
+
+#[tokio::test]
+async fn one_shot_rpc_validation_errors_match_frozen_cli() {
+    use pi_orchestrator::{cli::run_cli, config::Config};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("docs/porting/source-lock.json")).unwrap()).unwrap();
+    let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        dir: JsString::from(dir.path().to_str().expect("utf-8 test path")),
+    };
+
+    for command in [
+        r#"{"type":"extension_ui_response","id":"ui"}"#,
+        "[]",
+        r#"{"type":""}"#,
+        "{",
+    ] {
+        let arguments = ["rpc", "i", command];
+        let expected = tokio::process::Command::new(source.join("node_modules/.bin/tsx"))
+            .arg("--tsconfig")
+            .arg(source.join("tsconfig.json"))
+            .arg(source.join("packages/orchestrator/src/cli.ts"))
+            .args(arguments)
+            .env("PI_ORCHESTRATOR_DIR", dir.path())
+            .output()
+            .await
+            .unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_cli(
+            &args(&arguments),
+            &config.dir,
+            config.clone(),
+            tokio::io::empty(),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await;
+        assert_eq!(stdout, expected.stdout, "{command}");
+        assert_eq!(stderr, expected.stderr, "{command}");
+        assert_eq!(code, expected.status.code().unwrap(), "{command}");
+    }
 }

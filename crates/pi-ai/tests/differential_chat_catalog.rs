@@ -24,7 +24,7 @@ fn artifact_provenance_matches_actual_import_graph_and_payload_bytes() {
     let exported = source_export();
     let manifest: Value = serde_json::from_str(include_str!("../data/providers/.manifest.json")).unwrap();
     assert_eq!(manifest["sourceFiles"], exported["provenance"]);
-    assert_eq!(manifest["sourceCommit"], "4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d");
+    assert_eq!(manifest["sourceCommit"], "258073c32c31095f6c887f64585f3820893aa130");
     assert_eq!(manifest["sourceExport"], "packages/ai/src/models.generated.ts::MODELS");
     assert!(manifest.get("generatedAt").is_none());
     let payloads = manifest["files"].as_object().unwrap();
@@ -64,6 +64,26 @@ fn every_source_record_roundtrips_native_model_without_field_loss() {
 fn every_literal_value_order_and_lookup_matches_source() {
     let catalogs = source();
     let providers = catalogs.as_object().unwrap();
+    assert_eq!(providers.len(), 36);
+    assert_eq!(
+        providers
+            .values()
+            .map(|models| models.as_object().unwrap().len())
+            .sum::<usize>(),
+        1062
+    );
+    for (provider, count) in [
+        ("openai-codex", 11),
+        ("openai-codex-gc", 11),
+        ("openai-codex-team", 11),
+        ("openrouter", 271),
+    ] {
+        assert_eq!(
+            providers[provider].as_object().unwrap().len(),
+            count,
+            "{provider} count"
+        );
+    }
     assert_eq!(get_builtin_providers(), providers.keys().cloned().collect::<Vec<_>>());
     let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/data/providers")).unwrap();
     let mut names = files
