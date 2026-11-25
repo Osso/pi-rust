@@ -4,7 +4,7 @@ Verified scope: all1677locked lines of `packages/ai/src/api/openai-codex-respons
 
 ## Reference and proof boundary
 
-The Codex oracle **exclusively** selects approved delta `45794062c21480bff5520ec808584aa3090a4016`, directly parented by the common pin, from `/home/osso/.worktrees/pi-delta-codex-ws-account`. [Commit/module hash](../delta-lock.json). Frozen bytes remain unchanged. The only delta is session+String(accountId) cache identity and corresponding per-account removal/session-wide cleanup; other logic is common-pin code. The unchanged lazy wrapper in that checkout imports this same selected module. Owned-event snapshots are installed on the selected tree's actual event-stream dependency.
+The baseline Codex oracle **exclusively** selects approved delta `45794062c21480bff5520ec808584aa3090a4016`, directly parented by the common pin, from `/home/osso/.worktrees/pi-delta-codex-ws-account`. [Commit/module hash](../delta-lock.json). Frozen bytes remain unchanged. That selected delta adds session+String(accountId) cache identity and corresponding per-account removal/session-wide cleanup. Its lazy wrapper imports the same selected module, and owned-event snapshots use the selected tree's event-stream dependency. The 258073c32 re-pin changes use separate direct-current-source proofs.
 
 Runtime proofs use injected HTTP and real loopback WebSockets, never live providers. Complete requests, events, results, debug records and relevant close frames compare. Payload-spread tests additionally compare exact raw WS frame JSON. Only message clocks are zeroed; each diagnostic timestamp must lie within its invocation's captured before/after bounds. V8 stack text is omitted under the approved stack gap; every other diagnostic field compares exactly. Host/port, platform user-agent and random WebSocket handshake key use explicit placeholders. No responseId/endTurn/scratch/JSON-error masking remains.
 
@@ -40,7 +40,7 @@ Line references below name the unmodified common pin; the account delta shifts l
 | 617–740 event/API/protocol errors, status normalization, request IDs | `map_codex_event`, native error carrier | HTTP raw21case and SSE event15case matrices; WS32error/ID/status cases; terminal status21cases |
 | 752–840 streaming SSE decoding/framing/read/abort cleanup | `SseEventSource`, shared `Utf8StreamDecoder`/`js_trim` | six BOM/whitespace/data-line cases with one-byte native chunks; malformed JSON, pending body and delivered-delta abort |
 | 900–950 stats/get/reset/close/register cleanup | cache/stats stores and session-resource hook | all-account lifecycle plus real debug_close frames; source-absent lastWebsocketError casing corrected |
-| 1025–1044 idle/max-age lifecycle | per-entry expiry and acquire decision | ten-call/two-account staggered idle expiry; busy55min age test; no private cache mutation |
+| 1025–1044 idle/max-age lifecycle | per-entry expiry and acquire decision | Prior proof covers ten-call/two-account staggered idle expiry and busy55min age. The 258073c32 source reduces maximum age to45minutes; current-pin proof remains pending. |
 | 1047–1123 connect open/error/close/abort/deadline | `connect_websocket` | real handshake/connect deadline and configured overflow; no fallback |
 | 1124–1208 acquire reusable/busy/expired/fresh; release keep/discard | lease/cache lifecycle | `websocket_concurrent_busy_call_is_one_shot_and_does_not_replace_the_cached_entry`; account and idle/age matrices |
 | 1210–1253 error/close extraction | shared native-error carrier, diagnostic projection | three actual close frames before/after start: class, numeric code,1009 default reason, phase, counters exact |
@@ -81,7 +81,7 @@ Parent2026-10-24 ruling: onPayload returns JsValue. Port only operations frozen 
 | gap | Node TimeoutOverflowWarning stderr PID/stack hint | parent2026-10-24 ruling under2026-10-23 runtime-oddity policy; actual1ms overflow control flow is exact, warning is not emitted or suppressed |
 | runtime domain | browser/old-runtime OS/zstd absence; Bun proxy constructor and JS-specific Blob/view/custom-global constructor capabilities | native Linux has OS/zstd and a concrete WS implementation, not JS globals/Bun/browser execution; native binary UTF8 behavior is directly proven. Source import-capability fallbacks have no native execution path. |
 
-Direct streamSimple's former error-stream deviation is **removed**, not retained as a gap. The selected lazy adapter alone performs the required setup-error conversion. Source conversion errors no longer silently become empty continuation items; only frozen function_call_output is filtered. Unknown source-absent tool-choice/cacheRetention/recovery behavior is not retained.
+Direct streamSimple's former error-stream deviation is **removed**, not retained as a gap. The selected lazy adapter alone performs the required setup-error conversion. Source conversion errors no longer silently become empty continuation items; only frozen function_call_output is filtered. Unknown source-absent tool-choice/recovery behavior is not retained. The 258073c32 `cacheRetention: "none"` behavior is a current-source re-pin contract.
 
 ## Named old-only contracts retired
 
@@ -107,4 +107,20 @@ Native `/proc/sys/kernel/osrelease` reading remains strict. It substitutes for f
 
 VERIFIED — the new `onDiagnostic` callback, metadata-only `ProviderDiagnosticEvent`, and Codex per-attempt observer from pin `258073c32` are mapped and tested. The exact source/Rust field mapping, current-pin differential matrix, callback isolation and approved `simple-options` representation gap are recorded in [provider diagnostics traceability](openai-codex-diagnostics.md).
 
-This does not close the `openai-codex-responses.ts` coverage row. Its remaining re-pin delta still requires audit; the diagnostics slice is complete on its own.
+## Re-pin retry behavior (2026-11-24)
+
+VERIFIED — the 258073c32 source uses the shared HTTP retry/quota and Retry-After helpers. Rust now uses `utils::retry`, `utils::retry_after`, and `ProviderErrorHeaders`; its Codex-local classification and parsing duplicates are removed. VERIFIED — `onRetry.attempt` is the next 1-based attempt number for HTTP, network and WebSocket connection-limit retries, so the first retry reports `2`. The current-pin retry transcript and native HTTP/WebSocket retry tests prove the change.
+
+## Remaining 258073c32 behavior matrix
+
+| Feature | Status | Evidence / proof |
+| --- | --- | --- |
+| Metadata-only Codex diagnostics and `onDiagnostic` pass-through | VERIFIED | [Diagnostic map](openai-codex-diagnostics.md); current-pin and native tests pass. |
+| Shared retry/quota rules and next-attempt `onRetry` numbering | VERIFIED | Direct-current HTTP, network and WebSocket retry callback cases; native retry tests pass. |
+| `cacheRetention: "none"`, session/account/hosted-tool cache identity and 45-minute maximum age | TODO | Source diff captured; current Rust cache key omits hosted tools and its maximum age is 55 minutes. Add current-source and native cache-lifecycle tests. |
+| Model/caller override of default `originator` and `User-Agent` | TODO | Current source test requires both overrides; Rust currently sets defaults after caller headers. |
+| Default Off reasoning and explicit null/absent map behavior | TODO | Current source matrix covers default, mapped, null and explicit `none`; Rust currently adds reasoning only for explicit effort. |
+| Final HTTP/error retry delay in `AssistantMessage.retryAfterMs` | TODO | Source sets the field from response headers, structured errors and final error text; add direct-current error cases. |
+| SSE CR/CRLF/LF normalization and trailing frame at EOF | TODO | Captured source diff changes delimiter handling and residual EOF dispatch; prove split CRLF and unterminated final frames. |
+| WebSocket JSON-object validation, pong deadline and `websocket_liveness` details | TODO | Source rejects non-object frames and fails after an unanswered 10-second ping; prove pong success, timeout, cleanup and exact details. |
+| Pricing by the final request body's `service_tier` | TODO | Source tests cover `onPayload` setting the tier; Rust currently passes the option value to shared Responses pricing. |

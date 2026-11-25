@@ -50,15 +50,16 @@ use crate::utils::diagnostics::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
+use crate::utils::provider_retry::ProviderErrorHeaders;
 use crate::utils::random_uuid::random_uuid;
-use pi_js_compat::date::date_parse;
-use pi_js_compat::number::{js_number_value, parse_number};
+use crate::utils::retry::{is_quota_exhaustion_error_text, is_retryable_http_error};
+use crate::utils::retry_after::{DEFAULT_MAX_RETRY_DELAY_MS, get_retry_after_ms};
+use pi_js_compat::number::js_number_value;
 
 pub const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 const DEFAULT_MAX_RETRIES: f64 = 0.0;
 const BASE_DELAY_MS: f64 = 1000.0;
-const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
 const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS: f64 = 15_000.0;
 const WEBSOCKET_PING_INTERVAL_MS: u64 = 30_000;
 const REQUEST_COMPRESSION_ZSTD_LEVEL: i32 = 3;
@@ -792,10 +793,6 @@ fn delete_header(headers: &mut CodexHeaders, name: &str) -> Result<(), CodexStre
     Ok(())
 }
 
-fn header_value<'a>(headers: &'a IndexMap<String, String>, name: &str) -> Option<&'a str> {
-    headers.get(&name.to_ascii_lowercase()).map(String::as_str)
-}
-
 fn apply_provider_headers(
     headers: &mut CodexHeaders,
     additional: Option<&crate::types::ProviderHeaders>,
@@ -1094,53 +1091,12 @@ impl From<CallbackError> for CodexStreamError {
     }
 }
 
-fn is_terminal_rate_limit_error(error_text: &str) -> bool {
-    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    PATTERN
-        .get_or_init(|| {
-            regex::Regex::new(
-                "(?i)GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|insufficient_quota|out of budget|quota exceeded|billing",
-            )
-            .expect("terminal rate-limit pattern is valid")
-        })
-        .is_match(error_text)
-}
-
-fn is_retryable_error(status: u16, error_text: &str) -> bool {
-    if status == 429 && is_terminal_rate_limit_error(error_text) {
-        return false;
-    }
-    if matches!(status, 429 | 500 | 502 | 503 | 504) {
-        return true;
-    }
-    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    PATTERN
-        .get_or_init(|| {
-            regex::Regex::new("(?i)rate.?limit|overloaded|service.?unavailable|upstream.?connect|connection.?refused")
-                .expect("retryable error pattern is valid")
-        })
-        .is_match(error_text)
-}
-
 fn get_retry_after_delay_ms(headers: &IndexMap<String, String>) -> Option<f64> {
-    if let Some(retry_after_ms) = header_value(headers, "retry-after-ms") {
-        let millis = parse_number(retry_after_ms);
-        if millis.is_finite() {
-            return Some(millis.max(0.0));
-        }
+    let mut provider_headers = ProviderErrorHeaders::new();
+    for (name, value) in headers {
+        provider_headers.insert(name.as_str(), value.as_str());
     }
-
-    let retry_after = header_value(headers, "retry-after").filter(|value| !value.is_empty())?;
-    let seconds = parse_number(retry_after);
-    if seconds.is_finite() {
-        return Some((seconds * 1000.0).max(0.0));
-    }
-
-    let date = date_parse(retry_after);
-    if date.is_nan() {
-        return None;
-    }
-    Some((date - now_millis() as f64).max(0.0))
+    get_retry_after_ms(Some(&provider_headers))
 }
 
 fn cap_retry_delay_ms(delay_ms: f64, options: &OpenAICodexResponsesOptions) -> f64 {
@@ -1278,7 +1234,8 @@ async fn fetch_sse_attempt(
     if let Some(diagnostic) = diagnostic {
         diagnostic.fail_http(&error_text);
     }
-    if attempt < max_retries && is_retryable_error(response.status, &error_text) {
+    let error_text_value = JsString::from(error_text.clone());
+    if attempt < max_retries && is_retryable_http_error(f64::from(response.status), &error_text_value) {
         let delay_ms = match get_retry_after_delay_ms(&header_map) {
             Some(delay) if response.status == 429 => cap_retry_delay_ms(delay, options),
             Some(delay) => delay,
@@ -1286,7 +1243,7 @@ async fn fetch_sse_attempt(
         };
         notify_retry(
             options,
-            attempt + 1.0,
+            attempt + 2.0,
             max_retries + 1.0,
             delay_ms,
             format!("HTTP {}", response.status),
@@ -1353,11 +1310,11 @@ async fn fetch_sse_with_retries(
                     return Err(CodexStreamError::Transport("Request was aborted".into()));
                 }
                 let error = retry_error_as_native_error(error)?;
-                if attempt < max_retries && !error.message.contains("usage limit") {
+                if attempt < max_retries && !is_quota_exhaustion_error_text(&error.message) {
                     let delay_ms = BASE_DELAY_MS * 2f64.powf(attempt);
                     notify_retry(
                         options,
-                        attempt + 1.0,
+                        attempt + 2.0,
                         max_retries + 1.0,
                         delay_ms,
                         error.message.clone(),
@@ -2374,7 +2331,7 @@ async fn execute_websocket(
                     if let Some(on_retry) = &execution.options.stream.on_retry {
                         on_retry(
                             ProviderRetryEvent {
-                                attempt: 1.0,
+                                attempt: 2.0,
                                 max_attempts: None,
                                 delay_ms: None,
                                 reason: "WebSocket connection limit reached, reconnecting".into(),

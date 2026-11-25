@@ -281,7 +281,7 @@ async fn reports_sse_http_retries_through_on_retry() {
     assert_eq!(fetch.requests().len(), 2);
     let retries = retries.lock().unwrap();
     assert_eq!(retries.len(), 1);
-    assert_eq!(retries[0].attempt, 1.0);
+    assert_eq!(retries[0].attempt, 2.0);
     assert_eq!(retries[0].max_attempts, Some(2.0));
     assert_eq!(retries[0].delay_ms, Some(0.0));
     assert_eq!(retries[0].reason, "HTTP 500");
@@ -1182,7 +1182,7 @@ async fn websocket_reconnects_once_when_connection_limit_is_reached() {
     assert_eq!(server.records.connections.lock().unwrap().len(), 2);
     let retries = retries.lock().unwrap();
     assert_eq!(retries.len(), 1);
-    assert_eq!(retries[0].attempt, 1.0);
+    assert_eq!(retries[0].attempt, 2.0);
     assert_eq!(retries[0].reason, "WebSocket connection limit reached, reconnecting");
     close_openai_codex_websocket_sessions(Some(&"ws-limit".into()));
     reset_openai_codex_websocket_debug_stats(Some(&"ws-limit".into()));

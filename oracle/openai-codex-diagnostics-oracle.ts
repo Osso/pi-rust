@@ -82,6 +82,7 @@ async function drainStream(stream: AsyncIterable<unknown>): Promise<void> {
 async function runSse(api: Api, request: Request): Promise<unknown> {
 	let calls = 0;
 	const diagnostics: unknown[] = [];
+	const retries: unknown[] = [];
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = (async () => {
 		calls++;
@@ -111,9 +112,10 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 			transport: "sse",
 			maxRetries: request.maxRetries,
 			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
+			onRetry: (event: unknown) => retries.push(event),
 		});
 		await drainStream(stream);
-		return { requestCount: calls, diagnostics, result: await stream.result() };
+		return { requestCount: calls, diagnostics, retries, result: await stream.result() };
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -122,6 +124,7 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 	let connections = 0;
 	const diagnostics: unknown[] = [];
+	const retries: unknown[] = [];
 	const errors = request.errors ?? [];
 	const sessionId = request.sessionId ?? "diagnostic-session";
 	const originalWebSocket = globalThis.WebSocket;
@@ -153,9 +156,10 @@ async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 			transport: request.transport ?? "websocket",
 			sessionId,
 			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
+			onRetry: (event: unknown) => retries.push(event),
 		});
 		await drainStream(stream);
-		return { connections, diagnostics, result: await stream.result() };
+		return { connections, diagnostics, retries, result: await stream.result() };
 	} finally {
 		api.closeOpenAICodexWebSocketSessions(sessionId);
 		globalThis.WebSocket = originalWebSocket;

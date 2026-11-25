@@ -138,6 +138,16 @@ fn normalize_diagnostic_clock(mut event: Value) -> Value {
     event
 }
 
+fn normalize_common_pin_retry_attempts(mut retries: Value) -> Value {
+    for retry in retries.as_array_mut().expect("common-pin retry transcript is an array") {
+        retry
+            .as_object_mut()
+            .expect("common-pin retry event is an object")
+            .remove("attempt");
+    }
+    retries
+}
+
 fn capture_diagnostic_callback(sender: tokio::sync::mpsc::UnboundedSender<Value>) -> pi_ai::request::OnDiagnostic {
     Arc::new(move |event, _model| {
         let sender = sender.clone();
@@ -604,7 +614,11 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
             normalize_requests(&expected["output"]["requests"]),
             "status={status},response_error={response_error:?}"
         );
-        assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+        assert_eq!(
+            normalize_common_pin_retry_attempts(json!(*retries.lock().unwrap())),
+            normalize_common_pin_retry_attempts(expected["output"]["retries"].clone()),
+            "258073c32 changes retry.attempt to the next 1-based attempt",
+        );
         assert_eq!(
             json!(*responses.lock().unwrap()),
             expected["output"]["responseStatuses"]
@@ -642,6 +656,15 @@ async fn simple_stream_forwards_diagnostic_events_matching_current_source() {
     options.stream.request.max_retries = Some(1.0);
     let (diagnostics, mut received) = tokio::sync::mpsc::unbounded_channel();
     options.stream.on_diagnostic = Some(capture_diagnostic_callback(diagnostics));
+    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let recorded_retries = retries.clone();
+    options.stream.on_retry = Some(Arc::new(move |event, _model| {
+        recorded_retries
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
     let simple = pi_ai::request::SimpleStreamOptions {
         stream: options.stream,
         ..Default::default()
@@ -664,6 +687,7 @@ async fn simple_stream_forwards_diagnostic_events_matching_current_source() {
     assert_eq!(normalize_diagnostic_clock(diagnostic), expected_diagnostics[0]);
     assert!(received.try_recv().is_err());
     assert_eq!(fetch.requests().len(), 2);
+    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
     assert_eq!(result["stopReason"], json!("stop"));
     assert_eq!(events.last().unwrap()["type"], json!("done"));
 }
@@ -689,6 +713,15 @@ async fn current_pin_sse_diagnostics_classify_network_and_protocol_attempts() {
     options.stream.request.max_retries = Some(1.0);
     let (diagnostics, mut received) = tokio::sync::mpsc::unbounded_channel();
     options.stream.on_diagnostic = Some(capture_diagnostic_callback(diagnostics));
+    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let recorded_retries = retries.clone();
+    options.stream.on_retry = Some(Arc::new(move |event, _model| {
+        recorded_retries
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
     let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
 
     let actual = vec![
@@ -705,6 +738,7 @@ async fn current_pin_sse_diagnostics_classify_network_and_protocol_attempts() {
         Value::Array(actual.into_iter().map(normalize_diagnostic_clock).collect()),
         expected["output"]["diagnostics"]
     );
+    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
     assert_eq!(result["stopReason"], json!("error"));
     assert!(received.try_recv().is_err());
 }
@@ -785,6 +819,15 @@ async fn current_pin_websocket_diagnostics_match_failed_attempts_and_actual_tran
     );
     let (retry_tx, mut retry_rx) = tokio::sync::mpsc::unbounded_channel();
     retry_options.stream.on_diagnostic = Some(capture_diagnostic_callback(retry_tx));
+    let retry_callbacks = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let recorded_callbacks = retry_callbacks.clone();
+    retry_options.stream.on_retry = Some(Arc::new(move |event, _model| {
+        recorded_callbacks
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
     let retry_start = pi_ai::request::now_millis() as f64;
     let (retry_events, retry_result) = collect(stream(model(&retry_server.url), context(), retry_options)).await;
     let retry_diagnostics = vec![
@@ -804,6 +847,10 @@ async fn current_pin_websocket_diagnostics_match_failed_attempts_and_actual_tran
         assert!(diagnostic["elapsedMs"].as_f64().unwrap() >= 0.0);
     }
     assert!(retry_rx.try_recv().is_err());
+    assert_eq!(
+        json!(*retry_callbacks.lock().unwrap()),
+        expected_retry["output"]["retries"]
+    );
     assert_eq!(
         Value::Array(retry_diagnostics.into_iter().map(normalize_diagnostic_clock).collect(),),
         expected_retry["output"]["diagnostics"]
