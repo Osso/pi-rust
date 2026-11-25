@@ -313,8 +313,10 @@ fn cleanup_finally_runs_after_later_failure_and_preserves_original_clock_throw()
             assert!(artifact.exists(), "cleanup clock failure occurs before cleanup");
         }
         restore_outbox(&f, "child", 0);
-        std::fs::create_dir_all(&artifact).unwrap();
-        std::fs::write(artifact.join("output.log"), b"expired output").unwrap();
+        if throw_at == 2 {
+            // The source run deleted this row and directory; restore both before the native run.
+            assert_eq!(seed_old_artifact(&f, &mut control), artifact);
+        }
         let actual = deliver_native(&f, Some(throw_at));
         assert_eq!(actual, expected);
         assert_eq!(
