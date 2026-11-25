@@ -5,7 +5,7 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 ## What it must do
 
 - [x] Return no cooldown for errors that are not rate limits.
-- [x] Parse the first provider `try again in <number><unit>` hint. Accept milliseconds, seconds, and minutes, then round to the nearest millisecond.
+- [x] Parse the first provider `try again in <number><unit>` hint. Accept `ms`, `s`, `sec`/`secs`/`second`/`seconds`, and `m`, `min`/`mins`/`minute`/`minutes`, then round to the nearest millisecond.
 - [x] Use a 60-second default when a rate-limit error has no usable hint. Clamp usable hints to 1 second through 1 hour.
 - [x] Block automatic and background compaction until the cooldown expires.
 - [x] After three rate-limited compaction failures without a successful compaction or model selection, block automatic compaction until one of those reset events occurs.
