@@ -952,7 +952,13 @@ fn create_registered_model(
         .as_deref()
         .filter(|api| !api.is_empty())
         .or(config.api.as_deref())
-        .unwrap_or_default();
+        .ok_or_else(|| {
+            CallbackError::new(js_format!(
+                "Provider {}, model {}: no \"api\" specified.",
+                provider,
+                input.id
+            ))
+        })?;
     let base_url = input
         .base_url
         .clone()
