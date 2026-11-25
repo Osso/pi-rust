@@ -16,9 +16,7 @@ use pi_agent_core::agent::types::{
     AgentToolCall, BeforeToolCallContext, PrepareNextTurnContext, ShouldStopAfterTurnContext,
 };
 use pi_agent_core::agent::{Agent, AgentListener};
-use pi_agent_core::harness::compaction::{
-    ContextUsageEstimate, calculate_context_tokens, estimate_context_tokens, estimate_tokens,
-};
+use pi_agent_core::harness::compaction::{calculate_context_tokens, estimate_context_tokens, estimate_tokens};
 use pi_agent_core::harness::messages::{
     BashExecutionMessage, BashExecutionRole, CustomMessageContent, create_custom_message,
 };
