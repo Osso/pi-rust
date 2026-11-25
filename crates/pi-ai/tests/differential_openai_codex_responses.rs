@@ -787,6 +787,32 @@ async fn current_pin_sse_diagnostic_uses_merged_request_id_header() {
     assert!(received.try_recv().is_err());
 }
 
+#[tokio::test]
+async fn current_pin_sse_http_error_preserves_final_retry_after() {
+    let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
+    let body = r#"{"error":{"message":"permanent provider rejection"}}"#;
+    let expected = oracle.request(&json!({
+        "id": "final-http-retry-after",
+        "retryStatus": 403,
+        "retryBody": body,
+        "retryHeaders": [["retry-after-ms", "1500"]],
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+    assert_eq!(expected["output"]["result"]["retryAfterMs"], json!(1500));
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(403, body).with_header("retry-after-ms", "1500"),
+    ]);
+    let mut options = options(fetch.clone(), Transport::Sse, Some("final-http-retry-after"), None);
+    options.stream.request.max_retries = Some(0.0);
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    assert_eq!(result["stopReason"], json!("error"));
+    assert_eq!(result["retryAfterMs"], expected["output"]["result"]["retryAfterMs"]);
+    assert_eq!(fetch.requests().len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn current_pin_websocket_diagnostics_match_failed_attempts_and_actual_transport() {
     let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
