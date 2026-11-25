@@ -31,10 +31,27 @@ const empty: Edit = { oldText: "", newText: "" };
 const populated: Edit = { oldText: "before", newText: "after" };
 populated.oldText = "updated\\n旧\\0";
 populated.newText = "🙂\\r\\n";
-const appliedEmpty: AppliedEditsResult = { baseContent: "", newContent: "" };
-const appliedPopulated: AppliedEditsResult = { baseContent: "before", newContent: "after" };
+const appliedEmpty: AppliedEditsResult = {
+	baseContent: "",
+	newContent: "",
+	affectedLineGroups: [],
+};
+const affectedLineGroup = { startLine: 0, endLine: 1, editedContent: "after" };
+const appliedPopulated: AppliedEditsResult = {
+	baseContent: "before",
+	newContent: "after",
+	affectedLineGroups: [affectedLineGroup],
+};
 appliedPopulated.baseContent = "updated\\n旧\\0";
 appliedPopulated.newContent = "🙂\\r\\n";
+affectedLineGroup.startLine = 1;
+affectedLineGroup.endLine = 2;
+affectedLineGroup.editedContent = "updated";
+appliedPopulated.affectedLineGroups.push({
+	startLine: 2,
+	endLine: 3,
+	editedContent: "again",
+});
 const fuzzyEmpty: FuzzyMatchResult = {
 	found: false,
 	index: 0,
@@ -67,10 +84,36 @@ const missingOld: Edit = { newText: "new" };
 const missingNew: Edit = { oldText: "old" };
 const wrongOldType: Edit = { oldText: 42, newText: "new" };
 const excessProperty: Edit = { oldText: "old", newText: "new", extra: true };
-const missingBaseContent: AppliedEditsResult = { newContent: "new" };
-const missingNewContent: AppliedEditsResult = { baseContent: "old" };
-const wrongBaseContentType: AppliedEditsResult = { baseContent: 42, newContent: "new" };
-const appliedExcessProperty: AppliedEditsResult = { baseContent: "old", newContent: "new", extra: true };
+const missingBaseContent: AppliedEditsResult = {
+	newContent: "new",
+	affectedLineGroups: [],
+};
+const missingNewContent: AppliedEditsResult = {
+	baseContent: "old",
+	affectedLineGroups: [],
+};
+const wrongBaseContentType: AppliedEditsResult = {
+	baseContent: 42,
+	newContent: "new",
+	affectedLineGroups: [],
+};
+const appliedExcessProperty: AppliedEditsResult = {
+	baseContent: "old",
+	newContent: "new",
+	affectedLineGroups: [],
+	extra: true,
+};
+const missingAffectedLineGroups: AppliedEditsResult = {
+	baseContent: "old",
+	newContent: "new",
+};
+const wrongAffectedLineGroup: AppliedEditsResult = {
+	baseContent: "old",
+	newContent: "new",
+	affectedLineGroups: [
+		{ startLine: "zero", endLine: 1, editedContent: "replacement" },
+	],
+};
 const missingFound: FuzzyMatchResult = {
 	index: 0,
 	matchLength: 0,
@@ -138,6 +181,8 @@ void missingBaseContent;
 void missingNewContent;
 void wrongBaseContentType;
 void appliedExcessProperty;
+void missingAffectedLineGroups;
+void wrongAffectedLineGroup;
 void missingFound;
 void missingIndex;
 void missingMatchLength;
@@ -286,6 +331,63 @@ function assertRecordFields(checker, symbol, sourceFile, expected, label) {
 	}
 }
 
+function assertAppliedEditsResultFields(checker, symbol, sourceFile) {
+	const properties = checker.getDeclaredTypeOfSymbol(symbol).getProperties();
+	const expectedNames = ["baseContent", "newContent", "affectedLineGroups"];
+	const names = properties.map((property) => property.name);
+	if (names.join("\\0") !== expectedNames.join("\\0")) {
+		throw new Error(`AppliedEditsResult properties differ: ${names.join(",")}`);
+	}
+	assertRequiredWritableString(checker, properties[0], sourceFile, "AppliedEditsResult.baseContent");
+	assertRequiredWritableString(checker, properties[1], sourceFile, "AppliedEditsResult.newContent");
+
+	const affectedLineGroups = properties[2];
+	if ((affectedLineGroups.flags & ts.SymbolFlags.Optional) !== 0) {
+		throw new Error("AppliedEditsResult.affectedLineGroups must be required");
+	}
+	const declaration = affectedLineGroups.valueDeclaration ?? affectedLineGroups.declarations?.[0];
+	const modifiers = declaration?.modifiers ?? [];
+	if (modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword)) {
+		throw new Error("AppliedEditsResult.affectedLineGroups must be writable");
+	}
+	const arrayType = checker.getTypeOfSymbolAtLocation(affectedLineGroups, sourceFile);
+	if (!checker.isArrayType(arrayType)) {
+		throw new Error("AppliedEditsResult.affectedLineGroups must be an array");
+	}
+	const [groupType] = checker.getTypeArguments(arrayType);
+	if (groupType === undefined) {
+		throw new Error("AppliedEditsResult.affectedLineGroups must have an element type");
+	}
+	const groupProperties = groupType.getProperties();
+	const expectedGroupNames = ["startLine", "endLine", "editedContent"];
+	const groupNames = groupProperties.map((property) => property.name);
+	if (groupNames.join("\\0") !== expectedGroupNames.join("\\0")) {
+		throw new Error(`affectedLineGroups element properties differ: ${groupNames.join(",")}`);
+	}
+	assertRequiredWritableType(
+		checker,
+		groupProperties[0],
+		sourceFile,
+		ts.TypeFlags.NumberLike,
+		"number",
+		"AppliedEditsResult.affectedLineGroups[].startLine",
+	);
+	assertRequiredWritableType(
+		checker,
+		groupProperties[1],
+		sourceFile,
+		ts.TypeFlags.NumberLike,
+		"number",
+		"AppliedEditsResult.affectedLineGroups[].endLine",
+	);
+	assertRequiredWritableString(
+		checker,
+		groupProperties[2],
+		sourceFile,
+		"AppliedEditsResult.affectedLineGroups[].editedContent",
+	);
+}
+
 function assertFuzzyMatchResultFields(checker, symbol, sourceFile) {
 	const properties = checker.getDeclaredTypeOfSymbol(symbol).getProperties();
 	const expectedNames = ["found", "index", "matchLength", "usedFuzzyMatch", "contentForReplacement"];
@@ -317,7 +419,7 @@ function proveExports(checker, editModuleFile, toolsIndexFile, packageIndexFile)
 	const appliedSymbol = resolveAppliedEditsResultTarget(checker, editModuleFile);
 	const fuzzySymbol = resolveFuzzyMatchResultTarget(checker, editModuleFile);
 	assertRecordFields(checker, editSymbol, editModuleFile, ["oldText", "newText"], "Edit");
-	assertRecordFields(checker, appliedSymbol, editModuleFile, ["baseContent", "newContent"], "AppliedEditsResult");
+	assertAppliedEditsResultFields(checker, appliedSymbol, editModuleFile);
 	assertFuzzyMatchResultFields(checker, fuzzySymbol, editModuleFile);
 	const toolsExports = moduleExports(checker, toolsIndexFile, "coding-agent core/tools index");
 	const packageExports = moduleExports(checker, packageIndexFile, "coding-agent package index");
@@ -376,6 +478,8 @@ function invalidDiagnosticExpectations() {
 		{ code: 2741, text: "missingNewContent" },
 		{ code: 2322, text: "baseContent" },
 		{ code: 2353, text: "extra" },
+		{ code: 2741, text: "missingAffectedLineGroups" },
+		{ code: 2322, text: "startLine" },
 		{ code: 2741, text: "missingFound" },
 		{ code: 2741, text: "missingIndex" },
 		{ code: 2741, text: "missingMatchLength" },
@@ -446,7 +550,7 @@ try {
 	proveValidFixture(options);
 	proveInvalidFixture(options);
 	console.log("Edit fixtures: 2 valid direct-module assignments, 4 invalid diagnostics");
-	console.log("AppliedEditsResult fixtures: 2 valid direct-module assignments, 4 invalid diagnostics");
+	console.log("AppliedEditsResult fixtures: 2 valid direct-module assignments, 6 invalid diagnostics");
 	console.log("FuzzyMatchResult fixtures: 2 valid direct-module assignments, 9 invalid diagnostics");
 	console.log("Edit export: direct edit-diff module only");
 	console.log("Edit properties: oldText, newText; required, writable strings");

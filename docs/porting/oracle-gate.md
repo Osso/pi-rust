@@ -4,6 +4,8 @@
 
 [Source lock](source-lock.json): `258073c32c31095f6c887f64585f3820893aa130`, read-only `/home/osso/.worktrees/pi-rust-source-258073c32`. Frozen runtime and type proofs use these exact unmodified bytes. Explicit approved module deltas use the separate [delta lock](delta-lock.json) below; they do not retarget this common pin. The model catalog is tracked `packages/ai/src/models.generated.ts`; no generated provider JSON snapshot, supplement, network refresh or second source checkout is needed. Old approvals are to re-validate against this pin.
 
+VERIFIED (pinned commit `258073c32c31095f6c887f64585f3820893aa130`, `/home/osso/.worktrees/pi-rust-source-258073c32/packages/coding-agent/src/core/tools/edit-diff.ts:63,306-310`): `AppliedEditsResult` has required `affectedLineGroups: AffectedLineGroup[]`, whose elements have `startLine: number`, `endLine: number` and `editedContent: string`; `/home/osso/.worktrees/pi-rust-repin2-oracle-gate/oracle/edit-record-typecheck.mjs` asserts this exact shape.
+
 `oracle/typecheck-reference.mjs` verifies frozen HEAD, clean source, compiler/tsconfig availability, tracked catalog identity and exact catalog bytes. `setup` only validates; it never clones, patches, installs or mutates source. Missing or mismatched inputs fail without alternate-source fallback. Runtime fixture preparation verifies that type and runtime selections are identical and leaves the fixture unchanged. No source transformation exists, so emitted-JavaScript identity is trivial: type/runtime import the same files. Historical patched-source transpile comparisons are no longer applicable.
 
 ## Retired patch and need assessment
