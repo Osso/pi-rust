@@ -1,7 +1,7 @@
 # resource-loader.ts → core::resource_loader
 
 Frozen baseline `4f9e6f8a4`, 1191 lines; re-pin `258073c32`, 1228 lines. Native: `crates/pi-coding-agent-tools/src/core/resource_loader.rs`.
-Whole-module audit closed 2026-10-25. Current commands, revisions and results: [extension API proof](../ext-api-repin-proof.md). Re-pin scope behavior is tracked in [rules-scope](rules-scope.md).
+Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is audited below; new behavioral tests are pending the integration gate. Contract: [coding-agent resource-loader spec](../../specs/coding-agent-resource-loader.md). Current commands and prior results: [extension API proof](../ext-api-repin-proof.md). Re-pin scope behavior is tracked in [rules-scope](rules-scope.md).
 
 ## Exported contracts
 
@@ -11,26 +11,43 @@ Whole-module audit closed 2026-10-25. Current commands, revisions and results: [
 | ResourceExtensionPaths | ResourceExtensionPaths / ExtendedResourcePath | extend-resource paths, metadata and invalid-path differential |
 | ResourceLoaderReloadOptions | ResolveProjectTrust callback | trust bootstrap behavioral cases |
 | ResourceLoader | ResourceLoader trait | default/static getters, reload and extend tests |
-| loadProjectContextFiles | load_project_context_files | actual frozen 8-tree context differential, directory warnings and root-error differential |
-| loadRulesFilesFromDir / loadRulesFromDir | same snake-case functions | actual frozen rule differential, locale sorting, empty files, EISDIR failure |
+| loadProjectContextFiles | load_project_context_files | actual frozen 8-tree context differential; regular-file candidates, silent missing paths, stat/read warnings, and pre-read global-memory exclusion are tracked in the re-pin audit below |
+| loadRulesFilesFromDir / loadRulesFromDir | same snake-case functions | actual frozen rule differential; UTF-16 code-unit order, regular-file filtering, empty files, and broken-link/directory skip are tracked in the re-pin audit below |
 | RulesScope | `core::rules_scope::RulesScope` | shared/Main/SubAgent/Supervisor selection and trusted-project rules; [scope trace](rules-scope.md) |
 | DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and 25 focused resource-loader behavioral tests |
 | InlineExtension | native factory/name representation | factory failures, disabled inline IDs, conflict and trust tests |
+
+## Re-pin delta audit (`4f9e6f8a4` → `258073c32`)
+
+| Source behavior change | Rust mapping | Evidence |
+| --- | --- | --- |
+| Context candidates are statted and only regular files are read; ENOENT/ENOTDIR stay silent, other stat/read/realpath errors warn. | `load_context_files_from_dir`, `read_context_file` | `startup_skips_directory_context_candidates_without_warning` and `startup_warns_when_context_candidate_stat_is_denied` added. |
+| A project memory path that canonicalizes to global memory is skipped before reading. | `append_project_context_files` | `startup_does_not_read_global_memory_through_a_project_symlink` added; existing context fixtures assert output and ordering. |
+| Rule discovery filters `.md` entries to regular files and sorts by JavaScript UTF-16 code units instead of locale collation. | `read_rule_file_names` | `rule_files_use_code_unit_order_and_skip_non_files` added, including a file symlink, directory, and broken symlink. |
+| Rules use `RULES_SCOPE_DIRECTORIES` for global and trusted-project scope directories. | `load_rule_scope_files` | Existing shared/Main/SubAgent/Supervisor fixtures. |
+| Resolved package metadata remains on loader state for later `extendResources` updates. | `ResourceLoaderState::resource_metadata_by_path` | Existing `extend_resources_loads_skills_and_prompts_with_metadata` behavior. |
+| Package paths named `pi-claude-bridge` are filtered only when an explicit `<first-party:claude-bridge>` inline factory is active. | `filter_bundled_bridge_package_paths` in both normal and project-trust loading | `bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_phases` added. Rust's native bridge is registered as hidden `<native:pi-claude-bridge>`; without the first-party inline path, configured package paths continue to select that native port (`native_settings_packages_resolve_manifest_entries_to_native_identity`). |
+| Final extension order reapplies first-party flag defaults after pre-trust loading. | `load_final_extension_set` | Existing `final_extension_order_reapplies_project_flag_defaults_after_pre_trust_load` behavior. |
+| Prompt-template load warnings precede prompt-name collision diagnostics. | `update_prompts_from_paths` | `prompt_load_warnings_precede_collision_diagnostics` added. |
+| Append-prompt discovery is called once when no explicit source is set. | `load_system_prompts_into` | One discovery call is visible in the native control flow; this is a behavior-preserving read-count fix, not a separate output contract. |
+| Imports, the `RulesScope` type move, and option-comment edits do not change runtime behavior. | N/A | Source-diff audit. |
+
+**UNVERIFIED:** the new regression tests are added but have not run; do not close this re-pin row until the integration gate passes.
 
 ## Branch audit
 
 | Frozen branch / private methods | Native mapping | Proof |
 | --- | --- | --- |
 | resolvePromptInput: absent/literal/file/read failure | resolve_prompt_input | literal/file tests; exact stderr FORCE_COLOR=0/1 differential |
-| loadContextFilesFromDir / loadInstructionContextFilesFromDirs | same snake-case helpers | AGENTS family suppresses CLAUDE family globally; all uppercase/local variants; directories warn; no override-file branch |
+| loadContextFilesFromDir / loadInstructionContextFilesFromDirs | same snake-case helpers | AGENTS family suppresses CLAUDE family globally; all uppercase/local variants; directory candidates are ignored; missing candidates stay silent and other filesystem errors warn; no override-file branch |
 | appendUniqueContextFiles / listAncestorDirs | same helpers | realpath dedupe, root-to-leaf order and memory symlink fixtures |
-| global memory exclusion | load_project_context_files | global/project memory fixture trees |
+| global memory exclusion | `append_project_context_files` | canonical-path check before read, including project-memory symlinks to global memory |
 | constructor normalization and dependency creation | fallible new | eight frozen/native constructor/caller identity cases; owning constructor proof linked below |
 | getters | ResourceLoader trait methods | empty state, successful reload, retained partial state, native text tests |
 | extendResources / normalizeExtensionPaths / mergePaths | extend_resources and helpers | metadata normalization, reentrant getters, canonical first-wins merge and path errors |
 | loadProjectTrustExtensions / loadCurrentExtensionSet | same snake-case methods | forced-untrusted bootstrap, CLI/noExtensions and inline factory tests |
 | reload package/CLI paths and enabled metadata | resolve_resource_sets | project-first collisions, no-resource switches and explicit additional paths |
-| loadFinalExtensionSet / resolveExtensionLoadPath | same snake-case methods | pre-trust runtime reuse, failure-path reconciliation and disabled inline filtering |
+| loadFinalExtensionSet / resolveExtensionLoadPath / filterBundledBridgePackagePaths | same snake-case methods | pre-trust runtime reuse, failure-path reconciliation, disabled inline filtering, and exact bundled-bridge package filtering |
 | applyExtensionSourceInfo / findSourceInfoForPath / getDefaultSourceInfoForPath / isUnderPath | same helpers | package/extension prefix metadata, synthetic paths and ordinary local roots |
 | mapSkillPath | map_skill_path | auto/package SKILL.md selection and explicit skill fixtures |
 | updateSkillsFromPaths / updatePromptsFromPaths | same snake-case methods | overrides, source metadata, retained stage publication, and prompt-load warning diagnostics before collision diagnostics |
@@ -50,15 +67,15 @@ The successor audit reproduced the remaining realistic defects before code chang
 
 - Append prompt callbacks saw the previous system prompt. RED `/tmp/ext-api3-resource-prompt-red.log`; publish the existing state before append source/override processing, with no callback under a lock.
 - Direct additional themes had no default source metadata. RED `/tmp/ext-api3-resource-theme-red.log`; preserve source precedence and fill the missing local default branch.
-- Directory traversal used filesystem order instead of Node readdir's raw-byte name order. RED `/tmp/ext-api3-theme-order-red2.log` proves visible theme order; `/tmp/ext-api3-rule-order-red.log` proves stable locale ties for composed/decomposed filenames. The real trust-bootstrap differential also proves single loading of successful and failed pre-trust factories; its package-manager helper correction is parent-approved.
+- Theme traversal used filesystem order instead of Node readdir's raw-byte name order; the earlier theme-order proof remains applicable. The `258073c32` source separately changes rule filenames from locale collation to JavaScript code-unit order, now asserted by `rule_files_use_code_unit_order_and_skip_non_files`. The real trust-bootstrap differential also proves single loading of successful and failed pre-trust factories; its package-manager helper correction is parent-approved.
 
-Earlier fixes are renewed by the current focused tests: extension/skill/prompt/theme/context stage publication; rule-read failure retaining earlier changes; extend-resource callback deadlock; path/metadata errors; colored Node warning text; directory candidates; old-only prompt-source getters and AGENTS.override/worktree-shadow behavior removed. No old-only behavior remains in this module.
+The common-pin closure previously rechecked extension/skill/prompt/theme/context stage publication, rule-read failure retention, extend-resource reentrancy, path/metadata errors, warning text, directory candidates, and removed old-only prompt/context behavior. Those results remain historical evidence; they do not verify the current re-pin tests.
 
-Current focused results for `lossless_resource_loader`, 25 `resource_loader` behaviors (including shared/Main/SubAgent/Supervisor scope selection), and two frozen rule/context parents are recorded in the closure proof. The single ignored warning probe is invoked by its parent, not skipped coverage.
+Prior common-pin results for `lossless_resource_loader`, the resource-loader behavior suite, and frozen rule/context parents remain in the closure proof. New re-pin regression tests are not yet verified; the parent will run the independent integration gate once.
 
 ## Representation and gaps
 
-- Rust-native extensions and static factory registration replace jiti loading/caching, as approved in AGENTS.md. Getters return owned snapshots; live extension handles remain shared where frozen consumers require them.
+- Rust-native extensions and static factory registration replace jiti loading/caching, as approved in AGENTS.md. The bundled filter is keyed to an explicit `<first-party:claude-bridge>` inline path; the registered `<native:pi-claude-bridge>` identity remains a path-selected native port and does not activate that filter by itself. Getters return owned snapshots; live extension handles remain shared where frozen consumers require them.
 - Typed native Skill/PromptTemplate values always carry source info; erased JS optional/union aliases need no additional native carrier.
 - Gap: adversarial shapes, exceptional filesystem failures/races, runtime oddities and numeric extremes are outside the current parity bar; ordinary read/path diagnostics remain exact.
 

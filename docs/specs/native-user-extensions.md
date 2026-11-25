@@ -11,3 +11,14 @@ Rust loads registered native ports through existing settings extension paths, pa
 
 - The `pi` binary passes the native-port registry to every resource loader it builds (startup and project-trust bootstrap), so settings `packages` and auto-discovered extension files select native ports. Proof: `native_user_extensions_process` real-startup test (RED reproduced the user-reported invalid-factory errors).
 - regex-replace OS I/O failures (temp dir create/write/remove) report native error text, not Node's: OS-fault gap.
+
+## Bundled Claude bridge coexistence
+
+- [ ] When an explicit inline factory has path `<first-party:claude-bridge>`, omit extension paths whose nearest package manifest has the exact name `pi-claude-bridge`; keep unrelated extension paths.
+- [ ] Without that inline factory, a configured package path with that manifest name can select the hidden native `<native:pi-claude-bridge>` factory. The native ID does not itself activate the bundled-package filter.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`: `native_settings_packages_resolve_manifest_entries_to_native_identity`.
+- `crates/pi-coding-agent/tests/resource_loader.rs`: `bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_phases`.
+- `crates/pi-coding-agent/tests/native_user_extensions_process.rs`: `startup_resolves_native_ports_from_user_package_and_extension_paths`.

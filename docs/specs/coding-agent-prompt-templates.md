@@ -7,6 +7,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - [x] Keep quoted empty arguments; escape only a matching quote inside a quoted argument; keep apostrophes inside words; treat unmatched opening quotes as text.
 - [x] Support `${@:-default}` and `${ARGUMENTS:-default}` using the joined argument list, with the default when that list is empty.
 - [x] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.
+- [ ] In resource-loader output, prompt-load warnings precede name-collision diagnostics.
 - [x] Use string-valued `description` and `argument-hint` frontmatter fields; use the first non-empty body line when `description` is not a string, and omit a non-string hint.
 
 ## How it works
@@ -19,7 +20,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - `crates/pi-coding-agent-tools/src/core/prompt_templates.rs` — argument parsing, substitution, template loading, and diagnostics.
 - `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — prompt diagnostic merge.
 - `crates/pi-coding-agent/tests/prompt_templates.rs` — native parser and substitution tests.
-- `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic and sibling-loading test.
+- `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic, sibling-loading, and warning-before-collision tests.
 - `crates/pi-coding-agent/tests/differential_prompt_templates/mod.rs` — pinned-source parser, substitution, expansion, and load comparisons.
 - `oracle/coding-agent-prompt-templates-oracle.ts` — pinned-source adapter.
 
@@ -31,7 +32,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 
 ## Known gaps (current cycle)
 
-None in the prompt-template module beyond the approved YAML parser-message difference listed below.
+- [ ] Verify resource-loader warning-before-collision ordering at the integration gate; see the [loader trace](../porting/traceability/resource-loader.md).
 
 ## Out of scope
 
