@@ -39,6 +39,15 @@ fn compare_parse_args(oracle: &mut oracle::TsOracle) {
         "label-2\n\nHere is some description #2.",
         "a\n\n\tb  c",
         "\"quoted \\\"text\\\"\"",
+        r#"'it\'s here' next"#,
+        r#""C:\dir\file" '\\server\share'"#,
+        r#""it's" 'a\"b'"#,
+        r#"say \"hi"#,
+        r#"'tis the season"#,
+        r#"say "hello world"#,
+        "a '",
+        r#""abc\""#,
+        r#""it's" 'x"#,
         "a b c   ",
         "   a b c",
     ];
@@ -184,6 +193,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
     let global_prompts = agent_dir.join("prompts");
     let project_prompts = cwd.join(".pi").join("prompts");
     let explicit = temp.path().join("explicit");
+    let diagnostic_prompts = temp.path().join("diagnostics");
 
     write_template(
         &global_prompts,
@@ -214,6 +224,12 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
         "---\ndescription: Single explicit file\n---\nSingle body $1",
     )
     .unwrap();
+    write_template(
+        &diagnostic_prompts,
+        "invalid",
+        "---\ndescription: Broken: unquoted colon\n---\nDo something.\n",
+    );
+    write_template(&diagnostic_prompts, "valid", "Valid prompt content.");
 
     let cases: Vec<(Vec<String>, bool)> = vec![
         (Vec::new(), true),
@@ -226,6 +242,7 @@ fn compare_load(oracle: &mut oracle::TsOracle) {
             ],
             true,
         ),
+        (vec![diagnostic_prompts.to_string_lossy().into_owned()], false),
     ];
 
     for (index, (prompt_paths, include_defaults)) in cases.iter().enumerate() {

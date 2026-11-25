@@ -33,7 +33,7 @@ Whole-module audit closed 2026-10-25. Current commands, revisions and results: [
 | loadFinalExtensionSet / resolveExtensionLoadPath | same snake-case methods | pre-trust runtime reuse, failure-path reconciliation and disabled inline filtering |
 | applyExtensionSourceInfo / findSourceInfoForPath / getDefaultSourceInfoForPath / isUnderPath | same helpers | package/extension prefix metadata, synthetic paths and ordinary local roots |
 | mapSkillPath | map_skill_path | auto/package SKILL.md selection and explicit skill fixtures |
-| updateSkillsFromPaths / updatePromptsFromPaths | same snake-case methods | overrides, source metadata and retained stage publication |
+| updateSkillsFromPaths / updatePromptsFromPaths | same snake-case methods | overrides, source metadata, retained stage publication, and prompt-load warning diagnostics before collision diagnostics |
 | updateThemesFromPaths | same method | valid additional-theme default source metadata differential; package/extension/existing/default precedence |
 | loadThemes / loadThemesFromDir / loadThemeFromFile | same methods | file/directory/symlink theme discovery, warning/collision paths and overridden themes |
 | dedupePrompts / dedupeThemes | same helpers | first-wins names and exact collision diagnostics |

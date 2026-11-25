@@ -1253,13 +1253,17 @@ impl DefaultResourceLoader {
         let mut prompts_result = if self.no_prompt_templates && prompt_paths.is_empty() {
             LoadedPrompts::default()
         } else {
-            let all_prompts = load_prompt_templates(&LoadPromptTemplatesOptions {
+            let loaded = load_prompt_templates(&LoadPromptTemplatesOptions {
                 cwd: self.cwd.clone(),
                 agent_dir: self.agent_dir.clone(),
                 prompt_paths: prompt_paths.to_vec(),
                 include_defaults: false,
             })?;
-            dedupe_prompts(all_prompts)
+            let deduped = dedupe_prompts(loaded.templates);
+            LoadedPrompts {
+                prompts: deduped.prompts,
+                diagnostics: loaded.diagnostics.into_iter().chain(deduped.diagnostics).collect(),
+            }
         };
         if let Some(override_fn) = &self.prompts_override {
             prompts_result = override_fn(prompts_result);

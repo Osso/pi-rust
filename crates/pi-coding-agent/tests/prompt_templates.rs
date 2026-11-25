@@ -23,13 +23,49 @@ fn template(name: &str, content: &str) -> PromptTemplate {
 }
 
 #[test]
-fn parses_quoted_arguments_and_drops_empty_quotes() {
+fn parses_quotes_empty_arguments_and_unclosed_quotes() {
     assert_eq!(parse_command_args("a b c"), vec!["a", "b", "c"]);
     assert_eq!(parse_command_args("\"first arg\" second"), vec!["first arg", "second"]);
     assert_eq!(parse_command_args("'first arg' second"), vec!["first arg", "second"]);
-    assert_eq!(parse_command_args("\"\" \" \""), vec![" "]);
+    assert_eq!(parse_command_args("\"\" \" \""), vec!["", " "]);
     assert_eq!(parse_command_args("a\n\n\tb  c"), vec!["a", "b", "c"]);
+    assert_eq!(
+        parse_command_args("why doesn't the user's cache work"),
+        vec!["why", "doesn't", "the", "user's", "cache", "work"]
+    );
+    assert_eq!(parse_command_args(r#""quoted \"text\"""#), vec!["quoted \"text\""]);
+    assert_eq!(parse_command_args(r#"'it\'s here' next"#), vec!["it's here", "next"]);
+    assert_eq!(
+        parse_command_args(r#""C:\dir\file" '\\server\share'"#),
+        vec![r#"C:\dir\file"#, r#"\\server\share"#]
+    );
+    assert_eq!(parse_command_args(r#""it's" 'a\"b'"#), vec!["it's", r#"a\"b"#]);
+    assert_eq!(parse_command_args(r#"say \"hi"#), vec!["say", r#"\"hi"#]);
+    assert_eq!(parse_command_args(r#"'tis the season"#), vec!["'tis", "the", "season"]);
+    assert_eq!(
+        parse_command_args(r#"say "hello world"#),
+        vec!["say", "\"hello", "world"]
+    );
+    assert_eq!(parse_command_args("a '"), vec!["a", "'"]);
+    assert_eq!(parse_command_args(r#""abc\""#), vec![r#""abc\""#]);
+    assert_eq!(parse_command_args(r#""it's" 'x"#), vec!["it's", "'x"]);
     assert_eq!(parse_command_args(""), Vec::<String>::new());
+}
+
+#[test]
+fn substitutes_defaults_for_all_arguments() {
+    let content = JsString::from("${@:-default}\n${ARGUMENTS:-default}");
+    assert_eq!(substitute_args(&content, &[]), "default\ndefault");
+    let args = ["This", "would", "be", "the", "arguments"].map(JsString::from);
+    assert_eq!(
+        substitute_args(&content, &args),
+        "This would be the arguments\nThis would be the arguments"
+    );
+    let quoted_empty = parse_command_args(r#""" beta"#);
+    assert_eq!(
+        substitute_args(&JsString::from("${1:-none} $2"), &quoted_empty),
+        "none beta"
+    );
 }
 
 #[test]

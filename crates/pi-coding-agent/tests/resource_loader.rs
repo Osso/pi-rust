@@ -566,6 +566,51 @@ async fn literal_prompts_are_not_exposed_as_sources() {
 }
 
 #[tokio::test]
+async fn invalid_prompt_frontmatter_reports_diagnostic_and_keeps_valid_sibling() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    let prompt_dir = temp.path().join("prompts");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&prompt_dir).unwrap();
+    let invalid_path = prompt_dir.join("invalid.md");
+    std::fs::write(
+        &invalid_path,
+        "---\ndescription: Broken: unquoted colon\n---\nDo something.\n",
+    )
+    .unwrap();
+    std::fs::write(prompt_dir.join("valid.md"), "Valid prompt content.").unwrap();
+
+    let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: cwd.to_string_lossy().into_owned().into(),
+        agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+        settings_manager: Some(settings(&cwd, &agent_dir, true)),
+        additional_prompt_template_paths: vec![prompt_dir.to_string_lossy().into_owned().into()],
+        ..Default::default()
+    })
+    .unwrap();
+    resource_loader.reload().await.unwrap();
+
+    let prompts = resource_loader.get_prompts();
+    assert_eq!(
+        prompts.prompts.iter().map(|prompt| &prompt.name).collect::<Vec<_>>(),
+        [&JsString::from("valid")]
+    );
+    assert_eq!(prompts.diagnostics.len(), 1);
+    let diagnostic = &prompts.diagnostics[0];
+    assert_eq!(
+        diagnostic.diagnostic_type,
+        pi_coding_agent::core::diagnostics::ResourceDiagnosticType::Warning
+    );
+    assert_eq!(
+        diagnostic.path.as_ref(),
+        Some(&JsString::from(invalid_path.to_str().unwrap()))
+    );
+    assert!(diagnostic.message.contains("line 1"), "{diagnostic:?}");
+}
+
+#[tokio::test]
 async fn no_skills_still_loads_additional_skill_paths() {
     let temp = TempDir::new().unwrap();
     let agent_dir = temp.path().join("agent");
