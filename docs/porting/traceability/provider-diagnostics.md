@@ -12,6 +12,7 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
 | `ProviderDiagnosticInput` | Error callbacks use `ProviderDiagnosticEvent`; retry callbacks use `ProviderRetryEvent` plus the SDK timestamp/layer | Typed Rust boundary excludes wrong-typed JavaScript payloads |
 | `ProviderDiagnosticModel` | `ModelIdentity` projection of `api`, `provider`, and `id` | `retry_serialization_never_copies_the_reason_or_model_headers` |
 | `ProviderDiagnosticContext` | `ProviderDiagnosticContext { session_id: JsString, logical_request_number: u64 }` | `logical_request_numbers_are_one_based_and_independent_of_attempts` |
+| SDK `lastDiagnosticRequest` | `ProviderDiagnosticRequest { model, context }` retained by `sdk.rs` | `sdk_provider_diagnostics_session_retry_matches_frozen_sdk` |
 | `ProviderDiagnosticsLoggerOptions` | `ProviderDiagnosticsLogger::new(agent_dir, warn)` | File, permission, and warning tests |
 | `nonnegativeNumber` | `nonnegative_number` | Invalid negative/nonfinite elapsed, delay, and retry-after values are omitted |
 | `positiveInteger` | `positive_integer`, `positive_counter`, `http_status` | Zero, fractional, nonfinite, unsafe, and out-of-range values are omitted |
@@ -20,7 +21,7 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
 | `serializeRetryFields` | Retry arm of `serialize_retry_record` | Only layer, delay, and an actual fallback transport; `auto` and raw reason are omitted |
 | `serializeErrorFields` | `serialize_error_record` | Exact error field set and omission rules |
 | `serializeProviderDiagnostic` | `serialize_error_record` / `serialize_retry_record` | Codex-only API gate, safe nonnegative timestamp, exact field order and JSON number text |
-| `createProviderDiagnosticsLogger.append` | `append_error` / `append_retry` / `append_record` | Repeated append, private modes, unsupported API, contained I/O failure |
+| `createProviderDiagnosticsLogger.append` | `append_error` / `append_retry` / `append_session_retry` / `append_record` | Repeated append, private modes, unsupported API, contained I/O failure |
 
 ## Persistence and callback proof
 
@@ -40,6 +41,10 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
   preservation, provider-retry metadata without its reason, other-API omission, and unchanged
   provider errors when the log destination is blocked. The tests serialize access to the
   process-global API provider registry.
+- `sdk_provider_diagnostics_session_retry_matches_frozen_sdk` runs the pinned SDK through
+  `oracle/sdk-provider-diagnostics-oracle.ts` and compares all three normalized JSONL records in
+  both directions. It proves `retryLayer: "session"`, next-attempt values `2`/`2`, delay `0`, logical
+  request `1`, two provider calls, and preservation of the final sensitive error outside diagnostics.
 
 ## Recorded boundaries
 
@@ -48,13 +53,15 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
 - Wrong-typed or exotic JavaScript event objects are excluded by the typed Rust core API. Unknown
   fields, raw reasons, prompts, headers, stacks, and nested payloads are never copied.
 - Unix mode proof is host-verified. Windows mode behavior remains the repository's platform gap.
-- The `sdk.ts` `auto_retry_start` consumer that emits `retryLayer: "session"` is explicitly deferred
-  to the SDK row. The provider-diagnostics module and provider-retry consumer are complete.
+- The SDK owns the `auto_retry_start` subscription and latest-request state. The diagnostics module
+  owns only record serialization and append behavior; see the [SDK trace](sdk.md#re-pin-258073c32-session-retry-diagnostics).
 
 ## Evidence
 
 - `cargo test -p pi-coding-agent-core provider_diagnostics::tests`: 15 passed.
-- `cargo test -p pi-coding-agent --test sdk sdk_provider_diagnostics`: 3 passed.
+- `cargo test -p pi-coding-agent --test sdk sdk_provider_diagnostics`: 4 passed.
+- Session-retry frozen SDK comparison: 1 passed; log
+  `/tmp/pi-rust-repin2/settings-perm/session-retry-sdk-3.log`.
 - `cargo clippy -p pi-coding-agent-core --all-targets -- -D warnings`: passed.
 - `cargo clippy -p pi-coding-agent --all-targets -- -D warnings`: passed.
 - Logs: `/tmp/pi-rust-repin2/settings-perm/provider-tests-final.log`,

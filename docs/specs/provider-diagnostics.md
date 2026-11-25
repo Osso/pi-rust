@@ -22,12 +22,16 @@ Match `coding-agent/src/core/provider-diagnostics.ts` at `258073c32`.
 - [x] Preserve caller diagnostic and retry callbacks, including synchronous errors and returned
   future results. Logging must not change the provider outcome.
 - [x] Use one logical request number per SDK request, independent of provider attempt numbers.
+- [x] Record SDK session retries from the latest request model and context. The record uses
+  `retryLayer: "session"`, `attempt + 1`, `maxAttempts + 1`, and the reported delay. It excludes the
+  retry error and does not change request count or the final provider error.
 
-## Deferred consumer
+## Session retry consumer
 
-The SDK `auto_retry_start` subscription that emits `retryLayer: "session"` belongs to the separate
-`sdk.ts` porting row and remains deferred. This contract covers the diagnostics module and the
-provider-retry callback consumer.
+The SDK keeps the latest provider request model and diagnostic context. Its `auto_retry_start`
+subscription appends the session retry record through `append_session_retry`. The behavior and
+persisted records are compared with the pinned SDK in
+`sdk_provider_diagnostics_session_retry_matches_frozen_sdk`.
 
 ## Proof
 
@@ -36,3 +40,6 @@ provider-retry callback consumer.
   failures, and callback preservation.
 - SDK integration tests cover request correlation, provider retries, other APIs, and blocked log
   destinations without live providers or user state.
+- The session-retry integration test compares normalized native and pinned-SDK JSONL records. It
+  also proves two provider calls and an unchanged final error containing the original sensitive text;
+  neither the prompt nor that error is copied to diagnostics.

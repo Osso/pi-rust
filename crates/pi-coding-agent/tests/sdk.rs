@@ -591,7 +591,12 @@ fn register_diagnostics_provider(
         .expect("register diagnostics provider");
 }
 
-async fn provider_diagnostics_fixture(api: &str, provider_retry: bool, fail_log: bool) -> ProviderDiagnosticsFixture {
+async fn provider_diagnostics_fixture(
+    api: &str,
+    provider_retry: bool,
+    fail_log: bool,
+    session_retry: bool,
+) -> ProviderDiagnosticsFixture {
     let provider_guard = DIAGNOSTICS_PROVIDER_LOCK.lock().await;
     let directory = tempfile::tempdir().expect("temporary diagnostics directory");
     let cwd_path = directory.path().join("project");
@@ -613,13 +618,19 @@ async fn provider_diagnostics_fixture(api: &str, provider_retry: bool, fail_log:
     register_diagnostics_provider(&registry, &model, provider_retry, Arc::clone(&calls));
     let session_manager = SessionManager::in_memory(Some(&cwd), None).expect("diagnostics session manager");
     let session_id = session_manager.get_session_id().to_owned();
+    let settings = if session_retry {
+        serde_json::from_value(json!({"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":0}}))
+            .expect("retry settings")
+    } else {
+        Default::default()
+    };
     let session = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
         cwd: Some(cwd),
         agent_dir: Some(agent_dir.clone()),
         model: Some(model.clone()),
         model_registry: Some(registry),
         settings_manager: Some(Arc::new(Mutex::new(
-            pi_coding_agent::core::settings_manager::SettingsManager::in_memory(Default::default(), Default::default()),
+            pi_coding_agent::core::settings_manager::SettingsManager::in_memory(settings, Default::default()),
         ))),
         resource_loader: Some(StaticResourceLoader::new()),
         session_manager: Some(session_manager),
@@ -644,7 +655,7 @@ async fn provider_diagnostics_fixture(api: &str, provider_retry: bool, fail_log:
 
 #[tokio::test]
 async fn sdk_provider_diagnostics_correlate_requests_and_preserve_caller_callbacks() {
-    let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false).await;
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, false).await;
     let notifications = Arc::new(AtomicUsize::new(0));
     let notifications_for_callback = Arc::clone(&notifications);
     for _ in 0..2 {
@@ -698,7 +709,7 @@ async fn sdk_provider_diagnostics_correlate_requests_and_preserve_caller_callbac
 
 #[tokio::test]
 async fn sdk_provider_diagnostics_record_provider_retry_without_its_reason() {
-    let fixture = provider_diagnostics_fixture("openai-codex-responses", true, false).await;
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", true, false, false).await;
     let retries = Arc::new(AtomicUsize::new(0));
     let retries_for_callback = Arc::clone(&retries);
     let mut options = SimpleStreamOptions::default();
@@ -735,8 +746,60 @@ async fn sdk_provider_diagnostics_record_provider_retry_without_its_reason() {
 }
 
 #[tokio::test]
+async fn sdk_provider_diagnostics_session_retry_matches_frozen_sdk() {
+    let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, true).await;
+    let _ = fixture
+        .session
+        .prompt(DIAGNOSTICS_SENSITIVE, PromptOptions::default())
+        .await;
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    let final_error_preserved = serde_json::to_value(fixture.session.messages())
+        .expect("session messages")
+        .as_array()
+        .and_then(|messages| messages.last())
+        .is_some_and(|message| {
+            message["stopReason"] == "error"
+                && message["errorMessage"]
+                    .as_str()
+                    .is_some_and(|error| error.contains(DIAGNOSTICS_SENSITIVE))
+        });
+    assert!(final_error_preserved);
+
+    let text = std::fs::read_to_string(&fixture.file).expect("diagnostics JSONL");
+    assert!(!text.contains(DIAGNOSTICS_SENSITIVE));
+    let native_records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("diagnostic record"))
+        .collect();
+    assert_eq!(
+        native_records
+            .iter()
+            .map(|record| record["phase"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["error", "retry", "error"]
+    );
+
+    let mut oracle = oracle::TsOracle::spawn(
+        "sdk-provider-diagnostics-oracle.ts",
+        "packages/coding-agent/src/core/sdk.ts",
+    );
+    let source = oracle.request(&json!({}));
+    assert_eq!(source["calls"], 2);
+    assert_eq!(source["finalErrorContainsSensitive"], true);
+    let source_records = source["records"].as_array().expect("source records").clone();
+    let normalize = |mut records: Vec<serde_json::Value>| {
+        for record in &mut records {
+            record.as_object_mut().unwrap().remove("timestamp");
+            record.as_object_mut().unwrap().remove("sessionId");
+        }
+        records
+    };
+    assert_eq!(normalize(native_records), normalize(source_records));
+}
+
+#[tokio::test]
 async fn sdk_provider_diagnostics_skip_other_apis_and_contain_write_failures() {
-    let unsupported = provider_diagnostics_fixture("openai-completions", false, false).await;
+    let unsupported = provider_diagnostics_fixture("openai-completions", false, false, false).await;
     let stream = (unsupported.session.agent().stream_fn())(
         unsupported.model.clone(),
         Context {
@@ -752,7 +815,7 @@ async fn sdk_provider_diagnostics_skip_other_apis_and_contain_write_failures() {
     assert!(!unsupported.file.exists());
     drop(unsupported);
 
-    let blocked = provider_diagnostics_fixture("openai-codex-responses", false, true).await;
+    let blocked = provider_diagnostics_fixture("openai-codex-responses", false, true, false).await;
     let stream = (blocked.session.agent().stream_fn())(
         blocked.model.clone(),
         Context {

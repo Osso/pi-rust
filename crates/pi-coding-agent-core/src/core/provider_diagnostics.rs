@@ -23,6 +23,12 @@ type WarningSink = Arc<dyn Fn(&str) + Send + Sync>;
 type SessionRetryNotifier = Arc<dyn Fn(ProviderRetryEvent) + Send + Sync>;
 
 #[derive(Clone)]
+pub(crate) struct ProviderDiagnosticRequest {
+    pub(crate) model: Model,
+    pub(crate) context: ProviderDiagnosticContext,
+}
+
+#[derive(Clone)]
 pub(crate) struct ProviderDiagnosticContext {
     session_id: JsString,
     logical_request_number: u64,
@@ -72,6 +78,25 @@ impl ProviderDiagnosticsLogger {
             return;
         };
         self.append_record(serialize_retry_record(event, model_identity(model), context, timestamp));
+    }
+
+    pub(crate) fn append_session_retry(
+        &self,
+        request: &ProviderDiagnosticRequest,
+        attempt: u64,
+        max_attempts: u64,
+        delay_ms: f64,
+    ) {
+        let Some(timestamp) = current_timestamp_ms() else {
+            return;
+        };
+        self.append_record(serialize_session_retry_record(
+            request,
+            attempt,
+            max_attempts,
+            delay_ms,
+            timestamp,
+        ));
     }
 
     fn append_record(&self, result: Result<Option<String>, serde_json::Error>) {
@@ -303,6 +328,38 @@ fn serialize_retry_record(
     serde_json::to_string(&record).map(Some)
 }
 
+fn serialize_session_retry_record(
+    request: &ProviderDiagnosticRequest,
+    attempt: u64,
+    max_attempts: u64,
+    delay_ms: f64,
+    timestamp: f64,
+) -> Result<Option<String>, serde_json::Error> {
+    if request.model.api != PROVIDER_DIAGNOSTICS_API {
+        return Ok(None);
+    }
+    let Some(timestamp) = safe_timestamp(timestamp) else {
+        return Ok(None);
+    };
+
+    let record = ProviderDiagnosticRecord {
+        attempt: incremented_safe_integer(attempt),
+        max_attempts: incremented_safe_integer(max_attempts),
+        retry_layer: Some("session"),
+        delay_ms: nonnegative_number(delay_ms),
+        ..ProviderDiagnosticRecord::base("retry", timestamp, model_identity(&request.model), &request.context)
+    };
+    serde_json::to_string(&record).map(Some)
+}
+
+fn incremented_safe_integer(value: u64) -> Option<f64> {
+    let incremented = value.checked_add(1)?;
+    if incremented > MAX_SAFE_INTEGER as u64 {
+        return None;
+    }
+    Some(incremented as f64)
+}
+
 fn safe_timestamp(value: f64) -> Option<f64> {
     if !is_safe_integer(value) {
         return None;
@@ -475,8 +532,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        ModelIdentity, ProviderDiagnosticContext, ProviderDiagnosticsLogger, serialize_error_record,
-        serialize_retry_record, validated_identifier, validated_identifier_js, wrap_on_diagnostic, wrap_on_retry,
+        ModelIdentity, ProviderDiagnosticContext, ProviderDiagnosticRequest, ProviderDiagnosticsLogger,
+        serialize_error_record, serialize_retry_record, serialize_session_retry_record, validated_identifier,
+        validated_identifier_js, wrap_on_diagnostic, wrap_on_retry,
     };
 
     fn model(api: &str, provider: &str, id: &str) -> Model {
@@ -530,6 +588,35 @@ mod tests {
             reason: JsString::from("ignored reason"),
             fallback_transport: Some(Transport::Auto),
         }
+    }
+
+    #[test]
+    fn session_retry_uses_only_exact_safe_incremented_attempts() {
+        let retry_model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let request = ProviderDiagnosticRequest {
+            model: retry_model,
+            context: context("session-42", 7),
+        };
+        let record = |attempt, max_attempts| {
+            let line = serialize_session_retry_record(&request, attempt, max_attempts, 0.0, 1_700_000_000_124.0)
+                .expect("session retry record should serialize")
+                .expect("Codex session retry should be logged");
+            serde_json::from_str::<Value>(&line).expect("session retry record should parse")
+        };
+
+        let safe = record(1, 1);
+        assert_eq!(safe["attempt"], 2);
+        assert_eq!(safe["maxAttempts"], 2);
+        assert_eq!(safe["retryLayer"], "session");
+        assert_eq!(safe["delayMs"], 0);
+
+        let last_safe = record(super::MAX_SAFE_INTEGER as u64 - 1, super::MAX_SAFE_INTEGER as u64 - 1);
+        assert_eq!(last_safe["attempt"], super::MAX_SAFE_INTEGER as u64);
+        assert_eq!(last_safe["maxAttempts"], super::MAX_SAFE_INTEGER as u64);
+
+        let unsafe_values = record(super::MAX_SAFE_INTEGER as u64, u64::MAX);
+        assert!(unsafe_values.get("attempt").is_none());
+        assert!(unsafe_values.get("maxAttempts").is_none());
     }
 
     #[test]

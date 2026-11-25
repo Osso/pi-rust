@@ -16,7 +16,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 
 use crate::config::get_agent_dir;
 use crate::core::agent_session::{
-    AgentSession, AgentSessionConfig, MultiAgentExecutionCapability, MultiAgentRuntimeRole,
+    AgentSession, AgentSessionConfig, AgentSessionEvent, MultiAgentExecutionCapability, MultiAgentRuntimeRole,
     ToolDefinition as AgentToolDefinition, model_thinking_level, thinking_level_from_model,
 };
 use crate::core::auth_guidance::format_no_models_available_message;
@@ -27,7 +27,7 @@ use crate::core::extensions::types::{AfterProviderResponseEvent, ExtensionEvent}
 use crate::core::model_registry::{ModelRegistry, PoolMemberStream, ResolvedRequestAuth};
 use crate::core::model_resolver::{FindInitialModelOptions, find_initial_model};
 use crate::core::provider_diagnostics::{
-    ProviderDiagnosticContext, ProviderDiagnosticsLogger, wrap_on_diagnostic, wrap_on_retry,
+    ProviderDiagnosticContext, ProviderDiagnosticRequest, ProviderDiagnosticsLogger, wrap_on_diagnostic, wrap_on_retry,
 };
 use crate::core::resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
@@ -398,6 +398,7 @@ async fn create_agent_session_internal(
         eprintln!("{warning}")
     }));
     let logical_request_number = Arc::new(AtomicU64::new(0));
+    let last_diagnostic_request: Arc<Mutex<Option<ProviderDiagnosticRequest>>> = Arc::new(Mutex::new(None));
 
     let stream_model: SdkStreamModel = {
         let settings = Arc::clone(&settings);
@@ -408,6 +409,7 @@ async fn create_agent_session_internal(
         let extension_runner_ref = Arc::clone(&extension_runner_ref);
         let provider_diagnostics = Arc::clone(&provider_diagnostics);
         let logical_request_number = Arc::clone(&logical_request_number);
+        let last_diagnostic_request = Arc::clone(&last_diagnostic_request);
         Arc::new(move |model, context, mut options, member_auth| {
             let settings = Arc::clone(&settings);
             let model_registry = model_registry.clone();
@@ -417,6 +419,7 @@ async fn create_agent_session_internal(
             let extension_runner_ref = Arc::clone(&extension_runner_ref);
             let provider_diagnostics = Arc::clone(&provider_diagnostics);
             let logical_request_number = Arc::clone(&logical_request_number);
+            let last_diagnostic_request = Arc::clone(&last_diagnostic_request);
             Box::pin(async move {
                 let auth = match member_auth {
                     Some(auth) => auth,
@@ -430,6 +433,10 @@ async fn create_agent_session_internal(
                     lock(&session_manager).get_session_id().to_owned(),
                     &logical_request_number,
                 );
+                *lock(&last_diagnostic_request) = Some(ProviderDiagnosticRequest {
+                    model: model.clone(),
+                    context: diagnostic_context.clone(),
+                });
                 options.stream.on_diagnostic = Some(wrap_on_diagnostic(
                     Arc::clone(&provider_diagnostics),
                     diagnostic_context.clone(),
@@ -646,6 +653,17 @@ async fn create_agent_session_internal(
         session_start_event: options.session_start_event,
     })
     .map_err(pi_ai::request::CallbackError::from)?;
+    let session_diagnostics = Arc::clone(&provider_diagnostics);
+    let session_last_diagnostic_request = Arc::clone(&last_diagnostic_request);
+    session.subscribe(Arc::new(move |event| {
+        let AgentSessionEvent::AutoRetryStart(retry) = event else {
+            return;
+        };
+        let Some(request) = lock(&session_last_diagnostic_request).clone() else {
+            return;
+        };
+        session_diagnostics.append_session_retry(&request, retry.attempt, retry.max_attempts, retry.delay_ms);
+    }));
     let notifier_session = session.clone();
     *lock(&session_ref) = Some(Arc::new(move |event: pi_ai::types::ProviderRetryEvent| {
         notifier_session.notify_provider_retry(event);
