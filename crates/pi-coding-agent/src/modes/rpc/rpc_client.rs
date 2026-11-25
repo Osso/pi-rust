@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::Write as _;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,7 +32,9 @@ use crate::core::bash_executor::BashResult;
 use crate::core::compaction::CompactionResult;
 use crate::core::session_manager::{SessionEntry, SessionTreeNode};
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader, serialize_json_line};
-use crate::modes::rpc::rpc_types::{QueueMode, RpcCommand, RpcCommandBody, RpcSessionState, RpcSlashCommand};
+use crate::modes::rpc::rpc_types::{
+    QueueMode, RpcCommand, RpcCommandBody, RpcExtensionUiResponse, RpcSessionState, RpcSlashCommand,
+};
 
 /// Default wait used by `waitForIdle` and `collectEvents` in TypeScript.
 pub const DEFAULT_EVENT_TIMEOUT: f64 = 60_000.0;
@@ -319,7 +321,7 @@ struct SyncState {
     stop_error: Option<RpcClientError>,
     next_request_id: u64,
     pending: HashMap<String, oneshot::Sender<Result<JsValue, RpcClientError>>>,
-    stdin: Option<mpsc::UnboundedSender<String>>,
+    stdin: Option<mpsc::UnboundedSender<StdinWrite>>,
     listeners: Vec<Listener>,
     next_listener_id: u64,
 }
@@ -353,6 +355,11 @@ struct PendingRequest {
     receiver: oneshot::Receiver<Result<JsValue, RpcClientError>>,
 }
 
+struct StdinWrite {
+    line: String,
+    written: Option<oneshot::Sender<Result<(), RpcClientError>>>,
+}
+
 #[derive(Default)]
 struct ProcessState {
     child: Option<ProcessHandle>,
@@ -372,6 +379,9 @@ impl ClientInner {
         let Ok(value) = js_json::parse_lossless(line) else {
             return;
         };
+        if value.as_object().is_none() || value.get("type").and_then(JsValue::as_string).is_none() {
+            return;
+        }
 
         if let Some(id) = response_id(&value) {
             let sender = self.sync.lock().expect("sync state poisoned").pending.remove(&id);
@@ -385,31 +395,30 @@ impl ClientInner {
     }
 
     fn notify_listeners(&self, value: &JsValue) {
-        // Frozen's encompassing catch also ignores null.type and callback rejections.
-        if value.is_null() {
-            return;
-        }
-        let mut index = 0;
-        loop {
-            let listener = self
-                .sync
-                .lock()
-                .expect("sync state poisoned")
-                .listeners
-                .get(index)
-                .cloned();
-            let Some(listener) = listener else {
-                return;
-            };
+        let listeners = self.sync.lock().expect("sync state poisoned").listeners.clone();
+        for listener in listeners {
             if (listener.callback)(value).is_err() {
                 return;
             }
-            index += 1;
         }
     }
 
     fn stderr(&self) -> String {
         self.sync.lock().expect("sync state poisoned").stderr.clone()
+    }
+}
+
+fn writable_stdin(sync: &mut SyncState) -> Result<mpsc::UnboundedSender<StdinWrite>, RpcClientError> {
+    validate_request_state(sync)?;
+    match sync.stdin.as_ref().filter(|stdin| !stdin.is_closed()).cloned() {
+        Some(stdin) => Ok(stdin),
+        None => {
+            let error = RpcClientError::StdinNotWritable {
+                stderr: sync.stderr.clone(),
+            };
+            sync.exit_error = Some(error.clone());
+            Err(error)
+        }
     }
 }
 
@@ -694,19 +703,44 @@ impl RpcClient {
         self.await_request_response(request, command_type).await
     }
 
+    /// Sends an extension UI response and waits for the stdin write callback, not an RPC reply.
+    pub async fn respond_to_extension_ui_request(
+        &self,
+        response: RpcExtensionUiResponse,
+    ) -> Result<(), RpcClientError> {
+        let (written_sender, written_receiver) = oneshot::channel();
+        let stdin = {
+            let mut sync = self.inner.sync.lock().expect("sync state poisoned");
+            writable_stdin(&mut sync)?
+        };
+        let line = serialize_json_line(&response).map_err(|error| RpcClientError::Serialize {
+            message: error.to_string(),
+        })?;
+        if stdin
+            .send(StdinWrite {
+                line,
+                written: Some(written_sender),
+            })
+            .is_err()
+        {
+            let mut sync = self.inner.sync.lock().expect("sync state poisoned");
+            let error = RpcClientError::StdinNotWritable {
+                stderr: sync.stderr.clone(),
+            };
+            sync.exit_error = Some(error.clone());
+            reject_pending(&mut sync, error.clone());
+            return Err(error);
+        }
+        written_receiver.await.unwrap_or_else(|_| {
+            Err(RpcClientError::StdinNotWritable {
+                stderr: self.inner.stderr(),
+            })
+        })
+    }
+
     fn begin_request(&self, body: RpcCommandBody) -> Result<PendingRequest, RpcClientError> {
         let mut sync = self.inner.sync.lock().expect("sync state poisoned");
-        validate_request_state(&mut sync)?;
-        let stdin = match sync.stdin.as_ref().filter(|stdin| !stdin.is_closed()).cloned() {
-            Some(stdin) => stdin,
-            None => {
-                let error = RpcClientError::StdinNotWritable {
-                    stderr: sync.stderr.clone(),
-                };
-                sync.exit_error = Some(error.clone());
-                return Err(error);
-            }
-        };
+        let stdin = writable_stdin(&mut sync)?;
         sync.next_request_id += 1;
         let id = format!("req_{}", sync.next_request_id);
         let command = RpcCommand::new(body, Some(id.as_str().into()));
@@ -715,7 +749,7 @@ impl RpcClient {
         })?;
         let (sender, receiver) = oneshot::channel();
         sync.pending.insert(id.clone(), sender);
-        if stdin.send(line).is_err() {
+        if stdin.send(StdinWrite { line, written: None }).is_err() {
             let error = RpcClientError::StdinNotWritable {
                 stderr: sync.stderr.clone(),
             };
@@ -755,18 +789,22 @@ impl RpcClient {
     // Command methods
     // =========================================================================
 
+    async fn send_and_check_success(&self, body: RpcCommandBody) -> Result<(), RpcClientError> {
+        let response = self.send(body).await?;
+        get_data(&response).map(|_| ())
+    }
+
     pub async fn prompt(
         &self,
         message: impl Into<JsString>,
         images: Option<Vec<ImageContent>>,
     ) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::Prompt {
+        self.send_and_check_success(RpcCommandBody::Prompt {
             message: message.into(),
             images,
             streaming_behavior: None,
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     pub async fn steer(
@@ -774,12 +812,11 @@ impl RpcClient {
         message: impl Into<JsString>,
         images: Option<Vec<ImageContent>>,
     ) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::Steer {
+        self.send_and_check_success(RpcCommandBody::Steer {
             message: message.into(),
             images,
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     pub async fn follow_up(
@@ -787,22 +824,19 @@ impl RpcClient {
         message: impl Into<JsString>,
         images: Option<Vec<ImageContent>>,
     ) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::FollowUp {
+        self.send_and_check_success(RpcCommandBody::FollowUp {
             message: message.into(),
             images,
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     pub async fn abort(&self) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::Abort).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::Abort).await
     }
 
     pub async fn interrupt(&self) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::Interrupt).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::Interrupt).await
     }
 
     pub async fn new_session(&self, parent_session: Option<JsString>) -> Result<CancelledResult, RpcClientError> {
@@ -840,8 +874,8 @@ impl RpcClient {
     }
 
     pub async fn set_thinking_level(&self, level: ThinkingLevel) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::SetThinkingLevel { level }).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::SetThinkingLevel { level })
+            .await
     }
 
     pub async fn cycle_thinking_level(&self) -> Result<Option<CycleThinkingLevelResult>, RpcClientError> {
@@ -850,18 +884,18 @@ impl RpcClient {
     }
 
     pub async fn set_steering_mode(&self, mode: QueueMode) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::SetSteeringMode { mode }).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::SetSteeringMode { mode })
+            .await
     }
 
     pub async fn set_follow_up_mode(&self, mode: QueueMode) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::SetFollowUpMode { mode }).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::SetFollowUpMode { mode })
+            .await
     }
 
     pub async fn set_auto_compaction(&self, enabled: bool) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::SetAutoCompaction { enabled }).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::SetAutoCompaction { enabled })
+            .await
     }
 
     pub async fn compact(&self, custom_instructions: Option<JsString>) -> Result<CompactionResult, RpcClientError> {
@@ -870,13 +904,12 @@ impl RpcClient {
     }
 
     pub async fn set_auto_retry(&self, enabled: bool) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::SetAutoRetry { enabled }).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::SetAutoRetry { enabled })
+            .await
     }
 
     pub async fn abort_retry(&self) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::AbortRetry).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::AbortRetry).await
     }
 
     pub async fn bash(&self, command: impl Into<JsString>) -> Result<BashResult, RpcClientError> {
@@ -890,8 +923,7 @@ impl RpcClient {
     }
 
     pub async fn abort_bash(&self) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::AbortBash).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::AbortBash).await
     }
 
     pub async fn get_session_stats(&self) -> Result<SessionStats, RpcClientError> {
@@ -948,8 +980,8 @@ impl RpcClient {
     }
 
     pub async fn set_session_name(&self, name: impl Into<JsString>) -> Result<(), RpcClientError> {
-        self.send(RpcCommandBody::SetSessionName { name: name.into() }).await?;
-        Ok(())
+        self.send_and_check_success(RpcCommandBody::SetSessionName { name: name.into() })
+            .await
     }
 
     pub async fn get_messages(&self) -> Result<Vec<pi_agent_core::agent::AgentMessage>, RpcClientError> {
@@ -966,13 +998,13 @@ impl RpcClient {
     // Helpers
     // =========================================================================
 
-    /// Waits for the first agent_end event, including a retrying end.
+    /// Waits until the agent settles after retries and queued work.
     pub async fn wait_for_idle(&self, timeout_ms: f64) -> Result<(), RpcClientError> {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let _subscription = self.subscribe_sender(sender);
         let outcome = tokio::time::timeout(event_timeout(timeout_ms), async {
             while let Some(event) = receiver.recv().await {
-                if is_final_agent_end(&event) {
+                if is_agent_settled(&event) {
                     return;
                 }
             }
@@ -985,7 +1017,7 @@ impl RpcClient {
 
     /// Collects events until the agent becomes idle.
     pub async fn collect_events(&self, timeout_ms: f64) -> Result<Vec<JsValue>, RpcClientError> {
-        self.start_collector(timeout_ms, true).finish().await
+        self.start_collector(timeout_ms).finish().await
     }
 
     /// Sends a prompt and waits for completion, returning all events.
@@ -995,38 +1027,27 @@ impl RpcClient {
         images: Option<Vec<ImageContent>>,
         timeout_ms: f64,
     ) -> Result<Vec<JsValue>, RpcClientError> {
-        let collector = self.start_collector(timeout_ms, false);
+        let mut collector = self.start_collector(timeout_ms);
         if let Err(error) = self.prompt(message, images).await {
-            collector.retain_unobserved();
+            collector.cancel().await;
             return Err(error);
         }
         collector.finish().await
     }
 
-    fn start_collector(&self, timeout_ms: f64, observed: bool) -> EventCollector {
+    fn start_collector(&self, timeout_ms: f64) -> EventCollector {
         let (sender, receiver) = mpsc::unbounded_channel();
         let subscription = self.subscribe_sender(sender);
         let deadline = tokio::time::Instant::now() + event_timeout(timeout_ms);
         let inner = Arc::clone(&self.inner);
         let (result_sender, result) = oneshot::channel();
-        let observed = Arc::new(AtomicBool::new(observed));
-        let task_observed = Arc::clone(&observed);
         let task = tokio::spawn(async move {
             let result = collect_event_stream(receiver, deadline, &inner).await;
             drop(subscription);
-            let unobserved = result
-                .as_ref()
-                .err()
-                .filter(|_| !task_observed.load(Ordering::SeqCst))
-                .map(RpcClientError::message);
             let _ = result_sender.send(result);
-            if let Some(message) = unobserved {
-                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, message);
-            }
         });
         EventCollector {
             receiver: result,
-            observed,
             task: Some(task),
         }
     }
@@ -1036,7 +1057,7 @@ impl RpcClient {
         self.register_listener(move |id| {
             Arc::new(move |event| {
                 let _ = sender.send(event.clone());
-                if is_final_agent_end(event)
+                if is_agent_settled(event)
                     && let Some(inner) = inner.upgrade()
                 {
                     inner
@@ -1058,21 +1079,21 @@ fn event_timeout(timeout_ms: f64) -> Duration {
 
 struct EventCollector {
     receiver: oneshot::Receiver<Result<Vec<JsValue>, RpcClientError>>,
-    observed: Arc<AtomicBool>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl EventCollector {
     async fn finish(mut self) -> Result<Vec<JsValue>, RpcClientError> {
-        self.observed.store(true, Ordering::SeqCst);
         (&mut self.receiver)
             .await
-            .expect("collector publishes before an uncaught rejection")
+            .expect("collector task must publish before it exits")
     }
 
-    // Frozen promptAndWait leaves its local promise running when prompt rejects.
-    fn retain_unobserved(mut self) {
-        drop(self.task.take());
+    async fn cancel(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+            let _ = task.await;
+        }
     }
 }
 
@@ -1093,7 +1114,7 @@ async fn collect_event_stream(
     let mut events = Vec::new();
     tokio::time::timeout_at(deadline, async {
         while let Some(event) = receiver.recv().await {
-            let done = is_final_agent_end(&event);
+            let done = is_agent_settled(&event);
             events.push(event);
             if done {
                 return;
@@ -1124,8 +1145,8 @@ impl Drop for RpcEventSubscription {
     }
 }
 
-fn is_final_agent_end(event: &JsValue) -> bool {
-    event.get("type").and_then(JsValue::as_string) == Some(&"agent_end".into())
+fn is_agent_settled(event: &JsValue) -> bool {
+    event.get("type").and_then(JsValue::as_string) == Some(&"agent_settled".into())
 }
 
 fn get_data(response: &JsValue) -> Result<Option<&JsValue>, RpcClientError> {
@@ -1356,21 +1377,28 @@ async fn write_stdin(
     inner: Arc<ClientInner>,
     generation: u64,
     mut writer: ChildStdin,
-    mut lines: mpsc::UnboundedReceiver<String>,
+    mut lines: mpsc::UnboundedReceiver<StdinWrite>,
 ) {
-    while let Some(line) = lines.recv().await {
+    while let Some(write) = lines.recv().await {
+        let StdinWrite { line, written } = write;
         if let Err(error) = writer.write_all(line.as_bytes()).await {
             let mut sync = inner.sync.lock().expect("sync state poisoned");
-            if sync.active_generation != Some(generation) {
-                return;
-            }
             let failure = sync.exit_error.clone().unwrap_or_else(|| RpcClientError::StdinError {
                 message: encode_node_utf8(&pi_js_compat::node_fs::node_stream_error_record(&error, "write").message),
                 stderr: sync.stderr.clone(),
             });
+            if let Some(written) = written {
+                let _ = written.send(Err(failure.clone()));
+            }
+            if sync.active_generation != Some(generation) {
+                return;
+            }
             sync.exit_error = Some(failure.clone());
             reject_pending(&mut sync, failure);
             return;
+        }
+        if let Some(written) = written {
+            let _ = written.send(Ok(()));
         }
     }
 }
@@ -1795,7 +1823,7 @@ mod tests {
     }
 
     #[test]
-    fn internal_collection_timeout_is_unobserved_before_prompt_ack() {
+    fn prompt_and_wait_observes_collector_timeout_and_cancels_after_prompt_error() {
         if let Ok(output) = std::env::var("PI_RPC_COLLECTION_PROBE") {
             run_collection_probe(PathBuf::from(output));
             return;
@@ -1812,29 +1840,16 @@ mod tests {
                 "promise_lifetime"
             };
             let expected = source.request(&pi_js_compat::js_json!({"operation":operation,"reply":{"type":"response","command":"prompt","success":true}}));
-            if fail_prompt {
-                assert_ne!(expected["value"]["unhandled"], expected["value"]["result"]["error"]);
-            } else {
-                assert_eq!(expected["value"]["unhandled"], expected["value"]["result"]["error"]);
-            }
+            assert_eq!(expected["value"]["unhandled"], serde_json::Value::Null);
             let output_path = root.path().join("uncaught.txt");
             let output = run_private_collection_probe(&script, &output_path, fail_prompt);
             assert_eq!(
                 output.status.code(),
-                Some(1),
+                Some(7),
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            let unhandled = &expected["value"]["unhandled"];
-            let expected_text = pi_js_compat::js_format!(
-                "{}: {}",
-                unhandled["name"].as_string().unwrap(),
-                unhandled["message"].as_string().unwrap()
-            );
-            assert_eq!(
-                std::fs::read_to_string(output_path).unwrap(),
-                encode_node_utf8(&expected_text)
-            );
+            assert!(!output_path.exists());
         }
     }
 
@@ -1889,7 +1904,7 @@ mod tests {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "modes::rpc::rpc_client::tests::internal_collection_timeout_is_unobserved_before_prompt_ack",
+                "modes::rpc::rpc_client::tests::prompt_and_wait_observes_collector_timeout_and_cancels_after_prompt_error",
                 "--nocapture",
             ])
             .env("PI_RPC_COLLECTION_PROBE", output_path)

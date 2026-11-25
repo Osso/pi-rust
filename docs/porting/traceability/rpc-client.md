@@ -1,6 +1,6 @@
 # RPC client traceability
 
-Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at [common pin4f9e6f8a4](../source-lock.json). [Contract](../../specs/rpc-client.md); [protocol declarations](rpc-types.md). Whole client/type pair revalidated against that pin; [checkpoint proof](../rpc-client-proof.md) records exact command scopes, accepted boundaries and integration evidence. Command/revision/invalidation ledger: `/tmp/pi-rust-repin-lossless-interactive/rpc-client-proof-ledger.md`.
+Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at current pin `258073c32` in [source-lock.json](../source-lock.json). [Contract](../../specs/rpc-client.md); [protocol declarations](rpc-types.md). The prior `4f9e6f8a4` audit remains historical; the re-pin runtime changes and current tests are mapped below. [Checkpoint proof](../rpc-client-proof.md) records the earlier command scopes, accepted boundaries and integration evidence.
 
 ## Coverage matrix
 
@@ -9,11 +9,13 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at [common pi
 |26–43 options,80–155 start | Every option string stays JsString until Node's OS UTF-8 boundary; file/argv/cwd/env validation and JS own-key/inherited override ordering; executablePath;100ms check; original synchronous errors vs retained asynchronous failed-child identity | Actual-source/private-process RED→GREEN for missing executable, empty/NUL file, raw argv/cwd/env, mixed validation precedence, inherited/numeric env keys; native executable/argument-order proof. Signal-only startup/cache actual-source RED exposed native over-rejection; literal exitCode-only startup and cached send error GREEN atf373abfd (TERM/USR2). Shared signal_name matches all31 Node Linux constant numbers, canonical alias spellings proven by private exits |
 |158–181 stop | One owned shared completion, not mutex-serialized retries; detach callbacks while preserving/draining live stdout; reject pending, TERM→KILL→failure; failed stop retains child and next send reports previous failure | Actual-source concurrent-stop source2/native4 RED→GREEN; real writing child's EPIPE RED→GREEN; native lifecycle18/18 and11 client lib process/error cases GREEN |
 |119–135 exit/error/stdin | Process identity guards; once-only child error observer; first error wraps message/rejects pending, repeated error uses original native uncaught authority; queued FIFO writes don't block stop and EPIPE rejects every pending request | Real non-reading2MiB stdin and closed-stdin actual-source RED→GREEN. Once EPERM/repeated-uncaught, ESRCH and native wait EIO GREEN at76b2e465; injected EINVAL/ENOSYS native Result GREEN |
-|186–208 onEvent/stderr | Live listener-array iteration and synchronous unsubscribe; Result callbacks; raw JSON event values; per-chunk Node Buffer UTF-8 decoding | Source/native null, primitive, throwing listener, live removal and terminal-unsubscribe RED→GREEN. Unhandled stderr read error authority source/native GREEN; actual broken stderr mirror EPIPE RED native status7/source uncaught exit1; error routing implemented. Actual Node default unhandled write on broken fd2 exits1; native canonical reporter previously aborted134 when eprintln failed. Approved shared hook uses a fallible diagnostic write with source exit1/no alternate sink; GREEN at142204ab. FILE error text (/dev/full ENOSPC), descriptor dummy sinks and stream-socket classification GREEN atfb963189 and retained post-parent lib proof |
-|523–545 handleLine | Parse raw JsValue; ignore non-JSON/null.type and caught listener throws; strict string correlation of generated ids; return matched envelopes without DTO conversion, otherwise forward original values | Actual-source raw envelopes (unknown fields/order/raw units/non-boolean success) and listener/primitive process cases GREEN |
-|586–627 send | req correlation, id appended last,30s response timer; source guard order and cached errors; FIFO byte delivery independent of response waits | Native wire-order/exit/stop tests; source/native write-backpressure and EPIPE cases GREEN. request guards/lifecycle and malformed return paths audited; native lifecycle18 and differential16 GREEN |
+|186–208 onEvent/stderr | Snapshot listener dispatch, synchronous unsubscribe; Result callbacks; raw JSON event values; per-chunk Node Buffer UTF-8 decoding | Current-pin differential verifies self-unsubscribe and callback failure against the source snapshot loop. Stderr descriptor proofs remain historical at the prior checkpoint. |
+|549–580 handleLine | Ignore parse failures, arrays, non-objects, and frames without a string `type`; correlate matching string ids; return matched envelopes raw; snapshot listeners for other valid frames | `rpc_client_line_dispatch_ignores_non_object_or_untyped_frames`, `rpc_client_listener_throw_and_snapshot_unsubscribe_match_the_source_loop`; raw envelope differential remains covered |
+|586–627 send | Request correlation, id appended last, 30s response timer, cached input errors; raw envelopes return without DTO conversion | Existing raw-envelope, timer and lifecycle actual-source proofs |
+|`respondToExtensionUiRequest` | Send a typed UI response without an RPC id; resolve after the stdin write callback, with no server acknowledgment | `rpc_client_sends_extension_ui_responses_without_an_rpc_acknowledgement` compares all three response payloads to the pinned client |
+|Void command wrappers | Call `getData` and reject when the response has `success: false`; successful void calls still return no data | `rpc_client_void_command_helpers_throw_server_errors` covers all 13 changed wrappers against the pinned client |
 |631–639 getData | Boolean(success), new Error(error) with undefined/default and ToPrimitive TypeError; raw/undefined-aware data before declared decoding; exact nullable field-access errors | Actual-source success truthiness/error construction GREEN; explicit typed boundary and raw entry/leaf UTF-16 differentials GREEN |
-|469–515 wait/collect/promptAndWait | First agent_end even with willRetry; remove terminal subscription during notification; binary64 ms through shared Node timer normalization; collection begins before prompt | First-end/live-unsubscribe and14 timer cases actual-source GREEN. Private-process canonical-error RED: native returned status7 without reporting source's unobserved timeout; 8ef7256d GREEN: independent worker/observed marker; isolated canonical process exit for both timeout-before-ACK and prompt-rejection-before-timeout. Source recovery probe's PromiseRejectionHandledWarning remains visible |
+|469–535 wait/collect/promptAndWait | Wait for `agent_settled`; remove the terminal subscription; preserve binary64 Node timeout normalization; observe timeout results before prompt acknowledgment and cancel collection if prompt rejects | `rpc_client_waits_for_agent_settled_after_agent_end`; `prompt_and_wait_observes_collector_timeout_and_cancels_after_prompt_error`; current-pin timer differentials |
 
 ## Every declared command method
 
@@ -21,20 +23,20 @@ The old-only `get_available_thinking_levels` method/DTO is removed. Each row bel
 
 | Methods | Wire/return contract | Proof |
 |---|---|---|
-|prompt, steer, followUp, abort, interrupt | Send-only; failed response.success is ignored by these wrappers | Native command/process tests; raw send process differential; whole RPC mode process matrix |
+|prompt, steer, followUp, abort, interrupt | Void wrappers reject when the server returns `success: false` | `rpc_client_void_command_helpers_throw_server_errors` covers these methods and the remaining void wrappers against the pinned source |
 |newSession | parentSession?, `{cancelled}` | Actual frozen-server getter fixture, independent fresh session |
 |getState | RpcSessionState with domain Model and all declared state fields | Actual frozen-server exact parsed wire-value comparison |
 |setModel, cycleModel, getAvailableModels | Declared ModelReference/ModelInfo, not over-strict full Model; raw strings and ordered unknown model properties | Partial-model actual-source RED→GREEN plus actual frozen-server responses |
-|setThinkingLevel, cycleThinkingLevel | Send-only level / nullable `{level}` | Protocol branches and actual frozen-server nullable getter |
-|setSteeringMode, setFollowUpMode | Literal queue mode | DTO command matrix, RPC server matrix |
-|compact, setAutoCompaction | customInstructions? / enabled; CompactionResult | Native compact payload tests; actual frozen-server compaction in its own persisted scenario |
-|setAutoRetry, abortRetry | enabled / send-only | DTO and RPC server matrix |
-|bash, abortBash | command / send-only; BashResult | Native payload test and actual frozen-server bash response |
+|setThinkingLevel, cycleThinkingLevel | Checked void level / nullable `{level}` | Void wrapper differential and actual frozen-server nullable getter |
+|setSteeringMode, setFollowUpMode | Literal queue mode; unsuccessful responses reject | Void wrapper differential and RPC server matrix |
+|compact, setAutoCompaction | customInstructions? / enabled; CompactionResult; unsuccessful auto-compaction responses reject | Native compact payload tests, void wrapper differential, and actual frozen-server compaction in its own persisted scenario |
+|setAutoRetry, abortRetry | enabled / checked void commands | Void wrapper differential and RPC server matrix |
+|bash, abortBash | command / BashResult; unsuccessful abort responses reject | Native payload test, void wrapper differential, and actual frozen-server bash response |
 |getSessionStats | SessionStats | Native payload test and actual frozen-server response |
 |exportHtml | outputPath?; raw `{path}` | Actual frozen server lone-surrogate outputPath RED→JsString GREEN; full getter matrix |
 |switchSession, fork, clone | Literal paths/entry id; cancelled or text/cancelled records | Actual frozen-server success in independent fresh persisted scenarios; native clone wire assertion |
 |getForkMessages, getEntries, getTree | `.messages` projection / entries/tree with nullable raw leaf ids | Actual frozen-server getter matrix; raw entry/leaf actual-source RED→GREEN in final16-case client differential |
-|getLastAssistantText, setSessionName | `.text` projection nullable raw text / send-only name | Actual frozen-server getter, DTO/server matrix |
+|getLastAssistantText, setSessionName | `.text` projection nullable raw text / checked void name update | Actual frozen-server getter, void wrapper differential, DTO/server matrix |
 |getMessages, getCommands | `.messages` / `.commands` projection | Actual frozen-server getter values, including nonempty messages/commands |
 
 ## Stderr descriptor boundary
