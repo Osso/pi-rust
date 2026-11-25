@@ -1580,7 +1580,7 @@ fn tree_selector_cases() -> Vec<(Value, Value)> {
             build_tree_nodes(entries),
             Some(JsString::from(leaf.to_owned())),
             24.0,
-            std::rc::Rc::new(|_| {}),
+            std::rc::Rc::new(|_, _filter_mode| {}),
             std::rc::Rc::new(|| {}),
             None,
             pi_coding_agent::modes::interactive::components::tree_selector::TreeSelectorOptions {

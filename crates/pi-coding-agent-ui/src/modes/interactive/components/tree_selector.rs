@@ -417,7 +417,7 @@ pub struct TreeList {
     last_selected_id: Option<JsString>,
     folded_nodes: HashSet<JsString>,
     is_compacted_user_view: bool,
-    pub on_select: Option<Rc<dyn Fn(JsString)>>,
+    pub on_select: Option<Rc<dyn Fn(JsString, FilterMode)>>,
     pub on_cancel: Option<Rc<dyn Fn()>>,
     pub on_label_edit: Option<LabelEditHandler>,
 }
@@ -1329,7 +1329,7 @@ impl TreeList {
             if let Some(entry_id) = self.selected_entry_id().cloned()
                 && let Some(on_select) = &self.on_select
             {
-                on_select(entry_id);
+                on_select(entry_id, self.filter_mode);
             }
         } else if keybindings.matches(key_data, "tui.select.cancel") {
             if !self.search_query.is_empty() {
@@ -1931,7 +1931,7 @@ impl TreeSelectorComponent {
         tree: Vec<SessionTreeNode>,
         current_leaf_id: Option<JsString>,
         terminal_height: f64,
-        on_select: Rc<dyn Fn(JsString)>,
+        on_select: Rc<dyn Fn(JsString, FilterMode)>,
         on_cancel: Rc<dyn Fn()>,
         on_label_change: Option<LabelEditHandler>,
         options: TreeSelectorOptions,

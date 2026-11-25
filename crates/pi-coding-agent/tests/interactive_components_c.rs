@@ -1368,7 +1368,7 @@ fn tree_selector(entries: Vec<SessionEntry>, leaf: &str, filter: Option<FilterMo
         build_tree(entries),
         Some(JsString::from(leaf.to_owned())),
         24.0,
-        std::rc::Rc::new(|_| {}),
+        std::rc::Rc::new(|_, _filter_mode| {}),
         std::rc::Rc::new(|| {}),
         None,
         pi_coding_agent::modes::interactive::components::tree_selector::TreeSelectorOptions {
