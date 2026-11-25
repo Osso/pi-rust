@@ -304,6 +304,23 @@ async fn preserves_final_sse_http_retry_after_on_assistant_error() {
 }
 
 #[tokio::test]
+async fn does_not_keep_retry_after_from_recovered_sse_failure() {
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(403, r#"{"error":{"message":"temporary provider rejection"}}"#)
+            .with_header("retry-after-ms", "1500"),
+        sse_response(&text_sse("completed", None)),
+    ]);
+    let mut opts = options(fetch.clone(), Transport::Sse);
+    opts.stream.request.max_retries = Some(1.0);
+
+    let (_, result) = collect(stream(model(), context(), opts)).await;
+
+    assert_eq!(result.stop_reason, StopReason::Stop);
+    assert_eq!(result.retry_after_ms, None);
+    assert_eq!(fetch.requests().len(), 2);
+}
+
+#[tokio::test]
 async fn parses_retry_delay_from_final_sse_error_message() {
     let fetch = RecordingFetch::new(vec![ScriptedResponse::json(
         403,
