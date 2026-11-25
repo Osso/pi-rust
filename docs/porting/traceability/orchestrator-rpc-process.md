@@ -1,7 +1,7 @@
 # Orchestrator rpc-process
 
 Source: `packages/orchestrator/src/rpc-process.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/rpc_process.rs`.
-Status: **partial** pending current-pin malformed-frame process proof. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **done** (realistic-input user-observable parity). Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -14,7 +14,9 @@ Duplicate in-flight IDs intentionally keep the overwritten original resolver pen
 
 ## Re-pin audit — 258073c32
 
-The pinned source now ignores malformed JSON and parsed non-object/array child frames. Native dispatch is updated to ignore these frames and continue reading. The source-paired real-child test and full-row proof are pending; do not mark this row done until they pass.
+The pinned source now ignores malformed JSON and parsed non-object/array child frames. Native dispatch ignores these frames and continues reading.
+
+**VERIFIED (Node v26.11.1 + Rust):** `rpc_process::malformed_child_frames_are_ignored_before_a_valid_response` compares a real child that writes malformed JSON, an array, null, a string, then a valid response; both source and native resolve the response. The full `rpc_process` target passes 11/11 and `supervisor` passes 8/8. The old fatal-on-malformed supervisor fixtures were removed because they no longer describe pinned behavior. Log: `/tmp/pi-rust-repin2/cli/logs/orchestrator-rpc-process-supervisor-current-pin-node-26.11.1.log`.
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 
