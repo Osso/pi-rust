@@ -35,6 +35,39 @@ async fn child_response_correlation_events_exit_and_disposal() {
 }
 
 #[tokio::test]
+async fn malformed_child_frames_are_ignored_before_a_valid_response() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("docs/porting/source-lock.json")).unwrap()).unwrap();
+    let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
+    let fake = root.join("oracle/orchestrator-rpc-fake.mjs");
+    let output = tokio::process::Command::new(source.join("node_modules/.bin/tsx"))
+        .arg("--tsconfig")
+        .arg(source.join("tsconfig.json"))
+        .arg(root.join("oracle/orchestrator-rpc-oracle.mjs"))
+        .arg(source)
+        .arg(&fake)
+        .arg("malformed")
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = tokio::process::Command::new("node");
+    command.arg(fake);
+    let rpc = RpcProcessInstance::spawn_command(
+        &mut command,
+        &JsString::from(dir.path().to_str().expect("utf-8 test path")),
+    )
+    .unwrap();
+    let response = rpc.send(json!({"type":"malformed","id":"bad"})).await.unwrap();
+    assert_eq!(json!({"response":response}), expected);
+    rpc.dispose().await.unwrap();
+}
+
+#[tokio::test]
 async fn routing_matches_frozen_process_and_disposal_rejects_pending() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lock: serde_json::Value =
