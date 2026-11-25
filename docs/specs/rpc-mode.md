@@ -15,6 +15,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
 - [x] On every rebind, write unreported runtime diagnostics to stderr and subscribe to session and agent events before extension binding. Remove subscriptions from their original owner; preserve unrelated replacement-session observers.
+- [x] Rebind each accepted session transition once through the runtime callback; emit replacement-session `session_start` UI requests before the command response.
 - [x] Use shared `shutdownSignals()` and `signalExitCode()`: POSIX SIGINT/TERM/HUP exit 130/143/129; Windows uses SIGINT/TERM. The first signal kills tracked detached children and starts shutdown. A repeated signal exits immediately with its own code.
 - [x] Keep the input reader active during startup dialogs. On shutdown, detach input and skip stdout flush after SIGINT/SIGTERM; other shutdown paths flush stdout.
 - [x] Forward the `agent_settled` session event unchanged as one JSONL event with its exact `aborted` value.
