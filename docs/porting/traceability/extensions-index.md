@@ -1,6 +1,6 @@
 # extensions/index.ts
 
-Frozen `4f9e6f8a4` (190 lines); native `crates/pi-coding-agent-tools/src/core/extensions/mod.rs` and `types.rs` public forwarding.
+Frozen `258073c32` (191 lines; adds the type-only `AgentSettledEvent` export); native `crates/pi-coding-agent-tools/src/core/extensions/mod.rs` and `types.rs` public forwarding.
 
 | Frozen exports | Native mapping / proof |
 |---|---|
@@ -16,3 +16,7 @@ Frozen `4f9e6f8a4` (190 lines); native `crates/pi-coding-agent-tools/src/core/ex
 RED: nine required native forwarded types were unavailable through core::extensions (`/tmp/ext-api-barrel-red.log`). New external compile test covers these symbols; runtime serialized tool-result value stays exact. Frozen runner differential GREEN `/tmp/ext-api-runner-frozen.log` at 1dcf30994. No new type wrappers or dependencies.
 
 Gaps: TS module loading and purely JS alias/generic syntax follow the Rust-native API approval; behavior is covered in each owning module's trace.
+
+## Re-pin 258073c32 audit
+
+The delta adds only the type export `AgentSettledEvent`. `extensions::mod` already re-exports `types::*`, and the external barrel test imports the public type and confirms its identity through `core::extensions`; that compile proof passes 1/1.

@@ -451,13 +451,24 @@ fn spawn_sse_server() -> u16 {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            std::thread::spawn(move || serve_sse(stream));
+            std::thread::spawn(move || serve_sse(stream, None));
         }
     });
     port
 }
 
-fn serve_sse(mut stream: TcpStream) {
+fn spawn_sse_capture_server() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
+    let port = listener.local_addr().expect("mock provider address").port();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("mock provider request");
+        serve_sse(stream, Some(sender));
+    });
+    (port, receiver)
+}
+
+fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::Sender<Vec<u8>>>) {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
     let mut request = Vec::new();
     let mut buffer = [0_u8; 4096];
@@ -481,6 +492,15 @@ fn serve_sse(mut stream: TcpStream) {
         if request.len() >= header_end + 4 + content_length {
             break;
         }
+    }
+    if let Some(sender) = capture {
+        let body_start = request
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("provider request headers");
+        sender
+            .send(request[body_start + 4..].to_vec())
+            .expect("request capture receiver remains available");
     }
     let response = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
@@ -583,6 +603,77 @@ fn rpc_mode_empty_stdin_differential() {
 #[test]
 fn print_mode_with_embedded_assets_differential() {
     assert_model_differential_with(&source_lock(), &[], run_rust_with_embedded_assets);
+}
+
+#[test]
+fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_js_compat::js_json::JsString;
+
+    let lock = source_lock();
+    verify_source_head(&lock);
+    let fixture = fixture(&lock);
+    let (port, requests) = spawn_sse_capture_server();
+    write_valid_models(&fixture, port);
+    let rules_dir = fixture.agent_dir.join("rules");
+    for (scope, marker) in [
+        ("", "SHARED_SCOPE_MARKER"),
+        ("main", "MAIN_SCOPE_MARKER"),
+        ("supervisor", "SUPERVISOR_SCOPE_MARKER"),
+        ("sub-agent", "SUB_AGENT_SCOPE_MARKER"),
+    ] {
+        let directory = if scope.is_empty() {
+            rules_dir.clone()
+        } else {
+            rules_dir.join(scope)
+        };
+        std::fs::create_dir_all(&directory).expect("rule directory");
+        std::fs::write(directory.join("scope.md"), marker).expect("scope rule");
+    }
+    let cwd = JsString::from(fixture.work.to_str().expect("fixture cwd"));
+    let session_id = SessionManager::in_memory(Some(&cwd), None)
+        .expect("session ID source")
+        .get_session_id()
+        .to_utf8()
+        .expect("session ID must be UTF-8");
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "supervisor": { "sessionId": session_id.clone() },
+        }))
+        .expect("settings JSON"),
+    )
+    .expect("settings.json");
+
+    let output = run_rust(
+        &fixture,
+        &[
+            "--print",
+            "--session-id",
+            &session_id,
+            "--model",
+            "demo/demo-model",
+            "--api-key",
+            "test",
+            "hello",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let request = requests
+        .recv_timeout(Duration::from_secs(5))
+        .expect("main process must send a provider request");
+    let request: Value = serde_json::from_slice(&request).expect("provider request JSON");
+    let request = request.to_string();
+    for marker in ["SHARED_SCOPE_MARKER", "MAIN_SCOPE_MARKER", "SUPERVISOR_SCOPE_MARKER"] {
+        assert!(
+            request.contains(marker),
+            "missing {marker} in provider request: {request}"
+        );
+    }
+    assert!(
+        !request.contains("SUB_AGENT_SCOPE_MARKER"),
+        "sub-agent rules leaked into main session"
+    );
 }
 
 const TOOL_CALL_BODY: &str = concat!(

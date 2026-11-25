@@ -11,7 +11,7 @@ use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions};
 use pi_ai::types::{Context, Message, Model, TextContent, TextOrImageContent, UserContent};
 use pi_ai::utils::event_stream::AssistantMessageEventStream;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue};
 
 use crate::config::get_agent_dir;
 use crate::core::agent_session::{
@@ -26,8 +26,9 @@ use crate::core::extensions::types::{AfterProviderResponseEvent, ExtensionEvent}
 use crate::core::model_registry::{ModelRegistry, PoolMemberStream, ResolvedRequestAuth};
 use crate::core::model_resolver::{FindInitialModelOptions, find_initial_model};
 use crate::core::resource_loader::{
-    DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader, RulesScope,
+    DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
 };
+use crate::core::rules_scope::RulesScope;
 use crate::core::session_manager::{SessionManager, get_default_session_dir};
 use crate::core::settings_manager::SettingsManager;
 use crate::core::tools::DEFAULT_ACTIVE_TOOL_NAMES;
@@ -121,11 +122,29 @@ pub struct CreateAgentSessionResult {
     pub model_fallback_message: Option<JsString>,
 }
 
-fn rules_scope_for_runtime_role(role: Option<MultiAgentRuntimeRole>) -> RulesScope {
+pub fn main_session_rules_scope(settings_manager: &SettingsManager, session_manager: &SessionManager) -> RulesScope {
+    let settings = settings_manager.get_merged_settings();
+    let supervisor_session_id = settings
+        .get(&JsString::from("supervisor"))
+        .and_then(JsValue::as_object)
+        .and_then(|supervisor| supervisor.get(&JsString::from("sessionId")))
+        .and_then(JsValue::as_string);
+    if supervisor_session_id == Some(session_manager.get_session_id()) {
+        RulesScope::Supervisor
+    } else {
+        RulesScope::Main
+    }
+}
+
+fn rules_scope_for_runtime_role(
+    role: Option<MultiAgentRuntimeRole>,
+    settings_manager: &SettingsManager,
+    session_manager: &SessionManager,
+) -> RulesScope {
     match role {
-        Some(MultiAgentRuntimeRole::Child) => RulesScope::Child,
+        Some(MultiAgentRuntimeRole::Child) => RulesScope::SubAgent,
         Some(MultiAgentRuntimeRole::Observer) => RulesScope::Shared,
-        _ => RulesScope::Main,
+        _ => main_session_rules_scope(settings_manager, session_manager),
     }
 }
 
@@ -219,16 +238,16 @@ async fn create_agent_session_internal(
     let resource_loader = match options.resource_loader.clone() {
         Some(loader) => loader,
         None => {
+            let rules_scope = options.rules_scope.unwrap_or_else(|| {
+                let settings = lock(&settings_manager);
+                rules_scope_for_runtime_role(options.multi_agent_runtime_role, &settings, &session_manager)
+            });
             let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
                 cwd: cwd.clone(),
                 agent_dir: agent_dir.clone(),
                 settings_manager: Some(Arc::clone(&settings_manager)),
                 extension_factories: options.extension_factories.clone(),
-                rules_scope: Some(
-                    options
-                        .rules_scope
-                        .unwrap_or_else(|| rules_scope_for_runtime_role(options.multi_agent_runtime_role)),
-                ),
+                rules_scope: Some(rules_scope),
                 ..Default::default()
             })?);
             loader.reload().await?;
@@ -662,5 +681,48 @@ fn push_placeholder(blocks: &mut Vec<TextOrImageContent>) {
     );
     if !is_consecutive {
         blocks.push(TextOrImageContent::Text(TextContent::new("Image reading is disabled.")));
+    }
+}
+
+#[cfg(test)]
+mod rules_scope_tests {
+    use super::*;
+    use pi_js_compat::js_json::{JsObject, JsValue};
+
+    fn settings_with_supervisor_session(session_id: &JsString) -> SettingsManager {
+        SettingsManager::in_memory(
+            JsObject::from([(
+                "supervisor".into(),
+                JsValue::Object(JsObject::from([(
+                    "sessionId".into(),
+                    JsValue::String(session_id.clone()),
+                )])),
+            )]),
+            crate::core::settings_manager::SettingsManagerCreateOptions::default(),
+        )
+    }
+
+    #[test]
+    fn runtime_roles_override_matching_supervisor_session_scope() {
+        let cwd = JsString::from(".");
+        let session_manager = SessionManager::in_memory(Some(&cwd), None).unwrap();
+        let settings = settings_with_supervisor_session(session_manager.get_session_id());
+
+        assert_eq!(
+            main_session_rules_scope(&settings, &session_manager),
+            RulesScope::Supervisor
+        );
+        assert_eq!(
+            rules_scope_for_runtime_role(Some(MultiAgentRuntimeRole::Child), &settings, &session_manager,),
+            RulesScope::SubAgent
+        );
+        assert_eq!(
+            rules_scope_for_runtime_role(Some(MultiAgentRuntimeRole::Observer), &settings, &session_manager,),
+            RulesScope::Shared
+        );
+        assert_eq!(
+            rules_scope_for_runtime_role(None, &settings, &session_manager),
+            RulesScope::Supervisor
+        );
     }
 }

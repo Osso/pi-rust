@@ -1,6 +1,6 @@
 # `core/assistant-narration.ts`
 
-Authority: complete 52-line module at the [common pin](../source-lock.json).
+Authority: complete 53-line module at pinned revision `258073c32`.
 Rust: `crates/pi-coding-agent-data/src/core/assistant_narration.rs`. [Contract](../../specs/assistant-narration.md).
 
 | Export / branch | Native representation | Proof |
@@ -24,6 +24,10 @@ Native print mode has unrelated old selection/end_turn behavior still awaiting i
 ## Frozen discrepancy classification
 
 The manual source reader accepts five-byte keys larger than u32 and then narrows them with JS bitwise operators. Therefore invalid protobuf keys whose low 32 bits match a requested field can identify narration. Classified as retained frozen malformed-key behavior, not a new strict-protobuf interpretation or semantic deviation. No protobuf library substitutes a stricter parser.
+
+## Re-pin 258073c32 audit
+
+The pinned TypeScript adds an undefined-byte check inside `readProtobufVarint`; the loop condition already requires `offset < bytes.length` for a `Uint8Array`, so the check has no additional result on ordinary inputs. Rust's bounded `get()` reader returns absence for truncation, and the frozen helper catches that as `false`. The focused narration signature corpus, including truncated varint cases, passes 1/1.
 
 ## Proof ledger
 

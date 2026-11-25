@@ -1,6 +1,6 @@
 # rpc-mode traceability
 
-Current whole-module checkpoint: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 GREEN; approved gaps are enumerated per field below. Earlier prerequisite/baseline notes are historical, not completion evidence.
+Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Native stdin pause boundary (2026-10-24)
 
@@ -34,7 +34,7 @@ dialog broker.
 | `notify`, `setStatus`, `setWidget`, `setTitle`, `setEditorText`, `pasteToEditor` | Fire-and-forget requests with a fresh uuid | `RpcUiContext`; request shapes come from `rpc_types` (differentially covered by `rpc_types.rs`) |
 | `requestRender`, working/editor/footer/theme/autocomplete/custom no-ops | No output | trait defaults; `set_theme` returns `Theme switching not supported in RPC mode` (unit test) |
 | `setRebindSession` + `rebindSession` | Bind UI context, mode `rpc`, control DB path, command-context actions, shutdown handler, `onError`; resubscribe | `set_rebind_session`, `rebind_session`; differential exercises rebind through `fork`/`clone`/`new_session` |
-| `registerSignalHandlers` :390–407 | Install synchronously; `SIGTERM` → shutdown(143, SIGTERM), `SIGHUP` → shutdown(129, SIGHUP) | `register_signal_handlers`; `rpc_signal_sigterm_at_first_startup_turn_disposes_and_exits_143` and `rpc_signal_sighup_at_first_startup_turn_disposes_and_exits_129` actual-source/native process RED: native died by OS signal without disposal; source disposed and exited normally. `rpc-mode-startup-signal-red.log`; GREEN2/2 at38ca42f9 in `rpc-mode-startup-signal-green.log` |
+| `registerSignalHandlers` (historical 4f lines390–407) | `SIGTERM` → shutdown143; POSIX `SIGHUP` → shutdown129 | Historical process proof only; the 258073c32 signal set and repeated-signal behavior are recorded in the re-pin section below. |
 | `prompt` | Emit the success response from the preflight callback, otherwise the error; never block the input loop | `start_prompt` on the local set; differential prompt response + events |
 | `steer`, `follow_up`, `abort`, `interrupt`, `abort_retry`, `abort_bash` | Send-only or queued interrupt. Frozen RPC `interrupt` calls the session method with an empty message, so the session owns queue capture. | `input::dispatch_prompting` passes an empty message to `AgentSession::interrupt` without draining queues first. `differential_rpc_mode::rpc_interrupt_preserves_queued_images_like_frozen` passes 1/1; it checks normalized abort/replacement events, exact user content, images, RPC source, and normalized provider message histories. |
 | `new_session`, `switch_session`, `fork`, `clone` | Runtime transition, rebind when not cancelled, exact data shapes | `handle_command`; differential (fork/clone/new_session) |
@@ -43,10 +43,10 @@ dialog broker.
 | `set_thinking_level`, `cycle_thinking_level` | `null` data when cycling is unsupported | `handle_command`; differential |
 | `set_steering_mode`, `set_follow_up_mode` | Persisted queue modes | `handle_command`; differential |
 | `compact`, `set_auto_compaction`, `set_auto_retry` | Compaction result / settings writes; manual-compaction failures surface as an error response | `handle_command`; differential scenario `rpc_mode_reports_manual_compaction_failures` |
-| `bash` :584–589 | Call `executeBash` directly; no `user_bash` hook | `input::dispatch_operation`; `rpc_audit_bash_does_not_emit_the_old_only_user_bash_hook` actual-source/native process RED before correction; GREEN at557de237 |
+| `bash` :584–589 (historical 4f) | Call `executeBash` directly; no `user_bash` hook | This was the old-pin behavior only. The 258073c32 source adds `runRpcBash`; current behavior is specified and mapped below. |
 | `get_session_stats`, `export_html`, `get_entries`, `get_tree`, `get_last_assistant_text`, `get_messages`, `get_commands`, `get_fork_messages`, `set_session_name` | Exact data shapes; `leafId: null` for empty sessions; `text` omitted when absent; `Entry not found: <id>`; `Session name cannot be empty` | `handle_command`; differential |
 | `handleInputLine` parse failure | `Failed to parse command: <V8 message>` | `js_json::parse`; differential malformed line |
-| `handleInputLine` unknown command | Echo the raw JSON tag/id and JS String error subject; ToPrimitive throws enter the command catch | `input::handle_command` and raw wire response; `rpc_external_unknown_command_echoes_original_json_values`, raw UTF16 and raw id tests |
+| `handleInputLine` unknown command | For string tags, echo the raw tag/id and string error subject. Non-string tags fail the JSONL command-shape check before dispatch. | `input::handle_command` and raw wire response; `rpc_unknown_command_retains_raw_type_and_error_text`, raw UTF16 and raw id tests; `rpc_external_non_string_command_types_are_rejected_at_ingress` |
 | `extension_ui_response` routing | Resolve the pending request and emit nothing | `route_extension_ui_response`; unit test |
 | `shutdownHandler`, `checkShutdownRequested`, `shutdown` | Schedule checks; defer while commands are in flight or the session is streaming; repeated requests do not interrupt active disposal | `shutdown_wake`, `commands_in_flight`, `check_shutdown_requested`, `shutdown`; `rpc_extension_shutdown_request_exits_after_prompt_finishes` proves prompt-completion exit, and `session_delete_process::rpc_delete_closes_pending_child_deletes_transcripts_and_exits_process` proves /delete cleanup before exit |
 | Input end | `shutdown(0)` | channel close → `shutdown`; differential exit code |
@@ -91,15 +91,15 @@ Callable prerequisite history: baseline7/7 actual-source process tests GREEN at2
 
 ## 2026-10-24 external-ingress ruling and field matrix
 
-The parent approved replacing the server's typed command filter with literal `JsValue` dispatch; native client DTOs stay typed. (a) RPC-local property access, strict model/id lookup, truthiness, trim and ToString/ToPrimitive throws are exact. This includes raw `id`/`type` echoes, provider/modelId error subjects, `get_entries.since`, `set_session_name.name`, and falsey `new_session.parentSession`. External raw values are not excluded wholesale by the native-core typed-API rule.
+The parent approved replacing the server's typed command filter with literal `JsValue` dispatch; native client DTOs stay typed. (a) RPC-local property access, strict model/id lookup, truthiness, trim and ToString/ToPrimitive throws are exact. This includes raw `id` echoes, string-only `type` ingress, provider/modelId error subjects, `get_entries.since`, `set_session_name.name` validation/trim, and falsey `new_session.parentSession`. External raw values are not excluded wholesale by the native-core typed-API rule.
 
-(b) First core operations, using shared truthiness authority:
+(b) First core operations:
 
 | Field | Frozen first use | Native boundary |
 |---|---|---|
 | `steer.images` | agent-session.ts:3416–3420, `if(images)` before spreading | Falsey values produce no images; truthy image arrays remain exact |
 | `follow_up.images` | `_queueFollowUp`, `if(images)` before spreading | Same falsey conversion |
-| `export_html.outputPath` | core/export-html/index.ts:275, truthy path or default | Falsey values select the default; truthy strings stay exact |
+| `export_html.outputPath` | `rpc-mode.ts:616` passes the field unchanged; `export-html/index.ts:281–286` defaults only with `??` and resolves against `sm.getCwd()` | Absent/null use the default; strings, including `""`, reach the core path resolver. Non-null non-string values are explicitly rejected at the native typed boundary (approved error-shape gap). |
 
 (c) Approved per-field gaps under the 2026-10-24 ingress ruling: missing required values and unrepresentable deep core values reject explicitly with `RPC field <field> requires <shape> at the typed core boundary`; they are never coerced or silently dropped. Optional missing properties remain absent. These are boundary gaps, not claims about frozen's failure messages/side effects for those invalid deep inputs.
 
@@ -121,7 +121,7 @@ The parent approved replacing the server's typed command filter with literal `Js
 | `set_auto_retry.enabled` | Boolean | :5791; stored unchanged by settings |
 | `bash.command` | UTF-16 string | :5807; shell prefix/execution/history |
 | `bash.excludeFromContext` | Boolean, absent | :5841; stored in bash message |
-| `export_html.outputPath` | Reject truthy non-string | export-html/index.ts:275; normalizePath/filesystem |
+| `export_html.outputPath` | UTF-16 string or absent/null; reject all other non-null types at the native boundary | `rpc-mode.ts:616` passes raw input; `export-html/index.ts:281–286` uses nullish defaulting then `resolvePath(..., sm.getCwd())` |
 | `switch_session.sessionPath` | UTF-16 string | runtime.switchSession/restore/path handling |
 | `fork.entryId` | UTF-16 string | runtime.fork/session lookup/lifecycle |
 
@@ -142,7 +142,7 @@ Image representability ruling (parent2026-10-24): reject, do not project or drop
 | `follow_up.images[].mimeType` | Reject non-string or unpaired units explicitly |
 | `follow_up.images[].<unknown property>` | Same shared decoder/carrier; retired unknown-property rejection gap |
 
-Implementation: `rpc_mode/input.rs`; no typed-command fallback remains. Tests: `rpc_external_unknown_command_echoes_original_json_values`, `rpc_external_model_lookup_uses_strict_raw_value_equality`, `rpc_external_local_trim_and_since_use_frozen_js_operations`, `rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping`, and falsey-images/export tests. Initial RPC-local RED2/2 is `rpc-mode-external-json-red.log`; GREEN in final process29/29 and owned module9/9; see current checkpoint proof.
+Implementation: `rpc_mode/input.rs`; no typed-command fallback remains. Tests: `rpc_external_non_string_command_types_are_rejected_at_ingress`, `rpc_unknown_command_retains_raw_type_and_error_text`, `rpc_external_model_lookup_uses_strict_raw_value_equality`, `rpc_external_local_trim_and_since_use_frozen_js_operations`, `rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping`, and `rpc_external_steer_truthiness_and_export_html_nullish_paths_match_frozen`. Initial RPC-local RED2/2 is `rpc-mode-external-json-red.log`; current-pin targeted results are recorded below.
 
 ## Raw extension UI response boundary
 
@@ -188,3 +188,13 @@ Final process integration first ran29 cases concurrently:19 passed and10 native 
 ## Historical intermittent observation timeout (acceptance 2026-10-26)
 
 The one-off frozen RPC observation failure (empty source stderr, before import) is a deadline artifact: 19/20 exact-test runs sharing one CPU (`taskset -c 0`) fail identically at the 20 s deadline, while 40/40 ordinary runs pass. It falls under the accepted scheduling/timing gap category; no product change. Evidence: /tmp/accept-intermittents/REPORT.md.
+
+## Re-pin 258073c32 — active
+
+**VERIFIED (pinned source and stored diffs):** `rpc-input.ts:6–41` starts reading before initial binding, routes startup `extension_ui_response` lines, queues other lines until `start`, and cancels pending dialogs on EOF before startup completes. `rpc-mode.ts:328–345` reports unreported diagnostics to stderr and subscribes before binding; `:382–400` uses shared shutdown signal helpers and exits immediately on a repeated signal; `:598–601` routes Bash through `runRpcBash` (`rpc-bash.ts:6–23`), which records handler results or supplies handler operations to local execution and does not fall back after handler failure.
+
+**VERIFIED (Rust source after this re-pin edit):** `StartupInput` attaches before `rebind_session`, routes dialog responses, queues other lines, cancels pending dialogs at startup EOF, and flushes queued input after binding. RPC rebind now drains diagnostics to stderr and installs session/agent observers before extension binding. `run_rpc_bash` emits `user_bash`, records valid replacement results, passes operations through `execute_bash`, and propagates handler failures. RPC signals now use shared signal names/codes and a second signal exits immediately; SIGINT and SIGTERM skip stdout flush as frozen.
+
+**VERIFIED (actual-source/native process tests on this host):** startup dialog reply/queued command and startup EOF cancellation pass 1/1 each; runtime-diagnostic rebind passes 1/1; Bash result/operations/failure cases pass 5/5; signal cases pass 6/6. The EOF case asserts both processes exit 0, persist a cancelled (`null`) dialog result, and produce matching stderr. The Rust JSONL reader calls `StartupInput::end` after final-line delivery; detach suppresses the EOF callback. Logs: `/tmp/pi-rust-repin2/cli/logs/rpc-startup-dialog-targeted.log`, `rpc-startup-eof-targeted-final.log`, `rpc-diagnostics-targeted.log`, `rpc-bash-targeted.log`, and `rpc-signals-targeted.log`.
+
+**UNVERIFIED-host:** the TypeScript oracle requirement is Node v26.11.1; this host has v26.13.0. **UNVERIFIED:** the full mode suite and Clippy remain at the integration gate. Rust signal registration remains Unix-only; Windows signal parity is not claimed.

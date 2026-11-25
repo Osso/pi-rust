@@ -1,7 +1,7 @@
 # resource-loader.ts → core::resource_loader
 
-Frozen `4f9e6f8a4`, 1191 lines. Native: `crates/pi-coding-agent-tools/src/core/resource_loader.rs`.
-Whole-module audit closed 2026-10-25. Current commands, revisions and results: [extension API proof](../ext-api-repin-proof.md).
+Frozen baseline `4f9e6f8a4`, 1191 lines; re-pin `258073c32`, 1228 lines. Native: `crates/pi-coding-agent-tools/src/core/resource_loader.rs`.
+Whole-module audit closed 2026-10-25. Current commands, revisions and results: [extension API proof](../ext-api-repin-proof.md). Re-pin scope behavior is tracked in [rules-scope](rules-scope.md).
 
 ## Exported contracts
 
@@ -13,8 +13,8 @@ Whole-module audit closed 2026-10-25. Current commands, revisions and results: [
 | ResourceLoader | ResourceLoader trait | default/static getters, reload and extend tests |
 | loadProjectContextFiles | load_project_context_files | actual frozen 8-tree context differential, directory warnings and root-error differential |
 | loadRulesFilesFromDir / loadRulesFromDir | same snake-case functions | actual frozen rule differential, locale sorting, empty files, EISDIR failure |
-| RulesScope | RulesScope | shared/main/child/architect selection and trusted-project rules |
-| DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and 23 resource behavioral tests |
+| RulesScope | `core::rules_scope::RulesScope` | shared/Main/SubAgent/Supervisor selection and trusted-project rules; [scope trace](rules-scope.md) |
+| DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and 25 focused resource-loader behavioral tests |
 | InlineExtension | native factory/name representation | factory failures, disabled inline IDs, conflict and trust tests |
 
 ## Branch audit
@@ -33,14 +33,14 @@ Whole-module audit closed 2026-10-25. Current commands, revisions and results: [
 | loadFinalExtensionSet / resolveExtensionLoadPath | same snake-case methods | pre-trust runtime reuse, failure-path reconciliation and disabled inline filtering |
 | applyExtensionSourceInfo / findSourceInfoForPath / getDefaultSourceInfoForPath / isUnderPath | same helpers | package/extension prefix metadata, synthetic paths and ordinary local roots |
 | mapSkillPath | map_skill_path | auto/package SKILL.md selection and explicit skill fixtures |
-| updateSkillsFromPaths / updatePromptsFromPaths | same snake-case methods | overrides, source metadata and retained stage publication |
+| updateSkillsFromPaths / updatePromptsFromPaths | same snake-case methods | overrides, source metadata, retained stage publication, and prompt-load warning diagnostics before collision diagnostics |
 | updateThemesFromPaths | same method | valid additional-theme default source metadata differential; package/extension/existing/default precedence |
 | loadThemes / loadThemesFromDir / loadThemeFromFile | same methods | file/directory/symlink theme discovery, warning/collision paths and overridden themes |
 | dedupePrompts / dedupeThemes | same helpers | first-wins names and exact collision diagnostics |
 | getDisabledExtensionNames / isExtensionPathDisabled / filterDisabledExtensionPaths / isExtensionFactoryDisabled | shared loader helpers plus resource-root resolution | trimmed IDs, basename/path/native-unit identity and disabled factories |
 | loadExtensionFactories | same method | inline numbering, native Error messages and frozen non-Error fallback differential |
 | detectExtensionConflicts / addExtensionConflictDiagnostics | same helpers | exact Tool/Flag diagnostics; keep both loaded |
-| rule scope/trust selection | load_rules_into | shared and role scopes, untrusted/trusted project rules |
+| rule scope/trust selection | load_rules_into | shared and scoped directories from `RULES_SCOPE_DIRECTORIES`; untrusted/trusted project rules; 25 focused resource-loader tests pass |
 | discoverSystemPromptFile / discoverAppendSystemPromptFile | same helpers | trusted project precedence, global defaults and explicit literal/file sources |
 | system/append prompt overrides | load_system_prompts_into | actual frozen two-reload publication differential |
 
@@ -54,7 +54,7 @@ The successor audit reproduced the remaining realistic defects before code chang
 
 Earlier fixes are renewed by the current focused tests: extension/skill/prompt/theme/context stage publication; rule-read failure retaining earlier changes; extend-resource callback deadlock; path/metadata errors; colored Node warning text; directory candidates; old-only prompt-source getters and AGENTS.override/worktree-shadow behavior removed. No old-only behavior remains in this module.
 
-Current focused results for `lossless_resource_loader`, 23 `resource_loader` behaviors and two frozen rule/context parents are recorded in the closure proof. The single ignored warning probe is invoked by its parent, not skipped coverage.
+Current focused results for `lossless_resource_loader`, 25 `resource_loader` behaviors (including shared/Main/SubAgent/Supervisor scope selection), and two frozen rule/context parents are recorded in the closure proof. The single ignored warning probe is invoked by its parent, not skipped coverage.
 
 ## Representation and gaps
 

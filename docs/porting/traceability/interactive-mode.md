@@ -628,6 +628,10 @@ Formatting paths, compact labels/segments, scope groups and diagnostics propagat
 
 Actual frozen `setupEditorSubmitHandler` is invoked on a fresh receiver per request (`interactive-command-dispatch-oracle.mts`, receiver/defaultEditor inside the request loop). Native uses a fresh real capture-terminal mode per case with the same `onInputCallback` observation boundary, comparing all 27 literal inputs and unchanged session identity. GREEN `interactive-command-dispatch-green.log`. Forwarding is deliberately not asserted as persisted-user-message success: frozen `agent-session.ts:3041–3044` rejects unknown slash names before `_promptTurn`; its known-name check is :3223–3230.
 
+### Re-pin 258073c32: built-in command separators
+
+The pinned `normalizeBuiltinSlashCommandSeparator` changes only the first ECMAScript whitespace separator after a built-in name to an ASCII space. Native `submit` calls `normalize_builtin_slash_command_separator` after recording editor history, so `/name\nRelease notes` dispatches as `/name Release notes` while history keeps the original newline. Unknown slash-prefixed text remains unchanged. `ui_tests::builtin_command_separators_normalize_before_dispatch_and_keep_history_raw` proves real dispatch/history and unchanged fallback input; `suite_core_5::slash_commands::builtin_separator_normalization_matches_frozen_whitespace_and_name_rules` covers newline, tab, FEFF, and multiline suffixes.
+
 ### Sequence classification: source-equivalent rejection
 
 The original accumulated-session test reset one faux response before each of these submissions and compared persisted user messages:

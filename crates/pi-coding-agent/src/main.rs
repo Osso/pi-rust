@@ -617,6 +617,10 @@ async fn create_runtime(
         additional_theme_paths: options.additional_theme_paths.clone(),
         extension_factories: options.extension_factories.clone(),
         extension_registry: Some(native_user_extension_registry()),
+        rules_scope: Some(crate::core::sdk::main_session_rules_scope(
+            &runtime_settings_manager,
+            &session_manager,
+        )),
         no_extensions: parsed.no_extensions.is_some_and(|value| value),
         no_skills: parsed.no_skills.is_some_and(|value| value),
         no_prompt_templates: parsed.no_prompt_templates.is_some_and(|value| value),

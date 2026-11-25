@@ -115,25 +115,31 @@ async fn native_audit_main_input_uses_trimmed_submission() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn native_audit_mode_keeps_frozen_default_output_padding() {
+async fn native_audit_mode_applies_output_padding_to_messages_and_errors() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (mode, _, _, _temp) = build_mode().await;
-            mode.settings_mut(|settings| settings.set_output_pad(0));
             let message: AgentMessage = pi_js_compat::js_json::from_value(
                 &pi_js_compat::js_json!({"role":"user","content":"Padding contract","timestamp":0}),
             )
             .unwrap();
-            mode.add_message_to_chat(&message, false);
-            let line = mode
-                .chat_container
-                .borrow_mut()
-                .render(60)
-                .into_iter()
+            mode.session().session_manager().append_message(message).unwrap();
+            mode.update_output_padding(0);
+            mode.show_error("boom");
+            let lines = mode.chat_container.borrow_mut().render(60);
+            let message = lines
+                .iter()
                 .find(|line| line.contains("Padding contract"))
+                .map(pi_tui::utils::strip_terminal_sequences)
                 .unwrap();
-            let plain = pi_tui::utils::strip_terminal_sequences(&line);
-            assert!(plain.starts_with(" Padding contract"), "{plain:?}");
+            let error = lines
+                .iter()
+                .find(|line| line.contains("Error: boom"))
+                .map(pi_tui::utils::strip_terminal_sequences)
+                .unwrap();
+
+            assert!(message.starts_with("Padding contract"), "{message:?}");
+            assert!(error.starts_with("Error: boom"), "{error:?}");
         })
         .await;
 }

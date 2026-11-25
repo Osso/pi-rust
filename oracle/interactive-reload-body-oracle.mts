@@ -76,7 +76,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 				}
 			} },
 			editor, defaultEditor: editor, editorContainer: new Container(), chatContainer: new Container(), pendingTools: new Map(), ui,
-			keybindings: { reload: () => {} }, themeController: { applyFromSettings: async () => {} },
+			keybindings: { reload: () => {}, getError: () => undefined }, themeController: { applyFromSettings: async () => {} },
 			resetExtensionUI: () => { if (request.header) receiver.setExtensionHeader(undefined); }, rebuildChatFromMessages: () => {
 				InteractiveMode.prototype.rebuildChatFromMessages.call(receiver);
 			},

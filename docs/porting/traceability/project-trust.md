@@ -10,9 +10,9 @@ Rust:
 - `crates/pi-coding-agent-tools/src/core/project_trust.rs`
 - `crates/pi-coding-agent/src/cli/project_trust.rs`
 
-No TypeScript test file covers either module (`test/project-trust.test.ts` does not exist), so
-coverage is behavioral Rust tests over the real trust store and the real extension runner:
-`crates/pi-coding-agent/tests/project_trust.rs` (19 tests).
+The pinned TypeScript regression suite includes
+`packages/coding-agent/test/project-trust-saved-decision.test.ts`. Rust coverage uses the real
+trust store and extension runner in `crates/pi-coding-agent/tests/project_trust.rs`.
 
 ## Exported symbols
 
@@ -31,7 +31,7 @@ Ordered exactly as in the TypeScript source; each row names the test that reache
 | # | Branch | Test |
 | --- | --- | --- |
 | 1 | `trustOverride !== undefined` returns it | `trust_override_short_circuits_every_other_check` |
-| 2 | no trust-requiring project resources → `true` | `projects_without_trust_requiring_resources_are_trusted` |
+| 2 | no trust-requiring project resources → saved decision, or `true` if none | `projects_without_trust_requiring_resources_are_trusted`, `saved_decisions_apply_before_auto_trusting_projects_without_resources` |
 | 3 | extension result present, `trusted: "yes"` → `true` | `extension_decisions_win_and_remember_persists_them` |
 | 4 | extension result present, `trusted: "no"` → `false` | `extension_decision_without_remember_does_not_write` |
 | 5 | extension result `remember: true` → `trustStore.set` | `extension_decisions_win_and_remember_persists_them` |
