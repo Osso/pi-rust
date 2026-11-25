@@ -19,7 +19,7 @@ use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copi
 use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, model_thinking_level,
 };
-use crate::api::transform_messages::transform_messages_with;
+use crate::api::transform_messages::{GroupedMessage, group_tool_results, transform_messages_with};
 use crate::http::default_fetch;
 use crate::models::calculate_cost;
 use crate::request::{CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
@@ -441,37 +441,25 @@ fn convert_messages(
     allow_empty_signature: bool,
 ) -> Vec<JsValue> {
     let mut params = Vec::new();
-    let mut index = 0;
-    while index < messages.len() {
-        match &messages[index] {
-            Message::User(message) => {
-                push_user_message(&mut params, message);
-            }
-            Message::Assistant(message) => {
-                if let Some(content) = convert_assistant_content(message, is_oauth, allow_empty_signature) {
+    for message in group_tool_results(messages) {
+        match message {
+            GroupedMessage::User(message) => push_user_message(&mut params, &message),
+            GroupedMessage::Assistant(message) => {
+                if let Some(content) = convert_assistant_content(&message, is_oauth, allow_empty_signature) {
                     let mut object = JsObject::new();
                     object.insert("role".into(), JsValue::String("assistant".into()));
                     object.insert("content".into(), content);
                     params.push(JsValue::Object(object));
                 }
             }
-            Message::ToolResult(_) => {
-                let mut tool_results = Vec::new();
-                while index < messages.len() {
-                    let Message::ToolResult(message) = &messages[index] else {
-                        break;
-                    };
-                    tool_results.push(convert_tool_result(message));
-                    index += 1;
-                }
+            GroupedMessage::ToolResults(group) => {
+                let tool_results = group.results.iter().map(convert_tool_result).collect();
                 let mut object = JsObject::new();
                 object.insert("role".into(), JsValue::String("user".into()));
                 object.insert("content".into(), JsValue::Array(tool_results));
                 params.push(JsValue::Object(object));
-                continue;
             }
         }
-        index += 1;
     }
 
     if let Some(cache_control) = cache_control

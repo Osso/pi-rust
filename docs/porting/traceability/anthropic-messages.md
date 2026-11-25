@@ -1,6 +1,6 @@
 # Anthropic messages traceability
 
-Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1238 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
+Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1188 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
 
 ## Whole-module audit (2026-10-25)
 
@@ -20,9 +20,13 @@ Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-l
 
 VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature fields at `content_block_start`, then errors before block stop; native event snapshots and final message now retain the supplied start values.
 
-## Re-pin 258073c32 — tool ID truncation
+## Re-pin 258073c32 — in progress
 
-The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`. Rust uses `utils::hash::truncate_with_hash`; the current `anthropic_source_tool_id_replacement_counts_utf16_units` oracle checks that the two different source IDs stay separate in the request and matching tool results. The coverage row remains `todo` until the full row delta audit is complete.
+- VERIFIED — `content_block_start` text, thinking, and signature values are retained before later deltas; `retains_initial_text_thinking_and_signature_from_block_start` passes.
+- VERIFIED — consecutive tool results use `group_tool_results` and produce one Anthropic user message per run; `consecutive_tool_results_share_one_user_message` and `groups_only_consecutive_tool_results` pass.
+- VERIFIED — `cbf9a9b04` replaces prefix-only tool-ID clipping with hash-suffix truncation. Rust uses `utils::hash::truncate_with_hash`; `anthropic_source_tool_id_replacement_counts_utf16_units` passes on the current source worktree.
+- Remaining source delta audit: CRLF split handling, signed-empty thinking replay, malformed final tool arguments, cause detail, root schema keys, and type-only indexed-access changes. Coverage remains `todo` until these items and required gates close.
+- UNVERIFIED-host — the grouped Anthropic test command passed its TypeScript differential on Node v26.13.0, not the required Node v26.11.1; do not treat oracle output as frozen proof.
 
 ## Recorded SDK/runtime gaps
 

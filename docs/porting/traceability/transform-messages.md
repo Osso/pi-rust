@@ -1,10 +1,10 @@
 # transform-messages — common pin
 
-Complete for realistic inputs at frozen 4f9e6f8a4. Current native 10 and actual-source 18-scenario differential (1 test) pass at ef3448a48: `/tmp/ai-transform-suite_core_{1,2}.log`. No production change was needed for this closure.
+Common-pin behavior was complete for realistic inputs at frozen 4f9e6f8a4. Re-pin 258073c32 ports cross-model thinking removal, interrupted-batch result relocation, call-order buffering, and the exported consecutive-result grouping helper. `suite_core_2 transform_messages::` passes 14 native behaviors; `suite_core_1 differential_transform_messages::` passes 18 current-pin scenarios. Both logs are under `/tmp/pi-rust-repin2/ai-core4/`. UNVERIFIED-host — the differential used Node v26.13.0, not the required v26.11.1.
 
 Source: `packages/ai/src/api/transform-messages.ts`.
 Rust: `crates/pi-ai/src/api/transform_messages.rs`.
-Tests: `crates/pi-ai/tests/transform_messages.rs` (10 behavioral), `crates/pi-ai/tests/differential_transform_messages.rs` (18 scenarios vs pinned TS).
+Tests: `crates/pi-ai/tests/transform_messages.rs` (14 behavioral), `crates/pi-ai/tests/differential_transform_messages.rs` (18 scenarios vs the current pin; UNVERIFIED-host on Node v26.13.0).
 
 ## Representation
 - `Message`/`AssistantContent`/`Model` reuse `types.rs`. `model.input` is `Vec<Modality>`.
@@ -19,17 +19,19 @@ Tests: `crates/pi-ai/tests/transform_messages.rs` (10 behavioral), `crates/pi-ai
 | `downgradeUnsupportedImages` | `downgrade_unsupported_images` | same + `keeps_images_for_vision_models` |
 | `toolCallIdMap` first-pass normalization | `transform_tool_call` + `BTreeMap` | `normalizes_invalid_tool_ids_even_when_replaying_the_same_model` |
 | same-model check (`provider`/`api`/`model`) | `transform_assistant` | differential scenarios 0,2,3,16 |
-| thinking: redacted / signature / empty / text conversion | `transform_thinking` | `converts_thinking_blocks...`, `keeps_redacted_thinking...`, differential 8-10 |
+| thinking: redacted / signature / empty; cross-model thinking is dropped | `transform_thinking` | `drops_thinking_blocks_when_source_model_differs`, `keeps_redacted_thinking...`, differential 8-10 |
 | cross-model `thoughtSignature` removal | `transform_tool_call` | `removes_thought_signatures_when_migrating_between_models`; empty signature kept (differential 14) |
 | cross-model text drops `textSignature` | `transform_assistant` | differential 0/10/16 |
-| second pass pending tool calls | `PendingToolCalls` | `adds_synthetic_tool_results...`, `adds_synthetic_results_only...` |
+| second pass pending tool calls, first late result before the next assistant | `PendingToolCalls`, `collect_results_before_next_assistant` | `moves_late_tool_result_before_the_user_message_that_interrupted_its_batch`, `does_not_move_a_later_turn_result_that_reuses_a_call_id` |
+| results buffered in call order; missing results synthesized in that order | `PendingToolCalls::insert_synthetic` | `buffers_tool_results_in_call_order_before_synthesizing_missing_results`, existing synthetic-result tests |
 | skip `error`/`aborted` assistant messages | `insert_synthetic_tool_results` | `skips_errored_and_aborted_assistant_messages_after_flushing_pending_calls`; differential 11-12 |
 | user interrupts tool flow | `insert_synthetic_tool_results` | `user_messages_interrupt_tool_flow_with_synthetic_results`; differential 13 |
 | synthetic result shape (`No result provided`, `isError`, `now`) | `PendingToolCalls::insert_synthetic` | `adds_synthetic_tool_results_for_trailing_orphaned_tool_calls` |
+| consecutive tool-result grouping | `group_tool_results`, `GroupedMessage`, `ToolResultGroup` | `groups_only_consecutive_tool_results`; Anthropic request behavior tests |
 
 ## Boundary
 
-GAP (2026-10-25): intra-call live-clock movement uses the approved single native `now` snapshot and existing synthetic-time normalization; undeclared roles/content and out-of-contract callback outputs follow the typed/pathological input exclusion, without new carriers or APIs.
+GAP (2026-10-25): intra-call live-clock movement uses the approved single native `now` snapshot and existing synthetic-time normalization; undeclared roles/content and out-of-contract callback outputs follow the typed/pathological input exclusion, without new carriers or APIs. The new helper returns owned Rust messages; no consumer depends on JavaScript object identity.
 
 Owned return values follow the general 2026-10-22 approval. The six frozen conversion consumers (Anthropic, Completions, Responses-shared, Google-shared, Bedrock and Mistral, covering nine APIs) read the transformed sequence into new wire-request structures; no built-in consumer relies on mutation through a returned message reference. Private maps/sets are used for lookup only, so native ordered-tree representation does not change output order.
 
