@@ -1,5 +1,5 @@
 #[path = "../../examples/extensions/rpc_demo.rs"]
-mod example;
+pub mod example;
 use pi_coding_agent::core::{
     agent_session::AgentSession,
     agent_session_runtime::*,
