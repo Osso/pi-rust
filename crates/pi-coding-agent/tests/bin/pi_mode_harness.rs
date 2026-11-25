@@ -18,8 +18,8 @@ use pi_ai::providers::faux::{
 };
 use pi_ai::types::StopReason;
 use pi_coding_agent::core::agent_session_runtime::{
-    AgentSessionRuntime, CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeOptions,
-    CreateAgentSessionRuntimeResult,
+    AgentSessionRuntime, AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory,
+    CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult,
 };
 use pi_coding_agent::core::agent_session_services::{
     CreateAgentSessionFromServicesOptions, CreateAgentSessionServicesOptions, create_agent_session_from_services,
@@ -91,6 +91,14 @@ fn env(name: &str) -> String {
 
 fn optional_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn runtime_diagnostics_from_env(name: &str) -> Vec<AgentSessionRuntimeDiagnostic> {
+    let Some(encoded) = optional_env(name) else {
+        return Vec::new();
+    };
+    let value = parse_lossless(&encoded).expect("runtime diagnostics fixture JSON");
+    pi_js_compat::js_json::from_value(&value).expect("runtime diagnostics fixture shape")
 }
 
 fn parse_json_array(text: &str) -> Vec<JsValue> {
@@ -280,6 +288,7 @@ fn build_timed_session(
     session_manager: SessionManager,
     model: pi_ai::Model,
     custom_tools: Vec<pi_coding_agent::core::agent_session::ToolDefinition>,
+    session_start_event: Option<pi_coding_agent::core::extensions::types::SessionStartEvent>,
     timeout: f64,
 ) -> pi_coding_agent::core::agent_session::AgentSession {
     use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionConfig};
@@ -321,7 +330,7 @@ fn build_timed_session(
         disable_runtime_coordination_inbound: false,
         on_shared_channel_message_delivered: None,
         extension_runner_ref: None,
-        session_start_event: None,
+        session_start_event,
     })
     .unwrap()
 }
@@ -374,6 +383,7 @@ async fn build_runtime(
             session_manager,
             model.clone(),
             tools.2.clone(),
+            None,
             timeout.parse().unwrap(),
         )
     } else {
@@ -408,13 +418,19 @@ async fn build_runtime(
             .set_messages(pi_js_compat::js_json::from_value(&messages).expect("initial message fixture"));
     }
     let factory_runtime = services.model_registry.clone();
+    let rpc_fixture_enabled = std::env::var_os("PI_HARNESS_RPC_FIXTURE").is_some();
     let factory_loader = resource_loader;
     let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |options: CreateAgentSessionRuntimeOptions| {
         let runtime = factory_runtime.clone();
-        let loader = Arc::clone(&factory_loader);
+        let factory_loader = Arc::clone(&factory_loader);
         let model = model.clone();
         let tools = tools.clone();
         Box::pin(async move {
+            let loader = if rpc_fixture_enabled {
+                factory_loader
+            } else {
+                print_fixture::resource_loader(&options.cwd).await
+            };
             let services = create_agent_session_services(CreateAgentSessionServicesOptions {
                 cwd: options.cwd,
                 agent_dir: Some(options.agent_dir),
@@ -433,6 +449,7 @@ async fn build_runtime(
                     options.session_manager,
                     model.clone(),
                     tools.2.clone(),
+                    options.session_start_event,
                     timeout.parse().unwrap(),
                 )
             } else {
@@ -453,7 +470,7 @@ async fn build_runtime(
                     base_tools: tools.1.clone(),
                     multi_agent_store: None,
                     on_shared_channel_message_delivered: None,
-                    session_start_event: None,
+                    session_start_event: options.session_start_event,
                 })
                 .await?
                 .session
@@ -462,13 +479,19 @@ async fn build_runtime(
             Ok(CreateAgentSessionRuntimeResult {
                 session,
                 services,
-                diagnostics: Vec::new(),
+                diagnostics: runtime_diagnostics_from_env("PI_HARNESS_REPLACEMENT_DIAGNOSTICS"),
                 model_fallback_message: None,
             })
         })
     });
 
-    AgentSessionRuntime::new(session, services, factory, Vec::new(), None)
+    AgentSessionRuntime::new(
+        session,
+        services,
+        factory,
+        runtime_diagnostics_from_env("PI_HARNESS_RUNTIME_DIAGNOSTICS"),
+        None,
+    )
 }
 
 async fn run_main_fixture(handle: &FauxProviderHandle) -> i32 {

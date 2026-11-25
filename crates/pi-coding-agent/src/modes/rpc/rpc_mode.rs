@@ -42,12 +42,13 @@ use crate::core::session_control_db::get_control_db_path;
 use crate::core::session_manager::{SessionEntry, SessionTreeNode};
 use crate::core::slash_commands::{SlashCommandInfo, SlashCommandSource};
 use crate::modes::extension_actions::command_context_actions;
-use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader, serialize_json_line};
+use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
     ExtensionUiRequestTag, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState,
     RpcSlashCommand,
 };
-use crate::utils::shell::kill_tracked_detached_children;
+use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
+use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
 use pi_js_compat::js_json;
 
 type PendingSender = oneshot::Sender<Option<JsValue>>;
@@ -82,6 +83,14 @@ impl DialogBroker {
             None => false,
         }
     }
+
+    fn cancel_all(&self) {
+        let pending = std::mem::take(&mut *lock(&self.pending));
+        for (id, sender) in pending {
+            let response = pi_js_compat::js_json!({"type":"extension_ui_response","id":id,"cancelled":true});
+            let _ = sender.send(Some(response));
+        }
+    }
 }
 
 struct Subscriptions {
@@ -97,6 +106,7 @@ struct RpcState {
     dialogs: DialogBroker,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
+    shutdown_signal_seen: AtomicBool,
     commands_in_flight: AtomicUsize,
     shutdown_wake: tokio::sync::Notify,
     subscriptions: Mutex<Option<Subscriptions>>,
@@ -139,6 +149,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
         dialogs: DialogBroker::default(),
         shutdown_requested: AtomicBool::new(false),
         shutting_down: AtomicBool::new(false),
+        shutdown_signal_seen: AtomicBool::new(false),
         commands_in_flight: AtomicUsize::new(0),
         shutdown_wake: tokio::sync::Notify::new(),
         subscriptions: Mutex::new(None),
@@ -146,15 +157,21 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
     });
 
     set_rebind_session(&state).await;
-    rebind_session(&state).await?;
-    let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
 
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let reader = attach_jsonl_line_reader(tokio::io::stdin(), move |line| {
-        let _ = sender.send(line);
-        Ok(())
-    });
+    let startup_input = Arc::new(input::StartupInput::new(state.dialogs.clone(), sender));
+    let reader_input = Arc::clone(&startup_input);
+    let reader_end = Arc::clone(&startup_input);
+    let reader = attach_jsonl_line_reader_with_end(
+        tokio::io::stdin(),
+        move |line| reader_input.receive_line(line),
+        move || reader_end.end(),
+    );
     *lock(&state.input) = Some(reader);
+
+    rebind_session(&state).await?;
+    let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
+    startup_input.start()?;
 
     let local = LocalSet::new();
     local
@@ -224,6 +241,16 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
             return;
         }
     };
+
+    if parsed.get("type").and_then(JsValue::as_string).is_none() {
+        state.output_response(&RpcResponse::error(
+            None,
+            "parse",
+            "Failed to parse command: expected JSON object with string type",
+        ));
+        wait_for_raw_stdout_backpressure().await;
+        return;
+    }
 
     if parsed.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into()) {
         route_extension_ui_response(state, parsed);
@@ -389,6 +416,36 @@ async fn set_rebind_session(state: &Arc<RpcState>) {
 
 async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
     let session = state.current_session();
+    write_diagnostics_to_stderr(&take_unreported_diagnostics(&state.runtime));
+    state.clear_subscriptions();
+
+    let listener_state = Arc::downgrade(state);
+    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+        let Some(state) = listener_state.upgrade() else {
+            return;
+        };
+        state.output(&js_json::to_value(event).expect("session event must serialize"));
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            state.shutdown_wake.notify_one();
+        }
+    }));
+    let backpressure_state = Arc::downgrade(state);
+    let agent_id = session
+        .agent()
+        .subscribe(Arc::new(move |_event: AgentEvent, _signal: AbortSignal| {
+            let backpressure_state = backpressure_state.clone();
+            Box::pin(async move {
+                let _ = backpressure_state;
+                wait_for_raw_stdout_backpressure().await;
+                Ok(())
+            })
+        }));
+    *lock(&state.subscriptions) = Some(Subscriptions {
+        owner: session.clone(),
+        session_id,
+        agent_id,
+    });
+
     let ui_state = Arc::downgrade(state);
     let shutdown_state = Arc::downgrade(state);
     let error_state = Arc::downgrade(state);
@@ -427,34 +484,6 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         .await
         .map_err(CallbackError::from)?;
 
-    state.clear_subscriptions();
-    let listener_state = Arc::downgrade(state);
-    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        let Some(state) = listener_state.upgrade() else {
-            return;
-        };
-        state.output(&js_json::to_value(event).expect("session event must serialize"));
-        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
-            state.shutdown_wake.notify_one();
-        }
-    }));
-
-    let backpressure_state = Arc::downgrade(state);
-    let agent_id = session
-        .agent()
-        .subscribe(Arc::new(move |_event: AgentEvent, _signal: AbortSignal| {
-            let backpressure_state = backpressure_state.clone();
-            Box::pin(async move {
-                let _ = backpressure_state;
-                wait_for_raw_stdout_backpressure().await;
-                Ok(())
-            })
-        }));
-    *lock(&state.subscriptions) = Some(Subscriptions {
-        owner: session,
-        session_id,
-        agent_id,
-    });
     Ok(())
 }
 
@@ -485,36 +514,46 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if let Some(reader) = lock(&state.input).take() {
         reader.detach();
     }
-    if signal != Some("SIGTERM") {
+    if signal != Some("SIGTERM") && signal != Some("SIGINT") {
         flush_raw_stdout().await;
     }
     std::process::exit(exit_code);
 }
 
 fn register_signal_handlers(state: Arc<RpcState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
-    let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
-    Ok(vec![
-        spawn_signal_handler(terminate, "SIGTERM", 143, Arc::clone(&state)),
-        spawn_signal_handler(hangup, "SIGHUP", 129, state),
-    ])
+    let mut tasks = Vec::new();
+    for signal in shutdown_signals() {
+        let signal = *signal;
+        let kind = match signal {
+            "SIGINT" => tokio::signal::unix::SignalKind::interrupt(),
+            "SIGTERM" => tokio::signal::unix::SignalKind::terminate(),
+            "SIGHUP" => tokio::signal::unix::SignalKind::hangup(),
+            _ => return Err(CallbackError::new(format!("Unsupported shutdown signal: {signal}"))),
+        };
+        tasks.push(spawn_signal_handler(
+            tokio::signal::unix::signal(kind)?,
+            signal,
+            Arc::clone(&state),
+        ));
+    }
+    Ok(tasks)
 }
 
 #[cfg(unix)]
 fn spawn_signal_handler(
     mut signals: tokio::signal::unix::Signal,
     signal: &'static str,
-    exit_code: i32,
     state: Arc<RpcState>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         while signals.recv().await.is_some() {
-            if !state.shutting_down.load(Ordering::SeqCst) {
-                kill_tracked_detached_children();
+            if state.shutdown_signal_seen.swap(true, Ordering::SeqCst) {
+                std::process::exit(signal_exit_code(signal));
             }
+            kill_tracked_detached_children();
             let state = Arc::clone(&state);
             tokio::spawn(async move {
-                shutdown(&state, exit_code, Some(signal)).await;
+                shutdown(&state, signal_exit_code(signal), Some(signal)).await;
             });
         }
     })

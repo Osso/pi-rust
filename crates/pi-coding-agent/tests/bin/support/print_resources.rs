@@ -242,8 +242,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         }),
         ..Default::default()
     };
-    let armed = Arc::new(AtomicBool::new(false));
-    RELOAD_ARMED.set(Arc::clone(&armed)).unwrap();
+    let armed = Arc::clone(RELOAD_ARMED.get_or_init(|| Arc::new(AtomicBool::new(false))));
     Arc::new(PrintResources {
         inner,
         root,
@@ -265,9 +264,7 @@ struct PrintResources {
 
 impl resources::ResourceLoader for PrintResources {
     fn get_extensions(&self) -> LoadExtensionsResult {
-        let mut loaded = self.inner.get_extensions();
-        loaded.runtime = create_extension_runtime();
-        loaded
+        self.inner.get_extensions()
     }
     fn get_skills(&self) -> resources::LoadedSkills {
         self.inner.get_skills()

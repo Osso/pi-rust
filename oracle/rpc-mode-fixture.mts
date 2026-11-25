@@ -41,7 +41,11 @@ type FixtureApi = {
 		command: { handler(args: string, context: RpcContext): Promise<void> },
 	): void;
 	on(
-		event: "user_bash" | "session_shutdown",
+		event: "user_bash",
+		handler: (event: unknown, context: RpcContext) => Promise<unknown>,
+	): void;
+	on(
+		event: "session_shutdown",
 		handler: (event: unknown, context: RpcContext) => Promise<void>,
 	): void;
 	on(
@@ -61,8 +65,13 @@ export async function configureRpcResources(
 		status?: "value" | "omit" | "throw";
 		imagesProbe?: boolean;
 		bashHook?: boolean;
+		bashHookResult?: boolean;
+		bashHookOperations?: boolean;
+		bashHookThrow?: boolean;
+		bashHookInvalid?: boolean;
+		startupDialog?: boolean;
 		stdoutProbe?: boolean;
-		earlySignal?: "SIGTERM" | "SIGHUP";
+		earlySignal?: "SIGINT" | "SIGTERM" | "SIGHUP";
 		pendingShutdown?: boolean;
 		shutdownFlood?: boolean;
 		uiProbe?: boolean;
@@ -160,9 +169,50 @@ export async function configureRpcResources(
 						await new Promise<void>(() => {});
 					}
 				});
-			if (config.bashHook)
-				api.on("user_bash", async () => {
-					appendFileSync(join(root, "bash-hook.jsonl"), "called\n");
+			if (
+				config.bashHook ||
+				config.bashHookResult ||
+				config.bashHookOperations ||
+				config.bashHookThrow ||
+				config.bashHookInvalid
+			)
+				api.on("user_bash", async (event) => {
+					appendFileSync(
+						join(root, "bash-hook.jsonl"),
+						`${JSON.stringify(event)}\n`,
+					);
+					if (config.bashHookThrow) throw new Error("rpc bash hook failed");
+					if (config.bashHookInvalid)
+						return {
+							result: { output: 17, exitCode: 0, cancelled: false, truncated: false },
+						};
+					if (config.bashHookResult)
+						return {
+							result: {
+								output: "handled output",
+								exitCode: 17,
+								cancelled: false,
+								truncated: false,
+							},
+						};
+					if (config.bashHookOperations)
+						return {
+							operations: {
+								exec: async (
+									command: string,
+									cwd: string,
+									options: { onData: (data: Buffer) => void },
+								) => {
+									writeFileSync(
+										join(root, "bash-operations.json"),
+										JSON.stringify({ command, cwd }),
+									);
+									options.onData(Buffer.from("operations output\n"));
+									return { exitCode: 7 };
+								},
+							},
+						};
+					return undefined;
 				});
 			api.on("session_start", async (_event, context) => {
 				if (context.mode !== "rpc") return;
@@ -174,6 +224,13 @@ export async function configureRpcResources(
 						join(root, "stdout-probe.json"),
 						JSON.stringify({ takenOver: outputGuard.isStdoutTakenOver() }),
 					);
+				if (config.startupDialog) {
+					const selected = await context.ui.select("startup select", ["one", "two"]);
+					writeFileSync(
+						join(root, "startup-dialog.json"),
+						JSON.stringify({ value: selected ?? null }),
+					);
+				}
 				if (config.status === undefined) return;
 				try {
 					context.ui.setStatus("callable-status", (view) => {
