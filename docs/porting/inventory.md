@@ -14,7 +14,7 @@ Line count = LF bytes plus one for a nonempty unterminated final line. Other tra
 
 User-approved target (2026-11-22): `258073c32c31095f6c887f64585f3820893aa130`, agent-server `~/Repos/pi` master = origin `df4a747ef` plus three local commits. Previous matrix: `0c2c8de3e` at pin `4f9e6f8a4` (686 rows / 186,679 lines, 660 done / 26 gap).
 
-Active matrix: **846 unique files / 202,480 lines**. Current status at validation on 2026-11-24, **VERIFIED** against [coverage.md](coverage.md) with `python3 scripts/source-inventory.py`: `done` 751, `gap` 24, `partial` 27, `todo` 44. On regeneration, byte-identical rows keep status and proof. Modified or renamed rows reset to `todo` pending re-review and retain prior mappings in notes; new rows start as `todo`. Removed rows join the appendix (217 total), outside active totals.
+Active matrix: **846 unique files / 202,480 lines**. Current status at validation on 2026-11-24, **VERIFIED** against [coverage.md](coverage.md) with `python3 scripts/source-inventory.py`: `done` 752, `gap` 24, `partial` 26, `todo` 44. On regeneration, byte-identical rows keep status and proof. Modified or renamed rows reset to `todo` pending re-review and retain prior mappings in notes; new rows start as `todo`. Removed rows join the appendix (217 total), outside active totals.
 
 [Recorded classification](repin-classification.json) is `git diff --name-status -M50% 4f9e6f8a4 258073c32 -- packages` (tests included; selection rules filter them). Earlier re-pin history (`532f7d12` → `4f9e6f8a4`) lives in Git history of this file.
 

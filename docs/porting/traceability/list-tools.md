@@ -26,8 +26,8 @@ The source oracle runs from `crates/pi-coding-agent/tests/differential_list_tool
 
 ## Test status
 
-**UNVERIFIED (current execution):** Run `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_tools differential_list_tools:: -- --nocapture` after commit. This target runs the source differential and the focused truncation/newline tests.
+**VERIFIED (pinned Node v26.11.1 + Rust):** `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_tools differential_list_tools:: -- --nocapture` passes 3/3 native tests. The source differential matches all six fixtures (`/tmp/pi-rust-repin2/cli/logs/list-tools-targeted-current-pin.log`).
 
 ## Discrepancies
 
-No semantic deviation is intended. Current-pin source-oracle proof is pending.
+No discrepancy remains in the audited current-pin branches.
