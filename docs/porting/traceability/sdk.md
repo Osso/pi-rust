@@ -71,7 +71,13 @@ Whole-module comparison found an old-only fallback from persisted metadata to th
 
 ## Re-pin 258073c32: runtime rules scope
 
-`main_session_rules_scope` reads the merged Supervisor session ID. The role mapper keeps Child and Observer scopes ahead of this main-session selection. The main CLI applies the same helper when it builds its default resource loader. Proof: `rules_scope_tests::runtime_roles_override_matching_supervisor_session_scope`, `resource_loader::matching_supervisor_session_id_selects_and_loads_supervisor_scope`, and `main_process::configured_supervisor_session_loads_supervisor_rules_in_main_process`.
+`main_session_rules_scope` reads the merged Supervisor session ID. The role mapper keeps Child and Observer scopes ahead of this main-session selection. The main CLI applies the same helper when it builds its default resource loader. Proof: `rules_scope_tests::runtime_roles_override_matching_supervisor_session_scope`, `resource_loader::matching_supervisor_session_id_selects_and_loads_supervisor_scope`, and `main_process::configured_supervisor_session_loads_supervisor_rules_in_main_process`. VERIFIED (2026-11-25): each passes 1/1; logs are `/tmp/pi-rust-repin2/session-rt6/sdk-rules-role.log`, `sdk-rules-loader-correct.log`, and `sdk-rules-main-process-correct.log`.
+
+## Re-pin 258073c32: stream callback model and pool request path
+
+Frozen `sdk.ts` passes the request model to `emitBeforeProviderRequest`. Rust `stream_model` installs `on_payload` and forwards its model to `emit_before_provider_request`. VERIFIED (2026-11-25): `custom_provider_response_preserves_header_order_through_sdk_and_json` invokes this callback through a registered provider and checks that every event receives `ordered-custom:faux-1`; the full `sdk` target passes 16/16 (`/tmp/pi-rust-repin2/session-rt6/sdk-suite-final.log). The same target proves the SDK routes pool members through `ModelRegistry::stream_pool`; `pool_members_use_the_sdk_auth_headers_and_session_path` verifies member-specific credentials, headers, environment, caller overrides, and session ID (1/1). See [model pools](../../specs/model-pools.md).
+
+The SDK installs the provider-diagnostic wrappers, but their implementation and unit tests belong to the transferred provider-diagnostics lane. Its logger tests pass 7/7; they do not prove SDK-level integration. UNVERIFIED in this lane: the pinned `auto_retry_start` listener that appends a `"session"` diagnostic has no matching subscription in the audited SDK path. The diagnostics lane owns that reconciliation; no provider-diagnostics code changed here. See [provider diagnostics](openai-codex-diagnostics.md).
 
 ## Gaps
 
