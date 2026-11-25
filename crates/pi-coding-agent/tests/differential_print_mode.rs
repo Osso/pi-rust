@@ -868,7 +868,7 @@ fn print_json_streams_session_start_and_shutdown_entries() {
     assert_eq!(start_trace.lines().collect::<Vec<_>>(), ["startup", "new"]);
     let shutdown_trace = std::fs::read_to_string(Path::new(&fixture.rust_state).join("print-session-shutdown.jsonl"))
         .expect("session-shutdown fixture hook trace");
-    assert_eq!(shutdown_trace.lines().collect::<Vec<_>>(), ["shutdown"]);
+    assert_eq!(shutdown_trace.lines().collect::<Vec<_>>(), ["shutdown", "shutdown"]);
     let events: Vec<serde_json::Value> = outcome
         .0
         .iter()
@@ -880,10 +880,9 @@ fn print_json_streams_session_start_and_shutdown_entries() {
         .map(|event| event["entry"]["data"].as_str().expect("start reason"))
         .collect();
     assert_eq!(start_markers, ["startup", "new"], "{events:#?}");
-    assert!(
-        events
-            .iter()
-            .any(|event| { event["type"] == "entry_appended" && event["entry"]["customType"] == "shutdown-marker" }),
-        "{events:#?}"
-    );
+    let shutdown_markers = events
+        .iter()
+        .filter(|event| event["type"] == "entry_appended" && event["entry"]["customType"] == "shutdown-marker")
+        .count();
+    assert_eq!(shutdown_markers, 2, "{events:#?}");
 }
