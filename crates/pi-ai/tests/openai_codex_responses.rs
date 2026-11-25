@@ -882,7 +882,7 @@ async fn close_and_reset_debug_stats_are_public() {
 #[path = "support/ws_server.rs"]
 mod ws_server;
 
-use ws_server::{completed_event, start_ws_server};
+use ws_server::{FrameGate, completed_event, start_ws_server, start_ws_server_with_gate};
 
 fn ws_model(base_url: &str) -> Model {
     let mut model = model();
@@ -909,6 +909,20 @@ fn ws_options(
         },
         ..OpenAICodexResponsesOptions::default()
     }
+}
+
+fn with_hosted_tool(mut options: OpenAICodexResponsesOptions, tool: Value) -> OpenAICodexResponsesOptions {
+    let tool = pi_js_compat::js_json::parse_lossless(&tool.to_string()).expect("hosted tool JSON");
+    options.stream.request.on_payload = Some(Arc::new(move |mut body, _model| {
+        let tool = tool.clone();
+        Box::pin(async move {
+            body.as_object_mut()
+                .expect("Codex request body is an object")
+                .insert("tools".into(), pi_js_compat::js_json::JsValue::Array(vec![tool]));
+            Ok(Some(body))
+        })
+    }));
+    options
 }
 
 fn text_of(result: &AssistantMessage) -> Option<&pi_js_compat::js_json::JsString> {
@@ -1046,6 +1060,158 @@ async fn websocket_cache_is_scoped_to_the_authenticated_account() {
     assert_eq!(stats.connections_reused, 1);
     close_openai_codex_websocket_sessions(Some(&"shared-session".into()));
     reset_openai_codex_websocket_debug_stats(Some(&"shared-session".into()));
+}
+
+#[tokio::test]
+async fn websocket_cache_identity_includes_hosted_tools() {
+    let session_id = "hosted-tool-cache";
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+    let fetch = RecordingFetch::new(Vec::new());
+    let server = start_ws_server(Arc::new(|connection, frame| {
+        completed_event(&format!("resp_{connection}_{frame}"), Some("ok"), None)
+    }))
+    .await;
+    let token = mock_token("acc_test");
+    let context = Context {
+        system_prompt: Some(Default::default()),
+        messages: Vec::new(),
+        tools: None,
+    };
+    collect(stream(
+        ws_model(&server.url),
+        context.clone(),
+        ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token),
+    ))
+    .await;
+    for _ in 0..2 {
+        let options = with_hosted_tool(
+            ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token),
+            json!({"type":"web_search","external_web_access":true}),
+        );
+        collect(stream(ws_model(&server.url), context.clone(), options)).await;
+    }
+
+    let (connection_count, first_tools, hosted_type, hosted_frames) = {
+        let connections = server.records.connections.lock().unwrap();
+        (
+            connections.len(),
+            connections[0].frames[0]["tools"]
+                .as_array()
+                .expect("first tools")
+                .clone(),
+            connections[1].frames[0]["tools"][0]["type"].clone(),
+            connections[1].frames.len(),
+        )
+    };
+    let stats = get_openai_codex_websocket_debug_stats(&session_id.into()).expect("stats");
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+
+    assert_eq!(connection_count, 2);
+    assert!(first_tools.iter().all(|tool| tool["type"] == "function"));
+    assert_eq!(hosted_type, json!("web_search"));
+    assert_eq!(hosted_frames, 2);
+    assert_eq!(stats.connections_created, 2);
+    assert_eq!(stats.connections_reused, 1);
+}
+
+#[tokio::test]
+async fn websocket_cache_retention_none_records_failure_for_original_session() {
+    let session_id = "one-off-failure-stats";
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+    let fetch = RecordingFetch::new(Vec::new());
+    let server = start_ws_server(Arc::new(|_, _| Vec::new())).await;
+    let mut options = ws_options(
+        fetch,
+        Transport::WebsocketCached,
+        Some(session_id),
+        &mock_token("acc_test"),
+    );
+    options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    options.stream.request.timeout_ms = Some(25.0);
+
+    let (_, result) = collect(stream(ws_model(&server.url), context(), options)).await;
+    let stats = get_openai_codex_websocket_debug_stats(&session_id.into()).expect("failure stats");
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(stats.websocket_failures, 1);
+}
+
+#[tokio::test]
+async fn websocket_busy_cached_entry_expires_at_45_minute_maximum_age() {
+    let session_id = "websocket-45-minute-age";
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+    let fetch = RecordingFetch::new(Vec::new());
+    let script = Arc::new(|connection, frame| completed_event(&format!("age_{connection}_{frame}"), Some("ok"), None));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let server = start_ws_server_with_gate(
+        script,
+        Some(FrameGate {
+            connection: 0,
+            frame: 1,
+            release: gate.clone(),
+        }),
+    )
+    .await;
+    let call = || {
+        stream(
+            ws_model(&server.url),
+            context(),
+            ws_options(
+                fetch.clone(),
+                Transport::WebsocketCached,
+                Some(session_id),
+                &mock_token("acc_test"),
+            ),
+        )
+    };
+    collect(call()).await;
+    let second = tokio::spawn(collect(call()));
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let notified = server.records.frame_notify.notified();
+            let frames: usize = server
+                .records
+                .connections
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|connection| connection.frames.len())
+                .sum();
+            if frames >= 2 {
+                return;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .expect("second cached request reaches the held frame");
+
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(46 * 60)).await;
+    tokio::task::yield_now().await;
+    tokio::time::resume();
+    gate.notify_one();
+    second.await.expect("second cached request completes");
+    collect(call()).await;
+
+    let (connection_count, first_close) = {
+        let connections = server.records.connections.lock().unwrap();
+        (connections.len(), connections[0].close.clone())
+    };
+    let stats = get_openai_codex_websocket_debug_stats(&session_id.into()).expect("stats");
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+
+    assert_eq!(connection_count, 2);
+    assert_eq!(first_close, Some((1000, "connection_age_limit".to_owned())));
+    assert_eq!(stats.connections_created, 2);
+    assert_eq!(stats.connections_reused, 1);
 }
 
 /// Node `http` writes header values as Latin-1 bytes; 0x80-0xFF units are valid single bytes.
