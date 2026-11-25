@@ -6135,14 +6135,14 @@ impl InteractiveMode {
         editor.borrow_mut().add_to_history(text)
     }
 
-    fn add_submitted_text_to_history(
-        &self,
-        text: &JsString,
-    ) -> Result<(), pi_tui::editor_component::EditorHistoryError> {
+    fn add_submitted_text_to_history(&self, text: &JsString) -> Result<(), CallbackError> {
         if is_skill_invocation(text, &self.session().prompt_templates()) {
             return Ok(());
         }
-        self.editor().borrow_mut().add_to_history(text)
+        self.editor()
+            .borrow_mut()
+            .add_to_history(text)
+            .map_err(|error| CallbackError::new(error.message))
     }
 
     fn clear_editor(&self) -> Result<(), CallbackError> {
@@ -6569,7 +6569,14 @@ async fn spawn_external_editor(command: &JsString, path: &JsString) -> Result<bo
         .spawn();
     let mut child = match child {
         Ok(child) => child,
-        Err(error) if pi_js_compat::node_child_process::spawn_error_is_async(&error) => return Ok(false),
+        Err(error) if pi_js_compat::node_child_process::spawn_error_is_async(&error) => {
+            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &executable).message;
+            return Err(CallbackError::new(js_format!(
+                "External editor failed: could not start {}: {}",
+                executable,
+                message
+            )));
+        }
         Err(error) => {
             return Err(CallbackError::from(pi_js_compat::node_error::NativeNodeError::from(
                 pi_js_compat::node_fs::node_spawn_error_record(&error, &executable),
@@ -7604,6 +7611,12 @@ impl InteractiveMode {
         Ok(())
     }
 
+    fn report_async_action_failure(&self, result: Result<(), CallbackError>) {
+        if let Err(error) = result {
+            self.show_error(error.message());
+        }
+    }
+
     async fn drain_actions(self: &Rc<Self>) {
         loop {
             let action = self.actions.borrow_mut().pop_front();
@@ -7614,9 +7627,8 @@ impl InteractiveMode {
                 ModeAction::Submit(text) => {
                     let mode = Rc::clone(self);
                     tokio::task::spawn_local(async move {
-                        mode.submit(text)
-                            .await
-                            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                        let result = mode.submit(text).await;
+                        mode.report_async_action_failure(result);
                     });
                 }
                 ModeAction::Shutdown => {
@@ -7625,17 +7637,15 @@ impl InteractiveMode {
                 ModeAction::ExternalEditor => {
                     let mode = Rc::clone(self);
                     tokio::task::spawn_local(async move {
-                        mode.handle_open_external_editor()
-                            .await
-                            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                        let result = mode.handle_open_external_editor().await;
+                        mode.report_async_action_failure(result);
                     });
                 }
                 ModeAction::FollowUp => {
                     let mode = Rc::clone(self);
                     tokio::task::spawn_local(async move {
-                        mode.handle_follow_up()
-                            .await
-                            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                        let result = mode.handle_follow_up().await;
+                        mode.report_async_action_failure(result);
                     });
                 }
                 ModeAction::RefreshEditorBorder => self.update_editor_border_color(),
@@ -7666,8 +7676,7 @@ impl InteractiveMode {
         }
         self.close_response_complete_notification();
         if text.starts_with('/') {
-            self.add_submitted_text_to_history(&text)
-                .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+            self.add_submitted_text_to_history(&text)?;
         }
 
         let text = crate::core::slash_commands::normalize_builtin_slash_command_separator(&text);
@@ -7676,10 +7685,7 @@ impl InteractiveMode {
                 Some(index) => (command.slice(0, index), command.slice(index + 1, command.len()).trim()),
                 None => (command, JsString::default()),
             };
-            let handled = self
-                .handle_slash_command(&name, &args)
-                .await
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+            let handled = self.handle_slash_command(&name, &args).await?;
             if handled {
                 self.clear_editor()?;
                 return Ok(());
@@ -7699,8 +7705,7 @@ impl InteractiveMode {
                     self.editor().borrow_mut().set_text(&text)?;
                     return Ok(());
                 }
-                self.add_submitted_text_to_history(&text)
-                    .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+                self.add_submitted_text_to_history(&text)?;
                 self.handle_bash_command(command.to_owned(), exclude_from_context).await;
                 self.is_bash_mode.set(false);
                 self.update_editor_border_color();
@@ -7718,8 +7723,7 @@ impl InteractiveMode {
         let session = self.session();
         if session.is_compacting() {
             if self.is_extension_command(&text) {
-                self.add_submitted_text_to_history(&text)
-                    .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+                self.add_submitted_text_to_history(&text)?;
                 self.editor().borrow_mut().set_text(&JsString::default())?;
                 session
                     .prompt(&text, PromptOptions::default())
@@ -7731,8 +7735,7 @@ impl InteractiveMode {
             return Ok(());
         }
 
-        self.add_submitted_text_to_history(&text)
-            .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+        self.add_submitted_text_to_history(&text)?;
         self.clear_editor()?;
         if session.is_streaming() {
             if let Err(error) = session
@@ -8647,8 +8650,7 @@ impl InteractiveMode {
         let session = self.session();
         if session.is_compacting() {
             if self.is_extension_command(&text) {
-                self.add_submitted_text_to_history(&text)
-                    .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+                self.add_submitted_text_to_history(&text)?;
                 self.editor().borrow_mut().set_text(&JsString::default())?;
                 session
                     .prompt(&text, PromptOptions::default())
@@ -8679,8 +8681,7 @@ impl InteractiveMode {
                 text: text.clone(),
                 mode,
             });
-        self.add_submitted_text_to_history(&text)
-            .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+        self.add_submitted_text_to_history(&text)?;
         self.editor().borrow_mut().set_text(&JsString::default())?;
         self.update_pending_messages_display();
         self.show_status("Queued message for after compaction");
@@ -8688,8 +8689,7 @@ impl InteractiveMode {
     }
 
     async fn submit_streaming_prompt(&self, text: &JsString, behavior: StreamingBehavior) -> Result<(), CallbackError> {
-        self.add_submitted_text_to_history(text)
-            .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+        self.add_submitted_text_to_history(text)?;
         self.editor().borrow_mut().set_text(&JsString::default())?;
         if let Err(error) = self
             .session()
@@ -10222,8 +10222,7 @@ impl InteractiveMode {
             return Ok(true);
         }
         *self.pending_compaction_summary_edit_id.borrow_mut() = None;
-        self.add_submitted_text_to_history(summary)
-            .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
+        self.add_submitted_text_to_history(summary)?;
         self.editor().borrow_mut().set_text(&JsString::from(""))?;
         self.render_edited_compaction_summary(&entry_id, summary);
         self.show_status("Compaction summary updated");
@@ -15753,6 +15752,39 @@ mod ui_tests {
             String::from_utf8_lossy(&output.stdout).matches(&banner).count(),
             usize::from(!matches!(outcome, "get" | "expanded" | "stop"))
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn external_editor_spawn_failure_is_reported_in_chat() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let editor_root = tempfile::tempdir().expect("editor root");
+                let command = editor_root.path().join("missing-editor").display().to_string();
+                let settings = SettingsManager::in_memory(
+                    serde_json::from_value(serde_json::json!({"externalEditor": command})).unwrap(),
+                    SettingsManagerCreateOptions::default(),
+                );
+                let (mode, _, _, _temp) = build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+                let _events = start(&mode).await;
+                mode.actions.borrow_mut().push_back(ModeAction::ExternalEditor);
+                mode.drain_actions().await;
+
+                let chat = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let chat = chat_text(&mode);
+                        if chat.contains("External editor failed: could not start") {
+                            return chat;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("editor launch error must be reported");
+                assert!(chat.contains("External editor failed: could not start"), "{chat:?}");
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
