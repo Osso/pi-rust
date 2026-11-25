@@ -27,7 +27,7 @@ Tests: `crates/pi-ai/tests/headers.rs` (3 behavioral), `crates/pi-ai/tests/diffe
 
 - VERIFIED — multi-source merge replaces an earlier differently-cased name and removes a prior default on a later null; the native regression passes.
 - VERIFIED — Google request and OpenRouter image request tests prove caller null suppression over model defaults. Mechanical Rust callsite updates use the shared merge for Google and Bedrock and multi-source merge for OpenRouter images.
-- UNVERIFIED-host — both existing header differential tests pass on Node v26.13.0, not required v26.11.1.
+- VERIFIED — both header differential tests pass with Node v26.11.1.
 
 ## Discrepancies
 - None.

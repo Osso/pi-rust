@@ -26,7 +26,7 @@ VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature field
 - VERIFIED — consecutive tool results use `group_tool_results` and produce one Anthropic user message per run; `consecutive_tool_results_share_one_user_message` and `groups_only_consecutive_tool_results` pass.
 - VERIFIED — `cbf9a9b04` replaces prefix-only tool-ID clipping with hash-suffix truncation. Rust uses `utils::hash::truncate_with_hash`; `anthropic_source_tool_id_replacement_counts_utf16_units` passes on the current source worktree.
 - Remaining source delta audit: CRLF split handling, signed-empty thinking replay, malformed final tool arguments, cause detail, root schema keys, and type-only indexed-access changes. Coverage remains `todo` until these items and required gates close.
-- UNVERIFIED-host — the grouped Anthropic test command passed its TypeScript differential on Node v26.13.0, not the required Node v26.11.1; do not treat oracle output as frozen proof.
+- VERIFIED — `differential_anthropic_messages::` passes 6/6 tests with Node v26.11.1.
 
 ## Recorded SDK/runtime gaps
 

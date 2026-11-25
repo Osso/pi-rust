@@ -1,10 +1,10 @@
 # transform-messages — common pin
 
-Common-pin behavior was complete for realistic inputs at frozen 4f9e6f8a4. Re-pin 258073c32 ports cross-model thinking removal, interrupted-batch result relocation, call-order buffering, and the exported consecutive-result grouping helper. `suite_core_2 transform_messages::` passes 14 native behaviors; `suite_core_1 differential_transform_messages::` passes 18 current-pin scenarios. Both logs are under `/tmp/pi-rust-repin2/ai-core4/`. UNVERIFIED-host — the differential used Node v26.13.0, not the required v26.11.1.
+Common-pin behavior was complete for realistic inputs at frozen 4f9e6f8a4. Re-pin 258073c32 ports cross-model thinking removal, interrupted-batch result relocation, call-order buffering, and the exported consecutive-result grouping helper. `suite_core_2 transform_messages::` passes 14 native behaviors; `suite_core_1 differential_transform_messages::` passes 18 current-pin scenarios. Both logs are under `/tmp/pi-rust-repin2/ai-core4/`. VERIFIED — the current-pin differential was rerun with Node v26.11.1 and all 18 scenarios pass.
 
 Source: `packages/ai/src/api/transform-messages.ts`.
 Rust: `crates/pi-ai/src/api/transform_messages.rs`.
-Tests: `crates/pi-ai/tests/transform_messages.rs` (14 behavioral), `crates/pi-ai/tests/differential_transform_messages.rs` (18 scenarios vs the current pin; UNVERIFIED-host on Node v26.13.0).
+Tests: `crates/pi-ai/tests/transform_messages.rs` (14 behavioral), `crates/pi-ai/tests/differential_transform_messages.rs` (18 current-pin scenarios; VERIFIED with Node v26.11.1).
 
 ## Representation
 - `Message`/`AssistantContent`/`Model` reuse `types.rs`. `model.input` is `Vec<Modality>`.

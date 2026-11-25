@@ -68,7 +68,7 @@ The timeout behavior fixture now rejects when the SDK-owned AbortSignal fires, a
 - VERIFIED — content-filtered image responses return an error with exact finish-reason text and no output; the native regression passes.
 - VERIFIED — cached tokens remain cache reads while cache writes stay separate; both changed usage cases pass.
 - VERIFIED — case-insensitive caller header merging suppresses a model default on OpenRouter and Google requests.
-- UNVERIFIED-host — the current-pin 19-scenario image differential passes on Node v26.13.0, not required v26.11.1.
+- VERIFIED — the current-pin 19-scenario image differential passes with Node v26.11.1.
 
 ## Native callback catch audit (2026-10-25)
 

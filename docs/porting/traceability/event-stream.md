@@ -14,6 +14,6 @@ Tests: `crates/pi-ai/tests/event_stream.rs`; current-pin oracle in `differential
 
 VERIFIED — Rust already uses an O(1) FIFO queue, and `push` marks a terminal event complete before notifying the consumer. The added single-reader test proves that `next()` returns the terminal event, then `None`, and later pushes do not enter the stream.
 
-UNVERIFIED-host — the current-pin `differential_event_stream` test passed on Node v26.13.0, not required v26.11.1.
+VERIFIED — `differential_event_stream::` passes with Node v26.11.1.
 
 GAP (typed-boundary class; parent decision): TypeScript can create multiple async iterators over one stream. Rust exposes one non-Clone `EventStream` and `next(&mut self)`, so simultaneous readers are not representable. Keep the single-reader API; do not add a multi-reader carrier.
