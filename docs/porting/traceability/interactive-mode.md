@@ -16,7 +16,7 @@ Frozen interactive mode displays a child tool result when `tool_execution_end` a
 
 ## Re-pin 258073c32: extension terminal-input failures
 
-Frozen interactive mode catches extension terminal-input handler exceptions, reports `Extension terminal input handler failed: <message>` in chat, and returns an unconsumed input result. Rust now catches callback panics through the process-hook-aware `uncaught::catch_panics`, reports the payload message on the UI owner, and returns the default listener result. The native regression test is added; verification is pending.
+Frozen interactive mode catches extension terminal-input handler exceptions, reports `Extension terminal input handler failed: <message>` in chat, and returns an unconsumed input result. Rust now catches callback panics through the process-hook-aware `uncaught::catch_panics`, reports the payload message on the UI owner, and returns the default listener result. `terminal_input_handler_panics_are_reported_without_stopping_the_tui` passes 1/1 at `/tmp/pi-rust-repin2/interactive2/terminal-input-failure-test-final.log`.
 
 ## Whole-module closure (2026-10-25)
 
