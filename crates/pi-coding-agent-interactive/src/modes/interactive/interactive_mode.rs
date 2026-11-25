@@ -44,9 +44,7 @@ use pi_tui::tui::{
 };
 
 use crate::bundled_extensions::agents_core::shared::ChildAgentSession;
-use crate::core::agent_session::{
-    AgentSession, AgentSessionEvent, AgentSessionEventListener, CycleDirection, PromptOptions, StreamingBehavior,
-};
+use crate::core::agent_session::{AgentSession, AgentSessionEvent, CycleDirection, PromptOptions, StreamingBehavior};
 use crate::core::agent_session_runtime::AgentSessionRuntime;
 use crate::core::diagnostics::{ResourceDiagnostic, ResourceDiagnosticType};
 use crate::core::extensions::types::{
@@ -2857,7 +2855,7 @@ enum ChildViewWatchEvent {
     Error,
     ToolExecutionEnd {
         agent_id: JsString,
-        event: AgentSessionEvent,
+        event: Box<AgentSessionEvent>,
     },
 }
 
@@ -4033,7 +4031,7 @@ impl InteractiveMode {
                 }
                 if let Err(error) = sender.send(ChildViewWatchEvent::ToolExecutionEnd {
                     agent_id: agent_id.clone(),
-                    event: event.clone(),
+                    event: Box::new(event.clone()),
                 }) && !is_shutting_down.load(Ordering::SeqCst)
                 {
                     eprintln!("could not queue live child tool completion: {error}");
@@ -18365,7 +18363,8 @@ mod ui_tests {
     #[derive(Default)]
     struct FakeLiveChildAgentSession {
         finished: std::sync::Mutex<Vec<AgentSessionEvent>>,
-        listeners: std::sync::Mutex<std::collections::HashMap<u64, AgentSessionEventListener>>,
+        listeners:
+            std::sync::Mutex<std::collections::HashMap<u64, crate::core::agent_session::AgentSessionEventListener>>,
         next_listener_id: std::sync::atomic::AtomicU64,
     }
 
@@ -18403,7 +18402,7 @@ mod ui_tests {
             self.finished.lock().unwrap().clone()
         }
 
-        fn subscribe_events(&self, listener: AgentSessionEventListener) -> Option<u64> {
+        fn subscribe_events(&self, listener: crate::core::agent_session::AgentSessionEventListener) -> Option<u64> {
             let subscription_id = self.next_listener_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.listeners.lock().unwrap().insert(subscription_id, listener);
             Some(subscription_id)
