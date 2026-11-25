@@ -143,6 +143,40 @@ fn cli_startup_loads_fresh_catalog_before_the_registry_and_list_models() {
             .output()
             .unwrap()
     };
+    let scope_args = [
+        "--offline",
+        "--no-supervisor",
+        "--no-session",
+        "-ne",
+        "--models",
+        "zzq15-model-that-does-not-match-zz",
+        "--list-models",
+        id,
+    ];
+    let mut source_scope_cli = oracle::TsOracle::spawn_with_environment(
+        "catalog-startup-oracle.mts",
+        "packages/coding-agent/src",
+        &environment,
+    );
+    let expected_scope = source_scope_cli.request(&json!({
+        "operation":"main_list_models",
+        "cwd":project,
+        "args":scope_args,
+    }));
+    assert_eq!(expected_scope["ok"], true, "{expected_scope}");
+    let actual_scope = run(&scope_args);
+    assert_eq!(
+        actual_scope.status.code(),
+        Some(expected_scope["output"]["code"].as_i64().unwrap() as i32)
+    );
+    assert_eq!(
+        String::from_utf8(actual_scope.stderr).unwrap(),
+        expected_scope["output"]["stderr"].as_str().unwrap()
+    );
+    assert_eq!(
+        String::from_utf8(actual_scope.stdout).unwrap(),
+        expected_scope["output"]["stdout"].as_str().unwrap()
+    );
     let output = run(&[
         "--offline",
         "--no-supervisor",

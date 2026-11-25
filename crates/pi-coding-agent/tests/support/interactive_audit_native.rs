@@ -115,6 +115,109 @@ async fn native_audit_main_input_uses_trimmed_submission() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_audit_tree_filter_survives_summary_prompt_cancel() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _, _temp) = build_mode().await;
+            mode.settings_mut(|settings| settings.set_tree_filter_mode(TreeFilterMode::Default));
+            let target: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Earlier entry","timestamp":1000}),
+            )
+            .unwrap();
+            let target_id = mode.session().session_manager().append_message(target).unwrap();
+            let leaf: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Current entry","timestamp":2000}),
+            )
+            .unwrap();
+            mode.session().session_manager().append_message(leaf).unwrap();
+
+            mode.show_tree_selector(None, None);
+            let tree = mode.editor_container.borrow().children()[0].clone();
+            tree.borrow_mut().handle_input(&JsString::from("\u{15}"));
+            tree.borrow_mut().handle_input(&JsString::from("\u{1b}[A"));
+            tree.borrow_mut().handle_input(&JsString::from("\r"));
+            tokio::task::yield_now().await;
+            mode.handle_ui_requests().await;
+
+            assert_eq!(mode.extension_editor_dialogs.borrow().len(), 1);
+            let summary_prompt = mode.extension_editor_dialogs.borrow()[0].component.clone();
+            summary_prompt.borrow_mut().handle_input(&JsString::from("\u{1b}"));
+            tokio::task::yield_now().await;
+
+            let reopened_tree = mode.editor_container.borrow().children()[0].clone();
+            let rendered = JsString::join(reopened_tree.borrow_mut().render(100), "\n");
+            assert!(rendered.contains("[user]"), "{rendered:?}; target={target_id:?}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_audit_startup_prompt_steers_into_a_running_turn() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, faux, _temp) = build_mode().await;
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let response_entered = Arc::clone(&entered);
+            let response_release = Arc::clone(&release);
+            faux.set_responses(vec![
+                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                    let entered = Arc::clone(&response_entered);
+                    let release = Arc::clone(&response_release);
+                    Box::pin(async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(faux_assistant_message("Resumed response", Default::default()))
+                    })
+                })),
+                faux_assistant_message("Startup follow-up", Default::default()).into(),
+            ]);
+
+            let session = mode.session();
+            let in_flight = tokio::task::spawn_local(async move {
+                session.prompt("Resumed prompt", PromptOptions::default()).await
+            });
+            entered.notified().await;
+            mode.prompt_startup_message(&JsString::from("Startup prompt"), None)
+                .await
+                .unwrap();
+            assert_eq!(mode.session().get_steering_messages(), vec!["Startup prompt"]);
+
+            release.notify_one();
+            in_flight.await.expect("resumed prompt task").unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_audit_session_rebind_refreshes_output_padding() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _, _temp) = build_mode().await;
+            mode.update_output_padding(1);
+            let message: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Padding after rebind","timestamp":0}),
+            )
+            .unwrap();
+            mode.session().session_manager().append_message(message).unwrap();
+            mode.settings_mut(|settings| settings.set_output_pad(0));
+
+            mode.rebind_current_session(true).await.unwrap();
+
+            let line = mode
+                .chat_container
+                .borrow_mut()
+                .render(80)
+                .into_iter()
+                .find(|line| line.contains("Padding after rebind"))
+                .map(pi_tui::utils::strip_terminal_sequences)
+                .unwrap();
+            assert!(line.starts_with("Padding after rebind"), "{line:?}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_audit_mode_applies_output_padding_to_messages_and_errors() {
     tokio::task::LocalSet::new()
         .run_until(async {

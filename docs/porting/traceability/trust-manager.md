@@ -1,6 +1,6 @@
 # trust-manager traceability
 
-Pinned source: `packages/coding-agent/src/core/trust-manager.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/trust-manager.ts` at `63e1ace1c768939b03f533ee0e34b5795e3413e7` (pin `258073c32`).
 Rust: `crates/pi-coding-agent-data/src/core/trust_manager.rs`.
 
 Differential proof: `oracle/trust-manager-oracle.ts` runs a 12-step sequence against a real
@@ -21,7 +21,7 @@ protocol compatibility with the pinned `proper-lockfile` is proven in
 | `trust-manager.ts:101-122` | Read errors: parse failure, non-object, non-boolean value | `read_trust_file` with `utils::js_json`; `invalid_trust_files_report_their_specific_errors` + differential |
 | `trust-manager.ts:124-136` | Sorted keys, two-space JSON, trailing newline | `write_trust_file` (UTF-16 key order); file-content test + exact byte comparison in the differential |
 | `trust-manager.ts:138-175` | Lock acquisition with ten 20 ms attempts on `ELOCKED` | `acquire_trust_lock`; exercised by every store test |
-| `trust-manager.ts:177-233` | `hasTrustRequiringProjectResources`: `.pi` resources, `.agents`/`.codex`/`.claude` skills, user-level exclusions | `has_trust_requiring_project_resources`; `trust_requiring_resources_are_detected_from_project_layouts` (child probe for `HOME`) + differential |
+| `trust-manager.ts:177-233` | `hasTrustRequiringProjectResources`: `.pi` resources use the canonical cwd; skill directories are checked along canonical and logical cwd ancestors; canonical user skill directories are excluded through symlinks | `has_trust_requiring_project_resources`, `has_project_skill_dirs`; layout test + `trust_resources_check_logical_ancestors_of_symlinked_cwds` + differential |
 | `trust-manager.ts:235-253` | `get`/`getEntry`/`set`/`setMany` under the file lock | `ProjectTrustStore`; focused + differential |
 
 ## Gaps
@@ -35,7 +35,7 @@ protocol compatibility with the pinned `proper-lockfile` is proven in
 
 ## Proof inventory
 
-- Focused cases: 6.
+- Focused cases: 7; the symlink case proves logical-ancestor detection and user-skill exclusion.
 - Differential: 1 sequence (12 steps) plus exact trust-file bytes.
 
 ## Q18 native trust continuation (2026-10-22)
