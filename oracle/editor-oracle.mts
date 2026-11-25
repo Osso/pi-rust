@@ -7,7 +7,6 @@ import type {
 } from "@pi-oracle-source/tui/src/components/editor.ts";
 import type { TUI as SourceTui } from "@pi-oracle-source/tui/src/tui.ts";
 import type { VirtualTerminal as SourceTerminal } from "@pi-oracle-source/tui/test/virtual-terminal.ts";
-import { selectApprovedModule } from "./approved-delta.mjs";
 
 type RequestId = string | number | null;
 
@@ -71,12 +70,7 @@ async function loadApi(
 	TUI: typeof SourceTui;
 	VirtualTerminal: typeof SourceTerminal;
 }> {
-	// This oracle intentionally and exclusively proves the approved editor delta.
-	process.env.PI_APPROVED_DELTA = "1";
-	const editorPath = selectApprovedModule(
-		path.join(sourceDirectory, "components/editor.ts"),
-		"packages/tui/src/components/editor.ts",
-	);
+	const editorPath = path.join(sourceDirectory, "components/editor.ts");
 	const editor = await import(pathToFileURL(editorPath).href);
 	const mainScreen = await import(
 		pathToFileURL(path.join(sourceDirectory, "tui.ts")).href

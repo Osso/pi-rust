@@ -2,11 +2,8 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { selectApprovedModule } from "./approved-delta.mjs";
-
 async function loadEditor(source: string) {
-    process.env.PI_APPROVED_DELTA = "1";
-    const editorPath = selectApprovedModule(path.join(source, "components/editor.ts"), "packages/tui/src/components/editor.ts");
+    const editorPath = path.join(source, "components/editor.ts");
     return import(pathToFileURL(editorPath).href);
 }
 
