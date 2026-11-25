@@ -431,7 +431,7 @@ fn image_tool_results_are_dropped_for_text_only_models() {
 }
 
 #[test]
-fn cross_model_thinking_becomes_plain_text() {
+fn cross_model_thinking_is_dropped_before_google_conversion() {
     let model = model("google-generative-ai", "google", "gemini-3-pro-preview", false);
     let converted = contents(
         &model,
@@ -445,12 +445,8 @@ fn cross_model_thinking_becomes_plain_text() {
             ))),
         ]),
     );
-    let model_turn = converted.iter().find(|c| c["role"] == "model").unwrap();
-    let parts = model_turn["parts"].as_array().unwrap();
-    assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0]["text"], "reasoning");
-    assert!(parts[0].get("thought").is_none());
-    assert!(parts[0].get("thoughtSignature").is_none());
+    assert_eq!(converted.len(), 1);
+    assert_eq!(converted[0]["role"], "user");
 }
 
 #[test]

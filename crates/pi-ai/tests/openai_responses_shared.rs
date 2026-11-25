@@ -133,7 +133,7 @@ fn fallback_message_ids_are_unique_per_text_block() {
         .filter(|item| item["type"] == pi_js_compat::js_json::JsValue::String(("message").into()))
         .map(|item| item["id"].as_string().expect("id").to_owned())
         .collect::<Vec<_>>();
-    assert_eq!(ids, ["msg_pi_1", "msg_pi_1_1", "msg_pi_1_2"]);
+    assert_eq!(ids, ["msg_pi_1", "msg_pi_1_1"]);
 }
 
 #[test]

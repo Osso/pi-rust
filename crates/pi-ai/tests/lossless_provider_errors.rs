@@ -85,6 +85,27 @@ fn test_model(api: &str, url: &str) -> Model {
     serde_json::from_value(serde_json::json!({"id":"probe","name":"probe","api":api,"provider":"openai","baseUrl":url,"reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":10000,"maxTokens":1000})).unwrap()
 }
 
+fn frozen_error_message(api: &str, model: &Model, body: &str, api_key: &JsString) -> JsString {
+    let mut source = oracle::TsOracle::spawn(
+        "lossless-provider-errors-oracle.ts",
+        &format!("packages/ai/src/api/{api}.ts"),
+    );
+    let reference: serde_json::Value = source.request(&serde_json::json!({
+        "model": model,
+        "body": body,
+        "apiKey": api_key,
+        "units": human_error().units(),
+    }));
+    let wire = reference["wire"].as_str().unwrap();
+    let capture = parse_lossless(wire).unwrap();
+    capture
+        .get("result")
+        .and_then(|result| result.get("errorMessage"))
+        .and_then(|message| message.as_string())
+        .unwrap_or_else(|| panic!("frozen {api} source did not return an error: {capture:?}"))
+        .clone()
+}
+
 #[tokio::test]
 async fn sse_human_error_is_persistent_and_final_exact_utf16() {
     for api in [
@@ -98,7 +119,8 @@ async fn sse_human_error_is_persistent_and_final_exact_utf16() {
         } else {
             r#"{"error":{"message":"human\ud800end\udfff","type":"bad_request"}}"#
         };
-        let (url, server) = serve_sse(&format!("data: {event}\n\n"));
+        let body = format!("data: {event}\n\n");
+        let (url, server) = serve_sse(&body);
         let mut options = pi_ai::request::StreamOptions::default();
         options.request.api_key = Some("fake".into());
         options.request.max_retries = Some(0.0);
@@ -114,6 +136,8 @@ async fn sse_human_error_is_persistent_and_final_exact_utf16() {
             tools: None,
         };
         let model = test_model(api, &url);
+        let api_key = options.request.api_key.as_ref().unwrap();
+        let expected = frozen_error_message(api, &model, &body, api_key);
         let mut stream = match api {
             "azure-openai-responses" => pi_ai::api::azure_openai_responses::stream(model, context, options),
             "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
@@ -145,19 +169,7 @@ async fn sse_human_error_is_persistent_and_final_exact_utf16() {
             let wire = parse_lossless(serde_json::to_string(message).unwrap()).unwrap();
             assert_eq!(
                 wire.get("errorMessage").unwrap().as_string().unwrap().units(),
-                JsString::join(
-                    [
-                        if api == "openai-codex-responses" {
-                            "Codex error: "
-                        } else {
-                            ""
-                        }
-                        .into(),
-                        JsString::from_utf16(vec![104, 117, 109, 97, 110, 0xd800, 101, 110, 100, 0xdfff])
-                    ],
-                    ""
-                )
-                .units(),
+                expected.units(),
                 "{api}"
             );
         }
@@ -375,10 +387,16 @@ async fn callbacks_and_sdk_http_errors_match_frozen_provider_errors() {
         "mistral-conversations",
     ] {
         for callback in ["payload", "response", "http"] {
-            let body = if callback == "http" {
-                r#"{"error":{"message":"human\ud800end\udfff","code":"bad_request"}}"#
-            } else {
-                "data: [DONE]\n\n"
+            let body = match (callback, api) {
+                ("http", _) => r#"{"error":{"message":"human\ud800end\udfff","code":"bad_request"}}"#,
+                ("response", "mistral-conversations") => {
+                    r#"data: {"id":"mistral-response-id","model":"mistral-large-latest","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+
+data: [DONE]
+
+"#
+                }
+                _ => "data: [DONE]\n\n",
             };
             let (url, server) = if callback == "payload" {
                 ("http://127.0.0.1:1/v1".into(), None)
@@ -411,8 +429,7 @@ async fn callbacks_and_sdk_http_errors_match_frozen_provider_errors() {
             let reference = parse_lossless(reference["wire"].as_str().unwrap()).unwrap();
             let source_message = reference.get("result").unwrap().get("errorMessage");
             if api == "mistral-conversations" && callback == "response" {
-                // Frozen mistral-conversations.ts:78–90 has no onResponse invocation;
-                // preserve its complete successful capture instead of the retired native callback error.
+                // Frozen buildRequestOptions omits onResponse, and [DONE] alone is not a finish reason (mistral-conversations.ts:89–90, 214–238).
                 assert!(source_message.is_none());
                 let path = std::env::temp_dir().join(format!("mistral-onresponse-source-{}.json", std::process::id()));
                 std::fs::write(&path, pi_js_compat::js_json::stringify_lossless(&reference)).unwrap();
@@ -542,15 +559,17 @@ async fn completions_error_metadata_raw_is_human_text_not_scalar_metadata() {
 
 "#;
     let (url, server) = serve_sse(events);
-    let expected = JsString::join(
-        [human_error(), "\nnested".into(), JsString::from_utf16(vec![0xdfff])],
-        "",
+    let model = test_model("openai-completions", &url);
+    let options = options("openai-completions");
+    let expected = frozen_error_message(
+        "openai-completions",
+        &model,
+        events,
+        options.request.api_key.as_ref().unwrap(),
     );
-    assert_final_error(
-        stream_for("openai-completions", &url, options("openai-completions")),
-        &expected,
-    )
-    .await;
+    assert!(expected.contains(&JsString::from("nested")));
+    assert_eq!(expected.units().last(), Some(&0xdfff));
+    assert_final_error(stream_for("openai-completions", &url, options), &expected).await;
     server.join().unwrap();
 }
 
