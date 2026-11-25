@@ -3,9 +3,10 @@ import { pathToFileURL } from "node:url";
 const root = process.argv[2];
 if (!root) throw new Error("coding-agent source root required");
 const { InteractiveMode } = await import(pathToFileURL(`${root}/modes/interactive/interactive-mode.ts`).href);
+const { LoginFlow } = await import(pathToFileURL(`${root}/modes/interactive/login-flow.ts`).href);
 const { ModelRegistry } = await import(pathToFileURL(`${root}/core/model-registry.ts`).href);
 const { AuthStorage } = await import(pathToFileURL(`${root}/core/auth-storage.ts`).href);
-const { Container } = await import(pathToFileURL(`${root}/../../tui/src/index.ts`).href);
+const { Container, Input } = await import(pathToFileURL(`${root}/../../tui/src/index.ts`).href);
 const themes = await import(pathToFileURL(`${root}/modes/interactive/theme/theme.ts`).href);
 const units = (text: string) => Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
 for await (const line of createInterface({ input: process.stdin })) {
@@ -29,8 +30,29 @@ for await (const line of createInterface({ input: process.stdin })) {
 			chatContainer, ui: { requestRender: () => {} },
 			footerDataProvider: { setAvailableProviderCount: (value: number) => { count = value; } },
 			footer: { invalidate: () => {} }, updateEditorBorderColor: () => {},
-			showLoginDialog: async (id: string, name: string) => logins.push({ id, name }),
 		});
+		const loginFlow = new LoginFlow({
+			get session() {
+				return receiver.runtimeHost.session;
+			},
+			ui: receiver.ui,
+			editor: new Input(),
+			editorContainer: new Container(),
+			footer: receiver.footer,
+			showSelector: () => {
+				throw new Error("Unexpected provider selector");
+			},
+			showStatus: (message: string) => receiver.showStatus(message),
+			showError: (message: string) => receiver.showError(message),
+			updateAvailableProviderCount: () => receiver.updateAvailableProviderCount(),
+			updateEditorBorderColor: () => receiver.updateEditorBorderColor(),
+			maybeWarnAboutAnthropicSubscriptionAuth: (model: unknown) =>
+				receiver.maybeWarnAboutAnthropicSubscriptionAuth(model),
+			checkDaxnutsEasterEgg: (model: unknown) => receiver.checkDaxnutsEasterEgg(model),
+		});
+		loginFlow.showLoginDialog = async (id: string, name: string) => {
+			logins.push({ id, name });
+		};
 		if (request.modelsPath) {
 			const storage = request.authPath ? AuthStorage.create(request.authPath) : AuthStorage.inMemory(request.credentials ?? {});
 			const registry = ModelRegistry.create(storage, request.modelsPath);
@@ -75,7 +97,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 					setModel: async (model: unknown) => { session.model = model; },
 				});
 			}
-			await receiver.completeProviderAuthentication(request.provider, String.fromCharCode(...request.name), request.authType, request.previous);
+			await loginFlow.completeProviderAuthentication(
+				request.provider,
+				String.fromCharCode(...request.name),
+				request.authType,
+				request.previous,
+			);
 			output = { model: receiver.runtimeHost.session.model, count, chat: chatContainer.render(200).map(units), ...(request.failedMetadataPath ? { setterError } : {}) };
 			if (request.failedMetadataPath) {
 				receiver.runtimeHost.session.sessionManager.setMetadataControlDbPath(undefined);
@@ -93,7 +120,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 			}
 			if (request.operation === "warningCompletion") {
 				session.scopedModels = [];
-				await receiver.completeProviderAuthentication("anthropic", "Anthropic", "api_key", request.model);
+				await loginFlow.completeProviderAuthentication(
+					"anthropic",
+					"Anthropic",
+					"api_key",
+					request.model,
+				);
 				const snapshot = () => ({ shown: receiver.anthropicSubscriptionWarningShown, chat: chatContainer.render(200).map(units) });
 				const before = snapshot();
 				await new Promise<void>((resolve) => setImmediate(resolve));
@@ -107,12 +139,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 				id: option.id, name: units(option.name), authType: option.authType,
 			});
 			output = {
-				login: receiver.getLoginProviderOptions(request.authType).map(encode),
-				logout: receiver.getLogoutProviderOptions().map(encode),
+				login: loginFlow.getLoginProviderOptions(request.authType).map(encode),
+				logout: loginFlow.getLogoutProviderOptions().map(encode),
 				...(request.modelsPath ? { error: receiver.runtimeHost.session.modelRegistry.getError() ?? null } : {}),
 			};
 		} else {
-			await receiver.handleLoginCommand(String.fromCharCode(...request.provider));
+			await loginFlow.handleLoginCommand(String.fromCharCode(...request.provider));
 			output = { chat: chatContainer.render(200).map(units), logins };
 		}
 		if (request.modelsPath) {

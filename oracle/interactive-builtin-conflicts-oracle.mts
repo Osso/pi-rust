@@ -54,8 +54,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 				getShortcutDiagnostics: () => [],
 			},
 		};
+		const fixtureCwd = "/tmp";
 		const receiver = Object.assign(Object.create(InteractiveMode.prototype), {
 			runtimeHost: { session },
+			sessionManager: { getCwd: () => fixtureCwd },
 			options: { verbose: false },
 			loadedResourcesContainer: new Container(),
 			ui: { requestRender() {} },
