@@ -1,6 +1,7 @@
 use pi_ai::api::openai_completions::{OpenAICompletionsOptions, build_params, convert_messages, get_compat};
 use pi_ai::request::StreamOptions;
-use pi_ai::types::{CacheRetention, Context, Model};
+use pi_ai::types::{CacheRetention, Context, Model, ModelThinkingLevel};
+use pi_js_compat::js_json::JsValue;
 use serde_json::{Value, json};
 
 fn model(provider: &str, id: &str, base_url: &str, reasoning: bool) -> Model {
@@ -234,6 +235,58 @@ fn max_tokens_field_and_prompt_cache_follow_compat() {
     assert_eq!(params.get("max_tokens"), None);
     assert_eq!(params.get("prompt_cache_key"), None);
     assert_eq!(params.get("store"), None);
+}
+
+#[test]
+fn openrouter_mandatory_gemini_models_exclude_off_and_omit_default_reasoning() {
+    use pi_ai::api::openai_completions::{OpenAICompletionsOptions, build_params, get_compat};
+    use pi_ai::providers::all::get_builtin_model;
+    use pi_ai::request::StreamOptions;
+    use pi_ai::types::CacheRetention;
+
+    let context = context(json!({"messages": [{"role": "user", "content": "hi", "timestamp": 1}]}));
+    for id in [
+        "google/gemini-2.5-pro",
+        "google/gemini-2.5-pro-preview",
+        "google/gemini-2.5-pro-preview-05-06",
+        "google/gemini-3-pro-image",
+        "google/gemini-3.1-pro-preview",
+        "google/gemini-3.1-pro-preview-customtools",
+        "google/gemini-3.5-flash",
+        "google/gemini-4-hydrogen",
+    ] {
+        let model = get_builtin_model("openrouter", id).expect(id);
+        assert_eq!(
+            pi_ai::models::get_supported_thinking_levels(&model),
+            vec![
+                ModelThinkingLevel::Minimal,
+                ModelThinkingLevel::Low,
+                ModelThinkingLevel::Medium,
+                ModelThinkingLevel::High,
+            ],
+            "{id}"
+        );
+        let params = build_params(
+            &model,
+            &context,
+            &StreamOptions::default(),
+            &OpenAICompletionsOptions::default(),
+            &get_compat(&model),
+            CacheRetention::Short,
+        );
+        assert!(params.get("reasoning").is_none(), "{id}: {params:?}");
+    }
+    let control = get_builtin_model("openrouter", "google/gemini-3-flash-preview").unwrap();
+    assert!(pi_ai::models::get_supported_thinking_levels(&control).contains(&ModelThinkingLevel::Off));
+    let params = build_params(
+        &control,
+        &context,
+        &StreamOptions::default(),
+        &OpenAICompletionsOptions::default(),
+        &get_compat(&control),
+        CacheRetention::Short,
+    );
+    assert_eq!(params["reasoning"]["effort"], JsValue::String("none".into()));
 }
 
 #[test]
