@@ -748,10 +748,11 @@ async fn sdk_provider_diagnostics_record_provider_retry_without_its_reason() {
 #[tokio::test]
 async fn sdk_provider_diagnostics_session_retry_matches_frozen_sdk() {
     let fixture = provider_diagnostics_fixture("openai-codex-responses", false, false, true).await;
-    let _ = fixture
+    fixture
         .session
         .prompt(DIAGNOSTICS_SENSITIVE, PromptOptions::default())
-        .await;
+        .await
+        .expect("provider errors should remain in the session state");
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
     let final_error_preserved = serde_json::to_value(fixture.session.messages())
         .expect("session messages")
@@ -774,7 +775,7 @@ async fn sdk_provider_diagnostics_session_retry_matches_frozen_sdk() {
     assert_eq!(
         native_records
             .iter()
-            .map(|record| record["phase"].as_str().unwrap())
+            .map(|record| record["phase"].as_str().expect("diagnostic phase"))
             .collect::<Vec<_>>(),
         ["error", "retry", "error"]
     );
@@ -789,8 +790,9 @@ async fn sdk_provider_diagnostics_session_retry_matches_frozen_sdk() {
     let source_records = source["records"].as_array().expect("source records").clone();
     let normalize = |mut records: Vec<serde_json::Value>| {
         for record in &mut records {
-            record.as_object_mut().unwrap().remove("timestamp");
-            record.as_object_mut().unwrap().remove("sessionId");
+            let record = record.as_object_mut().expect("diagnostic records are objects");
+            record.remove("timestamp");
+            record.remove("sessionId");
         }
         records
     };
