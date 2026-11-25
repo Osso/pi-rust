@@ -3,6 +3,8 @@
 Frozen target: `258073c32`, `core/compaction/compaction.ts` (1039 lines) and `index.ts` (7 lines). The whole-module audit below is for `4f9e6f8a4` (2026-10-25); the re-pin delta audit is in progress.
 Rust: `crates/pi-coding-agent-tools/src/core/compaction.rs`.
 
+The separate transient summary-request retry helper is tracked in [coding-agent-summarization-retry](coding-agent-summarization-retry.md); it does not retry stream acquisition or result rejection.
+
 ## Export and branch map
 
 | Frozen surface / branches | Native representation | Proof |

@@ -34,5 +34,5 @@ No compaction-retry-specific behavior remains open. The wider compaction-extensi
 
 ## Out of scope
 
-- Provider retry classification and summary-request retry policy remain in `pi-ai` and compaction generation.
+- Provider retry classification and summary-request retry policy are separate from cooldown management; see [coding-agent summarization retry](coding-agent-summarization-retry.md).
 - Background-compaction cache retry delay and retryable-error eviction are tracked by the `agent-session-background-compaction.ts` source row.
