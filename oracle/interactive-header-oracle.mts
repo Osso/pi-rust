@@ -98,6 +98,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			headerContainer: new tui.Container(),
 			loadedResourcesContainer: new tui.Container(),
 			chatContainer: new tui.Container(),
+			pendingMessagesContainer: new tui.Container(),
 			ui: { requestRender() {} },
 		});
 		context.buildHeader.call(receiver);
