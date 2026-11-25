@@ -629,7 +629,7 @@ async fn stream_with_deltas(
         partial: partial.clone(),
     });
 
-    for (index, block) in message.content.iter().enumerate() {
+    for index in 0..message.content.len() {
         if signal.is_some_and(AbortSignal::aborted) {
             let aborted = create_aborted_message(&partial);
             sender.push(AssistantMessageEvent::Error {
@@ -639,6 +639,9 @@ async fn stream_with_deltas(
             sender.end(Some(aborted));
             return Ok(());
         }
+        let Some(block) = message.content.get(index) else {
+            return Err(CallbackError::new(format!("Missing content block at index {index}")));
+        };
         match block {
             AssistantContent::Thinking(block) => {
                 partial

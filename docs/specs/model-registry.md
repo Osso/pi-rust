@@ -21,7 +21,7 @@ Model definitions have optional api/baseUrl, not full output-Model requirements.
 
 OAuth model callbacks run without the registry lock. During registration and reapplication, callbacks can read the newly installed model list and register other providers. The returned model list replaces the current list after the callback returns; registered metadata is upserted after application, matching frozen ordering.
 
-Request auth captures provider configuration and environment before awaiting the storage key. Model request headers are read after that key resolution, so reentrant key callbacks can replace model headers for the current request while provider settings remain the pre-await snapshot.
+Request auth captures provider configuration and environment before awaiting the storage key. Model request headers are read after that key resolution, so reentrant key callbacks can replace model headers for the current request while provider settings remain the pre-await snapshot. When a model header overrides a provider header, skip the provider value before resolving it; a failing overridden value must not fail request auth.
 
 Provider key lookup preserves any defined storage key, including empty strings. Only a truthy configured provider fallback invokes uncached resolution and reads provider environment; an explicitly empty configured key yields no fallback key even if a headers object caused its request record to be stored. Auth/status flags retain frozen behavior rather than inferring key validity.
 
@@ -45,7 +45,7 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/model_registry_frozen.rs`, `model_registry_auth_drift.rs`, `model_registry_repin.rs`, `model_registry.rs`, and `sdk.rs` cover frozen registry behavior, disabled providers, pool member authentication/failover, and SDK request options. `model_registry::model_override_merges_nested_openrouter_routing_fields_and_request_payload` checks merged `models.json` output and the resulting request `provider` field; `differential_openai_completions::differential_openai_completions` compares the nested provider payload with frozen source. `model_registry_dispatch_lifecycle` compares full positive dispatch and reset/upsert/unregister/OAuth states. `differential_catalog_startup` compares a fresh frozen main --list-models process against the native binary. Pool cooldown/abort/error-stream cases remain open in [the pool spec](model-pools.md).
+`crates/pi-coding-agent/tests/model_registry_frozen.rs`, `model_registry_auth_drift.rs`, `model_registry_repin.rs`, `model_registry_lossless_config.rs`, `model_registry.rs`, and `sdk.rs` cover frozen registry behavior, disabled providers, provider-header override skipping, pool member authentication/failover, and SDK request options. `model_registry::model_override_merges_nested_openrouter_routing_fields_and_request_payload` checks merged `models.json` output and the resulting request `provider` field; `differential_openai_completions::differential_openai_completions` compares the nested provider payload with frozen source. `model_registry_dispatch_lifecycle` compares full positive dispatch and reset/upsert/unregister/OAuth states. `differential_catalog_startup` compares a fresh frozen main --list-models process against the native binary. Pool cooldown/abort/error-stream cases remain open in [the pool spec](model-pools.md).
 
 ## Known gaps (current cycle)
 

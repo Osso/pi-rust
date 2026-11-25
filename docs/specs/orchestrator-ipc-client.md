@@ -7,6 +7,7 @@ Port of frozen `packages/orchestrator/src/ipc/client.ts`. Native boundary decisi
 - [x] sendIpcRequest: TS client→Rust server and Rust client→frozen TS server; first JSONL response and fragment buffering: ipc.rs.
 - [x] connect/read/EOF failure: ENOENT/ECONNREFUSED/EACCES/read ECONNRESET exact Node text and EOF message: errors.rs/ipc.rs.
 - [x] response parse and socket write diagnostics: shared JS parser and Node stream error helpers; malformed request/pipe-write fixtures cover common helpers.
+- [ ] Preserve UTF-8 characters split across response chunks before line parsing, matching the pinned client's `setEncoding("utf8")`.
 
 ## How it works
 - [Module traceability](../porting/traceability/orchestrator-ipc-client.md)
@@ -19,7 +20,7 @@ Port of frozen `packages/orchestrator/src/ipc/client.ts`. Native boundary decisi
 - `crates/pi-orchestrator/tests/errors.rs`
 
 ## Known gaps (current cycle)
-No additional in-slice gap beyond the proof boundary above.
+- [ ] Split UTF-8 response decoding is not yet matched or tested.
 
 ## Out of scope
 Live services, user state and real Radius network calls; native packaging follows the approved library boundary.

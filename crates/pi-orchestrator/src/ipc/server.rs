@@ -1,5 +1,5 @@
 //! Unix JSONL server with the approved post-pin coalesced-frame drain fix.
-use super::protocol::{encode_message, error_response, parse_request_line};
+use super::protocol::{encode_message, error_response, parse_request_line, parse_rpc_client_message};
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json as json;
 use pi_js_compat::{
@@ -103,10 +103,13 @@ async fn remove_stale_socket(path: &JsString) -> Result<(), JsString> {
     }
 }
 
-fn take_line(buffer: &mut String) -> Option<String> {
+fn take_line(buffer: &mut Vec<u8>) -> Option<String> {
     loop {
-        let end = buffer.find('\n')?;
-        let line = pi_js_compat::string::js_trim(&buffer[..end]).to_owned();
+        let end = buffer.iter().position(|byte| *byte == b'\n')?;
+        let line = {
+            let decoded = String::from_utf8_lossy(&buffer[..end]);
+            pi_js_compat::string::js_trim(&decoded).to_owned()
+        };
         buffer.drain(..=end);
         if !line.is_empty() {
             return Some(line);
@@ -115,7 +118,7 @@ fn take_line(buffer: &mut String) -> Option<String> {
 }
 
 async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHandler>) -> Result<(), JsString> {
-    let mut buffer = String::new();
+    let mut buffer = Vec::new();
     let mut chunk = [0; 8192];
     loop {
         let count = socket
@@ -125,7 +128,7 @@ async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHan
         if count == 0 {
             return Ok(());
         }
-        buffer.push_str(&String::from_utf8_lossy(&chunk[..count]));
+        buffer.extend_from_slice(&chunk[..count]);
         let Some(line) = take_line(&mut buffer) else {
             continue;
         };
@@ -145,12 +148,19 @@ async fn serve_connection(mut socket: UnixStream, handler: Arc<dyn IpcRequestHan
     }
 }
 
-async fn send_and_end(mut socket: UnixStream, response: Value) -> Result<(), JsString> {
+async fn write_message(socket: &mut UnixStream, message: &Value) -> Result<(), JsString> {
     socket
-        .write_all(encode_node_utf8(&encode_message(&response)).as_bytes())
+        .write_all(encode_node_utf8(&encode_message(message)).as_bytes())
         .await
-        .map_err(|e| JsString::from(e.to_string()))?;
-    socket.shutdown().await.map_err(|e| JsString::from(e.to_string()))
+        .map_err(|error| JsString::from(error.to_string()))
+}
+
+async fn send_and_end(mut socket: UnixStream, response: Value) -> Result<(), JsString> {
+    write_message(&mut socket, &response).await?;
+    socket
+        .shutdown()
+        .await
+        .map_err(|error| JsString::from(error.to_string()))
 }
 
 struct CloseStream(Arc<dyn RpcStream>);
@@ -165,12 +175,12 @@ async fn serve_rpc_stream(
     handler: Arc<dyn IpcRequestHandler>,
     request: Value,
     response: Value,
-    mut buffer: String,
+    mut buffer: Vec<u8>,
 ) -> Result<(), JsString> {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
-    let sender_for_errors = sender.clone();
+    let (responses, mut receiver) = mpsc::unbounded_channel();
+    let responses_for_requests = responses.clone();
     let on_message = Arc::new(move |message| {
-        let _ = sender.send(message);
+        let _ = responses.send(message);
     });
     let id = request["instanceId"]
         .as_string()
@@ -180,58 +190,88 @@ async fn serve_rpc_stream(
     };
     let _close = CloseStream(stream.clone());
     let (requests, queued) = mpsc::unbounded_channel();
-    socket
-        .write_all(encode_node_utf8(&encode_message(&response)).as_bytes())
-        .await
-        .map_err(|e| JsString::from(e.to_string()))?;
+    write_message(&mut socket, &response).await?;
     // The accepted request queue outlives the socket, like the frozen Promise chain.
-    queue_stream_requests(stream, queued, sender_for_errors);
-    enqueue_complete_requests(&mut buffer, &requests)?;
-    pump_stream_socket(&mut socket, &mut buffer, &requests, &mut receiver).await
+    queue_stream_requests(stream.clone(), queued, responses_for_requests.clone());
+    route_complete_requests(&mut socket, &mut buffer, &requests, &stream, &responses_for_requests).await?;
+    pump_stream_socket(
+        &mut socket,
+        &mut buffer,
+        &requests,
+        &stream,
+        &responses_for_requests,
+        &mut receiver,
+    )
+    .await
 }
 
 fn queue_stream_requests(
     stream: Arc<dyn RpcStream>,
-    mut queued: mpsc::UnboundedReceiver<String>,
+    mut queued: mpsc::UnboundedReceiver<Value>,
     responses: mpsc::UnboundedSender<Value>,
 ) {
     tokio::spawn(async move {
-        while let Some(line) = queued.recv().await {
-            let result = match parse_request_line(&JsString::from(line)) {
-                Ok(request) => stream.handle_request(request).await,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = result {
+        while let Some(request) = queued.recv().await {
+            if let Err(error) = stream.handle_request(request).await {
                 let _ = responses.send(error_response(error));
             }
         }
     });
 }
 
-fn enqueue_complete_requests(buffer: &mut String, requests: &mpsc::UnboundedSender<String>) -> Result<(), JsString> {
+fn spawn_ui_response(stream: Arc<dyn RpcStream>, request: Value, responses: mpsc::UnboundedSender<Value>) {
+    tokio::spawn(async move {
+        if let Err(error) = stream.handle_request(request).await {
+            let _ = responses.send(error_response(error));
+        }
+    });
+}
+
+async fn route_complete_requests(
+    socket: &mut UnixStream,
+    buffer: &mut Vec<u8>,
+    requests: &mpsc::UnboundedSender<Value>,
+    stream: &Arc<dyn RpcStream>,
+    responses: &mpsc::UnboundedSender<Value>,
+) -> Result<(), JsString> {
     while let Some(line) = take_line(buffer) {
-        requests.send(line).map_err(|error| JsString::from(error.to_string()))?;
+        let request = match parse_rpc_client_message(&JsString::from(line)) {
+            Ok(request) => request,
+            Err(error) => {
+                write_message(socket, &error_response(error)).await?;
+                continue;
+            }
+        };
+        if request["type"] == json!("extension_ui_response") {
+            spawn_ui_response(stream.clone(), request, responses.clone());
+        } else {
+            requests
+                .send(request)
+                .map_err(|error| JsString::from(error.to_string()))?;
+        }
     }
     Ok(())
 }
 
 async fn pump_stream_socket(
     socket: &mut UnixStream,
-    buffer: &mut String,
-    requests: &mpsc::UnboundedSender<String>,
+    buffer: &mut Vec<u8>,
+    requests: &mpsc::UnboundedSender<Value>,
+    stream: &Arc<dyn RpcStream>,
+    responses: &mpsc::UnboundedSender<Value>,
     receiver: &mut mpsc::UnboundedReceiver<Value>,
 ) -> Result<(), JsString> {
     let mut chunk = [0; 8192];
     loop {
         tokio::select! {
             Some(message) = receiver.recv() => {
-                socket.write_all(encode_node_utf8(&encode_message(&message)).as_bytes()).await.map_err(|e| JsString::from(e.to_string()))?;
+                write_message(socket, &message).await?;
             },
             result = socket.read(&mut chunk) => {
                 let count = result.map_err(|e| JsString::from(e.to_string()))?;
                 if count == 0 { return Ok(()); }
-                buffer.push_str(&String::from_utf8_lossy(&chunk[..count]));
-                enqueue_complete_requests(buffer, requests)?;
+                buffer.extend_from_slice(&chunk[..count]);
+                route_complete_requests(socket, buffer, requests, stream, responses).await?;
             }
         }
     }

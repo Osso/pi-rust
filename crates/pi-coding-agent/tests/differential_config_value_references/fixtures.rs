@@ -1,4 +1,4 @@
-use pi_coding_agent::core::{get_config_value_env_var_name, get_config_value_env_var_names, is_command_config_value};
+use pi_coding_agent::core::{get_config_value_env_var_names, is_command_config_value};
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 
@@ -9,7 +9,6 @@ pub(crate) struct Fixture {
 }
 
 struct Expected<'a> {
-    env_var_name: Option<&'a str>,
     env_var_names: &'a [&'a str],
     is_command: bool,
 }
@@ -33,21 +32,21 @@ pub(crate) fn all() -> Vec<Fixture> {
 
 fn exact_and_multiple_references() -> Vec<Fixture> {
     vec![
-        fixture(12050, "exact bare", "$TOKEN", expected(Some("TOKEN"), &["TOKEN"])),
-        fixture(12051, "exact braced", "${TOKEN}", expected(Some("TOKEN"), &["TOKEN"])),
-        fixture(12052, "literal", "literal", expected(None, &[])),
-        fixture(12053, "multiple", "$A-$B-${C}", expected(None, &["A", "B", "C"])),
-        fixture(12054, "duplicate order", "$B-$A-$B-${A}", expected(None, &["B", "A"])),
+        fixture(12050, "exact bare", "$TOKEN", expected(&["TOKEN"])),
+        fixture(12051, "exact braced", "${TOKEN}", expected(&["TOKEN"])),
+        fixture(12052, "literal", "literal", expected(&[])),
+        fixture(12053, "multiple", "$A-$B-${C}", expected(&["A", "B", "C"])),
+        fixture(12054, "duplicate order", "$B-$A-$B-${A}", expected(&["B", "A"])),
     ]
 }
 
 fn escapes_and_name_grammar() -> Vec<Fixture> {
     vec![
-        fixture(12055, "combined escapes", "$$-$A-$!-${B}", expected(None, &["A", "B"])),
-        fixture(12056, "repeated dollars", "$$$A", expected(None, &["A"])),
-        fixture(12057, "invalid bare start", "$1TOKEN", expected(None, &[])),
-        fixture(12058, "underscore", "$_TOKEN", expected(Some("_TOKEN"), &["_TOKEN"])),
-        fixture(12059, "digit continuation", "$A1", expected(Some("A1"), &["A1"])),
+        fixture(12055, "combined escapes", "$$-$A-$!-${B}", expected(&["A", "B"])),
+        fixture(12056, "repeated dollars", "$$$A", expected(&["A"])),
+        fixture(12057, "invalid bare start", "$1TOKEN", expected(&[])),
+        fixture(12058, "underscore", "$_TOKEN", expected(&["_TOKEN"])),
+        fixture(12059, "digit continuation", "$A1", expected(&["A1"])),
     ]
 }
 
@@ -57,21 +56,21 @@ fn malformed_and_prefix_references() -> Vec<Fixture> {
             12060,
             "invalid braced then later reference",
             INVALID_BRACED_THEN_LATER,
-            expected(None, &["C"]),
+            expected(&["C"]),
         ),
         fixture(
             12061,
             "unterminated then later reference",
             UNTERMINATED_THEN_LATER,
-            expected(None, &["B"]),
+            expected(&["B"]),
         ),
         fixture(
             12062,
             "first-close nested invalid",
             FIRST_CLOSE_NESTED_INVALID,
-            expected(None, &[]),
+            expected(&[]),
         ),
-        fixture(12063, "longest prefix", LONGEST_PREFIX, expected(None, &["A", "ABC"])),
+        fixture(12063, "longest prefix", LONGEST_PREFIX, expected(&["A", "ABC"])),
     ]
 }
 
@@ -83,16 +82,15 @@ fn commands_and_literal_boundaries() -> Vec<Fixture> {
             12066,
             "Unicode supplementary NUL",
             "pré😀\0$A${B}尾",
-            expected(None, &["A", "B"]),
+            expected(&["A", "B"]),
         ),
-        fixture(12067, "empty", "", expected(None, &[])),
-        fixture(12068, "lone dollar", "$", expected(None, &[])),
+        fixture(12067, "empty", "", expected(&[])),
+        fixture(12068, "lone dollar", "$", expected(&[])),
     ]
 }
 
-const fn expected<'a>(env_var_name: Option<&'a str>, env_var_names: &'a [&'a str]) -> Expected<'a> {
+const fn expected<'a>(env_var_names: &'a [&'a str]) -> Expected<'a> {
     Expected {
-        env_var_name,
         env_var_names,
         is_command: false,
     }
@@ -100,17 +98,15 @@ const fn expected<'a>(env_var_name: Option<&'a str>, env_var_names: &'a [&'a str
 
 const fn command_expected<'a>() -> Expected<'a> {
     Expected {
-        env_var_name: None,
         env_var_names: &[],
         is_command: true,
     }
 }
 
 fn fixture(id: u64, name: &'static str, config: &'static str, expected: Expected<'_>) -> Fixture {
-    let env_var_name = get_config_value_env_var_name(&JsString::from(config));
     let env_var_names = get_config_value_env_var_names(&JsString::from(config));
     let is_command = is_command_config_value(&JsString::from(config));
-    assert_fixture_expectation(name, env_var_name.as_deref(), &env_var_names, is_command, &expected);
+    assert_fixture_expectation(name, &env_var_names, is_command, &expected);
 
     Fixture {
         name,
@@ -119,7 +115,6 @@ fn fixture(id: u64, name: &'static str, config: &'static str, expected: Expected
             "id": id,
             "ok": true,
             "output": {
-                "envVarName": env_var_name,
                 "envVarNames": env_var_names,
                 "isCommand": is_command,
             },
@@ -127,20 +122,13 @@ fn fixture(id: u64, name: &'static str, config: &'static str, expected: Expected
     }
 }
 
-fn assert_fixture_expectation(
-    name: &str,
-    env_var_name: Option<&str>,
-    env_var_names: &[String],
-    is_command: bool,
-    expected: &Expected<'_>,
-) {
+fn assert_fixture_expectation(name: &str, env_var_names: &[String], is_command: bool, expected: &Expected<'_>) {
     let expected_names = expected
         .env_var_names
         .iter()
         .map(|name| (*name).to_owned())
         .collect::<Vec<_>>();
 
-    assert_eq!(env_var_name, expected.env_var_name, "fixture expectation drift: {name}");
     assert_eq!(env_var_names, expected_names, "fixture expectation drift: {name}");
     assert_eq!(is_command, expected.is_command, "fixture expectation drift: {name}");
 }

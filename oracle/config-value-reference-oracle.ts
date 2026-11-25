@@ -7,17 +7,13 @@ type ConfigValueReferenceApi = {
 	resolveConfigValue(config: string, env?: Record<string, string>): string | undefined;
 	resolveConfigValueUncached(config: string, env?: Record<string, string>): string | undefined;
 	resolveConfigValueOrThrow(config: string, description: string, env?: Record<string, string>): string;
-	resolveHeaders(
-		headers: Record<string, string> | undefined,
-		env?: Record<string, string>,
-	): Record<string, string> | undefined;
 	resolveHeadersOrThrow(
 		headers: Record<string, string> | undefined,
 		description: string,
 		env?: Record<string, string>,
+		skip?: Record<string, string>,
 	): Record<string, string> | undefined;
 	clearConfigValueCache(): void;
-	getConfigValueEnvVarName(config: string): string | undefined;
 	getConfigValueEnvVarNames(config: string): string[];
 	getMissingConfigValueEnvVarNames(config: string, env?: Record<string, string>): string[];
 	isCommandConfigValue(config: string): boolean;
@@ -62,13 +58,12 @@ type HeadersRequest = {
 	description?: string;
 	env: Record<string, string> | null;
 	processEnv?: Record<string, string | null>;
-	throwOnError?: boolean;
+	skip?: Record<string, string> | null;
 };
 
 type Request = ReferenceRequest | StatusRequest | ResolveRequest | ThrowRequest | HeadersRequest;
 
 type ReferenceOutput = {
-	envVarName: string | null;
 	envVarNames: string[];
 	isCommand: boolean;
 };
@@ -124,7 +119,6 @@ function withProcessEnvironment<T>(values: Record<string, string | null> | undef
 
 function referenceOutput(config: string, api: ConfigValueReferenceApi): ReferenceOutput {
 	return {
-		envVarName: api.getConfigValueEnvVarName(config) ?? null,
 		envVarNames: api.getConfigValueEnvVarNames(config),
 		isCommand: api.isCommandConfigValue(config),
 	};
@@ -158,12 +152,10 @@ function throwOutput(request: ThrowRequest, api: ConfigValueReferenceApi): Throw
 function headersOutput(request: HeadersRequest, api: ConfigValueReferenceApi): HeadersOutput {
 	const env = request.env ?? undefined;
 	const headers = request.headers ?? undefined;
-	return withProcessEnvironment(request.processEnv, () => {
-		const resolved = request.throwOnError
-			? api.resolveHeadersOrThrow(headers, request.description ?? "Provider", env)
-			: api.resolveHeaders(headers, env);
-		return { headers: resolved ?? null };
-	});
+	const skip = request.skip ?? undefined;
+	return withProcessEnvironment(request.processEnv, () => ({
+		headers: api.resolveHeadersOrThrow(headers, request.description ?? "Provider", env, skip) ?? null,
+	}));
 }
 
 function execute(request: Request, api: ConfigValueReferenceApi): Response {
