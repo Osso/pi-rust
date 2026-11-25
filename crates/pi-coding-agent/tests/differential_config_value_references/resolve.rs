@@ -14,6 +14,7 @@ use crate::config_value_reference_oracle::oracle::TsOracle;
 use crate::config_value_reference_oracle::resolve_probe;
 
 const PROCESS: &str = "PI_DIFF_RESOLVE_PROCESS";
+const SCOPED_COMMAND: &str = "!printf '%s' \"$PI_DIFF_RESOLVE_PROCESS\"";
 
 type EnvPairs<'a> = &'a [(&'a str, &'a str)];
 
@@ -178,6 +179,16 @@ pub(crate) fn run(oracle: &mut TsOracle) {
                 "$PI_DIFF_RESOLVE_PROCESS",
                 Some(&[(PROCESS, "")]),
                 Some(&[(PROCESS, "fallback")]),
+                false,
+            ),
+        ),
+        (
+            "command_scoped_over_process",
+            resolve_request(
+                next(),
+                SCOPED_COMMAND,
+                Some(&[(PROCESS, "explicit")]),
+                Some(&[(PROCESS, "process")]),
                 false,
             ),
         ),

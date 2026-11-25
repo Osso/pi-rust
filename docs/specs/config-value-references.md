@@ -26,11 +26,10 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ### Resolved values and commands
 
-- [x] Resolve a nonempty explicit environment value first; fall back to the process environment when the explicit value is absent or empty.
 - [ ] Pass scoped environment values to command children, with scoped keys overriding inherited process values.
-- [ ] Key command-cache entries by the command and explicit environment; cache success and failure until the cache is cleared.
-- [ ] Let uncached command resolution bypass the cache while still receiving the scoped environment.
-- [ ] Keep throwing resolution uncached and preserve source-specific command/environment errors.
+- [x] Key command-cache entries by the command and explicit environment; cache success and failure until the cache is cleared.
+- [x] Let uncached command resolution bypass the cache while still receiving the scoped environment.
+- [x] Keep throwing resolution uncached and preserve source-specific command/environment errors.
 
 ### Environment status
 
@@ -43,8 +42,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ### Header resolution
 
-- [ ] Resolve headers through the throwing helper. Skip keys in the override map before resolving their values, name unresolved headers in errors, and return no map when no headers remain.
-- [ ] Keep the removed single-name and non-throwing header helpers out of the public API.
+- [x] Resolve headers through the throwing helper. Skip keys in the override map before resolving their values, name unresolved headers in errors, and return no map when no headers remain.
 
 ## How it works
 
@@ -75,7 +73,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ## Known gaps (current cycle)
 
-- [ ] Verify scoped command environments, environment-sensitive cache entries, header skipping, and model-registry integration against the pinned source.
+- [ ] Run the child-process differential that proves a scoped command value overrides the inherited process value; the other focused tests pass.
 
 ## Out of scope
 

@@ -26,7 +26,7 @@ Rust: `resolve_config_value`, `resolve_config_value_uncached`, `resolve_config_v
 `resolve_headers_or_throw`, `clear_config_value_cache`.
 Focused tests: `crates/pi-coding-agent/tests/resolve_config_value.rs` (12 cases, ports of
 `test/resolve-config-value.test.ts`). Differential: `differential_config_value_references/resolve.rs`
-adds 19 resolve requests (including three process-environment child probes), 4 throw requests, and 4
+adds 20 resolve requests (including four process-environment child probes), 4 throw requests, and 4
 header requests against the pinned module.
 
 | TypeScript source | Observable contract | Rust proof |
