@@ -2547,7 +2547,7 @@ async fn process_websocket_stream(
         output,
         sender,
         execution.model,
-        Some(&codex_stream_options(execution.model, execution.body)),
+        Some(&codex_stream_options(execution.model, &execution.body)),
     )
     .await;
     let mut connection = source.into_connection();
