@@ -585,6 +585,47 @@ async fn cached_cost_tracks_appends_and_branch_moves_in_a_large_session() {
 }
 
 #[tokio::test]
+async fn cached_cost_matches_a_fresh_render_without_intermediate_frames() {
+    let session = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session"),
+    ));
+    let runtime = create_extension_runtime();
+    let mut options = HarnessOptions::new("/tmp/project");
+    options.session_manager = Arc::clone(&session);
+    let harness = Harness::new(Vec::new(), runtime, options).await;
+    let footer_data = Arc::new(FooterDataProvider::new(JsString::from("/tmp/no-repository")));
+    let create_footer = || {
+        create_default_footer_component(DefaultFooterComponentInput {
+            ctx: harness.context(),
+            footer_data: Arc::clone(&footer_data),
+            get_agent_counts: None,
+            get_selected_agent: None,
+            get_pull_request: None,
+            get_reply_speed: None,
+            theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        })
+    };
+    let append_reply = |cost| {
+        session
+            .lock()
+            .unwrap()
+            .append_message(assistant_message(1_000.0, 0.0, cost))
+            .expect("append assistant reply");
+    };
+
+    let cached_footer = create_footer();
+    append_reply(0.001);
+    assert!(strip_ansi(&cached_footer.render(160)[1]).contains("cost $0.00"));
+    append_reply(0.000501);
+    append_reply(0.003499);
+
+    let fresh_stats = strip_ansi(&create_footer().render(160)[1]);
+    let cached_stats = strip_ansi(&cached_footer.render(160)[1]);
+    assert!(fresh_stats.contains("cost $0.01"));
+    assert_eq!(cached_stats, fresh_stats);
+}
+
+#[tokio::test]
 async fn zero_counts_omit_agents_segment() {
     let fixture = fixture(
         session_with_usage(412_000.0, 33_000.0, 9.389),
