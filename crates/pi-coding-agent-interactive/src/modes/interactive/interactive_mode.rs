@@ -15552,7 +15552,7 @@ mod ui_tests {
                     .lock()
                     .unwrap()
                     .push(completed_child_tool_event("call-1", "first live result"));
-                let mut runtime_handles =
+                let runtime_handles =
                     crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles::default();
                 runtime_handles
                     .sessions
@@ -15575,6 +15575,7 @@ mod ui_tests {
                 )
                 .await;
 
+                mode.tool_output_expanded.set(true);
                 assert!(mode.select_agent_view_from_bridge(&child_id));
                 assert_eq!(mode.pending_tools.borrow().len(), 1);
                 assert!(mode.pending_tools.borrow().contains_key(&JsString::from("call-2")));
