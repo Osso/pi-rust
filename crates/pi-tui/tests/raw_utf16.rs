@@ -9,13 +9,12 @@ fn ansi_offsets_are_native_utf16_units() {
 }
 
 #[test]
-fn input_preserves_cursor_inside_a_replacement_pair() {
+fn input_replacement_clamps_cursor_to_grapheme_start() {
     let mut input = Input::new(InputOptions::default());
     input.handle_input("a");
     input.set_value("😀");
-    assert_eq!(input.cursor(), 1);
+    assert_eq!(input.cursor(), 0);
     input.handle_input("x");
-    // Frozen JS inserts between the two surrogate units, not after the scalar.
-    // JSON assertions become raw-unit assertions once the representation exists.
-    assert_eq!(input.cursor(), 2);
+    assert_eq!(input.get_value().units(), &[u16::from(b'x'), 0xd83d, 0xde00]);
+    assert_eq!(input.cursor(), 1);
 }
