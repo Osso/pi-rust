@@ -9,7 +9,7 @@ Frozen `packages/coding-agent/src/core/model-catalog-cache.ts` supplies startup 
 - [x] Bundled models win ID collisions; new duplicate IDs keep the first fetched model.
 - [x] Fetch includes only tool-capable models, maps reasoning/image support, parses per-million pricing, and preserves fractional limits. Overflow pricing remains Infinity in memory, negative zero remains signed, and JSON serialization alone projects nonfinite numbers to null.
 - [x] Successful refresh atomically writes the unmerged fetched catalog with the completion-time timestamp and memoizes the merged catalog.
-- [ ] OpenRouter routing overrides spread top-level fields; when both values for a field are non-null objects and not arrays, merge their properties one level deep. Otherwise, the override value replaces the inherited value.
+- [x] OpenRouter routing overrides spread top-level fields; when both values for a field are non-null objects and not arrays, merge their properties one level deep. Otherwise, the override value replaces the inherited value.
 - Freshness and completion use separate clock evaluations even without a cache. Invalid completion dates reject with RangeError before temporary-file creation or publication.
 - [x] Terminal HTTP, missing/empty data and malformed JSON produce frozen error messages.
 - [x] Request/refresh wrapping preserves branded nested Error causes, plain values, native human text and original error properties. Plain objects with message fields are not Errors; String conversion failures propagate their actual TypeError.
