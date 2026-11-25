@@ -22,4 +22,6 @@ VERIFIED: Rust's `sample_jittered_delay` returns `AgentError` if `getrandom::u64
 
 ## Proof status
 
-UNVERIFIED: targeted tests and the independent integration gate have not run for this row yet. Update this section and its coverage row after proof.
+VERIFIED: `cargo test -p pi-coding-agent-tools --lib core::compaction::summarization_retry::tests` passes 3/3; `cargo test -p pi-coding-agent --test suite_session_1 compaction_generation::` passes 20/20, including the transient-response, retry-bound, classification, cancellation, and frozen-differential tests.
+
+UNVERIFIED: parent integration gate, source inventory, and touched-crate Clippy. Keep the coverage row partial until those checks pass.

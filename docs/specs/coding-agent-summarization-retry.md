@@ -4,11 +4,11 @@ The summarization retry helper retries transient provider error responses while 
 
 ## What it must do
 
-- [ ] Make one initial summary request; retry only returned assistant messages that the provider classifier marks transient.
-- [ ] Use base delays of 2, 4, and 8 seconds with no more than 25% positive jitter; stop after three retries and return the last response.
-- [ ] Do not retry rate-limit or deterministic provider error responses.
-- [ ] If the signal is already aborted or aborts during a delay, do not make another request and return the last response to normal summary handling.
-- [ ] Propagate a rejected summary request without retrying it.
+- [x] Make one initial summary request; retry only returned assistant messages that the provider classifier marks transient.
+- [x] Use base delays of 2, 4, and 8 seconds with no more than 25% positive jitter; stop after three retries and return the last response.
+- [x] Do not retry rate-limit or deterministic provider error responses.
+- [x] If the signal is already aborted or aborts during a delay, do not make another request and return the last response to normal summary handling.
+- [x] Propagate a rejected summary request without retrying it.
 
 ## How it works
 
@@ -30,7 +30,8 @@ The summarization retry helper retries transient provider error responses while 
 
 ## Known gaps (current cycle)
 
-- [ ] Run the targeted tests and close the source row after the parent integration gate.
+- [x] Targeted unit and summary-generation tests pass; see the [behavior trace](../porting/traceability/coding-agent-summarization-retry.md).
+- [ ] Keep the source row partial until the parent integration gate, source inventory, and touched-crate Clippy pass.
 
 ## Out of scope
 
