@@ -197,13 +197,6 @@ const handlers: Record<string, Handler> = {
 				api.isSessionEligibleToReceive(health),
 			),
 			ended: api.endSessionHealth(live, nowIso),
-			generations: (() => {
-				const first = api.advanceGenerationForPid(base, 42, nowIso);
-				const same = api.advanceGenerationForPid(first, 42, nowIso);
-				const changed = api.advanceGenerationForPid(same, 43, nowIso);
-				const zero = api.advanceGenerationForPid({ ...base, pid: 7 }, 7, nowIso);
-				return [first, same, changed, zero];
-			})(),
 			goals: cases(request).map((value) => api.parseGoalObjective(value)),
 			liveStatus: (request.liveCases as Array<{ health: Record<string, unknown>; lastActiveAt: string | null }>).map(
 				(entry) =>

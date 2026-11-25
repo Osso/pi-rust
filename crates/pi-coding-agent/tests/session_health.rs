@@ -1,6 +1,6 @@
 use pi_coding_agent::core::session_health::{
-    SessionCheckStatus, SessionHealthRecord, SessionLiveStatus, advance_generation_for_pid, derive_live_status,
-    empty_session_health, end_session_health, is_session_eligible_to_receive, is_sticky_dead, parse_goal_objective,
+    SessionCheckStatus, SessionHealthRecord, SessionLiveStatus, derive_live_status, empty_session_health,
+    end_session_health, is_session_eligible_to_receive, is_sticky_dead, parse_goal_objective,
 };
 use pi_js_compat::js_json::JsString;
 
@@ -215,38 +215,6 @@ fn ends_session_health_without_probing_the_historical_pid() {
     );
     assert!(is_sticky_dead(&ended));
     assert!(!is_session_eligible_to_receive(&ended));
-}
-
-#[test]
-fn advances_generation_only_when_the_pid_changes() {
-    let first = advance_generation_for_pid(&empty_session_health("s", NOW_ISO), 42, "2026-01-01T00:00:01.000Z");
-    assert_eq!(first.agent_generation, 1);
-    assert_eq!(first.pid, Some(42));
-    assert_eq!(first.updated_at, "2026-01-01T00:00:01.000Z");
-
-    let same = advance_generation_for_pid(&first, 42, "2026-01-01T00:00:02.000Z");
-    assert_eq!(same.agent_generation, 1);
-    assert_eq!(same.last_active_at.as_deref(), Some("2026-01-01T00:00:02.000Z"));
-    assert_eq!(same.updated_at, "2026-01-01T00:00:02.000Z");
-
-    let changed = advance_generation_for_pid(&same, 43, "2026-01-01T00:00:03.000Z");
-    assert_eq!(changed.agent_generation, 2);
-    assert_eq!(changed.pid, Some(43));
-    assert!(!is_sticky_dead(&SessionHealthRecord {
-        check_status: SessionCheckStatus::Dead,
-        checked_generation: Some(1),
-        ..changed
-    }));
-}
-
-#[test]
-fn restarts_generation_for_a_zero_generation_same_pid() {
-    let health = SessionHealthRecord {
-        pid: Some(7),
-        agent_generation: 0,
-        ..empty_session_health("s", NOW_ISO)
-    };
-    assert_eq!(advance_generation_for_pid(&health, 7, NOW_ISO).agent_generation, 1);
 }
 
 #[test]
