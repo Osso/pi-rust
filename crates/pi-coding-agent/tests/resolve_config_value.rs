@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use pi_coding_agent::core::{
     clear_config_value_cache, resolve_config_value, resolve_config_value_or_throw, resolve_config_value_uncached,
-    resolve_headers, resolve_headers_or_throw,
+    resolve_headers_or_throw,
 };
 
 /// The command cache is process-wide, so command tests serialize.
@@ -157,6 +157,52 @@ fn uncached_resolution_executes_a_command_on_every_call() {
 }
 
 #[test]
+fn command_cache_is_scoped_to_explicit_environment() {
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = temp_dir("scoped-command-cache");
+    let counter = dir.join("counter");
+    fs::write(&counter, "0").unwrap();
+    let counter_path = counter.display();
+    let command = format!(
+        "!sh -c 'count=$(cat \"{counter_path}\"); echo $((count + 1)) > \"{counter_path}\"; printf \"%s-%s\" \"$PI_REPIN2_CONFIG_ENV\" \"$count\"'"
+    );
+    let first = map(&[("PI_REPIN2_CONFIG_ENV", "first")]);
+    let second = map(&[("PI_REPIN2_CONFIG_ENV", "second")]);
+
+    clear_config_value_cache();
+    assert_eq!(
+        resolve_config_value(&JsString::from(&command), Some(&first)).as_ref(),
+        Some(&JsString::from("first-0"))
+    );
+    assert_eq!(
+        resolve_config_value(&JsString::from(&command), Some(&second)).as_ref(),
+        Some(&JsString::from("second-1"))
+    );
+    assert_eq!(
+        resolve_config_value(&JsString::from(&command), Some(&first)).as_ref(),
+        Some(&JsString::from("first-0"))
+    );
+    assert_eq!(fs::read_to_string(&counter).unwrap().trim(), "2");
+}
+
+#[test]
+fn uncached_commands_use_explicit_environment() {
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let command = JsString::from("!printf '%s' \"$PI_REPIN2_UNCACHED_ENV\"");
+    let first = map(&[("PI_REPIN2_UNCACHED_ENV", "first")]);
+    let second = map(&[("PI_REPIN2_UNCACHED_ENV", "second")]);
+
+    assert_eq!(
+        resolve_config_value_uncached(&command, Some(&first)).as_ref(),
+        Some(&JsString::from("first"))
+    );
+    assert_eq!(
+        resolve_config_value_uncached(&command, Some(&second)).as_ref(),
+        Some(&JsString::from("second"))
+    );
+}
+
+#[test]
 fn environment_values_are_never_cached() {
     let env_first = map(&[("TEST_CONFIG_DYNAMIC", "first")]);
     let env_second = map(&[("TEST_CONFIG_DYNAMIC", "second")]);
@@ -207,28 +253,33 @@ fn throws_name_the_failing_source() {
 }
 
 #[test]
-fn headers_resolve_like_values_and_drop_empty_results() {
-    let env = map(&[("TOKEN", "secret")]);
-    let headers = map(&[
-        ("Authorization", "Bearer $TOKEN"),
-        ("X-Literal", "plain"),
-        ("X-Missing", "$ABSENT"),
-    ]);
-    let resolved = resolve_headers(Some(&headers), Some(&env)).expect("some headers resolve");
-    assert_eq!(resolved.len(), 2);
-    assert_eq!(resolved["Authorization"], "Bearer secret");
-    assert_eq!(resolved["X-Literal"], "plain");
+fn header_resolution_skips_overridden_values_before_resolving() {
+    let env = map(&[("PRESENT", "value")]);
+    let headers = map(&[("X-Override", "!exit 1"), ("X-Key", "$PRESENT")]);
+    let skip = map(&[("X-Override", "model-value")]);
+    let resolved = resolve_headers_or_throw(Some(&headers), &JsString::from("Provider"), Some(&env), Some(&skip))
+        .unwrap()
+        .unwrap();
 
-    assert_eq!(resolve_headers(None, Some(&env)), None);
-    let empty = map(&[("X-Missing", "$ABSENT")]);
-    assert_eq!(resolve_headers(Some(&empty), Some(&env)), None);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved["X-Key"], "value");
+    assert_eq!(
+        resolve_headers_or_throw(
+            Some(&map(&[("X-Override", "!exit 1")])),
+            &JsString::from("Provider"),
+            Some(&env),
+            Some(&skip),
+        )
+        .unwrap(),
+        None
+    );
 }
 
 #[test]
 fn header_errors_name_the_header() {
     let env = map(&[("PRESENT", "value")]);
     let headers = map(&[("Authorization", "Bearer $ABSENT")]);
-    let error = resolve_headers_or_throw(Some(&headers), &JsString::from("Provider"), Some(&env)).unwrap_err();
+    let error = resolve_headers_or_throw(Some(&headers), &JsString::from("Provider"), Some(&env), None).unwrap_err();
     assert_eq!(
         error.to_string(),
         "Failed to resolve Provider header \"Authorization\" from environment variable: ABSENT"
@@ -238,12 +289,13 @@ fn header_errors_name_the_header() {
         Some(&map(&[("X-Key", "$PRESENT")])),
         &JsString::from("Provider"),
         Some(&env),
+        None,
     )
     .unwrap()
     .unwrap();
     assert_eq!(resolved["X-Key"], "value");
     assert_eq!(
-        resolve_headers_or_throw(None, &JsString::from("Provider"), Some(&env)).unwrap(),
+        resolve_headers_or_throw(None, &JsString::from("Provider"), Some(&env), None).unwrap(),
         None
     );
 }

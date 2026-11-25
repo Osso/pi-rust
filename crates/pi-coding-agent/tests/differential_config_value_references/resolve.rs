@@ -1,12 +1,12 @@
 //! Differential proof for `resolveConfigValue`, `resolveConfigValueUncached`,
-//! `resolveConfigValueOrThrow`, `resolveHeaders`, and `resolveHeadersOrThrow`.
+//! `resolveConfigValueOrThrow`, and `resolveHeadersOrThrow`.
 
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 
 use pi_coding_agent::core::{
     clear_config_value_cache, resolve_config_value, resolve_config_value_or_throw, resolve_config_value_uncached,
-    resolve_headers, resolve_headers_or_throw,
+    resolve_headers_or_throw,
 };
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ struct HeaderCase<'a> {
     request: Value,
     values: Option<EnvPairs<'a>>,
     env: Option<EnvPairs<'a>>,
-    throw_on_error: bool,
+    skip: Option<EnvPairs<'a>>,
 }
 
 fn env(pairs: EnvPairs<'_>) -> HashMap<String, JsString> {
@@ -78,7 +78,7 @@ fn headers_request(
     id: usize,
     values: Option<EnvPairs<'_>>,
     explicit: Option<EnvPairs<'_>>,
-    throw_on_error: bool,
+    skip: Option<EnvPairs<'_>>,
 ) -> Value {
     json!({
         "id": id,
@@ -86,7 +86,7 @@ fn headers_request(
         "headers": values.map(|pairs| json!(env(pairs))),
         "description": "Provider",
         "env": explicit.map(|pairs| json!(env(pairs))),
-        "throwOnError": throw_on_error,
+        "skip": skip.map(|pairs| json!(env(pairs))),
     })
 }
 
@@ -99,6 +99,9 @@ pub(crate) fn run(oracle: &mut TsOracle) {
         id
     };
 
+    let scoped_command = "!printf '%s' \"$PI_DIFF_RESOLVE_SCOPED\"";
+    let scoped_first = [("PI_DIFF_RESOLVE_SCOPED", "first")];
+    let scoped_second = [("PI_DIFF_RESOLVE_SCOPED", "second")];
     let resolve_cases = vec![
         resolve_request(next(), "literal-key", None, None, false),
         resolve_request(next(), "$PI_DIFF_RESOLVE_A", Some(&explicit), None, false),
@@ -118,6 +121,10 @@ pub(crate) fn run(oracle: &mut TsOracle) {
         resolve_request(next(), "!exit 3", None, None, false),
         resolve_request(next(), "!printf ''", None, None, false),
         resolve_request(next(), "!printf 'uncached'", None, None, true),
+        resolve_request(next(), scoped_command, Some(&scoped_first), None, false),
+        resolve_request(next(), scoped_command, Some(&scoped_second), None, false),
+        resolve_request(next(), scoped_command, Some(&scoped_first), None, false),
+        resolve_request(next(), scoped_command, Some(&scoped_second), None, true),
     ];
     for request in &resolve_cases {
         let expected = oracle.request(request);
@@ -228,49 +235,46 @@ pub(crate) fn run(oracle: &mut TsOracle) {
         ("X-Missing", "$PI_DIFF_RESOLVE_ABSENT"),
     ];
     let all_missing = [("X-Missing", "$PI_DIFF_RESOLVE_ABSENT")];
+    let override_headers = [("X-Missing", "model-value")];
     let header_cases = vec![
         HeaderCase {
-            request: headers_request(next(), Some(&mixed), Some(&explicit), false),
+            request: headers_request(next(), Some(&mixed), Some(&explicit), None),
             values: Some(&mixed),
             env: Some(&explicit),
-            throw_on_error: false,
+            skip: None,
         },
         HeaderCase {
-            request: headers_request(next(), None, Some(&explicit), false),
+            request: headers_request(next(), None, Some(&explicit), None),
             values: None,
             env: Some(&explicit),
-            throw_on_error: false,
+            skip: None,
         },
         HeaderCase {
-            request: headers_request(next(), Some(&all_missing), Some(&explicit), false),
-            values: Some(&all_missing),
-            env: Some(&explicit),
-            throw_on_error: false,
-        },
-        HeaderCase {
-            request: headers_request(next(), Some(&mixed), Some(&explicit), true),
+            request: headers_request(next(), Some(&mixed), Some(&explicit), Some(&override_headers)),
             values: Some(&mixed),
             env: Some(&explicit),
-            throw_on_error: true,
+            skip: Some(&override_headers),
         },
         HeaderCase {
-            request: headers_request(next(), Some(&all_missing), Some(&explicit), true),
+            request: headers_request(next(), Some(&all_missing), Some(&explicit), None),
             values: Some(&all_missing),
             env: Some(&explicit),
-            throw_on_error: true,
+            skip: None,
         },
     ];
     for case in &header_cases {
         let expected = oracle.request(&case.request);
         let values = case.values.map(env);
         let explicit_env = optional_env(case.env);
-        let actual = if case.throw_on_error {
-            resolve_headers_or_throw(values.as_ref(), &JsString::from("Provider"), explicit_env.as_ref())
-                .map(json_headers)
-                .map_err(|error| error.to_string())
-        } else {
-            Ok(json_headers(resolve_headers(values.as_ref(), explicit_env.as_ref())))
-        };
+        let skip = case.skip.map(env);
+        let actual = resolve_headers_or_throw(
+            values.as_ref(),
+            &JsString::from("Provider"),
+            explicit_env.as_ref(),
+            skip.as_ref(),
+        )
+        .map(json_headers)
+        .map_err(|error| error.to_string());
         match actual {
             Ok(value) => assert_eq!(json!({"headers": value}), expected["output"], "headers case {values:?}"),
             Err(message) => {

@@ -1,12 +1,11 @@
 # Coding-agent config-value references
 
-Config-value behavior ports selected helpers from pinned `packages/coding-agent/src/core/resolve-config-value.ts`. Current coverage discovers references, classifies command-backed values, and reports environment-backed configured status without resolving templates or executing commands.
+Config values parse literals, environment templates, and shell commands, then resolve API keys and request headers for the coding-agent runtime. Frozen source: `packages/coding-agent/src/core/resolve-config-value.ts`. See the [config-value traceability](../porting/traceability/config-value-references.md) and [model-registry traceability](../porting/traceability/model-registry.md).
 
 ## What it must do
 
 ### Environment references
 
-- [x] Return a borrowed name only when the complete non-command value is exactly one `$NAME` or `${NAME}` reference.
 - [x] Recognize case-sensitive ASCII names beginning with a letter or underscore and continuing with letters, digits, or underscores.
 - [x] Let unbraced references consume the longest valid prefix while requiring a complete valid name inside braces.
 - [x] Return unique names in first-seen order across adjacent, repeated, bare, and braced references.
@@ -25,6 +24,14 @@ Config-value behavior ports selected helpers from pinned `packages/coding-agent/
 - [x] Give command classification precedence over environment-reference parsing.
 - [x] Keep escaped or non-leading exclamation marks as template literals.
 
+### Resolved values and commands
+
+- [x] Resolve a nonempty explicit environment value first; fall back to the process environment when the explicit value is absent or empty.
+- [ ] Pass scoped environment values to command children, with scoped keys overriding inherited process values.
+- [ ] Key command-cache entries by the command and explicit environment; cache success and failure until the cache is cleared.
+- [ ] Let uncached command resolution bypass the cache while still receiving the scoped environment.
+- [ ] Keep throwing resolution uncached and preserve source-specific command/environment errors.
+
 ### Environment status
 
 - [x] Prefer nonempty explicit string-map values over the process environment.
@@ -34,14 +41,20 @@ Config-value behavior ports selected helpers from pinned `packages/coding-agent/
 - [x] Treat literals and commands as configured because they require no environment names; do not execute commands.
 - [x] Handle Unicode and non-Unicode process values through deterministic child-process proof without mutating global test environment state.
 
+### Header resolution
+
+- [ ] Resolve headers through the throwing helper. Skip keys in the override map before resolving their values, name unresolved headers in errors, and return no map when no headers remain.
+- [ ] Keep the removed single-name and non-throwing header helpers out of the public API.
+
 ## How it works
 
 - [Config-value reference traceability](../porting/traceability/config-value-references.md)
+- [Model-registry consumer behavior](../porting/traceability/model-registry.md)
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-models/src/core/config_value.rs` — private template parser plus public reference and environment-status helpers.
-- `crates/pi-coding-agent-core/src/core/mod.rs` — public core exports.
+- `crates/pi-coding-agent-models/src/core/config_value.rs` — private reference parser, environment resolution, command execution/cache, and throwing header helper.
+- `crates/pi-coding-agent-models/src/core/mod.rs` — public core exports.
 - `crates/pi-coding-agent/tests/config_value_references.rs` — focused parser/classification behavior.
 - `crates/pi-coding-agent/tests/config_value_status.rs` — focused explicit-map and deterministic process-environment behavior.
 - `crates/pi-coding-agent/tests/support/config_value_status_probe.rs` — shared self-spawned child-process probe.
@@ -53,6 +66,8 @@ Config-value behavior ports selected helpers from pinned `packages/coding-agent/
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/config_value_references.rs`
+- `crates/pi-coding-agent/tests/resolve_config_value.rs`
+- `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`
 - `crates/pi-coding-agent/tests/config_value_status.rs`
 - `crates/pi-coding-agent/tests/differential_config_value_references.rs`
 - `crates/pi-coding-agent/tests/differential_config_value_references/fixtures.rs`
@@ -60,12 +75,9 @@ Config-value behavior ports selected helpers from pinned `packages/coding-agent/
 
 ## Known gaps (current cycle)
 
-None for the bounded reference-classification and environment-status slices.
+- [ ] Verify scoped command environments, environment-sensitive cache entries, header skipping, and model-registry integration against the pinned source.
 
 ## Out of scope
 
-- Returning or interpolating environment values; selected status helpers observe only nonempty presence.
-- Template interpolation and resolved values.
-- Shell execution, shell selection, timeouts, and command-result caching.
-- Header resolution, provider composition, authentication execution, and consumer integration.
+- Windows configured-shell execution remains the existing approved platform gap; this slice runs on Unix.
 - JavaScript lone-surrogate strings and invalid runtime input types.
