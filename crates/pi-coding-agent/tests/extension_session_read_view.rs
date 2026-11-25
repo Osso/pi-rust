@@ -252,6 +252,7 @@ async fn runner_diagnostics_stringify_native_rejections_like_frozen() {
 
 #[tokio::test]
 async fn core_and_sdk_barrels_forward_frozen_public_contracts() {
+    use pi_coding_agent::AgentSettledEvent;
     use pi_coding_agent::core::sdk::{
         ExtensionApi, ExtensionCommandContext, ExtensionContext, ExtensionFactory, PromptTemplate, Skill,
         SlashCommandInfo, SlashCommandSource, ToolDefinition, create_agent_session_runtime, create_bash_tool,
@@ -260,8 +261,8 @@ async fn core_and_sdk_barrels_forward_frozen_public_contracts() {
         with_file_mutation_queue,
     };
     use pi_coding_agent::core::{
-        AgentSettledEvent, AgentToolResult, AgentToolUpdateCallback, BashExecutorOptions, BashResult, ExecOptions,
-        ExecResult, ExtensionHandler, ModelRequestEndEvent, ModelRequestStartEvent, execute_bash_with_operations,
+        AgentToolResult, AgentToolUpdateCallback, BashExecutorOptions, BashResult, ExecOptions, ExecResult,
+        ExtensionHandler, ModelRequestEndEvent, ModelRequestStartEvent, execute_bash_with_operations,
     };
     let _: Option<AgentSettledEvent> = None;
     let _: Option<AgentToolUpdateCallback> = None;
