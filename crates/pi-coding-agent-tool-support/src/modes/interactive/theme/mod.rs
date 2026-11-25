@@ -36,7 +36,7 @@ use pi_tui::terminal_image::get_capabilities;
 
 use crate::config::{embedded_builtin_theme, get_custom_themes_dir, get_themes_dir, package_dir_override};
 use crate::core::source_info::SourceInfo;
-use crate::core::tools::node_fs::{decode_node_path, node_fs_error, node_read_error};
+use crate::core::tools::node_fs::{node_fs_error, node_read_error};
 use crate::utils::chalk::{Chalk, Style};
 use crate::utils::fs_watch::{close_watcher, watch_with_error_handler};
 use crate::utils::syntax_highlight::{
@@ -1492,7 +1492,11 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
                 .filter(|directory| !directory.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."))
                 .to_path_buf();
-            (theme_file, theme_directory, decode_node_path(file_name))
+            (
+                theme_file,
+                theme_directory,
+                pi_js_compat::node_fs::decode_node_path(file_name),
+            )
         }
         None => {
             let custom_themes_dir = get_custom_themes_dir()?;
@@ -1696,7 +1700,7 @@ pub fn get_theme_export_colors(theme_name: Option<&JsString>) -> ThemeExportColo
             ColorValue::Text(text) => Ok(Some(text)),
         }
     };
-    (|| {
+    (|| -> Result<ThemeExportColors, ThemeError> {
         Ok(ThemeExportColors {
             page_bg: resolve("pageBg")?,
             card_bg: resolve("cardBg")?,

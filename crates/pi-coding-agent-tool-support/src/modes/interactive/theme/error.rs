@@ -30,7 +30,10 @@ impl ThemeError {
         match self {
             Self::Config(error) => error.message().clone(),
             Self::InvalidHexColor(hex) => js_format!("Invalid hex color: {}", hex),
-            Self::InvalidAnsi256ColorIndex(index) => js_format!("Invalid 256-color index: {}", index),
+            Self::InvalidAnsi256ColorIndex(index) => js_format!(
+                "Invalid 256-color index: {}",
+                pi_js_compat::number::js_number_to_string(*index)
+            ),
             Self::InvalidColorValue(color) => js_format!("Invalid color value: {}", color),
             Self::CircularVariableReference(name) => js_format!("Circular variable reference detected: {}", name),
             Self::VariableReferenceNotFound(name) => js_format!("Variable reference not found: {}", name),
