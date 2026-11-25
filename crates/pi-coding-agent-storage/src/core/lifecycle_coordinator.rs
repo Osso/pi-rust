@@ -426,23 +426,7 @@ impl LifecycleCoordinator {
     }
 
     pub fn finalize_child(&self, input: &FinalizeChildCommandInput) -> Result<LifecycleCommandResult, ControlDbError> {
-        self.finalize_owned_child(input, true)
-    }
-
-    pub fn fail_detached_launch(
-        &self,
-        input: &FinalizeChildCommandInput,
-    ) -> Result<LifecycleCommandResult, ControlDbError> {
-        self.finalize_owned_child(input, false)
-    }
-
-    fn finalize_owned_child(
-        &self,
-        input: &FinalizeChildCommandInput,
-        require_current_process: bool,
-    ) -> Result<LifecycleCommandResult, ControlDbError> {
-        let Some(identity) = self.read_ownership_identity(&input.ownership, &input.agent.id, require_current_process)
-        else {
+        let Some(identity) = self.read_ownership_identity(&input.ownership, &input.agent.id, true) else {
             return Ok(LifecycleCommandResult::Err {
                 error: LifecycleCommandError::MutationMismatch,
             });

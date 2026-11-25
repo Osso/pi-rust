@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::fs;
 
 use indexmap::IndexMap;
-use pi_agent_core::harness::skills::IgnoreMatcher;
+use pi_agent_core::harness::skills::{IgnoreMatcher, prefix_ignore_pattern};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::{Deserialize, Serialize};
 
@@ -155,26 +155,6 @@ impl SkillAccumulator {
 
 fn is_under_path(target: &JsString, root: &JsString) -> bool {
     target == root || target.starts_with(root.clone() + "/")
-}
-
-fn prefix_ignore_pattern(line: JsString, prefix: &JsString) -> Option<JsString> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || (trimmed.starts_with('#') && !trimmed.starts_with("\\#")) {
-        return None;
-    }
-    let negated = line.starts_with('!');
-    let pattern = if negated || line.starts_with("\\!") {
-        line.slice(1, line.len())
-    } else {
-        line
-    };
-    let pattern = pattern.strip_prefix('/').unwrap_or(pattern);
-    let prefixed = prefix.clone() + pattern;
-    Some(if negated {
-        JsString::from("!") + prefixed
-    } else {
-        prefixed
-    })
 }
 
 fn add_ignore_rules(matcher: &IgnoreMatcher, dir: &JsString, root: &JsString) -> Result<(), JsString> {

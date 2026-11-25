@@ -113,7 +113,10 @@ fn parse_updated_permissions(value: Option<&Value>) -> Option<Vec<PermissionRule
         let rules = update.get("rules")?.as_array()?;
         let mut parsed_rules = Vec::new();
         for rule in rules {
-            parsed_rules.push(rule.as_string()?.clone());
+            let rule_content = rule
+                .as_string()
+                .or_else(|| rule.as_object()?.get("ruleContent")?.as_string())?;
+            parsed_rules.push(rule_content.clone());
         }
         parsed.push(PermissionRuleUpdate::new(destination, parsed_rules));
     }
@@ -198,6 +201,13 @@ fn replace_input_in_place(target: &mut Map, source: &Map) {
     target.extend(source.clone());
 }
 
+fn unblocked_permission_result() -> ToolCallEventResult {
+    ToolCallEventResult {
+        block: Some(false),
+        ..ToolCallEventResult::default()
+    }
+}
+
 /// Create a handler that asks an MCP tool for permission decisions.
 pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions) -> PermissionPromptHandler {
     Arc::new(move |event: &mut ToolCallEvent| {
@@ -215,7 +225,7 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .has_allow_rule(event.tool_name.as_str(), &rule_content)
             {
-                return None;
+                return Some(unblocked_permission_result());
             }
 
             let notification_handle = notify_permission_prompt(event, &options.cwd, options.desktop_notifier.as_ref());
@@ -267,7 +277,7 @@ pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions)
                     if let Some(updated_input) = updated_input {
                         replace_input_in_place(&mut event.input, &updated_input);
                     }
-                    None
+                    Some(unblocked_permission_result())
                 }
             }
         }) as BoxFuture<'_, Option<ToolCallEventResult>>

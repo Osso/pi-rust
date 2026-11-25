@@ -84,6 +84,43 @@ fn skips_skills_without_a_description() {
 }
 
 #[test]
+fn treats_non_string_yaml_name_and_description_as_missing() {
+    let temp = TempDir::new().unwrap();
+    let numeric_name = temp.path().join("numeric");
+    let boolean_description = temp.path().join("bool-desc");
+    fs::create_dir_all(&numeric_name).unwrap();
+    fs::create_dir_all(&boolean_description).unwrap();
+    fs::write(
+        numeric_name.join("SKILL.md"),
+        "---\nname: 2048\ndescription: Numeric name skill\n---\nBody\n",
+    )
+    .unwrap();
+    fs::write(
+        boolean_description.join("SKILL.md"),
+        "---\ndescription: true\n---\nBody\n",
+    )
+    .unwrap();
+
+    let result = load_skills_from_dir(&LoadSkillsFromDirOptions {
+        dir: temp.path().to_string_lossy().into_owned().into(),
+        source: "test".to_owned().into(),
+    })
+    .unwrap();
+
+    assert_eq!(result.skills.len(), 1);
+    assert_eq!(result.skills[0].name, "numeric");
+    assert_eq!(result.skills[0].description, "Numeric name skill");
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].message, "description is required");
+    assert_eq!(
+        result.diagnostics[0].path.as_ref(),
+        Some(&JsString::from(
+            boolean_description.join("SKILL.md").to_string_lossy().as_ref()
+        ))
+    );
+}
+
+#[test]
 fn invalid_yaml_reports_one_warning_at_the_file() {
     let temp = TempDir::new().unwrap();
     let dir = temp.path().join("invalid-yaml");
@@ -143,6 +180,52 @@ fn prefers_the_directory_root_skill_and_skips_dot_directories() {
             .iter()
             .all(|skill| skill.name != ".hidden" && !skill.file_path.contains(".hidden"))
     );
+}
+
+#[test]
+fn rebases_nested_ignore_patterns_and_escaped_literal_directory_names() {
+    let temp = TempDir::new().unwrap();
+    let skills_dir = temp.path().join("skills");
+    let skill_paths = [
+        "collection/drafts/direct",
+        "collection/tools/drafts/deep-draft",
+        "collection/tools/kept",
+        "collection/tools/!literal/bang",
+        "collection/tools/#literal/hash",
+        "outside/drafts/outside",
+    ];
+    for path in skill_paths {
+        let skill_dir = skills_dir.join(path);
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\ndescription: Test skill\n---\nContent\n",
+        )
+        .unwrap();
+    }
+
+    let ignore_cases: [(&str, &[&str]); 5] = [
+        ("drafts/", &["bang", "hash", "kept", "outside"]),
+        ("/drafts/", &["bang", "deep-draft", "hash", "kept", "outside"]),
+        ("tools/drafts/", &["bang", "direct", "hash", "kept", "outside"]),
+        ("SKILL.md\n!tools/kept/SKILL.md", &["kept", "outside"]),
+        ("\\!literal/\n\\#literal/", &["deep-draft", "direct", "kept", "outside"]),
+    ];
+
+    for (pattern, expected_names) in ignore_cases {
+        fs::write(skills_dir.join("collection/.gitignore"), format!("{pattern}\n")).unwrap();
+        let result = load_skills_from_dir(&LoadSkillsFromDirOptions {
+            dir: skills_dir.to_string_lossy().into_owned().into(),
+            source: "test".to_owned().into(),
+        })
+        .unwrap();
+        assert!(result.diagnostics.is_empty(), "pattern: {pattern}");
+        let mut names: Vec<_> = result.skills.iter().map(|skill| skill.name.clone()).collect();
+        names.sort();
+        let mut expected_names: Vec<_> = expected_names.iter().map(|name| JsString::from(*name)).collect();
+        expected_names.sort();
+        assert_eq!(names, expected_names, "pattern: {pattern}");
+    }
 }
 
 #[test]

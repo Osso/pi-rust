@@ -554,6 +554,49 @@ fn discovers_ancestor_agents_and_tool_skill_directories() {
 }
 
 #[test]
+fn nested_skill_ignore_patterns_filter_package_manager_discovery() {
+    let ignore_cases: [(&str, &[&str]); 5] = [
+        ("drafts/", &["bang", "hash", "kept", "outside"]),
+        ("/drafts/", &["bang", "deep-draft", "hash", "kept", "outside"]),
+        ("tools/drafts/", &["bang", "direct", "hash", "kept", "outside"]),
+        ("SKILL.md\n!tools/kept/SKILL.md", &["kept", "outside"]),
+        ("\\!literal/\n\\#literal/", &["deep-draft", "direct", "kept", "outside"]),
+    ];
+    let skill_paths = [
+        "collection/drafts/direct",
+        "collection/tools/drafts/deep-draft",
+        "collection/tools/kept",
+        "collection/tools/!literal/bang",
+        "collection/tools/#literal/hash",
+        "outside/drafts/outside",
+    ];
+
+    for (pattern, expected_names) in ignore_cases {
+        let fixture = Fixture::new();
+        for path in skill_paths {
+            fixture.write_agent(
+                &format!("skills/{path}/SKILL.md"),
+                "---\ndescription: Test skill\n---\nContent\n",
+            );
+        }
+        fixture.write_agent("skills/collection/.gitignore", &format!("{pattern}\n"));
+        let manager = fixture.manager(FakeSettings::new(Default::default(), Default::default(), true));
+        let resolved = futures_block(manager.resolve(None)).unwrap();
+        assert!(resolved.skills.iter().all(|skill| skill.enabled));
+        let paths = enabled_paths(&resolved.skills);
+        assert_eq!(paths.len(), expected_names.len(), "pattern: {pattern}");
+        for expected in expected_names {
+            assert!(
+                paths
+                    .iter()
+                    .any(|path| ends_with(path, &format!("{expected}/SKILL.md"))),
+                "missing skill {expected} for pattern: {pattern}"
+            );
+        }
+    }
+}
+
+#[test]
 fn gitignore_files_filter_package_resources_but_not_pi_auto_discovery() {
     let fixture = Fixture::new();
     let package_dir = fixture.agent_dir.join("pkg");

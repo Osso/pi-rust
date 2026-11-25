@@ -46,10 +46,17 @@ options, mirroring the TS constructor.
 | `acknowledgeCancellation` | `acknowledge_cancellation` | `requires_cancelling_before_abort_acknowledgement` |
 | `recoverDeadChild` | `recover_dead_child` | `recovers_a_dead_child_owned_by_a_prior_session_incarnation`, `settles_a_cancelling_child_to_aborted_on_dead_owner_recovery` |
 | `finalizeChild` | `finalize_child` | `blocks_parent_terminalization_until_descendants_are_terminal` |
-| `failDetachedLaunch` | `fail_detached_launch` | `persists_interrupted_construction_as_failed_without_ownership` |
+| `failDetachedLaunch` (removed at pin `258073c32`) | No Rust method; the pre-repin `fail_detached_launch` method had no callers and is removed | No runtime caller/test at the pinned source |
 | `prepareChild` | `prepare_child` | `does_not_persist_a_child_until_construction_succeeds`, `rejects_a_missing_parent_without_committing_child_or_ownership` |
 | `commitFailedChild` | `commit_failed_child` | `persists_interrupted_construction_as_failed_without_ownership` |
 | `commitRunningChild` | `commit_running_child` | `atomically_creates_a_running_child_with_runtime_ownership` |
+
+## Re-pin 258073c32 delta
+
+- VERIFIED (pinned diff `8e575cf8a`): `failDetachedLaunch` is removed from the TypeScript coordinator; the pinned package has no call to that method. The Rust counterpart had no callers and is removed.
+- VERIFIED (Rust caller search before removal): `finalize_child` is the only remaining terminal-finalization entry point and still requires the current process identity.
+- VERIFIED (pinned diffs `7d8a67bb8` and `8e575cf8a`): the other changes inline child snapshot/persistence helpers and restore default arguments; they do not add or remove an observable branch. No TypeScript tests changed for this row.
+- VERIFIED (Rust): `cargo test -p pi-coding-agent --test suite_core_3 lifecycle_coordinator::` passes 28/28, and `cargo clippy -p pi-coding-agent-storage --all-targets --no-deps -- -D warnings` passes.
 
 ## Branches
 
