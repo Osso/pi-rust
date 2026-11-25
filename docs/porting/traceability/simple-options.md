@@ -11,9 +11,8 @@ Tests: module unit tests plus `streamSimple` paths in the Responses/Azure/Comple
 | `clampMaxTokensToContext` | `clamp_max_tokens_to_context` | same |
 | `buildBaseOptions` | `build_base_options` | `base_options_drop_old_sampling_params`; whole frozen field-selection/context/key-precedence differential; streamSimple scenarios |
 | `MIN_ANSWER_TOKENS` | `MIN_ANSWER_TOKENS` | `thinking_budget_leaves_answer_room` |
-| `clampReasoning` | `clamp_reasoning` | `reasoning_clamps_match_standard_levels` |
-| `clampStandardReasoningLevel` | `clamp_standard_reasoning_level` | same |
-| `adjustMaxTokensForThinking` | `adjust_max_tokens_for_thinking` | `thinking_budget_leaves_answer_room` |
+| `clampReasoning` | `clamp_reasoning` | `reasoning_clamps_extended_levels_to_high`; differential clamp matrix |
+| `adjustMaxTokensForThinking` | `adjust_max_tokens_for_thinking` | `thinking_budget_leaves_answer_room`; 168-case budget differential |
 | `ThinkingLevel` → `ModelThinkingLevel` | `model_thinking_level` | streamSimple scenarios |
 
 ## Representation
@@ -22,7 +21,13 @@ Tests: module unit tests plus `streamSimple` paths in the Responses/Azure/Comple
 
 ## Common-pin audit (2026-10-25)
 
-Whole module compared with unmodified 4f9e6f8a4: context-window disabled/enabled, safety reserve and minimum, default/explicit fractional ceiling, every reasoning level, default/custom/zero budgets, explicit/absent caller cap and answer reserve. `differential_simple_options` covers 45 base-option cases and 168 budget cases plus all clamp levels. Genuine RED: old samplingParams appeared in the base output. All listed pass-through fields match the source object literal; callback behavior is exercised by the provider streamSimple differential suites. No source algorithm delta.
+Whole module compared with unmodified 4f9e6f8a4: context-window disabled/enabled, safety reserve and minimum, default/explicit fractional ceiling, every reasoning level, default/custom/zero budgets, explicit/absent caller cap and answer reserve. `differential_simple_options` covers 45 base-option cases and 168 budget cases plus all clamp levels. Genuine RED: old samplingParams appeared in the base output. All listed pass-through fields match the source object literal; existing callback behavior is exercised by provider streamSimple differentials. This common-pin proof predates the new `onDiagnostic` pass-through.
+
+## Re-pin audit (2026-11-24)
+
+VERIFIED (pinned source and Rust implementation): the 258073c32 source removes `clampStandardReasoningLevel`, and Rust no longer exports that helper. VERIFIED (current-pin differential scenarios 100–101): OpenAI Completions `streamSimple` emits mapped `max` and `ultra` directly and omits `off`. INFERRED (source signature and Rust enum): the source's `clampReasoning(...) ?? "minimal"` guard has no additional typed Rust input because Rust `ThinkingLevel` excludes undefined and `off`.
+
+VERIFIED (pinned source): `buildBaseOptions` now forwards `onDiagnostic`; Rust still lacks this pass-through and awaits the `provider-diagnostic-event.ts` and `types.ts` rows. INFERRED (source spread/nullish logic and Rust `Option<f64>`): explicit JavaScript `undefined` in a custom budget field overwrites that level's default and falls back to the minimal budget in TypeScript, while Rust treats the field like omission and uses that level's default.
 
 ## Gaps
-- `undefined` versus absent is represented as `None`; both are omitted from request bodies.
+- `undefined` versus absent is represented as `None`; both are omitted from request bodies. This also means Rust cannot distinguish an explicit JavaScript `undefined` budget field from an omitted field.

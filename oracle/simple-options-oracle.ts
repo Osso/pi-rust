@@ -10,7 +10,7 @@ async function main(): Promise<void> {
 			? api.buildBaseOptions(model, context, options, apiKey)
 			: request.operation === "budget"
 				? api.adjustMaxTokensForThinking(baseMaxTokens, modelMaxTokens, level, budgets)
-				: { reasoning: api.clampReasoning(level) ?? null, standard: api.clampStandardReasoningLevel(level) ?? null };
+				: { reasoning: api.clampReasoning(level) ?? null };
 		process.stdout.write(`${JSON.stringify(output)}\n`);
 	}
 }

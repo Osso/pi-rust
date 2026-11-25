@@ -6,6 +6,7 @@ use crate::utils::estimate::estimate_context_tokens;
 
 const CONTEXT_SAFETY_TOKENS: f64 = 4096.0;
 const MIN_MAX_TOKENS: f64 = 1.0;
+const DEFAULT_MINIMAL_THINKING_BUDGET: f64 = 1024.0;
 
 /// Tokens always left for the answer when a thinking budget shares the response ceiling.
 pub const MIN_ANSWER_TOKENS: f64 = 1024.0;
@@ -90,20 +91,6 @@ pub fn model_thinking_level_name(level: ModelThinkingLevel) -> &'static str {
     }
 }
 
-/// `clampStandardReasoningLevel`: `off` becomes absent, `max`/`ultra` become `high`.
-pub fn clamp_standard_reasoning_level(level: Option<ModelThinkingLevel>) -> Option<String> {
-    let level = level?;
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Max | ModelThinkingLevel::Ultra => Some("high".to_owned()),
-        ModelThinkingLevel::Minimal => Some("minimal".to_owned()),
-        ModelThinkingLevel::Low => Some("low".to_owned()),
-        ModelThinkingLevel::Medium => Some("medium".to_owned()),
-        ModelThinkingLevel::High => Some("high".to_owned()),
-        ModelThinkingLevel::Xhigh => Some("xhigh".to_owned()),
-    }
-}
-
 pub fn adjust_max_tokens_for_thinking(
     base_max_tokens: Option<f64>,
     model_max_tokens: f64,
@@ -111,13 +98,13 @@ pub fn adjust_max_tokens_for_thinking(
     custom_budgets: Option<&ThinkingBudgets>,
 ) -> (f64, f64) {
     let default_budgets = ThinkingBudgets {
-        minimal: Some(1024.0),
+        minimal: Some(DEFAULT_MINIMAL_THINKING_BUDGET),
         low: Some(2048.0),
         medium: Some(8192.0),
         high: Some(16384.0),
     };
     let budgets = merge_budgets(&default_budgets, custom_budgets);
-    let level = clamp_reasoning(Some(reasoning_level)).expect("reasoning level");
+    let level = clamp_reasoning(Some(reasoning_level)).unwrap_or(ThinkingLevel::Minimal);
     let budget = match level {
         ThinkingLevel::Minimal => budgets.minimal,
         ThinkingLevel::Low => budgets.low,
@@ -125,7 +112,7 @@ pub fn adjust_max_tokens_for_thinking(
         ThinkingLevel::High => budgets.high,
         ThinkingLevel::Xhigh | ThinkingLevel::Max | ThinkingLevel::Ultra => budgets.high,
     }
-    .unwrap_or(0.0);
+    .unwrap_or(DEFAULT_MINIMAL_THINKING_BUDGET);
 
     let max_tokens = match base_max_tokens {
         None => model_max_tokens,
@@ -189,14 +176,10 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_clamps_match_standard_levels() {
+    fn reasoning_clamps_extended_levels_to_high() {
         assert_eq!(clamp_reasoning(Some(ThinkingLevel::Max)), Some(ThinkingLevel::High));
+        assert_eq!(clamp_reasoning(Some(ThinkingLevel::Ultra)), Some(ThinkingLevel::High));
         assert_eq!(clamp_reasoning(Some(ThinkingLevel::Low)), Some(ThinkingLevel::Low));
-        assert_eq!(clamp_standard_reasoning_level(Some(ModelThinkingLevel::Off)), None);
-        assert_eq!(
-            clamp_standard_reasoning_level(Some(ModelThinkingLevel::Ultra)),
-            Some("high".to_owned())
-        );
     }
 
     #[test]

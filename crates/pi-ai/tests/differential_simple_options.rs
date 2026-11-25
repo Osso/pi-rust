@@ -1,9 +1,7 @@
 use crate::shared_json_compare as json_compare;
 use crate::shared_oracle as oracle;
 
-use pi_ai::api::simple_options::{
-    adjust_max_tokens_for_thinking, build_base_options, clamp_reasoning, clamp_standard_reasoning_level,
-};
+use pi_ai::api::simple_options::{adjust_max_tokens_for_thinking, build_base_options, clamp_reasoning};
 use pi_ai::request::{SimpleStreamOptions, StreamOptions};
 use pi_ai::types::{Context, Model, ThinkingBudgets, ThinkingLevel};
 use serde_json::{Value, json};
@@ -86,9 +84,8 @@ fn thinking_budgets_and_clamps_match_all_frozen_levels() {
     let mut oracle = oracle::TsOracle::spawn("simple-options-oracle.ts", "packages/ai/src/api/simple-options.ts");
     for level in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] {
         let reasoning: ThinkingLevel = serde_json::from_value(json!(level)).unwrap();
-        let standard = serde_json::from_value(json!(level)).unwrap();
         assert_eq!(
-            json!({"reasoning":clamp_reasoning(Some(reasoning)), "standard":clamp_standard_reasoning_level(Some(standard))}),
+            json!({"reasoning":clamp_reasoning(Some(reasoning))}),
             oracle.request(&json!({"operation":"clamps","level":level}))
         );
         for base in [None, Some(0.0), Some(1024.5), Some(9000.0)] {
@@ -114,16 +111,7 @@ fn thinking_budgets_and_clamps_match_all_frozen_levels() {
             }
         }
     }
-    for level in [None, Some("off")] {
-        let standard = level.map(|level| serde_json::from_value(json!(level)).unwrap());
-        let mut request = json!({"operation":"clamps"});
-        if let Some(level) = level {
-            request["level"] = json!(level);
-        }
-        assert_eq!(clamp_standard_reasoning_level(standard), None);
-        if level.is_none() {
-            assert_eq!(clamp_reasoning(None), None);
-        }
-        assert_eq!(oracle.request(&request)["standard"], Value::Null);
-    }
+    let request = json!({"operation":"clamps"});
+    assert_eq!(clamp_reasoning(None), None);
+    assert_eq!(oracle.request(&request)["reasoning"], Value::Null);
 }
