@@ -107,11 +107,10 @@ fn dead_terminal_errors_are_eio_epipe_and_enotconn() {
     )));
 }
 
-/// `uncaughtCrash`: a throw from extension-facing code (the external editor
-/// read) reaches the process handler, which restores the terminal, reports the
-/// error, and exits 1.
+/// The pinned external-editor action reports rejected promises in chat
+/// (`interactive-mode.ts:161-165,3088-3090`); a failed read must not crash Pi.
 #[test]
-fn uncaught_exception_restores_the_terminal_and_exits_one() {
+fn external_editor_read_failure_is_reported_and_tui_continues() {
     let fixture = fixture();
     let bin = fixture._temp.path().join("bin");
     std::fs::create_dir_all(&bin).expect("bin directory");
@@ -130,26 +129,34 @@ fn uncaught_exception_restores_the_terminal_and_exits_one() {
         Duration::from_secs(20),
     );
     child.write_input("\x07");
+    child.wait_for("Launching external editor:", Duration::from_secs(20));
+    child.wait_for(
+        "Error: ENOENT: no such file or directory, open '",
+        Duration::from_secs(20),
+    );
+    let text = child.output();
+    let launch = text
+        .find("Launching external editor:")
+        .expect("external editor launch marker");
+    let restarted = text[launch..]
+        .find("\x1b[?2004h")
+        .map(|offset| launch + offset)
+        .expect("TUI restarts after external editor exits");
+    let reported = text
+        .find("Error: ENOENT: no such file or directory, open '")
+        .expect("read error appears in chat");
+    assert!(launch < restarted, "TUI restart follows editor exit");
+    assert!(restarted < reported, "the error appears after TUI restart");
+
+    child.write_input("\x03\x03");
     let code = child.wait(Duration::from_secs(20));
     let text = child.output();
-
-    assert_eq!(code, 1, "uncaught exceptions exit 1; output:\n{text}");
-    let banner = text
-        .find("pi exiting due to uncaughtException:")
-        .unwrap_or_else(|| panic!("missing crash banner; output:\n{text}"));
+    assert_eq!(code, 0, "the TUI remains usable after the read error; output:\n{text}");
     assert!(
         text.contains("Error: ENOENT: no such file or directory, open '"),
-        "the thrown error is reported; output:\n{text}"
+        "{text}"
     );
-    let restore = text
-        .find("\x1b[?2004l")
-        .unwrap_or_else(|| panic!("bracketed paste was not disabled; output:\n{text}"));
-    assert!(restore < banner, "the terminal is restored before the report");
-    assert!(text.contains("\x1b[?25h"), "the cursor is shown again; output:\n{text}");
-    assert!(
-        text.contains("\x1b[<u"),
-        "the kitty protocol is popped; output:\n{text}"
-    );
+    assert!(!text.contains("pi exiting due to uncaughtException:"), "{text}");
 }
 
 /// `emergencyTerminalExit`: once the terminal is gone (the pty master closed,
@@ -424,9 +431,11 @@ fn rethrown_terminal_errors_use_the_node_stream_message() {
     assert_eq!(terminal_error_message(&read), "read EBADF");
 }
 
-/// Characterization (no RED by design): SessionList's home failure is uncaught above render.
+/// Pinned `SessionList.render` calls `shortenPath`, which calls `os.homedir()`
+/// without a catch (`session-selector.ts:31-34,499-500`); the failure reaches
+/// the uncaught handler (`interactive-mode.ts:4527-4604`).
 #[test]
-fn session_path_render_home_failure_restores_terminal_before_crash_report() {
+fn uncaught_exception_restores_the_terminal_and_exits_one() {
     let fixture = fixture();
     let library = fixture._temp.path().join("passwd-failure.so");
     let marker = fixture._temp.path().join("fail-passwd");
@@ -481,10 +490,14 @@ fn session_path_render_home_failure_restores_terminal_before_crash_report() {
         &environment,
         &fixture.work,
     );
+    let original_termios = child.initial_termios();
     child.wait_for(
         "to show full startup help and loaded resources.",
         Duration::from_secs(20),
     );
+    child.write_input("\x1b[?1;2c");
+    child.wait_for("\x1b[>4;2m", Duration::from_secs(5));
+    assert_ne!(child.termios(), original_termios, "interactive mode enters raw mode");
     child.write_input("/resume\r");
     child.wait_for("Q13 resume crash fixture", Duration::from_secs(20));
     std::fs::write(marker, "fail").unwrap();
@@ -498,13 +511,19 @@ fn session_path_render_home_failure_restores_terminal_before_crash_report() {
         .find("\x1b[?2004l")
         .unwrap_or_else(|| panic!("missing terminal restore: {text}"));
     assert!(restore < banner, "{text}");
+    for sequence in ["\x1b[?25h", "\x1b[<u", "\x1b[>4;0m"] {
+        assert!(
+            text[..banner].contains(sequence),
+            "missing restore {sequence:?}: {text}"
+        );
+    }
+    assert_eq!(child.termios(), original_termios, "restore original cooked mode");
     assert!(
         text.contains(
             "SystemError [ERR_SYSTEM_ERROR]: A system error occurred: uv_os_homedir returned EIO (i/o error)"
         ),
         "{text}"
     );
-    assert!(text.contains("\x1b[?25h"), "{text}");
     assert!(
         !text.contains("thread '"),
         "native crash must not print a Rust panic: {text}"
