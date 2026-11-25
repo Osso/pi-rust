@@ -879,7 +879,12 @@ fn print_json_streams_session_start_and_shutdown_entries() {
         .filter(|event| event["type"] == "entry_appended" && event["entry"]["customType"] == "start-marker")
         .map(|event| event["entry"]["data"].as_str().expect("start reason"))
         .collect();
-    assert_eq!(start_markers, ["startup", "new"], "{events:#?}");
+    assert_eq!(
+        start_markers,
+        ["startup", "new"],
+        "events={events:#?}; stderr={}",
+        outcome.2
+    );
     let shutdown_markers = events
         .iter()
         .filter(|event| event["type"] == "entry_appended" && event["entry"]["customType"] == "shutdown-marker")
