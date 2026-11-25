@@ -18,6 +18,10 @@ Frozen interactive mode displays a child tool result when `tool_execution_end` a
 
 Frozen interactive mode catches extension terminal-input handler exceptions, reports `Extension terminal input handler failed: <message>` in chat, and returns an unconsumed input result. Rust now catches callback panics through the process-hook-aware `uncaught::catch_panics`, reports the payload message on the UI owner, and returns the default listener result. `terminal_input_handler_panics_are_reported_without_stopping_the_tui` passes 1/1 at `/tmp/pi-rust-repin2/interactive2/terminal-input-failure-test-final.log`.
 
+## Re-pin 258073c32: compacted child context usage
+
+Frozen child-footer token estimates do not trust assistant usage from before the latest compaction unless a non-error, non-aborted assistant reply after that compaction reports positive context usage. Rust now checks the child branch and uses message estimates while only stale usage remains. `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers both the stale-usage and fresh-usage cases; verification is pending.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.

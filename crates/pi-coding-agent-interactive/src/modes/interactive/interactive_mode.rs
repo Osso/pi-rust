@@ -2894,6 +2894,36 @@ fn agent_event(event: &AgentSessionEvent) -> Option<&AgentEvent> {
     }
 }
 
+fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[AgentMessage]) -> f64 {
+    let Some(compaction_index) = branch_entries
+        .iter()
+        .rposition(|entry| entry.entry_type() == "compaction")
+    else {
+        return crate::core::compaction::estimate_context_tokens(messages).tokens;
+    };
+    let has_post_compaction_usage = branch_entries
+        .get(compaction_index + 1..)
+        .unwrap_or_default()
+        .iter()
+        .any(|entry| {
+            let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref() else {
+                return false;
+            };
+            let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
+                return false;
+            };
+            !matches!(
+                assistant.stop_reason,
+                pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
+            ) && crate::core::compaction::calculate_context_tokens(&assistant.usage) > 0.0
+        });
+    if has_post_compaction_usage {
+        crate::core::compaction::estimate_context_tokens(messages).tokens
+    } else {
+        messages.iter().map(crate::core::compaction::estimate_tokens).sum()
+    }
+}
+
 /// Selected child agent transcript shown in place of the main conversation.
 struct ChildAgentView {
     transcript_path: Option<JsString>,
@@ -4348,11 +4378,12 @@ impl InteractiveMode {
         let model =
             selected_model.and_then(|model| self.session().model_registry().find(&model.provider, &model.model_id));
         let context_window = model.as_ref().map_or(0.0, |model| model.context_window);
-        let estimate = crate::core::compaction::estimate_context_tokens(&session_context.messages);
+        let branch_entries = manager.get_branch(None);
+        let tokens = estimate_branch_context_tokens(&branch_entries, &session_context.messages);
         let context_usage = (context_window > 0.0).then(|| ContextUsage {
-            tokens: Some(estimate.tokens),
+            tokens: Some(tokens),
             context_window,
-            percent: Some(estimate.tokens / context_window * 100.0),
+            percent: Some(tokens / context_window * 100.0),
         });
         Ok(Some(FooterSessionOverride {
             cwd: manager.get_cwd().to_owned(),
@@ -15631,6 +15662,97 @@ mod ui_tests {
 
                 assert!(mode.select_agent_view_from_bridge(&"main".into()));
                 assert_eq!(live_session.listener_count(), 0);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Arc::new(MultiAgentStore::new(Default::default()));
+                let temp = tempfile::tempdir().expect("child files");
+                let cwd = js_path(temp.path());
+                let session_dir = js_path(&temp.path().join("sessions"));
+                std::fs::create_dir_all(encode_node_utf8(&session_dir)).expect("child session dir");
+                let mut manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+                let mut retained_assistant = AssistantMessage::empty("faux", "faux", "faux-1", 1.0);
+                retained_assistant.content = vec![pi_ai::types::AssistantContent::Text(
+                    pi_ai::types::TextContent::new("retained before compaction"),
+                )];
+                retained_assistant.usage.input = 1_000.0;
+                let retained_id = manager
+                    .append_message(AgentMessage::Assistant(Box::new(retained_assistant)))
+                    .unwrap();
+                manager
+                    .append_compaction(&"summary".into(), &retained_id, 1_000.0, Default::default())
+                    .unwrap();
+                manager
+                    .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                        role: pi_ai::types::UserRole::Tag,
+                        content: pi_ai::types::UserContent::Text("after compaction".into()),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 2.0,
+                    }))
+                    .unwrap();
+                let manager = Arc::new(std::sync::Mutex::new(manager));
+                let child_id = spawn_agent(
+                    &store,
+                    "compacted child",
+                    None,
+                    None,
+                    Some(crate::core::multi_agent_store::AgentModel {
+                        provider_id: "faux".into(),
+                        model_id: "faux-1".into(),
+                        thinking_level: None,
+                    }),
+                );
+                let (mode, _terminal, _faux, _temp) = build_mode_with_store(store).await;
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                    transcript_path: None,
+                    agent_id: child_id,
+                    live_session: None,
+                    live_event_subscription: None,
+                    session_manager: Some(Arc::clone(&manager)),
+                    watcher: None,
+                    watch_path: None,
+                    reload_deadline: None,
+                    watch_retry_deadline: None,
+                    reload_retries: 0,
+                });
+
+                let (branch, messages) = {
+                    let manager = manager.lock().unwrap();
+                    (manager.get_branch(None), manager.build_session_context().messages)
+                };
+                let estimated_tokens: f64 = messages.iter().map(crate::core::compaction::estimate_tokens).sum();
+                let stale_usage_tokens = crate::core::compaction::estimate_context_tokens(&messages).tokens;
+                assert_ne!(estimated_tokens, stale_usage_tokens);
+                assert_eq!(estimate_branch_context_tokens(&branch, &messages), estimated_tokens);
+                let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
+                assert_eq!(footer.context_usage.unwrap().tokens, Some(estimated_tokens));
+
+                let mut fresh_assistant = AssistantMessage::empty("faux", "faux", "faux-1", 3.0);
+                fresh_assistant.content = vec![pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
+                    "reply after compaction",
+                ))];
+                fresh_assistant.usage.input = 250.0;
+                manager
+                    .lock()
+                    .unwrap()
+                    .append_message(AgentMessage::Assistant(Box::new(fresh_assistant)))
+                    .unwrap();
+                let (branch, messages) = {
+                    let manager = manager.lock().unwrap();
+                    (manager.get_branch(None), manager.build_session_context().messages)
+                };
+                let fresh_usage_tokens = crate::core::compaction::estimate_context_tokens(&messages).tokens;
+                assert_eq!(estimate_branch_context_tokens(&branch, &messages), fresh_usage_tokens);
+                let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
+                assert_eq!(footer.context_usage.unwrap().tokens, Some(fresh_usage_tokens));
+
                 mode.stop().unwrap();
             })
             .await;
