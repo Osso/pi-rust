@@ -33,6 +33,9 @@ const { InteractiveMode } = await import(
 const { readClipboardImage } = await import(
 	pathToFileURL(`${root}/utils/clipboard-image.ts`).href
 );
+const { shareSessionAsGist } = await import(
+	pathToFileURL(`${root}/modes/interactive/share-gist.ts`).href
+);
 const fs = await import("node:fs");
 for await (const line of createInterface({ input: process.stdin })) {
 	try {
@@ -62,18 +65,20 @@ for await (const line of createInterface({ input: process.stdin })) {
 			});
 			await InteractiveMode.prototype.handleClipboardImagePaste.call(receiver);
 		} else {
-			const receiver = Object.assign(Object.create(InteractiveMode.prototype), {
-				runtimeHost: {
-					session: {
-						exportToHtml: async (path: string) => {
-							observed = path;
-							throw new Error("path probe completed");
-						},
-					},
+			const session = {
+				exportToHtml: async (path: string) => {
+					observed = path;
+					throw new Error("path probe completed");
 				},
+			};
+			await shareSessionAsGist({
+				session,
+				ui: {},
+				editor: {},
+				editorContainer: {},
+				showStatus() {},
 				showError() {},
 			});
-			await InteractiveMode.prototype.handleShareCommand.call(receiver);
 		}
 		if (operation === "image-text") {
 			console.log(

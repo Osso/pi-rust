@@ -30,7 +30,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 				sourceInfo: command.sourceInfo,
 			}),
 		);
+		const fixtureCwd = "/tmp";
 		const session = {
+			sessionManager: { getCwd: () => fixtureCwd },
 			settingsManager: { getQuietStartup: () => true },
 			resourceLoader: {
 				getSkills: () => ({

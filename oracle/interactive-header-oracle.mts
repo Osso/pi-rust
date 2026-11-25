@@ -38,14 +38,15 @@ function visit(
 	ts.forEachChild(node, visit);
 }
 visit(init);
-const declarations = ast.statements.filter(
-	(node) =>
-		(ts.isFunctionDeclaration(node) && node.name?.text === "isExpandable") ||
-		(ts.isClassDeclaration(node) && node.name?.text === "ExpandableText"),
+const isExpandable = ast.statements.find(
+	(node) => ts.isFunctionDeclaration(node) && node.name?.text === "isExpandable",
 );
-if (blocks.length !== 1 || declarations.length !== 2)
-	throw new Error("frozen header declarations/block missing");
+if (blocks.length !== 1 || !isExpandable)
+	throw new Error("frozen header block or expandable predicate missing");
 const { InteractiveMode } = await import(pathToFileURL(source).href);
+const { ExpandableText } = await import(
+	pathToFileURL(`${root}/modes/interactive/loaded-resources.ts`).href,
+);
 const tui = await import(pathToFileURL(`${root}/../../tui/src/index.ts`).href);
 const themes = await import(
 	pathToFileURL(`${root}/modes/interactive/theme/theme.ts`).href
@@ -57,11 +58,8 @@ const config = await import(pathToFileURL(`${root}/config.ts`).href);
 const { KeybindingsManager } = await import(
 	pathToFileURL(`${root}/core/keybindings.ts`).href
 );
-const frozenDeclarations = declarations
-	.map((node) => node.getText(ast))
-	.join("\n");
 const javascript = ts.transpileModule(
-	`${frozenDeclarations}
+	`${isExpandable.getText(ast)}
 	globalThis.buildHeader = function() { ${blocks[0].getText(ast)} };
 	globalThis.makeExpandable = (name) => new ExpandableText(
 		() => name + "-collapsed", () => name + "-expanded", false, 0, 0,
@@ -84,6 +82,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		const context = {
 			Text: tui.Text,
 			Spacer: tui.Spacer,
+			ExpandableText,
 			theme: themes.theme,
 			APP_NAME: config.APP_NAME,
 			...hints,
@@ -99,6 +98,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			headerContainer: new tui.Container(),
 			loadedResourcesContainer: new tui.Container(),
 			chatContainer: new tui.Container(),
+			pendingMessagesContainer: new tui.Container(),
 			ui: { requestRender() {} },
 		});
 		context.buildHeader.call(receiver);

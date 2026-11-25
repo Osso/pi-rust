@@ -658,7 +658,7 @@ async fn native_audit_interrupt_submits_combined_queued_input() {
             assert_eq!(
                 users,
                 vec![JsString::from(
-                    "Queued steering\n\nQueued follow-up\n\nCurrent question"
+                    "Queued follow-up\n\nQueued steering\n\nCurrent question"
                 )]
             );
             assert!(mode.get_all_queued_messages(false).0.is_empty());

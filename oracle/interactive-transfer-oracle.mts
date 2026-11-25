@@ -11,6 +11,7 @@ const { AgentSession } = await load("core/agent-session.ts");
 const { SessionManager } = await load("core/session-manager.ts");
 const { SettingsManager } = await load("core/settings-manager.ts");
 const { InteractiveMode } = await load("modes/interactive/interactive-mode.ts");
+const { shareSessionAsGist } = await load("modes/interactive/share-gist.ts");
 const { Agent } = await load("../../agent-core/src/agent.ts");
 const { Container, Input, TUI } = await load("../../tui/src/index.ts");
 const { initTheme, loadThemeFromPath, setRegisteredThemes } = await load(
@@ -131,7 +132,14 @@ async function capture(request: Request) {
 				}
 			}
 		} else {
-			const operation = mode.handleShareCommand();
+			const operation = shareSessionAsGist({
+				session,
+				ui,
+				editor,
+				editorContainer,
+				showStatus: (message: string) => mode.showStatus(message),
+				showError: (message: string) => mode.showError(message),
+			});
 			if (request.case === "share-cancel") {
 				const ready = join(request.cwd, "ready");
 				for (let attempt = 0; !existsSync(ready); attempt++) {

@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 const root = process.argv[2];
 if (!root) throw new Error("coding-agent source root required");
 const { InteractiveMode } = await import(pathToFileURL(`${root}/modes/interactive/interactive-mode.ts`).href);
+const { LoginFlow } = await import(pathToFileURL(`${root}/modes/interactive/login-flow.ts`).href);
 const { Container, TUI, ProcessTerminal } = await import(pathToFileURL(`${root}/../../tui/src/index.ts`).href);
 const themes = await import(pathToFileURL(`${root}/modes/interactive/theme/theme.ts`).href);
 const units = (text: string) => Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
@@ -84,7 +85,23 @@ for await (const line of createInterface({ input: process.stdin })) {
 			ui,
 			chatContainer,
 		});
-		await receiver.showLoginDialog("q15-callback", "Fixture");
+		const loginFlow = new LoginFlow({
+			session: receiver.runtimeHost.session,
+			ui,
+			editor,
+			editorContainer,
+			footer: { invalidate() {} },
+			showSelector: () => {
+				throw new Error("Unexpected top-level provider selector");
+			},
+			showStatus: (message: string) => receiver.showStatus(message),
+			showError: (message: string) => receiver.showError(message),
+			updateAvailableProviderCount: async () => {},
+			updateEditorBorderColor() {},
+			maybeWarnAboutAnthropicSubscriptionAuth: async () => {},
+			checkDaxnutsEasterEgg() {},
+		});
+		await loginFlow.handleLoginCommand("q15-callback");
 		console.log(JSON.stringify({ ok: true, output: { choices, frames, chat: chatContainer.render(200).map(units), restored: editorContainer.children[0] === editor } }));
 	} catch (error) {
 		console.log(JSON.stringify({ ok: false, error: String(error) }));
