@@ -108,7 +108,7 @@ fn take_line(buffer: &mut Vec<u8>) -> Option<String> {
         let end = buffer.iter().position(|byte| *byte == b'\n')?;
         let line = {
             let decoded = String::from_utf8_lossy(&buffer[..end]);
-            pi_js_compat::string::js_trim(&decoded)
+            pi_js_compat::string::js_trim(&decoded).to_owned()
         };
         buffer.drain(..=end);
         if !line.is_empty() {
