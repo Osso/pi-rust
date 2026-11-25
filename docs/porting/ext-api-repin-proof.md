@@ -66,3 +66,19 @@ Manual Rust/TS readability audit covered every changed production line, callback
 ## Mechanical cross-lane scope
 
 The continuation Result change touches AgentSession's existing bound callback plus six fixture action tables only. Parent explicitly approved package-manager's read_dir_entries sorting after the actual trust RED; every discovery call uses that helper. Its only other direct readdir checks emptiness, so order cannot affect it. No unrelated package-manager algorithm changed. No push, deployment, live provider, merge into parent or subagent was used; only the pre-cleared parent-tip merge into this lane occurred.
+
+## Re-pin 258073c32 closure — 2026-11-25
+
+The four assigned extension rows were re-audited against `258073c32`. Loader, runner, and types are `done`; `user-bash-result.ts` is `gap` only for the approved own-`undefined` typed boundary.
+
+| Delta | Native proof |
+| --- | --- |
+| Canonical shortcut IDs | `extensions.rs::repin_shortcut_conflicts_use_canonical_key_ids` |
+| Optional relocation methods and context snapshots | `repin_relocation_methods_are_absent_until_bound`; change-cwd 10/10; runtime/session/tool/interactive relocation tests 1/1 each |
+| Flag-default type validation | `repin_flag_defaults_must_match_the_declared_type` |
+| `agent_settled` handler discovery | `repin_agent_settled_handlers_are_reported` |
+| Typed tool execution results | `repin_tool_execution_events_carry_typed_results` |
+| Both `user_bash` branches rejected | `repin_user_bash_rejects_operations_and_result_together`; interactive fail-closed 1/1 |
+| Serving provider-request model | current-pin runner differential, 14 scenarios |
+
+All six new extension tests pass. The current-pin runner differential passes. Logs are under `/tmp/pi-rust-repin2/extensions2/`. Manual readability review found no violations in the changed Rust lines; `rust-code-analysis-cli` is not installed. No new dependency, warning suppression, unsafe block, production panic path, or catch-unwind path was added. The inherited `ProviderDiagnosticContext` clone compile blocker was fixed separately in `23f163042`; inherited provider-diagnostics test imports, shadowing, and needless returns were repaired in `572eeb293`.

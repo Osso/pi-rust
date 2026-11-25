@@ -1167,8 +1167,11 @@ async fn context_live_scenario(temp_dir: &str) -> Value {
 
 async fn provider_request_scenario(temp_dir: &str) -> Value {
     let runtime = support::runtime();
-    let a = support::extension(&runtime, temp_dir, &path_in(temp_dir, "a.ts"), |api| {
-        api.on_before_provider_request(h!(BeforeProviderRequestEvent, |e, _c| {
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let handler_logs = Arc::clone(&logs);
+    let a = support::extension(&runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
+        api.on_before_provider_request(h!(BeforeProviderRequestEvent, [handler_logs], |e, _c| {
+            support::log(&handler_logs, format!("model:{}:{}", e.model.id, e.model.provider));
             let mut payload = e.payload.clone();
             payload["a"] = JsValue::from(json!(1));
             Ok(Some(payload))
@@ -1188,10 +1191,11 @@ async fn provider_request_scenario(temp_dir: &str) -> Value {
     .await;
     let mut runner = support::runner_for(vec![a], temp_dir, runtime, support::model_registry().await);
     support::bind(&mut runner);
+    let model = test_model("serving-model");
     let payload = runner
-        .emit_before_provider_request(JsValue::from(json!({"base": true})), test_model("test-model"))
+        .emit_before_provider_request(JsValue::from(json!({"base": true})), model)
         .await;
-    json!({"steps": [{"payload": payload}, {"log": []}], "errors": []})
+    json!({"steps": [{"payload": payload}, {"log": logs.lock().unwrap().clone()}], "errors": []})
 }
 
 fn compare(name: &str, oracle: &mut oracle::TsOracle, actual: Value) {
@@ -2746,6 +2750,283 @@ async fn flag_defaults_recompute_first_owner_and_delete_absent_defaults() {
 
     apply_flag_defaults_in_order(&[second], &runtime);
     assert_eq!(runtime.flag_value("ordered-flag"), Some(FlagValue::Boolean(true)));
+}
+
+#[tokio::test]
+async fn repin_shortcut_conflicts_use_canonical_key_ids() {
+    let runtime = support::runtime();
+    let extension = support::extension(&runtime, "/tmp", "<canonical-shortcuts>", |api| {
+        for key in ["shift+ctrl+x", "return"] {
+            api.register_shortcut(
+                key.into(),
+                None,
+                Arc::new(|_ctx: ExtensionContext| {
+                    Box::pin(async { Ok(()) }) as BoxFuture<'static, Result<(), HandlerError>>
+                }),
+            )
+            .unwrap();
+        }
+    })
+    .await;
+    let runner = support::runner_for(vec![extension], "/tmp", runtime, support::model_registry().await);
+    let keybindings = vec![
+        ("app.clear".into(), vec!["ctrl+shift+x".into()]),
+        ("tui.input.submit".into(), vec!["return".into()]),
+    ];
+
+    assert!(runner.get_shortcuts(&keybindings).is_empty());
+    let diagnostics = runner.get_shortcut_diagnostics();
+    assert_eq!(diagnostics.len(), 2);
+    assert!(encode_node_utf8(&diagnostics[0].message).contains("'shift+ctrl+x'"));
+    assert!(encode_node_utf8(&diagnostics[1].message).contains("'return'"));
+}
+
+#[tokio::test]
+async fn repin_relocation_methods_are_absent_until_bound() {
+    let mut runner = support::runner_for(Vec::new(), "/tmp", support::runtime(), support::model_registry().await);
+    let direct = runner.create_context();
+    assert!(!direct.has_relocate());
+    assert!(!direct.has_relocate_after_tool_result());
+    let error = runner
+        .prepare_working_directory_relocation(&"/srv/project".into())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.message,
+        "Tool-result working-directory changes are not available in this session mode"
+    );
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let relocate_calls = Arc::clone(&calls);
+    runner.set_relocate_handler(Arc::new(move |cwd: &JsString| {
+        relocate_calls
+            .lock()
+            .unwrap()
+            .push(format!("relocate:{}", encode_node_utf8(cwd)));
+        Box::pin(async { Ok(()) })
+    }));
+    let prepare_calls = Arc::clone(&calls);
+    let activate_calls = Arc::clone(&calls);
+    runner.set_tool_result_relocation_handlers(
+        Arc::new(move |cwd: &JsString| {
+            prepare_calls
+                .lock()
+                .unwrap()
+                .push(format!("prepare:{}", encode_node_utf8(cwd)));
+            Box::pin(async { Ok(()) })
+        }),
+        Arc::new(move || {
+            activate_calls.lock().unwrap().push("activate".to_owned());
+            Box::pin(async { Ok(()) })
+        }),
+    );
+
+    assert!(!direct.has_relocate());
+    assert!(direct.relocate(&"/srv/project".into()).unwrap().is_none());
+    assert!(
+        direct
+            .relocate_after_tool_result("old-call", &"/srv/project".into())
+            .unwrap()
+            .is_none()
+    );
+    let hosted = runner.create_context();
+    assert!(hosted.has_relocate());
+    assert!(hosted.has_relocate_after_tool_result());
+    hosted.relocate(&"/srv/project".into()).unwrap().unwrap().await.unwrap();
+    hosted
+        .relocate_after_tool_result("call-1", &"/srv/project".into())
+        .unwrap()
+        .unwrap();
+    runner.deliver_tool_result_relocation("call-1").await.unwrap();
+    runner.activate_tool_result_relocation().await.unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["relocate:/srv/project", "prepare:/srv/project", "activate"]
+    );
+}
+
+#[tokio::test]
+async fn repin_agent_settled_handlers_are_reported() {
+    let runtime = support::runtime();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let handler_calls = Arc::clone(&calls);
+    let extension = support::extension(&runtime, "/tmp", "<agent-settled>", move |api| {
+        api.on_agent_settled(h!(AgentSettledEvent, [handler_calls], |_event, _ctx| {
+            handler_calls.lock().unwrap().push("settled".to_owned());
+            Ok(None)
+        }))
+        .unwrap();
+    })
+    .await;
+    let runner = support::runner_for(vec![extension], "/tmp", runtime, support::model_registry().await);
+
+    assert!(runner.has_handlers("agent_settled"));
+    runner
+        .emit(&mut ExtensionEvent::AgentSettled(AgentSettledEvent {}))
+        .await;
+    assert_eq!(*calls.lock().unwrap(), ["settled"]);
+}
+
+#[tokio::test]
+async fn repin_flag_defaults_must_match_the_declared_type() {
+    let runtime = support::runtime();
+    let factory: ExtensionFactory = Arc::new(|api| {
+        let registration = api.register_flag(
+            "safe-mode",
+            None,
+            FlagType::Boolean,
+            Some(FlagValue::String("false".to_owned())),
+        );
+        Box::pin(async move { registration.map_err(HandlerError::new) })
+    });
+    let error = match load_extension_from_factory(
+        factory,
+        &JsString::from("/tmp"),
+        support::event_bus(),
+        runtime.clone(),
+        &JsString::from("<invalid-flag-default>"),
+    )
+    .await
+    {
+        Ok(_) => panic!("invalid flag default must fail"),
+        Err(error) => error,
+    };
+
+    assert_eq!(
+        error.message,
+        "Invalid default for flag \"safe-mode\": expected boolean, got string"
+    );
+    assert_eq!(runtime.flag_value("safe-mode"), None);
+    let valid: ExtensionFactory = Arc::new(|api| {
+        let registration = api.register_flag("safe-mode", None, FlagType::Boolean, Some(FlagValue::Boolean(false)));
+        Box::pin(async move { registration.map_err(HandlerError::new) })
+    });
+    load_extension_from_factory(
+        valid,
+        &JsString::from("/tmp"),
+        support::event_bus(),
+        runtime.clone(),
+        &JsString::from("<valid-flag-default>"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(runtime.flag_value("safe-mode"), Some(FlagValue::Boolean(false)));
+}
+
+#[tokio::test]
+async fn repin_tool_execution_events_carry_typed_results() {
+    let runtime = support::runtime();
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let update_sink = Arc::clone(&updates);
+    let end_sink = Arc::clone(&ends);
+    let extension = support::extension(&runtime, "/tmp", "<tool-results>", move |api| {
+        api.on_tool_execution_update(h!(ToolExecutionUpdateEvent, [update_sink], |event, _ctx| {
+            update_sink.lock().unwrap().push(event);
+            Ok(None)
+        }))
+        .unwrap();
+        api.on_tool_execution_end(h!(ToolExecutionEndEvent, [end_sink], |event, _ctx| {
+            end_sink.lock().unwrap().push(event);
+            Ok(None)
+        }))
+        .unwrap();
+    })
+    .await;
+    let runner = support::runner_for(vec![extension], "/tmp", runtime, support::model_registry().await);
+    let partial = AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new("partial"))],
+        details: Some(json!({"step": 1}).into()),
+        is_error: Some(false),
+        terminate: None,
+    };
+    let result = AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new("done"))],
+        details: Some(json!({"steps": 2}).into()),
+        is_error: Some(false),
+        terminate: Some(true),
+    };
+
+    runner
+        .emit(&mut ExtensionEvent::ToolExecutionUpdate(ToolExecutionUpdateEvent {
+            tool_call_id: "call-1".into(),
+            tool_name: "fixture".into(),
+            args: json!({"input": true}).into(),
+            partial_result: partial.clone(),
+        }))
+        .await;
+    runner
+        .emit(&mut ExtensionEvent::ToolExecutionEnd(ToolExecutionEndEvent {
+            tool_call_id: "call-1".into(),
+            tool_name: "fixture".into(),
+            result: result.clone(),
+            is_error: false,
+        }))
+        .await;
+
+    let updates = updates.lock().unwrap();
+    let ends = ends.lock().unwrap();
+    assert_eq!(updates[0].partial_result, partial);
+    assert_eq!(ends[0].result, result);
+    assert_eq!(
+        serde_json::to_value(&updates[0]).unwrap()["partialResult"],
+        json!({"content": [{"type": "text", "text": "partial"}], "details": {"step": 1}, "isError": false})
+    );
+    assert_eq!(
+        serde_json::to_value(&ends[0]).unwrap()["result"],
+        json!({"content": [{"type": "text", "text": "done"}], "details": {"steps": 2}, "isError": false, "terminate": true})
+    );
+}
+
+#[tokio::test]
+async fn repin_user_bash_rejects_operations_and_result_together() {
+    let runtime = support::runtime();
+    let extension = support::extension(&runtime, "/tmp", "<invalid-user-bash>", |api| {
+        api.on_user_bash(h!(UserBashEvent, |_event, _ctx| {
+            Ok(Some(UserBashEventResult {
+                operations: Some(Arc::new(
+                    pi_coding_agent::core::tools::bash::create_local_bash_operations(None),
+                )),
+                result: Some(
+                    json!({
+                        "output": "handled",
+                        "exitCode": 0,
+                        "cancelled": false,
+                        "truncated": false,
+                    })
+                    .into(),
+                ),
+            }))
+        }))
+        .unwrap();
+    })
+    .await;
+    let runner = support::runner_for(vec![extension], "/tmp", runtime, support::model_registry().await);
+    let errors = error_log(&runner);
+    let error = match runner
+        .emit_user_bash(&UserBashEvent {
+            command: "pwd".into(),
+            exclude_from_context: false,
+            cwd: "/tmp".into(),
+        })
+        .await
+    {
+        Ok(_) => panic!("both user_bash branches must fail"),
+        Err(error) => error,
+    };
+
+    assert_eq!(
+        error.message,
+        "Invalid user_bash handler result: return undefined for local execution or exactly one valid { operations } or { result } object"
+    );
+    assert_eq!(
+        errors_value(&errors),
+        json!([{
+            "extensionPath": "<invalid-user-bash>",
+            "event": "user_bash",
+            "error": error.message,
+        }])
+    );
 }
 
 // Shared support is compiled once per integration target.

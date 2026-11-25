@@ -1690,6 +1690,7 @@ async fn bound_runtime_actions_relocate_through_the_extension_context() {
     context
         .relocate(&JsString::from(&first))
         .expect("relocate handler is bound")
+        .unwrap()
         .await
         .expect("relocate");
     assert_eq!(runtime.cwd(), first);
@@ -1702,6 +1703,7 @@ async fn bound_runtime_actions_relocate_through_the_extension_context() {
     context
         .relocate(&JsString::from(&second))
         .expect("relocate handler is rebound after replacement")
+        .unwrap()
         .await
         .expect("relocate after replacement");
     assert_eq!(runtime.cwd(), second);
@@ -1714,7 +1716,8 @@ async fn bound_runtime_actions_relocate_through_the_extension_context() {
     runner
         .create_context()
         .relocate_after_tool_result("call-1", &JsString::from(&third))
-        .expect("schedule tool-result relocation");
+        .expect("schedule tool-result relocation")
+        .unwrap();
     runner
         .deliver_tool_result_relocation("call-1")
         .await

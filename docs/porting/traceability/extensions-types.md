@@ -2,12 +2,23 @@
 
 Frozen 4f9e6f8a4 model_request_start/model_request_end payloads and registration/dispatch were added with the foreground wait slice. AgentSession forwards both real AgentEvent variants; focused runner+wait deadline proof is in [wait contract](../../specs/agent-wait-slice.md). Whole extension event/API re-pin coverage remains independent.
 
-Source: `packages/coding-agent/src/core/extensions/types.ts` (1958 lines, frozen `4f9e6f8a4`).
+Source: `packages/coding-agent/src/core/extensions/types.ts` (1950 lines, frozen `258073c32`).
 Whole-module audit closed 2026-10-25: all 171 exported declarations are mapped to the native contracts below. Per-tool/session unions, RefreshToolsHandler and ExtensionRuntimeState are erased/represented by existing structs, native tool payloads and action/runtime fields; they do not require unused carrier types. Current proof: [extension API closure](../ext-api-repin-proof.md), superseding historical pending labels.
 Rust: `crates/pi-coding-agent-tools/src/core/extensions/types.rs`.
 
 Approved deviation: TypeScript extension files are not loaded (AGENTS.md). The
 event/API contracts are Rust-native; factories receive `ExtensionApi`.
+
+## Re-pin 258073c32 audit (2026-11-25)
+
+- `Model<any>` becomes `Model<Api>`; native `Model` already carries the API tag. Tool render/definition defaults and tool-event arguments become `unknown`; native `JsValue`, `AgentToolResult`, and `ToolRenderContext` preserve those boundaries.
+- `SessionShutdownEvent.closeTranscript` is `Option<CloseTranscriptHandler>` and is supplied only for hosted quit. Existing runtime and session-archive tests exercise closing before transcript deletion.
+- `BeforeProviderRequestEvent.model` is required and carries the serving member, not `ctx.model`. The runner differential now logs the model identity from the real pinned runner; `codex_hosted_tools.rs::web_search_uses_the_serving_pool_member_for_openai_and_anthropic` covers the pool consumer.
+- `AgentSettledEvent` and its API/handler vector are present. `ExtensionRunner::has_handlers("agent_settled")` now reports them; `extensions.rs::repin_agent_settled_handlers_are_reported` proves discovery and dispatch.
+- `ToolExecutionUpdateEvent.partialResult` and `ToolExecutionEndEvent.result` are typed `AgentToolResult` values. AgentSession clones the native result instead of serializing it or replacing a serialization failure with null. `extensions.rs::repin_tool_execution_events_carry_typed_results` checks typed delivery and the serialized event shape.
+- `ModelSelectSource` contains only `set`, `cycle`, and `restore`; the retired `fallback` variant is absent.
+- `setSessionName` returns `SessionNameWriteResult` and accepts `expectedRevision`; `reportError` and `toolApprovalAuthority` are present on their native runtime/extension records.
+- `defineTool` remains an identity function; its removed `AnyToolDefinition` intersection has no native carrier.
 
 ## Native entry path accessor (2026-10-25)
 
@@ -96,7 +107,7 @@ HandlerError retains one boxed source variant (native error or CallbackError). F
 | `ResourcesDiscoverEvent/Result` | same names | differential `dispatch` |
 | Session events (`SessionStart` … `SessionTree`) | same names; `SessionEntry`/`CompactionEntry`/`BranchSummaryEntry` reused | differential `session_events` |
 | `RuntimeMailboxEvent` | same name (`RuntimeMailboxMessage` reused) | differential `mailbox` |
-| Agent events (`Context` … `ToolExecutionEnd`) | same names (`AgentMessage`, `AssistantMessageEvent`, `ToolResultMessage` reused) | differential `dispatch`, `errors` |
+| Agent events (`Context` … `ToolExecutionEnd`) | same names (`AgentMessage`, `AssistantMessageEvent`, `ToolResultMessage`, typed `AgentToolResult` reused) | differential `dispatch`, `errors`; `repin_tool_execution_events_carry_typed_results` |
 | `ModelSelectEvent`, `ModelSelectSource` (`set`/`cycle`/`restore`), `ThinkingLevelSelectEvent` | same names (`ThinkingLevel` from agent-core) | `example_model_status`, compile-time |
 | `UserBashEvent/Result` | same names; typed BashOperations and BashResult | differential `dispatch` |
 | `InputEvent`, `InputEventResult`, `InputSource` | same names; `InputImages` carries array identity | differential `input`, `input_images` |
@@ -134,7 +145,7 @@ None.
 
 - TypeScript returns getters that call `runner.assertActive()` and read current
   runner fields. Rust exposes the same members as methods on `ExtensionContext`
-  backed by `ExtensionContextState`; each method performs the stale check. The model getter captures the current callback at context creation, exactly like frozen runner.ts:822; the callback's returned value remains live. Other members read live state. `toolExecutionStartedAt`/`toolExecutionAgentId` remain
+  backed by `ExtensionContextState`; each method performs the stale check. The model getter captures the current callback at context creation, exactly like frozen runner.ts:822; the callback's returned value remains live. Other members read live state. Relocation method availability is also captured at context creation: `relocate` and `relocateAfterToolResult` are absent until their handlers are bound. Proof: `extensions.rs::repin_relocation_methods_are_absent_until_bound`. `toolExecutionStartedAt`/`toolExecutionAgentId` remain
   per-invocation fields.
 
 ## Provider response header order
