@@ -1,15 +1,22 @@
 # Extension examples G — modes
 
-Pinned source: `532f7d12`, opt-in native embedding; no default registration.
+Pinned source: `258073c32`; opt-in native embedding, no default registration.
 Tests include actual example source via `#[path]`, explicit registry factories,
 real `ExtensionRunner` and isolated state inherited from Cargo's runner.
+
+Re-pin audit (2026-11-24): `minimal-mode.ts` now uses the shared
+`formatReadLineRange`; native `minimal_mode.rs` calls the existing
+`format_read_line_range` helper. A native regression test covers numeric-string
+`offset` and `limit`. **UNVERIFIED-host:** the existing TS oracle was not run
+because this host has Node v26.13.0 and the oracle requires v26.11.1. See the
+[15-row example audit](cli-example-delta-258073c32.md).
 
 | Source / entrypoint | Native source | Behavioral proof |
 | --- | --- | --- |
 | `plan-mode/utils.ts`: `isSafeCommand`, destructive/read-only patterns | `plan_mode/utils.rs` | `example_plan_mode_utils`: 500+ corpus cases against unchanged pinned pure helpers |
 | `cleanStepText`, `extractTodoItems`, `extractDoneSteps`, `markCompletedSteps` | `plan_mode/utils.rs` | Same corpus: markup, headers, numbered plans, whitespace, length boundaries, duplicate/missing DONE steps, binary64 rounding |
 | `minimal-mode.ts`: all seven tool registrations | `minimal_mode.rs` | `example_minimal_mode`: complete ordered tool name/label/description/schema comparison |
-| Each minimal tool's `renderCall`, `renderResult` | Same | 392 rendered call/result pairs, empty/populated args, expanded/collapsed, absent/empty/multiline/error text; complete rendered lines including ANSI/padding |
+| Each minimal tool's `renderCall`, `renderResult` | Same | 392 rendered call/result pairs, empty/populated args, expanded/collapsed, absent/empty/multiline/error text; complete rendered lines including ANSI/padding. Re-pin: numeric-string read ranges use the shared formatter and have a native behavioral test |
 | Each minimal tool's `execute` | Same | Real loader/runner and built-ins on private files: read/write/edit/find/grep/ls/bash; complete results/errors and resulting file contents |
 
 ## Discrepancies and exclusions

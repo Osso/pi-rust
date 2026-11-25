@@ -15,4 +15,8 @@ Source pin: `258073c32`. Source: `packages/coding-agent/src/core/extensions/user
 
 ## Proof status
 
-Implementation and test are committed before the focused test run. Update this section with the actual result after verification.
+- `user-bash-interactive-green.log`: interactive failure/result test 1/1; marker files stay absent after handler and validation errors, and a missing `exitCode` result is accepted.
+- `user-bash-extensions-runner-green.log`: pinned runner differential 1/1.
+- `user-bash-example_interactive_shell-green.log`: example shell behavior 4/4.
+- `user-bash-example_ssh-green.log`: SSH example behavior 1/1.
+- Post-commit `cargo check -p pi-coding-agent` passed. Focused Clippy passed with pre-existing warnings outside the changed lines. Formatting, source inventory, and diff checks passed; see `/tmp/pi-rust-repin2/session-rt4/`.

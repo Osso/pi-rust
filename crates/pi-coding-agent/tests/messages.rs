@@ -127,10 +127,9 @@ fn converts_extension_custom_messages_to_user_text() {
     let _ = AssistantContent::Text(TextContent::new(""));
 }
 
-// Frozen coding-agent core/messages.ts:214-238: images before the last successful
-// assistant response become a text marker; error/aborted responses do not count.
+// Frozen coding-agent core/messages.ts:167-205 passes user and tool-result images through.
 #[test]
-fn omits_images_processed_before_the_last_successful_response() {
+fn keeps_images_before_and_after_successful_assistant_responses() {
     let image = r#"{"type":"image","data":"aGk=","mimeType":"image/png"}"#;
     let assistant = |stop: &str| {
         format!(
@@ -149,7 +148,6 @@ fn omits_images_processed_before_the_last_successful_response() {
     );
     let messages: Vec<AgentMessage> = serde_json::from_str(&json).expect("fixture messages");
     let converted = convert_to_llm(&messages).expect("convert messages");
-    let marker = || pi_ai::types::TextOrImageContent::Text(TextContent::new("[Previously processed image omitted]"));
     let image_block = || pi_ai::types::TextOrImageContent::Image(pi_ai::types::ImageContent::new("aGk=", "image/png"));
     let pi_ai::types::Message::User(first) = &converted[0] else {
         panic!("user")
@@ -158,13 +156,13 @@ fn omits_images_processed_before_the_last_successful_response() {
         first.content,
         UserContent::Blocks(vec![
             pi_ai::types::TextOrImageContent::Text(TextContent::new("look")),
-            marker()
+            image_block()
         ])
     );
     let pi_ai::types::Message::ToolResult(result) = &converted[1] else {
         panic!("tool result")
     };
-    assert_eq!(result.content, vec![marker()]);
+    assert_eq!(result.content, vec![image_block()]);
     let pi_ai::types::Message::User(plain) = &converted[2] else {
         panic!("user")
     };

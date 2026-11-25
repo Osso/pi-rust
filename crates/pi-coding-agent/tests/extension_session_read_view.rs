@@ -260,9 +260,10 @@ async fn core_and_sdk_barrels_forward_frozen_public_contracts() {
         with_file_mutation_queue,
     };
     use pi_coding_agent::core::{
-        AgentToolResult, AgentToolUpdateCallback, BashExecutorOptions, BashResult, ExecOptions, ExecResult,
-        ExtensionHandler, ModelRequestEndEvent, ModelRequestStartEvent, execute_bash_with_operations,
+        AgentSettledEvent, AgentToolResult, AgentToolUpdateCallback, BashExecutorOptions, BashResult, ExecOptions,
+        ExecResult, ExtensionHandler, ModelRequestEndEvent, ModelRequestStartEvent, execute_bash_with_operations,
     };
+    let _: Option<AgentSettledEvent> = None;
     let _: Option<AgentToolUpdateCallback> = None;
     let _: Option<BashExecutorOptions> = None;
     let _: Option<BashResult> = None;
@@ -270,6 +271,8 @@ async fn core_and_sdk_barrels_forward_frozen_public_contracts() {
     let _: Option<ExecResult> = None;
     let _: Option<ModelRequestEndEvent> = None;
     let _: Option<ModelRequestStartEvent> = None;
+    let settled_event = AgentSettledEvent::default();
+    let _: pi_coding_agent::core::extensions::AgentSettledEvent = settled_event;
     let _: Option<ExtensionApi> = None;
     let _: Option<ExtensionCommandContext> = None;
     let _: Option<ExtensionContext> = None;

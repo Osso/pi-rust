@@ -1,6 +1,13 @@
 # index.ts — common-pin audit
 
-Frozen: `packages/coding-agent/examples/extensions/subagent/index.ts`, `4f9e6f8a4`. Native: `crates/pi-coding-agent/examples/extensions/subagent/index.rs and subagent/render.rs`.
+Frozen: `packages/coding-agent/examples/extensions/subagent/index.ts`, `258073c32`. Native: `crates/pi-coding-agent/examples/extensions/subagent/index.rs` and `subagent/render.rs`.
+
+Re-pin audit (2026-11-24): read-call labels use the shared range formatter;
+JSONL non-object values are ignored; abort sends SIGTERM and sends SIGKILL after
+five seconds if the child remains live. Native tests cover numeric-string range
+labels and a real child that ignores SIGTERM. **UNVERIFIED-host:** TS oracle
+coverage was not run because this host has Node v26.13.0 and the oracle requires
+v26.11.1. The [15-row example audit](cli-example-delta-258073c32.md) records all lane dispositions.
 
 ## Export and branch coverage
 

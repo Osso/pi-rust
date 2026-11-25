@@ -33,7 +33,7 @@ use crate::core::resident_console_transport::{
     ResidentConsoleSnapshot, Unsubscribe,
 };
 use crate::core::resident_session::{ResidentRole, prepare_resident_session_file};
-use crate::core::resource_loader::{InlineExtension, RulesScope};
+use crate::core::resource_loader::InlineExtension;
 use crate::core::sdk::{CreateAgentSessionOptions, create_agent_session};
 use crate::core::session_control_db::{archive_session, get_control_db_path};
 use crate::core::session_manager::{SessionEntry, SessionManager, SetMetadataControlDbPathOptions};
@@ -43,7 +43,6 @@ pub const OBSERVER_INTERVAL_MS: u64 = 30_000;
 pub const REQUEST_CLAIM_RENEW_INTERVAL_MS: u64 = 30_000;
 pub const ARCHITECT_SESSION_ID: &str = "architect";
 pub const ARCHITECT_REQUEST_THREAD_PREFIX: &str = "architect-request:";
-pub const ARCHITECT_RULES_SCOPE: &str = "architect";
 /// `ask_architect`, `contact_parent`, then `SUPERVISOR_ONLY_TOOL_NAMES`.
 pub const ARCHITECT_EXCLUDED_TOOL_NAMES: [&str; 4] =
     ["ask_architect", "contact_parent", "ask_supervisor", "manage_goal"];
@@ -207,8 +206,8 @@ pub struct SentArchitectMessage {
     pub to_session_id: JsString,
 }
 
-/// `blockArchitectGlobalBroadcast`.
-pub fn block_architect_global_broadcast(tool_name: &str) -> Option<BeforeToolCallResult> {
+/// `blockArchitectRestrictedTool`.
+pub fn block_architect_restricted_tool(tool_name: &str) -> Option<BeforeToolCallResult> {
     let reason = match tool_name {
         "channel_post" => "Pi Architect must use direct agent messaging, not channel_post.",
         "list_sessions" => "Pi Architect must use its bounded structured observer snapshot, not list_sessions.",
@@ -505,7 +504,7 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
             let gate: ToolGateHandle = Arc::new(move |event: ToolCallEvent, _context: ExtensionContext| {
                 Box::pin(async move {
                     Ok(
-                        block_architect_global_broadcast(event.tool_name.as_str()).map(|result| ToolCallEventResult {
+                        block_architect_restricted_tool(event.tool_name.as_str()).map(|result| ToolCallEventResult {
                             block: result.block,
                             input: None,
                             reason: result.reason,
@@ -546,7 +545,6 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
                 .collect(),
         ),
         multi_agent_runtime_role: Some(MultiAgentRuntimeRole::Observer),
-        rules_scope: Some(RulesScope::Architect),
         multi_agent_store: Some(store),
         session_manager: Some(session_manager),
         settings_manager: Some(settings_manager),
