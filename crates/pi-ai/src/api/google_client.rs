@@ -10,7 +10,6 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -621,29 +620,15 @@ async fn read_body_text(mut body: Box<dyn HttpBody>) -> String {
 }
 
 fn merge_headers(model: &Model, option_headers: Option<&ProviderHeaders>) -> Vec<(String, JsString)> {
-    let mut merged: ProviderHeaders = IndexMap::new();
-    for (name, value) in model.headers.iter().flatten() {
-        replace_header(&mut merged, name, Some(value));
-    }
-    for (name, value) in option_headers.into_iter().flatten() {
-        replace_header(&mut merged, name, value.as_ref());
-    }
-    provider_headers_to_record(Some(&merged))
+    let model_headers: ProviderHeaders = model
+        .headers
+        .iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), Some(value.clone())))
+        .collect();
+    provider_headers_to_record([Some(&model_headers), option_headers])
         .map(|record| record.into_iter().collect())
         .unwrap_or_default()
-}
-
-fn replace_header(headers: &mut ProviderHeaders, name: &str, value: Option<&JsString>) {
-    let existing = headers
-        .keys()
-        .find(|existing| existing.eq_ignore_ascii_case(name))
-        .cloned();
-    if let Some(existing) = existing {
-        headers.shift_remove(&existing);
-    }
-    if let Some(value) = value {
-        headers.insert(name.to_owned(), Some(value.clone()));
-    }
 }
 
 /// `getEnv()`: trimmed process environment value, empty values are absent.

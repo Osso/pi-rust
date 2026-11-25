@@ -1691,7 +1691,7 @@ fn apply_custom_headers(
     headers: &mut Vec<(String, String)>,
     custom: Option<&crate::types::ProviderHeaders>,
 ) -> Result<(), CallbackError> {
-    let Some(custom) = provider_headers_to_record(custom) else {
+    let Some(custom) = provider_headers_to_record([custom]) else {
         return Ok(());
     };
     for (key, value) in custom {

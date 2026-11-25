@@ -6,11 +6,11 @@ Superseded by the 2026-10-25 whole-module audit below. Corrected global-fetch or
 
 Source: `packages/ai/src/api/openrouter-images.ts`, `packages/ai/src/api/openrouter-images.lazy.ts`.
 Rust: `crates/pi-ai/src/api/openrouter_images.rs`, `crates/pi-ai/src/api/openrouter_images_lazy.rs`.
-Tests: `crates/pi-ai/tests/openrouter_images.rs` (13 behavioral), `crates/pi-ai/tests/differential_openrouter_images.rs` (10 recorded-fixture scenarios vs pinned TS; request method/URL/body/headers and `AssistantImages` compared).
+Tests: `crates/pi-ai/tests/openrouter_images.rs` (15 behavioral), `crates/pi-ai/tests/differential_openrouter_images.rs` (19 recorded-fixture scenarios vs the current TS pin; request method/URL/body/headers and `AssistantImages` compared).
 
 ## Representation
 - `generateImages` → `generate_images(model, context, options) -> BoxFuture<'static, Result<AssistantImages, CallbackError>>`. Failures are encoded in the returned `AssistantImages` (`stopReason: "error" | "aborted"`), matching TypeScript; `Ok` is always returned.
-- The frozen `openai@6.26.0` client behavior is reused from `api::openai_sdk` (`SdkClient`, `create_chat_completion`, `format_request_error`), not reimplemented. `SdkClientConfig.default_headers` receives `providerHeadersToRecord({ ...model.headers, ...options.headers })` (exact-key merge, explicit `null` suppressions dropped).
+- The frozen `openai@6.26.0` client behavior is reused from `api::openai_sdk` (`SdkClient`, `create_chat_completion`, `format_request_error`), not reimplemented. `SdkClientConfig.default_headers` receives model and caller headers merged in order, case-insensitively; later null values suppress earlier defaults.
 - `openrouterImagesApi()` → `openrouter_images_api() -> Arc<dyn ProviderImages>` wrapping `OpenRouterImagesApi`; Rust links the implementation directly (no dynamic import).
 - Initial request body is built in source order (`model`, `messages`, `stream`, `modalities`), matching `JSON.stringify`. Image onPayload and nonstream SDK JSON are native `JsValue`; response captions retain exact UTF-16.
 - `onPayload`/`onResponse` use the image-specific callback types in `ImagesRequestOptions` (TypeScript parameterizes `ProviderRequestOptions` over `ImagesModel`).
@@ -28,8 +28,9 @@ Tests: `crates/pi-ai/tests/openrouter_images.rs` (13 behavioral), `crates/pi-ai/
 | SDK `maxRetries: 0` + `retryProviderRequest` | `ProviderRetryOptions` + `retry_provider_request` | `retries_transient_failures_when_requested` |
 | `onResponse(status, headers)` before use | `run_generate_images` success branch | `on_payload_can_replace...` |
 | `responseId` | `response_id` | success tests, differential 0 |
-| `usage` parsing and cache-write rule | `parse_usage` | `usage_math_matches...`, `cache_write_larger...`, differential 2 |
+| `usage` parsing; `cached_tokens` remains cache reads when writes are reported | `parse_usage` | `usage_math_keeps_cache_reads_separate_from_cache_writes`, `cache_write_larger_than_reported_cached_tokens_clamps_cache_read`, differential 2 |
 | cost computation | `parse_usage` cost block | success + usage tests |
+| `choices[0].finish_reason === "content_filter"` → explicit error before output | `apply_response` | `content_filtered_responses_return_an_error_without_output` |
 | `choices[0].message.content` non-empty text | `apply_response` | success test, differential 0 |
 | `images[].image_url` string/object, `data:` filter, regex capture | `apply_response` + `parse_data_url` | success test (skips https, empty data, missing base64), differential 0 |
 | abort signal before/during request → `Request aborted`, `stopReason: aborted` | `SdkClient` abort + `fail` | `aborted_signal_returns_aborted_without_a_request`, `abort_during_body_read_returns_aborted`, differential 3 |
@@ -61,6 +62,13 @@ All exports and branches in frozen 185-line module and 10-line lazy factory comp
 Proof artifacts: `/tmp/ai-api-images-{red,retry-red,timeout-red,green}.log`. The source method's unused maxRetryDelayMs is not forwarded. Any remaining SDK host/timer/numeric/pathological boundaries are the explicit gap row above, not full live-provider acceptance.
 
 The timeout behavior fixture now rejects when the SDK-owned AbortSignal fires, as native fetch does. Its old fake ignored abort and therefore tested the deleted whole-body timeout rather than the frozen SDK; the exact timeout-message assertion is unchanged.
+
+## Re-pin 258073c32
+
+- VERIFIED — content-filtered image responses return an error with exact finish-reason text and no output; the native regression passes.
+- VERIFIED — cached tokens remain cache reads while cache writes stay separate; both changed usage cases pass.
+- VERIFIED — case-insensitive caller header merging suppresses a model default on OpenRouter and Google requests.
+- UNVERIFIED-host — the current-pin 19-scenario image differential passes on Node v26.13.0, not required v26.11.1.
 
 ## Native callback catch audit (2026-10-25)
 
