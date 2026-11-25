@@ -32,7 +32,7 @@ Frozen autocomplete removes prompt templates whose names an extension command ta
 
 ## Re-pin 258073c32: live bash expansion
 
-Frozen interactive mode applies the current tool-output expansion state when it creates a live user-bash component. Rust now applies that state before it inserts the component into chat or pending messages. `live_user_bash_respects_tool_output_expansion` covers collapsed and expanded output; verification is pending.
+Frozen interactive mode applies the current tool-output expansion state when it creates a live user-bash component. Rust now applies that state before it inserts the component into chat or pending messages. `live_user_bash_respects_tool_output_expansion` proves the oldest output line stays hidden when collapsed and appears when expanded (1/1) at `/tmp/pi-rust-repin2/interactive2/live-bash-expansion-test-final.log`.
 
 ## Whole-module closure (2026-10-25)
 
