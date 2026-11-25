@@ -56,7 +56,7 @@ VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a 
 
 ## Re-pin 258073c32: output padding on session rebind
 
-VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings before rebuilding session messages. Rust now updates `output_pad` in `apply_runtime_settings`; `native_audit_session_rebind_refreshes_output_padding` changes the setting from 1 to 0, rebinds, and checks the rebuilt message starts without indentation.
+VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings before rebuilding session messages. Rust now updates `output_pad` in `apply_runtime_settings`; `native_audit_session_rebind_refreshes_output_padding` changes the setting from 1 to 0, rebinds, and checks the rebuilt message starts without indentation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/rebind-output-pad-green.log`.
 
 ## Re-pin 258073c32: startup prompt steering
 
