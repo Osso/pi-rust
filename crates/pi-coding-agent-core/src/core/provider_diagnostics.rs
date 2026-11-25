@@ -422,7 +422,7 @@ fn set_directory_mode(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        return fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
     }
     #[cfg(not(unix))]
     {
@@ -435,7 +435,7 @@ fn set_file_mode(file: &fs::File) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        return file.set_permissions(fs::Permissions::from_mode(0o600));
+        file.set_permissions(fs::Permissions::from_mode(0o600))
     }
     #[cfg(not(unix))]
     {
@@ -613,11 +613,11 @@ mod tests {
 
         let mut invalid_timestamp = error_event();
         invalid_timestamp.timestamp = f64::NAN;
-        let model = model("openai-codex-responses", "openai-codex", "codex-model");
+        let codex_model = model("openai-codex-responses", "openai-codex", "codex-model");
         let identity = ModelIdentity {
-            api: &model.api,
-            provider: &model.provider,
-            id: &model.id,
+            api: &codex_model.api,
+            provider: &codex_model.provider,
+            id: &codex_model.id,
         };
         assert_eq!(
             serialize_error_record(&invalid_timestamp, identity, &context).unwrap(),

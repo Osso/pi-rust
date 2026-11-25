@@ -1,9 +1,9 @@
 # extensions/loader.ts → `core::extensions::loader`
 
-Source: `packages/coding-agent/src/core/extensions/loader.ts` (753 lines at frozen `4f9e6f8a4`).
+Source: `packages/coding-agent/src/core/extensions/loader.ts` (758 lines at frozen `258073c32`).
 Rust: `crates/pi-coding-agent-tools/src/core/extensions/loader.rs`.
 
-Whole-module audit closed 2026-10-25. Current proof: [extension API closure](../ext-api-repin-proof.md). Discovery, runtime defaults and API forwarding match the common pin; current named tests supersede historical pending notes.
+Whole-module audit closed 2026-10-25 and revalidated against `258073c32` on 2026-11-25. Current proof: [extension API closure](../ext-api-repin-proof.md). Discovery, runtime defaults and API forwarding match the current pin; current named tests supersede historical pending notes.
 
 Approved deviation: TypeScript module loading (`jiti`, virtual modules,
 workspace aliases, factory cache) is not ported. Rust extensions are static
@@ -19,6 +19,7 @@ filtering, load order, and diagnostics text follow the source.
 | `createExtensionRuntime` | `create_extension_runtime` (re-exported from `extension_runtime`) | runner tests |
 | `createExtensionAPI` | `ExtensionApi::new` + typed `on_*`/registration methods | differential |
 | `loadExtensionModule`, `loadExtension` | `ExtensionRegistry::load_extension` + `load_extension_from_factory` | discovery tests |
+| `captureFactoryRegistrations` | `FactoryRegistrationRollback::capture` | `failed_factory_rolls_back_flags_providers_and_event_listeners`, `failed_factory_releases_flag_name_ownership` |
 | `createExtension` | `create_extension` (source/baseDir synthetic source info) | discovery tests |
 | `loadExtensionFromFactory` | `load_extension_from_factory` | all runner tests |
 | `loadExtensionsInternal`, `loadExtensions`, `loadExtensionsCached` | `load_extensions`, `load_extensions_cached` (identical for static factories) | discovery tests |
@@ -33,6 +34,13 @@ Diagnostics text preserved:
 
 - `Extension does not export a valid factory function: {path}`
 - `Failed to load extension: {message}`
+
+## Re-pin 258073c32 audit (2026-11-25)
+
+- `delegateToolApprovalsTo`, first-owner flag defaults, failed-factory registration rollback, per-extension `pi.events` error reporting, and `setSessionName(name, expectedRevision?)` results map to the existing native API/runtime. Focused native tests and the session-name/control-DB proofs cover these branches.
+- `registerFlag` now rejects a default whose runtime type differs from the declared type before it mutates extension flags or runtime values. The error is exactly `Invalid default for flag "<name>": expected <type>, got <actual>`; a later valid factory can still own the name. Proof: `extensions.rs::repin_flag_defaults_must_match_the_declared_type`.
+- `loadExtensionFromFactory` accepts a separate resolved path and shares rollback with filesystem-loaded factories. Native inline and path factories already use that boundary.
+- `canonicalizePath(extensionPath)` is used only for jiti's module import. TypeScript execution remains the approved native-loader deviation; native `resolvedPath` retains the frozen logical path used by source metadata and approval-authority lookup.
 
 ## Relative-path audit (2026-10-25)
 
@@ -50,7 +58,7 @@ The Rust-native discovery surface is implemented; `core::resource_loader::Defaul
 
 - `clearExtensionCache` cannot invalidate a module cache that does not exist.
 - `loadExtensionsCached` behaves exactly like `loadExtensions`.
-- TypeScript execution remains unsupported; user paths may select registered native ports through [native user extension identity](../../specs/native-user-extensions.md). Bundled extensions use `load_registered` with ids such as `<first-party:goal>`.
+- TypeScript execution remains unsupported; user paths may select registered native ports through [native user extension identity](../../specs/native-user-extensions.md). Bundled extensions use `load_registered` with ids such as `<first-party:goal>`. The pinned jiti realpath import is part of this deviation, not a native path-identity change.
 
 ## Native user identity (2026-10-25)
 

@@ -1,7 +1,7 @@
 # extensions/runner.ts → `core::extensions::runner`
 
-Source: `packages/coding-agent/src/core/extensions/runner.ts` (1539 lines, frozen `4f9e6f8a4`).
-Whole-module audit closed 2026-10-25. All dispatch, query, relocation, command/default-action and context branches are mapped below. Current proof: [extension API closure](../ext-api-repin-proof.md); it supersedes historical pending labels.
+Source: `packages/coding-agent/src/core/extensions/runner.ts` (1559 lines, frozen `258073c32`).
+Whole-module audit closed 2026-10-25 and revalidated against `258073c32` on 2026-11-25. All dispatch, query, relocation, command/default-action and context branches are mapped below. Current proof: [extension API closure](../ext-api-repin-proof.md); it supersedes historical pending labels.
 Rust: `crates/pi-coding-agent-tools/src/core/extensions/runner.rs`.
 
 Differential: `tests/extensions.rs::extensions_match_the_pinned_typescript_runner`
@@ -9,6 +9,13 @@ drives the real TypeScript runner through 14 scripted scenarios (`dispatch`,
 `errors`, `shortcuts`, `commands`, `flags`, `input`, `input_images`, `project_trust`,
 `providers`, `mailbox`, `session_events`, `mutations`, `context_live`,
 `provider_request`).
+
+## Re-pin 258073c32 audit (2026-11-25)
+
+- Built-in and extension shortcut keys use `canonical_key_id`, so modifier order and aliases such as `return` collide exactly. `extensions.rs::repin_shortcut_conflicts_use_canonical_key_ids` ports the pinned regression.
+- Relocation handlers are optional. Contexts snapshot their presence at creation; unbound contexts expose neither method, while direct preparation returns `Tool-result working-directory changes are not available in this session mode`. The change-working-directory tool fails with its frozen unsupported-mode error before target resolution. Proof: `repin_relocation_methods_are_absent_until_bound`, `change_working_directory_tool.rs::repin_rejects_when_session_mode_has_no_relocation_handler`, and the existing session/runtime/interactive relocation tests.
+- `hasHandlers("agent_settled")` now sees the new event. Proof: `repin_agent_settled_handlers_are_reported`.
+- `emitToolApprovalAuthority`, runtime error reporting, `user_bash` validation/fail-closed propagation, and the required provider-request model are present. The differential `provider_request` scenario now asserts the serving model identity.
 
 ## Q15 current oracle and input transform
 
@@ -29,7 +36,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 | Source | Rust | Tests |
 | --- | --- | --- |
 | `RESERVED_KEYBINDINGS_FOR_EXTENSION_CONFLICTS` | same constant | differential `shortcuts` |
-| `buildBuiltinKeybindings` | `build_builtin_keybindings` | differential `shortcuts` |
+| `buildBuiltinKeybindings` | `build_builtin_keybindings` with `canonical_key_id` | differential `shortcuts`, `repin_shortcut_conflicts_use_canonical_key_ids` |
 | `BeforeAgentStartCombinedResult` | same name | differential `dispatch` |
 | `callContextHandlerAbortable` | `call_context_handler_abortable` (`tokio::select!`) | `cancelled_context_signal_aborts_dispatch` |
 | `ExtensionErrorListener` | same alias + `ErrorSubscription` | differential `errors` |
@@ -44,7 +51,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 | `flushPendingProviderRegistrations` | same | differential `providers`, `reports_invalid_queued_provider_registration` |
 | `bindImmediateProviderActions` | same | differential `providers` |
 | `registerProvider`/`registerNativeProvider`/`unregisterProvider` | same; registry errors propagate | differential `providers` |
-| `setRelocateHandler`, `setToolResultRelocationHandlers`, `deliverToolResultRelocation`, `hasPrepared…`, `activate…` | same | compile-time; relocation requires a session mode |
+| `setRelocateHandler`, `setToolResultRelocationHandlers`, `deliverToolResultRelocation`, `hasPrepared…`, `activate…` | same; handlers are optional and context availability is snapshotted | `repin_relocation_methods_are_absent_until_bound`, session/runtime/interactive relocation tests |
 | `bindCommandContext` | same (defaults + bound actions) | `command_context_passes_fork_options_through` |
 | `setUIContext`, `getUIContext`, `hasUI` | same (shared live state) | differential `shortcuts`, `context_live` |
 | `getExtensionPaths` | same | discovery tests |
@@ -53,7 +60,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 | `getShortcuts`, `getShortcutDiagnostics` | same; diagnostics text byte-identical, `console.warn` → stderr | differential `shortcuts` |
 | `invalidate`, `assertActive` | `invalidate`, `assert_active`; exact message, shared stale state | `stale_contexts_reject_actions`, `stale_context_reads_throw_the_typescript_error_text` |
 | `onError`, `emitError` | same (ordered listeners, unsubscribe) | differential `errors` |
-| `hasHandlers` | same (typed event-name match) | `session_shutdown_helper_reports_handler_presence` |
+| `hasHandlers` | same (typed event-name match, including `agent_settled`) | `session_shutdown_helper_reports_handler_presence`, `repin_agent_settled_handlers_are_reported` |
 | `hasApprovalReviewers`, `hasToolGates` | same | compile-time |
 | `getMessageRenderer`, `getEntryRenderer` | same | `collects_renderers_in_load_order` |
 | `resolveRegisteredCommands`, `getRegisteredCommands`, `getCommand`, `getPromptCommand` | same suffix/collision algorithm, internal source info | differential `commands` |
@@ -68,7 +75,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 | `emitToolGates`, `emitApprovalReviewers` | same, input patches applied | `gates_and_reviewers_patch_tool_input` |
 | `emitUserBash` | first valid result wins; invalid results and handler failures report `user_bash` and propagate to the interactive caller, which stops before local fallback | differential `dispatch`; [user-bash result map](user-bash-result.md) |
 | `emitContext` | same chaining; abort races handler | differential `dispatch`, `errors`, cancellation test |
-| `emitBeforeProviderRequest` | same replacement chaining | differential `provider_request` |
+| `emitBeforeProviderRequest` | same replacement chaining; each event carries the serving model | differential `provider_request` |
 | Retired `emitBeforeProviderHeaders` / before_provider_headers | Deleted event/type/registry/API/dispatcher and SDK transform consumer | Exclusive old-only callbacks/output/assertions retired; zero frozen-package occurrences; other dispatch assertions retained |
 | `emitBeforeAgentStart` | same message collection + system-prompt chaining with live `getSystemPrompt()` | differential `dispatch` |
 | `emitResourcesDiscover` | same ordered path collection | differential `dispatch` |
@@ -77,9 +84,7 @@ RED: extension-facing direct snapshot/goal methods did not compile because the g
 
 ## Gaps
 
-- None. `setSandboxProfile` uses constructor-provided settings/session state directly and updates the current UI's bwrap status; `relocate`/`relocateAfterToolResult` are
-  callbacks with the source default errors; `getDetachedJobLifecycle` is bound
-  through `ExtensionRunner::bind_detached_job_lifecycle`.
+- None. `setSandboxProfile` uses constructor-provided settings/session state directly and updates the current UI's bwrap status. `relocate`/`relocateAfterToolResult` are absent until bound; `getDetachedJobLifecycle` is bound through `ExtensionRunner::bind_detached_job_lifecycle`.
 
 ## Discrepancies
 
