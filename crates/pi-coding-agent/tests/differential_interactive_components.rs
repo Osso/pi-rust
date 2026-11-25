@@ -907,11 +907,8 @@ fn status_loader_cases() -> Vec<(Value, Value)> {
     );
 
     let retry_delay_ms: f64 = 2500.0;
-    let retry_message = js_format!(
-        "Retrying (1/3) in {}s... ({} to cancel)",
-        (retry_delay_ms / 1000.0).ceil(),
-        key
-    );
+    let retry_seconds = pi_js_compat::number::js_number_to_string((retry_delay_ms / 1000.0).ceil());
+    let retry_message = js_format!("Retrying (1/3) in {}s... ({} to cancel)", retry_seconds, key);
     push(
         81,
         json!({
