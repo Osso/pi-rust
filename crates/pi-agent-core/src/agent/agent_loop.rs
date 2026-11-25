@@ -614,16 +614,17 @@ async fn stream_assistant_response(
         &mut should_close,
     )
     .await;
-    let result = match streamed {
+    if should_close {
+        close_assistant_iterator(&response, &request_signal).await?;
+        // The frozen loop awaits the stream result after iterator.return(), which may abort the signal.
+        throw_if_aborted(&request_signal)?;
+    }
+    match streamed {
         Ok(streamed) => {
             finish_assistant_message(context, &request_signal, emit, streamed.message, streamed.added_partial).await
         }
         Err(error) => Err(error),
-    };
-    if should_close {
-        close_assistant_iterator(&response, &request_signal).await?;
     }
-    result
 }
 
 async fn close_assistant_iterator(

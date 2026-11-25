@@ -132,7 +132,7 @@ async fn after_override_rebuilds_result_without_old_is_error_hint() {
 }
 
 #[tokio::test]
-async fn null_after_hook_details_keep_the_executed_details() {
+async fn explicit_null_after_hook_details_replace_executed_details() {
     let mut cfg = AgentLoopConfig::new(model(), identity_convert());
     cfg.after_tool_call = Some(Arc::new(|_, _| {
         Box::pin(async {
@@ -166,7 +166,7 @@ async fn null_after_hook_details_keep_the_executed_details() {
             .find_map(AgentMessage::as_tool_result)
             .unwrap()
             .details,
-        (Some(json!({"kept": true})))
+        Some(JsValue::Null)
     );
 }
 
