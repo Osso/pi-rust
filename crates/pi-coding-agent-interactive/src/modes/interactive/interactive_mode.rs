@@ -2683,6 +2683,13 @@ enum WorkingLoaderView {
     Child,
 }
 
+fn hidden_loader_indicator() -> pi_tui::LoaderIndicatorOptions {
+    pi_tui::LoaderIndicatorOptions {
+        frames: Some(Vec::new()),
+        interval_ms: None,
+    }
+}
+
 /// Sets the text of a mounted `Loader` component.
 fn set_loader_message(loader: &ComponentRef, message: impl Into<JsString>) {
     if let Some(loader) = loader
@@ -2772,6 +2779,7 @@ pub struct InteractiveMode {
     signal_handlers: RefCell<Vec<tokio::task::JoinHandle<()>>>,
     tool_output_expanded: Cell<bool>,
     hide_thinking_block: Cell<bool>,
+    output_pad: Cell<usize>,
     hidden_thinking_label: RefCell<JsString>,
     is_bash_mode: Cell<bool>,
     streaming_component: RefCell<Option<ComponentRef>>,
@@ -2957,7 +2965,7 @@ impl InteractiveMode {
         let editor_padding_x = settings.get_editor_padding_x() as usize;
         let autocomplete_max_visible = settings.get_autocomplete_max_visible() as usize;
         let hide_thinking_block = settings.get_hide_thinking_block();
-        let _output_pad = settings.get_output_pad();
+        let output_pad = settings.get_output_pad() as usize;
         let theme_name = settings.get_theme().cloned();
         let agent_dir = session.agent_dir().to_owned();
         drop(settings);
@@ -3097,6 +3105,7 @@ impl InteractiveMode {
             signal_handlers: RefCell::new(Vec::new()),
             tool_output_expanded: Cell::new(false),
             hide_thinking_block: Cell::new(hide_thinking_block),
+            output_pad: Cell::new(output_pad),
             hidden_thinking_label: RefCell::new("Thinking...".into()),
             is_bash_mode: Cell::new(false),
             streaming_component: RefCell::new(None),
@@ -3338,13 +3347,19 @@ impl InteractiveMode {
         self.sync_working_editor_state();
     }
 
+    fn loader_indicator_options(&self) -> Option<pi_tui::LoaderIndicatorOptions> {
+        self.working_indicator_options
+            .borrow()
+            .clone()
+            .map(|options| pi_tui::LoaderIndicatorOptions {
+                frames: options.frames,
+                interval_ms: options.interval_ms.map(|interval| interval.max(0.0) as u64),
+            })
+    }
+
     /// `syncWorkingEditorState`.
     fn sync_working_editor_state(&self) {
-        let indicator_options = self.working_indicator_options.borrow().clone();
-        let indicator_options = indicator_options.map(|options| pi_tui::LoaderIndicatorOptions {
-            frames: options.frames,
-            interval_ms: options.interval_ms.map(|interval| interval.max(0.0) as u64),
-        });
+        let indicator_options = self.loader_indicator_options();
         let editor = self.editor();
         let is_mounted = self
             .editor_container
@@ -3353,22 +3368,7 @@ impl InteractiveMode {
             .iter()
             .any(|child| Rc::ptr_eq(child, &self.editor_handle.borrow()));
         let mut editor_ref = editor.borrow_mut();
-        let can_animate = crate::modes::interactive::working_editor::supports_working_prompt_animation(
-            &*editor_ref,
-            indicator_options.as_ref(),
-        );
-        let selected_session_is_working = if self.is_viewing_agent_session() {
-            self.is_selected_child_working()
-        } else {
-            self.session().is_streaming()
-        };
-        let has_prompt_activity = selected_session_is_working || !self.prompt_activity_sources.borrow().is_empty();
-        let should_show = self.working_visible.get() && has_prompt_activity;
-        crate::modes::interactive::working_editor::sync_working_editor(
-            &mut *editor_ref,
-            should_show && can_animate,
-            indicator_options,
-        );
+        crate::modes::interactive::working_editor::sync_working_editor(&mut *editor_ref, false, indicator_options);
         if !is_mounted {
             crate::modes::interactive::working_editor::clear_working_editor_position(&mut *editor_ref);
         }
@@ -3624,11 +3624,8 @@ impl InteractiveMode {
     }
 
     /// `getWorkingLoaderIndicator`.
-    fn get_working_loader_indicator(&self, _view: WorkingLoaderView) -> pi_tui::LoaderIndicatorOptions {
-        pi_tui::LoaderIndicatorOptions {
-            frames: Some(Vec::new()),
-            interval_ms: None,
-        }
+    fn get_working_loader_indicator(&self, _view: WorkingLoaderView) -> Option<pi_tui::LoaderIndicatorOptions> {
+        self.loader_indicator_options()
     }
 
     /// `updateWorkingLoaderIndicator`.
@@ -3644,12 +3641,12 @@ impl InteractiveMode {
                 .as_any_mut()
                 .and_then(|any| any.downcast_mut::<Loader>())
         {
-            loader.set_indicator(Some(indicator));
+            loader.set_indicator(indicator);
         }
     }
 
     /// `createWorkingLoader`.
-    fn create_working_loader(&self, indicator: pi_tui::LoaderIndicatorOptions) -> ComponentRef {
+    fn create_working_loader(&self, indicator: Option<pi_tui::LoaderIndicatorOptions>) -> ComponentRef {
         let ui = Rc::clone(&self.ui);
         let request_render: Rc<dyn Fn()> = Rc::new(move || {
             ui.request_render();
@@ -3659,7 +3656,7 @@ impl InteractiveMode {
             Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
             Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
             self.get_working_loader_message(),
-            Some(indicator),
+            indicator,
         ))
     }
 
@@ -4579,9 +4576,23 @@ impl InteractiveMode {
         })
     }
 
+    fn update_output_padding(&self, padding: u8) {
+        let output_pad = padding as usize;
+        self.settings_mut(|settings| settings.set_output_pad(padding));
+        self.output_pad.set(output_pad);
+        if let Some(streaming) = self.streaming_component.borrow().as_ref()
+            && let Some(component) = streaming
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
+        {
+            component.set_output_pad(output_pad);
+        }
+        self.rebuild_chat_from_messages();
+    }
+
     fn output_pad(&self) -> usize {
-        // Frozen mode omits the component argument; the stored setting has no live effect.
-        1
+        self.output_pad.get()
     }
 
     fn rebuild_root_compositor(&self) {
@@ -4742,7 +4753,7 @@ impl InteractiveMode {
         self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
         let text = component(Text::new(
             with_theme(|theme| theme.fg(ThemeColor::Error, &js_format!("Error: {}", message))),
-            1,
+            self.output_pad(),
             0,
         ));
         self.chat_container.borrow_mut().add_child(text);
@@ -8208,7 +8219,7 @@ impl InteractiveMode {
                 }
             }),
             on_output_pad_change: callback!(|mode: Rc<InteractiveMode>, padding: u8| {
-                mode.settings_mut(|settings| settings.set_output_pad(padding));
+                mode.update_output_padding(padding);
             }),
             on_autocomplete_max_visible_change: callback!(|mode: Rc<InteractiveMode>, max_visible: f64| {
                 mode.settings_mut(|settings| settings.set_autocomplete_max_visible(max_visible));
@@ -9298,6 +9309,8 @@ impl InteractiveMode {
         }
         self.hide_thinking_block
             .set(self.settings(|settings| settings.get_hide_thinking_block()));
+        self.output_pad
+            .set(self.settings(|settings| settings.get_output_pad() as usize));
         self.rebuild_chat_from_messages();
         restored.store(true, Ordering::SeqCst);
     }
@@ -10108,7 +10121,7 @@ impl InteractiveMode {
                     "Summarizing branch... ({} to cancel)",
                     crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
                 ),
-                None,
+                Some(hidden_loader_indicator()),
             ));
             if let Some(loader) = loader
                 .borrow_mut()
@@ -10233,7 +10246,7 @@ impl InteractiveMode {
                 "Loading compaction summary... ({} to cancel)",
                 crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
             ),
-            None,
+            Some(hidden_loader_indicator()),
         ));
         if let Some(loader) = loader
             .borrow_mut()
@@ -12662,10 +12675,7 @@ impl InteractiveMode {
                     Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
                     Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
                     label,
-                    Some(pi_tui::LoaderIndicatorOptions {
-                        frames: Some(Vec::new()),
-                        interval_ms: None,
-                    }),
+                    Some(hidden_loader_indicator()),
                 ));
                 *self.auto_compaction_loader.borrow_mut() = Some(Rc::clone(&loader));
                 self.status_container.borrow_mut().add_child(loader);
@@ -12748,7 +12758,7 @@ impl InteractiveMode {
                     Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Warning, text))),
                     Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
                     retry_message((event.delay_ms / 1000.0).ceil()),
-                    Some(self.get_working_loader_indicator(WorkingLoaderView::Main)),
+                    Some(hidden_loader_indicator()),
                 ));
                 *self.retry_loader.borrow_mut() = Some(Rc::clone(&loader));
                 let tick_loader = Rc::clone(&loader);
@@ -14475,6 +14485,23 @@ mod ui_tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
             "/tests/support/interactive_reload.rs"
         ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reload_restores_output_padding_from_settings() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_output_pad(0));
+                assert_eq!(mode.output_pad(), 1);
+
+                let restored = AtomicBool::new(false);
+                mode.restore_chat_before_reload_start(&restored);
+
+                assert_eq!(mode.output_pad(), 0);
+                assert!(restored.load(Ordering::SeqCst));
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -17757,7 +17784,7 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn prompt_activity_animates_the_prompt_until_the_source_finishes() {
+    async fn prompt_activity_keeps_the_editor_prompt_static() {
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async {
@@ -17775,7 +17802,7 @@ mod ui_tests {
                 };
                 assert!(!working(&mode));
                 mode.set_prompt_activity(PromptActivitySource::SummaryMaterialization, true);
-                assert!(working(&mode));
+                assert!(!working(&mode), "prompt activity must use the status area");
                 mode.set_prompt_activity(PromptActivitySource::SummaryMaterialization, false);
                 assert!(!working(&mode));
 
@@ -17784,6 +17811,61 @@ mod ui_tests {
                 assert!(!working(&mode), "hidden working state must not animate");
                 mode.working_visible.set(true);
                 mode.set_prompt_activity(PromptActivitySource::Compaction, false);
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hidden_loader_indicator_keeps_spinner_out_of_status() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _, _faux, _temp) = build_mode().await;
+                let loader = mode.create_working_loader(Some(hidden_loader_indicator()));
+                let rendered =
+                    pi_tui::utils::strip_terminal_sequences(JsString::join(loader.borrow_mut().render(80), "\n"));
+
+                assert!(rendered.contains("Thinking..."), "{rendered:?}");
+                assert!(
+                    !pi_tui::components::loader::DEFAULT_FRAMES
+                        .iter()
+                        .any(|frame| rendered.contains(*frame)),
+                    "{rendered:?}"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn custom_working_indicator_renders_in_the_status_loader() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _, _faux, _temp) = build_mode().await;
+                let default_loader =
+                    mode.create_working_loader(mode.get_working_loader_indicator(WorkingLoaderView::Main));
+                let default_rendered = pi_tui::utils::strip_terminal_sequences(JsString::join(
+                    default_loader.borrow_mut().render(80),
+                    "\n",
+                ));
+                assert!(
+                    pi_tui::components::loader::DEFAULT_FRAMES
+                        .iter()
+                        .any(|frame| default_rendered.contains(*frame)),
+                    "{default_rendered:?}"
+                );
+
+                mode.set_working_indicator(Some(WorkingIndicatorOptions {
+                    frames: Some(vec![JsString::from("CUSTOM")]),
+                    interval_ms: Some(80.0),
+                }));
+                let custom_loader =
+                    mode.create_working_loader(mode.get_working_loader_indicator(WorkingLoaderView::Main));
+                let custom_rendered = pi_tui::utils::strip_terminal_sequences(JsString::join(
+                    custom_loader.borrow_mut().render(80),
+                    "\n",
+                ));
+                assert!(custom_rendered.contains("CUSTOM"), "{custom_rendered:?}");
             })
             .await;
     }
@@ -18225,6 +18307,10 @@ mod ui_tests {
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
                 let _events = start(&mode).await;
+                mode.set_working_indicator(Some(WorkingIndicatorOptions {
+                    frames: Some(vec![JsString::from("CUSTOM")]),
+                    interval_ms: Some(80.0),
+                }));
                 mode.handle_event(AgentSessionEvent::AutoRetryStart(
                     crate::core::agent_session::AutoRetryStartEvent {
                         event_type: "auto_retry_start",
@@ -18239,6 +18325,10 @@ mod ui_tests {
                 assert!(
                     status.contains("Retrying (1/3) in 3s... (escape to cancel)"),
                     "{status:?}"
+                );
+                assert!(
+                    !status.contains("CUSTOM"),
+                    "retry loader must keep its hidden indicator: {status:?}"
                 );
 
                 tokio::time::sleep(Duration::from_millis(1_100)).await;
