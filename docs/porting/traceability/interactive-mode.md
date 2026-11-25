@@ -26,6 +26,10 @@ Frozen child-footer token estimates do not trust assistant usage from before the
 
 Frozen tool-output expansion toggles loaded resources, chat, and pending messages. Rust now applies the toggle to the pending-message container too. `tool_output_expansion_includes_pending_messages` covers both expanded and collapsed output (1/1) at `/tmp/pi-rust-repin2/interactive2/pending-expansion-test.log`.
 
+## Re-pin 258073c32: autocomplete command shadowing
+
+Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; verification is pending.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.

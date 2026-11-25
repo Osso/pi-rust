@@ -5914,7 +5914,12 @@ impl InteractiveMode {
     /// `createBaseAutocompleteProvider`.
     fn create_base_autocomplete_provider(&self) -> Rc<dyn AutocompleteProvider> {
         let mut commands: Vec<CommandEntry> = Vec::new();
-        for command in crate::core::slash_commands::builtin_slash_commands() {
+        let builtin_commands = crate::core::slash_commands::builtin_slash_commands();
+        let builtin_names: HashSet<JsString> = builtin_commands
+            .iter()
+            .map(|command| JsString::from(command.name))
+            .collect();
+        for command in builtin_commands {
             let mut slash = SlashCommand::new(command.name);
             slash.description = Some(command.description);
             slash.argument_hint = command.argument_hint.map(JsString::from);
@@ -5937,8 +5942,20 @@ impl InteractiveMode {
             commands.push(CommandEntry::Command(slash));
         }
 
+        let extension_commands: Vec<_> = self
+            .session()
+            .extension_runner()
+            .get_registered_commands()
+            .into_iter()
+            .filter(|command| !builtin_names.contains(&command.invocation_name))
+            .collect();
+        let extension_command_names: HashSet<JsString> =
+            extension_commands.iter().map(|command| command.name.clone()).collect();
         let templates = self.session().prompt_templates();
-        for template in templates {
+        for template in templates
+            .into_iter()
+            .filter(|template| !extension_command_names.contains(&template.name))
+        {
             let mut slash = SlashCommand::new(&template.name);
             slash.description =
                 self.prefix_autocomplete_description(Some(&template.description), Some(&template.source_info));
@@ -5946,14 +5963,7 @@ impl InteractiveMode {
             commands.push(CommandEntry::Command(slash));
         }
 
-        let builtin_names: Vec<&'static str> = crate::core::slash_commands::builtin_slash_commands()
-            .iter()
-            .map(|command| command.name)
-            .collect();
-        for command in self.session().extension_runner().get_registered_commands() {
-            if builtin_names.iter().any(|name| command.name == *name) {
-                continue;
-            }
+        for command in extension_commands {
             let mut slash = SlashCommand::new(&command.invocation_name);
             slash.description =
                 self.prefix_autocomplete_description(command.description.as_ref(), Some(&command.source_info));
@@ -15795,6 +15805,101 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let extension_runtime = crate::core::extensions::create_extension_runtime();
+                let mut extensions = Vec::new();
+                for (index, name) in ["model", "model", "alpha"].into_iter().enumerate() {
+                    let name = name.to_owned();
+                    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+                        api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
+                            .unwrap();
+                        Box::pin(async { Ok(()) })
+                    });
+                    extensions.push(
+                        crate::core::extensions::load_extension_from_factory(
+                            factory,
+                            &"/tmp".into(),
+                            Arc::new(crate::core::event_bus::EventBusController::new()),
+                            extension_runtime.clone(),
+                            &JsString::from(format!("/tmp/autocomplete-shadow-{index}")),
+                        )
+                        .await
+                        .unwrap(),
+                    );
+                }
+                let prompts = ["model", "alpha", "solo"]
+                    .into_iter()
+                    .map(|name| {
+                        let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
+                        crate::core::prompt_templates::PromptTemplate {
+                            name: name.into(),
+                            description: JsString::from(format!("{name} template")),
+                            argument_hint: None,
+                            content: "template".into(),
+                            source_info: crate::core::source_info::create_synthetic_source_info(
+                                &file_path,
+                                &crate::core::source_info::SyntheticSourceInfoOptions {
+                                    source: "test".into(),
+                                    scope: None,
+                                    origin: None,
+                                    base_dir: None,
+                                },
+                            ),
+                            file_path,
+                        }
+                    })
+                    .collect();
+                let loader = Arc::new(StaticResourceLoader {
+                    prompts: crate::core::resource_loader::LoadedPrompts {
+                        prompts,
+                        diagnostics: Vec::new(),
+                    },
+                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                        extensions,
+                        errors: Vec::new(),
+                        runtime: extension_runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+                mode.settings_mut(|settings| settings.set_quiet_startup(true));
+                let _events = start(&mode).await;
+                let provider = mode.create_base_autocomplete_provider();
+                let suggestions = |provider: Rc<dyn AutocompleteProvider>, query: &'static str| async move {
+                    let line = JsString::from(query);
+                    provider
+                        .get_suggestions(
+                            vec![line.clone()],
+                            0,
+                            line.len(),
+                            pi_tui::autocomplete::AutocompleteOptions {
+                                signal: Default::default(),
+                                force: true,
+                            },
+                        )
+                        .await
+                        .unwrap()
+                        .items
+                        .into_iter()
+                        .map(|item| item.value)
+                        .collect::<Vec<_>>()
+                };
+
+                let model = suggestions(Rc::clone(&provider), "/model").await;
+                assert_eq!(model.iter().filter(|name| *name == "model").count(), 1, "{model:?}");
+                assert!(model.iter().any(|name| name == "model:1"), "{model:?}");
+                assert!(model.iter().any(|name| name == "model:2"), "{model:?}");
+                let alpha = suggestions(Rc::clone(&provider), "/alpha").await;
+                assert_eq!(alpha.iter().filter(|name| *name == "alpha").count(), 1, "{alpha:?}");
+                assert_eq!(suggestions(provider, "/solo").await, [JsString::from("solo")]);
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
