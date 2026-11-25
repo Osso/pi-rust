@@ -50,6 +50,12 @@ VERIFIED: pinned `editorDialogs` keeps only the newest editor-slot dialog visibl
 
 VERIFIED: pinned `handleBashCommand` relies on the extension runner's error event, displays `Extension "<path>" error: <message>` and a trimmed stack, then returns without local Bash execution (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:6422–6430, 1493–1494, 2495–2507`). Rust now routes `ExtensionBindings.on_error` through the UI request queue, renders the same message and stack lines, and keeps the fail-closed return. `failed_user_bash_extension_is_reported_without_local_execution` passes 1/1: it asserts the visible message and stack, and verifies a temp marker file was not created. Log: `/tmp/pi-rust-repin2/interactive2/user-bash-extension-error-green.log`.
 
+## Re-pin 258073c32: rebind ordering and deferred renders
+
+VERIFIED: hunk 41 adds a source-session identity check after asynchronous extension binding. Rust's owner runtime orders rebind callbacks; `runtime_rebind_holds_gate_and_preserves_worker_owner_submission_order` compares the pinned behavior and passes 1/1 at `/tmp/pi-rust-repin2/interactive2/runtime-rebind-serialization.log`. INFERRED: serialized owner callbacks prevent an older rebind from completing after a newer session has replaced it.
+
+VERIFIED: hunks 73–74 schedule transcript-tail and partial-tool redraws through the deferred render path. Rust's `TuiExt::request_render(false)` coalesces requests before a scheduled render. INFERRED: this preserves the visible result while Rust invalidates the whole TUI instead of only the transcript-tail region; render-granularity equivalence is not claimed.
+
 ## Re-pin 258073c32: current tree filter after selection
 
 VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a row is selected and reuse it when the summary prompt is canceled. Rust now passes the selected `FilterMode` through the tree-selector callback and reopens with that mode. `native_audit_tree_filter_survives_summary_prompt_cancel` changes the filter to User only, selects an earlier entry, cancels the summary prompt, and checks the reopened selector still shows `[user]`; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/tree-filter-regression-green.log`. The tree component tests pass 10/10, the pinned component differential passes 1/1, and the tree-selector differential passes 5/5 with one private probe ignored; logs are under `/tmp/pi-rust-repin2/interactive2/tree-filter-*.log`.
