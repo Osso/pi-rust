@@ -1,5 +1,5 @@
 //! Unix JSONL server with the approved post-pin coalesced-frame drain fix.
-use super::protocol::{encode_message, error_response, parse_request_line};
+use super::protocol::{encode_message, error_response, parse_request_line, parse_rpc_client_message};
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json as json;
 use pi_js_compat::{
@@ -197,7 +197,7 @@ fn queue_stream_requests(
 ) {
     tokio::spawn(async move {
         while let Some(line) = queued.recv().await {
-            let result = match parse_request_line(&JsString::from(line)) {
+            let result = match parse_rpc_client_message(&JsString::from(line)) {
                 Ok(request) => stream.handle_request(request).await,
                 Err(error) => Err(error),
             };

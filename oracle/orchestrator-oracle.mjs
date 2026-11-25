@@ -36,6 +36,22 @@ switch (input.op) {
         output = { machine: storage.loadMachine(), instances: storage.loadInstances() };
         break;
     }
+    case "protocol_validation_matrix": {
+        const protocol = await load("ipc/protocol");
+        const capture = (parse, line) => {
+            try {
+                return { ok: true, value: parse(line) };
+            } catch (error) {
+                return { ok: false, error: error instanceof Error ? error.message : String(error) };
+            }
+        };
+        output = {
+            requests: input.cases.requests.map((line) => capture(protocol.parseRequestLine, line)),
+            responses: input.cases.responses.map((line) => capture(protocol.parseResponseLine, line)),
+            rpcClient: input.cases.rpcClient.map((line) => capture(protocol.parseRpcClientMessage, line)),
+        };
+        break;
+    }
     case "storage_validation_matrix": {
         const config = await load("config");
         const storage = await load("storage");

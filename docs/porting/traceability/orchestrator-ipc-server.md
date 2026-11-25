@@ -1,7 +1,7 @@
 # Orchestrator ipc-server
 
 Source: `packages/orchestrator/src/ipc/server.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/ipc/server.rs`.
-Status: **done** (realistic-input user-observable parity). [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **partial** pending current-pin stream ordering and split-UTF-8 proof. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -11,6 +11,10 @@ Status: **done** (realistic-input user-observable parity). [Q3 proof and native 
 | approved coalesced-frame post-pin fix | frozen stall pinned separately; byte-equal ordered/partial/coalesced matrix vs locked f11463802 delta: ipc |
 
 Approved delta: [f11463802 lock](../delta-lock.json), server SHA256 `392a5982cdd40ba6880bc314d8cbc077f8b5467874ef7f7cb77b682fc0fbfe5d`. Frozen source remains selected for the exact stall discrepancy assertion; only the explicit delta test sets `PI_APPROVED_DELTA=1`. Ordinary requests still close after one response.
+
+## Re-pin audit — 258073c32
+
+The RPC stream now uses the separate `parseRpcClientMessage` contract; native `queue_stream_requests` uses the matching parser. Blank initial lines and coalesced frames were already covered by the pinned/approved behavior. Current work remains for immediate parse-error output, extension-UI queue bypass, and split-UTF-8 decoding at the server boundary.
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 

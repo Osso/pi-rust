@@ -3,7 +3,7 @@ use crate::{
     config::{Config, VERSION},
     ipc::{
         client::send_ipc_request,
-        protocol::{encode_message, parse_request_line},
+        protocol::{encode_message, parse_rpc_client_message},
     },
 };
 use pi_js_compat::{
@@ -79,7 +79,11 @@ fn parse_instance_command(command: &JsString, args: &[JsString]) -> Result<CliAc
     }
     let mut request = json!({"type":command,"instanceId":id});
     if command == "rpc" {
-        request["command"] = parse_request_line(json.unwrap())?;
+        let rpc_command = parse_rpc_client_message(json.unwrap())?;
+        if rpc_command["type"] == json!("extension_ui_response") {
+            return Err("orchestrator rpc expects an RpcCommand; use rpc-stream for extension_ui_response".into());
+        }
+        request["command"] = rpc_command;
     }
     Ok(CliAction::Request(request))
 }
@@ -176,7 +180,7 @@ async fn rpc_stream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite +
             },
             result = stdin.read_until(b'\n', &mut input_line), if !ended => {
                 result.map_err(|error| pi_js_compat::node_fs::node_stream_error_record(&error, "read").message)?;
-                ended = forward_complete_line(&mut socket, &input_line).await?;
+                ended = forward_complete_line(&mut socket, &input_line, stderr).await?;
                 input_line.clear();
             }
         }
@@ -207,14 +211,27 @@ async fn connect_rpc_stream<E: AsyncWrite + Unpin>(
     Ok(socket)
 }
 
-async fn forward_complete_line(socket: &mut tokio::net::UnixStream, bytes: &[u8]) -> Result<bool, JsString> {
+async fn forward_complete_line<E: AsyncWrite + Unpin>(
+    socket: &mut tokio::net::UnixStream,
+    bytes: &[u8],
+    stderr: &mut E,
+) -> Result<bool, JsString> {
     if bytes.last() != Some(&b'\n') {
         return Ok(true);
     }
     let text = String::from_utf8_lossy(bytes);
     let line = pi_js_compat::string::js_trim(&text);
     if !line.is_empty() {
-        let request = parse_request_line(&JsString::from(line))?;
+        let request = match parse_rpc_client_message(&JsString::from(line)) {
+            Ok(request) => request,
+            Err(error) => {
+                stderr
+                    .write_all(encode_node_utf8(&js_format!("{}\n", error)).as_bytes())
+                    .await
+                    .map_err(|write_error| JsString::from(write_error.to_string()))?;
+                return Ok(false);
+            }
+        };
         socket
             .write_all(encode_node_utf8(&encode_message(&request)).as_bytes())
             .await
