@@ -14,7 +14,7 @@ use pi_coding_agent::{
 use pi_js_compat::js_json::JsString;
 use pi_tui::Component;
 use serde_json::{Value, json};
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Instant};
 
 #[test]
 fn selector_mutations_match_real_files_and_control_database() {
@@ -100,11 +100,23 @@ async fn native(request: &Value) -> Value {
         },
     );
     selector.load_current_sessions().await;
+    if request["populateAllCache"] == true {
+        for _ in 0..3 {
+            selector.handle_input(&JsString::from("\t"));
+            selector.poll(Instant::now());
+            selector.run_pending_action().await;
+        }
+    }
     let path = JsString::from(paths[0].as_str());
     if request["operation"] == "delete" {
         selector.delete_session(&path).await;
     } else {
         selector.archive_selected_session(&path).await;
+    }
+    if request["returnToAll"] == true {
+        selector.handle_input(&JsString::from("\t"));
+        selector.poll(Instant::now());
+        selector.run_pending_action().await;
     }
     let frames: Vec<_> = selector.render(90).iter().map(|s| s.units().to_vec()).collect();
     let files: Vec<_> = paths.iter().map(|p| Path::new(p).exists()).collect();
@@ -122,6 +134,62 @@ async fn native(request: &Value) -> Value {
         .collect();
     json!({"frames":frames,"events":events.borrow().clone(),"files":files,"metadata":metadata})
 }
+fn rendered_text(value: &Value) -> String {
+    let units: Vec<u16> = value["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|frame| frame.as_array().unwrap())
+        .map(|unit| u16::try_from(unit.as_u64().unwrap()).unwrap())
+        .collect();
+    String::from_utf16(&units).expect("rendered frames contain valid UTF-16")
+}
+
+#[tokio::test]
+async fn archive_failure_is_reported_without_rejecting() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("archive-failure");
+    let mut request = setup(&root, false, false);
+    request["operation"] = json!("archive");
+    request["withDb"] = json!(true);
+    let session_path = request["paths"][0].as_str().unwrap();
+    std::fs::remove_file(session_path).unwrap();
+
+    let actual = native(&request).await;
+
+    assert!(rendered_text(&actual).contains("Archive failed: Session file does not exist"));
+}
+
+#[tokio::test]
+async fn archiving_invalidates_the_all_scope_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("archive-cache");
+    let mut request = setup(&root, false, false);
+    request["operation"] = json!("archive");
+    request["withDb"] = json!(true);
+    request["populateAllCache"] = json!(true);
+    request["returnToAll"] = json!(true);
+
+    let actual = native(&request).await;
+    let loads = actual["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event[0] == "load")
+        .count();
+    let rendered = rendered_text(&actual);
+
+    assert_eq!(loads, 4, "Current refresh and All cache reload must both run");
+    assert!(
+        rendered.contains("child"),
+        "surviving session must remain visible: {rendered}"
+    );
+    assert!(
+        !rendered.contains("root"),
+        "archived session must leave All scope: {rendered}"
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "isolated child process"]
 async fn mutation_probe() {

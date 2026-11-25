@@ -224,10 +224,10 @@ async fn drive_fixture_import(
         .borrow_mut()
         .add_child(component(Text::new("pre-import status", 0, 0)));
     if case == "factory" {
-        let loader = mode.create_working_loader(pi_tui::LoaderIndicatorOptions {
+        let loader = mode.create_working_loader(Some(pi_tui::LoaderIndicatorOptions {
             frames: Some(Vec::new()),
             ..Default::default()
-        });
+        }));
         *mode.loading_animation.borrow_mut() = Some(loader.clone());
         mode.status_container.borrow_mut().add_child(loader);
     }

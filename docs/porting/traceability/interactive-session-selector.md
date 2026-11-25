@@ -38,13 +38,13 @@ All logs under `/tmp/pi-rust-repin-lossless-interactive/`.
 
 Isolated `differential_session_selector` HOME probes went RED in `session-selector-home-red.log`, now GREEN in `homedir-consumers-green.log`. Frozen :31–36 calls os.homedir(), not HOME||USERPROFILE. Native uses the [shared Node authority](node-os.md): missing HOME on POSIX uses the effective-UID passwd entry. Present-empty HOME remains distinct and prefixes every nonempty displayed path with `~` (DISCREPANCY preserved literally). Existing non-environment proofs above remain valid.
 
-## DISCREPANCY — empty-list navigation
+## Prior-pin discrepancy — empty-list navigation (resolved at 258073c32)
 
-Frozen Down/PageDown on an empty or pending list assigns selectedIndex=-1 (:638–647). `filterSessions` preserves it after sessions arrive (:410), so no selected row/Enter callback exists until Up/PageUp restores index0. Native formerly clamped0. `session-selector-empty-navigation-red.log` → `session-selector-full-green-attempt1.log` reproduces both keys and recovery; signed indexing now preserves the source behavior. Parent classified/preserved on 2026-10-22; no corrective delta.
+At 4f9e6f8a4, Down/PageDown on an empty or pending list assigns `selectedIndex = -1` (:638–647), and `filterSessions` preserves it after rows return (:410). Native matched that behavior. Pin 258073c32 now clamps the rebuilt selection to zero. `session_selector_restores_selection_after_empty_search_navigation` covers both Down and PageDown, then clears the search and confirms the restored row can be selected.
 
 ## DISCREPANCY — stale cache publication
 
-Frozen :991–1005 publishes a completed all-scope load to `allSessions` before checking its sequence. An older completion is suppressed on screen, but overwrites the cache and becomes visible after cycling away/back. Parent classified/preserved this literally on 2026-10-22. Double-Enter rename refreshes completed newest-first exercise the exact boundary; native matches. No corrective delta is introduced.
+Frozen :991–1005 publishes a completed all-scope load to `allSessions` before checking its sequence. An older completion is suppressed on screen, but overwrites the cache and becomes visible after cycling away/back. Parent classified/preserved this literally on 2026-10-22. Pin 258073c32 clears all scope caches after a mutation, but a late superseded load can still repopulate its cache before the sequence check. `constructor_progress_scope_concurrency_and_rename_match_frozen` exercises this boundary against the current pin; Rust matches.
 
 No other source discrepancy identified. Human text and callbacks remain JsString; OS paths use the existing shared Node boundaries. Progress is f64. No lossy projection or alternate delete/archive implementation remains in this module.
 
@@ -55,3 +55,9 @@ Characterization, no RED by design (main approval 2026-10-23): the old in-chain 
 Frozen `tui.ts:1895–1901` increments renderGeneration and clears rendering in finally. Rust's panic hook runs before unwinding; this ordering differs internally but is unobservable in this terminal crash path: `interactive-mode.ts:5207–5223` uncaughtCrash only unregisters signals, kills children, calls ui.stop and reports/exits; `tui.ts:931–959` stop reads timers/focus/previousLines/hardwareCursorRow, not rendering/generation; `terminal.ts:421–465` stop handles keyboard/stdin/raw state and :524–525 shows cursor. The rendering/generation readers at `tui.ts:1630,1700,1750,1760` are render-region paths, never called by this crash shutdown. No guard, deferred dispatch, or fallible Component/Container API was added.
 
 Carrier refactor: `shorten_path` → private `render_rows` now propagates NativeNodeError by Result; only SessionList Component::render calls shared `throw_native_uncaught`. The same PTY characterization remains GREEN (`session-selector-home-green.log`) after baseline test commit `e6cee584`. No TUI renderer/Component/Container change.
+
+## Re-pin 258073c32
+
+The selector now refuses to archive the active transcript and reports `Cannot archive the active session`. When a scope has no cache, it clears the list before starting the load, so keys cannot resume or delete a row from the previous scope. Successful rename, deletion, and archive invalidate all three scope caches before refresh; archive errors appear as `Archive failed: …` in the header instead of reaching the uncaught-error path. Selection is clamped to zero when filtering restores rows after an empty result.
+
+Behavioral proof: `session_selector_refuses_to_archive_the_active_session`, `session_selector_restores_selection_after_empty_search_navigation` (Down and PageDown), `clears_previous_scope_rows_while_next_scope_loads`, `archive_failure_is_reported_without_rejecting`, and `archiving_invalidates_the_all_scope_cache`. Current-pin differential proof: `constructor_progress_scope_concurrency_and_rename_match_frozen` and `selector_mutations_match_real_files_and_control_database` pass with Node v26.11.1 selected by the test sandbox. The differential target's other four active tests passed in its full run; its rename/cache case passed again after the cache invalidation fix.
