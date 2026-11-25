@@ -1930,6 +1930,11 @@ enum UiRequest {
         message: JsString,
         notify_type: Option<NotifyType>,
     },
+    ShowExtensionError {
+        extension_path: JsString,
+        error: JsString,
+        stack: Option<String>,
+    },
     RequestRender,
     RequestComponentRender(usize),
     RequestRenderForce,
@@ -4917,6 +4922,32 @@ impl InteractiveMode {
         }
     }
 
+    fn show_extension_error(&self, extension_path: &JsString, error: &JsString, stack: Option<&str>) {
+        let message = js_format!("Extension \"{}\" error: {}", extension_path, error);
+        self.chat_container.borrow_mut().add_child(component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Error, &message)),
+            1,
+            0,
+        )));
+        if let Some(stack) = stack {
+            let stack_lines: Vec<JsString> = stack
+                .split('\n')
+                .skip(1)
+                .map(|line| {
+                    let trimmed = pi_js_compat::string::js_trim(line);
+                    with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("  {}", trimmed)))
+                })
+                .collect();
+            let stack_text = JsString::join(stack_lines, "\n");
+            if !stack_text.is_empty() {
+                self.chat_container
+                    .borrow_mut()
+                    .add_child(component(Text::new(stack_text, 1, 0)));
+            }
+        }
+        self.ui.request_render();
+    }
+
     fn show_error(&self, message: impl Into<JsString>) {
         let message = message.into();
         self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
@@ -7638,7 +7669,16 @@ impl InteractiveMode {
                 shutdown_handler: Some(Arc::new(move || {
                     let _ = shutdown_sender.send(UiRequest::ShutdownRequested);
                 })),
-                on_error: None,
+                on_error: Some(Arc::new({
+                    let sender = sender.clone();
+                    move |error| {
+                        let _ = sender.send(UiRequest::ShowExtensionError {
+                            extension_path: error.extension_path.clone(),
+                            error: error.error.clone(),
+                            stack: error.stack.clone(),
+                        });
+                    }
+                })),
             })
             .await
             .map_err(CallbackError::from)?;
@@ -12055,6 +12095,11 @@ impl InteractiveMode {
                 Some(NotifyType::Warning) => self.show_warning(&message),
                 Some(NotifyType::Info) | None => self.show_status(&message),
             },
+            UiRequest::ShowExtensionError {
+                extension_path,
+                error,
+                stack,
+            } => self.show_extension_error(&extension_path, &error, stack.as_deref()),
             UiRequest::BashOutput(chunk) => self.append_bash_output(&chunk),
             UiRequest::ClipboardTempFilesSettled(cleanup_id) => {
                 self.cleanup_clipboard_temp_files_after_settled(cleanup_id);
@@ -21722,6 +21767,70 @@ mod ui_tests {
                     ])]
                 );
                 assert_eq!(mode.session().pending_message_count(), 0);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn failed_user_bash_extension_is_reported_without_local_execution() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let extension_runtime = crate::core::extensions::create_extension_runtime();
+                let factory: crate::core::extensions::ExtensionFactory = Arc::new(|api| {
+                    api.on_user_bash(
+                        |_: crate::core::extensions::types::UserBashEvent,
+                         _: crate::core::extensions::types::ExtensionContext| {
+                            Box::pin(async {
+                                Err(HandlerError::with_stack(
+                                    "fixture routing failure",
+                                    "Error: fixture routing failure\n    at user_bash\n    at extension",
+                                ))
+                            })
+                                as BoxFuture<
+                                    'static,
+                                    Result<Option<crate::core::extensions::types::UserBashEventResult>, HandlerError>,
+                                >
+                        },
+                    )
+                    .unwrap();
+                    Box::pin(async { Ok(()) })
+                });
+                let extension_path: JsString = "/tmp/failing-user-bash".into();
+                let extension = crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    extension_runtime.clone(),
+                    &extension_path,
+                )
+                .await
+                .unwrap();
+                let loader = Arc::new(StaticResourceLoader {
+                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                        extensions: vec![extension],
+                        errors: Vec::new(),
+                        runtime: extension_runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, _terminal, _faux, temp) = build_mode_with_loader(loader, None).await;
+                let _events = start(&mode).await;
+                mode.bind_extensions().await.unwrap();
+                let marker = temp.path().join("user-bash-must-not-run");
+                mode.handle_bash_command(format!("touch {}", marker.display()).into(), false)
+                    .await;
+                mode.handle_ui_requests().await;
+
+                let displayed = chat_text(&mode);
+                assert!(displayed.contains("Extension \"/tmp/failing-user-bash\" error: fixture routing failure"));
+                assert!(displayed.contains("  at user_bash"));
+                assert!(displayed.contains("  at extension"));
+                assert!(
+                    !displayed.contains("Error: fixture routing failure"),
+                    "stack first line is already shown"
+                );
+                assert!(!marker.exists(), "failed extension routing must not execute local Bash");
                 mode.stop().unwrap();
             })
             .await;
