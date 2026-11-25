@@ -135,12 +135,16 @@ fn control_help_and_argument_rejections_match_frozen_without_side_effects() {
 }
 
 #[test]
-fn signaling_an_exited_process_preserves_node_error_text() {
+fn signaling_pid_above_linux_pid_max_preserves_node_error_text() {
     struct NativeSignals;
     impl ControlCommandDependencies for NativeSignals {}
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    let pid = child.id();
-    assert!(child.wait().unwrap().success());
+    let pid_max = std::fs::read_to_string("/proc/sys/kernel/pid_max")
+        .expect("read Linux pid_max")
+        .trim()
+        .parse::<u32>()
+        .expect("parse Linux pid_max");
+    let pid = pid_max.checked_add(1).expect("pid_max leaves no higher positive pid");
+    assert!(pid <= i32::MAX as u32, "pid_max exceeds the positive pid_t range");
     let state = tempfile::tempdir().unwrap();
     let mut source = oracle::TsOracle::spawn(
         "control-command-oracle.ts",
