@@ -4,6 +4,8 @@ pub mod provider_normalize;
 use pi_ai::types::{AssistantMessageEvent, Context, Model, StopReason};
 use pi_js_compat::js_json::{JsString, parse_lossless};
 use std::io::{Read, Write};
+
+const LOW_SURROGATE: u16 = 0xdfff;
 fn serve_sse(events: &str) -> (String, std::thread::JoinHandle<()>) {
     serve_gated_sse(events, None)
 }
@@ -568,7 +570,7 @@ async fn completions_error_metadata_raw_is_human_text_not_scalar_metadata() {
         options.request.api_key.as_ref().unwrap(),
     );
     assert!(expected.contains(JsString::from("nested")));
-    assert_eq!(expected.units().last(), Some(&0xdfff));
+    assert_eq!(expected.units().last(), Some(&LOW_SURROGATE));
     assert_final_error(stream_for("openai-completions", &url, options), &expected).await;
     server.join().unwrap();
 }

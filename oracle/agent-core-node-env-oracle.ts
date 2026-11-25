@@ -5,16 +5,18 @@ import { readFile, readdir, rm, open } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 
 const FIFO_OPEN_READINESS_TIMEOUT_MS = 5_000;
+const FIFO_OPEN_WAIT_CHANNEL = "wait_for_partner";
+const FIFO_TASKS_PATH = "/proc/self/task";
 
 // The FIFO API has no open-ready hook; Linux reports this wait channel while open(2) is blocked.
 async function waitForBlockedFifoOpen(): Promise<void> {
 	const deadline = performance.now() + FIFO_OPEN_READINESS_TIMEOUT_MS;
 	while (performance.now() < deadline) {
-		const threadIds = await readdir("/proc/self/task");
+		const threadIds = await readdir(FIFO_TASKS_PATH);
 		for (const threadId of threadIds) {
 			try {
-				const waitChannel = await readFile(`/proc/self/task/${threadId}/wchan`, "utf8");
-				if (waitChannel.trim() === "wait_for_partner") return;
+				const waitChannel = await readFile(`${FIFO_TASKS_PATH}/${threadId}/wchan`, "utf8");
+				if (waitChannel.trim() === FIFO_OPEN_WAIT_CHANNEL) return;
 			} catch (error) {
 				if (!isMissingProcEntry(error)) throw error;
 			}

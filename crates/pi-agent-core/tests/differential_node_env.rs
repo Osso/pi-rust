@@ -9,6 +9,10 @@ use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue, to_value};
 use std::sync::Arc;
 
+const FIFO_OPEN_READINESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const FIFO_OPEN_WAIT_CHANNEL: &str = "wait_for_partner";
+const FIFO_TASKS_PATH: &str = "/proc/self/task";
+
 fn oracle() -> oracle::TsOracle {
     oracle::TsOracle::spawn(
         "agent-core-node-env-oracle.ts",
@@ -25,13 +29,13 @@ fn env(root: &str) -> Arc<NodeExecutionEnv> {
 
 // The FIFO API has no open-ready hook; Linux reports this wait channel while open(2) is blocked.
 fn fifo_writer_is_blocked_on_open() -> std::io::Result<bool> {
-    for thread in std::fs::read_dir("/proc/self/task")? {
+    for thread in std::fs::read_dir(FIFO_TASKS_PATH)? {
         let wait_channel = match std::fs::read_to_string(thread?.path().join("wchan")) {
             Ok(wait_channel) => wait_channel,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        if wait_channel.trim() == "wait_for_partner" {
+        if wait_channel.trim() == FIFO_OPEN_WAIT_CHANNEL {
             return Ok(true);
         }
     }
@@ -39,7 +43,7 @@ fn fifo_writer_is_blocked_on_open() -> std::io::Result<bool> {
 }
 
 async fn wait_for_blocked_fifo_open() {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + FIFO_OPEN_READINESS_TIMEOUT;
     loop {
         match fifo_writer_is_blocked_on_open() {
             Ok(true) => return,
