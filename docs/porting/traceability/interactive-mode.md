@@ -12,7 +12,7 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 ## Re-pin 258073c32: live child tool results
 
-Frozen interactive mode displays a child tool result when `tool_execution_end` arrives, before the parallel batch writes its results to the child transcript. The Rust child-session adapter now retains ended calls until a matching transcript `ToolResult` arrives and exposes both the retained calls and live event subscriptions. The selected-child view replays retained results after transcript rendering, queues live completions onto the UI thread, checks the selected agent ID, and unsubscribes when the view clears. `selected_live_child_view_replays_and_streams_finished_tool_results` covers an already-ended call, a live completion, and subscription cleanup; verification is pending.
+Frozen interactive mode displays a child tool result when `tool_execution_end` arrives, before the parallel batch writes its results to the child transcript. The Rust child-session adapter now retains ended calls until a matching transcript `ToolResult` arrives and exposes both the retained calls and live event subscriptions. The selected-child view replays retained results after transcript rendering, queues live completions onto the UI thread, checks the selected agent ID, and unsubscribes when the view clears. `selected_live_child_view_replays_and_streams_finished_tool_results` covers an already-ended call, a live completion, and subscription cleanup (1/1); `tracks_tool_ends_until_the_transcript_records_each_result` covers finished-map retention/removal (1/1). Logs: `/tmp/pi-rust-repin2/interactive2/live-child-view-test-expanded.log` and `finished-tool-map-test.log`.
 
 ## Whole-module closure (2026-10-25)
 
