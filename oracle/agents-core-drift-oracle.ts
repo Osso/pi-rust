@@ -79,10 +79,16 @@ async function main() {
 					store,
 					runtimeHandles: handles,
 					desktopNotifier: () => undefined,
-					createChildSession: async () => ({
-						messages: [],
-						prompt: () => completion.promise,
-					}),
+					createChildSession: async () => {
+						const messages: ReturnType<typeof fauxAssistantMessage>[] = [];
+						return {
+							messages,
+							prompt: async () => {
+								await completion.promise;
+								messages.push(fauxAssistantMessage("child report"));
+							},
+						};
+					},
 				},
 			);
 			const command = commands.get("bg");
