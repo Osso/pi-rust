@@ -159,7 +159,8 @@ fn openai_responses_compat_schema() -> Value {
         "properties": {
             "supportsDeveloperRole": {"type": "boolean"},
             "sendSessionIdHeader": {"type": "boolean"},
-            "supportsLongCacheRetention": {"type": "boolean"}
+            "supportsLongCacheRetention": {"type": "boolean"},
+            "openRouterRouting": openrouter_routing_schema()
         }
     })
 }

@@ -181,6 +181,78 @@ async fn isolated_provider_auth_matrix() {
     );
 }
 
+#[tokio::test]
+async fn auth_header_uses_the_environment_key_when_no_credential_is_stored() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("models.json");
+    std::fs::write(
+        &path,
+        serde_json::json!({"providers":{"openai":{"baseUrl":"https://proxy.invalid/v1","authHeader":true}}})
+            .to_string(),
+    )
+    .unwrap();
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "model-registry-oracle.ts",
+        "packages/coding-agent/src/core/model-registry.ts",
+        &[("OPENAI_API_KEY", "env-openai-key".into())],
+    );
+    let expected: JsValue = source.request(&js_json!({
+        "operation":"resolve_config",
+        "modelsPath":path.to_str().unwrap(),
+        "provider":"openai",
+        "model":"gpt-5.5",
+        "auth":{}
+    }));
+    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    assert_eq!(
+        expected["output"]["request"]["apiKey"],
+        JsValue::String("env-openai-key".into())
+    );
+    assert_eq!(
+        expected["output"]["request"]["headers"]["Authorization"],
+        JsValue::String("Bearer env-openai-key".into())
+    );
+
+    let output = env_probe::run_probe(
+        "isolated_environment_auth_header",
+        &[
+            ("PI_REGISTRY_OPENAI_MODELS", path.into_os_string()),
+            ("OPENAI_API_KEY", "env-openai-key".into()),
+        ],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let wire = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OPENAI_AUTH_RESULT:"))
+        .unwrap_or_else(|| {
+            panic!(
+                "native auth result missing: stdout={stdout} stderr={}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    let actual = js_json::parse_lossless(wire).unwrap();
+    assert_eq!(actual["apiKey"], JsValue::String("env-openai-key".into()));
+    assert_eq!(
+        actual["headers"]["Authorization"],
+        JsValue::String("Bearer env-openai-key".into())
+    );
+}
+
+#[tokio::test]
+#[ignore = "private environment auth-header entry"]
+async fn isolated_environment_auth_header() {
+    assert!(env_probe::in_probe(), "private fixture only");
+    let path = std::env::var_os("PI_REGISTRY_OPENAI_MODELS").unwrap();
+    let registry = ModelRegistry::create(
+        AuthStorage::in_memory(serde_json::Map::new()),
+        Some(pi_js_compat::node_fs::decode_node_path(&path)),
+    )
+    .unwrap();
+    let model = registry.find("openai", "gpt-5.5").unwrap();
+    let auth = auth_value(registry.get_api_key_and_headers(&model).await.unwrap());
+    println!("\nOPENAI_AUTH_RESULT:{}", js_json::stringify_lossless(&auth));
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

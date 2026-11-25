@@ -159,6 +159,7 @@ struct ProviderRequestConfig {
 }
 #[derive(Default)]
 struct RegistryState {
+    catalog_models: Vec<Model>,
     models: Vec<Model>,
     pool_models: Vec<Model>,
     pool_configs: PoolConfigs,
@@ -247,19 +248,7 @@ impl ModelRegistry {
         (!errors.is_empty()).then(|| JsString::join(errors, "\n"))
     }
     pub fn get_all(&self) -> Vec<Model> {
-        let state = lock(&self.state);
-        let mut models: Vec<_> = state
-            .models
-            .iter()
-            .filter(|model| {
-                model.provider != "pool"
-                    && !state.disabled_providers.contains(&model.provider)
-                    && !is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
-            })
-            .cloned()
-            .collect();
-        models.extend(state.pool_models.iter().cloned());
-        models
+        lock(&self.state).models.clone()
     }
     pub fn is_model_disabled(&self, provider: &str, id: &str) -> bool {
         let state = lock(&self.state);
@@ -271,7 +260,7 @@ impl ModelRegistry {
             return false;
         }
         let id = id.to_lowercase();
-        state.models.iter().any(|model| {
+        state.catalog_models.iter().any(|model| {
             model.id.to_lowercase() == id && is_model_disabled_in(&state.disabled_models, &model.provider, &model.id)
         })
     }
@@ -683,7 +672,7 @@ impl ModelRegistry {
                 models = oauth.modify_models(models, &credential)?;
             }
         }
-        lock(&self.state).models = models;
+        lock(&self.state).catalog_models = models;
         self.rebuild_pools();
         Ok(())
     }
@@ -691,7 +680,7 @@ impl ModelRegistry {
         let (models, pool_configs) = {
             let state = lock(&self.state);
             let models = state
-                .models
+                .catalog_models
                 .iter()
                 .filter(|model| {
                     model.provider != "pool"
@@ -704,6 +693,8 @@ impl ModelRegistry {
         };
         let (pool_models, errors) = self.model_pools.configure(&pool_configs, &models);
         let mut state = lock(&self.state);
+        state.models = models;
+        state.models.extend(pool_models.iter().cloned());
         state.pool_models = pool_models;
         state.pool_error = (!errors.is_empty()).then(|| JsString::join(errors, "\n"));
     }
@@ -813,8 +804,9 @@ impl ModelRegistry {
             );
         }
         if let Some(models) = config.models.as_ref().filter(|models| !models.is_empty()) {
-            state.models.retain(|model| model.provider != provider);
+            state.catalog_models.retain(|model| model.provider != provider);
             for model in models {
+                let registered = create_registered_model(provider, model, config)?;
                 let headers = model.headers.as_ref().map(|headers| {
                     headers
                         .iter()
@@ -822,7 +814,7 @@ impl ModelRegistry {
                         .collect()
                 });
                 store_typed_model_headers(&mut state, provider, &model.id, headers);
-                state.models.push(create_registered_model(provider, model, config));
+                state.catalog_models.push(registered);
             }
             let Some(modify) = config.oauth.as_ref().and_then(|oauth| oauth.modify_models.as_ref()) else {
                 return Ok(());
@@ -832,14 +824,14 @@ impl ModelRegistry {
             };
             // Frozen957 keeps the newly installed models visible during reentry.
             // Owned callback arguments follow the approved value-copy boundary.
-            let models = state.models.clone();
+            let models = state.catalog_models.clone();
             drop(state);
             let models = modify(models, &credential)?;
-            lock(&self.state).models = models;
+            lock(&self.state).catalog_models = models;
         } else if config.base_url.as_ref().is_some_and(|url| !url.is_empty()) || config.headers.is_some() {
             // Frozen960 gates on truthiness; an empty URL only applies when
             // a present headers object enters this branch, then966 uses ??.
-            for model in &mut state.models {
+            for model in &mut state.catalog_models {
                 if model.provider == provider
                     && let Some(url) = &config.base_url
                 {
@@ -948,7 +940,11 @@ fn is_model_disabled_in(disabled_models: &IndexMap<String, Vec<JsString>>, provi
         .any(|pattern| minimatch(id.clone(), pattern.replace("/", "\0"), &options))
 }
 
-fn create_registered_model(provider: &str, input: &ProviderModelInput, config: &ProviderConfigInput) -> Model {
+fn create_registered_model(
+    provider: &str,
+    input: &ProviderModelInput,
+    config: &ProviderConfigInput,
+) -> Result<Model, CallbackError> {
     // Frozen933 uses || for api,941 uses ?? for endpoint,936-950 builds a new
     // Model rather than cloning the registration input's additional fields.
     let api = input
@@ -956,16 +952,29 @@ fn create_registered_model(provider: &str, input: &ProviderModelInput, config: &
         .as_deref()
         .filter(|api| !api.is_empty())
         .or(config.api.as_deref())
-        .expect("validated api");
-    Model {
+        .unwrap_or_default();
+    let base_url = input
+        .base_url
+        .clone()
+        .or_else(|| config.base_url.clone())
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| {
+            CallbackError::new(js_format!(
+                "Provider {}: \"baseUrl\" is required when defining models.",
+                provider
+            ))
+        })?;
+    let compat = input
+        .compat
+        .as_ref()
+        .map(|value| ModelCompat::parse(api, value.clone()).map_err(|error| CallbackError::new(error.to_string())))
+        .transpose()?;
+    Ok(Model {
         id: input.id.clone(),
         name: input.name.clone(),
         api: api.into(),
         provider: provider.into(),
-        base_url: input
-            .base_url
-            .clone()
-            .unwrap_or_else(|| config.base_url.clone().expect("validated baseUrl")),
+        base_url,
         reasoning: input.reasoning,
         thinking_level_map: input.thinking_level_map.clone(),
         input: input.input.clone(),
@@ -974,12 +983,9 @@ fn create_registered_model(provider: &str, input: &ProviderModelInput, config: &
         max_tokens: input.max_tokens,
         auto_compaction_threshold: None,
         headers: None,
-        compat: input
-            .compat
-            .as_ref()
-            .map(|value| ModelCompat::parse(api, value.clone()).expect("validated compatibility object")),
+        compat,
         properties: Default::default(),
-    }
+    })
 }
 
 fn validate_cached_compat(model: &JsValue) -> Result<(), String> {
@@ -1232,7 +1238,7 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
                     .is_none_or(|value| value.is_empty())
             {
                 return Err(js_format!(
-                    "Provider {}: must specify \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".",
+                    "Provider {}: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".",
                     provider
                 ));
             }

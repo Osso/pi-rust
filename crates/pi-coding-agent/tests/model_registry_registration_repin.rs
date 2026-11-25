@@ -2,8 +2,13 @@ use crate::shared_oracle as oracle;
 
 use pi_ai::types::{CompatFields, Model};
 use pi_coding_agent::core::auth_storage::AuthStorage;
-use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput, ProviderModelInput};
-use pi_js_compat::{js_json, js_json::JsValue};
+use pi_coding_agent::core::model_registry::{
+    ModelRegistry, ProviderConfigInput, ProviderModelInput, ResolvedRequestAuth,
+};
+use pi_js_compat::{
+    js_json,
+    js_json::{JsString, JsValue},
+};
 use serde_json::Value;
 
 const PROVIDER: &str = "registry-model-input";
@@ -184,6 +189,8 @@ async fn dynamic_validation_order_and_empty_model_guards_match_frozen() {
     model_api["api"] = JsValue::String("registry-validation-api".into());
     let mut second = definition.clone();
     second["id"] = JsValue::String("second".into());
+    let mut empty_model_url = definition.clone();
+    empty_model_url["baseUrl"] = JsValue::String("".into());
     let cases = vec![
         ("stream-missing-api", js_json!({}), true),
         ("stream-empty-api", js_json!({"api":""}), true),
@@ -216,6 +223,11 @@ async fn dynamic_validation_order_and_empty_model_guards_match_frozen() {
         (
             "empty-provider-api-model-fallback",
             js_json!({"api":"","baseUrl":"https://fixture.invalid","apiKey":"fixture","models":[model_api]}),
+            false,
+        ),
+        (
+            "empty-model-url",
+            js_json!({"api":"registry-validation-api","baseUrl":"https://fixture.invalid","apiKey":"fixture","models":[empty_model_url]}),
             false,
         ),
         (
@@ -256,6 +268,41 @@ async fn dynamic_validation_order_and_empty_model_guards_match_frozen() {
         registry.unregister_provider("registry-validation").unwrap();
         assert_eq!(actual, response["output"], "{name}");
     }
+}
+
+#[tokio::test]
+async fn headers_only_update_keeps_the_registered_api_key() {
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    registry
+        .register_provider(
+            PROVIDER,
+            ProviderConfigInput {
+                api: Some("openai-completions".into()),
+                base_url: Some("https://provider.invalid".into()),
+                api_key: Some("fixture-key".into()),
+                models: Some(vec![js_json::from_value(&model_definition()).unwrap()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    registry
+        .register_provider(
+            PROVIDER,
+            ProviderConfigInput {
+                headers: Some([("x-proxy".to_owned(), "enabled".into())].into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let model = registry.find(PROVIDER, "one").unwrap();
+    assert!(registry.get_available().unwrap().contains(&model));
+    let ResolvedRequestAuth::Ok { api_key, headers, .. } = registry.get_api_key_and_headers(&model).await.unwrap()
+    else {
+        panic!("merged registration must retain request auth");
+    };
+    assert_eq!(api_key.as_ref(), Some(&JsString::from("fixture-key")));
+    assert_eq!(headers.unwrap().get("x-proxy"), Some(&Some(JsString::from("enabled"))));
 }
 
 // Shared support is compiled once per integration target.

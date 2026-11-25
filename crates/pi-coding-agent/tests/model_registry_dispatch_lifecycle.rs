@@ -236,7 +236,7 @@ async fn raw_simple_dispatch_and_upsert_refresh_unregister_match_frozen() {
     let expected = &response["output"];
     assert_eq!(expected["unknownNoop"], js_json!({"api":true,"oauth":true}));
     assert_eq!(expected["states"][3]["outside"], js_json!({"api":false,"oauth":false}));
-    assert_eq!(expected["states"][1]["key"], JsValue::Null);
+    assert_eq!(expected["states"][1]["key"], JsValue::String("config-key".into()));
     assert_eq!(expected["states"][3]["key"], JsValue::String("config-key".into()));
     assert_eq!(expected["fetchCount"], js_json!(0));
     assert_eq!(expected["calls"].as_array().unwrap().len(), 6);
