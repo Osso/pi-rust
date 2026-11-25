@@ -3,6 +3,8 @@
 
 Usage: python3 scripts/test-sandbox.py -- COMMAND [ARG ...]
 PI_TEST_SANDBOX_DIR selects an explicit private writable proof directory.
+PI_TEST_NODE_DIR selects a Node distribution root (containing bin/node) that
+oracles use instead of the host node, e.g. the version pinned by the source locks.
 Otherwise logs/state are retained in a fresh pi-test-* directory under TMPDIR.
 """
 
@@ -109,9 +111,20 @@ def find_required_test_tools():
     return tools
 
 
-def private_environment(state, test_tools):
+def selected_node_directory():
+    value = os.environ.get("PI_TEST_NODE_DIR")
+    if not value:
+        return None
+    directory = Path(value).absolute()
+    if not (directory / "bin/node").is_file():
+        raise RuntimeError(f"PI_TEST_NODE_DIR has no bin/node: {directory}")
+    return directory
+
+
+def private_environment(state, test_tools, node_directory=None):
     tool_directories = [str(tool.parent) for tool in test_tools]
-    path_entries = [*tool_directories, "/usr/bin", "/bin", "/home/osso/.local/bin"]
+    node_entries = [str(node_directory / "bin")] if node_directory else []
+    path_entries = [*node_entries, *tool_directories, "/usr/bin", "/bin", "/home/osso/.local/bin"]
     environment = {
         "PATH": os.pathsep.join(path_entries),
         "HOME": str(state / "home"),
@@ -136,6 +149,7 @@ def private_environment(state, test_tools):
         "RUST_BACKTRACE",
         "RUST_TEST_THREADS",
         "PI_OFFLINE",
+        "PI_TEST_NODE_DIR",
         "CARGO_MANIFEST_DIR",
         "CARGO_TARGET_DIR",
         "LLVM_PROFILE_FILE",
@@ -205,7 +219,8 @@ def launch(command):
     if state in [Path("/"), Path("/tmp"), Path.home()]:
         raise RuntimeError("PI_TEST_SANDBOX_DIR must be a private test directory")
     test_tools = find_required_test_tools()
-    environment = private_environment(state, test_tools)
+    node_directory = selected_node_directory()
+    environment = private_environment(state, test_tools, node_directory)
     if selected:
         environment["PI_TEST_SANDBOX_DIR"] = str(state)
     if parent_tmp != Path("/tmp"):
@@ -264,7 +279,8 @@ def launch(command):
         "--proc",
         "/proc",
     ]
-    for source in dict.fromkeys([*reference_inputs(), *pyrun_inputs(), *test_tools]):
+    node_inputs = [node_directory] if node_directory else []
+    for source in dict.fromkeys([*reference_inputs(), *pyrun_inputs(), *test_tools, *node_inputs]):
         bind(arguments, source)
     # Parent-created literal fixture files and sockets must survive nested guards.
     # Never expose the host's entire /tmp; the initial guard supplies private TMPDIR.

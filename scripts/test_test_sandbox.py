@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,10 +19,10 @@ SPEC.loader.exec_module(SANDBOX)
 
 
 class SandboxTests(unittest.TestCase):
-    def run_guard(self, command):
+    def run_guard(self, command, env=None):
         result = subprocess.run(
             [sys.executable, str(GUARD), "--", *command],
-            cwd=ROOT, capture_output=True, text=True, timeout=60,
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
@@ -40,6 +41,29 @@ class SandboxTests(unittest.TestCase):
         commit = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
         return {"deltas": [{"checkout": str(checkout), "commit": commit,
                             "modules": {"resident.ts": hashlib.sha256(module.read_bytes()).hexdigest()}}]}
+
+    def test_selected_node_directory_is_first_on_guard_path(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            node = Path(directory) / "bin/node"
+            node.parent.mkdir()
+            node.write_text("#!/bin/sh\necho pinned-node\n")
+            node.chmod(0o755)
+            probe = "import subprocess; print(subprocess.check_output(['node'], text=True).strip())"
+            output = self.run_guard(
+                ["/usr/bin/python3", "-c", probe],
+                env={**os.environ, "PI_TEST_NODE_DIR": directory},
+            )
+            self.assertEqual(output.strip(), "pinned-node")
+
+    def test_selected_node_directory_without_node_fails_explicitly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [sys.executable, str(GUARD), "--", "/usr/bin/true"],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+                env={**os.environ, "PI_TEST_NODE_DIR": directory},
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("PI_TEST_NODE_DIR has no bin/node", result.stderr)
 
     def test_node_modules_symlink_exposes_only_its_dependency_root(self):
         with tempfile.TemporaryDirectory() as directory:
