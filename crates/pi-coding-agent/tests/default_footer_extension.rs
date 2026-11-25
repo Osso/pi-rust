@@ -7,17 +7,18 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_agent_core::harness::ThinkingLevel;
 use pi_coding_agent::bundled_extensions::default_footer::{
-    DefaultFooterAgentLifecycleCounts, DefaultFooterComponentInput, count_default_footer_agents,
-    create_default_footer_component, default_footer_extension,
+    DefaultFooterAgentLifecycleCounts, DefaultFooterComponentInput, PullRequest, PullRequestChecks, PullRequestState,
+    count_default_footer_agents, create_default_footer_component, default_footer_extension,
 };
 use pi_coding_agent::core::extensions::create_extension_runtime;
 use pi_coding_agent::core::extensions::types::{
     ContextUsage, ExtensionEvent, ExtensionUiComponent, ExtensionUiFooterContext, ExtensionUiTui,
-    ExtensionUiTuiBackend, SessionStartEvent, SessionStartReason,
+    ExtensionUiTuiBackend, MessageEndEvent, MessageUpdateEvent, SessionStartEvent, SessionStartReason,
 };
 use pi_coding_agent::core::footer_data_provider::{FooterDataProvider, FooterSessionOverride, GitBranchRunner};
 use pi_coding_agent::core::multi_agent_store::{
@@ -26,9 +27,23 @@ use pi_coding_agent::core::multi_agent_store::{
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::modes::interactive::theme::{ThemeColor, current_theme_if_initialized};
 use pi_coding_agent::utils::ansi::strip_ansi;
+use pi_tui::terminal_image::hyperlink;
 use pi_tui::utils::visible_width;
 
 struct StubGit;
+
+struct FixedGit(Option<JsString>);
+
+impl GitBranchRunner for FixedGit {
+    fn resolve_sync(&self, _repo_dir: &JsString) -> Option<JsString> {
+        self.0.clone()
+    }
+
+    fn resolve_async(&self, _repo_dir: &JsString) -> pi_ai::request::BoxFuture<'static, Option<JsString>> {
+        let branch = self.0.clone();
+        Box::pin(async move { branch })
+    }
+}
 
 impl GitBranchRunner for StubGit {
     fn resolve_sync(&self, _repo_dir: &JsString) -> Option<JsString> {
@@ -143,6 +158,8 @@ fn component(
         footer_data: Arc::clone(&fixture.footer_data),
         get_agent_counts: Some(Arc::new(move || counts)),
         get_selected_agent: None,
+        get_pull_request: None,
+        get_reply_speed: None,
         theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
     })
 }
@@ -169,15 +186,14 @@ async fn renders_stats_without_cache_or_auto_fields() {
     );
     let lines = footer.render(160);
     let stats = strip_ansi(&lines[1]);
-    assert!(
-        stats.contains("agents 6 in 412k out 33k cost $9.39 ctx 60.9%/272k"),
-        "{stats:?}"
-    );
+    assert!(stats.contains("agents 6 cost $9.39 ctx 60.9%/272k"), "{stats:?}");
+    assert!(!stats.contains("in 412k"));
+    assert!(!stats.contains("out 33k"));
     assert!(!stats.contains("R13M"));
     assert!(!stats.contains("CH99.6%"));
     assert!(!stats.contains("auto"));
     let theme = current_theme_if_initialized().expect("theme");
-    assert!(lines[1].contains(theme.fg(ThemeColor::Dim, "in 412k")));
+    assert!(!lines[1].contains(theme.fg(ThemeColor::Dim, "in 412k")));
     assert!(lines[1].contains(&js_format!(
         "{}60.9%{}",
         theme.fg(ThemeColor::Dim, "ctx "),
@@ -253,6 +269,319 @@ async fn narrow_footer_truncates_but_keeps_agent_count() {
     let line = &footer.render(24)[1];
     assert!(visible_width(line) <= 24);
     assert!(strip_ansi(line).contains("agents 6"));
+}
+
+#[tokio::test]
+async fn shows_pull_request_between_branch_and_session_name() {
+    let mut session = SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session");
+    session
+        .set_session_name(Some(&JsString::from("deploy check")), None)
+        .expect("set session name");
+    let fixture = fixture(session, None, Some(test_model(false))).await;
+    let pull_request = PullRequest {
+        number: 41_208,
+        url: "https://github.com/earendil-works/pi/pull/41208".into(),
+        state: PullRequestState::Open,
+        checks: PullRequestChecks {
+            passed: 4,
+            running: 1,
+            failed: 0,
+        },
+    };
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: Arc::clone(&fixture.footer_data),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: Some(Arc::new(move || Some(pull_request.clone()))),
+        get_reply_speed: None,
+        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+    });
+    let line = &footer.render(160)[0];
+    assert!(line.contains(hyperlink("#41208", "https://github.com/earendil-works/pi/pull/41208")));
+    assert_eq!(
+        strip_ansi(line),
+        JsString::from("/tmp/project (main) #41208 ✓ 4 ○ 1 • deploy check")
+    );
+}
+
+#[tokio::test]
+async fn pull_request_colors_states_and_omits_zero_check_groups() {
+    let fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(test_model(false))).await;
+    let theme = current_theme_if_initialized().expect("theme");
+    let url = "https://github.com/earendil-works/pi/pull/41208";
+    let closed = PullRequest {
+        number: 41_208,
+        url: url.into(),
+        state: PullRequestState::Closed,
+        checks: PullRequestChecks {
+            passed: 0,
+            running: 0,
+            failed: 2,
+        },
+    };
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: Arc::clone(&fixture.footer_data),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: Some(Arc::new(move || Some(closed.clone()))),
+        get_reply_speed: None,
+        theme: Arc::clone(&theme),
+    });
+    let line = &footer.render(160)[0];
+    assert!(line.contains(theme.fg(ThemeColor::Error, hyperlink("#41208", url))));
+    assert!(line.contains(theme.fg(ThemeColor::Error, "✗ 2")));
+    assert!(!line.contains("✓"));
+    assert!(!line.contains("○"));
+
+    let merged = PullRequest {
+        number: 41_208,
+        url: url.into(),
+        state: PullRequestState::Merged,
+        checks: PullRequestChecks {
+            passed: 4,
+            running: 0,
+            failed: 0,
+        },
+    };
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: Arc::clone(&fixture.footer_data),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: Some(Arc::new(move || Some(merged.clone()))),
+        get_reply_speed: None,
+        theme: Arc::clone(&theme),
+    });
+    let line = &footer.render(160)[0];
+    assert!(line.contains(theme.fg(ThemeColor::Accent, hyperlink("#41208", url))));
+    assert!(line.contains(theme.fg(ThemeColor::Success, "✓ 4")));
+    assert!(!line.contains("○"));
+    assert!(!line.contains("✗"));
+}
+
+#[tokio::test]
+async fn hides_pull_request_without_a_branch_or_on_detached_head() {
+    for (branch, expected) in [
+        (None, "/tmp/project"),
+        (Some(JsString::from("detached")), "/tmp/project (detached)"),
+    ] {
+        let mut fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(test_model(false))).await;
+        let repo = tempfile::tempdir().expect("temporary repository");
+        if branch.is_some() {
+            std::fs::create_dir_all(repo.path().join(".git")).expect("git dir");
+            std::fs::write(repo.path().join(".git/HEAD"), "abcdef1234567890\n").expect("detached HEAD");
+        }
+        fixture.footer_data = Arc::new(FooterDataProvider::with_git_runner(
+            JsString::from(repo.path().to_str().expect("fixture path must be UTF-8")),
+            Arc::new(FixedGit(branch.clone())),
+        ));
+        let footer = create_default_footer_component(DefaultFooterComponentInput {
+            ctx: fixture.harness.context(),
+            footer_data: Arc::clone(&fixture.footer_data),
+            get_agent_counts: None,
+            get_selected_agent: None,
+            get_pull_request: Some(Arc::new(|| {
+                Some(PullRequest {
+                    number: 41_208,
+                    url: "https://github.com/earendil-works/pi/pull/41208".into(),
+                    state: PullRequestState::Open,
+                    checks: PullRequestChecks {
+                        passed: 4,
+                        running: 1,
+                        failed: 0,
+                    },
+                })
+            })),
+            get_reply_speed: None,
+            theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        });
+        let line = strip_ansi(&footer.render(160)[0]);
+        assert_eq!(line, JsString::from(expected));
+    }
+}
+
+#[tokio::test]
+async fn hides_pull_request_for_session_override() {
+    let fixture = fixture(session_with_usage(0.0, 0.0, 0.0), None, Some(test_model(false))).await;
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: Arc::clone(&fixture.footer_data),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: Some(Arc::new(|| {
+            Some(PullRequest {
+                number: 41_208,
+                url: "https://github.com/earendil-works/pi/pull/41208".into(),
+                state: PullRequestState::Open,
+                checks: PullRequestChecks {
+                    passed: 4,
+                    running: 1,
+                    failed: 0,
+                },
+            })
+        })),
+        get_reply_speed: None,
+        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+    });
+    fixture.footer_data.set_session_override(FooterSessionOverride {
+        cwd: JsString::from("/tmp/child"),
+        session_manager: None,
+        model: Some(test_model(false)),
+        thinking_level: JsString::from("off"),
+        context_usage: None,
+    });
+
+    let line = strip_ansi(&footer.render(160)[0]);
+    assert_eq!(line, JsString::from("/tmp/child"));
+}
+
+#[tokio::test]
+async fn reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session() {
+    let fixture = fixture(
+        session_with_usage(0.0, 0.0, 0.0),
+        Some(ContextUsage {
+            tokens: None,
+            context_window: 272_000.0,
+            percent: Some(60.9),
+        }),
+        Some(test_model(false)),
+    )
+    .await;
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: fixture.harness.context(),
+        footer_data: Arc::clone(&fixture.footer_data),
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: None,
+        get_reply_speed: Some(Arc::new(|| Some(42.4))),
+        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+    });
+    let stats = strip_ansi(&footer.render(160)[1]);
+    assert!(stats.contains("42 tok/s"), "{stats:?}");
+
+    fixture.footer_data.set_session_override(FooterSessionOverride {
+        cwd: "/tmp/child".into(),
+        session_manager: None,
+        model: Some(test_model(false)),
+        thinking_level: "off".into(),
+        context_usage: Some(pi_coding_agent::core::footer_data_provider::ContextUsage {
+            tokens: None,
+            context_window: 100_000.0,
+            percent: Some(25.0),
+        }),
+    });
+    let child_stats = strip_ansi(&footer.render(160)[1]);
+    assert!(!child_stats.contains("tok/s"), "{child_stats:?}");
+}
+
+#[tokio::test]
+async fn drops_provider_prefix_before_truncating_the_left_stats_line() {
+    let model = test_model(false);
+    let provider = model.provider.clone();
+    let model_id = model.id.clone();
+    let fixture = fixture(
+        session_with_usage(0.0, 0.0, 9.389),
+        Some(ContextUsage {
+            tokens: None,
+            context_window: 272_000.0,
+            percent: Some(60.9),
+        }),
+        Some(model),
+    )
+    .await;
+    fixture.footer_data.set_available_provider_count(2.0);
+    let footer = component(&fixture, None);
+    let wide = strip_ansi(&footer.render(60)[1]);
+    assert!(
+        wide.to_utf8()
+            .expect("UTF-8 stats")
+            .contains(&format!("({provider}) {model_id}"))
+    );
+    assert!(wide.contains("cost $9.39 ctx 60.9%/272k"));
+
+    let narrow = strip_ansi(&footer.render(38)[1]);
+    assert!(narrow.contains("cost $9.39 ctx 60.9%/272k"));
+    assert!(narrow.contains(&model_id));
+    assert!(
+        !narrow
+            .to_utf8()
+            .expect("UTF-8 stats")
+            .contains(&format!("({provider})"))
+    );
+    assert!(visible_width(&narrow) <= 38);
+}
+
+#[tokio::test]
+async fn cached_cost_tracks_appends_and_branch_moves_in_a_large_session() {
+    let session = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session"),
+    ));
+    {
+        let mut session = session.lock().unwrap();
+        for _ in 0..20_000 {
+            session
+                .append_message(pi_agent_core::agent::AgentMessage::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Text(JsString::from("continue")),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 0.0,
+                }))
+                .expect("append user message");
+            session
+                .append_message(assistant_message(10.0, 1.0, 0.01))
+                .expect("append initial reply");
+        }
+    }
+    let branch_point = session.lock().unwrap().get_leaf_id().cloned().expect("branch point");
+    let runtime = create_extension_runtime();
+    let mut options = HarnessOptions::new("/tmp/project");
+    options.session_manager = Arc::clone(&session);
+    options.context_usage = Some(ContextUsage {
+        tokens: None,
+        context_window: 272_000.0,
+        percent: Some(60.9),
+    });
+    options.model = Some(test_model(false));
+    let harness = Harness::new(Vec::new(), runtime, options).await;
+    let footer_data = Arc::new(FooterDataProvider::with_git_runner(
+        JsString::from(git_fixture_dir().to_str().expect("fixture path must be UTF-8")),
+        Arc::new(StubGit),
+    ));
+    let footer = create_default_footer_component(DefaultFooterComponentInput {
+        ctx: harness.context(),
+        footer_data,
+        get_agent_counts: None,
+        get_selected_agent: None,
+        get_pull_request: None,
+        get_reply_speed: None,
+        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+    });
+    let stats = || strip_ansi(&footer.render(200)[1]);
+
+    assert!(stats().contains("cost $200.00"));
+    let started = Instant::now();
+    for _ in 0..100 {
+        stats();
+    }
+    assert!(started.elapsed() < Duration::from_millis(100));
+
+    session
+        .lock()
+        .unwrap()
+        .append_message(assistant_message(5_000.0, 2_000.0, 1.0))
+        .expect("append second reply");
+    assert!(stats().contains("cost $201.00"));
+
+    let mut session = session.lock().unwrap();
+    session.branch(&branch_point).expect("move to branch point");
+    session
+        .append_message(assistant_message(1_000.0, 0.0, 0.5))
+        .expect("append branch reply");
+    drop(session);
+    assert!(stats().contains("cost $201.50"));
 }
 
 #[tokio::test]
@@ -417,7 +746,8 @@ async fn pwd_line_uses_override_and_restores_main_session() {
         "{child_output:?}"
     );
     assert!(!child_output.contains("/tmp/child (main)"));
-    assert!(child_output.contains("in 23 out 19 cost $2.00 ctx 25.0%/100k"));
+    assert!(child_output.contains("cost $2.00 ctx 25.0%/100k"));
+    assert!(!child_output.contains("in 23 out 19"));
     assert!(child_output.contains("reasoner • effort high"));
 
     fixture.footer_data.clear_session_override();
@@ -538,6 +868,8 @@ async fn selected_agent_shows_slot_and_state() {
                 },
             )
         })),
+        get_pull_request: None,
+        get_reply_speed: None,
         theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
     });
     let line = strip_ansi(&footer.render(160)[1]);
@@ -565,6 +897,24 @@ async fn extension_registers_default_footer_factory_on_session_start() {
     });
     harness.runner.emit(&mut event).await;
 
+    let update_message = assistant_message(0.0, 0.0, 0.0);
+    let partial = match &update_message {
+        pi_agent_core::AgentMessage::Assistant(partial) => partial.as_ref().clone(),
+        _ => panic!("assistant update expected"),
+    };
+    let mut update_event = ExtensionEvent::MessageUpdate(Box::new(MessageUpdateEvent {
+        message: update_message,
+        assistant_message_event: pi_ai::types::AssistantMessageEvent::Start { partial },
+    }));
+    harness.runner.emit(&mut update_event).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    harness
+        .runner
+        .emit_message_end(MessageEndEvent {
+            message: assistant_message(0.0, 100.0, 0.0),
+        })
+        .await;
+
     let factory = harness
         .ui
         .footer_factories
@@ -586,6 +936,7 @@ async fn extension_registers_default_footer_factory_on_session_start() {
     });
     let line = strip_ansi(&component.render(160)[1]);
     assert!(line.contains("reasoner • effort high"), "{line:?}");
+    assert!(line.contains("tok/s"), "{line:?}");
 }
 
 #[path = "support/footer_callable_source.rs"]

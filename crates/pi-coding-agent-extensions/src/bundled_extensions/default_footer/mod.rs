@@ -2,23 +2,33 @@
 //! (`packages/coding-agent/extensions/default-footer/src/index.ts`).
 
 use pi_ai::request::CallbackError;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pi_js_compat::{js_format, js_json::JsString, number::to_fixed};
 use pi_tui::utils::{truncate_to_width_with, visible_width};
 
 use crate::core::extensions::types::{
     BoxFuture, ExtensionApi, ExtensionContext, ExtensionUiComponent, ExtensionUiFooterContext,
-    ExtensionUiFooterFactory, HandlerError,
+    ExtensionUiFooterFactory, HandlerError, MessageEndEvent, MessageEndEventResult, MessageUpdateEvent,
 };
 use crate::core::footer_data_provider::{BranchChangeSubscription, FooterDataProvider, FooterSessionOverride};
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle, lifecycle_name,
 };
-use crate::core::session_manager::KnownSessionEntry;
+use crate::core::readonly_session_manager::ReadonlySessionManager;
+use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
 use crate::modes::interactive::components::footer::{format_cwd_for_footer, format_tokens};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::footer_status::{format_extension_status_text_lines, sanitize_footer_status_text};
+
+mod pull_request;
+mod pull_request_status;
+mod reply_speed;
+
+use pull_request::format_pull_request;
+pub use pull_request::{PullRequest, PullRequestChecks, PullRequestState};
+use pull_request_status::{GithubCliPullRequestReader, PullRequestStatus};
+use reply_speed::ReplySpeed;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DefaultFooterAgentLifecycleCounts {
@@ -44,6 +54,8 @@ pub struct DefaultFooterComponentInput {
     pub footer_data: Arc<FooterDataProvider>,
     pub get_agent_counts: Option<Arc<dyn Fn() -> Option<DefaultFooterAgentLifecycleCounts> + Send + Sync>>,
     pub get_selected_agent: Option<Arc<dyn Fn() -> Option<DefaultFooterSelectedAgent> + Send + Sync>>,
+    pub get_pull_request: Option<Arc<dyn Fn() -> Option<PullRequest> + Send + Sync>>,
+    pub get_reply_speed: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
     pub theme: Arc<Theme>,
 }
 
@@ -144,76 +156,109 @@ pub fn count_default_footer_agents(store: &MultiAgentStore) -> DefaultFooterAgen
         })
 }
 
+#[derive(Debug, Clone, Copy, Default)]
 struct SessionUsage {
-    input: f64,
-    output: f64,
     cost: f64,
 }
 
-fn session_usage(session: &FooterSessionOverride) -> SessionUsage {
-    let mut usage = SessionUsage {
-        input: 0.0,
-        output: 0.0,
-        cost: 0.0,
-    };
-    let Some(session_manager) = session.session_manager.as_ref() else {
+#[derive(Default)]
+struct SessionUsageCache {
+    session_id: Option<JsString>,
+    leaf_id: Option<JsString>,
+    usage: Option<SessionUsage>,
+}
+
+const MAX_INCREMENTAL_USAGE_ENTRIES: usize = 256;
+
+fn add_entry_usage(usage: SessionUsage, entry: &SessionEntry) -> SessionUsage {
+    let known = entry.known();
+    let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
         return usage;
     };
-    let entries = session_manager.get_entries();
-    for entry in entries {
-        let known = entry.known();
-        let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
-            continue;
-        };
-        let pi_agent_core::agent::AgentMessage::Assistant(assistant) = message.message.as_ref() else {
-            continue;
-        };
-        usage.input += assistant.usage.input;
-        usage.output += assistant.usage.output;
-        usage.cost += assistant.usage.cost.total;
+    let pi_agent_core::agent::AgentMessage::Assistant(assistant) = message.message.as_ref() else {
+        return usage;
+    };
+    SessionUsage {
+        cost: usage.cost + assistant.usage.cost.total,
     }
+}
+
+fn usage_since_leaf(
+    session_manager: &ReadonlySessionManager,
+    from_leaf_id: Option<&JsString>,
+    usage: SessionUsage,
+) -> Option<SessionUsage> {
+    let mut id = session_manager.get_leaf_id();
+    let mut pending = Vec::new();
+    for _ in 0..MAX_INCREMENTAL_USAGE_ENTRIES {
+        if id.as_ref() == from_leaf_id {
+            return Some(pending.iter().rev().fold(usage, add_entry_usage));
+        }
+        let entry_id = id.as_ref()?;
+        let entry = session_manager.get_entry(entry_id);
+        id = entry.as_ref().and_then(|entry| entry.parent_id().cloned());
+        let entry = entry?;
+        pending.push(entry);
+    }
+    None
+}
+
+fn session_usage(session: &FooterSessionOverride, cache: &mut SessionUsageCache) -> SessionUsage {
+    let Some(session_manager) = session.session_manager.as_ref() else {
+        return SessionUsage::default();
+    };
+    let session_id = session_manager.get_session_id();
+    let leaf_id = session_manager.get_leaf_id();
+    let same_session = cache.session_id.as_ref() == Some(&session_id);
+    if same_session
+        && cache.leaf_id == leaf_id
+        && let Some(usage) = cache.usage
+    {
+        return usage;
+    }
+    let incremental = same_session
+        .then(|| {
+            cache
+                .usage
+                .and_then(|usage| usage_since_leaf(session_manager, cache.leaf_id.as_ref(), usage))
+        })
+        .flatten();
+    let usage = incremental.unwrap_or_else(|| {
+        session_manager
+            .get_entries()
+            .iter()
+            .fold(SessionUsage::default(), add_entry_usage)
+    });
+    cache.session_id = Some(session_id);
+    cache.leaf_id = leaf_id;
+    cache.usage = Some(usage);
     usage
 }
 
-fn format_stats(input: &DefaultFooterComponentInput) -> Result<JsString, HandlerError> {
+fn format_stats(input: &DefaultFooterComponentInput, cache: &mut SessionUsageCache) -> Result<JsString, HandlerError> {
     let session = footer_session(input)?;
-    let usage = session_usage(&session);
+    let usage = session_usage(&session, cache);
     let executable_name = input.footer_data.get_executable_name();
     let selected_agent = format_selected_agent(input.get_selected_agent.as_ref().and_then(|get| get()));
+    let reply_speed = if input.footer_data.get_session_override().is_some() {
+        None
+    } else {
+        input.get_reply_speed.as_ref().and_then(|get| get())
+    };
     let mut parts = vec![
         executable_name.map(|name| input.theme.fg(ThemeColor::Dim, js_format!("[{}]", name))),
         selected_agent.map(|agent| input.theme.fg(ThemeColor::Dim, &agent)),
         format_agent_counts(input.get_agent_counts.as_ref().and_then(|get| get())),
+        reply_speed.map(|speed| input.theme.fg(ThemeColor::Dim, format!("{} tok/s", speed.round()))),
     ];
-    parts.extend(usage_parts(input, &usage));
-    parts.push(Some(format_context_usage(&session, &input.theme)));
-
-    Ok(JsString::join(parts.into_iter().flatten(), " "))
-}
-
-fn usage_parts(input: &DefaultFooterComponentInput, usage: &SessionUsage) -> Vec<Option<JsString>> {
-    let mut parts = Vec::new();
-    if usage.input > 0.0 {
-        parts.push(Some(
-            input
-                .theme
-                .fg(ThemeColor::Dim, format!("in {}", format_tokens(usage.input))),
-        ));
-    }
-    if usage.output > 0.0 {
-        parts.push(Some(
-            input
-                .theme
-                .fg(ThemeColor::Dim, format!("out {}", format_tokens(usage.output))),
-        ));
-    }
     if let Some(cost) = format_cost(usage.cost) {
         parts.push(Some(input.theme.fg(ThemeColor::Dim, &cost)));
     }
-    parts
+    parts.push(Some(format_context_usage(&session, &input.theme)));
+    Ok(JsString::join(parts.into_iter().flatten(), " "))
 }
 
-fn format_right_side(input: &DefaultFooterComponentInput) -> Result<JsString, HandlerError> {
+fn format_right_side(input: &DefaultFooterComponentInput, include_provider: bool) -> Result<JsString, HandlerError> {
     let session = footer_session(input)?;
     let model_name = session
         .model
@@ -225,7 +270,7 @@ fn format_right_side(input: &DefaultFooterComponentInput) -> Result<JsString, Ha
         Some(model) if model.reasoning => js_format!(" • effort {}", session.thinking_level),
         _ => JsString::default(),
     };
-    if input.footer_data.get_available_provider_count() > 1.0 && session.model.is_some() {
+    if include_provider && input.footer_data.get_available_provider_count() > 1.0 && session.model.is_some() {
         let provider = session
             .model
             .as_ref()
@@ -240,9 +285,19 @@ fn truncate(text: &JsString, width: usize, ellipsis: &JsString) -> JsString {
     truncate_to_width_with(text, width, ellipsis, false)
 }
 
-fn format_stats_line(input: &DefaultFooterComponentInput, width: usize) -> Result<JsString, HandlerError> {
-    let mut left = format_stats(input)?;
-    let right = input.theme.fg(ThemeColor::Dim, &format_right_side(input)?);
+fn format_stats_line(
+    input: &DefaultFooterComponentInput,
+    width: usize,
+    usage_cache: &Mutex<SessionUsageCache>,
+) -> Result<JsString, HandlerError> {
+    let mut left = {
+        let mut cache = usage_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        format_stats(input, &mut cache)?
+    };
+    let mut right = input.theme.fg(ThemeColor::Dim, &format_right_side(input, true)?);
+    if visible_width(&left) + 2 + visible_width(&right) > width {
+        right = input.theme.fg(ThemeColor::Dim, &format_right_side(input, false)?);
+    }
     if visible_width(&left) + 2 + visible_width(&right) > width {
         let max_left = width.saturating_sub(visible_width(&right) + 2);
         left = truncate(&left, max_left, &input.theme.fg(ThemeColor::Dim, "..."));
@@ -254,27 +309,37 @@ fn format_stats_line(input: &DefaultFooterComponentInput, width: usize) -> Resul
     Ok(truncate(&line, width, &input.theme.fg(ThemeColor::Dim, "...")))
 }
 
+fn branch_can_have_pull_request(branch: &JsString) -> bool {
+    branch.to_utf8().is_ok_and(|branch| branch != "detached")
+}
+
 fn format_pwd_line(input: &DefaultFooterComponentInput, width: usize) -> Result<JsString, HandlerError> {
     let session = footer_session(input)?;
-    let mut pwd = format_cwd_for_footer(&session.cwd, home_directory().as_ref());
+    let theme = &input.theme;
+    let pwd = format_cwd_for_footer(&session.cwd, home_directory().as_ref());
     let branch = if input.footer_data.get_session_override().is_some() {
         None
     } else {
         input.footer_data.get_git_branch()
     };
-    if let Some(branch) = branch {
-        pwd = js_format!("{} ({})", pwd, branch);
+    let branch_line = branch
+        .as_ref()
+        .filter(|branch| !branch.is_empty())
+        .map(|branch| js_format!("{} ({})", pwd, branch))
+        .unwrap_or(pwd);
+    let mut parts = vec![theme.fg(ThemeColor::Dim, &branch_line)];
+    if branch.as_ref().is_some_and(branch_can_have_pull_request)
+        && let Some(pull_request) = input.get_pull_request.as_ref().and_then(|get| get())
+    {
+        parts.push(format_pull_request(&pull_request, theme));
     }
     if let Some(session_manager) = session.session_manager.as_ref()
         && let Some(session_name) = session_manager.get_session_name()
     {
-        pwd = js_format!("{} • {}", pwd, session_name);
+        parts.push(theme.fg(ThemeColor::Dim, js_format!("• {}", session_name)));
     }
-    Ok(truncate(
-        &input.theme.fg(ThemeColor::Dim, &pwd),
-        width,
-        &input.theme.fg(ThemeColor::Dim, "..."),
-    ))
+    let line = JsString::join(parts, " ");
+    Ok(truncate(&line, width, &theme.fg(ThemeColor::Dim, "...")))
 }
 
 fn selected_agent_slot_index(store: &MultiAgentStore, selected_agent: &AgentSnapshot) -> Option<i64> {
@@ -312,15 +377,19 @@ fn extension_status_lines(input: &DefaultFooterComponentInput, width: usize) -> 
 
 pub struct DefaultFooterComponent {
     input: DefaultFooterComponentInput,
-    subscriptions: std::sync::Mutex<Vec<BranchChangeSubscription>>,
+    usage_cache: Mutex<SessionUsageCache>,
+    pull_request_status: Option<Arc<PullRequestStatus>>,
+    subscriptions: Mutex<Vec<BranchChangeSubscription>>,
 }
 
 impl DefaultFooterComponent {
-    fn new(input: DefaultFooterComponentInput) -> Self {
+    fn new(input: DefaultFooterComponentInput, pull_request_status: Option<Arc<PullRequestStatus>>) -> Self {
         let subscription = input.footer_data.on_branch_change(|| Ok(()));
         Self {
             input,
-            subscriptions: std::sync::Mutex::new(vec![subscription]),
+            usage_cache: Mutex::new(SessionUsageCache::default()),
+            pull_request_status,
+            subscriptions: Mutex::new(vec![subscription]),
         }
     }
 
@@ -334,7 +403,7 @@ impl DefaultFooterComponent {
     pub fn render_checked(&self, width: usize) -> Result<Vec<JsString>, CallbackError> {
         let mut lines = vec![
             format_pwd_line(&self.input, width)?,
-            format_stats_line(&self.input, width)?,
+            format_stats_line(&self.input, width, &self.usage_cache)?,
         ];
         lines.extend(extension_status_lines(&self.input, width)?);
         Ok(lines)
@@ -348,6 +417,9 @@ impl ExtensionUiComponent for DefaultFooterComponent {
     }
 
     fn dispose(&self) {
+        if let Some(status) = &self.pull_request_status {
+            status.dispose();
+        }
         self.subscriptions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -356,14 +428,29 @@ impl ExtensionUiComponent for DefaultFooterComponent {
 }
 
 pub fn create_default_footer_component(input: DefaultFooterComponentInput) -> DefaultFooterComponent {
-    DefaultFooterComponent::new(input)
+    DefaultFooterComponent::new(input, None)
 }
 
-fn build_footer_factory(ctx: ExtensionContext, store: Option<Arc<MultiAgentStore>>) -> ExtensionUiFooterFactory {
+fn build_footer_factory(
+    ctx: ExtensionContext,
+    cwd: JsString,
+    store: Option<Arc<MultiAgentStore>>,
+    reply_speed: Arc<Mutex<ReplySpeed>>,
+) -> ExtensionUiFooterFactory {
     Arc::new(
         move |footer: ExtensionUiFooterContext| -> Box<dyn ExtensionUiComponent> {
+            let branch_data = footer.footer_data.clone();
+            let status_tui = footer.tui.clone();
+            let pull_request_status = Arc::new(PullRequestStatus::new(
+                cwd.clone(),
+                Arc::new(move || branch_data.get_git_branch()),
+                Arc::new(move || status_tui.request_render()),
+                Arc::new(GithubCliPullRequestReader::default()),
+            ));
+            let branch_status = Arc::clone(&pull_request_status);
             let tui = footer.tui.clone();
             let unsubscribe = footer.footer_data.on_branch_change(move || {
+                branch_status.branch_changed();
                 tui.request_render();
                 Ok(())
             });
@@ -377,14 +464,31 @@ fn build_footer_factory(ctx: ExtensionContext, store: Option<Arc<MultiAgentStore
                 Arc::new(move || selected_agent_for_footer(&store))
                     as Arc<dyn Fn() -> Option<DefaultFooterSelectedAgent> + Send + Sync>
             });
-            let component = create_default_footer_component(DefaultFooterComponentInput {
-                ctx: ctx.clone(),
-                footer_data: Arc::new(footer.footer_data.clone()),
-                get_agent_counts,
-                get_selected_agent,
-                theme: Arc::clone(&footer.theme),
-            });
+            let component = DefaultFooterComponent::new(
+                DefaultFooterComponentInput {
+                    ctx: ctx.clone(),
+                    footer_data: Arc::new(footer.footer_data.clone()),
+                    get_agent_counts,
+                    get_selected_agent,
+                    get_pull_request: {
+                        let status = Arc::clone(&pull_request_status);
+                        Some(Arc::new(move || status.get()))
+                    },
+                    get_reply_speed: {
+                        let reply_speed = Arc::clone(&reply_speed);
+                        Some(Arc::new(move || {
+                            reply_speed
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .get()
+                        }))
+                    },
+                    theme: Arc::clone(&footer.theme),
+                },
+                Some(Arc::clone(&pull_request_status)),
+            );
             component.add_branch_change_subscription(unsubscribe);
+            pull_request_status.start();
             Box::new(component)
         },
     )
@@ -428,18 +532,61 @@ fn register_background_compaction_status(pi: &ExtensionApi) -> Result<(), Handle
     Ok(())
 }
 
+fn record_reply_update(
+    reply_speed: Arc<Mutex<ReplySpeed>>,
+    event: MessageUpdateEvent,
+) -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+    let now = pi_js_compat::date::js_now_millis();
+    Box::pin(async move {
+        reply_speed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_update(&event.message, now);
+        Ok(None)
+    })
+}
+
+fn record_reply_end(
+    reply_speed: Arc<Mutex<ReplySpeed>>,
+    event: MessageEndEvent,
+    ctx: ExtensionContext,
+) -> BoxFuture<'static, Result<Option<MessageEndEventResult>, HandlerError>> {
+    let now = pi_js_compat::date::js_now_millis();
+    Box::pin(async move {
+        let changed = reply_speed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_end(&event.message, now);
+        if changed {
+            ctx.ui()?.request_render();
+        }
+        Ok(None)
+    })
+}
+
+fn register_reply_speed(pi: &ExtensionApi, reply_speed: Arc<Mutex<ReplySpeed>>) -> Result<(), HandlerError> {
+    let update_speed = Arc::clone(&reply_speed);
+    pi.on_message_update(move |event, _ctx| record_reply_update(Arc::clone(&update_speed), event))?;
+    pi.on_message_end(move |event, ctx| record_reply_end(Arc::clone(&reply_speed), event, ctx))?;
+    Ok(())
+}
+
 pub fn default_footer_extension(
     pi: &ExtensionApi,
     options: &DefaultFooterExtensionOptions,
 ) -> Result<(), HandlerError> {
     let store = options.multi_agent_store.clone();
+    let reply_speed = Arc::new(Mutex::new(ReplySpeed::default()));
     register_background_compaction_status(pi)?;
+    register_reply_speed(pi, Arc::clone(&reply_speed))?;
     pi.on_session_start(
         move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let store = store.clone();
+            let reply_speed = Arc::clone(&reply_speed);
             Box::pin(async move {
                 set_background_compaction_status(&ctx, None)?;
-                let factory = build_footer_factory(ctx.clone(), store);
+                let cwd = ctx.cwd()?;
+                let factory = build_footer_factory(ctx.clone(), cwd, store, reply_speed);
                 ctx.ui()?.set_default_footer(Some(factory));
                 Ok(None)
             })
