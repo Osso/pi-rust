@@ -19680,6 +19680,12 @@ mod ui_tests {
             .run_until(async {
                 let (mode, terminal, _, _temp) = build_mode().await;
                 let _events = start(&mode).await;
+                let lifecycle_events = Rc::new(RefCell::new(Vec::new()));
+                let observed_events = Rc::clone(&lifecycle_events);
+                terminal.borrow_mut().lifecycle_observer = Some(Rc::new(move |event| {
+                    observed_events.borrow_mut().push(event);
+                    Ok(())
+                }));
                 let tui = mode.extension_factory_context().tui;
                 mode.set_extension_header(Some(Arc::new(|_| {
                     Ok(crate::core::extensions::types::ExtensionUiHeader {
@@ -19700,20 +19706,32 @@ mod ui_tests {
                 );
                 terminal.borrow_mut().writes.clear();
                 tui.stop().unwrap();
-                assert!(
-                    JsString::join(&terminal.borrow().writes, "").contains("\x1b[?1004l"),
-                    "stop must release before returning"
+                assert_eq!(
+                    *lifecycle_events.borrow(),
+                    vec!["stop"],
+                    "stop must finish before returning"
                 );
+                lifecycle_events.borrow_mut().clear();
                 terminal.borrow_mut().writes.clear();
                 tui.start().unwrap();
-                assert!(
-                    JsString::join(&terminal.borrow().writes, "").contains("\x1b[?1004h"),
-                    "start must reacquire before returning"
+                assert_eq!(
+                    *lifecycle_events.borrow(),
+                    vec!["start"],
+                    "start must finish before returning"
                 );
+                lifecycle_events.borrow_mut().clear();
+                terminal.borrow_mut().writes.clear();
                 tui.stop().unwrap();
+                assert_eq!(*lifecycle_events.borrow(), vec!["stop"]);
+                lifecycle_events.borrow_mut().clear();
                 let error = TerminalRawModeError::new(true, "fixture raw-mode failure");
                 terminal.borrow_mut().start_error = Some(error.clone());
                 let actual = tui.start().unwrap_err();
+                assert_eq!(
+                    *lifecycle_events.borrow(),
+                    vec!["start"],
+                    "failed start must reach the terminal"
+                );
                 assert_eq!(actual.thrown_value(), CallbackError::from(error.clone()).thrown_value());
                 assert!(
                     actual
