@@ -7,7 +7,9 @@ Source: `packages/coding-agent/src/config.ts`, immutable `258073c32c31095f6c887f
 **VERIFIED (pinned source diff):** pin `258073c32` removes `getModelsPath`, `getToolsDir`, `getPromptsDir`, and `getDebugLogPath`; the matching Rust exports and probe/test fields are removed.
 **INFERRED (required regex capture):** the two pnpm `match[1] ?? ""` additions are type-only because the capture group always participates after a match; Rust's existing `Option` handling already distinguishes match from no match.
 
-Status: **partial pending current-pin focused config tests**. Historical `4f9e6f8a4` proofs below remain baseline evidence; compiler/lint milestone gates remain separate.
+**VERIFIED (pinned Node v26.11.1 + Rust):** focused targets pass: `config_paths` 11/11, `differential_config` 3/3, `differential_config_error_boundaries` 1/1, `differential_config_lossless_package` 1/1, and `differential_config_install_paths` 1/1; five isolated child-entry tests are ignored. Logs are under `/tmp/pi-rust-repin2/cli/logs/`.
+
+Status: **done within the explicit runtime mapping and typed-input contract below**. Historical `4f9e6f8a4` proofs below remain baseline evidence; compiler/lint milestone gates remain separate.
 
 ## Symbol and branch map
 
