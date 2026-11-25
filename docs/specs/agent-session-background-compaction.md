@@ -6,7 +6,7 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 
 ### Speculative generation
 
-- [ ] Start only when a current-model tool-use result reaches the configured background threshold, remains below foreground compaction, and no background or foreground compaction blocks it.
+- [x] Start only when a current-model tool-use result reaches the configured background threshold, remains below foreground compaction, and no background or foreground compaction blocks it.
 - [x] After a tool result crosses the background threshold but stays below the foreground threshold, start generation before the next provider request.
 - [x] Let the foreground request continue while a `background_compaction_start` handler is pending; run its synchronous prefix before the next provider request.
 - [x] Use `backgroundStartTokens` when set; otherwise use 70% of the context window.
@@ -30,13 +30,12 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: retryable failure and local cooldown behavior.
-- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: lifecycle events, cancellation, disabled local generation, configured start-token threshold, stale-summary rejection, cache installation, and extension results.
+- `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: lifecycle events, cancellation, disabled local generation, configured start-token threshold, stale-summary rejection, cache installation, extension results, and one pool-member overflow compaction/retry.
 - `crates/pi-coding-agent/tests/agent_session.rs`: large tool-result start timing and idle-compaction scheduling/rechecks.
 
 ## Known gaps (current cycle)
 
-- [ ] Pool-member idle eligibility and pool-overflow behavior remain open in the transferred model-registry lane.
-- [ ] Independent lane acceptance remains open.
+- [ ] Independent lane acceptance remains open; parent owns the integrated acceptance gate.
 
 ## Out of scope
 

@@ -305,6 +305,187 @@ fn force_include_restores_an_excluded_file() {
 }
 
 #[test]
+fn auto_discovery_force_excludes_win_over_force_includes_and_globs() {
+    let fixture = Fixture::new();
+    for name in ["alpha.ts", "beta.ts", "gamma.ts"] {
+        fixture.write_agent(&format!("extensions/{name}"), "x");
+    }
+    let settings = FakeSettings::new(
+        PackageSettingsSnapshot {
+            extensions: vec![
+                "!extensions/*.ts".into(),
+                "+extensions/beta.ts".into(),
+                "-extensions/beta.ts".into(),
+                "+extensions/gamma.ts".into(),
+            ],
+            ..PackageSettingsSnapshot::default()
+        },
+        Default::default(),
+        false,
+    );
+    let manager = fixture.manager(settings);
+
+    let resolved = futures_block(manager.resolve(None)).unwrap();
+    let enabled = enabled_paths(&resolved.extensions);
+    assert_eq!(enabled.len(), 1, "{enabled:?}");
+    assert!(ends_with(&enabled[0], "extensions/gamma.ts"));
+    for name in ["alpha.ts", "beta.ts"] {
+        assert!(
+            resolved
+                .extensions
+                .iter()
+                .any(|resource| ends_with(&resource.path, &format!("extensions/{name}")) && !resource.enabled)
+        );
+    }
+}
+
+#[test]
+fn package_filters_cannot_enable_manifest_omitted_or_empty_resource_types() {
+    let fixture = Fixture::new();
+    let none = fixture.agent_dir.join("manifest-none");
+    fs::create_dir_all(none.join("extensions")).unwrap();
+    fs::write(none.join("extensions/hidden.ts"), "x").unwrap();
+    fs::write(
+        none.join("package.json"),
+        json!({"name":"manifest-none","pi":{"extensions":[]}}).to_string(),
+    )
+    .unwrap();
+    let none_filter = PackageFilter {
+        source: "./manifest-none".into(),
+        extensions: Some(vec!["**/*.ts".into()]),
+        ..PackageFilter::default()
+    };
+    let manager = fixture.manager(FakeSettings::new(
+        snapshot(vec![PackageSource::Filter(Box::new(none_filter))]),
+        Default::default(),
+        false,
+    ));
+    let resolved = futures_block(manager.resolve(None)).unwrap();
+    assert!(!resolved.extensions.iter().any(|resource| resource.enabled));
+
+    let skills_only = fixture.agent_dir.join("skills-only");
+    fs::create_dir_all(skills_only.join("skills/example")).unwrap();
+    fs::create_dir_all(skills_only.join("extensions")).unwrap();
+    fs::write(
+        skills_only.join("skills/example/SKILL.md"),
+        "---\nname: example\ndescription: Example\n---\n",
+    )
+    .unwrap();
+    fs::write(skills_only.join("extensions/undeclared.ts"), "x").unwrap();
+    fs::write(
+        skills_only.join("package.json"),
+        json!({"name":"skills-only","pi":{"skills":["skills"]}}).to_string(),
+    )
+    .unwrap();
+    for filter in [
+        None,
+        Some(PackageFilter {
+            source: "./skills-only".into(),
+            skills: Some(Vec::new()),
+            ..PackageFilter::default()
+        }),
+        Some(PackageFilter {
+            source: "./skills-only".into(),
+            extensions: Some(vec!["**/*.ts".into()]),
+            ..PackageFilter::default()
+        }),
+    ] {
+        let package = filter.map_or_else(
+            || PackageSource::Name("./skills-only".into()),
+            |filter| PackageSource::Filter(Box::new(filter)),
+        );
+        let manager = fixture.manager(FakeSettings::new(snapshot(vec![package]), Default::default(), false));
+        let resolved = futures_block(manager.resolve(None)).unwrap();
+        assert!(
+            !resolved
+                .extensions
+                .iter()
+                .any(|resource| ends_with(&resource.path, "extensions/undeclared.ts") && resource.enabled)
+        );
+    }
+}
+
+#[test]
+fn single_file_local_extensions_respect_empty_and_exclusion_filters() {
+    let fixture = Fixture::new();
+    fixture.write_agent("single.ts", "export default 1;");
+    for (extensions, enabled) in [
+        (Some(Vec::new()), false),
+        (Some(vec!["!single.ts".into()]), false),
+        (None, true),
+    ] {
+        let source = PackageSource::Filter(Box::new(PackageFilter {
+            source: "./single.ts".into(),
+            extensions,
+            ..PackageFilter::default()
+        }));
+        let manager = fixture.manager(FakeSettings::new(snapshot(vec![source]), Default::default(), false));
+        let resolved = futures_block(manager.resolve(None)).unwrap();
+        assert_eq!(resolved.extensions.len(), 1);
+        assert_eq!(resolved.extensions[0].enabled, enabled);
+    }
+}
+
+#[test]
+fn npm_updates_skip_an_installed_version_newer_than_the_registry() {
+    let fixture = Fixture::new();
+    fixture.write_agent(
+        "npm/node_modules/newer-pkg/package.json",
+        "{\"name\":\"newer-pkg\",\"version\":\"2.0.0\"}",
+    );
+    let log = fixture.temp.path().join("npm.log");
+    let npm = write_fake_npm(
+        &fixture.temp.path().join("bin"),
+        "npm",
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> "{}"
+if [ "$1" = "view" ]; then printf '"1.9.0"'; fi
+exit 0
+"#,
+            log.display()
+        ),
+    );
+    let manager = fixture.manager(
+        FakeSettings::new(
+            snapshot(vec![PackageSource::Name("npm:newer-pkg".into())]),
+            Default::default(),
+            false,
+        )
+        .with_npm_command(vec![npm.into()]),
+    );
+
+    futures_block(manager.update(None)).unwrap();
+    assert!(futures_block(manager.check_for_available_updates()).unwrap().is_empty());
+    let invocations = fs::read_to_string(log).unwrap();
+    assert!(invocations.lines().any(|line| line == "view newer-pkg version --json"));
+    assert!(!invocations.lines().any(|line| line.starts_with("install ")));
+}
+
+#[test]
+fn uppercase_url_schemes_replace_and_remove_the_same_git_source() {
+    let fixture = Fixture::new();
+    let settings = Arc::new(FakeSettings::new(Default::default(), Default::default(), false));
+    let manager = fixture.manager_with(settings.clone());
+    manager
+        .add_source_to_settings(&"https://github.com/user/repo".into(), false)
+        .unwrap();
+    manager
+        .add_source_to_settings(&"HTTPS://github.com/user/repo".into(), false)
+        .unwrap();
+    assert_eq!(
+        settings.global_settings().packages,
+        vec![PackageSource::Name("HTTPS://github.com/user/repo".into())]
+    );
+    assert!(
+        manager
+            .remove_source_from_settings(&"HTTPS://github.com/user/repo".into(), false)
+            .unwrap()
+    );
+    assert!(settings.global_settings().packages.is_empty());
+}
+
+#[test]
 fn manifest_globs_and_overrides_control_package_resources() {
     let fixture = Fixture::new();
     let package_dir = fixture.agent_dir.join("pkg");

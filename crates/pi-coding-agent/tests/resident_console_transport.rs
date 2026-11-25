@@ -204,7 +204,7 @@ async fn rejects_non_object_attach_responses() {
         let mut reader = BufReader::new(read_half);
         let mut request = String::new();
         reader.read_line(&mut request).await.unwrap();
-        write_half.write_all(b"[]\n").await.unwrap();
+        write_half.write_all(b"null\n").await.unwrap();
     });
 
     let error = match ResidentConsoleClient::<Value, Value>::connect(&path, ResidentConsoleService::Architect).await {
@@ -231,7 +231,7 @@ async fn rejects_non_object_runtime_responses() {
             .unwrap();
         let mut prompt = String::new();
         reader.read_line(&mut prompt).await.unwrap();
-        write_half.write_all(b"[]\n").await.unwrap();
+        write_half.write_all(b"null\n").await.unwrap();
     });
 
     let client = ResidentConsoleClient::<Value, Value>::connect(&path, ResidentConsoleService::Architect)
@@ -404,12 +404,12 @@ async fn requires_attach_and_rejects_invalid_messages() {
 
     let mut stream = UnixStream::connect(&path).await.unwrap();
     stream
-        .write_all(b"{\"type\":\"prompt\",\"id\":\"a\",\"text\":\"b\"}\nnot json\n[]\n{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n{\"type\":\"prompt\",\"id\":\"\",\"text\":\"b\"}\n")
+        .write_all(b"{\"type\":\"prompt\",\"id\":\"a\",\"text\":\"b\"}\nnot json\n[]\nnull\n{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n{\"type\":\"prompt\",\"id\":\"\",\"text\":\"b\"}\n")
         .await
         .unwrap();
     let mut reader = BufReader::new(stream);
     let mut lines = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..6 {
         let mut line = String::new();
         reader.read_line(&mut line).await.unwrap();
         lines.push(serde_json::from_str::<Value>(&line).unwrap());
@@ -420,8 +420,10 @@ async fn requires_attach_and_rejects_invalid_messages() {
     assert_eq!(lines[1]["message"], "Invalid resident console message");
     assert_eq!(lines[2]["code"], "invalid_message");
     assert_eq!(lines[2]["message"], "Invalid resident console message");
-    assert_eq!(lines[3]["type"], "attached");
-    assert_eq!(lines[4]["code"], "invalid_message");
+    assert_eq!(lines[3]["code"], "invalid_message");
+    assert_eq!(lines[3]["message"], "Invalid resident console message");
+    assert_eq!(lines[4]["type"], "attached");
+    assert_eq!(lines[5]["code"], "invalid_message");
     server.close().await.unwrap();
 }
 

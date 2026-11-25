@@ -1239,6 +1239,22 @@ async fn stored_auth_entry_that_resolves_to_no_key_does_not_use_models_json_key(
 }
 
 #[tokio::test]
+async fn provider_without_overrides_reports_the_current_required_fields() {
+    let dir = temp_dir("provider-no-overrides");
+    let path = dir.join("models.json");
+    fs::write(&path, r#"{"providers":{"local":{}}}"#).unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+    assert_eq!(
+        registry.get_error().as_ref(),
+        Some(&JsString::from(format!(
+            "Failed to load models.json: Provider local: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".\n\nFile: {}",
+            path.display()
+        )))
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn disabled_provider_is_hidden_and_rejects_request_auth() {
     let dir = temp_dir("disabled-provider");
     let path = dir.join("models.json");

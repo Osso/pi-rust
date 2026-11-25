@@ -468,6 +468,11 @@ pub(super) fn is_exact_npm_version(version: Option<&JsString>) -> bool {
 pub(super) fn installed_version_satisfies(version: &JsString, range: &JsString) -> bool {
     Range::parse(range).is_ok_and(|range| range.test(version))
 }
+pub(super) fn version_is_greater(left: &JsString, right: &JsString) -> Result<bool, NativeNodeError> {
+    let left = SemVer::parse(left)?;
+    let right = SemVer::parse(right)?;
+    Ok(left.compare(&right).is_gt())
+}
 pub(super) fn max_satisfying(versions: &[JsString], range: &JsString) -> Option<JsString> {
     let range = Range::parse(range).ok()?;
     let mut maximum: Option<(&JsString, SemVer)> = None;

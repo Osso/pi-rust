@@ -16,6 +16,8 @@ Frozen source: `packages/coding-agent/src/core/model-pool.ts` at pin `258073c32`
 | Behavior | Test | Proof |
 |---|---|---|
 | Synthetic identity, minimum limits, capability intersections, first-member cost, one-member auth, and member-message attribution | `model_registry::configured_pool_uses_restrictive_metadata_and_member_auth` | VERIFIED: the post-merge registry target passes |
+| Pool-member assistant responses qualify for idle compaction, with the TTL selected from the actual member API/model | `agent_session::idle_compaction_accepts_response_from_configured_pool_member`; `agent_session::idle_compaction_uses_a_codex_pool_members_cache_deadline` | VERIFIED (2026-11-25): both paused-time tests pass 1/1 |
+| Context overflow from a pool member triggers one overflow compaction and resumes the agent once | `agent_session_compaction_extensions::pool_member_context_overflow_compacts_and_retries_once` | VERIFIED (2026-11-25): test passes 1/1; the recovery response includes the frozen `end_turn` tool call and the pool member is attributed to the selected pool |
 | Quota/rate-limit rotation, member-specific auth, cooldown skip/expiry, and cooldown retention across registry refresh | `model_registry::pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members` | VERIFIED: child probe passes |
 | Earliest retry time when all members are rate-limited | `model_registry::pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited` | VERIFIED: child probe passes |
 | Retry-delay cap rotation and exhaustion cooldown | `model_registry::pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap` | VERIFIED: child probe passes |

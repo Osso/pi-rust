@@ -11,6 +11,7 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 - [x] Schedule restored contexts at session-start/reload and skip observers/errors; aborted messages remain eligible, matching the source's error-only exclusion.
 - [x] Defer across busy tools and replace the deadline from the latest request timestamp.
 - [x] Re-arm idle compaction for a persisted session after a new process resumes it.
+- [x] Treat a configured pool-member assistant response as eligible for idle compaction. Select the deadline from that response's API and model, not from the synthetic pool model.
 
 ## How it works
 
@@ -26,12 +27,11 @@ Preserve frozen `core/idle-compaction.ts` and AgentSession's idle prompt-cache c
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/differential_idle_compaction.rs`: actual-frozen API/model/token/timestamp/total-token cases.
-- `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, restore/reload, queue/model/disposal/manual-boundary, branch-navigation, and process-restart tests. The pool-member scenario is not credited to this row.
+- `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, restore/reload, queue/model/disposal/manual-boundary, branch-navigation, process-restart, configured pool-member eligibility, and Codex pool-member TTL tests.
 
 ## Known gaps (current cycle)
 
-- [ ] Pool-member idle eligibility and pool-overflow behavior remain open in the transferred model-registry lane.
-- [ ] The independent lane final gate remains open.
+- [ ] The independent lane final gate remains parent-owned.
 
 ## Out of scope
 

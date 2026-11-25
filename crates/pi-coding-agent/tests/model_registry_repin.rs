@@ -55,6 +55,10 @@ fn configuration_cases() -> Vec<(&'static str, &'static str)> {
             r#"{"providers":{"openai":{"compat":{"openRouterRouting":{"only":["provider-one"],"max_price":{"prompt":"1.25"}},"chatTemplateKwargs":{"shared":"provider","providerOnly":true}},"modelOverrides":{"gpt-5.5":{"compat":{"openRouterRouting":{"order":["provider-two"],"max_price":{"completion":2}},"chatTemplateKwargs":{"shared":"model","modelOnly":null}}}}}}"#,
         ),
         (
+            "responses-openrouter-routing",
+            r#"{"providers":{"local":{"api":"openai-responses","baseUrl":"https://fixture.invalid","models":[{"id":"responses","compat":{"supportsDeveloperRole":true,"openRouterRouting":{"order":["fixture"],"max_price":{"prompt":1}}}}]}}}"#,
+        ),
+        (
             "thinking-map-unknown-custom",
             r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"unknown-thinking","thinkingLevelMap":{"unknownBefore":{"human":"\ud800"},"high":"high","unknownAfter":[1]}}]}}}"#,
         ),
