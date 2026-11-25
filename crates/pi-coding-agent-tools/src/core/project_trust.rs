@@ -71,7 +71,10 @@ pub async fn resolve_project_trusted(options: ResolveProjectTrustedOptions<'_>) 
         return Ok(trust_override);
     }
     if !has_trust_requiring_project_resources(options.cwd)? {
-        return Ok(true);
+        return Ok(match options.trust_store.get(options.cwd)? {
+            ProjectTrustDecision::Trusted | ProjectTrustDecision::Unknown => true,
+            ProjectTrustDecision::Untrusted => false,
+        });
     }
 
     if let Some(extensions_result) = options.extensions_result {
