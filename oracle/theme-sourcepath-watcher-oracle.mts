@@ -1,5 +1,5 @@
-import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const sourceModule = process.argv[2];
