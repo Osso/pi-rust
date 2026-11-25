@@ -826,7 +826,7 @@ async fn current_pin_sse_http_error_preserves_final_retry_after() {
         assert_eq!(expected["output"]["result"]["retryAfterMs"], json!(delay_ms));
 
         let fetch = RecordingFetch::new(vec![
-            ScriptedResponse::json(403, body).with_header("retry-after-ms", delay.clone()),
+            ScriptedResponse::json(403, body).with_header("retry-after-ms", &delay),
         ]);
         let mut options = options(fetch.clone(), Transport::Sse, Some("final-http-retry-after"), None);
         options.stream.request.max_retries = Some(0.0);
