@@ -1,6 +1,6 @@
 # coding-agent timings traceability
 
-Pinned source: `packages/coding-agent/src/core/timings.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned source: `packages/coding-agent/src/core/timings.ts` (51 lines) at `258073c32`.
 
 Proof: focused child-process tests in `crates/pi-coding-agent/tests/timings.rs` capture the real stderr of a probe process with `PI_TIMING` set and unset. Differential testing is not applicable: output embeds wall-clock milliseconds.
 
@@ -12,6 +12,10 @@ Proof: focused child-process tests in `crates/pi-coding-agent/tests/timings.rs` 
 | `time` | No-op unless enabled; lazily resets a missing namespace, records `now - lastTime`, updates `lastTime` | `time`; probe asserts the first label is `0ms` and the second measures the sleep |
 | `printTimingGroup` | Skips non-positive deltas, prints header, per-label lines, total, and a `-` rule of `title.length + 8` | `format_timing_group`; regex asserts the full block including both rules (35 and 29 dashes) |
 | `printTimings` | No-op unless enabled; iterates namespaces in insertion order | `print_timings` over an insertion-ordered `Vec`; probe asserts extensions precede main |
+
+## Re-pin 258073c32 audit
+
+The pinned `time` function now constructs a missing namespace directly rather than calling `resetTimings`. It still reads the current time first and then sets the missing namespace's `lastTime` from a second clock read. Rust already follows that sequence. The focused timing target passes 2/2, with its child-probe entry ignored because the parent tests drive it.
 
 ## Exclusions
 

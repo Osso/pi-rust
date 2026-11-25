@@ -1,19 +1,18 @@
 # prompt-templates.ts traceability
 
-Source: `packages/coding-agent/src/core/prompt-templates.ts` (284 lines, pinned revision in
-`docs/porting/source-lock.json`). Rust: `crates/pi-coding-agent-tools/src/core/prompt_templates.rs`.
+Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f8a4`; re-pin: `258073c32` (339 lines). Rust: `crates/pi-coding-agent-tools/src/core/prompt_templates.rs`.
 
 ## Exported symbols
 
 | TS symbol | Rust item | Tests |
 | --- | --- | --- |
 | `PromptTemplate` | `PromptTemplate` (`camelCase` serde, optional `argumentHint`) | differential `load` compares every field |
-| `parseCommandArgs` | `parse_command_args` | differential `parse_args` (16 cases incl. quotes, tabs, newlines, unicode, literal backslashes) |
+| `parseCommandArgs` | `parse_command_args` | differential `parse_args` (26 cases: empty quotes, escaped quotes, apostrophes, unmatched quotes, whitespace, Unicode, and backslashes) |
 | `substituteArgs` | `substitute_args` | differential `substitute` (62 cases: `$N`, `$@`, `$ARGUMENTS`, defaults, slices, no recursion) |
 | `LoadPromptTemplatesOptions` | `LoadPromptTemplatesOptions` | differential `load` |
-| `loadPromptTemplates` | `load_prompt_templates` (returns `Result` for `resolvePath` failures) | differential `load` (global, project, explicit dir, explicit file, missing path, non-markdown) |
+| `loadPromptTemplates` | `load_prompt_templates` (`LoadPromptTemplatesResult`; `Result` for `resolvePath` failures) | differential `load` compares templates and diagnostics, including invalid YAML frontmatter |
 | `expandPromptTemplate` | `expand_prompt_template` | differential `expand` (matching, missing, newline separator, non-command) |
-| private `loadTemplateFromFile` | `load_template_from_file` | differential `load` (frontmatter description, first-line fallback, 60-unit truncation, argument-hint) |
+| private `loadTemplateFromFile` | `load_template_from_file` | differential `load` (metadata fields plus read/parse warning diagnostics) |
 | private `loadTemplatesFromDir` | `load_templates_from_dir` | differential `load` |
 
 ## Branches
@@ -22,14 +21,22 @@ Source: `packages/coding-agent/src/core/prompt-templates.ts` (284 lines, pinned 
 - Description falls back to the first non-empty body line, truncated to 60 UTF-16 units plus `...`.
 - `isUnderPath` chooses user/project source metadata; explicit paths are `temporary` with `baseDir`
   equal to the file's parent (or the directory itself for directory inputs).
-- Missing explicit paths and non-`.md` files are skipped; read/parse failures drop the template.
+- Missing explicit paths and non-`.md` files are skipped; read/parse failures produce warning diagnostics and do not block valid siblings.
+- Quotes open only at argument boundaries; matching escaped quotes remain text, unmatched opening quotes are literal, and quoted empty strings remain arguments.
+- `${@:-default}` and `${ARGUMENTS:-default}` use the joined argument list and select the default when that list is empty.
 - Substitution never re-scans replacement text, matching the single-pass `String.replace` callback.
 - `[0-9]` replaces JavaScript `\d`; `is_js_whitespace` matches the ECMAScript whitespace set.
 
+## Re-pin 258073c32
+
+- Rust now matches quoted-empty, escaped-quote, apostrophe, and unmatched-quote behavior, plus defaults for `$@` and `$ARGUMENTS`.
+- Prompt loads return templates and diagnostics. Invalid YAML frontmatter produces a warning while valid siblings load. `ResourceLoader` preserves these diagnostics before appending name-collision diagnostics.
+- Focused native and frozen differential verification is pending.
+
 ## Gaps
 
-- Non-string frontmatter `description`/`argument-hint` values are excluded by the typed boundary; the
-  TypeScript runtime would pass them through or throw on `.trim()`.
+- Non-string frontmatter `description`/`argument-hint` values remain outside the typed boundary; the TypeScript runtime would pass them through or throw on `.trim()`.
+- YAML containing unpaired UTF-16 units remains an approved gap.
 - `$` end-of-input semantics match non-multiline JavaScript.
 
 ## Current common-pin audit (2026-10-25)
@@ -43,9 +50,10 @@ Every export and branch above was compared with frozen 4f9e6f8a4. No new realist
   `oracle/coding-agent-prompt-templates-oracle.ts`, comparing templates in source order. Directory entries in that retired proof were locale-collated; Q18 replaces that incorrect construction with bytewise scandir order.
 
 ## Q18 common-pin migration
-Template text/name/description/hint/file path and load options use JsString. Substitution uses native JsRegex capture ranges and native defaults/arguments. Source regex has numeric defaults only; the old `${ARGUMENTS:-...}` extension was removed to match the frozen expression. The file-description cap now retains native 60-unit slices instead of String::from_utf16_lossy. Filesystem operations alone encode paths; entries follow libuv bytewise scandir ordering, not locale comparison. Directory iteration errors are caught as a whole readdir operation. `lossless_resources::substitutions_keep_raw_template_defaults_and_arguments` is compiler-blocked (`resources-red.jsonl`), not runtime PASS. Old scalar corpus results above predate this change.
 
-## Approved YAML gap (2026-10-22)
+Template text/name/description/hint/file path and load options use JsString. Substitution uses native JsRegex capture ranges. The 258073c32 re-pin adds all-argument defaults and source-compatible quote parsing. The file-description cap retains native 60-unit slices instead of String::from_utf16_lossy. Filesystem operations alone encode paths; entries follow libuv bytewise scandir ordering, not locale comparison. Directory iteration errors are caught as a whole readdir operation. `lossless_resources::substitutions_keep_raw_template_defaults_and_arguments` is compiler-blocked (`resources-red.jsonl`), not runtime PASS. Old scalar corpus results above predate this change.
+
+## Approved unpaired-surrogate YAML gap (2026-10-22)
 
 User decision: **Record gap**. Keep `serde_yaml_ng`; frontmatter YAML containing
 unpaired UTF-16 units (literal or escaped) fails explicitly in

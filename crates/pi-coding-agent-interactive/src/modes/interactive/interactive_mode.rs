@@ -7651,6 +7651,7 @@ impl InteractiveMode {
                 .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
         }
 
+        let text = crate::core::slash_commands::normalize_builtin_slash_command_separator(&text);
         if let Some(command) = text.strip_prefix('/') {
             let (name, args) = match command.find(' ') {
                 Some(index) => (command.slice(0, index), command.slice(index + 1, command.len()).trim()),
@@ -16348,6 +16349,46 @@ mod ui_tests {
                     actual.iter().any(|line| line.units().contains(&0xd800)),
                     "description must stay raw UTF-16"
                 );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn builtin_command_separators_normalize_before_dispatch_and_keep_history_raw() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let prompts = Rc::new(RefCell::new(Vec::<JsString>::new()));
+                let observed = Rc::clone(&prompts);
+                *mode.on_input_callback.borrow_mut() = Some(Rc::new(move |text| observed.borrow_mut().push(text)));
+
+                mode.submit(JsString::from("/name\nRelease notes")).await.unwrap();
+                assert_eq!(
+                    mode.session().session_manager().get_session_name(),
+                    Some(JsString::from("Release notes"))
+                );
+                assert_eq!(
+                    mode.default_editor.borrow().get_history(),
+                    vec![JsString::from("/name\nRelease notes")]
+                );
+
+                mode.submit(JsString::from("/name\tPatch notes")).await.unwrap();
+                assert_eq!(
+                    mode.session().session_manager().get_session_name(),
+                    Some(JsString::from("Patch notes"))
+                );
+                assert_eq!(
+                    mode.default_editor.borrow().get_history(),
+                    vec![
+                        JsString::from("/name\tPatch notes"),
+                        JsString::from("/name\nRelease notes"),
+                    ]
+                );
+
+                mode.submit(JsString::from("/example\targs")).await.unwrap();
+                assert_eq!(*prompts.borrow(), vec![JsString::from("/example\targs")]);
                 mode.stop().unwrap();
             })
             .await;

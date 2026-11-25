@@ -192,6 +192,41 @@ async fn projects_without_trust_requiring_resources_are_trusted() {
 }
 
 #[tokio::test]
+async fn saved_decisions_apply_before_auto_trusting_projects_without_resources() {
+    let temp = temp_dir("saved-no-resources");
+    let agent_dir = temp.join("agent");
+    fs::create_dir_all(&agent_dir).unwrap();
+    let project = temp.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("AGENTS.md"), "# not a trust-requiring resource\n").unwrap();
+    let store = ProjectTrustStore::new(&JsString::from(&s(&agent_dir))).unwrap();
+    let ui = RecordingUi::recording();
+    let project_path = s(&project);
+    let ctx = context(&project_path, false, ui.clone());
+
+    assert!(
+        resolve_project_trusted(options(&project_path, &store, &ctx))
+            .await
+            .unwrap()
+    );
+
+    store.set(&project_path, ProjectTrustDecision::Untrusted).unwrap();
+    assert!(
+        !resolve_project_trusted(options(&project_path, &store, &ctx))
+            .await
+            .unwrap()
+    );
+
+    store.set(&project_path, ProjectTrustDecision::Trusted).unwrap();
+    assert!(
+        resolve_project_trusted(options(&project_path, &store, &ctx))
+            .await
+            .unwrap()
+    );
+    assert!(ui.labels().is_empty());
+}
+
+#[tokio::test]
 async fn stored_decisions_win_over_the_default_setting() {
     let (agent_dir, project) = trust_requiring_project("stored");
     let store = ProjectTrustStore::new(&JsString::from(&s(&agent_dir))).unwrap();

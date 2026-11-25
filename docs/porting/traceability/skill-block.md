@@ -1,6 +1,6 @@
 # Skill-block parsing traceability
 
-Pinned source: `packages/coding-agent/src/core/skill-block.ts:1-22` at commit `532f7d12cd19235081bd4d6e425bde185652d86f`. The pinned package export is near `packages/coding-agent/src/index.ts:281`. Rust code/proof commit: `7423d25` (`7423d25497f52ad8f5cda6640f2f51f9793575ea`).
+Pinned source: `packages/coding-agent/src/core/skill-block.ts:1-28` at commit `258073c32`. The pinned package export is near `packages/coding-agent/src/index.ts:281`. Rust code/proof commit: `7423d25` (`7423d25497f52ad8f5cda6640f2f51f9793575ea`).
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
@@ -16,6 +16,10 @@ Both cases of `packages/coding-agent/test/skill-block.test.ts` are ported in `te
 ## Rust boundary
 
 Rust `&str` accepts only valid UTF-8 scalar strings, so JavaScript lone UTF-16 surrogates remain excluded. For representable strings, all parser delimiters are ASCII and the scalar boundary preserves the source's observable slices. No validation, normalization, serialization, constructor, or dependency behavior is claimed.
+
+## Re-pin 258073c32 audit
+
+The added missing-capture error is unreachable after this fixed regular expression succeeds: all three captures are required, and the content capture may be empty but is still present. Rust already returns `None` for unmatched input without panicking. The focused parser target passes 10/10; the existing differential corpus remains unchanged.
 
 ## Proof status
 

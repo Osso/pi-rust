@@ -1,6 +1,6 @@
 # core/system-prompt.ts
 
-Frozen `4f9e6f8a4`, 236 lines. Native `core/system_prompt.rs`. [Contract](../../specs/coding-agent-system-prompt.md).
+Frozen `258073c32`, 238 lines. Native `core/system_prompt.rs`. [Contract](../../specs/coding-agent-system-prompt.md).
 
 | Export/helper/branch | Native mapping | Proof |
 |---|---|---|
@@ -15,3 +15,7 @@ Frozen `4f9e6f8a4`, 236 lines. Native `core/system_prompt.rs`. [Contract](../../
 RED: q15-system-prompt-fixed-clock-red.log compares the actual frozen module under fixed Date/TZ against native missing-date/post-pin-doc behavior. Production fix GREEN: q15-system-prompt-fixed-clock-green.log, 24 option sets×3 fixed clock/time-zone configurations =72 exact comparisons plus6 native units. q15-system-prompt-checkpoint-all-targets.log is GREEN0 warnings; no estimator or output normalization changes. The native probe uses lossless input/output and the approved injected clock, not output normalization.
 
 RPC usage root: q15-faux-context-pair.json captured exact provider-ingress data. Source serializes2310 UTF-16 units→578 tokens; native2388→597. Prompt+30 and tools+48 explain all78 units; no estimator adjustment is made. The old TS fixture set required label to undefined through unknown/as-never. Parent2026-10-23 classified that invalid input under the August12 exclusion: oracle now supplies actual frozen builtin label=end_turn/executionMode=sequential, matching the existing native fixture, without widening AgentTool or stripping provider input. Separate native custom-prompt trailing newline drift was also corrected; default prompts had no trailing newline on either side.
+
+## Re-pin 258073c32 audit
+
+The optional second lookup of a tool snippet is guarded with `?? ""`. For ordinary records, the earlier truthy filter means the second value is already present and nonempty; Rust's `HashMap` lookup/default path has the same output. Current system-prompt module tests pass 6/6 and the frozen differential passes 1/1.
