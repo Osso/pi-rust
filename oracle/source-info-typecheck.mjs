@@ -10,7 +10,7 @@ const sourceLock = selectTypecheckReference(repoRoot);
 const sourceWorktree = sourceLock.worktree;
 const sourceInfoPath = join(sourceWorktree, "packages/coding-agent/src/core/source-info.ts");
 const publicIndexPath = join(sourceWorktree, "packages/coding-agent/src/index.ts");
-const publicIndexImportPath = publicIndexPath.endsWith(".ts") ? publicIndexPath.slice(0, -3) : publicIndexPath;
+const publicIndexImportPath = publicIndexPath;
 const highlightDeclarationPath = join(
 	sourceWorktree,
 	"packages/coding-agent/src/utils/highlight-js-lib-index.d.ts",
@@ -211,7 +211,7 @@ function assertPackageBoundaries(checker, packageIndexFile, sourceInfoSymbol, sy
 
 function createFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
-	const fixturePath = join(directory, "source-info.ts");
+	const fixturePath = join(directory, "source-info.mts");
 	writeFileSync(fixturePath, source, "utf8");
 	const program = ts.createProgram({ rootNames: [fixturePath, publicIndexPath, sourceInfoPath, highlightDeclarationPath], options: { ...options, noEmit: true } });
 	return { directory, fixturePath, program };

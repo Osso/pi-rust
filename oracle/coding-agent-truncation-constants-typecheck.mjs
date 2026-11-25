@@ -24,9 +24,9 @@ const packageIndexPath = join(
 	sourceWorktree,
 	"packages/coding-agent/src/index.ts",
 );
-const definingImportPath = definingModulePath.slice(0, -3);
-const toolsImportPath = toolsIndexPath.slice(0, -3);
-const packageImportPath = packageIndexPath.slice(0, -3);
+const definingImportPath = definingModulePath;
+const toolsImportPath = toolsIndexPath;
+const packageImportPath = packageIndexPath;
 const highlightDeclarationPath = join(
 	sourceWorktree,
 	"packages/coding-agent/src/utils/highlight-js-lib-index.d.ts",
@@ -334,7 +334,7 @@ function assertExactType(
 
 function createProgramForFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
-	const fixturePath = join(directory, "truncation-constants.ts");
+	const fixturePath = join(directory, "truncation-constants.mts");
 	writeFileSync(fixturePath, source, "utf8");
 	const program = ts.createProgram({
 		rootNames: [
@@ -467,7 +467,7 @@ function proveRuntimeImports() {
 	const directory = mkdtempSync(
 		join(tmpdir(), "pi-coding-agent-truncation-constants-runtime-"),
 	);
-	const fixturePath = join(directory, "runtime.ts");
+	const fixturePath = join(directory, "runtime.mts");
 	writeFileSync(fixturePath, runtimeFixtureSource, "utf8");
 	try {
 		const result = spawnSync(

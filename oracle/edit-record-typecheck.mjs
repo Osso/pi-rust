@@ -10,13 +10,13 @@ import { runCompiler } from "./typecheck-report.mjs";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceLock = selectTypecheckReference(repoRoot);
 const sourceWorktree = sourceLock.worktree;
-const editDiffPath = join(sourceWorktree, "packages/agent/src/harness/tools/edit-diff.ts");
-const editDiffImportPath = editDiffPath.endsWith(".ts") ? editDiffPath.slice(0, -3) : editDiffPath;
-const toolsIndexPath = join(sourceWorktree, "packages/agent/src/harness/tools/index.ts");
-const packageIndexPath = join(sourceWorktree, "packages/agent/src/index.ts");
+const editDiffPath = join(sourceWorktree, "packages/coding-agent/src/core/tools/edit-diff.ts");
+const editDiffImportPath = editDiffPath;
+const toolsIndexPath = join(sourceWorktree, "packages/coding-agent/src/core/tools/index.ts");
+const packageIndexPath = join(sourceWorktree, "packages/coding-agent/src/index.ts");
 const highlightDeclarationPath = join(
 	sourceWorktree,
-	"packages/agent/src/utils/highlight-js-lib-index.d.ts",
+	"packages/coding-agent/src/utils/highlight-js-lib-index.d.ts",
 );
 const tsconfigPath = join(sourceWorktree, "tsconfig.json");
 const typescriptPath = join(sourceWorktree, "node_modules/typescript/lib/typescript.js");
@@ -319,14 +319,14 @@ function proveExports(checker, editModuleFile, toolsIndexFile, packageIndexFile)
 	assertRecordFields(checker, editSymbol, editModuleFile, ["oldText", "newText"], "Edit");
 	assertRecordFields(checker, appliedSymbol, editModuleFile, ["baseContent", "newContent"], "AppliedEditsResult");
 	assertFuzzyMatchResultFields(checker, fuzzySymbol, editModuleFile);
-	const toolsExports = moduleExports(checker, toolsIndexFile, "harness/tools index");
-	const packageExports = moduleExports(checker, packageIndexFile, "agent package index");
+	const toolsExports = moduleExports(checker, toolsIndexFile, "coding-agent core/tools index");
+	const packageExports = moduleExports(checker, packageIndexFile, "coding-agent package index");
 	for (const name of ["Edit", "AppliedEditsResult", "FuzzyMatchResult"]) {
 		if (toolsExports.some((symbol) => symbol.name === name)) {
-			throw new Error(`harness/tools index must not export ${name}`);
+			throw new Error(`coding-agent core/tools index must not export ${name}`);
 		}
 		if (packageExports.some((symbol) => symbol.name === name)) {
-			throw new Error(`agent package index must not export ${name}`);
+			throw new Error(`coding-agent package index must not export ${name}`);
 		}
 	}
 }
@@ -348,7 +348,7 @@ function runValidFixture(fixturePath) {
 
 function createProgramForFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
-	const fixturePath = join(directory, "edit-record.ts");
+	const fixturePath = join(directory, "edit-record.mts");
 	writeFileSync(fixturePath, source, "utf8");
 	const program = ts.createProgram({
 		rootNames: [fixturePath, editDiffPath, highlightDeclarationPath],
@@ -435,8 +435,8 @@ try {
 		options,
 	});
 	const editModuleFile = sourceFileAt(program, editDiffPath, "edit-diff module");
-	const toolsIndexFile = sourceFileAt(program, toolsIndexPath, "harness/tools index");
-	const packageIndexFile = sourceFileAt(program, packageIndexPath, "agent package index");
+	const toolsIndexFile = sourceFileAt(program, toolsIndexPath, "coding-agent core/tools index");
+	const packageIndexFile = sourceFileAt(program, packageIndexPath, "coding-agent package index");
 	assertSourceDiagnosticsAbsent(program, editModuleFile, "edit-diff module");
 	proveExports(program.getTypeChecker(), editModuleFile, toolsIndexFile, packageIndexFile);
 	proveValidFixture(options);
@@ -448,8 +448,8 @@ try {
 	console.log("Edit properties: oldText, newText; required, writable strings");
 	console.log("AppliedEditsResult properties: baseContent, newContent; required, writable strings");
 	console.log("FuzzyMatchResult properties: found, index, matchLength, usedFuzzyMatch, contentForReplacement; required, writable boolean/number/number/boolean/string");
-	console.log("Edit package boundaries: harness/tools index and agent package index omit Edit and AppliedEditsResult");
-	console.log("FuzzyMatchResult package boundaries: harness/tools index and agent package index omit FuzzyMatchResult");
+	console.log("Edit package boundaries: coding-agent core/tools and package indexes omit Edit and AppliedEditsResult");
+	console.log("FuzzyMatchResult package boundaries: coding-agent core/tools and package indexes omit FuzzyMatchResult");
 	console.log("Record runtime interface identity: not claimed; source-shaped records only");
 } catch (error) {
 	const message = error instanceof Error ? error.message : String(error);

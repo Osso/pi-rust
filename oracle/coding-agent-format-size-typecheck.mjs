@@ -11,11 +11,9 @@ const sourceWorktree = sourceLock.worktree;
 const definingModulePath = join(sourceWorktree, "packages/coding-agent/src/core/tools/truncate.ts");
 const toolsIndexPath = join(sourceWorktree, "packages/coding-agent/src/core/tools/index.ts");
 const packageIndexPath = join(sourceWorktree, "packages/coding-agent/src/index.ts");
-const definingImportPath = definingModulePath.endsWith(".ts")
-	? definingModulePath.slice(0, -3)
-	: definingModulePath;
-const toolsImportPath = toolsIndexPath.endsWith(".ts") ? toolsIndexPath.slice(0, -3) : toolsIndexPath;
-const packageImportPath = packageIndexPath.endsWith(".ts") ? packageIndexPath.slice(0, -3) : packageIndexPath;
+const definingImportPath = definingModulePath;
+const toolsImportPath = toolsIndexPath;
+const packageImportPath = packageIndexPath;
 const highlightDeclarationPath = join(
 	sourceWorktree,
 	"packages/coding-agent/src/utils/highlight-js-lib-index.d.ts",
@@ -187,7 +185,7 @@ function assertFormatSizeSignature(checker, symbol, sourceFile, label) {
 
 function createFixture(source, options, prefix) {
 	const directory = mkdtempSync(join(tmpdir(), prefix));
-	const fixturePath = join(directory, "format-size.ts");
+	const fixturePath = join(directory, "format-size.mts");
 	writeFileSync(fixturePath, source, "utf8");
 	const program = ts.createProgram({
 		rootNames: [fixturePath, definingModulePath, toolsIndexPath, packageIndexPath, highlightDeclarationPath],
