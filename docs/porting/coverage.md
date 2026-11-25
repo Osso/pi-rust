@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 791, `gap` 28, `partial` 21, `todo` 6.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 792, `gap` 28, `partial` 21, `todo` 5.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -99,7 +99,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/index.ts` | 48 | 3 | done | `crates/pi-ai/src/lib.rs` | Full frozen root export audit; five missing OAuth aliases restored with compile-RED/runtime proof and strict frozen type witness. Imported modules have separate rows. [Trace](traceability/ai-index.md). |
 | `ai/src/legacy-api-aliases.ts` | 108 | 3 | done | `crates/pi-ai/src/legacy_api_aliases.rs` | 16 deprecated stream aliases delegating to the lazy api wrappers; 16-case differential ([traceability](traceability/legacy-api-aliases.md)).; re-run vs 4f9e6f8a4 pending |
 | `ai/src/models.generated.ts` | 78 | 4 | done | `crates/pi-ai/src/providers/models_data.rs`, embedded literal JSON | Common-pin literal catalog group: all1058 source records, exact provider/model order/membership/lookups, native Model roundtrip,37-file source/native-byte provenance and Codex alias/fresh-copy boundaries GREEN through current lossless reader. Source artifact mutant history retained; workspace/changed-line clippy integration gates current. [Traceability](traceability/providers-models.md). No factory/all.ts promotion. |
-| `ai/src/models.ts` | 451 | 1 | todo | `crates/pi-ai/src/models.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/models.rs`; Whole frozen collection/API: seven actual-source contract tests cover catalog catches/order, shared refresh/retry/native causes,24 stream outcomes, literal auth/options/raw UTF-16; pure matrix covers5 cost/6 thinking-map/7 equality cases. Old store/publication/status/login/logout/deferred/filter/transform removed; resolver dependency now proven. [Traceability](traceability/models.md). |
+| `ai/src/models.ts` | 451 | 1 | done | `crates/pi-ai/src/models.rs` | Re-pin 258073c32: deferred loader/in-flight retry behavior proved by the changed TS case; type-only indexed guards need no runtime change. Eight current-pin contract tests pass. [Traceability](traceability/models.md). |
 | `ai/src/oauth.ts` | 1 | 3 | done | `crates/pi-ai/src/oauth.rs` | Whole wildcard/public export audit; all direct helpers, provider accessors, callbacks and method constants linked and exercised natively; [trace](traceability/oauth-registry.md). |
 | `ai/src/provider-diagnostic-event.ts` | 20 | — | done | `crates/pi-ai/src/types.rs` | VERIFIED (2026-11-25) — the frozen public type witness passes 1/1; the common/direct-current Codex differential target passes 48/48 and the native target passes 48/48; metadata helper tests pass 4/4. [Trace](traceability/openai-codex-diagnostics.md), [spec](../specs/openai-codex-responses.md). |
 | `ai/src/providers/all.ts` | 131 | 5 | done | `crates/pi-ai/src/providers/all.rs` | All exports mapped; full chat/image collection registration values/order, fresh-instance independence and catalog consumer ownership audit. [Trace](traceability/providers-all.md). |

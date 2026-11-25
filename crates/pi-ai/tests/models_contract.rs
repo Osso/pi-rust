@@ -275,6 +275,39 @@ async fn configured_provider_shares_inflight_replaces_retains_and_retries() {
 }
 
 #[tokio::test]
+async fn configured_provider_retries_after_immediate_loader_failure() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let fetch: FetchModelsFn = {
+        let calls = calls.clone();
+        Arc::new(move || {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if call == 0 {
+                    Err(CallbackError::new("loader not ready"))
+                } else {
+                    Ok(vec![model("new")])
+                }
+            })
+        })
+    };
+    let provider = configured("dynamic", vec![model("old")], Some(fetch));
+    let refresh = provider.refresh_models().unwrap();
+    let failure = refresh().await.unwrap_err();
+    let failure_value = failure.thrown_value().value();
+    assert_eq!(failure_value["message"], JsValue::String("loader not ready".into()));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(model_ids(provider.get_models().unwrap()), vec!["old"]);
+    refresh().await.unwrap();
+    let actual = js_json!({"calls":calls.load(Ordering::SeqCst),
+        "failure":describe_failure(&failure),"models":model_ids(provider.get_models().unwrap())});
+    assert_source("sync_refresh_retry", actual, JsValue::Null);
+}
+
+fn describe_failure(error: &CallbackError) -> JsValue {
+    js_json!({"kind":"error","value":error.thrown_value().value()})
+}
+
+#[tokio::test]
 async fn all_refresh_polls_every_provider_before_waiting_and_settles_failure() {
     let models = create_models(Default::default());
     let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
