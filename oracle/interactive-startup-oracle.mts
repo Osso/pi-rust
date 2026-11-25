@@ -21,11 +21,8 @@ const { ModelRegistry } = await load("core/model-registry.ts");
 const { DefaultResourceLoader } = await load("core/resource-loader.ts");
 const { InteractiveMode } = await load("modes/interactive/interactive-mode.ts");
 const themes = await load("modes/interactive/theme/theme.ts");
-const { Text } = await import(
-	pathToFileURL(`${source}/../../tui/src/index.ts`).href
-);
-const units = (text: string) =>
-	Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
+const { Text } = await import(pathToFileURL(`${source}/../../tui/src/index.ts`).href);
+const units = (text: string) => Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
 
 class CaptureTerminal implements Terminal {
 	columns = 120;
@@ -85,14 +82,7 @@ interface Request {
 	importPath?: string;
 	events?: AgentSessionEvent[];
 	replayMessages?: AgentMessage[];
-	editorActions?: (
-		| "toggle-thinking"
-		| "dequeue"
-		| "ctrl-c"
-		| "set-second-line"
-		| "wait-750"
-		| "follow-up"
-	)[];
+	editorActions?: ("toggle-thinking" | "dequeue" | "ctrl-c" | "set-second-line" | "wait-750" | "follow-up")[];
 	editorText?: string;
 	observeInput?: boolean;
 	pasteText?: string;
@@ -108,16 +98,11 @@ async function captureStartup(request: Request) {
 	});
 	const extension = (api: ExtensionAPI) => {
 		api.on("resources_discover", () => ({ skillPaths: [skillPath] }));
-		if (
-			request.importFailure === "hook-cancel" ||
-			request.importFailure === "cwd-retry-cancel"
-		) {
+		if (request.importFailure === "hook-cancel" || request.importFailure === "cwd-retry-cancel") {
 			let attempts = 0;
 			api.on("session_before_switch", () => {
 				attempts++;
-				return request.importFailure === "hook-cancel" || attempts === 2
-					? { cancel: true }
-					: undefined;
+				return request.importFailure === "hook-cancel" || attempts === 2 ? { cancel: true } : undefined;
 			});
 		}
 	};
@@ -181,17 +166,11 @@ async function captureStartup(request: Request) {
 		diagnostics: [],
 	};
 	const factory: CreateAgentSessionRuntimeFactory = async (options) => {
-		if (!request.importFailure)
-			throw new Error("startup fixture never replaces session");
-		if (
-			request.importFailure === "factory" ||
-			request.importFailure === "cwd-retry-error"
-		)
+		if (!request.importFailure) throw new Error("startup fixture never replaces session");
+		if (request.importFailure === "factory" || request.importFailure === "cwd-retry-error")
 			throw new Error("File not found: imported dependency");
-		if (request.importFailure === "factory-string")
-			return Promise.reject("import failure \ud800");
-		if (request.importFailure === "factory-object")
-			return Promise.reject({ reason: "bad import" });
+		if (request.importFailure === "factory-string") return Promise.reject("import failure \ud800");
+		if (request.importFailure === "factory-object") return Promise.reject({ reason: "bad import" });
 		const next = await createAgentSession({
 			...services,
 			cwd: options.cwd,
@@ -218,12 +197,9 @@ async function captureStartup(request: Request) {
 	};
 	try {
 		await mode.init();
-		if (request.importFailure)
-			await captureImportFailure(mode, runtime, terminal, request);
-		const render = (
-			container: { render(width: number): string[] },
-			width = 120,
-		) => container.render(width).map(units);
+		if (request.importFailure) await captureImportFailure(mode, runtime, terminal, request);
+		const render = (container: { render(width: number): string[] }, width = 120) =>
+			container.render(width).map(units);
 		const submittedInputs: string[] = [];
 		const captureEventFrame = () => ({
 			...(request.observeInput
@@ -248,8 +224,7 @@ async function captureStartup(request: Request) {
 		});
 		const eventFrames = [];
 		if (request.replayMessages) {
-			for (const message of request.replayMessages)
-				mode.sessionManager.appendMessage(message);
+			for (const message of request.replayMessages) mode.sessionManager.appendMessage(message);
 			mode.rebuildChatFromMessages();
 			eventFrames.push(captureEventFrame());
 		}
@@ -257,16 +232,11 @@ async function captureStartup(request: Request) {
 			await mode.handleEvent(event);
 			eventFrames.push(captureEventFrame());
 		}
-		if (request.editorText !== undefined)
-			mode.editor.setText(request.editorText);
-		if (request.pasteText !== undefined)
-			mode.defaultEditor.handleInput(`\x1b[200~${request.pasteText}\x1b[201~`);
-		if (request.observeInput)
-			mode.onInputCallback = (text: string) => submittedInputs.push(text);
-		for (const text of request.followUp ?? [])
-			await mode.session.followUp(text);
-		if (request.compactionQueue)
-			mode.compactionQueuedMessages = request.compactionQueue;
+		if (request.editorText !== undefined) mode.editor.setText(request.editorText);
+		if (request.pasteText !== undefined) mode.defaultEditor.handleInput(`\x1b[200~${request.pasteText}\x1b[201~`);
+		if (request.observeInput) mode.onInputCallback = (text: string) => submittedInputs.push(text);
+		for (const text of request.followUp ?? []) await mode.session.followUp(text);
+		if (request.compactionQueue) mode.compactionQueuedMessages = request.compactionQueue;
 		if (request.editorActions) mode.updatePendingMessagesDisplay();
 		for (const action of request.editorActions ?? []) {
 			if (action === "toggle-thinking") mode.toggleThinkingBlockVisibility();
@@ -284,9 +254,7 @@ async function captureStartup(request: Request) {
 			count: mode.footerDataProvider.getAvailableProviderCount(),
 			titles: terminal.titles.map(units),
 			console: consoleLines.map(units),
-			skills: loader
-				.getSkills()
-				.skills.map((skill: { name: string }) => skill.name),
+			skills: loader.getSkills().skills.map((skill: { name: string }) => skill.name),
 		};
 		if (request.events) Object.assign(output, { eventFrames });
 		if (request.watchChanges) {
@@ -310,7 +278,6 @@ async function captureImportFailure(
 			addChild(child: unknown): void;
 		};
 		editorContainer: { render(width: number): string[] };
-		extensionSelector?: unknown;
 		loadingAnimation?: unknown;
 		createWorkingLoader(): unknown;
 		handleImportCommand(text: string): Promise<void>;
@@ -335,29 +302,24 @@ async function captureImportFailure(
 			rejected,
 			chat: mode.chatContainer.render(120).map(units),
 			status: mode.statusContainer.render(120).map(units),
-			...(request.importFailure === "success" ||
-			request.importFailure === "cwd-success"
+			...(request.importFailure === "success" || request.importFailure === "cwd-success"
 				? captureImportedSession(runtime.session)
 				: {}),
 		};
 		writeSync(1, `${JSON.stringify({ ok: true, output })}\n`);
 	});
-	const command =
-		request.importFailure === "usage"
-			? '/import ""'
-			: `/import '${path}' ignored`;
+	const command = request.importFailure === "usage" ? '/import ""' : `/import '${path}' ignored`;
 	const operation = mode.handleImportCommand(command);
 	let lastFrame = "";
 	const driver = setInterval(() => {
-		if (!mode.extensionSelector) return;
 		const lines = mode.editorContainer.render(120);
 		const frame = JSON.stringify(lines);
-		if (frame === lastFrame) return;
+		const isDialog = frame.includes("Import session") || frame.includes("Session cwd not found");
+		if (!isDialog || frame === lastFrame) return;
 		lastFrame = frame;
 		dialogs.push(lines.map(units));
 		const cancel =
-			request.importFailure === "cancel" ||
-			(request.importFailure === "cwd-cancel" && dialogs.length === 2);
+			request.importFailure === "cancel" || (request.importFailure === "cwd-cancel" && dialogs.length === 2);
 		terminal.input?.(cancel ? "\u001b" : "\r");
 	}, 1);
 	try {
@@ -371,12 +333,8 @@ async function captureImportFailure(
 	process.exit(0);
 }
 
-function captureImportedSession(session: {
-	messages: unknown[];
-	sessionFile?: string;
-}) {
-	if (!session.sessionFile)
-		throw new Error("successful import has no persisted file");
+function captureImportedSession(session: { messages: unknown[]; sessionFile?: string }) {
+	if (!session.sessionFile) throw new Error("successful import has no persisted file");
 	return {
 		messages: session.messages,
 		copiedFile: readFileSync(session.sessionFile, "utf8"),
@@ -394,33 +352,21 @@ async function captureChanges(
 	mode.ui.renderPendingState();
 	terminal.writes = [];
 	themes.setThemeInstance(
-		new themes.Theme(
-			Object.fromEntries(request.colors.map((name) => [name, 0])),
-			{},
-			"256color",
-		),
+		new themes.Theme(Object.fromEntries(request.colors.map((name) => [name, 0])), {}, "256color"),
 	);
 	mode.ui.renderPendingState();
 	const themeRepaint = terminal.writes.length > 0;
 	const editor = mode.editor.render(120).map(units);
 	terminal.writes = [];
-	writeFileSync(
-		join(request.cwd, ".git", "HEAD"),
-		"ref: refs/heads/after-startup\n",
-	);
+	writeFileSync(join(request.cwd, ".git", "HEAD"), "ref: refs/heads/after-startup\n");
 	const deadline = Date.now() + 2000;
-	while (
-		!terminal.writes.some((text) => text.includes("after-startup")) &&
-		Date.now() < deadline
-	) {
+	while (!terminal.writes.some((text) => text.includes("after-startup")) && Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
 	return {
 		themeRepaint,
 		editor,
-		branchRepaint: terminal.writes.some((text) =>
-			text.includes("after-startup"),
-		),
+		branchRepaint: terminal.writes.some((text) => text.includes("after-startup")),
 	};
 }
 
