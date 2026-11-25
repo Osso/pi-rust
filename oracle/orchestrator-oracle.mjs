@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const root = process.argv[2];
 const input = JSON.parse(readFileSync(0, "utf8"));
 const load = (name) => import(pathToFileURL(`${root}/packages/orchestrator/src/${name}.ts`).href);
@@ -34,6 +34,34 @@ switch (input.op) {
     case "read_storage": {
         const storage = await load("storage");
         output = { machine: storage.loadMachine(), instances: storage.loadInstances() };
+        break;
+    }
+    case "storage_validation_matrix": {
+        const config = await load("config");
+        const storage = await load("storage");
+        const directory = config.getOrchestratorDir();
+        const machinePath = config.getMachinePath();
+        const instancesPath = config.getInstancesPath();
+        mkdirSync(directory, { recursive: true });
+        const writeFixture = (path, contents) => {
+            if (contents === null) {
+                if (existsSync(path)) rmSync(path);
+            } else {
+                writeFileSync(path, contents, "utf8");
+            }
+        };
+        const capture = (read) => {
+            try {
+                return { ok: true, value: read() ?? null };
+            } catch (error) {
+                return { ok: false, error: error instanceof Error ? error.message : String(error) };
+            }
+        };
+        output = input.cases.map((fixture) => {
+            writeFixture(machinePath, fixture.machine);
+            writeFixture(instancesPath, fixture.instances);
+            return { machine: capture(() => storage.loadMachine()), instances: capture(() => storage.loadInstances()) };
+        });
         break;
     }
     default: throw new Error(`Unsupported oracle operation: ${input.op}`);

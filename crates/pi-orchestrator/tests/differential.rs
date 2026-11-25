@@ -1,6 +1,6 @@
 use pi_js_compat::{
     js_json as json,
-    js_json::{JsString, JsValue as Value},
+    js_json::{JsString, JsValue as Value, encode_node_utf8},
 };
 use pi_orchestrator::{ipc::protocol::encode_message, storage::Storage};
 use std::{
@@ -75,6 +75,73 @@ fn frozen_protocol_storage_bidirectional_file_bytes() {
     store.delete_machine().unwrap();
     store.delete_machine().unwrap();
     assert!(store.load_machine().unwrap().is_none());
+}
+
+fn write_storage_fixture(path: &Path, contents: &Value) {
+    match contents {
+        Value::Null => {
+            if path.exists() {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        Value::String(contents) => std::fs::write(path, encode_node_utf8(contents)).unwrap(),
+        _ => panic!("storage fixture must be a string or null"),
+    }
+}
+
+fn capture_machine_load(storage: &Storage) -> Value {
+    match storage.load_machine() {
+        Ok(machine) => json!({"ok":true,"value":machine.unwrap_or(Value::Null)}),
+        Err(error) => json!({"ok":false,"error":error}),
+    }
+}
+
+fn capture_instances_load(storage: &Storage) -> Value {
+    match storage.load_instances() {
+        Ok(instances) => json!({"ok":true,"value":Value::Array(instances)}),
+        Err(error) => json!({"ok":false,"error":error}),
+    }
+}
+
+#[test]
+fn frozen_storage_shape_validation_and_json_error_context_match_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = json!([
+        {"machine":null,"instances":null},
+        {
+            "machine":r#"{"id":"m","createdAt":"t","label":"label","extra":{"keep":true}}"#,
+            "instances":r#"[{"id":"i","status":"online","cwd":"/tmp","createdAt":"t","lastSeenAt":"seen","label":"label","sessionId":"s","sessionFile":"f","radiusPiId":"r","extra":7}]"#
+        },
+        {"machine":"[]","instances":"{}"},
+        {
+            "machine":r#"{"createdAt":"t"}"#,
+            "instances":r#"[{"id":"i","status":"online","createdAt":"t"}]"#
+        },
+        {
+            "machine":r#"{"id":"m","createdAt":"t","label":null}"#,
+            "instances":r#"[{"id":"i","status":"online","cwd":"/tmp","createdAt":"t","sessionId":null}]"#
+        },
+        {"machine":"{","instances":"["},
+        {
+            "machine":r#"{"id":"","createdAt":""}"#,
+            "instances":r#"[{"id":"","status":"stopped","cwd":"","createdAt":""}]"#
+        }
+    ]);
+    let expected = oracle(
+        json!({"op":"storage_validation_matrix","cases":cases.clone()}),
+        dir.path(),
+    );
+    let storage = Storage(JsString::from(dir.path().to_str().expect("utf-8 test path")));
+
+    for (index, fixture) in cases.as_array().unwrap().iter().enumerate() {
+        write_storage_fixture(&dir.path().join("machine.json"), &fixture["machine"]);
+        write_storage_fixture(&dir.path().join("instances.json"), &fixture["instances"]);
+        let actual = json!({
+            "machine":capture_machine_load(&storage),
+            "instances":capture_instances_load(&storage)
+        });
+        assert_eq!(actual, expected[index], "storage fixture {index}");
+    }
 }
 
 #[test]
