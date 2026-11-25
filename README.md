@@ -63,6 +63,13 @@ to a dedicated proof directory to retain state/logs there; otherwise a fresh
 `pi-test-*` directory is retained under TMPDIR. Remove retained directories after
 collecting proof.
 
+Oracles run on the host `node` unless `PI_TEST_NODE_DIR` names a Node
+distribution root; the guard then binds it read-only and puts its `bin` first on
+the private PATH. Acceptance runs use the Node version pinned by
+`docs/porting/node-execve-source-lock.json` (v26.11.1): host Node 26.13 links libuv
+1.53, whose `posix_spawn` drops the ENOEXEC `/bin/sh` fallback that frozen spawn
+behavior (e.g. `session_delete`) depends on.
+
 The runner does not force `PI_OFFLINE`: network containment must not bypass
 injected fetch/npm/git fixtures. Tests requiring application offline semantics
 set it explicitly; an explicitly supplied `PI_OFFLINE` is preserved. CLI startup

@@ -317,14 +317,25 @@ impl BridgeProvider {
                     .debug_shared_session(&session_key),
             )?;
         }
-        if (rewritten || quota_retry) && !matches!(context.messages.last(), Some(pi_ai::types::Message::User(_))) {
+        let should_continue_after_rewrite = if rewritten || quota_retry {
+            super::prompt::extract(&context)?.is_empty()
+        } else {
+            false
+        };
+        if should_continue_after_rewrite {
             self.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
                 "provider: continuing the turn after a rewritten history, {} msgs rebuilt",
                 context.messages.len()
             ))?;
-            context.messages.push(pi_ai::types::Message::User(pi_ai::types::UserMessage {
-                role: pi_ai::types::UserRole::Tag,content: pi_ai::types::UserContent::Text("[Your context was compacted. What precedes this is a summary plus the most recent messages, ending with the tool result you were waiting for. Continue the task from there.]".into()),input_source: None,provider_native: None,timestamp: super::account_state::now_seconds()? * 1000.0,
-            }));
+            context
+                .messages
+                .push(pi_ai::types::Message::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Text(super::prompt::CONTINUE_AFTER_REWRITE_PROMPT.into()),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: super::account_state::now_seconds()? * 1000.0,
+                }));
         }
         let cwd = options
             .stream
@@ -375,70 +386,8 @@ impl BridgeProvider {
             actor.session_key = key.clone();
             actor.is_reentrant = is_reentrant;
             let launch = bridge.prepare_launch(&model, &context, &options, cwd.clone()).await;
-            let auth_profile = launch
-                .as_ref()
-                .ok()
-                .and_then(|launch| launch.cli_debug.as_ref())
-                .and_then(|debug| debug.profile.clone());
-            let (mut result, preserve_shared_session) = match launch {
-                Ok(launch) => (
-                    actor.run(&launch, &context, &options).await,
-                    launch.preserve_shared_session,
-                ),
-                Err(error) => {
-                    let error = if error.message.starts_with("prompt-capture:") {
-                        match bridge.logs.as_ref().map_err(|e| e.clone()).and_then(|logs| {
-                            let mut data = pi_js_compat::js_json::JsObject::new();
-                            data.insert(
-                                "promptChars".into(),
-                                JsValue::Number(context.system_prompt.as_ref().map_or(0, JsString::len) as f64),
-                            );
-                            data.insert(
-                                "knownKeys".into(),
-                                JsValue::Number(
-                                    bridge
-                                        .captures
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                        .known_count() as f64,
-                                ),
-                            );
-                            data.insert(
-                                "reentrantUserQuery".into(),
-                                JsValue::Bool(
-                                    is_reentrant
-                                        && matches!(context.messages.last(), Some(pi_ai::types::Message::User(_)))
-                                        && recent_tool_result_ids(&context).is_empty(),
-                                ),
-                            );
-                            data.insert("error".into(), JsValue::String(error.message.clone()));
-                            logs.diag("prompt_capture_unresolved", data)
-                        }) {
-                            Ok(()) => error,
-                            Err(log_error) => log_error,
-                        }
-                    } else {
-                        error
-                    };
-                    (Err(error), false)
-                }
-            };
-            if let Some(profile) = auth_profile {
-                let trace = super::auth_trace::record(&profile, "settled", Some("isolated")).and_then(|()| {
-                    let error = result.as_ref().err().map(|e| &e.message).or(actor
-                        .decoder
-                        .output
-                        .error_message
-                        .as_ref());
-                    if let Some(error) = error {
-                        super::auth_trace::record_failure(&profile, error)?;
-                    }
-                    Ok(())
-                });
-                if let Err(error) = trace {
-                    result = Err(error);
-                }
-            }
+            let (mut result, preserve_shared_session) =
+                run_with_quota_replay(&bridge, &mut actor, &model, &context, &options, &cwd, launch).await;
             let mut state = bridge.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if actor.quota_failed {
                 state.quota_retry.insert(key.clone());
@@ -453,25 +402,8 @@ impl BridgeProvider {
                 result = Err(error);
             }
             let failed = result.is_err() || actor.decoder.output.stop_reason == StopReason::Aborted;
-            let persist = if owned && let Some(native_id) = actor.native_session.take() {
-                let mut sessions = bridge
-                    .sessions
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                sessions.as_mut().map_err(|e| e.clone()).and_then(|store| {
-                    if preserve_shared_session {
-                        store.delete_ephemeral(&key, &native_id, &cwd)?;
-                    } else {
-                        store.complete(&key, native_id, actor.latest_cursor, &cwd)?;
-                    }
-                    if actor.missed_steer {
-                        store.mark_rebuild(&key, false);
-                    }
-                    if failed {
-                        store.mark_rebuild(&key, true);
-                    }
-                    Ok(())
-                })
+            let persist = if owned {
+                persist_query_session(&bridge, &mut actor, &key, &cwd, preserve_shared_session, failed)
             } else {
                 Ok(())
             };
@@ -849,6 +781,8 @@ struct QueryActor {
     native_session: Option<String>,
     accounts: SharedAccounts,
     rate_limit_rejection: Option<JsValue>,
+    quota_retry_profile: Option<String>,
+    quota_retry_prompt: bool,
     latest_cursor: usize,
     quota_failed: bool,
     observations: Arc<Mutex<QueryObservations>>,
@@ -888,6 +822,8 @@ impl QueryActor {
             native_session: None,
             accounts: bridge.accounts.clone(),
             rate_limit_rejection: None,
+            quota_retry_profile: None,
+            quota_retry_prompt: false,
             latest_cursor: context.messages.len(),
             quota_failed: false,
             observations,
@@ -948,6 +884,29 @@ impl QueryActor {
         }
     }
 
+    fn reset_for_quota_retry(&mut self, context: &Context) {
+        self.decoder = StreamDecoder::with_tools(&self.model, self.tools.iter().map(|tool| tool.name.clone()));
+        self.pending_calls.clear();
+        self.pending_results.clear();
+        self.tool_ids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.turn_ended = false;
+        self.native_session = None;
+        self.rate_limit_rejection = None;
+        self.quota_retry_profile = None;
+        self.quota_retry_prompt = true;
+        self.latest_cursor = context.messages.len();
+        self.missed_steer = false;
+        self.warnings = Default::default();
+        self.observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_id = None;
+        self.publish_pending_count();
+    }
+
     async fn run_query(
         &mut self,
         launch: &LaunchOptions,
@@ -955,7 +914,12 @@ impl QueryActor {
         process: &mut ClaudeProcess,
     ) -> Result<(), CallbackError> {
         process.initialize(launch).await?;
-        if let Err(error) = process.write(&user_message(prompt_content(context)?, false)).await {
+        let prompt = if self.quota_retry_prompt {
+            super::prompt::quota_retry_content(context)?
+        } else {
+            prompt_content(context)?
+        };
+        if let Err(error) = process.write(&user_message(prompt, false)).await {
             self.logs
                 .as_ref()
                 .map_err(|e| e.clone())?
@@ -1081,10 +1045,10 @@ impl QueryActor {
         self.quota_failed = true;
         let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(manager) = accounts.as_mut().map_err(|e| e.clone())?
-            && manager
-                .reject(name, reset, super::account_state::now_seconds()?)?
-                .is_none()
+            && let Some(next_profile) = manager.reject(name, reset, super::account_state::now_seconds()?)?
         {
+            self.quota_retry_profile = Some(next_profile);
+        } else if accounts.as_ref().map_err(|e| e.clone())?.is_some() {
             *frame = JsValue::object([
                 ("type", JsValue::String("result".into())),
                 ("subtype", JsValue::String("success".into())),
@@ -1529,6 +1493,191 @@ impl QueryActor {
         process: &mut ClaudeProcess,
     ) -> Result<(), CallbackError> {
         process.write(&mcp_response_frame(request, result)).await
+    }
+}
+
+fn prompt_capture_diagnostic_data(
+    bridge: &BridgeProvider,
+    context: &Context,
+    is_reentrant: bool,
+    error: &CallbackError,
+) -> pi_js_compat::js_json::JsObject {
+    let mut data = pi_js_compat::js_json::JsObject::new();
+    data.insert(
+        "promptChars".into(),
+        JsValue::Number(context.system_prompt.as_ref().map_or(0, JsString::len) as f64),
+    );
+    data.insert(
+        "knownKeys".into(),
+        JsValue::Number(
+            bridge
+                .captures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .known_count() as f64,
+        ),
+    );
+    data.insert(
+        "reentrantUserQuery".into(),
+        JsValue::Bool(
+            is_reentrant
+                && matches!(context.messages.last(), Some(pi_ai::types::Message::User(_)))
+                && recent_tool_result_ids(context).is_empty(),
+        ),
+    );
+    data.insert("error".into(), JsValue::String(error.message.clone()));
+    data
+}
+
+fn report_prompt_capture_failure(
+    bridge: &BridgeProvider,
+    context: &Context,
+    is_reentrant: bool,
+    error: CallbackError,
+) -> CallbackError {
+    if !error.message.starts_with("prompt-capture:") {
+        return error;
+    }
+    let diagnostic = bridge.logs.as_ref().map_err(|e| e.clone()).and_then(|logs| {
+        logs.diag(
+            "prompt_capture_unresolved",
+            prompt_capture_diagnostic_data(bridge, context, is_reentrant, &error),
+        )
+    });
+    match diagnostic {
+        Ok(()) => error,
+        Err(log_error) => log_error,
+    }
+}
+
+fn persist_query_session(
+    bridge: &BridgeProvider,
+    actor: &mut QueryActor,
+    key: &JsString,
+    cwd: &Path,
+    preserve_shared_session: bool,
+    failed: bool,
+) -> Result<(), CallbackError> {
+    let Some(native_id) = actor.native_session.clone() else {
+        return Ok(());
+    };
+    let mut sessions = bridge
+        .sessions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let store = sessions.as_mut().map_err(|error| error.clone())?;
+    if preserve_shared_session {
+        store.delete_ephemeral(key, &native_id, cwd)?;
+    } else {
+        store.complete(key, native_id, actor.latest_cursor, cwd)?;
+    }
+    if actor.missed_steer {
+        store.mark_rebuild(key, false);
+    }
+    if failed {
+        store.mark_rebuild(key, true);
+    }
+    actor.native_session = None;
+    Ok(())
+}
+
+fn record_query_attempt_auth(
+    launch: &LaunchOptions,
+    actor: &QueryActor,
+    attempt: &Result<(), CallbackError>,
+) -> Result<(), CallbackError> {
+    let Some(profile) = launch.cli_debug.as_ref().and_then(|debug| debug.profile.as_ref()) else {
+        return Ok(());
+    };
+    let error = attempt
+        .as_ref()
+        .err()
+        .map(|error| &error.message)
+        .or(actor.decoder.output.error_message.as_ref());
+    super::auth_trace::record(profile, "settled", Some("isolated"))?;
+    if let Some(error) = error {
+        super::auth_trace::record_failure(profile, error)?;
+    }
+    Ok(())
+}
+
+fn can_replay_quota_rejection(actor: &QueryActor, options: &SimpleStreamOptions) -> bool {
+    if actor.quota_retry_profile.is_none() || actor.decoder.has_started() || actor.stop.aborted() {
+        return false;
+    }
+    !options
+        .stream
+        .request
+        .signal
+        .as_ref()
+        .is_some_and(|signal| signal.aborted())
+}
+
+async fn prepare_quota_retry_launch(
+    bridge: &BridgeProvider,
+    actor: &mut QueryActor,
+    model: &Model,
+    context: &Context,
+    options: &SimpleStreamOptions,
+    cwd: &Path,
+    previous_launch: &LaunchOptions,
+) -> Result<LaunchOptions, CallbackError> {
+    let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
+    let is_reentrant = actor.is_reentrant;
+    bridge
+        .logs
+        .as_ref()
+        .map_err(|error| error.clone())?
+        .debug("provider: quota rejection before output, serving the request on the next account")?;
+    persist_query_session(
+        bridge,
+        actor,
+        &session_key,
+        cwd,
+        previous_launch.preserve_shared_session,
+        false,
+    )?;
+    actor.reset_for_quota_retry(context);
+    let launch = bridge
+        .prepare_launch(model, context, options, cwd.to_path_buf())
+        .await
+        .map_err(|error| report_prompt_capture_failure(bridge, context, is_reentrant, error))?;
+    actor.quota_failed = false;
+    Ok(launch)
+}
+
+async fn run_with_quota_replay(
+    bridge: &BridgeProvider,
+    actor: &mut QueryActor,
+    model: &Model,
+    context: &Context,
+    options: &SimpleStreamOptions,
+    cwd: &Path,
+    initial_launch: Result<LaunchOptions, CallbackError>,
+) -> (Result<(), CallbackError>, bool) {
+    let is_reentrant = actor.is_reentrant;
+    let mut launch = match initial_launch {
+        Ok(launch) => launch,
+        Err(error) => {
+            return (
+                Err(report_prompt_capture_failure(bridge, context, is_reentrant, error)),
+                false,
+            );
+        }
+    };
+
+    loop {
+        let mut attempt = actor.run(&launch, context, options).await;
+        if let Err(error) = record_query_attempt_auth(&launch, actor, &attempt) {
+            attempt = Err(error);
+        }
+        if !can_replay_quota_rejection(actor, options) {
+            return (attempt, launch.preserve_shared_session);
+        }
+        launch = match prepare_quota_retry_launch(bridge, actor, model, context, options, cwd, &launch).await {
+            Ok(launch) => launch,
+            Err(error) => return (Err(error), launch.preserve_shared_session),
+        };
     }
 }
 

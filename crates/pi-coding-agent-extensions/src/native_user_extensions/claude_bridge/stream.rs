@@ -109,6 +109,10 @@ impl StreamDecoder {
         }
     }
 
+    pub(super) fn has_started(&self) -> bool {
+        self.started
+    }
+
     fn start(&mut self, events: &mut Vec<AssistantMessageEvent>) {
         if !self.started {
             self.started = true;

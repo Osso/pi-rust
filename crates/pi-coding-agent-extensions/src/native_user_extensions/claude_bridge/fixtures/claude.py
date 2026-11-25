@@ -116,6 +116,18 @@ if "--max-turns" in args:
         send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
     else:
         answer("Claude: " + text, "summary-msg")
+elif os.path.exists(".fixture-account-quota-empty-retry"):
+    root = os.environ["CLAUDE_CONFIG_DIR"]
+    name = os.path.basename(root)
+    if name == "a":
+        import time
+        send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
+        send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
+    else:
+        assert name == "b", root
+        expected = "[Your context was compacted. What precedes this is a summary plus the most recent messages, ending with the tool result you were waiting for. Continue the task from there.]"
+        assert text == expected, text
+        answer("account b", "empty-prompt-account-msg")
 elif text in ["assert-lifecycle-rebuild", "assert-session-cleared"]:
     resume = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--resume=")), None)
     assert resume, args
@@ -128,10 +140,17 @@ elif text in ["assert-lifecycle-rebuild", "assert-session-cleared"]:
     assert records[0]["message"]["content"] == "hello", records
     assert records[1]["message"]["content"][0]["text"] == "Claude: hello", records
     answer("rebuilt", "rebuild-msg")
-elif text == "account-quota":
+elif text in ["account-quota", "account-quota-after-output"]:
     root = os.environ["CLAUDE_CONFIG_DIR"]
     name = os.path.basename(root)
     if name == "a":
+        if text == "account-quota-after-output":
+            event({"type": "message_start", "message": {"id": "quota-partial"}})
+            event({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+            event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "partial before quota"}})
+            event({"type": "content_block_stop", "index": 0})
+            event({"type": "message_delta", "delta": {"stop_reason": "end_turn"}})
+            event({"type": "message_stop"})
         import time
         send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
         send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
