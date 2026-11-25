@@ -1,7 +1,7 @@
 # Orchestrator storage
 
 Source: `packages/orchestrator/src/storage.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/storage.rs`.
-Status: **partial** pending the 258073c32 load-validation differential. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **done**. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -11,7 +11,9 @@ Status: **partial** pending the 258073c32 load-validation differential. Prior-pi
 
 ## Re-pin audit — 258073c32
 
-The pinned source adds shape validation for machine and instance records, including allowed instance statuses and optional string fields. JSON syntax errors now include the record kind and path. Native implementation and the bidirectional frozen fixture matrix are in progress; do not mark this row done until that test passes.
+The pinned source adds shape validation for machine and instance records, including allowed instance statuses and optional string fields. JSON syntax errors now include the record kind and path. Native validation preserves unknown properties and matches source errors.
+
+**VERIFIED (Node v26.11.1 + Rust):** `frozen_storage_shape_validation_and_json_error_context_match_source` and `frozen_protocol_storage_bidirectional_file_bytes` pass 2/2 under the `differential storage` filter. The matrix covers absent files, valid records with unknown fields, non-object records/lists, missing required fields, invalid statuses, null optional fields, malformed JSON, and empty-but-valid strings. `foundation` passes 6/6, including storage upsert/remove order and corrupt-data handling. Logs: `/tmp/pi-rust-repin2/cli/logs/orchestrator-storage-differential-current-pin-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli/logs/orchestrator-storage-foundation-supervisor-current-pin-node-26.11.1.log`.
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 
