@@ -24,7 +24,7 @@ Frozen child-footer token estimates do not trust assistant usage from before the
 
 ## Re-pin 258073c32: pending-message expansion
 
-Frozen tool-output expansion toggles loaded resources, chat, and pending messages. Rust now applies the toggle to the pending-message container too. `tool_output_expansion_includes_pending_messages` covers both expanded and collapsed output; verification is pending.
+Frozen tool-output expansion toggles loaded resources, chat, and pending messages. Rust now applies the toggle to the pending-message container too. `tool_output_expansion_includes_pending_messages` covers both expanded and collapsed output (1/1) at `/tmp/pi-rust-repin2/interactive2/pending-expansion-test.log`.
 
 ## Whole-module closure (2026-10-25)
 
