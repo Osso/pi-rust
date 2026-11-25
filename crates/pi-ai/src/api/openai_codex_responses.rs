@@ -518,16 +518,14 @@ async fn execute_stream(
     }
     let sse_body = compressed_body.unwrap_or_else(|| body_json.into_bytes());
 
-    let response = fetch_sse_with_retries(
-        model,
-        options,
-        &sse_headers,
-        sse_body,
-        http_timeout_ms,
-        &mut output.retry_after_ms,
-        diagnostic,
-    )
-    .await?;
+    let response =
+        match fetch_sse_with_retries(model, options, &sse_headers, sse_body, http_timeout_ms, diagnostic).await {
+            Ok(response) => response,
+            Err(failure) => {
+                output.retry_after_ms = failure.retry_after_ms;
+                return Err(failure.error);
+            }
+        };
 
     if !start_emitted {
         sender.push(AssistantMessageEvent::Start {
@@ -1196,6 +1194,25 @@ fn retry_error_as_native_error(error: CallbackError) -> Result<CallbackError, Co
     Ok(error)
 }
 
+enum SseAttemptFailure {
+    Transport(CallbackError),
+    HttpResponse {
+        error: CallbackError,
+        retry_after_ms: Option<f64>,
+    },
+}
+
+impl From<CallbackError> for SseAttemptFailure {
+    fn from(error: CallbackError) -> Self {
+        Self::Transport(error)
+    }
+}
+
+struct SseFetchFailure {
+    error: CodexStreamError,
+    retry_after_ms: Option<f64>,
+}
+
 async fn fetch_sse_attempt(
     model: &Model,
     options: &OpenAICodexResponsesOptions,
@@ -1203,9 +1220,8 @@ async fn fetch_sse_attempt(
     body: &[u8],
     http_timeout_ms: Option<f64>,
     attempt: f64,
-    final_retry_after_ms: &mut Option<f64>,
     mut diagnostic: Option<&mut CodexDiagnosticObserver>,
-) -> Result<Option<HttpResponse>, CallbackError> {
+) -> Result<Option<HttpResponse>, SseAttemptFailure> {
     let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
     let request = HttpRequest {
         method: "POST".into(),
@@ -1272,7 +1288,6 @@ async fn fetch_sse_attempt(
         sleep_abortable(delay_ms, options.stream.request.signal.as_ref()).await?;
         return Ok(None);
     }
-    *final_retry_after_ms = retry_after_ms;
     let info = parse_error_response(response.status, &response.status_text, &error_text);
     let header_id = header_map
         .get("x-request-id")
@@ -1281,7 +1296,10 @@ async fn fetch_sse_attempt(
     let request_id = header_id.as_ref().or(info.request_id.as_ref());
     let message = info.friendly_message.map(JsValue::String).unwrap_or(info.message);
     let message = pi_js_compat::js_json::to_js_string(&message).map_err(codex_conversion_error)?;
-    Err(CallbackError::new(format_codex_request_id(message, request_id)))
+    Err(SseAttemptFailure::HttpResponse {
+        error: CallbackError::new(format_codex_request_id(message, request_id)),
+        retry_after_ms,
+    })
 }
 
 async fn fetch_sse_with_retries(
@@ -1290,15 +1308,18 @@ async fn fetch_sse_with_retries(
     headers: &CodexHeaders,
     body: Vec<u8>,
     http_timeout_ms: Option<f64>,
-    final_retry_after_ms: &mut Option<f64>,
     mut diagnostic: Option<&mut CodexDiagnosticObserver>,
-) -> Result<HttpResponse, CodexStreamError> {
+) -> Result<HttpResponse, SseFetchFailure> {
     let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
     let mut attempt = 0.0;
     let mut last_error = None;
+    let mut last_http_retry_after_ms = None;
     while attempt <= max_retries {
         if is_aborted(options.stream.request.signal.as_ref()) {
-            return Err(CodexStreamError::Transport("Request was aborted".into()));
+            return Err(SseFetchFailure {
+                error: CodexStreamError::Transport("Request was aborted".into()),
+                retry_after_ms: last_http_retry_after_ms,
+            });
         }
         if let Some(diagnostic) = diagnostic.as_deref_mut() {
             diagnostic.begin(ProviderDiagnosticTransport::Sse, attempt + 1.0, Some(max_retries + 1.0));
@@ -1310,14 +1331,20 @@ async fn fetch_sse_with_retries(
             &body,
             http_timeout_ms,
             attempt,
-            final_retry_after_ms,
             diagnostic.as_deref_mut(),
         )
         .await
         {
             Ok(Some(response)) => return Ok(response),
             Ok(None) => {}
-            Err(error) => {
+            Err(failure) => {
+                let error = match failure {
+                    SseAttemptFailure::Transport(error) => error,
+                    SseAttemptFailure::HttpResponse { error, retry_after_ms } => {
+                        last_http_retry_after_ms = retry_after_ms;
+                        error
+                    }
+                };
                 if let Some(diagnostic) = diagnostic.as_deref_mut() {
                     let failure_kind = if is_aborted(options.stream.request.signal.as_ref())
                         || error.name == "AbortError"
@@ -1330,34 +1357,58 @@ async fn fetch_sse_with_retries(
                     diagnostic.fail(failure_kind, None);
                 }
                 if error.name == "AbortError" || error.message == "Request was aborted" {
-                    return Err(CodexStreamError::Transport("Request was aborted".into()));
+                    return Err(SseFetchFailure {
+                        error: CodexStreamError::Transport("Request was aborted".into()),
+                        retry_after_ms: last_http_retry_after_ms,
+                    });
                 }
-                let error = retry_error_as_native_error(error)?;
+                let error = match retry_error_as_native_error(error) {
+                    Ok(error) => error,
+                    Err(error) => {
+                        return Err(SseFetchFailure {
+                            error,
+                            retry_after_ms: last_http_retry_after_ms,
+                        });
+                    }
+                };
                 if attempt < max_retries && !is_quota_exhaustion_error_text(&error.message) {
                     let delay_ms = BASE_DELAY_MS * 2f64.powf(attempt);
-                    notify_retry(
+                    if let Err(error) = notify_retry(
                         options,
                         attempt + 2.0,
                         max_retries + 1.0,
                         delay_ms,
                         error.message.clone(),
                         model,
-                    )
-                    .map_err(format_codex_callback_error)?;
-                    sleep_abortable(delay_ms, options.stream.request.signal.as_ref())
-                        .await
-                        .map_err(format_codex_callback_error)?;
+                    ) {
+                        return Err(SseFetchFailure {
+                            error: format_codex_callback_error(error),
+                            retry_after_ms: last_http_retry_after_ms,
+                        });
+                    }
+                    if let Err(error) = sleep_abortable(delay_ms, options.stream.request.signal.as_ref()).await {
+                        return Err(SseFetchFailure {
+                            error: format_codex_callback_error(error),
+                            retry_after_ms: last_http_retry_after_ms,
+                        });
+                    }
                     last_error = Some(error);
                 } else {
-                    return Err(format_codex_callback_error(error));
+                    return Err(SseFetchFailure {
+                        error: format_codex_callback_error(error),
+                        retry_after_ms: last_http_retry_after_ms,
+                    });
                 }
             }
         }
         attempt += 1.0;
     }
-    Err(last_error
-        .map(format_codex_callback_error)
-        .unwrap_or_else(|| CodexStreamError::Transport("Failed after retries".into())))
+    Err(SseFetchFailure {
+        error: last_error
+            .map(format_codex_callback_error)
+            .unwrap_or_else(|| CodexStreamError::Transport("Failed after retries".into())),
+        retry_after_ms: last_http_retry_after_ms,
+    })
 }
 
 fn notify_retry(
