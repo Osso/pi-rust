@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 724, `gap` 24, `partial` 24, `todo` 74.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 725, `gap` 24, `partial` 24, `todo` 73.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -183,7 +183,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/utils/diagnostics.ts` | 45 | 0 | done | `crates/pi-ai/src/utils/diagnostics.rs` | Thrown-value formatting, error extraction, diagnostic creation/append, serde wire shape.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/utils/error-body.ts` | 170 | 0 | done | `crates/pi-ai/src/utils/error_body.rs` | Re-pin 258073c32 complete; Rust path: `crates/pi-ai/src/utils/error_body.rs`; plain-object body selection, deepest-cause details, status-less message/body formatting, precedence, stringify and UTF-16 truncation match; 30 targeted tests and six actual-source differentials pass. Exotic/runtime boundary is one approved gap row, not a new carrier. [Trace](traceability/error-body.md). |
 | `ai/src/utils/estimate.ts` | 120 | 2 | done | `crates/pi-ai/src/utils/estimate.rs` | 258073c32 ignores assistant usage older than a newer prefix timestamp; stale-usage RED then targeted tests and pinned estimate differential pass. Prior whole-module and metadata proofs retained; approved input gaps: [traceability](traceability/estimate.md). |
-| `ai/src/utils/event-stream.ts` | 141 | 1 | todo | `pi-ai/src/utils/event_stream.rs` | re-pin 258073c32 delta; old status: done; old Rust: `pi-ai/src/utils/event_stream.rs`; differential; re-run vs 4f9e6f8a4 pending |
+| `ai/src/utils/event-stream.ts` | 141 | 1 | done | `crates/pi-ai/src/utils/event_stream.rs` | VERIFIED — Rust `VecDeque` and terminal completion already match single-reader behavior; `event_stream::` passes 9 native tests plus its current-pin differential. UNVERIFIED-host — Node v26.13.0, not required v26.11.1. Concurrent TS iterators are unreachable in typed Rust; see [trace](traceability/event-stream.md). |
 | `ai/src/utils/hash.ts` | 20 | 0 | done | `crates/pi-ai/src/utils/hash.rs` | Re-pin 258073c32 complete; Rust path: `crates/pi-ai/src/utils/hash.rs`; UTF-16 `shortHash` plus `truncateWithHash` are proved by unit and five provider-wire differentials. JS split-surrogate clipping remains the approved scalar-carrier gap. |
 | `ai/src/utils/headers.ts` | 29 | 1 | done | `crates/pi-ai/src/utils/headers.rs` | VERIFIED — provider header sources override or suppress earlier names case-insensitively; 3 native header tests and 7 one-source differential cases pass. UNVERIFIED-host — current-pin differential ran on Node v26.13.0, not required v26.11.1. Google/Bedrock callsite propagation is mechanical. [Trace](traceability/headers.md). |
 | `ai/src/utils/json-parse.ts` | 143 | 0 | done | `crates/pi-ai/src/utils/json_parse.rs` | VERIFIED — repair, streaming parsing, and complete tool arguments match the frozen source, including truncated escapes and `argumentsError`; native and actual-source differentials pass. [Trace](traceability/json-parse.md). |
