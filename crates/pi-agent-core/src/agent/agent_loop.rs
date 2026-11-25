@@ -616,6 +616,8 @@ async fn stream_assistant_response(
     .await;
     if should_close {
         close_assistant_iterator(&response, &request_signal).await?;
+        // The frozen loop awaits the stream result after iterator.return(), which may abort the signal.
+        throw_if_aborted(&request_signal)?;
     }
     match streamed {
         Ok(streamed) => {
