@@ -412,8 +412,8 @@ async fn extracts_account_id_from_unpadded_jwt_payload() {
 }
 
 #[tokio::test]
-async fn empty_retry_after_ms_header_retries_immediately() {
-    // `Number("")` is 0, so the source retries with a zero delay.
+async fn empty_retry_after_ms_header_uses_exponential_backoff() {
+    // Blank values are ignored; without a fallback header, the first retry uses the base delay.
     let fetch = RecordingFetch::new(vec![
         ScriptedResponse::json(500, "server error").with_header("retry-after-ms", ""),
         sse_response(&text_sse("completed", None)),
@@ -430,7 +430,7 @@ async fn empty_retry_after_ms_header_retries_immediately() {
     let (_, result) = collect(stream(model(), context(), opts)).await;
 
     assert_eq!(result.stop_reason, StopReason::Stop);
-    assert_eq!(retries.lock().unwrap()[0].delay_ms, Some(0.0));
+    assert_eq!(retries.lock().unwrap()[0].delay_ms, Some(1000.0));
 }
 
 #[tokio::test]
@@ -1453,7 +1453,7 @@ async fn sends_native_websocket_pings_while_waiting() {
 }
 
 #[tokio::test]
-async fn explicit_null_thinking_level_map_falls_back_to_logical_effort() {
+async fn explicit_null_off_effort_omits_reasoning() {
     let fetch = RecordingFetch::new(vec![sse_response(&text_sse("completed", None))]);
     let mut opts = options(fetch.clone(), Transport::Sse);
     opts.reasoning_effort = Some(CodexReasoningEffort::None);
@@ -1462,10 +1462,8 @@ async fn explicit_null_thinking_level_map_falls_back_to_logical_effort() {
 
     collect(stream(model, context(), opts)).await;
 
-    assert_eq!(
-        decode_body(&fetch.requests()[0])["reasoning"],
-        json!({"effort": "none", "summary": "auto"})
-    );
+    let body = decode_body(&fetch.requests()[0]);
+    assert!(body.get("reasoning").is_none());
 }
 
 #[tokio::test]

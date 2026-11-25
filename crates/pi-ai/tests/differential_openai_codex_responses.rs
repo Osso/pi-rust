@@ -2518,7 +2518,7 @@ async fn differential_websocket_cached_continuation() {
 
         let rust_server = start_ws_server(script).await;
         let first_context = context();
-        let mut first_options = options(
+        let first_options = options(
             RecordingFetch::new(Vec::new()),
             Transport::WebsocketCached,
             Some("diff-ws-cached"),
