@@ -280,6 +280,7 @@ fn build_timed_session(
     session_manager: SessionManager,
     model: pi_ai::Model,
     custom_tools: Vec<pi_coding_agent::core::agent_session::ToolDefinition>,
+    session_start_event: Option<pi_coding_agent::core::extensions::types::SessionStartEvent>,
     timeout: f64,
 ) -> pi_coding_agent::core::agent_session::AgentSession {
     use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionConfig};
@@ -321,7 +322,7 @@ fn build_timed_session(
         disable_runtime_coordination_inbound: false,
         on_shared_channel_message_delivered: None,
         extension_runner_ref: None,
-        session_start_event: None,
+        session_start_event,
     })
     .unwrap()
 }
@@ -374,6 +375,7 @@ async fn build_runtime(
             session_manager,
             model.clone(),
             tools.2.clone(),
+            None,
             timeout.parse().unwrap(),
         )
     } else {
@@ -433,6 +435,7 @@ async fn build_runtime(
                     options.session_manager,
                     model.clone(),
                     tools.2.clone(),
+                    options.session_start_event,
                     timeout.parse().unwrap(),
                 )
             } else {
@@ -453,7 +456,7 @@ async fn build_runtime(
                     base_tools: tools.1.clone(),
                     multi_agent_store: None,
                     on_shared_channel_message_delivered: None,
-                    session_start_event: None,
+                    session_start_event: options.session_start_event,
                 })
                 .await?
                 .session
