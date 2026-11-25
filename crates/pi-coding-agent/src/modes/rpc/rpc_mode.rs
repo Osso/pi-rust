@@ -242,6 +242,16 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
         }
     };
 
+    if parsed.get("type").and_then(JsValue::as_string).is_none() {
+        state.output_response(&RpcResponse::error(
+            None,
+            "parse",
+            "Failed to parse command: expected JSON object with string type",
+        ));
+        wait_for_raw_stdout_backpressure().await;
+        return;
+    }
+
     if parsed.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into()) {
         route_extension_ui_response(state, parsed);
         return;
