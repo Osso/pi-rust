@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 775, `gap` 26, `partial` 21, `todo` 24.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 775, `gap` 28, `partial` 21, `todo` 22.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -88,7 +88,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/auth/types.ts` | 182 | 1 | done | `crates/pi-ai/src/auth/types.rs` | Whole frozen interface: required actual chat/image model, native UTF-16 auth names, optional login callback, bare store methods; old list/check/options/display/Info APIs deleted. Actual frozen type proof;21 provider callback failures+6 store failures, default abort(undefined) branding, literal Codex listener DISCREPANCY;93 bounded core regressions and app/OAuth matrices. Typed-native callback domain explicitly approved; [traceability](traceability/auth-types.md). |
 | `ai/src/base.ts` | 6 | 7 | done | `crates/pi-ai/src/base.rs` | Re-exports the compat surface plus the index surface ([traceability](traceability/ai-index.md)).; re-run vs 4f9e6f8a4 pending |
 | `ai/src/bedrock-provider.ts` | 6 | 2 | done | `crates/pi-ai/src/bedrock_provider.rs` | `bedrock_provider_module`; provider module test; re-run vs 4f9e6f8a4 pending |
-| `ai/src/cli.ts` | 148 | 6 | todo |  | re-pin 258073c32 delta; old status: gap; old Rust: ; re-pin delta; old status: gap; old Rust: ; Standalone `pi-ai` binary not ported (user decision 2026-10-18); provider OAuth login is available through the `pi` login command ([traceability](traceability/cli.md)). |
+| `ai/src/cli.ts` | 148 | 6 | gap | — | approved: standalone `pi-ai` binary remains unported (user decision 2026-10-18), revalidated against 258073c32 on 2026-11-25. The delta only replaces indexed loops/selection with checked iteration; provider OAuth login remains available through the `pi` CLI. [Traceability](traceability/cli.md). |
 | `ai/src/compat.ts` | 279 | 6 | done | `crates/pi-ai/src/compat/mod.rs` | Re-pin 258073c32 re-exports retry-after and preserves the saved built-in identity when an API override already exists. New no-network override-routing test; prior registry, dispatch and env proofs retained. Approved random-ID runtime gap. [Trace](traceability/compat.md). |
 | `ai/src/env-api-keys.ts` | 176 | 2 | done | `crates/pi-ai/src/env_api_keys.rs` | Current-pin native14 + source differential6 GREEN, including real-file ambient fallback/positive cache/explicit missing-path bypass. Scoped-empty defect hypothesis falsified; unchanged production matches frozen scoped-or-ambient semantics. One approved native-runtime gap: [trace](traceability/env-api-keys.md). |
 | `ai/src/image-models.generated.ts` | 534 | 2 | done | `crates/pi-ai/data/image-models.json`, `crates/pi-ai/src/image_models_generated.rs` | Whole frozen literal: 35 full records; explicit order/membership, all 42 union lookups and static provider records. Targeted GREEN + three killed data-semantic mutants at d8fefff1: [trace](traceability/image-models-generated.md). Finite static data only; helper copy semantics are closed in the `image-models.ts` row. |
@@ -204,7 +204,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/utils/sanitize-unicode.ts` | 25 | 0 | done | `crates/pi-ai/src/utils/sanitize_unicode.rs` | Surrogate repair over UTF-16 units plus typed identity API; differential.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/utils/typebox-helpers.ts` | 24 | 0 | done | `crates/pi-ai/src/utils/typebox_helpers.rs` | Re-pin 258073c32 copies the enum input array. Rust already builds an owned JSON array; the behavioral schema test now mutates its input after construction and proves isolation. Current-pin validation differential passes. [Traceability](traceability/typebox-helpers.md). |
 | `ai/src/utils/validation.ts` | 373 | 2 | done | `crates/pi-ai/src/utils/validation.rs` | Re-pin 258073c32 deltas: 7 current-pin differential tests and 29 native tests pass; covers `argumentsError`, compiler fallback, valid plain `oneOf`, and nullable arrays. Synthetic Unsafe-kind gap remains classified; no new carrier. [Trace](traceability/validation.md). |
-| `ai/vitest.config.ts` | 9 | — | todo | — | re-pin 258073c32 delta; old status: gap; old Rust: —; Test-only Vitest configuration is not ported; explicit user waiver revalidated 2026-10-25. [Trace](traceability/ai-vitest-config.md). |
+| `ai/vitest.config.ts` | 9 | — | gap | — | approved: test-only Vitest configuration remains unported; explicit user waiver revalidated against formatting-only 258073c32 delta on 2026-11-25. Rust uses the Cargo harness. [Trace](traceability/ai-vitest-config.md). |
 
 ## coding-agent (599 files, 137508 lines)
 
