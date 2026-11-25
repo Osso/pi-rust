@@ -97,9 +97,41 @@ and mock fetch responses. They assert URLs, headers, rows, error isolation and
 report order without live providers. Strict Clippy passes for
 `pi-coding-agent-extensions` and `pi-coding-agent`.
 
-Frozen Node-oracle checks that need Node 26.11.1 are `UNVERIFIED-host` on this
-Node 26.13.0 host. The existing `differential_codex_usage` test and new-provider
-wire comparison were not run here; do not treat the request fixtures as a
-bidirectional frozen proof.
+## Whole-module re-pin audit (2026-11-25)
+
+Compared every export and helper in `deepseek-usage.ts` and
+`openai-platform-usage.ts` with frozen `258073c32c31095f6c887f64585f3820893aa130`.
+The rows are new files because the pinned refactor moved this logic out of
+`index.ts`; the Rust modules retain the moved behavior and the later fixes.
+
+| Pinned behavior | Rust item | Behavioral proof |
+|---|---|---|
+| OpenRouter `limit_reset` selects day/week/month; missing defaults to week; null/unknown selects no column | `deepseek::map_openrouter_usage` | `maps_openrouter_limit_period_and_remaining_credits` covers weekly, monthly, daily, null and zero-limit inputs |
+| Epoch-zero ISO resets are not reported | `deepseek::iso_epoch_seconds` | Open Grove and OpenRouter epoch-zero assertions |
+| Command Code org query, parallel billing reads, `since` query and payload mapping | `deepseek::read_command_code_usage`, `command_code_summary_query`, `map_command_code_usage` | `usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors`; provider wire oracle |
+| Six pool readers, stored-auth check, no fallback key, isolated row errors | `deepseek::read_deepseek_rows`, `read_provider_api_key`, `read_provider_usage` | missing-credential and partial-error extension tests; provider wire oracle |
+| OpenAI platform provider discovery and `<agent-dir>/<provider>-admin.key` | `openai_platform::openai_platform_providers`, `read_optional_text` | platform scope and missing-admin-key tests; provider wire oracle |
+| Account email survives later admin-key/cost failures | `openai_platform::read_openai_platform_row` | `usage_openai_missing_admin_key_keeps_account_email_and_skips_costs`, `usage_openai_cost_failure_keeps_the_account_email` |
+| One clock reading before the costs request supplies both UTC boundaries | `openai_platform::read_openai_spend` | `uses_one_clock_reading_when_the_costs_response_crosses_midnight_utc` advances a fake clock inside the mock fetch and asserts `$3.00` today / `$15.00` month |
+| USD-only cost sums, numeric/string amounts, finite values and 31 daily buckets | `openai_platform::read_openai_cost_buckets`, `sum_openai_spend`, `sum_cost_amounts` | UTC bucket unit test; platform scope and wire-oracle request assertions |
+| Fixed-width tables use JavaScript UTF-16 lengths and `padEnd` | `deepseek::format_deepseek_usage`, `openai_platform::format_openai_platform_report` | exact-spacing tests with an astral provider ID |
+| Tuple cell lists from the `noUncheckedIndexedAccess` change | both column formatters | Rust `[JsString; 6]` and `[JsString; 5]` parameters |
+
+Re-pin corrections found by this audit: provider column widths now count UTF-16
+code units instead of UTF-8 bytes, and the spend reader takes its clock at the
+single frozen boundary so the asynchronous midnight case is testable without
+changing the public extension API.
+
+**VERIFIED (pinned Node v26.11.1 + Rust):**
+`differential_new_usage_provider_requests_and_tables_match_frozen` passes 1/1
+and matches request methods, URLs, authorization headers, and both rendered
+tables against the frozen modules. The full `codex_usage_extension` filter passes
+23/23, and the focused `codex_usage` library filter passes 9/9. Evidence logs:
+`/tmp/pi-rust-repin2/codex-usage/provider-wire-oracle-node-26.11.1.log`,
+`usage-extension-tests.log`, and `extension-unit-tests.log`.
 
 `usage_human_fields_match_frozen_utf16_in_both_directions` compares native mapping to TS output, deserializes the TS value, then sends the native serialized DTO to TS formatting and compares exact raw-unit text. Five current frozen differentials pass.
+
+Recorded parity exclusions remain: adversarial wrong-type JSON, runtime-only
+crypto absence, OS/runtime fault shapes, invalid UTF-8 admin-key files, and
+numeric/date extremes. No live provider or live user state is used.

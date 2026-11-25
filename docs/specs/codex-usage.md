@@ -40,14 +40,15 @@ The `codex-usage` extension implements `/usage` reports for Codex accounts, Clau
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/codex_usage_extension.rs` — command routing, scope reports, mocked provider requests, partial errors, admin-key behavior, and busy delivery.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/deepseek.rs` — provider payload mapping and formatted pool table.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/openai_platform.rs` — UTC bucket boundaries and platform table formatting.
+- `crates/pi-coding-agent/tests/codex_usage_extension.rs` — command routing, scope reports, mocked provider requests, partial errors, admin-key behavior, busy delivery, and the pinned provider wire oracle.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/deepseek.rs` — provider payload mapping, reset-period columns, epoch-zero resets, UTF-16 spacing, and the formatted pool table.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/codex_usage/openai_platform.rs` — UTC bucket boundaries, the asynchronous midnight clock case, UTF-16 spacing, and platform table formatting.
 - `crates/pi-coding-agent/tests/differential_codex_usage.rs` — existing Codex request and report oracle.
 
-## Known gaps (current cycle)
+## Verification
 
-- [ ] Frozen Node-oracle checks that require Node 26.11.1 are `UNVERIFIED-host`; this host has Node 26.13.0. Rust behavioral tests pass, but this host did not prove the new provider request shapes against the frozen runtime.
+- [x] **VERIFIED (pinned Node v26.11.1 + Rust):** the provider wire oracle matches request methods, URLs, authorization headers, and report tables for the DeepSeek pool and OpenAI platform readers.
+- [x] **VERIFIED (Rust):** all 23 usage-extension tests and 9 focused usage-module tests pass, including the asynchronous UTC-midnight case and exact UTF-16 column spacing.
 
 ## Out of scope
 
