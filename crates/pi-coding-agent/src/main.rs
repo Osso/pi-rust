@@ -1,16 +1,14 @@
 //! Port of `packages/coding-agent/src/main.ts`.
 //!
-//! This module mirrors the startup helpers of the TypeScript entry point.
-//! The orchestration (`main`) is added once the in-flight mode/runtime slices
-//! land on `master`; see `docs/porting/traceability/main.md` for the current
-//! mapping and the explicit gaps.
+//! This module mirrors the startup path of the pinned TypeScript entry point.
+//! See `docs/porting/traceability/main.md` for the current mapping and gaps.
 
 use pi_ai::request::CallbackError;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -93,6 +91,7 @@ use crate::modes::interactive::interactive_mode::{
 use crate::modes::interactive::theme::{init_theme, stop_theme_watcher};
 use crate::modes::print_mode::{PrintMode, PrintModeOptions, run_print_mode};
 use crate::modes::rpc::rpc_mode::run_rpc_mode;
+use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::package_manager_cli::{
     CommandOutcome, DefaultPackageCommandEffects, DefaultProjectTrustExtensionsLoader, execute_config_command,
     execute_package_command,
@@ -137,12 +136,13 @@ pub struct MainOptions {
     pub extension_factories: Vec<InlineExtension>,
 }
 
-/// Rust first-party factories in pinned-source order for implemented entries.
+/// Rust first-party factories in pinned-source order.
 pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "approval-controls",
     "ask-secret",
     "browser-cli",
     "claude-bash-hook",
+    "claude-bridge",
     "claude-memory-enrich",
     "claude-memory-session-end",
     "codex-daybreak",
@@ -158,10 +158,12 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "agents-status",
     "default-footer",
     "effort",
+    "exit-command",
     "goal",
     "bwrap",
     "pyrun",
     "loop",
+    "periodic-checks",
     "supervisor-session",
     "run-plan",
     "safe",
@@ -170,6 +172,7 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "session-autoname",
     "self-restart",
     "session-id",
+    "t3-code",
 ];
 
 /// `firstPartyExtensionFactory`.
@@ -232,7 +235,7 @@ pub fn create_first_party_extension_factories(
         let attached_session_factory =
             create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
                 browser_agent_config_root: None,
-                agent_dir: Some(agent_dir),
+                agent_dir: Some(agent_dir.clone()),
                 create_session,
                 extension_factories: Some(ChildExtensionFactories::Dynamic(runtime_extension_factories)),
                 multi_agent_store: Some(Arc::clone(store)),
@@ -269,6 +272,22 @@ pub fn create_first_party_extension_factories(
                 .map(|orchestration| Arc::clone(&orchestration.store)),
         },
     );
+    let bridge_agent_dir = PathBuf::from(encode_node_utf8(&agent_dir));
+    let claude_bridge_factory: ExtensionFactory = Arc::new(move |pi| {
+        let result = get_package_dir()
+            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.to_string()))
+            .and_then(|package_dir| {
+                let source =
+                    PathBuf::from(encode_node_utf8(&package_dir)).join("extensions/claude-bridge/src/index.ts");
+                pi_coding_agent_extensions::native_user_extensions::claude_bridge::activate_first_party(
+                    pi,
+                    source,
+                    bridge_agent_dir.clone(),
+                )
+            });
+        Box::pin(async move { result })
+    });
+    registry.register("<first-party:claude-bridge>", claude_bridge_factory);
     if let Some(agent_options) = &agent_options {
         crate::bundled_extensions::register_agents_extensions(&mut registry, agent_options);
     }
@@ -791,11 +810,18 @@ async fn create_runtime(
             .map_err(|error| pi_js_compat::js_json::encode_node_utf8(error.message()))?;
     }
 
+    let model_fallback_message = result.model_fallback_message;
+    if let Some(message) = model_fallback_message.as_ref() {
+        let no_models_message = format_no_models_available_message()?;
+        if let Some(diagnostic) = model_fallback_diagnostic(Some(message), &no_models_message) {
+            diagnostics.push(diagnostic);
+        }
+    }
     Ok(CreateAgentSessionRuntimeResult {
         session: result.session,
         services,
         diagnostics,
-        model_fallback_message: result.model_fallback_message,
+        model_fallback_message,
     })
 }
 
@@ -903,9 +929,12 @@ pub fn format_model_catalog_refresh_summary(result: &ModelCatalogRefreshResult) 
 }
 
 /// `isTruthyEnvFlag(process.env.PI_OFFLINE)`.
+fn offline_argument_is_enabled(args: &[String]) -> bool {
+    parse_args(args).offline.is_some_and(|enabled| enabled)
+}
+
 pub fn offline_mode_from_env(args: &[String]) -> bool {
-    args.iter().any(|arg| arg == "--offline")
-        || is_truthy_env_flag(pi_js_compat::process_env::get("PI_OFFLINE").as_deref())
+    offline_argument_is_enabled(args) || is_truthy_env_flag(pi_js_compat::process_env::get("PI_OFFLINE").as_deref())
 }
 
 // =============================================================================
@@ -929,15 +958,27 @@ pub fn collect_settings_diagnostics(
 
 /// `reportDiagnostics`.
 pub fn report_diagnostics(diagnostics: &[AgentSessionRuntimeDiagnostic]) {
-    let chalk = Chalk::stderr();
-    for diagnostic in diagnostics {
-        let message = match diagnostic.diagnostic_type.as_str() {
-            "error" => chalk.red(js_format!("Error: {}", diagnostic.message)),
-            "warning" => chalk.yellow(js_format!("Warning: {}", diagnostic.message)),
-            _ => chalk.dim(diagnostic.message.clone()),
-        };
-        console_error(&message);
-    }
+    write_diagnostics_to_stderr(diagnostics);
+}
+
+fn model_fallback_diagnostic(
+    fallback_message: Option<&JsString>,
+    no_models_message: &JsString,
+) -> Option<AgentSessionRuntimeDiagnostic> {
+    let message = fallback_message.filter(|message| *message != no_models_message)?;
+    Some(AgentSessionRuntimeDiagnostic {
+        diagnostic_type: "warning".to_owned(),
+        message: message.clone(),
+    })
+}
+
+fn interactive_model_fallback_message(
+    fallback_message: Option<&JsString>,
+    no_models_message: &JsString,
+) -> Option<JsString> {
+    fallback_message
+        .filter(|message| *message == no_models_message)
+        .cloned()
 }
 
 // =============================================================================
@@ -981,6 +1022,7 @@ impl Drop for TimeoutSignal {
 /// `prepareInitialMessage`.
 pub async fn prepare_initial_message(
     parsed: &mut Args,
+    cwd: &JsString,
     auto_resize_images: bool,
     stdin_content: Option<&str>,
 ) -> Result<InitialMessageResult, JsString> {
@@ -998,7 +1040,7 @@ pub async fn prepare_initial_message(
         Some(ProcessFileOptions {
             auto_resize_images: Some(auto_resize_images),
         }),
-        &process_cwd().map_err(|error| error.message().clone())?,
+        cwd,
     )
     .await
     .map_err(|error| error.message().clone())?;
@@ -1508,7 +1550,17 @@ pub fn build_session_options(
     let mut diagnostics = Vec::new();
     let mut cli_thinking_from_model = false;
 
-    if let Some(cli_model) = parsed.model.as_deref() {
+    if let Some(provider) = parsed.provider.as_deref().filter(|provider| !provider.is_empty())
+        && !parsed.model.as_deref().is_some_and(|model| !model.is_empty())
+    {
+        let example = format!("--provider {provider} --model <pattern>");
+        diagnostics.push(AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "error".to_owned(),
+            message: format!("--provider requires --model (for example: {example})").into(),
+        });
+    }
+
+    if let Some(cli_model) = parsed.model.as_deref().filter(|model| !model.is_empty()) {
         let resolved = resolve_cli_model(
             &ResolveCliModelOptions {
                 cli_provider: parsed.provider.clone(),
@@ -2236,6 +2288,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
 
     if let Some(search_pattern) = list_models_search(&parsed) {
+        write_diagnostics_to_stderr(&take_unreported_diagnostics(&runtime));
         let search_pattern = search_pattern.map(JsString::from);
         list_models(&model_registry, search_pattern.as_ref(), &StdioListModelsIo)
             .await
@@ -2278,7 +2331,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     };
     time(&"readPipedStdin".into(), TimingLabel::Main);
 
-    let initial = prepare_initial_message(&mut parsed, image_auto_resize, stdin_content.as_deref()).await?;
+    let initial = prepare_initial_message(&mut parsed, &cwd, image_auto_resize, stdin_content.as_deref()).await?;
     time(&"prepareInitialMessage".into(), TimingLabel::Main);
     init_theme(theme.as_ref(), app_mode == AppMode::Interactive).map_err(CallbackError::from)?;
     time(&"initTheme".into(), TimingLabel::Main);
@@ -2287,7 +2340,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         show_deprecation_warnings(&migrations.deprecation_warnings).await;
     }
     time(&"resolveModelScope".into(), TimingLabel::Main);
-    report_diagnostics(&diagnostics);
+    write_diagnostics_to_stderr(&take_unreported_diagnostics(&runtime));
     if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.diagnostic_type == "error")
@@ -2353,7 +2406,10 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         );
         let options = InteractiveModeOptions {
             migrated_providers: migrations.migrated_auth_providers.clone(),
-            model_fallback_message: model_fallback_message.clone(),
+            model_fallback_message: interactive_model_fallback_message(
+                model_fallback_message.as_ref(),
+                &no_models_message,
+            ),
             auto_trust_on_reload_cwd,
             initial_message: initial.initial_message.clone(),
             initial_images: initial.initial_images.clone(),
@@ -2433,6 +2489,44 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     stop_theme_watcher();
     restore_stdout();
     Ok((result != 0).then_some(result))
+}
+
+#[cfg(test)]
+mod main_pin_behavior_tests {
+    use super::{
+        AgentSessionRuntimeDiagnostic, format_no_models_available_message, interactive_model_fallback_message,
+        model_fallback_diagnostic, offline_argument_is_enabled,
+    };
+    use pi_js_compat::js_json::JsString;
+
+    #[test]
+    fn offline_flag_is_ignored_after_the_option_terminator() {
+        assert!(offline_argument_is_enabled(&["--offline".to_owned()]));
+        assert!(!offline_argument_is_enabled(&["--".to_owned(), "--offline".to_owned()]));
+    }
+
+    #[test]
+    fn fallback_model_warning_is_omitted_when_no_model_was_recovered() {
+        let no_models_message = format_no_models_available_message().unwrap();
+        let fallback_message = JsString::from("Could not restore model old/provider. Using new/provider");
+        assert!(model_fallback_diagnostic(None, &no_models_message).is_none());
+        assert!(model_fallback_diagnostic(Some(&no_models_message), &no_models_message).is_none());
+        assert_eq!(
+            model_fallback_diagnostic(Some(&fallback_message), &no_models_message),
+            Some(AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "warning".to_owned(),
+                message: fallback_message.clone(),
+            })
+        );
+        assert_eq!(
+            interactive_model_fallback_message(Some(&no_models_message), &no_models_message),
+            Some(no_models_message)
+        );
+        assert_eq!(
+            interactive_model_fallback_message(Some(&fallback_message), &JsString::from("No models available")),
+            None
+        );
+    }
 }
 
 #[cfg(test)]

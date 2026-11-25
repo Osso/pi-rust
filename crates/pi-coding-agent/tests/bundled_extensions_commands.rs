@@ -482,6 +482,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:effort>",
         "<first-party:exit-command>",
         "<first-party:loop>",
+        "<first-party:periodic-checks>",
         "<first-party:run-plan>",
         "<first-party:safe>",
         "<first-party:spec-validation>",
@@ -504,7 +505,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         )
         .await;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(extensions.len(), 25);
+    assert_eq!(extensions.len(), 26);
     let tool_names: Vec<String> = extensions
         .iter()
         .flat_map(|extension| extension.read().tools.keys().cloned().collect::<Vec<_>>())
@@ -542,6 +543,7 @@ async fn registers_all_small_extensions_under_source_ids() {
             "effort",
             "exit",
             "loop",
+            "periodic-checks",
             "run-plan",
             "safe",
             "spec-validation",

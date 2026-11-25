@@ -2,8 +2,8 @@
 //!
 //! Startup paths that do not depend on unported bundled extensions or network
 //! providers are compared byte-for-byte. `--help`, `tools`, and `extensions`
-//! diverge while first-party factories remain pending, so they are covered by
-//! behavioral assertions instead.
+//! are covered by behavioral assertions because their output includes port-
+//! specific extension support and approved gaps.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -801,6 +801,61 @@ fn offline_environment_reaches_child_processes_differential() {
     });
     assert_eq!(ts_env_file, rust_env_file);
     assert_eq!(rust_env_file, "true||1");
+}
+
+#[test]
+fn existing_external_alias_path_export_matches_pinned_cli() {
+    let lock = source_lock();
+    verify_source_head(&lock);
+    let rust_fixture = fixture(&lock);
+    let ts_fixture = fixture(&lock);
+    for fixture in [&rust_fixture, &ts_fixture] {
+        let path = fixture.work.join("claude/abc");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let header = serde_json::json!({
+            "type":"session",
+            "version":3,
+            "id":"11111111-1111-4111-8111-111111111111",
+            "timestamp":"2026-01-01T00:00:00.000Z",
+            "cwd":fixture.work,
+        });
+        let message = serde_json::json!({
+            "type":"message",
+            "id":"first",
+            "parentId":null,
+            "timestamp":"2026-01-01T00:00:01.000Z",
+            "message":{"role":"user","content":"Alias path history","timestamp":1},
+        });
+        std::fs::write(&path, format!("{header}\n{message}\n")).unwrap();
+    }
+    let args = ["--export-terminal", "claude/abc", "--export-columns", "80"];
+
+    let rust = run_rust(&rust_fixture, &args);
+    let typescript = run_typescript(&lock, &ts_fixture, &args);
+
+    assert_eq!(rust.code, typescript.code, "exit code");
+    assert_eq!(rust.stdout, typescript.stdout, "stdout");
+    assert_eq!(rust.stderr, typescript.stderr, "stderr");
+    assert_eq!(rust.code, 0);
+    assert!(rust.stdout.contains("Alias path history"));
+}
+
+#[test]
+fn provider_without_model_error_matches_pinned_cli() {
+    let lock = source_lock();
+    verify_source_head(&lock);
+    let rust_fixture = fixture(&lock);
+    let ts_fixture = fixture(&lock);
+    let args = ["--no-supervisor", "--no-session", "-ne", "--provider", "faux"];
+
+    let rust = run_rust(&rust_fixture, &args);
+    let typescript = run_typescript(&lock, &ts_fixture, &args);
+
+    assert_eq!(rust.code, typescript.code, "exit code");
+    assert_eq!(rust.stdout, typescript.stdout, "stdout");
+    assert_eq!(rust.stderr, typescript.stderr, "stderr");
+    assert_eq!(rust.code, 1);
+    assert!(rust.stderr.contains("--provider requires --model"));
 }
 
 /// `pi extensions` loads the first-party factories registered by `main.ts`.

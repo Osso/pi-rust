@@ -374,18 +374,39 @@ fn cli_paths_resolve_local_entries_only() {
 
 #[tokio::test]
 async fn initial_message_concatenates_stdin_and_the_first_cli_message() {
+    let cwd = JsString::from("/tmp");
     let mut parsed = parse_args(&args(&["hello", "second"]));
-    let result = prepare_initial_message(&mut parsed, true, Some("piped\n"))
+    let result = prepare_initial_message(&mut parsed, &cwd, true, Some("piped\n"))
         .await
         .expect("initial message");
     assert_eq!(result.initial_message.as_ref(), Some(&JsString::from("piped\nhello")));
     assert_eq!(parsed.messages, vec!["second".to_owned()]);
 
     let mut parsed = parse_args(&args(&[]));
-    let result = prepare_initial_message(&mut parsed, true, None)
+    let result = prepare_initial_message(&mut parsed, &cwd, true, None)
         .await
         .expect("initial message");
     assert_eq!(result.initial_message, None);
+}
+
+#[tokio::test]
+async fn initial_message_files_resolve_from_the_supplied_working_directory() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("note.txt"), "File from selected cwd").unwrap();
+    let cwd = JsString::from(root.path().to_str().unwrap());
+    let mut parsed = parse_args(&args(&["@note.txt"]));
+
+    let result = prepare_initial_message(&mut parsed, &cwd, true, None)
+        .await
+        .expect("initial message");
+
+    assert_eq!(
+        result.initial_message,
+        Some(JsString::from(format!(
+            "<file name=\"{}\">\nFile from selected cwd\n</file>\n",
+            root.path().join("note.txt").display()
+        )))
+    );
 }
 
 #[tokio::test]
@@ -441,6 +462,30 @@ async fn build_session_options_uses_scoped_models_and_tool_flags() {
     assert_eq!(built.options.scoped_models.len(), 1);
 
     let built = build_session_options(&parsed, &scoped, true, &runtime, &settings).unwrap();
+    assert!(built.options.model.is_none());
+}
+
+#[tokio::test]
+async fn build_session_options_requires_a_nonempty_model_when_provider_is_set() {
+    let (runtime, _) = model_registry().await;
+    let root = tempfile::tempdir().unwrap();
+    let settings = settings_manager("/tmp", root.path());
+    let expected = JsString::from("--provider requires --model (for example: --provider faux --model <pattern>)");
+
+    for values in [
+        args(&["--provider", "faux"]),
+        args(&["--provider", "faux", "--model", ""]),
+    ] {
+        let parsed = parse_args(&values);
+        let built = build_session_options(&parsed, &[], false, &runtime, &settings).unwrap();
+        assert_eq!(built.diagnostics.len(), 1);
+        assert_eq!(built.diagnostics[0].diagnostic_type, "error");
+        assert_eq!(built.diagnostics[0].message, expected);
+    }
+
+    let parsed = parse_args(&args(&["--model", ""]));
+    let built = build_session_options(&parsed, &[], false, &runtime, &settings).unwrap();
+    assert!(built.diagnostics.is_empty());
     assert!(built.options.model.is_none());
 }
 
@@ -649,6 +694,9 @@ fn first_party_factory_list_partitions_the_source_names() {
 async fn first_party_factories_load_and_register_agent_tools() {
     let root = tempfile::tempdir().expect("temp dir");
     let cwd = root.path().display().to_string();
+    let agent_dir_path = root.path().join("agent");
+    std::fs::create_dir_all(&agent_dir_path).unwrap();
+    let agent_dir = JsString::from(agent_dir_path.to_str().unwrap());
     let store = create_first_party_multi_agent_store();
     let handles = pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles();
     let fetch = pi_ai::http::default_fetch();
@@ -659,12 +707,12 @@ async fn first_party_factories_load_and_register_agent_tools() {
             select_agent_view: Arc::new(Mutex::new(None)),
         }),
         fetch,
-        JsString::from("/tmp/pi-test-agent"),
+        agent_dir.clone(),
         std::sync::Arc::new(Vec::new),
     );
     let loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-        cwd: JsString::from(cwd.clone()),
-        agent_dir: JsString::from(cwd),
+        cwd: JsString::from(cwd),
+        agent_dir,
         extension_factories: factories,
         no_skills: true,
         no_prompt_templates: true,

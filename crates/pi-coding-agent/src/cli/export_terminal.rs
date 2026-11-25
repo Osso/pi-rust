@@ -11,7 +11,7 @@ use crate::core::settings_manager::{
 };
 use crate::main_runner::{ResolvedSession, resolve_session_path};
 use crate::modes::interactive::theme::{detect_terminal_background_from_env, init_theme, resolve_theme_setting};
-use crate::utils::paths::{node_join, process_cwd};
+use crate::utils::paths::{PathInputOptions, node_join, process_cwd, resolve_path};
 
 fn read_terminal_export_settings() -> Result<SettingsManager, CallbackError> {
     let path = node_join(crate::config::get_agent_dir()?, "settings.json");
@@ -60,10 +60,15 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
             "Terminal export requires a session and explicit columns",
         ));
     };
+    let cwd = process_cwd().map_err(CallbackError::from)?;
     if crate::core::external_session_importer::is_external_session_alias(&session.as_str().into()) {
-        return Err(CallbackError::from(
-            "External session aliases are not supported by read-only terminal export",
-        ));
+        let path = resolve_path(&session, &cwd, &PathInputOptions::default())
+            .map_err(|error| CallbackError::from(error.message().clone()))?;
+        if !std::path::Path::new(&encode_node_utf8(&path)).exists() {
+            return Err(CallbackError::from(
+                "External session aliases are not supported by read-only terminal export",
+            ));
+        }
     }
     let settings = read_terminal_export_settings()?;
     let session_dir = if let Some(dir) = parsed.session_dir {
@@ -76,13 +81,8 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
     } else {
         settings.get_session_dir()
     };
-    let resolved = resolve_session_path(
-        &session.into(),
-        &process_cwd().map_err(CallbackError::from)?,
-        session_dir.as_ref(),
-        None,
-    )
-    .map_err(CallbackError::from)?;
+    let resolved =
+        resolve_session_path(&session.into(), &cwd, session_dir.as_ref(), None).map_err(CallbackError::from)?;
     let path = match resolved {
         ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => path,
         ResolvedSession::NotFound(arg) => {

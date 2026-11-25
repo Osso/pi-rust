@@ -56,9 +56,27 @@ fn register_with_ownership(registry: &mut ExtensionRegistry, ownership: Arc<owne
 }
 
 fn activate_with_ownership(pi: &ExtensionApi, ownership: Arc<ownership::Ownership>) -> Result<(), HandlerError> {
-    let cwd = PathBuf::from(pi.cwd().to_utf8().map_err(|e| HandlerError::new(e.to_string()))?);
     let agent_dir = crate::config::get_agent_dir().map_err(|e| HandlerError::new(e.to_string()))?;
     let agent_dir = PathBuf::from(agent_dir.to_utf8().map_err(|e| HandlerError::new(e.to_string()))?);
+    let source = PathBuf::from(
+        pi.extension_path()
+            .to_utf8()
+            .map_err(|e| HandlerError::new(e.to_string()))?,
+    );
+    activate_with_paths(pi, ownership, source, agent_dir)
+}
+
+pub fn activate_first_party(pi: &ExtensionApi, source: PathBuf, agent_dir: PathBuf) -> Result<(), HandlerError> {
+    activate_with_paths(pi, ownership::shared(), source, agent_dir)
+}
+
+fn activate_with_paths(
+    pi: &ExtensionApi,
+    ownership: Arc<ownership::Ownership>,
+    source: PathBuf,
+    agent_dir: PathBuf,
+) -> Result<(), HandlerError> {
+    let cwd = PathBuf::from(pi.cwd().to_utf8().map_err(|e| HandlerError::new(e.to_string()))?);
     let config_dir = crate::config::config_dir_name()
         .to_utf8()
         .map_err(|e| HandlerError::new(e.to_string()))?;
@@ -67,11 +85,6 @@ fn activate_with_ownership(pi: &ExtensionApi, ownership: Arc<ownership::Ownershi
         .get("provider")
         .cloned()
         .unwrap_or(JsValue::Object(Default::default()));
-    let source = PathBuf::from(
-        pi.extension_path()
-            .to_utf8()
-            .map_err(|e| HandlerError::new(e.to_string()))?,
-    );
     let executable = provider::executable_path(&settings, &source);
     let bridge =
         provider::BridgeProvider::with_ownership(settings.clone(), executable, Some(source), ownership.clone());
