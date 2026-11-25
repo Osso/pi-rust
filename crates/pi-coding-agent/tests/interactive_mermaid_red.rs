@@ -189,7 +189,7 @@ fn mermaid_interactive_child() {
             let manager = SessionManager::in_memory(Some(&cwd), None).unwrap();
             let runtime = create_agent_session_runtime(factory, &cwd, &agent_dir, manager, None, None).await.unwrap();
             let _event_subscription = runtime
-                .session
+                .session()
                 .subscribe(Arc::new(trace_mermaid_session_event));
             let provider_state = faux.state();
             tokio::task::spawn_local(async move {
