@@ -554,7 +554,8 @@ try {
 	console.log("FuzzyMatchResult fixtures: 2 valid direct-module assignments, 9 invalid diagnostics");
 	console.log("Edit export: direct edit-diff module only");
 	console.log("Edit properties: oldText, newText; required, writable strings");
-	console.log("AppliedEditsResult properties: baseContent, newContent; required, writable strings");
+	console.log("AppliedEditsResult properties: baseContent/newContent are required writable strings");
+	console.log("AppliedEditsResult.affectedLineGroups: required writable array of writable {startLine:number,endLine:number,editedContent:string}");
 	console.log("FuzzyMatchResult properties: found, index, matchLength, usedFuzzyMatch, contentForReplacement; required, writable boolean/number/number/boolean/string");
 	console.log("Edit package boundaries: coding-agent core/tools and package indexes omit Edit and AppliedEditsResult");
 	console.log("FuzzyMatchResult package boundaries: coding-agent core/tools and package indexes omit FuzzyMatchResult");
