@@ -30,9 +30,10 @@ Frozen source: `packages/coding-agent/src/core/tools/grep.ts` at `258073c32`, se
 
 ## Current-pin proof and gaps
 
-- Existing `suite_tools::differential_grep_tool`, `grep_rg`, the grep abort/argv/numeric/child/close/pipe targets, and `suite_interactive::differential_grep_render_sequence` pass against `258073c32`; the delayed-stderr and buffered-stderr protocol cases are new and need a fresh exact run.
+- Existing `suite_tools::differential_grep_tool`, `grep_rg`, the grep abort/argv/numeric/child/close/pipe targets, and `suite_interactive::differential_grep_render_sequence` pass against `258073c32`.
+- `cargo test -p pi-coding-agent --test differential_grep_protocol` passes 2/2 tests, including delayed stderr after the pinned-source limit stop and buffered-stderr suppression in Rust: `/tmp/pi-rust-repin2/triage-tools/isolated/09_differential_grep_protocol-after-ad759e440-b7ae85f2d.log`.
 - `suite_core_4::path_utils` passes 11 tests; `suite_core_2::differential_path_utils` passes its pinned-source differential.
-- The touched-crate Clippy and formatting checks must be rerun after the limit-stop stderr change. Previous evidence predates this change. Source inventory validates 846 rows / 202,480 lines with statuses done430, gap23, partial2, todo391.
+- The touched-crate Clippy and formatting checks must still run after the limit-stop stderr change. Source inventory validates 846 rows / 202,480 lines with statuses done430, gap23, partial2, todo391.
 - `rust-code-analysis-cli` is unavailable; manual changed-line review found no warning suppressions or unresolved readability issues.
 
 INFERRED: ripgrep's parallel directory walk can emit the same matching paths in different orders across separate oracle/native runs. Rust preserves ripgrep's emitted order; multi-file glob assertions compare sorted output lines, like the changed TypeScript regression sorts its results. This is an external scheduling gap, not a sorting deviation.
