@@ -1,7 +1,7 @@
 # providers/openai-codex traceability
 
 Source: `packages/ai/src/providers/openai-codex.ts` at
-common pin `4f9e6f8a4` ([source lock](../source-lock.json)).
+common pin `258073c32` ([source lock](../source-lock.json)).
 Rust: `crates/pi-ai/src/providers/openai_codex.rs`.
 Tests: `crates/pi-ai/tests/providers_openai_codex.rs` (3 behavioral),
 `crates/pi-ai/tests/differential_providers.rs` (provider descriptor + catalog
@@ -18,11 +18,11 @@ differential, covering default/GC/Team entries).
 | `models: Object.values(OPENAI_CODEX_MODELS).map(m => ({...m, provider: id}))` | `models_data::provider_models("openai-codex")` with `provider = id` | both factory tests (ids, order, rewritten provider, thinkingLevelMap/compat equality) |
 | `api: openAICodexResponsesApi()` | `ProviderApi::Single(Arc::new(openai_codex_responses_api()))` | `every_catalog_api_dispatches_to_an_implementation` (codex token + SSE transport) |
 
-## Terra delta (2026-10-26)
+## GPT-6.1 Terra at the current pin
 
-Locked delta `5a0ea4d39` adds `gpt-6.1-terra` to the `openai-codex`, `openai-codex-gc`, and `openai-codex-team` catalogs. All three records use the name `GPT-6.1 Terra`, API `openai-codex-responses`, base URL `https://chatgpt.com/backend-api`, reasoning, text and image input, a 922,000-token context window and 128,000 maximum output tokens. Their thinking map is `max → max`, `xhigh → xhigh`, `minimal → low`. Costs per million tokens are $1 input, $5 output, $0.05 cache read and $1.25 cache write; only the provider field differs between records.
+The current pin adds `gpt-6.1-terra` to the `openai-codex`, `openai-codex-gc`, and `openai-codex-team` catalogs. All three records use the name `GPT-6.1 Terra`, API `openai-codex-responses`, base URL `https://chatgpt.com/backend-api`, reasoning, text and image input, a 922,000-token context window and 128,000 maximum output tokens. Their thinking map is `max → max`, `xhigh → xhigh`, `minimal → low`. Costs per million tokens are $1 input, $5 output, $0.05 cache read and $1.25 cache write; only the provider field differs between records.
 
-`providers_openai_codex::terra_catalog_and_registry_match_locked_typescript` compares each complete native record and registry lookup with the three locked TypeScript shards. `terra_generated_catalog_matches_locked_typescript` compares generated records to those shards. The tests were RED on absent Terra before implementation and GREEN afterward. The artifact manifest records the delta commit and updated payload hashes. Catalog and provider inventory oracles apply the locked delta after checking the common-pin baseline; the generator oracle checks the locked generator delta against the baseline. These integrations do not by themselves establish a new test run.
+`providers_openai_codex::terra_catalog_and_registry_match_pinned_source` compares each complete native record and registry lookup with the three pinned TypeScript shards. `terra_generated_catalog_matches_pinned_source` compares generated records to those shards. Both pass against `258073c32`; the catalog provenance manifest records the current source and payload hashes. The catalog and provider-inventory oracles now import the common pin directly, with no delta overlay.
 
 ## Notes and discrepancies
 
