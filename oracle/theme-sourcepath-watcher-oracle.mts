@@ -2,7 +2,9 @@ import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const api = await import(pathToFileURL(process.argv[2]!).href);
+const sourceModule = process.argv[2];
+if (!sourceModule) throw new Error("theme source module path is required");
+const api = await import(pathToFileURL(sourceModule).href);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 for await (const line of createInterface({ input: process.stdin })) {
