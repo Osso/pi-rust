@@ -2045,6 +2045,7 @@ async fn change_working_directory_reads_an_archived_target_through_resume_lookup
 async fn change_working_directory_child_guard_precedes_target_validation() {
     use pi_coding_agent::core::extensions::types::ContextTool;
     use pi_coding_agent::core::tools::change_working_directory::ChangeWorkingDirectoryTool;
+    use std::sync::Arc;
 
     let root = session_fixture_root();
     let cwd = pi_js_compat::node_fs::decode_node_path(root.path().as_os_str());
