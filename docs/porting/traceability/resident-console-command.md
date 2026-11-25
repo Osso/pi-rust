@@ -23,7 +23,7 @@ Rust already matches both removals: `parse_resident_console_args` accepts only `
 
 ## Test status
 
-**UNVERIFIED (current execution):** Run the pinned Node test `test/resident-console-command.test.ts` with Node v26.11.1 and `cargo test -p pi-coding-agent --test suite_core_4 resident_console_command:: -- --nocapture` after commit. The Rust target has ten behavior tests, including the new streamed `supervisor_response` assertion.
+**VERIFIED (pinned Node v26.11.1 + Rust):** `test/resident-console-command.test.ts` passes 4/4 and `cargo test -p pi-coding-agent --test suite_core_4 resident_console_command:: -- --nocapture` passes 10/10. The new Rust test sends a streamed `toolResult` named `supervisor_response` and asserts its text is absent (`/tmp/pi-rust-repin2/cli/logs/resident-console-source-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli/logs/resident-console-targeted-current-pin.log`).
 
 ## Known runtime difference
 
