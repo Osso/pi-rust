@@ -43,7 +43,10 @@ use pi_tui::tui::{
     TuiExt, TuiInputListenerResult, component,
 };
 
-use crate::core::agent_session::{AgentSession, AgentSessionEvent, CycleDirection, PromptOptions, StreamingBehavior};
+use crate::bundled_extensions::agents_core::shared::ChildAgentSession;
+use crate::core::agent_session::{
+    AgentSession, AgentSessionEvent, AgentSessionEventListener, CycleDirection, PromptOptions, StreamingBehavior,
+};
 use crate::core::agent_session_runtime::AgentSessionRuntime;
 use crate::core::diagnostics::{ResourceDiagnostic, ResourceDiagnosticType};
 use crate::core::extensions::types::{
@@ -1799,6 +1802,8 @@ pub struct InteractiveModeOptions {
     pub control_db_path: Option<JsString>,
     /// Shared first-party multi-agent store for agent slot selection.
     pub multi_agent_store: Option<Arc<MultiAgentStore>>,
+    /// Live child sessions that can supply tool completion events before transcript persistence.
+    pub multi_agent_runtime_handles: Option<crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles>,
     /// Wake an active multi-agent wait after main-session steering is queued.
     pub wake_wait_agents_after_steering: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Submit editor text to the selected agent through the lifecycle coordinator.
@@ -2850,12 +2855,26 @@ pub struct InteractiveMode {
 enum ChildViewWatchEvent {
     Changed,
     Error,
+    ToolExecutionEnd {
+        agent_id: JsString,
+        event: AgentSessionEvent,
+    },
+}
+
+fn agent_event(event: &AgentSessionEvent) -> Option<&AgentEvent> {
+    match event {
+        AgentSessionEvent::Agent(event) => Some(event),
+        AgentSessionEvent::Message(message) => Some(&message.event),
+        _ => None,
+    }
 }
 
 /// Selected child agent transcript shown in place of the main conversation.
 struct ChildAgentView {
     transcript_path: Option<JsString>,
     agent_id: JsString,
+    live_session: Option<Arc<dyn ChildAgentSession>>,
+    live_event_subscription: Option<u64>,
     session_manager: Option<Arc<std::sync::Mutex<SessionManager>>>,
     watcher: Option<notify::RecommendedWatcher>,
     watch_path: Option<JsString>,
@@ -3985,13 +4004,47 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
+    fn find_live_child_agent_session(
+        &self,
+        agent_id: &JsString,
+    ) -> Result<Option<Arc<dyn ChildAgentSession>>, CallbackError> {
+        let Some(handles) = self.options.multi_agent_runtime_handles.as_ref() else {
+            return Ok(None);
+        };
+        let sessions = handles
+            .sessions
+            .lock()
+            .map_err(|error| CallbackError::new(error.to_string()))?;
+        Ok(sessions.get(agent_id).cloned())
+    }
+
     /// `openChildAgentView`.
     fn open_child_agent_view(&self, agent: &AgentSnapshot) -> Result<bool, CallbackError> {
         let transcript_path = agent.transcript.as_ref().and_then(|transcript| transcript.path.clone());
         self.clear_child_agent_view();
+        let live_session = self.find_live_child_agent_session(&agent.id)?;
+        let live_event_subscription = live_session.as_ref().and_then(|session| {
+            let sender = self.child_view_watch_sender.clone();
+            let agent_id = agent.id.clone();
+            let is_shutting_down = Arc::clone(&self.is_shutting_down);
+            session.subscribe_events(Arc::new(move |event| {
+                if !matches!(agent_event(event), Some(AgentEvent::ToolExecutionEnd { .. })) {
+                    return;
+                }
+                if let Err(error) = sender.send(ChildViewWatchEvent::ToolExecutionEnd {
+                    agent_id: agent_id.clone(),
+                    event: event.clone(),
+                }) && !is_shutting_down.load(Ordering::SeqCst)
+                {
+                    eprintln!("could not queue live child tool completion: {error}");
+                }
+            }))
+        });
         *self.child_view.borrow_mut() = Some(ChildAgentView {
             transcript_path: transcript_path.clone(),
             agent_id: agent.id.clone(),
+            live_session,
+            live_event_subscription,
             session_manager: None,
             watcher: None,
             watch_path: None,
@@ -4083,6 +4136,16 @@ impl InteractiveMode {
                         view.watch_path = None;
                         view.watch_retry_deadline =
                             Some(Instant::now() + Duration::from_millis(FS_WATCH_RETRY_DELAY_MS));
+                    }
+                }
+                ChildViewWatchEvent::ToolExecutionEnd { agent_id, event } => {
+                    let is_current_child = self
+                        .child_view
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|view| view.agent_id == agent_id);
+                    if is_current_child {
+                        self.show_child_tool_completion(&event);
                     }
                 }
             }
@@ -4302,7 +4365,57 @@ impl InteractiveMode {
         self.footer_data_provider.set_session_override(footer_override);
         self.chat_container.borrow_mut().clear();
         self.render_session_entries_with_cwd(&entries, Some(&source_cwd), false);
+        self.apply_finished_child_tool_calls();
         Ok(true)
+    }
+
+    fn apply_finished_child_tool_calls(&self) {
+        let finished_tool_calls = self
+            .child_view
+            .borrow()
+            .as_ref()
+            .and_then(|view| view.live_session.as_ref())
+            .map(|session| session.finished_tool_calls())
+            .unwrap_or_default();
+        for event in finished_tool_calls {
+            self.show_child_tool_completion(&event);
+        }
+    }
+
+    fn show_child_tool_completion(&self, event: &AgentSessionEvent) {
+        let Some(AgentEvent::ToolExecutionEnd {
+            tool_call_id,
+            result,
+            is_error,
+            started_at,
+            finished_at,
+            ..
+        }) = agent_event(event)
+        else {
+            return;
+        };
+        let tool_call_id = JsString::from(tool_call_id.clone());
+        let component_ref = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
+        let Some(component_ref) = component_ref else {
+            return;
+        };
+        if let Some(component_value) = component_ref
+            .borrow_mut()
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+        {
+            component_value.mark_execution_started(*started_at, ToolExecutionStartOptions::default());
+            component_value.update_result(
+                ToolExecutionResult {
+                    content: result.content.clone(),
+                    details: result.details.clone(),
+                    is_error: *is_error,
+                },
+                false,
+                Some(*finished_at),
+            );
+        }
+        self.ui.request_render();
     }
 
     /// `findReadableAgentLogPath`.
@@ -4427,9 +4540,13 @@ impl InteractiveMode {
 
     /// `clearChildAgentView`.
     fn clear_child_agent_view(&self) {
+        if let Some(view) = self.child_view.borrow_mut().take()
+            && let (Some(session), Some(subscription_id)) = (view.live_session, view.live_event_subscription)
+        {
+            session.unsubscribe_events(subscription_id);
+        }
         self.footer.borrow_mut().clear_session_override();
         self.footer_data_provider.clear_session_override();
-        *self.child_view.borrow_mut() = None;
     }
 
     /// `subscribeToMultiAgentStore`.
@@ -14169,6 +14286,7 @@ mod ui_tests {
     struct TestModeSetup {
         runtime_request_observer: Option<RuntimeRequestObserver>,
         multi_agent_store: Option<Arc<MultiAgentStore>>,
+        multi_agent_runtime_handles: Option<crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles>,
         steer_multi_agent: Option<SteerMultiAgent>,
         model_registry: Option<ModelRegistry>,
         cwd: Option<String>,
@@ -14366,6 +14484,7 @@ mod ui_tests {
             runtime,
             InteractiveModeOptions {
                 multi_agent_store: setup.multi_agent_store,
+                multi_agent_runtime_handles: setup.multi_agent_runtime_handles,
                 steer_multi_agent: setup.steer_multi_agent,
                 ..Default::default()
             },
@@ -15256,7 +15375,7 @@ mod ui_tests {
                 let expected = source.request(&serde_json::json!({"models":models,"child":view.then(|| child_id.units()), "target":target,"scope":scope}));
                 assert_eq!(expected["ok"], true, "{expected}");
                 if view {
-                    *mode.child_view.borrow_mut() = Some(ChildAgentView { transcript_path: None, agent_id: child_id, session_manager: None, watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0 });
+                    *mode.child_view.borrow_mut() = Some(ChildAgentView { transcript_path: None, agent_id: child_id, live_session: None, live_event_subscription: None, session_manager: None, watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0 });
                 }
                 let child_target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
                 if target == "core" {
@@ -15293,7 +15412,7 @@ mod ui_tests {
                 let expected = source.request(&serde_json::json!({"models":models,"view":view,"target":kind,"scoped":scoped,"message":message.units()}));
                 assert_eq!(expected["ok"], true, "{expected}");
                 if scoped { mode.session().set_scoped_models(vec![crate::core::model_resolver::ScopedModel {model:models[1].clone(),thinking_level:None}]); }
-                if view { *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path:None,agent_id:"child".into(),session_manager:None,watcher:None,watch_path:None,reload_deadline:None,watch_retry_deadline:None,reload_retries:0}); }
+                if view { *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path:None,agent_id:"child".into(),live_session:None,live_event_subscription:None,session_manager:None,watcher:None,watch_path:None,reload_deadline:None,watch_retry_deadline:None,reload_retries:0}); }
                 let target = Arc::new(AgentSessionMutationTarget::new(mode.session()));
                 if kind == "throw" {
                     bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Err(pi_js_compat::node_error::NativeNodeError::new("TypeError", message.clone()).with_property("code",JsValue::String("E_TARGET".into())).into())));
@@ -15336,7 +15455,7 @@ mod ui_tests {
             let selected = Arc::new(std::sync::Mutex::new(first.session()));
             let selected_for_resolver = selected.clone();
             bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(Arc::new(AgentSessionMutationTarget::new(selected_for_resolver.lock().unwrap().clone())))))));
-            *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path: None, agent_id: "child".into(), session_manager: None, watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0});
+            *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path: None, agent_id: "child".into(), live_session: None, live_event_subscription: None, session_manager: None, watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0});
             let models = ["faux-1", "faux-2"].map(|id| mode.session().model_registry().find("faux", id).unwrap());
             let expected = source.request(&serde_json::json!({"models":models,"search":null,"keys":["\x1b[B","\r"],"rebind":true,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}));
             assert_eq!(expected["ok"], true, "{expected}");
@@ -15385,7 +15504,7 @@ mod ui_tests {
                 let models = ["faux-1", "faux-2"].map(|id| mode.session().model_registry().find("faux", id).unwrap());
                 let expected = source.request(&serde_json::json!({"cwd":cwd,"models":models,"transcript":{"provider":"faux","modelId":"faux-1"},"persisted":persisted_wire,"published":agent_model}));
                 assert_eq!(expected["ok"], true, "{expected}");
-                *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path: None, agent_id: child_id, session_manager: Some(Arc::new(std::sync::Mutex::new(manager))), watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0});
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path: None, agent_id: child_id, live_session: None, live_event_subscription: None, session_manager: Some(Arc::new(std::sync::Mutex::new(manager))), watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0});
                 assert!(mode.render_selected_agent_view().unwrap());
                 let footer = mode.footer_data_provider.get_session_override().unwrap();
                 let actual = serde_json::json!({"model":footer.model.map(|model| model.id),"thinking":footer.thinking_level,"contextWindow":footer.context_usage.map(|usage| usage.context_window)});
@@ -15395,6 +15514,85 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn selected_live_child_view_replays_and_streams_finished_tool_results() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Arc::new(MultiAgentStore::new(Default::default()));
+                let child_files = tempfile::tempdir().expect("child files");
+                let child_cwd = js_path(child_files.path());
+                let child_sessions = js_path(&child_files.path().join("sessions"));
+                std::fs::create_dir_all(encode_node_utf8(&child_sessions)).expect("child session dir");
+                let mut child_manager = SessionManager::create(&child_cwd, Some(&child_sessions), None).unwrap();
+                let mut assistant = AssistantMessage::empty("faux", "faux", "faux-1", 1.0);
+                assistant.content = vec![
+                    pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                        "call-1",
+                        "read",
+                        JsObject::default(),
+                    )),
+                    pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                        "call-2",
+                        "read",
+                        JsObject::default(),
+                    )),
+                ];
+                child_manager
+                    .append_message(AgentMessage::Assistant(Box::new(assistant)))
+                    .unwrap();
+                child_manager.persist_for_recovery().unwrap();
+                let transcript_path = child_manager.get_session_file().cloned().expect("child transcript");
+                let child_id = spawn_agent(&store, "live child", None, Some(&transcript_path), None);
+
+                let live_session = Arc::new(FakeLiveChildAgentSession::default());
+                live_session
+                    .finished
+                    .lock()
+                    .unwrap()
+                    .push(completed_child_tool_event("call-1", "first live result"));
+                let mut runtime_handles =
+                    crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles::default();
+                runtime_handles
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .insert(child_id.clone(), live_session.clone());
+                let setup = TestModeSetup {
+                    multi_agent_store: Some(store),
+                    multi_agent_runtime_handles: Some(runtime_handles),
+                    ..Default::default()
+                };
+                let (mode, _terminal, _faux, _parent_files) = build_mode_with_extra_providers(
+                    StaticResourceLoader::new(),
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(),
+                    serde_json::Map::new(),
+                    false,
+                    setup,
+                )
+                .await;
+
+                assert!(mode.select_agent_view_from_bridge(&child_id));
+                assert_eq!(mode.pending_tools.borrow().len(), 1);
+                assert!(mode.pending_tools.borrow().contains_key(&JsString::from("call-2")));
+                assert_eq!(live_session.listener_count(), 1);
+                assert!(chat_text(&mode).contains("first live result"));
+
+                live_session.emit(completed_child_tool_event("call-2", "second live result"));
+                mode.poll_child_view_events();
+                assert!(mode.pending_tools.borrow().is_empty());
+                let rendered = chat_text(&mode);
+                assert!(rendered.contains("first live result"));
+                assert!(rendered.contains("second live result"));
+
+                assert!(mode.select_agent_view_from_bridge(&"main".into()));
+                assert_eq!(live_session.listener_count(), 0);
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -15415,7 +15613,7 @@ mod ui_tests {
                 let child_session = child_mode.session();
                 let target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
                 bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(target.clone())))));
-                *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path: None, agent_id: "child".into(), session_manager: Some(child_session.session_manager_handle()), watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0});
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {transcript_path: None, agent_id: "child".into(), live_session: None, live_event_subscription: None, session_manager: Some(child_session.session_manager_handle()), watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0});
                 let models = ["faux-1", "faux-2"].map(|id| mode.session().model_registry().find("faux", id).unwrap());
                 let expected = source.request(&serde_json::json!({"models":models,"search":search,"keys":keys,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}));
                 assert_eq!(expected["ok"], true, "{expected}");
@@ -18161,6 +18359,69 @@ mod ui_tests {
                 assert_eq!(mode.chat_container.borrow().children().len(), after);
             })
             .await;
+    }
+
+    #[derive(Default)]
+    struct FakeLiveChildAgentSession {
+        finished: std::sync::Mutex<Vec<AgentSessionEvent>>,
+        listeners: std::sync::Mutex<std::collections::HashMap<u64, AgentSessionEventListener>>,
+        next_listener_id: std::sync::atomic::AtomicU64,
+    }
+
+    impl FakeLiveChildAgentSession {
+        fn emit(&self, event: AgentSessionEvent) {
+            let listeners: Vec<_> = self.listeners.lock().unwrap().values().cloned().collect();
+            for listener in listeners {
+                listener(&event);
+            }
+        }
+
+        fn listener_count(&self) -> usize {
+            self.listeners.lock().unwrap().len()
+        }
+    }
+
+    impl ChildAgentSession for FakeLiveChildAgentSession {
+        fn messages(&self) -> Vec<Arc<AgentMessage>> {
+            Vec::new()
+        }
+
+        fn prompt(
+            &self,
+            _text: JsString,
+            _expand_prompt_templates: bool,
+        ) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn transcript(&self) -> Option<crate::core::multi_agent_store::AgentTranscriptMetadata> {
+            None
+        }
+
+        fn finished_tool_calls(&self) -> Vec<AgentSessionEvent> {
+            self.finished.lock().unwrap().clone()
+        }
+
+        fn subscribe_events(&self, listener: AgentSessionEventListener) -> Option<u64> {
+            let subscription_id = self.next_listener_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.listeners.lock().unwrap().insert(subscription_id, listener);
+            Some(subscription_id)
+        }
+
+        fn unsubscribe_events(&self, subscription_id: u64) {
+            self.listeners.lock().unwrap().remove(&subscription_id);
+        }
+    }
+
+    fn completed_child_tool_event(tool_call_id: &str, output: &str) -> AgentSessionEvent {
+        AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
+            tool_call_id: tool_call_id.to_owned(),
+            tool_name: "read".to_owned(),
+            result: pi_agent_core::agent::types::AgentToolResult::text(output),
+            is_error: false,
+            started_at: 1.0,
+            finished_at: 2.0,
+        })
     }
 
     #[derive(Clone)]

@@ -10,6 +10,10 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 `add_message_to_chat` now applies the pinned compaction helper before user-message and skill rendering, while retaining original text for editor history. Own question replies remain visible when coordination hiding is enabled and omit the mailbox envelope/request ID. Coordination messages with a leading periodic-checks tag render only that tag. Actual chat tests cover both outputs; see [coordination visibility trace](coordination-visibility.md).
 
+## Re-pin 258073c32: live child tool results
+
+Frozen interactive mode displays a child tool result when `tool_execution_end` arrives, before the parallel batch writes its results to the child transcript. The Rust child-session adapter now retains ended calls until a matching transcript `ToolResult` arrives and exposes both the retained calls and live event subscriptions. The selected-child view replays retained results after transcript rendering, queues live completions onto the UI thread, checks the selected agent ID, and unsubscribes when the view clears. `selected_live_child_view_replays_and_streams_finished_tool_results` covers an already-ended call, a live completion, and subscription cleanup; verification is pending.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
