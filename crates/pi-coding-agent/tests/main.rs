@@ -809,7 +809,13 @@ async fn runtime_factory_creates_services_and_reports_missing_models() {
         Some(format_no_models_available_message().unwrap()).as_ref()
     );
     assert_eq!(result.services.cwd, cwd_string);
-    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(
+        result.diagnostics,
+        vec![AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "warning".to_owned(),
+            message: format_no_models_available_message().unwrap(),
+        }]
+    );
     assert!(result.session.messages().is_empty());
     assert_eq!(
         project_trust_by_cwd.lock().unwrap().get(&JsString::from(&cwd_string)),
