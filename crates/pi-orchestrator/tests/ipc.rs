@@ -329,6 +329,7 @@ async fn split_utf8_server_frames_match_frozen_peer() {
 
 #[tokio::test]
 async fn malformed_rpc_errors_and_dialog_answers_bypass_pending_commands() {
+    use tokio::io::AsyncBufReadExt;
     let source_dir = tempfile::tempdir().unwrap();
     let source_path = source_dir.path().join("orchestrator.sock");
     let mut source = peer(source_dir.path(), "server-dialog").spawn().unwrap();
