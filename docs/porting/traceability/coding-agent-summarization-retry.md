@@ -24,4 +24,6 @@ VERIFIED: Rust's `sample_jittered_delay` returns `AgentError` if `getrandom::u64
 
 VERIFIED: `cargo test -p pi-coding-agent-tools --lib core::compaction::summarization_retry::tests` passes 3/3; `cargo test -p pi-coding-agent --test suite_session_1 compaction_generation::` passes 20/20, including the transient-response, retry-bound, classification, cancellation, and frozen-differential tests.
 
-UNVERIFIED: entropy-acquisition failure was not injected. Rust returns `AgentError` if `getrandom::u64()` fails, while the frozen helper has no explicit `Math.random()` catch; this runtime-fault shape is the remaining row gap. Parent integration gate, source inventory, and touched-crate Clippy are pending separately.
+APPROVED GAP: OS entropy failure shape is unreachable/untestable. Rust maps `getrandom::u64()` failure to `AgentError`; the frozen helper has no explicit `Math.random()` catch. No fallback is added.
+
+UNVERIFIED: parent integration gate, source inventory, and touched-crate Clippy remain pending as final rechecks.

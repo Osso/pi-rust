@@ -31,10 +31,9 @@ The summarization retry helper retries transient provider error responses while 
 ## Known gaps (current cycle)
 
 - [x] Targeted unit and summary-generation tests pass; see the [behavior trace](../porting/traceability/coding-agent-summarization-retry.md).
-- [ ] The OS entropy-failure error-shape difference remains untested; no fallback is in scope.
 - [ ] Parent integration gate, source inventory, and touched-crate Clippy remain pending.
 
 ## Out of scope
 
 - Rate-limit cooldown parsing and automatic-compaction cooldown state; see [compaction retry](compaction-retry.md).
-- The OS entropy-failure difference documented in the [trace](../porting/traceability/coding-agent-summarization-retry.md).
+- Approved gap: OS entropy failure shape is unreachable/untestable; do not add a fallback.
