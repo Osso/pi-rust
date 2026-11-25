@@ -1840,7 +1840,7 @@ mod tests {
                 "promise_lifetime"
             };
             let expected = source.request(&pi_js_compat::js_json!({"operation":operation,"reply":{"type":"response","command":"prompt","success":true}}));
-            assert_eq!(expected["value"]["unhandled"], serde_json::Value::Null);
+            assert_eq!(expected["value"]["unhandled"], JsValue::Null);
             let output_path = root.path().join("uncaught.txt");
             let output = run_private_collection_probe(&script, &output_path, fail_prompt);
             assert_eq!(
