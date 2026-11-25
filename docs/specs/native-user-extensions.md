@@ -14,8 +14,8 @@ Rust loads registered native ports through existing settings extension paths, pa
 
 ## Bundled Claude bridge coexistence
 
-- [ ] When an explicit inline factory has path `<first-party:claude-bridge>`, omit extension paths whose nearest package manifest has the exact name `pi-claude-bridge`; keep unrelated extension paths.
-- [ ] Without that inline factory, a configured package path with that manifest name can select the hidden native `<native:pi-claude-bridge>` factory. The native ID does not itself activate the bundled-package filter.
+- [x] When an explicit inline factory has path `<first-party:claude-bridge>`, omit extension paths whose nearest package manifest has the exact name `pi-claude-bridge`; keep unrelated extension paths.
+- [x] Without that inline factory, a configured package path with that manifest name can select the hidden native `<native:pi-claude-bridge>` factory. The native ID does not itself activate the bundled-package filter.
 
 ## Tests asserting this spec
 

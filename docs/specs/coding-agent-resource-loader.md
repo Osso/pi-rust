@@ -6,16 +6,17 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ### Context files
 
-- [ ] Load context candidates only when they resolve to regular files; skip directories, missing paths, and non-directory parents without warnings.
-- [ ] Warn for other context-candidate stat, read, and realpath errors.
-- [ ] Exclude the global project-memory file before reading it through a project `docs/local/memory.md` path, including a symlink, while still loading instruction files from that ancestor.
+- [x] Load context candidates only when they resolve to regular files; skip directories, missing paths, and non-directory parents without warnings.
+- [x] Warn for other context-candidate stat, read, and realpath errors.
+- [x] Exclude the global project-memory file before reading it through a project `docs/local/memory.md` path, including a symlink, while still loading instruction files from that ancestor.
 
 ### Rule files
 
-- [ ] Load only regular `.md` files, follow symlinks to regular files, skip directories and broken symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
+- [x] Load only regular `.md` files, follow symlinks to regular files, skip directories and broken symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
+
 ### Resource metadata
 
-- [ ] Preserve resolved package metadata when extension-discovered resources are added after reload, so skills, prompts, and themes retain their package or extension source information.
+- [x] Preserve resolved package metadata when extension-discovered resources are added after reload, so skills, prompts, and themes retain their package or extension source information.
 
 ## How it works
 
@@ -41,9 +42,9 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Known gaps (current cycle)
 
-- [ ] Run the focused regression tests and close the resource-loader coverage row only after the integration gate.
+- [ ] Complete the independent integration gate before closing the resource-loader coverage row.
 
 ## Out of scope
 
 - Executing arbitrary TypeScript extension modules; Rust resolves registered native ports through the [native user-extension contract](native-user-extensions.md).
-- OS-specific race behavior outside missing-path, non-directory-parent, and ordinary read/stat errors.
+- Exceptional filesystem races after a successful metadata check.

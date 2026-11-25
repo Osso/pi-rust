@@ -1,7 +1,7 @@
 # resource-loader.ts → core::resource_loader
 
 Frozen baseline `4f9e6f8a4`, 1191 lines; re-pin `258073c32`, 1228 lines. Native: `crates/pi-coding-agent-tools/src/core/resource_loader.rs`.
-Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is audited below; new behavioral tests are pending the integration gate. Contract: [coding-agent resource-loader spec](../../specs/coding-agent-resource-loader.md). Current commands and prior results: [extension API proof](../ext-api-repin-proof.md). Re-pin scope behavior is tracked in [rules-scope](rules-scope.md).
+Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is audited below. VERIFIED: targeted re-pin tests pass. UNVERIFIED: the independent integration gate remains pending. Contract: [coding-agent resource-loader spec](../../specs/coding-agent-resource-loader.md). Current commands and prior results: [extension API proof](../ext-api-repin-proof.md). Re-pin scope behavior is tracked in [rules-scope](rules-scope.md).
 
 ## Exported contracts
 
@@ -14,7 +14,7 @@ Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is
 | loadProjectContextFiles | load_project_context_files | actual frozen 8-tree context differential; regular-file candidates, silent missing paths, stat/read warnings, and pre-read global-memory exclusion are tracked in the re-pin audit below |
 | loadRulesFilesFromDir / loadRulesFromDir | same snake-case functions | actual frozen rule differential; UTF-16 code-unit order, regular-file filtering, empty files, and broken-link/directory skip are tracked in the re-pin audit below |
 | RulesScope | `core::rules_scope::RulesScope` | shared/Main/SubAgent/Supervisor selection and trusted-project rules; [scope trace](rules-scope.md) |
-| DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and 25 focused resource-loader behavioral tests |
+| DefaultResourceLoaderOptions / DefaultResourceLoader | same names | constructor boundary and prior common-pin resource-loader behavioral tests; current re-pin proof is listed below |
 | InlineExtension | native factory/name representation | factory failures, disabled inline IDs, conflict and trust tests |
 
 ## Re-pin delta audit (`4f9e6f8a4` → `258073c32`)
@@ -32,7 +32,11 @@ Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is
 | Append-prompt discovery is called once when no explicit source is set. | `load_system_prompts_into` | One discovery call is visible in the native control flow; this is a behavior-preserving read-count fix, not a separate output contract. |
 | Imports, the `RulesScope` type move, and option-comment edits do not change runtime behavior. | N/A | Source-diff audit. |
 
-**UNVERIFIED:** the new regression tests are added but have not run; do not close this re-pin row until the integration gate passes.
+## Current re-pin proof
+
+- VERIFIED: `cargo test -p pi-coding-agent --test suite_core_4 resource_loader::` passed 32/32; log: `/tmp/pi-rust-repin2/session-rt5/resource-loader-suite-core-4.log`.
+- VERIFIED: `cargo test -p pi-coding-agent-tools --lib native_identity_tests::native_settings_packages_resolve_manifest_entries_to_native_identity` passed 1/1; log: `/tmp/pi-rust-repin2/session-rt5/native-bridge-identity-targeted.log`.
+- UNVERIFIED: the independent integration gate has not run; keep the coverage row partial until that gate closes.
 
 ## Branch audit
 
@@ -57,7 +61,7 @@ Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is
 | getDisabledExtensionNames / isExtensionPathDisabled / filterDisabledExtensionPaths / isExtensionFactoryDisabled | shared loader helpers plus resource-root resolution | trimmed IDs, basename/path/native-unit identity and disabled factories |
 | loadExtensionFactories | same method | inline numbering, native Error messages and frozen non-Error fallback differential |
 | detectExtensionConflicts / addExtensionConflictDiagnostics | same helpers | exact Tool/Flag diagnostics; keep both loaded |
-| rule scope/trust selection | load_rules_into | shared and scoped directories from `RULES_SCOPE_DIRECTORIES`; untrusted/trusted project rules; 25 focused resource-loader tests pass |
+| rule scope/trust selection | load_rules_into | shared and scoped directories from `RULES_SCOPE_DIRECTORIES`; untrusted/trusted project rules; 32 focused resource-loader tests pass |
 | discoverSystemPromptFile / discoverAppendSystemPromptFile | same helpers | trusted project precedence, global defaults and explicit literal/file sources |
 | system/append prompt overrides | load_system_prompts_into | actual frozen two-reload publication differential |
 
@@ -71,7 +75,7 @@ The successor audit reproduced the remaining realistic defects before code chang
 
 The common-pin closure previously rechecked extension/skill/prompt/theme/context stage publication, rule-read failure retention, extend-resource reentrancy, path/metadata errors, warning text, directory candidates, and removed old-only prompt/context behavior. Those results remain historical evidence; they do not verify the current re-pin tests.
 
-Prior common-pin results for `lossless_resource_loader`, the resource-loader behavior suite, and frozen rule/context parents remain in the closure proof. New re-pin regression tests are not yet verified; the parent will run the independent integration gate once.
+Prior common-pin results for `lossless_resource_loader`, the resource-loader behavior suite, and frozen rule/context parents remain in the closure proof. Current re-pin targeted results are listed above; the independent integration gate remains pending.
 
 ## Representation and gaps
 

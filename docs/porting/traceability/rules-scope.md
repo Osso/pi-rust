@@ -20,7 +20,7 @@ Frozen `258073c32` source: `packages/coding-agent/src/core/rules-scope.ts` (20 l
 
 ## Proof
 
-- `cargo test -p pi-coding-agent --test suite_core_4 resource_loader::` — 25 passed.
+- VERIFIED: `cargo test -p pi-coding-agent --test suite_core_4 resource_loader::` — 32 passed; log: `/tmp/pi-rust-repin2/session-rt5/resource-loader-suite-core-4.log`.
 - `cargo test -p pi-coding-agent-core --lib rules_scope_tests::` — 1 passed.
 - `cargo test -p pi-coding-agent --test suite_core_3 main_process::configured_supervisor_session_loads_supervisor_rules_in_main_process` — 1 passed with a private local mock provider.
 - The main startup test uses an isolated fixture and a configured session ID; no live provider or user state is used.
