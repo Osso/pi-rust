@@ -16,7 +16,7 @@ Port the complete frozen `packages/ai/src/api/openai-codex-responses.ts` at `4f9
 - [ ] Key reusable WebSockets by session, account and hosted tools.
 - [x] Allow model/caller headers to override default `originator` and `User-Agent`; keep authorization and account headers required.
 - [x] Apply the model's default Off reasoning effort and preserve the `undefined` versus `null` distinction.
-- [ ] Preserve final HTTP retry delay in `AssistantMessage.retryAfterMs`.
+- [x] Preserve a final HTTP response's retry delay in `AssistantMessage.retryAfterMs`, including zero, and parse the final displayed error text as the source does.
 - [x] Price usage with the final request body's service tier.
 - [ ] Parse SSE CR, CRLF and LF delimiters, and emit a trailing frame at EOF.
 - [ ] Reject non-object WebSocket JSON frames as protocol errors.

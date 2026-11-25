@@ -74,7 +74,7 @@ const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE: u16 = 1009;
 const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE: &str = "websocket_connection_limit_reached";
 const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 const SESSION_WEBSOCKET_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
-const SESSION_WEBSOCKET_MAX_AGE_MS: u64 = 55 * 60 * 1000;
+const SESSION_WEBSOCKET_MAX_AGE_MS: u64 = 45 * 60 * 1000;
 const CODEX_RESPONSE_STATUSES: [&str; 6] = [
     "completed",
     "incomplete",
@@ -1894,7 +1894,7 @@ struct CachedWebSocketContinuationState {
 
 struct WsLease {
     connection: Option<WsConnection>,
-    cache_key: Option<(JsString, String)>,
+    cache_key: Option<(JsString, WebSocketCacheIdentity)>,
     entry: Option<Arc<Mutex<CacheEntry>>>,
     reused: bool,
 }
@@ -1905,7 +1905,8 @@ impl WsLease {
     }
 }
 
-type WebSocketSessionCache = BTreeMap<JsString, BTreeMap<String, Arc<Mutex<CacheEntry>>>>;
+type WebSocketCacheIdentity = (String, String);
+type WebSocketSessionCache = BTreeMap<JsString, BTreeMap<WebSocketCacheIdentity, Arc<Mutex<CacheEntry>>>>;
 
 fn websocket_session_cache() -> &'static Mutex<WebSocketSessionCache> {
     static CACHE: OnceLock<Mutex<WebSocketSessionCache>> = OnceLock::new();
@@ -2118,13 +2119,41 @@ enum AcquireDecision {
     Fresh,
 }
 
-fn take_cached_connection(session_id: &JsString, account_id: &str) -> AcquireDecision {
+fn hosted_tools_cache_identity(body: &JsValue) -> Result<String, CodexStreamError> {
+    if matches!(body, JsValue::Null) {
+        return Err(format_codex_callback_error(codex_type_error(
+            "Cannot read properties of null (reading 'tools')",
+        )));
+    }
+
+    let Some(tools) = body.get("tools").filter(|tools| !matches!(tools, JsValue::Null)) else {
+        return Ok("[]".to_owned());
+    };
+    let Some(tools) = tools.as_array() else {
+        return Err(format_codex_callback_error(codex_type_error(
+            "body.tools.filter is not a function",
+        )));
+    };
+    if tools.iter().any(|tool| matches!(tool, JsValue::Null)) {
+        return Err(format_codex_callback_error(codex_type_error(
+            "Cannot read properties of null (reading 'type')",
+        )));
+    }
+
+    let hosted_tools = tools.iter().filter(|tool| !is_function_tool(tool)).cloned().collect();
+    Ok(js_json::stringify_lossless(&JsValue::Array(hosted_tools)))
+}
+
+fn is_function_tool(tool: &JsValue) -> bool {
+    tool.get("type")
+        .and_then(JsValue::as_string)
+        .and_then(|value| value.to_utf8().ok())
+        .is_some_and(|value| value == "function")
+}
+
+fn take_cached_connection(session_id: &JsString, identity: &WebSocketCacheIdentity) -> AcquireDecision {
     let mut cache = cache_lock();
-    let Some(entry) = cache
-        .get(session_id)
-        .and_then(|entries| entries.get(account_id))
-        .cloned()
-    else {
+    let Some(entry) = cache.get(session_id).and_then(|entries| entries.get(identity)).cloned() else {
         return AcquireDecision::Fresh;
     };
     let mut entry_state = cache_entry_mutex(&entry);
@@ -2142,7 +2171,7 @@ fn take_cached_connection(session_id: &JsString, account_id: &str) -> AcquireDec
         }
         socket => {
             drop(entry_state);
-            remove_cached_entry(&mut cache, session_id, account_id, &entry);
+            remove_cached_entry(&mut cache, session_id, identity, &entry);
             AcquireDecision::Expired(socket)
         }
     }
@@ -2153,6 +2182,7 @@ async fn acquire_websocket(
     headers: &IndexMap<String, JsString>,
     session_id: Option<&JsString>,
     account_id: &str,
+    body: &JsValue,
     signal: Option<AbortSignal>,
     connect_timeout_ms: Option<f64>,
 ) -> Result<WsLease, CodexStreamError> {
@@ -2166,12 +2196,12 @@ async fn acquire_websocket(
         });
     };
 
-    let decision = take_cached_connection(session_id, account_id);
-
+    let identity = (account_id.to_owned(), hosted_tools_cache_identity(body)?);
+    let decision = take_cached_connection(session_id, &identity);
     match decision {
         AcquireDecision::Reuse(entry, connection) => Ok(WsLease {
             connection: Some(connection),
-            cache_key: Some((session_id.to_owned(), account_id.to_owned())),
+            cache_key: Some((session_id.to_owned(), identity)),
             entry: Some(entry),
             reused: true,
         }),
@@ -2180,10 +2210,10 @@ async fn acquire_websocket(
                 close_websocket(socket, 1000, "connection_age_limit").await;
             }
             let connection = connect_websocket(url, headers, signal, connect_timeout_ms).await?;
-            let entry = insert_cached_entry(session_id, account_id);
+            let entry = insert_cached_entry(session_id, identity.clone());
             Ok(WsLease {
                 connection: Some(connection),
-                cache_key: Some((session_id.to_owned(), account_id.to_owned())),
+                cache_key: Some((session_id.to_owned(), identity)),
                 entry: Some(entry),
                 reused: false,
             })
@@ -2199,10 +2229,10 @@ async fn acquire_websocket(
         }
         AcquireDecision::Fresh => {
             let connection = connect_websocket(url, headers, signal, connect_timeout_ms).await?;
-            let entry = insert_cached_entry(session_id, account_id);
+            let entry = insert_cached_entry(session_id, identity.clone());
             Ok(WsLease {
                 connection: Some(connection),
-                cache_key: Some((session_id.to_owned(), account_id.to_owned())),
+                cache_key: Some((session_id.to_owned(), identity)),
                 entry: Some(entry),
                 reused: false,
             })
@@ -2210,7 +2240,7 @@ async fn acquire_websocket(
     }
 }
 
-fn insert_cached_entry(session_id: &JsString, account_id: &str) -> Arc<Mutex<CacheEntry>> {
+fn insert_cached_entry(session_id: &JsString, identity: WebSocketCacheIdentity) -> Arc<Mutex<CacheEntry>> {
     let entry = Arc::new(Mutex::new(CacheEntry {
         socket: None,
         busy: true,
@@ -2221,22 +2251,19 @@ fn insert_cached_entry(session_id: &JsString, account_id: &str) -> Arc<Mutex<Cac
     cache_lock()
         .entry(session_id.to_owned())
         .or_default()
-        .insert(account_id.to_owned(), Arc::clone(&entry));
+        .insert(identity, Arc::clone(&entry));
     entry
 }
 
 fn remove_cached_entry(
     cache: &mut WebSocketSessionCache,
     session_id: &JsString,
-    account_id: &str,
+    identity: &WebSocketCacheIdentity,
     entry: &Arc<Mutex<CacheEntry>>,
 ) {
     if let Some(entries) = cache.get_mut(session_id) {
-        if entries
-            .get(account_id)
-            .is_some_and(|current| Arc::ptr_eq(current, entry))
-        {
-            entries.remove(account_id);
+        if entries.get(identity).is_some_and(|current| Arc::ptr_eq(current, entry)) {
+            entries.remove(identity);
         }
         if entries.is_empty() {
             cache.remove(session_id);
@@ -2245,7 +2272,7 @@ fn remove_cached_entry(
 }
 
 async fn release_websocket(lease: WsLease, connection: Option<WsConnection>, keep: bool) {
-    let Some((session_id, account_id)) = lease.cache_key else {
+    let Some((session_id, identity)) = lease.cache_key else {
         if let Some(connection) = connection {
             close_websocket(connection, 1000, "done").await;
         }
@@ -2265,7 +2292,7 @@ async fn release_websocket(lease: WsLease, connection: Option<WsConnection>, kee
             entry_state.idle_cancel.abort(None);
             entry_state.busy = false;
             entry_state.socket = None;
-            remove_cached_entry(&mut cache, &session_id, &account_id, &entry);
+            remove_cached_entry(&mut cache, &session_id, &identity, &entry);
         }
         if let Some(connection) = connection {
             close_websocket(connection, 1000, "done").await;
@@ -2280,12 +2307,12 @@ async fn release_websocket(lease: WsLease, connection: Option<WsConnection>, kee
         entry_state.idle_cancel = AbortController::new();
         entry_state.idle_cancel.signal()
     };
-    schedule_session_websocket_expiry(session_id, account_id, entry, idle_cancel);
+    schedule_session_websocket_expiry(session_id, identity, entry, idle_cancel);
 }
 
 fn schedule_session_websocket_expiry(
     session_id: JsString,
-    account_id: String,
+    identity: WebSocketCacheIdentity,
     entry: Arc<Mutex<CacheEntry>>,
     idle_cancel: AbortSignal,
 ) {
@@ -2303,7 +2330,7 @@ fn schedule_session_websocket_expiry(
             let Some(socket) = entry_state.socket.take() else {
                 return;
             };
-            remove_cached_entry(&mut cache, &session_id, &account_id, &entry);
+            remove_cached_entry(&mut cache, &session_id, &identity, &entry);
             socket
         };
         close_websocket(socket, 1000, "idle_timeout").await;
@@ -2462,6 +2489,7 @@ async fn process_websocket_stream(
         &execution.headers,
         execution.cache_session_id,
         execution.account_id,
+        &execution.body,
         execution.options.stream.request.signal.clone(),
         execution.websocket_connect_timeout_ms,
     )
