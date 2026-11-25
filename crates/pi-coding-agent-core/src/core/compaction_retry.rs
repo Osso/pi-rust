@@ -218,6 +218,29 @@ mod tests {
     }
 
     #[test]
+    fn retry_hint_accepts_all_second_and_minute_spellings() {
+        for (unit, cooldown_ms) in [
+            ("s", 1_000),
+            ("sec", 1_000),
+            ("secs", 1_000),
+            ("second", 1_000),
+            ("seconds", 1_000),
+            ("m", 60_000),
+            ("min", 60_000),
+            ("mins", 60_000),
+            ("minute", 60_000),
+            ("minutes", 60_000),
+        ] {
+            let message = JsString::from(format!("429 rate limit; try again in 1{unit}"));
+            assert_eq!(
+                compaction_retry_cooldown_ms(&message),
+                Some(cooldown_ms),
+                "unit: {unit}"
+            );
+        }
+    }
+
+    #[test]
     fn retry_hints_are_clamped_to_one_second_and_one_hour() {
         assert_eq!(
             compaction_retry_cooldown_ms(&JsString::from("rate limit; try again in 0.5s")),

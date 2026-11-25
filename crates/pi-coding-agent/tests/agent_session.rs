@@ -1873,6 +1873,59 @@ async fn context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail() {
 }
 
 #[tokio::test]
+async fn context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies() {
+    let fixture = fixture().await;
+    let messages = {
+        let mut manager = fixture.session.session_manager();
+        append_context_user(&mut manager, "first");
+        append_context_assistant(&mut manager, "first response", 180_000.0);
+        let first_kept_user = append_context_user(&mut manager, "second");
+        append_context_assistant(&mut manager, "second response", 195_000.0);
+        manager
+            .append_compaction(&"first summary".into(), &first_kept_user, 195_000.0, Default::default())
+            .expect("first compaction entry");
+
+        let latest_kept_user = append_context_user(&mut manager, "third");
+        append_context_assistant(&mut manager, "response before latest compaction", 25_000.0);
+        manager
+            .append_compaction(
+                &"latest summary".into(),
+                &latest_kept_user,
+                25_000.0,
+                Default::default(),
+            )
+            .expect("latest compaction entry");
+        append_context_user(&mut manager, "after latest compaction");
+        for (text, stop_reason) in [
+            ("aborted response", pi_ai::types::StopReason::Aborted),
+            ("errored response", pi_ai::types::StopReason::Error),
+        ] {
+            let mut assistant = faux_assistant_message(text, Default::default());
+            assistant.stop_reason = stop_reason;
+            assistant.usage.input = 40_000.0;
+            assistant.usage.total_tokens = 40_000.0;
+            manager
+                .append_message(AgentMessage::Assistant(Box::new(assistant)))
+                .expect("failed assistant message");
+        }
+        manager.build_session_context().messages
+    };
+    fixture.session.agent().set_messages(messages);
+
+    let expected = fixture
+        .session
+        .messages()
+        .iter()
+        .map(pi_agent_core::harness::compaction::estimate_tokens)
+        .sum::<f64>();
+    let usage = fixture.session.get_context_usage().expect("context usage");
+
+    assert_eq!(usage.tokens, expected);
+    assert!(usage.tokens < 10_000.0, "stale usage was reused: {}", usage.tokens);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn navigate_tree_rejects_during_manual_compaction() {
     use pi_coding_agent::core::extensions::types::{HandlerError, SessionBeforeCompactResult};
 

@@ -4,14 +4,15 @@ This feature parses command arguments, substitutes them into prompt templates, a
 
 ## What it must do
 
-- [ ] Keep quoted empty arguments; escape only a matching quote inside a quoted argument; keep apostrophes inside words; treat unmatched opening quotes as text.
-- [ ] Support `${@:-default}` and `${ARGUMENTS:-default}` using the joined argument list, with the default when that list is empty.
-- [ ] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.
-- [ ] Preserve prompt-loader diagnostics before name-collision diagnostics in `ResourceLoader` results.
+- [x] Keep quoted empty arguments; escape only a matching quote inside a quoted argument; keep apostrophes inside words; treat unmatched opening quotes as text.
+- [x] Support `${@:-default}` and `${ARGUMENTS:-default}` using the joined argument list, with the default when that list is empty.
+- [x] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.
+- [x] Use string-valued `description` and `argument-hint` frontmatter fields; use the first non-empty body line when `description` is not a string, and omit a non-string hint.
 
 ## How it works
 
 - [Runtime behavior and proof](../porting/traceability/prompt-templates.md)
+- [Resource-loader integration and diagnostic ordering](../porting/traceability/resource-loader.md)
 
 ## Implementation inventory
 
@@ -30,8 +31,9 @@ This feature parses command arguments, substitutes them into prompt templates, a
 
 ## Known gaps (current cycle)
 
-- [ ] Run focused native and pinned-source differential tests after this re-pin.
+None in the prompt-template module beyond the approved YAML parser-message difference listed below.
 
 ## Out of scope
 
-- Non-string frontmatter values and YAML containing unpaired UTF-16 units remain approved typed-boundary gaps.
+- YAML parser message text may differ under [AGENTS.md:34](../../AGENTS.md#L34). The warning type, path, result structure, success/failure, and sibling loading remain required.
+- YAML containing unpaired UTF-16 units remains an approved typed-boundary gap.
