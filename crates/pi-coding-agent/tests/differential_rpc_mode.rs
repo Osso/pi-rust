@@ -1520,7 +1520,7 @@ fn rpc_startup_input_routes_dialog_replies_and_queues_commands_until_binding_fin
 
 #[test]
 fn rpc_startup_eof_cancels_pending_dialogs_and_shuts_down() {
-    let (session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"startupDialog":true}"#)]);
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"startupDialog":true}"#)]);
     let source_request = session
         .ts
         .wait_for(|line| line.contains("\"type\":\"extension_ui_request\""));
