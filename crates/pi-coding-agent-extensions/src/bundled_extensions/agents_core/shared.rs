@@ -9,6 +9,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::agent_session::{AgentSessionEvent, AgentSessionEventListener};
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentPermission, AgentSnapshot, AgentTranscriptMetadata, is_active_lifecycle,
@@ -208,6 +209,15 @@ pub trait ChildAgentSession: Send + Sync {
         expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>>;
     fn transcript(&self) -> Option<AgentTranscriptMetadata>;
+    /// Tool calls that ended before their results reached the session transcript.
+    fn finished_tool_calls(&self) -> Vec<AgentSessionEvent> {
+        Vec::new()
+    }
+    /// Subscribes to live events when this session exposes them.
+    fn subscribe_events(&self, _listener: AgentSessionEventListener) -> Option<u64> {
+        None
+    }
+    fn unsubscribe_events(&self, _subscription_id: u64) {}
     /// Live mutation surface when this session supports the `model`/`effort` commands.
     fn session_mutation_target(&self) -> Option<Arc<dyn crate::core::extensions::types::ViewedSessionMutationTarget>> {
         None

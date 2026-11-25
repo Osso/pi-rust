@@ -4,14 +4,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use pi_agent_core::agent::types::AgentMessage;
+use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
 
-use crate::core::agent_session::{AgentSession, ExtensionBindings, PromptOptions};
+use crate::core::agent_session::{
+    AgentSession, AgentSessionEvent, AgentSessionEventListener, ExtensionBindings, PromptOptions,
+};
 use crate::core::extensions::types::{
     ExtensionContext, HandlerError, SessionMutationTarget, SessionStartEvent, SessionStartReason,
     ViewedSessionMutationTarget,
@@ -124,18 +126,51 @@ pub trait UnboundChildAgentSession: ChildAgentSession {
     fn session_manager(&self) -> SharedSessionManager;
 }
 
+fn update_finished_tool_calls(
+    finished: &mut std::collections::HashMap<JsString, AgentSessionEvent>,
+    event: &AgentSessionEvent,
+) {
+    let agent_event = match event {
+        AgentSessionEvent::Agent(event) => event,
+        AgentSessionEvent::Message(message) => &message.event,
+        _ => return,
+    };
+    match agent_event {
+        AgentEvent::ToolExecutionEnd { tool_call_id, .. } => {
+            finished.insert(tool_call_id.clone().into(), event.clone());
+        }
+        AgentEvent::MessageEnd {
+            message: AgentMessage::ToolResult(result),
+        } => {
+            let tool_call_id = JsString::from(result.tool_call_id.clone());
+            finished.remove(&tool_call_id);
+        }
+        _ => {}
+    }
+}
+
 /// `AgentSession` adapter for [`UnboundChildAgentSession`].
 pub struct AgentSessionChildSession {
     session: AgentSession,
     session_manager: SharedSessionManager,
+    finished_tool_calls: Arc<std::sync::Mutex<std::collections::HashMap<JsString, AgentSessionEvent>>>,
+    tracking_subscription_id: u64,
 }
 
 impl AgentSessionChildSession {
     pub fn new(session: AgentSession) -> Self {
         let session_manager = session.session_manager_handle();
+        let finished_tool_calls = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let tracking_map = Arc::clone(&finished_tool_calls);
+        let tracking_subscription_id = session.subscribe(Arc::new(move |event| {
+            let mut finished = tracking_map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            update_finished_tool_calls(&mut finished, event);
+        }));
         Self {
             session,
             session_manager,
+            finished_tool_calls,
+            tracking_subscription_id,
         }
     }
 }
@@ -151,7 +186,9 @@ impl ChildAgentSession for AgentSessionChildSession {
 
     fn dispose(&self) -> BoxFuture<'static, Result<(), JsString>> {
         let session = self.session.clone();
+        let tracking_subscription_id = self.tracking_subscription_id;
         Box::pin(async move {
+            session.unsubscribe(tracking_subscription_id);
             session.dispose();
             Ok(())
         })
@@ -193,6 +230,23 @@ impl ChildAgentSession for AgentSessionChildSession {
 
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {
         None
+    }
+
+    fn finished_tool_calls(&self) -> Vec<AgentSessionEvent> {
+        self.finished_tool_calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    fn subscribe_events(&self, listener: AgentSessionEventListener) -> Option<u64> {
+        Some(self.session.subscribe(listener))
+    }
+
+    fn unsubscribe_events(&self, subscription_id: u64) {
+        self.session.unsubscribe(subscription_id);
     }
 
     fn session_mutation_target(&self) -> Option<Arc<dyn ViewedSessionMutationTarget>> {
@@ -811,6 +865,19 @@ impl ChildAgentSession for TranscriptChildSession {
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {
         Some(self.transcript.clone())
     }
+
+    fn finished_tool_calls(&self) -> Vec<AgentSessionEvent> {
+        self.inner.finished_tool_calls()
+    }
+
+    fn subscribe_events(&self, listener: AgentSessionEventListener) -> Option<u64> {
+        self.inner.subscribe_events(listener)
+    }
+
+    fn unsubscribe_events(&self, subscription_id: u64) {
+        self.inner.unsubscribe_events(subscription_id);
+    }
+
     fn session_mutation_target(&self) -> Option<Arc<dyn ViewedSessionMutationTarget>> {
         self.inner.session_mutation_target()
     }
@@ -966,5 +1033,46 @@ pub fn background_prompt_validation_message(validation: &GoalObjectiveValidation
                 .length
                 .map_or_else(|| "undefined".to_owned(), |length| length.to_string())
         ),
+    }
+}
+
+#[cfg(test)]
+mod finished_tool_call_tests {
+    use super::*;
+
+    #[test]
+    fn tracks_tool_ends_until_the_transcript_records_each_result() {
+        let mut finished = std::collections::HashMap::new();
+        for tool_call_id in ["call-1", "call-2"] {
+            let event = AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
+                tool_call_id: tool_call_id.to_owned(),
+                tool_name: "read".to_owned(),
+                result: pi_agent_core::agent::types::AgentToolResult::text("done"),
+                is_error: false,
+                started_at: 1.0,
+                finished_at: 2.0,
+            });
+            update_finished_tool_calls(&mut finished, &event);
+        }
+        assert_eq!(finished.len(), 2);
+
+        let transcript_result = AgentSessionEvent::Message(crate::core::agent_session::AgentMessageEvent {
+            event: AgentEvent::MessageEnd {
+                message: AgentMessage::ToolResult(pi_ai::types::ToolResultMessage {
+                    role: pi_ai::types::ToolResultRole::Tag,
+                    tool_call_id: "call-1".to_owned(),
+                    tool_name: "read".to_owned(),
+                    content: Vec::new(),
+                    details: None,
+                    is_error: false,
+                    timestamp: 3.0,
+                }),
+            },
+            runtime_message_marker: None,
+        });
+        update_finished_tool_calls(&mut finished, &transcript_result);
+
+        assert!(!finished.contains_key(&JsString::from("call-1")));
+        assert!(finished.contains_key(&JsString::from("call-2")));
     }
 }
