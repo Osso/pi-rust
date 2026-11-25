@@ -87,6 +87,7 @@ pub struct BridgeProvider {
     pub sessions: Arc<Mutex<Result<super::sessions::SessionStore, CallbackError>>>,
     pub settings: JsValue,
     pub executable: Result<PathBuf, CallbackError>,
+    pub(super) extension_path: Option<PathBuf>,
     pub captures: Arc<Mutex<super::prompt_capture::PromptCaptures>>,
     pub accounts: SharedAccounts,
     pub(super) usage_runtime: super::usage::UsageRuntime,
@@ -95,12 +96,18 @@ pub struct BridgeProvider {
 impl BridgeProvider {
     #[cfg(test)]
     pub fn new(settings: JsValue, executable: Result<PathBuf, CallbackError>) -> Self {
-        Self::with_ownership(settings, executable, Arc::new(super::ownership::Ownership::default()))
+        Self::with_ownership(
+            settings,
+            executable,
+            None,
+            Arc::new(super::ownership::Ownership::default()),
+        )
     }
 
     pub(super) fn with_ownership(
         settings: JsValue,
         executable: Result<PathBuf, CallbackError>,
+        extension_path: Option<PathBuf>,
         ownership: Arc<super::ownership::Ownership>,
     ) -> Self {
         let accounts = (|| {
@@ -131,6 +138,7 @@ impl BridgeProvider {
             settings,
             sessions: Arc::new(Mutex::new(super::sessions::SessionStore::from_environment())),
             executable,
+            extension_path,
             captures: super::prompt_capture::shared_captures(logs),
         };
         let state = Arc::downgrade(&bridge.state);
@@ -260,6 +268,13 @@ impl BridgeProvider {
                     .any(|id| results.contains(id))
         });
         if let Some(owner) = owner {
+            let cursor = context.messages.len();
+            self.sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_mut()
+                .map_err(|error| error.clone())?
+                .advance_cursor(&session_key, cursor);
             owner
                 .sender
                 .send(QueryCommand::Resume { sender, context })
@@ -1402,6 +1417,23 @@ impl QueryActor {
                 self.send_mcp_response(&request, Ok(mcp_result), process).await?;
             } else {
                 self.pending_results.insert(id.clone(), mcp_result);
+            }
+        }
+        if !self.pending_calls.is_empty() {
+            let waiting = self.pending_calls.len();
+            let ui = self
+                .ui
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(ui) = ui {
+                ui.notify(
+                    &pi_js_compat::js_format!(
+                        "Claude bridge: {} tool handler(s) still waiting — provider may be stuck",
+                        waiting
+                    ),
+                    Some(crate::core::extensions::types::NotifyType::Warning),
+                )?;
             }
         }
         Ok(())

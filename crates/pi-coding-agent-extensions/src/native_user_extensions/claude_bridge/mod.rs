@@ -73,7 +73,8 @@ fn activate_with_ownership(pi: &ExtensionApi, ownership: Arc<ownership::Ownershi
             .map_err(|e| HandlerError::new(e.to_string()))?,
     );
     let executable = provider::executable_path(&settings, &source);
-    let bridge = provider::BridgeProvider::with_ownership(settings.clone(), executable, ownership.clone());
+    let bridge =
+        provider::BridgeProvider::with_ownership(settings.clone(), executable, Some(source), ownership.clone());
     *bridge
         .startup_notice
         .lock()

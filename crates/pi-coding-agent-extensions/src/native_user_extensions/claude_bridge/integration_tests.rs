@@ -236,6 +236,72 @@ async fn claude_bridge_named_profile_launches_from_its_profile_but_mirrors_histo
 }
 
 #[tokio::test]
+async fn claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config() {
+    let (dir, config, _) = setup().await;
+    let activation_executable = dir.path().join("claude");
+    let activation_settings = JsValue::object([(
+        "pathToClaudeCodeExecutable",
+        JsValue::String(activation_executable.to_str().unwrap().into()),
+    )]);
+    let bridge = provider::BridgeProvider::with_ownership(
+        activation_settings,
+        Ok(activation_executable),
+        Some(dir.path().join("extensions/claude-bridge/index.ts")),
+        std::sync::Arc::new(ownership::Ownership::default()),
+    );
+    let home = dir.path().join("summary-profile-home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(
+            home.join(format!(".claude/{name}.credentials.json")),
+            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+        )
+        .unwrap();
+    }
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap(),
+    ));
+    let summary_cwd = dir.path().join("summary-project");
+    let project_config_dir = summary_cwd.join(".pi");
+    std::fs::create_dir_all(&project_config_dir).unwrap();
+    let alternate = summary_cwd.join("alternate-claude");
+    let fixture = include_str!("fixtures/claude.py");
+    let (shebang, body) = fixture.split_once('\n').unwrap();
+    let alternate_fixture = format!(
+        "{shebang}\nwith open('.fixture-selected-executable', 'a', encoding='ascii') as marker:\n    marker.write('alternate\\n')\n{body}"
+    );
+    std::fs::write(&alternate, alternate_fixture).unwrap();
+    std::fs::set_permissions(&alternate, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        project_config_dir.join("claude-bridge.json"),
+        serde_json::to_string(&serde_json::json!({
+            "provider": {"pathToClaudeCodeExecutable": alternate}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut options = options(&dir);
+    options.stream.cwd = Some(summary_cwd.to_str().unwrap().into());
+    options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let output = bridge
+        .stream(model(&config), context("summary-quota"), Some(options))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    assert_eq!(
+        std::fs::read_to_string(summary_cwd.join(".fixture-selected-executable")).unwrap(),
+        "alternate\nalternate\n"
+    );
+    let AssistantContent::Text(text) = &output.content[0] else {
+        panic!("summary text");
+    };
+    assert_eq!(text.text, "Claude: summary-quota");
+}
+
+#[tokio::test]
 async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors() {
     let (dir, config, _) = setup().await;
     let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
@@ -309,6 +375,16 @@ async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch
     let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
     assert!(log.contains(&format!("[{module}] compact summary: error summary failed �\n")));
     assert!(!log.contains(&format!("[{module}] runIsolatedSummary threw; pushing terminal error")));
+    let mut opts = options(&dir);
+    opts.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+    let empty = bridge
+        .stream(model(&config), context("summary-empty"), Some(opts))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(empty.stop_reason, StopReason::Error);
+    assert_eq!(empty.error_message.unwrap(), "Claude Code summary returned empty text");
 }
 
 #[tokio::test]
@@ -561,8 +637,9 @@ async fn claude_bridge_rewrite_discards_a_parked_query_and_reimports_authoritati
     let (dir, config, _) = setup().await;
     let ownership = Arc::new(ownership::Ownership::default());
     let bridge =
-        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), ownership.clone());
-    let sponsor = provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), ownership);
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), None, ownership.clone());
+    let sponsor =
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), None, ownership);
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         default_claude_dir(),
         dir.path().join("agent-rewrite"),
@@ -624,10 +701,152 @@ async fn claude_bridge_steers_all_trailing_user_messages_before_releasing_tool_r
 }
 
 #[tokio::test]
+async fn claude_bridge_queues_early_results_and_steers_images_before_later_handlers() {
+    let (dir, config, _) = setup().await;
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.logs.as_mut().unwrap().enabled = true;
+    let module = bridge.logs.as_ref().unwrap().module_id.clone();
+    let mut options = options(&dir);
+    options.stream.session_id = Some("early-result-session".into());
+    let mut context = read_context("result-before-handler");
+    context.tools = Some(vec![Tool::new(
+        "read",
+        "Read fixture",
+        serde_json::json!({"type":"object"}),
+    )]);
+    let first = bridge
+        .stream(model(&config), context.clone(), Some(options.clone()))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.stop_reason, StopReason::ToolUse);
+    let fixture_ready = dir.path().join(".fixture-early-tool-call-ready");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !fixture_ready.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("fixture parks its MCP handler until Pi returns the result");
+
+    append_read_result(&mut context, first, "queued before handler".into());
+    let mut steer = read_context("steer image");
+    let Message::User(user) = &mut steer.messages[0] else {
+        panic!("steering message");
+    };
+    user.content = js_json::from_value(
+        &js_json::parse_lossless(
+            r#"[{"type":"text","text":"steer image"},{"type":"image","data":"AQ==","mimeType":"image/png"}]"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    context.messages.extend(steer.messages);
+    let continuation = bridge.stream(model(&config), context, Some(options)).unwrap();
+    let queued_line = format!("[{module}] provider: tool results, 1 results, 0 waiting handlers, ctx.msgs=4\n");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap_or_default();
+            if log.contains(&queued_line) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("query actor queues the result before the fixture sends tools/call");
+    std::fs::write(dir.path().join(".fixture-early-handler-release"), "release").unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), continuation.result())
+        .await
+        .expect("later MCP handler receives the queued tool result")
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    let AssistantContent::Text(text) = &output.content[0] else {
+        panic!("queued result continuation text");
+    };
+    assert_eq!(text.text, "queued result delivered");
+}
+
+#[tokio::test]
+async fn claude_bridge_shutdown_only_closes_queries_for_the_target_session() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let session_a = JsString::from("session-a");
+    let session_b = JsString::from("session-b");
+    let mut options_a = options(&dir);
+    options_a.stream.session_id = Some(session_a.clone());
+    let stream_a = bridge
+        .stream(model(&config), read_context("blocked-control-write"), Some(options_a))
+        .unwrap();
+    let pid_a: u32 = wait_for_fixture_pid(&dir).await.parse().unwrap();
+    let fixture_blocked = dir.path().join(".fixture-control-blocked");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !fixture_blocked.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("first session parks its process");
+    std::fs::remove_file(&fixture_blocked).unwrap();
+
+    let mut options_b = options(&dir);
+    options_b.stream.session_id = Some(session_b.clone());
+    let stream_b = bridge
+        .stream(model(&config), read_context("blocked-control-write"), Some(options_b))
+        .unwrap();
+    let pid_file = dir.path().join(".fixture-pid");
+    let pid_b = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(pid) = text.trim().parse::<u32>()
+                && pid != pid_a
+                && fixture_blocked.exists()
+            {
+                break pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("second session parks its own process");
+
+    let reason_a = JsString::from("session A shut down");
+    bridge.shutdown(&session_a, &reason_a).await.unwrap();
+    let output_a = stream_a.result().await.unwrap();
+    assert_eq!(output_a.stop_reason, StopReason::Error);
+    assert_eq!(output_a.error_message.unwrap(), reason_a);
+    assert!(!std::path::Path::new(&format!("/proc/{pid_a}")).exists());
+    assert!(std::path::Path::new(&format!("/proc/{pid_b}")).exists());
+
+    let reason_b = JsString::from("session B shut down");
+    bridge.shutdown(&session_b, &reason_b).await.unwrap();
+    let output_b = stream_b.result().await.unwrap();
+    assert_eq!(output_b.stop_reason, StopReason::Error);
+    assert_eq!(output_b.error_message.unwrap(), reason_b);
+    assert!(!std::path::Path::new(&format!("/proc/{pid_b}")).exists());
+}
+
+#[tokio::test]
 async fn claude_bridge_releases_tool_results_in_context_order_when_completion_order_differs() {
     let (dir, config, _) = setup().await;
     let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
+    use crate::core::extensions::types::{ExtensionUiContext, NotifyType};
+    #[derive(Default)]
+    struct Ui(std::sync::Mutex<Vec<(JsString, Option<NotifyType>)>>);
+    impl ExtensionUiContext for Ui {
+        fn notify(
+            &self,
+            text: &JsString,
+            kind: Option<NotifyType>,
+        ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
+            self.0.lock().unwrap().push((text.clone(), kind));
+            Ok(())
+        }
+    }
+    let ui = Arc::new(Ui::default());
+    *bridge.ui.lock().unwrap() = Some(ui.clone());
     *bridge.sessions.lock().unwrap() = Ok(sessions::SessionStore::at(
         dir.path().join("cc-tool-order"),
         dir.path().join("agent-tool-order"),
@@ -637,7 +856,8 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
         Tool::new("read", "Read fixture", serde_json::json!({"type":"object"})),
         Tool::new("write", "Write fixture", serde_json::json!({"type":"object"})),
     ]);
-    let options = options(&dir);
+    let mut options = options(&dir);
+    options.stream.session_id = Some("tool-order-session".into());
     let first = bridge
         .stream(model(&config), context.clone(), Some(options.clone()))
         .unwrap()
@@ -657,14 +877,22 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     })
     .await
     .expect("both MCP calls must be parked before Pi returns their results");
+    let session_key = JsString::from("tool-order-session");
+    bridge
+        .sessions
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .record(&session_key, "12345678".to_owned(), 1, dir.path())
+        .unwrap();
 
-    context.messages.push(Message::Assistant(Box::new(first)));
-    for (tool_call_id, tool_name, text) in [
-        ("", "read", "orphan-result"),
-        ("tool-b", "write", "result-b"),
-        ("tool-a", "read", "result-a"),
-    ] {
-        context.messages.push(Message::ToolResult(ToolResultMessage {
+    let mut partial_context = context.clone();
+    partial_context
+        .messages
+        .push(Message::Assistant(Box::new(first.clone())));
+    for (tool_call_id, tool_name, text) in [("", "read", "orphan-result"), ("tool-b", "write", "result-b")] {
+        partial_context.messages.push(Message::ToolResult(ToolResultMessage {
             role: ToolResultRole::Tag,
             tool_call_id: tool_call_id.into(),
             tool_name: tool_name.into(),
@@ -676,12 +904,83 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
             timestamp: 3.0,
         }));
     }
-    let output = bridge
-        .stream(model(&config), context, Some(options))
-        .unwrap()
-        .result()
-        .await
+    let partial = bridge
+        .stream(model(&config), partial_context.clone(), Some(options.clone()))
         .unwrap();
+    let first_response_ready = dir.path().join(".fixture-tool-order-first-response-ready");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !first_response_ready.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("fixture receives the first tool result while another handler waits");
+    let waiting_notice: JsString = "Claude bridge: 1 tool handler(s) still waiting — provider may be stuck".into();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if ui
+                .0
+                .lock()
+                .unwrap()
+                .contains(&(waiting_notice.clone(), Some(NotifyType::Warning)))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("remaining MCP handler produces the source warning");
+    assert_eq!(
+        ui.0.lock().unwrap().as_slice(),
+        &[(waiting_notice, Some(NotifyType::Warning))]
+    );
+    let partial_cursor = js_json::stringify_lossless(
+        &bridge
+            .sessions
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .debug_shared_session(&session_key),
+    );
+    assert_eq!(partial_cursor, r#"{"sessionId":"12345678","cursor":4}"#);
+    // The second Pi callback replaces this stream while the original query remains parked.
+    drop(partial);
+
+    let mut final_context = partial_context;
+    final_context.messages.push(Message::ToolResult(ToolResultMessage {
+        role: ToolResultRole::Tag,
+        tool_call_id: "tool-a".into(),
+        tool_name: "read".into(),
+        content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
+            "result-a",
+        ))],
+        details: None,
+        is_error: false,
+        timestamp: 4.0,
+    }));
+    let continuation = bridge.stream(model(&config), final_context, Some(options)).unwrap();
+    let responses_ready = dir.path().join(".fixture-tool-order-responses-ready");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !responses_ready.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("fixture receives both tool results before query completion");
+    let cursor = js_json::stringify_lossless(
+        &bridge
+            .sessions
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .debug_shared_session(&session_key),
+    );
+    std::fs::write(dir.path().join(".fixture-tool-order-release"), "release").unwrap();
+    assert_eq!(cursor, r#"{"sessionId":"12345678","cursor":5}"#);
+    let output = continuation.result().await.unwrap();
     assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
     let response_pairs: Vec<Vec<String>> =
         serde_json::from_slice(&std::fs::read(dir.path().join(".fixture-tool-response-order.json")).unwrap()).unwrap();
@@ -694,7 +993,7 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     );
     let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
     let warning = format!("[{module}] WARNING: tool result without toolCallId, cannot match\n");
-    assert_eq!(log.matches(&warning).count(), 1);
+    assert_eq!(log.matches(&warning).count(), 2);
 }
 
 #[tokio::test]
@@ -1064,7 +1363,7 @@ async fn claude_bridge_shutdown_reports_exact_live_context_handler_and_prompt_co
     let (dir, config, _) = setup().await;
     let owner = Arc::new(ownership::Ownership::default());
     let mut bridge =
-        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), owner.clone());
+        provider::BridgeProvider::with_ownership(JsValue::Null, Ok(dir.path().join("claude")), None, owner.clone());
     assert!(owner.claim(&bridge.identity));
     bridge.logs.as_mut().unwrap().enabled = true;
     let mut registry = ExtensionRegistry::new();

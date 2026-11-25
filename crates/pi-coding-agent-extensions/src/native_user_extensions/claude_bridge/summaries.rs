@@ -17,7 +17,7 @@ use pi_js_compat::{
     js_json::{self, JsString, JsValue},
 };
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) fn stream(
     bridge: BridgeProvider,
@@ -132,6 +132,34 @@ fn extract_prompt(context: &Context, one_off: bool) -> Result<JsString, Callback
     }
     Ok(prompt)
 }
+fn load_summary_executable(bridge: &BridgeProvider, cwd: &Path) -> Result<PathBuf, CallbackError> {
+    let agent_dir = crate::config::get_agent_dir()
+        .map_err(|error| CallbackError::new(error.to_string()))?
+        .to_utf8()
+        .map(PathBuf::from)
+        .map_err(|error| CallbackError::new(error.to_string()))?;
+    let config_dir = crate::config::config_dir_name()
+        .to_utf8()
+        .map_err(|error| CallbackError::new(error.to_string()))?;
+    let config = super::config::load_config(&agent_dir, cwd, &config_dir);
+    let settings = config
+        .get("provider")
+        .cloned()
+        .unwrap_or(JsValue::Object(Default::default()));
+
+    if let Some(extension_path) = &bridge.extension_path {
+        return super::provider::executable_path(&settings, extension_path);
+    }
+    if settings
+        .get("pathToClaudeCodeExecutable")
+        .and_then(JsValue::as_string)
+        .is_some()
+    {
+        return super::provider::executable_path(&settings, cwd);
+    }
+    bridge.executable.clone()
+}
+
 struct Attempt {
     text: JsString,
     error: Option<JsString>,
@@ -269,6 +297,7 @@ async fn run_summary(
         .to_utf8()
         .map(PathBuf::from)
         .map_err(|e| CallbackError::new(e.to_string()))?;
+    let executable = load_summary_executable(bridge, &cwd)?;
     let mut unprojected = context.clone();
     unprojected.system_prompt = None;
     unprojected.tools = None;
@@ -280,6 +309,7 @@ async fn run_summary(
         }
         other => other?,
     };
+    launch.executable = executable.clone();
     let mut attempted = HashSet::new();
     loop {
         launch.summary = true;
@@ -349,6 +379,7 @@ async fn run_summary(
                 Some(&next),
                 "compact-summary",
             )?;
+            launch.executable = executable.clone();
             continue;
         }
         if let Some(error) = attempt.error {
