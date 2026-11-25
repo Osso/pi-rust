@@ -2389,7 +2389,6 @@ fn list_sessions_from_dir(
             name.ends_with(".jsonl").then(|| node_join(dir, name.as_str()))
         })
         .collect();
-    files.sort();
     let total = progress_total.unwrap_or(files.len());
     let mut loaded = 0;
     let mut progress = progress;
@@ -2433,7 +2432,6 @@ fn list_default_session_root(
             }
         }
     }
-    files.sort();
     let total = files.len();
     let mut loaded = 0;
     let mut sessions = Vec::new();
