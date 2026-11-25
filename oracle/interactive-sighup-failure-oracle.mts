@@ -12,7 +12,9 @@ if (process.argv[3] === "--child") {
 	const session = { sessionManager, settingsManager: { getShowTerminalProgress: () => false },
 		detachAllRunningTools: noop, thinkingLevel: "off", extensionRunner: { hasHandlers: () => false }, dispose: noop };
 	const runtime = Object.assign(Object.create(AgentSessionRuntime.prototype), {
-		_session: session, lifecycleTransitionTail: Promise.resolve(),
+		_session: session,
+		_services: { authStorage: { settled: async () => {} } },
+		lifecycleTransitionTail: Promise.resolve(),
 	});
 	const mode = Object.assign(Object.create(InteractiveMode.prototype), {
 		runtimeHost: runtime, signalCleanupHandlers: [], isInitialized: true,
