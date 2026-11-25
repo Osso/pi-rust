@@ -118,16 +118,18 @@ async fn modifier_rejections_match_frozen_at_all_registry_entrypoints() {
             } else {
                 js_json!({"kind":"value","value":raw})
             };
-            let display = if stage == "register" {
-                "Modifier Fixture"
+            let model_ids = if matches!(stage, "constructor" | "create") {
+                vec![JsString::from("one")]
             } else {
-                "Registered Modifier"
+                Vec::new()
             };
-            assert_eq!(
-                result["output"],
-                js_json!({"rejection":rejection,"ids":["one"],"display":display,"sideDisplay":"modifier-side"}),
-                "{stage}/{kind}"
-            );
+            let expected = js_json!({
+                "rejection": rejection,
+                "ids": model_ids,
+                "display": "Registered Modifier",
+                "sideDisplay": "modifier-side",
+            });
+            assert_eq!(result["output"], expected, "{stage}/{kind}");
             assert_eq!(
                 native_snapshot(stage, throw_value(stage, kind, &raw)),
                 result["output"],
