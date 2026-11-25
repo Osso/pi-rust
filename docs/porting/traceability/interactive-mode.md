@@ -54,6 +54,10 @@ VERIFIED: pinned `handleBashCommand` relies on the extension runner's error even
 
 VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a row is selected and reuse it when the summary prompt is canceled. Rust now passes the selected `FilterMode` through the tree-selector callback and reopens with that mode. `native_audit_tree_filter_survives_summary_prompt_cancel` changes the filter to User only, selects an earlier entry, cancels the summary prompt, and checks the reopened selector still shows `[user]`; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/tree-filter-regression-green.log`. The tree component tests pass 10/10, the pinned component differential passes 1/1, and the tree-selector differential passes 5/5 with one private probe ignored; logs are under `/tmp/pi-rust-repin2/interactive2/tree-filter-*.log`.
 
+## Re-pin 258073c32: output padding on session rebind
+
+VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings before rebuilding session messages. Rust now updates `output_pad` in `apply_runtime_settings`; `native_audit_session_rebind_refreshes_output_padding` changes the setting from 1 to 3, rebinds, and checks the rebuilt message indentation.
+
 ## Re-pin 258073c32: startup prompt steering
 
 VERIFIED: pinned hunks 32–33 and 35 pass `streamingBehavior: "steer"` for the initial message, startup message list, and control-DB message. Rust now routes all three through `prompt_startup_message`, which uses `StreamingBehavior::Steer` and preserves optional images. `native_audit_startup_prompt_steers_into_a_running_turn` blocks an active response, submits the startup message, and checks that it enters the steering queue; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/startup-steer-regression.log`.

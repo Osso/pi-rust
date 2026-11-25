@@ -9497,6 +9497,8 @@ impl InteractiveMode {
         self.footer_data_provider.set_cwd(self.cwd())?;
         self.hide_thinking_block
             .set(self.settings(|settings| settings.get_hide_thinking_block()));
+        self.output_pad
+            .set(self.settings(|settings| settings.get_output_pad()) as usize);
         self.ui
             .set_show_hardware_cursor(self.settings(|settings| settings.get_show_hardware_cursor()));
         self.ui

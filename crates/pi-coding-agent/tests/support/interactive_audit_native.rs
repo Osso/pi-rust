@@ -190,6 +190,34 @@ async fn native_audit_startup_prompt_steers_into_a_running_turn() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_audit_session_rebind_refreshes_output_padding() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _, _temp) = build_mode().await;
+            mode.update_output_padding(1);
+            let message: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Padding after rebind","timestamp":0}),
+            )
+            .unwrap();
+            mode.session().session_manager().append_message(message).unwrap();
+            mode.settings_mut(|settings| settings.set_output_pad(3));
+
+            mode.rebind_current_session(true).await.unwrap();
+
+            let line = mode
+                .chat_container
+                .borrow_mut()
+                .render(80)
+                .into_iter()
+                .find(|line| line.contains("Padding after rebind"))
+                .map(pi_tui::utils::strip_terminal_sequences)
+                .unwrap();
+            assert!(line.starts_with("   Padding after rebind"), "{line:?}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_audit_mode_applies_output_padding_to_messages_and_errors() {
     tokio::task::LocalSet::new()
         .run_until(async {
