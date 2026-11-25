@@ -34,4 +34,5 @@ This feature parses command arguments, substitutes them into prompt templates, a
 
 ## Out of scope
 
+- YAML parser message text may differ under [AGENTS.md:34](../../AGENTS.md#L34). The warning type, path, result structure, success/failure, and sibling loading remain required.
 - Non-string frontmatter values and YAML containing unpaired UTF-16 units remain approved typed-boundary gaps.

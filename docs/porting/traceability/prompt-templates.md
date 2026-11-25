@@ -31,11 +31,12 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
 
 - Rust now matches quoted-empty, escaped-quote, apostrophe, and unmatched-quote behavior, plus defaults for `$@` and `$ARGUMENTS`.
 - Prompt loads return templates and diagnostics. Invalid YAML frontmatter produces a warning while valid siblings load. `ResourceLoader` preserves these diagnostics before appending name-collision diagnostics.
-- Focused native and frozen differential verification is pending.
+- Differential comparison requires the warning type, path, result structure, and loaded siblings to match. The YAML parser message may differ under [AGENTS.md:34](../../../AGENTS.md#L34).
 
 ## Gaps
 
 - Non-string frontmatter `description`/`argument-hint` values remain outside the typed boundary; the TypeScript runtime would pass them through or throw on `.trim()`.
+- YAML parser-message differences are approved by [AGENTS.md:34](../../../AGENTS.md#L34); success/failure, warning type/path, and result structure remain covered.
 - YAML containing unpaired UTF-16 units remains an approved gap.
 - `$` end-of-input semantics match non-multiline JavaScript.
 
