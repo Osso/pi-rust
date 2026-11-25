@@ -20,12 +20,14 @@ Frozen source: `packages/coding-agent/src/core/model-pool.ts` at pin `258073c32`
 | Earliest retry time when all members are rate-limited | `model_registry::pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited` | VERIFIED: child probe passes |
 | Retry-delay cap rotation and exhaustion cooldown | `model_registry::pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap` | VERIFIED: child probe passes |
 | No rotation after partial output; missing-final-event error | `pool_stream_does_not_rotate_after_partial_output`; `pool_stream_reports_a_member_that_ends_without_a_final_event` | VERIFIED: both child probes pass |
-| Active-member abort; callback and iterator failures; unowned model; no runtime; no authenticated members | `pool_stream_abort_reports_the_active_member_and_stops_fallback`; `pool_stream_callback_failure_keeps_active_member_identity`; `pool_stream_event_failure_keeps_member_identity`; `pool_stream_rejects_models_not_owned_by_registry`; `pool_stream_without_runtime_returns_a_clear_error`; `pool_without_authenticated_members_returns_a_clear_error` | VERIFIED: all parent-driven probes pass |
+| Active-member abort; callback and iterator failures; unowned model; no runtime; no authenticated members | `pool_stream_abort_reports_the_active_member_and_stops_fallback`; `pool_stream_callback_failure_keeps_active_member_identity`; `pool_stream_event_failure_keeps_member_identity`; `pool_stream_rejects_models_not_owned_by_registry`; `pool_stream_without_runtime_returns_a_clear_error`; `pool_without_authenticated_members_returns_a_clear_error` | VERIFIED: the pre-first-event read failure emits one error for `pool-first` with the exact error reason, stop reason, API, model and message; the second member is not called. Source catches at pool level but produces the same active-member event, so there is no user-visible gap. The parent-driven probe passes. |
 | Empty/unresolved/nested pool references and invalid config shapes | `model_registry::pool_configuration_*` | VERIFIED: both config tests pass |
 | Member auth, headers, environment, session ID, and SDK request routing | `sdk::pool_members_use_the_sdk_auth_headers_and_session_path` | VERIFIED: targeted SDK test passes |
 
 `cargo test -p pi-coding-agent --test model_registry` passes 17 tests; its parent probe runs 11 isolated child tests. The ignored child entries are not missing coverage. Isolation is required because registry refresh changes the process-global provider API registry. The target Clippy and `cargo check -p pi-coding-agent` pass.
 
 ## Scope note
+
+For a pre-first-event read failure, frozen `model-pool.ts:207-209, 282` routes the thrown read error to `createError(request.active, message)`; native `model_pool.rs:464-467` emits the same member error inside `forward_member`. These catch locations differ, but the emitted event and no-fallback behavior match. No production change is needed for this case.
 
 No live provider requests are used. Exotic input/runtime faults outside the accepted parity bar are not tested.

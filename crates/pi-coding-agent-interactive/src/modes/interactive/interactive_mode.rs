@@ -4728,6 +4728,15 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
+    fn show_keybindings_file_error(&self) {
+        if let Some(error) = self.keybindings.get_error() {
+            self.show_error(&js_format!(
+                "keybindings.json error: {}; using default keybindings",
+                error
+            ));
+        }
+    }
+
     fn show_error(&self, message: impl Into<JsString>) {
         let message = message.into();
         self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
@@ -7118,6 +7127,7 @@ impl InteractiveMode {
         self.render_widgets();
         self.build_header();
         self.rebind_current_session(false).await?;
+        self.show_keybindings_file_error();
         self.render_initial_messages();
         self.subscribe_to_ui_changes();
         self.update_available_provider_count()?;
@@ -9231,6 +9241,7 @@ impl InteractiveMode {
             if let Some(error) = self.session().model_registry().get_error() {
                 self.show_error(&js_format!("models.json error: {}", error));
             }
+            self.show_keybindings_file_error();
             self.show_status(if saved_project_trust {
                 "Reloaded keybindings, extensions, skills, prompts, themes; saved project trust"
             } else {

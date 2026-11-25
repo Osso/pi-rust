@@ -42,6 +42,14 @@ pub(super) fn turn_contents(context: &Context) -> Result<Vec<JsValue>, CallbackE
         })
         .collect()
 }
+pub(super) fn tool_result_continuation() -> JsValue {
+    Prompt {
+        text: "[Continue the user's task from the completed tool results above.]".into(),
+        blocks: Vec::new(),
+    }
+    .into_content()
+}
+
 pub(super) fn valid_image(block: &JsValue) -> bool {
     !string(block, "data").is_empty() && !string(block, "mimeType").is_empty()
 }

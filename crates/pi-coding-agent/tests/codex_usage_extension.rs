@@ -2,16 +2,21 @@
 
 use crate::shared_bundled as bundled;
 use crate::shared_extensions as support;
+use crate::shared_oracle as oracle;
+use oracle::TsOracle;
 
-use pi_js_compat::js_json::JsString;
-use pi_js_compat::js_json::JsValue;
-use std::sync::Arc;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use bundled::{Harness, HarnessOptions, StubFetch, test_model};
+use pi_ai::request::{BoxFuture as FetchFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
 use pi_coding_agent::core::extensions::types::{CustomMessageContent, ExtensionApi, NotifyType};
 use pi_coding_agent::core::extensions::{Extension, ExtensionRuntime, create_extension_runtime};
 use pi_js_compat::base64::buffer_to_base64;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+
+const USAGE_REPIN_SOURCE: &str = "packages/coding-agent/extensions/codex-usage/src/index.ts";
 
 fn base64url(bytes: &[u8]) -> String {
     buffer_to_base64(bytes)
@@ -47,8 +52,13 @@ fn usage_payload(overrides: Value) -> Value {
 }
 
 async fn load(runtime: &ExtensionRuntime, fetch: Arc<StubFetch>) -> Extension {
+    load_with_fetch(runtime, fetch, None).await
+}
+
+async fn load_with_fetch(runtime: &ExtensionRuntime, fetch: Arc<dyn Fetch>, agent_dir: Option<JsString>) -> Extension {
     let options = pi_coding_agent::bundled_extensions::codex_usage::CodexUsageOptions {
-        fetch: Some(fetch as Arc<dyn pi_ai::request::Fetch>),
+        fetch: Some(fetch),
+        agent_dir,
     };
     support::extension(
         runtime,
@@ -62,7 +72,7 @@ async fn load(runtime: &ExtensionRuntime, fetch: Arc<StubFetch>) -> Extension {
     .await
 }
 
-fn auth(token: &str) -> Option<pi_js_compat::js_json::JsObject> {
+fn auth(token: &str) -> Option<JsObject> {
     JsValue::from(json!({"openai-codex": {
         "type": "oauth",
         "refresh": "refresh-token",
@@ -71,6 +81,109 @@ fn auth(token: &str) -> Option<pi_js_compat::js_json::JsObject> {
     }}))
     .as_object()
     .cloned()
+}
+
+fn api_key_auth(entries: &[(&str, &str)]) -> Option<JsObject> {
+    let providers: Map<String, Value> = entries
+        .iter()
+        .map(|(provider, key)| ((*provider).to_owned(), json!({"type":"api_key", "key":key})))
+        .collect();
+    JsValue::from(Value::Object(providers)).as_object().cloned()
+}
+
+struct RoutedResponse {
+    status: u16,
+    status_text: String,
+    body: Vec<u8>,
+}
+
+struct RoutedFetch {
+    routes: Mutex<HashMap<String, VecDeque<RoutedResponse>>>,
+    requests: Mutex<Vec<HttpRequest>>,
+}
+
+impl RoutedFetch {
+    fn new(routes: Vec<(String, u16, String, String)>) -> Self {
+        let mut responses: HashMap<String, VecDeque<RoutedResponse>> = HashMap::new();
+        for (url, status, status_text, body) in routes {
+            responses.entry(url).or_default().push_back(RoutedResponse {
+                status,
+                status_text,
+                body: body.into_bytes(),
+            });
+        }
+        Self {
+            routes: Mutex::new(responses),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Fetch for RoutedFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        _signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> FetchFuture<'_, Result<HttpResponse, CallbackError>> {
+        self.requests.lock().unwrap().push(request.clone());
+        let mut routes = self.routes.lock().unwrap();
+        let route_key = routes
+            .contains_key(&request.url)
+            .then(|| request.url.clone())
+            .or_else(|| {
+                routes
+                    .keys()
+                    .find(|prefix| prefix.ends_with('*') && request.url.starts_with(prefix.trim_end_matches('*')))
+                    .cloned()
+            });
+        let response = route_key
+            .and_then(|key| routes.get_mut(&key).and_then(VecDeque::pop_front))
+            .unwrap_or_else(|| RoutedResponse {
+                status: 500,
+                status_text: "unexpected request".to_owned(),
+                body: format!("no fixture for {}", request.url).into_bytes(),
+            });
+        drop(routes);
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: response.status,
+                status_text: response.status_text,
+                headers: Vec::new(),
+                body: Box::new(RoutedBody(Some(response.body))),
+            })
+        })
+    }
+}
+
+struct RoutedBody(Option<Vec<u8>>);
+
+impl HttpBody for RoutedBody {
+    fn next_chunk(&mut self) -> FetchFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
+        let chunk = self.0.take();
+        Box::pin(async move { chunk.map(Ok) })
+    }
+}
+
+fn json_route(url: &str, body: Value) -> (String, u16, String, String) {
+    (url.to_owned(), 200, "OK".to_owned(), body.to_string())
+}
+
+fn write_openai_models(directory: &std::path::Path) -> String {
+    let path = directory.join("models.json");
+    let document = json!({"providers": {
+        "openai": {
+            "api": "openai-completions",
+            "baseUrl": "https://api.openai.com/v1",
+            "apiKey": "models-fallback-key",
+            "models": [{"id": "gpt-4.1"}]
+        }
+    }});
+    std::fs::write(&path, document.to_string()).expect("write test models.json");
+    path.to_str().expect("UTF-8 test models path").to_owned()
 }
 
 #[test]
@@ -237,6 +350,16 @@ async fn usage_command_argument_completions() {
         .expect("completions");
 
     assert_eq!(
+        completions(&"".into()).unwrap(),
+        Some(vec![
+            pi_js_compat::js_json!({"value": "all", "label": "all"}),
+            pi_js_compat::js_json!({"value": "claude", "label": "claude"}),
+            pi_js_compat::js_json!({"value": "openai", "label": "openai"}),
+            pi_js_compat::js_json!({"value": "deepseek", "label": "deepseek"}),
+            pi_js_compat::js_json!({"value": "reset", "label": "reset"}),
+        ])
+    );
+    assert_eq!(
         completions(&"re".into()).unwrap(),
         Some(vec![pi_js_compat::js_json!({"value": "reset", "label": "reset"})])
     );
@@ -267,7 +390,10 @@ async fn usage_command_rejects_extra_arguments() {
 
     assert_eq!(
         harness.ui.last_notification(),
-        Some((JsString::from("Usage: /usage [all|reset]"), Some(NotifyType::Warning)))
+        Some((
+            JsString::from("Usage: /usage [all|claude|openai|deepseek|reset]"),
+            Some(NotifyType::Warning)
+        ))
     );
 }
 
@@ -504,4 +630,506 @@ async fn busy_usage_read_notifies_and_queues_next_turn() {
             .deliver_as,
         Some(pi_coding_agent::core::extensions::types::MessageDelivery::NextTurn)
     );
+}
+
+#[tokio::test]
+async fn usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors() {
+    let routes = vec![
+        json_route(
+            "https://opencode.ai/zen/go/v1/usage",
+            json!({"usage": {
+                "rolling": {"percent": 32.0, "resetsAt": "2026-11-05T08:07:54.000Z"},
+                "weekly": {"percent": 21.0, "resetsAt": "2026-11-09T00:00:00.000Z"},
+                "monthly": {"percent": 10.0, "resetsAt": "2026-12-04T21:17:30.000Z"}
+            }}),
+        ),
+        json_route("https://api.commandcode.ai/alpha/whoami", json!({"org": null})),
+        json_route(
+            "https://api.commandcode.ai/alpha/billing/credits",
+            json!({"credits":{"monthlyCredits":69.99},"windowLimits":{
+                "fiveHour":{"used":7.0,"cap":14.0,"resetAt":0.0},
+                "weekly":{"used":17.5,"cap":35.0,"resetAt":1_800_604_800_000.0}
+            }}),
+        ),
+        json_route(
+            "https://api.commandcode.ai/alpha/billing/subscriptions",
+            json!({"data":{"currentPeriodStart":"2026-11-04T21:58:11.000Z","currentPeriodEnd":"2026-12-04T21:58:11.000Z"}}),
+        ),
+        json_route(
+            "https://api.commandcode.ai/alpha/usage/summary?since=2026-11-04T21%3A58%3A11.000Z",
+            json!({"totalMonthlyCredits":30.01}),
+        ),
+        (
+            "https://api.pgsgrove.com/v1/usage".to_owned(),
+            500,
+            "Server Error".to_owned(),
+            "boom".to_owned(),
+        ),
+        json_route(
+            "https://api.deepseek.com/user/balance",
+            json!({"balance_infos":[{"currency":"USD","total_balance":"50.00"}]}),
+        ),
+        json_route(
+            "https://openrouter.ai/api/v1/key",
+            json!({"data":{"limit":1000.0,"limit_remaining":999.99,"limit_reset":"weekly","effective_budget":{"resets_at":"2026-11-09T00:00:00.000Z"}}}),
+        ),
+        json_route(
+            "https://openrouter.ai/api/v1/key",
+            json!({"data":{"limit":1000.0,"limit_remaining":999.99,"limit_reset":"weekly","effective_budget":{"resets_at":"2026-11-09T00:00:00.000Z"}}}),
+        ),
+        json_route(
+            "https://openrouter.ai/api/v1/credits",
+            json!({"data":{"total_credits":2100.0,"total_usage":1923.314149318}}),
+        ),
+        json_route(
+            "https://openrouter.ai/api/v1/credits",
+            json!({"data":{"total_credits":2100.0,"total_usage":1923.314149318}}),
+        ),
+    ];
+    let fetch = Arc::new(RoutedFetch::new(routes));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(&runtime, fetch_trait, None).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[
+        ("opencode-go", "go-key"),
+        ("commandcode", "command-key"),
+        ("open-grove", "grove-key"),
+        ("deepseek", "deepseek-key"),
+        ("openrouter", "router-key"),
+        ("openrouter-gc", "router-gc-key"),
+    ]);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("deepseek".into(), harness.command_context())
+        .await
+        .expect("DeepSeek report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].custom_type, "usage-deepseek");
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    let report = text.to_utf8().expect("provider report is UTF-8");
+    assert!(report.contains("DeepSeek pool usage; - = not reported"));
+    assert!(report.contains("32%"));
+    assert!(report.contains("21%"));
+    assert!(report.contains("10%"));
+    assert!(report.contains("$69.99"));
+    assert!(report.contains("commandcode"));
+    assert!(report.contains("$50.00"));
+    assert!(report.contains("deepseek"));
+    assert!(report.contains("$176.69"));
+    assert!(report.contains("error: Open Grove usage request failed (500): boom"));
+    assert_eq!(fetch.requests().len(), 11);
+}
+
+#[tokio::test]
+async fn usage_openai_scope_reads_account_and_admin_keys_for_platform_spend() {
+    let directory = tempfile::tempdir().expect("temporary agent directory");
+    let agent_dir = directory.path();
+    let models_path = write_openai_models(agent_dir);
+    std::fs::write(agent_dir.join("openai-admin.key"), "sk-admin-test\n").expect("write admin key");
+    let now_seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_secs_f64();
+    let fetch = Arc::new(RoutedFetch::new(vec![
+        json_route("https://api.openai.com/v1/me", json!({"email":"api-owner@example.com"})),
+        (
+            "https://api.openai.com/v1/organization/costs?*".to_owned(),
+            200,
+            "OK".to_owned(),
+            json!({"data":[
+                {"start_time":0.0,"results":[{"amount":{"value":2.0,"currency":"usd"}}]},
+                {"start_time":now_seconds,"results":[{"amount":{"value":0.5,"currency":"usd"}}]}
+            ]})
+            .to_string(),
+        ),
+    ]));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(
+        &runtime,
+        fetch_trait,
+        Some(JsString::from(agent_dir.to_str().expect("UTF-8 agent dir"))),
+    )
+    .await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("openai", "sk-openai")]);
+    options.models_path = Some(models_path.into());
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("openai".into(), harness.command_context())
+        .await
+        .expect("OpenAI report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    let report = text.to_utf8().expect("platform report is UTF-8");
+    assert_eq!(messages[0].custom_type, "usage-openai");
+    assert!(report.contains("OpenAI API platform spend; prepaid credit balance is not exposed"));
+    assert!(report.contains("api-owner@example.com"));
+    assert!(report.contains("$0.50"));
+    assert!(report.contains("$2.50"));
+    let requests = fetch.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].url, "https://api.openai.com/v1/me");
+    assert!(requests[1].url.contains("start_time="));
+    assert!(requests[1].url.contains("bucket_width=1d&limit=31"));
+    assert_eq!(requests[0].headers[0].1, "Bearer sk-openai");
+    assert_eq!(requests[1].headers[0].1, "Bearer sk-admin-test");
+}
+
+#[tokio::test]
+async fn usage_all_orders_fenced_account_platform_and_deepseek_sections() {
+    let directory = tempfile::tempdir().expect("temporary agent directory");
+    let agent_dir = directory.path();
+    let models_path = write_openai_models(agent_dir);
+    std::fs::write(agent_dir.join("openai-admin.key"), "sk-admin-test\n").expect("write admin key");
+    let now_seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_secs_f64();
+    let fetch = Arc::new(RoutedFetch::new(vec![
+        json_route("https://api.openai.com/v1/me", json!({"email":"api-owner@example.com"})),
+        (
+            "https://api.openai.com/v1/organization/costs?*".to_owned(),
+            200,
+            "OK".to_owned(),
+            json!({"data":[{"start_time":now_seconds,"results":[]}]}).to_string(),
+        ),
+        json_route(
+            "https://api.deepseek.com/user/balance",
+            json!({"balance_infos":[{"currency":"USD","total_balance":"50.00"}]}),
+        ),
+    ]));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(
+        &runtime,
+        fetch_trait,
+        Some(JsString::from(agent_dir.to_str().expect("UTF-8 agent dir"))),
+    )
+    .await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("openai", "sk-openai"), ("deepseek", "deepseek-key")]);
+    options.models_path = Some(models_path.into());
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    harness.idle.store(false, std::sync::atomic::Ordering::SeqCst);
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("all".into(), harness.command_context())
+        .await
+        .expect("all usage report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].custom_type, "usage-all");
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    let report = text.to_utf8().expect("all report is UTF-8");
+    let account = report.find("Account usage (all accounts)").expect("account title");
+    let platform = report.find("OpenAI API platform spend").expect("platform title");
+    let deepseek = report.find("DeepSeek pool usage").expect("DeepSeek title");
+    assert!(account < platform && platform < deepseek);
+    assert_eq!(report.matches("```").count(), 6);
+    let notifications = harness.ui.notifications();
+    assert_eq!(notifications.len(), 1);
+    let notification = notifications[0].0.to_utf8().expect("notification is UTF-8");
+    assert!(notification.contains("OpenAI API platform spend"));
+    assert!(notification.contains("DeepSeek pool usage"));
+    assert_eq!(
+        harness.actions.message_options.lock().unwrap()[0]
+            .as_ref()
+            .and_then(|options| options.deliver_as),
+        Some(pi_coding_agent::core::extensions::types::MessageDelivery::NextTurn)
+    );
+}
+
+#[tokio::test]
+async fn usage_claude_scope_sends_the_scoped_account_report_without_provider_reads() {
+    let fetch = Arc::new(RoutedFetch::new(Vec::new()));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(&runtime, fetch_trait, None).await;
+    let harness = Harness::new(vec![extension.clone()], runtime, HarnessOptions::new("/repo")).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("claude".into(), harness.command_context())
+        .await
+        .expect("Claude report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages[0].custom_type, "usage-claude");
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    assert!(text.contains("Claude account usage; - = not reported"));
+    assert!(text.contains("bridge not loaded"));
+    assert!(fetch.requests().is_empty());
+}
+
+#[tokio::test]
+async fn usage_deepseek_marks_missing_credentials_without_fetching() {
+    let fetch = Arc::new(RoutedFetch::new(Vec::new()));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(&runtime, fetch_trait, None).await;
+    let harness = Harness::new(vec![extension.clone()], runtime, HarnessOptions::new("/repo")).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("deepseek".into(), harness.command_context())
+        .await
+        .expect("DeepSeek report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    assert!(text.contains("deepseek"));
+    assert!(text.contains("not logged in"));
+    assert!(fetch.requests().is_empty());
+}
+
+#[tokio::test]
+async fn usage_openai_missing_admin_key_keeps_account_email_and_skips_costs() {
+    let directory = tempfile::tempdir().expect("temporary agent directory");
+    let agent_dir = directory.path();
+    let models_path = write_openai_models(agent_dir);
+    let fetch = Arc::new(RoutedFetch::new(vec![json_route(
+        "https://api.openai.com/v1/me",
+        json!({"email":"api-owner@example.com"}),
+    )]));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(
+        &runtime,
+        fetch_trait,
+        Some(JsString::from(agent_dir.to_str().expect("UTF-8 agent dir"))),
+    )
+    .await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("openai", "sk-openai")]);
+    options.models_path = Some(models_path.into());
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("openai".into(), harness.command_context())
+        .await
+        .expect("OpenAI report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    assert!(text.contains("api-owner@example.com"));
+    assert!(text.contains(format!(
+        "no admin key: {}",
+        agent_dir.join("openai-admin.key").display()
+    )));
+    let requests = fetch.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url, "https://api.openai.com/v1/me");
+}
+
+#[tokio::test]
+async fn usage_openai_cost_failure_keeps_the_account_email() {
+    let directory = tempfile::tempdir().expect("temporary agent directory");
+    let agent_dir = directory.path();
+    let models_path = write_openai_models(agent_dir);
+    std::fs::write(agent_dir.join("openai-admin.key"), "sk-admin-test").expect("write admin key");
+    let fetch = Arc::new(RoutedFetch::new(vec![
+        json_route("https://api.openai.com/v1/me", json!({"email":"api-owner@example.com"})),
+        (
+            "https://api.openai.com/v1/organization/costs?*".to_owned(),
+            401,
+            "Unauthorized".to_owned(),
+            "denied".to_owned(),
+        ),
+    ]));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(
+        &runtime,
+        fetch_trait,
+        Some(JsString::from(agent_dir.to_str().expect("UTF-8 agent dir"))),
+    )
+    .await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("openai", "sk-openai")]);
+    options.models_path = Some(models_path.into());
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("openai".into(), harness.command_context())
+        .await
+        .expect("OpenAI report with an error row");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    assert!(text.contains("api-owner@example.com"));
+    assert!(text.contains("error: OpenAI API costs usage request failed (401): denied"));
+}
+
+fn extract_report_table(content: &JsString, title: &str) -> String {
+    let content = content.to_utf8().expect("ASCII usage report");
+    let section = &content[content.find(title).expect("report section title")..];
+    let start = section.find("```\n").expect("table fence") + 4;
+    let end = section[start..].find("\n```").expect("table close fence");
+    section[start..start + end].to_owned()
+}
+
+fn normalized_fetch_requests(fetch: &RoutedFetch) -> Value {
+    let mut requests: Vec<_> = fetch
+        .requests()
+        .into_iter()
+        .map(|request| {
+            let headers: Map<String, Value> = request
+                .headers
+                .into_iter()
+                .map(|(name, value)| (name.to_lowercase(), Value::String(value)))
+                .collect();
+            let url = normalize_cost_url(&request.url);
+            json!({"method": request.method, "url": url, "headers": headers})
+        })
+        .collect();
+    requests.sort_by(|left, right| left["url"].as_str().cmp(&right["url"].as_str()));
+    Value::Array(requests)
+}
+
+fn normalize_cost_url(url: &str) -> String {
+    let Some(start) = url.find("start_time=") else {
+        return url.to_owned();
+    };
+    let value_start = start + "start_time=".len();
+    let value_end = url[value_start..]
+        .find('&')
+        .map_or(url.len(), |offset| value_start + offset);
+    format!("{}<month-start>{}", &url[..value_start], &url[value_end..])
+}
+
+#[tokio::test]
+async fn differential_new_usage_provider_requests_and_tables_match_frozen() {
+    let directory = tempfile::tempdir().expect("temporary agent directory");
+    let agent_dir = directory.path();
+    let models_path = write_openai_models(agent_dir);
+    std::fs::write(agent_dir.join("openai-admin.key"), "sk-admin-test\n").expect("write admin key");
+    let openrouter_key = json!({"data":{"limit":100.0,"limit_remaining":75.0,"limit_reset":"monthly"}});
+    let openrouter_credits = json!({"data":{"total_credits":10.0,"total_usage":4.0}});
+    let deepseek_routes = vec![
+        json_route(
+            "https://opencode.ai/zen/go/v1/usage",
+            json!({"usage":{"rolling":{"percent":32.0,"resetsAt":"2026-11-05T08:07:54.000Z"},"weekly":{"percent":21.0,"resetsAt":"2026-11-09T00:00:00.000Z"},"monthly":{"percent":10.0,"resetsAt":"2026-12-04T21:17:30.000Z"}}}),
+        ),
+        json_route(
+            "https://api.deepseek.com/user/balance",
+            json!({"balance_infos":[{"currency":"USD","total_balance":"50.00"}]}),
+        ),
+        json_route("https://openrouter.ai/api/v1/key", openrouter_key.clone()),
+        json_route("https://openrouter.ai/api/v1/credits", openrouter_credits.clone()),
+    ];
+    let platform_routes = vec![
+        json_route("https://api.openai.com/v1/me", json!({"email":"api-owner@example.com"})),
+        (
+            "https://api.openai.com/v1/organization/costs?*".to_owned(),
+            200,
+            "OK".to_owned(),
+            json!({"data":[
+                {"start_time":0.0,"results":[{"amount":{"value":2.0,"currency":"usd"}}]},
+                {"start_time":4_102_444_800.0,"results":[{"amount":{"value":0.5,"currency":"usd"}}]}
+            ]})
+            .to_string(),
+        ),
+    ];
+    let cases = json!([
+        {
+            "name":"deepseek",
+            "kind":"deepseek",
+            "keys":{"opencode-go":"go-key","deepseek":"deepseek-key","openrouter":"router-key"},
+            "responses":[
+                {"url":"https://opencode.ai/zen/go/v1/usage","body":json!({"usage":{"rolling":{"percent":32.0,"resetsAt":"2026-11-05T08:07:54.000Z"},"weekly":{"percent":21.0,"resetsAt":"2026-11-09T00:00:00.000Z"},"monthly":{"percent":10.0,"resetsAt":"2026-12-04T21:17:30.000Z"}}}).to_string()},
+                {"url":"https://api.deepseek.com/user/balance","body":json!({"balance_infos":[{"currency":"USD","total_balance":"50.00"}]}).to_string()},
+                {"url":"https://openrouter.ai/api/v1/key","body":openrouter_key.to_string()},
+                {"url":"https://openrouter.ai/api/v1/credits","body":openrouter_credits.to_string()}
+            ]
+        },
+        {
+            "name":"platform",
+            "kind":"platform",
+            "agentDir":agent_dir.to_str().expect("UTF-8 agent dir"),
+            "keys":{"openai":"sk-openai"},
+            "models":[{"provider":"openai","baseUrl":"https://api.openai.com/v1"}],
+            "responses":[
+                {"url":"https://api.openai.com/v1/me","body":"{\"email\":\"api-owner@example.com\"}"},
+                {"url":"https://api.openai.com/v1/organization/costs?*","body":"{\"data\":[{\"start_time\":0,\"results\":[{\"amount\":{\"value\":2,\"currency\":\"usd\"}}]},{\"start_time\":4102444800,\"results\":[{\"amount\":{\"value\":0.5,\"currency\":\"usd\"}}]}]}"}
+            ]
+        }
+    ]);
+    let mut oracle = TsOracle::spawn("codex-usage-repin-oracle.ts", USAGE_REPIN_SOURCE);
+    let expected = oracle.request(&json!({"id":1,"operation":"cases","cases":cases}));
+    assert_eq!(expected["ok"], true, "oracle failed: {expected}");
+    let expected = expected["output"]["results"].as_array().expect("oracle results");
+
+    let runtime = create_extension_runtime();
+    let deepseek_fetch = Arc::new(RoutedFetch::new(deepseek_routes));
+    let deepseek_fetch_trait: Arc<dyn Fetch> = deepseek_fetch.clone();
+    let deepseek_extension = load_with_fetch(&runtime, deepseek_fetch_trait, None).await;
+    let mut deepseek_options = HarnessOptions::new("/repo");
+    deepseek_options.auth = api_key_auth(&[
+        ("opencode-go", "go-key"),
+        ("deepseek", "deepseek-key"),
+        ("openrouter", "router-key"),
+    ]);
+    let deepseek_harness = Harness::new(vec![deepseek_extension.clone()], runtime.clone(), deepseek_options).await;
+    let deepseek_handler = deepseek_extension.read().commands["usage"].handler.clone();
+    deepseek_handler("deepseek".into(), deepseek_harness.command_context())
+        .await
+        .expect("DeepSeek report");
+    {
+        let deepseek_messages = deepseek_harness.actions.messages.lock().unwrap();
+        let CustomMessageContent::Text(deepseek_text) = &deepseek_messages[0].content else {
+            panic!("DeepSeek text report expected");
+        };
+        assert_eq!(
+            extract_report_table(deepseek_text, "DeepSeek pool usage"),
+            expected[0]["table"].as_str().expect("DeepSeek oracle table")
+        );
+    }
+    assert_eq!(normalized_fetch_requests(&deepseek_fetch), expected[0]["requests"]);
+
+    let platform_runtime = create_extension_runtime();
+    let platform_fetch = Arc::new(RoutedFetch::new(platform_routes));
+    let platform_fetch_trait: Arc<dyn Fetch> = platform_fetch.clone();
+    let platform_extension = load_with_fetch(
+        &platform_runtime,
+        platform_fetch_trait,
+        Some(JsString::from(agent_dir.to_str().expect("UTF-8 agent dir"))),
+    )
+    .await;
+    let mut platform_options = HarnessOptions::new("/repo");
+    platform_options.auth = api_key_auth(&[("openai", "sk-openai")]);
+    platform_options.models_path = Some(models_path.into());
+    let platform_harness = Harness::new(vec![platform_extension.clone()], platform_runtime, platform_options).await;
+    let platform_handler = platform_extension.read().commands["usage"].handler.clone();
+    platform_handler("openai".into(), platform_harness.command_context())
+        .await
+        .expect("OpenAI report");
+    let platform_messages = platform_harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(platform_text) = &platform_messages[0].content else {
+        panic!("OpenAI text report expected");
+    };
+    assert_eq!(
+        extract_report_table(platform_text, "OpenAI API platform spend"),
+        expected[1]["table"].as_str().expect("OpenAI oracle table")
+    );
+    assert_eq!(normalized_fetch_requests(&platform_fetch), expected[1]["requests"]);
 }

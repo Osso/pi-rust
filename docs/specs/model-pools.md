@@ -14,6 +14,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 - [x] Resolve each attempted member's credentials through the registry and stream through the normal SDK path. Member credentials must not be replaced by credentials attached to the synthetic pool.
 - [x] If a member returns a quota error before visible output, try the next eligible member in configured order.
 - [x] Rotate on rate limits and over-cap retry delays; retain per-member cooldowns across refresh, expire timed cooldowns, preserve abort identity, forward partial output without retry, report streams without a final event, and return an error when no member is eligible.
+- [x] If a member stream fails before its first output event, emit one error for that member and do not try later members.
 
 ## How it works
 

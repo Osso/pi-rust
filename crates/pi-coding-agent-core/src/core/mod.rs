@@ -25,7 +25,7 @@ pub use compaction::CompactionResult;
 pub use event_bus::{EventBus, EventBusController, create_event_bus};
 pub use experimental::are_experimental_features_enabled;
 pub use extensions::{
-    AgentEndEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, BeforeAgentStartEvent,
+    AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, BeforeAgentStartEvent,
     BeforeAgentStartEventResult, ContextEvent, ExecOptions, ExecResult, Extension, ExtensionApi,
     ExtensionCommandContext, ExtensionContext, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag,
     ExtensionRunner, ExtensionShortcut, ExtensionUiComponent, ExtensionUiComponentFactory, ExtensionUiContext,

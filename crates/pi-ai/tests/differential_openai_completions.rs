@@ -607,9 +607,14 @@ async fn differential_openai_completions() {
     .await;
 
     let routing_model = with_compat(
-        openai.clone(),
-        compat(json!({"openRouterRouting": {"only": ["openai"], "order": ["openai"]},
-            "vercelGatewayRouting": {"only": ["anthropic"], "order": ["anthropic"]}})),
+        model("openrouter", "openai/gpt-5", "https://openrouter.ai/api/v1", true),
+        compat(json!({"openRouterRouting": {
+            "only": ["openai"],
+            "order": ["openai"],
+            "max_price": {"prompt": 1, "completion": 0.5},
+            "sort": {"by": "latency", "partition": "model"},
+            "preferred_max_latency": {"p50": 2, "p90": 3}
+        }, "vercelGatewayRouting": {"only": ["anthropic"], "order": ["anthropic"]}})),
     );
     run_scenario(&mut oracle, Scenario::new(21, routing_model, &text)).await;
 
