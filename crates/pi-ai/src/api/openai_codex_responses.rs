@@ -53,7 +53,7 @@ use crate::utils::event_stream::{
 use crate::utils::provider_retry::ProviderErrorHeaders;
 use crate::utils::random_uuid::random_uuid;
 use crate::utils::retry::{is_quota_exhaustion_error_text, is_retryable_http_error};
-use crate::utils::retry_after::{DEFAULT_MAX_RETRY_DELAY_MS, get_retry_after_ms};
+use crate::utils::retry_after::{DEFAULT_MAX_RETRY_DELAY_MS, get_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::number::js_number_value;
 
 pub const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
@@ -390,7 +390,11 @@ fn fail_stream(
     } else {
         StopReason::Error
     };
-    output.error_message = Some(message.into());
+    let message = message.into();
+    output.retry_after_ms = output
+        .retry_after_ms
+        .or_else(|| get_retry_after_ms_from_text(Some(&message)));
+    output.error_message = Some(message);
     sender.push(AssistantMessageEvent::Error {
         reason: if aborted {
             ErrorReason::Aborted
@@ -514,7 +518,16 @@ async fn execute_stream(
     }
     let sse_body = compressed_body.unwrap_or_else(|| body_json.into_bytes());
 
-    let response = fetch_sse_with_retries(model, options, &sse_headers, sse_body, http_timeout_ms, diagnostic).await?;
+    let response = fetch_sse_with_retries(
+        model,
+        options,
+        &sse_headers,
+        sse_body,
+        http_timeout_ms,
+        &mut output.retry_after_ms,
+        diagnostic,
+    )
+    .await?;
 
     if !start_emitted {
         sender.push(AssistantMessageEvent::Start {
@@ -1190,6 +1203,7 @@ async fn fetch_sse_attempt(
     body: &[u8],
     http_timeout_ms: Option<f64>,
     attempt: f64,
+    final_retry_after_ms: &mut Option<f64>,
     mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<Option<HttpResponse>, CallbackError> {
     let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
@@ -1258,6 +1272,7 @@ async fn fetch_sse_attempt(
         sleep_abortable(delay_ms, options.stream.request.signal.as_ref()).await?;
         return Ok(None);
     }
+    *final_retry_after_ms = retry_after_ms;
     let info = parse_error_response(response.status, &response.status_text, &error_text);
     let header_id = header_map
         .get("x-request-id")
@@ -1275,6 +1290,7 @@ async fn fetch_sse_with_retries(
     headers: &CodexHeaders,
     body: Vec<u8>,
     http_timeout_ms: Option<f64>,
+    final_retry_after_ms: &mut Option<f64>,
     mut diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<HttpResponse, CodexStreamError> {
     let max_retries = options.stream.request.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
@@ -1294,6 +1310,7 @@ async fn fetch_sse_with_retries(
             &body,
             http_timeout_ms,
             attempt,
+            final_retry_after_ms,
             diagnostic.as_deref_mut(),
         )
         .await

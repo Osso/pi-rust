@@ -288,6 +288,35 @@ async fn reports_sse_http_retries_through_on_retry() {
 }
 
 #[tokio::test]
+async fn preserves_final_sse_http_retry_after_on_assistant_error() {
+    for (header_value, expected_retry_after_ms) in [("1500", 1500.0), ("0", 0.0)] {
+        let fetch = RecordingFetch::new(vec![
+            ScriptedResponse::json(403, r#"{"error":{"message":"permanent provider rejection"}}"#)
+                .with_header("retry-after-ms", header_value),
+        ]);
+
+        let (_, result) = collect(stream(model(), context(), options(fetch.clone(), Transport::Sse))).await;
+
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(result.retry_after_ms, Some(expected_retry_after_ms));
+        assert_eq!(fetch.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn parses_retry_delay_from_final_sse_error_message() {
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(
+        403,
+        r#"{"error":{"message":"Please try again in 2s."}}"#,
+    )]);
+
+    let (_, result) = collect(stream(model(), context(), options(fetch, Transport::Sse))).await;
+
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(result.retry_after_ms, Some(2000.0));
+}
+
+#[tokio::test]
 async fn diagnostic_callback_rejection_does_not_change_provider_failure() {
     let response = || {
         RecordingFetch::new(vec![ScriptedResponse::json(
