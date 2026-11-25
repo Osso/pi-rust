@@ -301,7 +301,7 @@ fn nested_mapping_error_line(error_message: &JsString) -> Option<usize> {
 fn frontmatter_yaml_line(raw_content: &JsString, line_number: usize) -> Option<String> {
     let normalized = raw_content
         .strip_prefix("\u{feff}")
-        .unwrap_or(raw_content)
+        .unwrap_or_else(|| raw_content.clone())
         .replace("\r\n", "\n")
         .replace('\r', "\n");
     let mut lines = normalized.to_utf8().ok()?.lines().map(str::to_owned);
