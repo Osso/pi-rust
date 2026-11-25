@@ -14,6 +14,7 @@ use pi_coding_agent::core::compaction::{
     collect_entries_for_branch_summary, compute_file_lists, create_file_ops, estimate_context_tokens, estimate_tokens,
     extract_file_ops_from_message, find_cut_point, find_turn_start_index, format_file_operations,
     get_last_assistant_usage, prepare_branch_entries, prepare_compaction, serialize_conversation, should_compact,
+    strip_file_operations,
 };
 use pi_coding_agent::core::session_manager::{SessionEntry, SessionManager};
 use serde_json::{Value, json};
@@ -590,6 +591,24 @@ fn differential_serialize_conversation_and_file_lists() {
             "isError": false,
             "timestamp": 0,
         },
+        {
+            "role": "assistant",
+            "content": [{ "type": "toolCall", "id": "pair-boundary", "name": "inspect", "arguments": { "a": format!("{}😀z", "x".repeat(998)) } }],
+            "api": "anthropic-messages",
+            "provider": "anthropic",
+            "model": "m",
+            "usage": usage(0.0, 0.0, 0.0, 0.0),
+            "stopReason": "stop",
+            "timestamp": 0,
+        },
+        {
+            "role": "toolResult",
+            "toolCallId": "pair-boundary",
+            "toolName": "read",
+            "content": [{ "type": "text", "text": format!("{}😀z", "x".repeat(1999)) }],
+            "isError": false,
+            "timestamp": 0,
+        },
     ]);
 
     let expected = oracle.request(COMPACTION, "serializeConversation", json!({ "messages": messages }));
@@ -603,10 +622,12 @@ fn differential_serialize_conversation_and_file_lists() {
             "role": "assistant",
             "content": [
                 { "type": "toolCall", "id": "a", "name": "read", "arguments": { "path": "a.ts" } },
-                { "type": "toolCall", "id": "b", "name": "write", "arguments": { "path": "b.ts" } },
-                { "type": "toolCall", "id": "c", "name": "edit", "arguments": { "path": "c.ts" } },
-                { "type": "toolCall", "id": "d", "name": "read", "arguments": { "path": "a.ts" } },
-                { "type": "toolCall", "id": "e", "name": "bash", "arguments": { "command": "ls" } },
+                { "type": "toolCall", "id": "b", "name": "read", "arguments": { "path": "recent.ts" } },
+                { "type": "toolCall", "id": "c", "name": "write", "arguments": { "path": "b.ts" } },
+                { "type": "toolCall", "id": "d", "name": "edit", "arguments": { "path": "c.ts" } },
+                { "type": "toolCall", "id": "e", "name": "read", "arguments": { "path": "a.ts" } },
+                { "type": "toolCall", "id": "f", "name": "write", "arguments": { "path": "b.ts" } },
+                { "type": "toolCall", "id": "g", "name": "bash", "arguments": { "command": "ls" } },
             ],
             "api": "anthropic-messages",
             "provider": "anthropic",
@@ -633,6 +654,33 @@ fn differential_serialize_conversation_and_file_lists() {
             "formatted": format_file_operations(&lists.read_files, &lists.modified_files),
         })
     );
+}
+
+#[test]
+fn differential_strip_file_operations() {
+    let mut oracle = Oracle::new();
+    let repeated_suffix = concat!(
+        "Summary 😀",
+        "\n\n<read-files>\nold-read\n</read-files>",
+        "\n\n<modified-files>\nold-edit\n</modified-files>",
+        "\n\n<read-files>\nnew-read\n</read-files>",
+        "\n\n<modified-files>\nnew-edit\n</modified-files>",
+    );
+    let summaries = [
+        String::from("Summary"),
+        String::from("Summary\n\n<read-files>\nread.ts\n</read-files>"),
+        String::from("Summary\n\n<modified-files>\nedit.ts\n</modified-files>"),
+        String::from("Summary\n\n<read-files>\nread.ts\n</read-files>\n\n<modified-files>\nedit.ts\n</modified-files>"),
+        repeated_suffix.to_owned(),
+        String::from("Summary\n\n<read-files>\nread.ts\n</read-files>\n\nordinary suffix"),
+        String::from("Summary\n\n<read-files>\nread.ts\n</read-files>\n"),
+    ];
+
+    for summary in summaries {
+        let expected = oracle.request(UTILS, "stripFileOperations", json!({ "summary": summary }));
+        let actual = JsValue::String(strip_file_operations(&JsString::from(&summary)));
+        assert_eq!(actual, JsValue::from(expected), "summary {summary:?}");
+    }
 }
 
 #[test]
@@ -721,6 +769,62 @@ fn differential_prepare_branch_entries() {
                     "read": file_ops.read,
                     "modified": file_ops.modified,
                 },
+                "totalTokens": js_num(preparation.total_tokens),
+            }),
+            "case {case}"
+        );
+    }
+}
+
+#[test]
+fn differential_summary_file_details_skip_hooks_and_stringify_paths() {
+    let mut oracle = Oracle::new();
+    let timestamp = "2026-01-01T00:00:00.000Z";
+    let cases = json!([
+        {
+            "entries": [
+                entry("1", None, timestamp, json!({
+                    "type": "branch_summary",
+                    "fromId": "source",
+                    "summary": "hook summary",
+                    "fromHook": true,
+                    "details": { "readFiles": ["hook-read.ts"], "modifiedFiles": ["hook-edit.ts"] },
+                })),
+                message_entry("2", Some("1"), user_message("continue")),
+            ],
+            "tokenBudget": 0,
+        },
+        {
+            "entries": [
+                entry("1", None, timestamp, json!({
+                    "type": "branch_summary",
+                    "fromId": "source",
+                    "summary": "built-in summary",
+                    "details": { "readFiles": [7, null], "modifiedFiles": [true] },
+                })),
+                message_entry("2", Some("1"), user_message("continue")),
+            ],
+            "tokenBudget": 0,
+        },
+    ]);
+
+    for case in cases.as_array().expect("cases are an array") {
+        let expected = oracle.request(
+            COMPACTION,
+            "prepareBranchEntries",
+            json!({ "entries": case["entries"], "tokenBudget": case["tokenBudget"] }),
+        );
+        let preparation = prepare_branch_entries(
+            &entries(&case["entries"]),
+            case["tokenBudget"].as_f64().expect("budget is numeric"),
+        )
+        .expect("summary file details are valid");
+        let file_ops: FileOperations = preparation.file_ops;
+        assert_eq!(
+            expected,
+            json!({
+                "messages": preparation.messages,
+                "fileOps": { "read": file_ops.read, "modified": file_ops.modified },
                 "totalTokens": js_num(preparation.total_tokens),
             }),
             "case {case}"

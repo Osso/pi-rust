@@ -152,6 +152,54 @@ fn specs(case: usize) -> Vec<ExtensionSpec> {
                 tools: 4,
                 handlers: 0,
             },
+            ExtensionSpec {
+                path: "/extensions/commonjs/index.cjs",
+                source: "package:commonjs",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/commonjs-types/index.cts",
+                source: "package:commonjs-types",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/module/index.mjs",
+                source: "package:module",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/module-types/index.mts",
+                source: "package:module-types",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/typescript/index.ts",
+                source: "package:typescript",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/javascript/index.js",
+                source: "package:javascript",
+                scope: "project",
+                commands: 0,
+                tools: 0,
+                handlers: 0,
+            },
         ],
         2 => vec![
             ExtensionSpec {
@@ -187,6 +235,24 @@ fn specs(case: usize) -> Vec<ExtensionSpec> {
                 handlers: 0,
             },
         ],
+        4 => vec![
+            ExtensionSpec {
+                path: "/extensions/alpha/read.ts",
+                source: "package:shared",
+                scope: "project",
+                commands: 1,
+                tools: 0,
+                handlers: 0,
+            },
+            ExtensionSpec {
+                path: "/extensions/beta/read.ts",
+                source: "package:shared",
+                scope: "project",
+                commands: 1,
+                tools: 0,
+                handlers: 0,
+            },
+        ],
         _ => vec![
             ExtensionSpec {
                 path: "<first-party:very-long-first-party-extension>",
@@ -215,7 +281,7 @@ async fn list_extensions_matches_the_pinned_typescript_source() {
         "packages/coding-agent/src/cli/list-extensions.ts",
     );
 
-    for case in 0..4 {
+    for case in 0..5 {
         let specs = specs(case);
         let mut extensions = Vec::new();
         for spec in &specs {

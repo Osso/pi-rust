@@ -39,15 +39,11 @@ type ConfigApi = {
 	getLegacyAgentDir(): string;
 	getAgentDir(): string;
 	getCustomThemesDir(): string;
-	getModelsPath(): string;
 	getAuthPath(): string;
 	getSettingsPath(): string;
-	getToolsDir(): string;
 	getBinDir(): string;
-	getPromptsDir(): string;
 	getPromptHistoryPath(): string;
 	getSessionsDir(): string;
-	getDebugLogPath(): string;
 	PACKAGE_NAME: string;
 	APP_NAME: string;
 	APP_TITLE: string;
@@ -125,15 +121,11 @@ function pathsPayload(api: ConfigApi): Record<string, unknown> {
 		legacyAgentDir: api.getLegacyAgentDir(),
 		agentDir: api.getAgentDir(),
 		customThemesDir: api.getCustomThemesDir(),
-		modelsPath: api.getModelsPath(),
 		authPath: api.getAuthPath(),
 		settingsPath: api.getSettingsPath(),
-		toolsDir: api.getToolsDir(),
 		binDir: api.getBinDir(),
-		promptsDir: api.getPromptsDir(),
 		promptHistoryPath: api.getPromptHistoryPath(),
 		sessionsDir: api.getSessionsDir(),
-		debugLogPath: api.getDebugLogPath(),
 		packageJsonPath: api.getPackageJsonPath(),
 		readmePath: api.getReadmePath(),
 		docsPath: api.getDocsPath(),

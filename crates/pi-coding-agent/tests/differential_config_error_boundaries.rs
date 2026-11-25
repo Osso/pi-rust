@@ -16,15 +16,11 @@ const GETTERS: &[(&str, Getter)] = &[
     ("getLegacyAgentDir", config::get_legacy_agent_dir),
     ("getAgentDir", config::get_agent_dir),
     ("getCustomThemesDir", config::get_custom_themes_dir),
-    ("getModelsPath", config::get_models_path),
     ("getAuthPath", config::get_auth_path),
     ("getSettingsPath", config::get_settings_path),
-    ("getToolsDir", config::get_tools_dir),
     ("getBinDir", config::get_bin_dir),
-    ("getPromptsDir", config::get_prompts_dir),
     ("getPromptHistoryPath", config::get_prompt_history_path),
     ("getSessionsDir", config::get_sessions_dir),
-    ("getDebugLogPath", config::get_debug_log_path),
 ];
 
 #[test]

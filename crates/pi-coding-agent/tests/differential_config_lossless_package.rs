@@ -88,7 +88,7 @@ fn run_package_probe() -> Result<JsValue, ConfigError> {
     let roots = json!({
         "getUserConfigRoot":config::get_user_config_root()?, "getUserStateRoot":config::get_user_state_root()?,
         "getUserCacheRoot":config::get_user_cache_root()?, "getLegacyAgentDir":config::get_legacy_agent_dir()?,
-        "getAgentDir":config::get_agent_dir()?, "getAuthPath":config::get_auth_path()?, "getDebugLogPath":config::get_debug_log_path()?,
+        "getAgentDir":config::get_agent_dir()?, "getAuthPath":config::get_auth_path()?,
     });
     pi_js_compat::process_env::set(&config::env_agent_dir(), "/environment-agent");
     let overridden = config::get_agent_dir()?;

@@ -71,6 +71,13 @@ fn cases() -> Vec<Case> {
                     "builtin",
                     "<builtin:wide>",
                 ),
+                tool("cjk-long", &"日".repeat(60), "builtin", "<builtin:cjk-long>"),
+                tool(
+                    "astral",
+                    &format!("{}\u{1F600}tail", "d".repeat(50)),
+                    "builtin",
+                    "<builtin:astral>",
+                ),
             ],
             active: Vec::new(),
         },
@@ -84,6 +91,31 @@ fn cases() -> Vec<Case> {
                 tool("éclair", "e", "builtin", "<builtin:eclair>"),
             ],
             active: vec!["alpha"],
+        },
+        Case {
+            id: 28_504,
+            name: "description whitespace normalization",
+            tools: vec![
+                tool(
+                    "whitespace",
+                    " \tRead \n\t the  file \r\n",
+                    "builtin",
+                    "<builtin:whitespace>",
+                ),
+                tool("blank", "  \t\r\n", "builtin", "<builtin:blank>"),
+            ],
+            active: Vec::new(),
+        },
+        Case {
+            id: 28_505,
+            name: "combining marks and visible column widths",
+            tools: vec![tool(
+                "日本語",
+                &"e\u{0301}".repeat(30),
+                "package:日本語",
+                "/pkg/日本語.ts",
+            )],
+            active: Vec::new(),
         },
     ]
 }
@@ -110,20 +142,18 @@ fn list_tools_matches_the_pinned_typescript_source() {
 }
 
 #[test]
-fn astral_truncation_keeps_the_split_surrogate_until_stdout() {
-    // JavaScript `slice(0, 51)` leaves a lone high surrogate; Node encodes it as
-    // U+FFFD only when the value is written.
+fn astral_truncation_respects_display_columns_without_splitting_wide_characters() {
     let tools = vec![tool(
         "astral",
         &format!("{}\u{1F600}tail", "d".repeat(50)),
         "builtin",
         "<builtin:astral>",
     )];
-    let mut truncated = JsString::from("d".repeat(50));
-    truncated.push_unit(0xD83D);
-    truncated.push_str("...");
-    assert!(format_tool_inventory(&tools, &[]).contains(truncated));
-    assert!(encode_node_utf8(&list_tools(&tools, &[])).contains(&format!("{}\u{fffd}...", "d".repeat(50))));
+    let expected = JsString::from(format!("{}...", "d".repeat(50)));
+    let inventory = format_tool_inventory(&tools, &[]);
+
+    assert!(inventory.contains(expected));
+    assert!(encode_node_utf8(&list_tools(&tools, &[])).contains(&format!("{}...", "d".repeat(50))));
 }
 
 #[test]

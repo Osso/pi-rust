@@ -1930,6 +1930,11 @@ enum UiRequest {
         message: JsString,
         notify_type: Option<NotifyType>,
     },
+    ShowExtensionError {
+        extension_path: JsString,
+        error: JsString,
+        stack: Option<String>,
+    },
     RequestRender,
     RequestComponentRender(usize),
     RequestRenderForce,
@@ -2754,6 +2759,17 @@ struct MountedHeader {
     set_expanded: Option<HeaderExpansionHandler>,
 }
 
+struct ExtensionOverlayRegistration {
+    overlay: Rc<RefCell<Option<OverlayHandle>>>,
+    component: Rc<dyn ExtensionUiComponent>,
+}
+
+struct ExtensionEditorDialog {
+    token: Rc<()>,
+    component: ComponentRef,
+    dispose: Rc<dyn Fn()>,
+}
+
 #[derive(Clone)]
 struct LiveCompactionDisplay {
     entry_id: JsString,
@@ -2820,6 +2836,9 @@ pub struct InteractiveMode {
     completed_tool_timings: RefCell<IndexMap<JsString, (f64, f64)>>,
     extension_widgets_above: RefCell<IndexMap<JsString, ExtensionWidget>>,
     extension_widgets_below: RefCell<IndexMap<JsString, ExtensionWidget>>,
+    extension_overlays: RefCell<Vec<ExtensionOverlayRegistration>>,
+    extension_editor_dialogs: RefCell<Vec<ExtensionEditorDialog>>,
+    restore_extension_editor_slot: RefCell<Option<Rc<dyn Fn()>>>,
     on_input_callback: RefCell<Option<InputCallback>>,
     last_status_spacer: RefCell<Option<ComponentRef>>,
     last_status_text: RefCell<Option<ComponentRef>>,
@@ -2891,37 +2910,6 @@ fn agent_event(event: &AgentSessionEvent) -> Option<&AgentEvent> {
         AgentSessionEvent::Agent(event) => Some(event),
         AgentSessionEvent::Message(message) => Some(&message.event),
         _ => None,
-    }
-}
-
-fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[AgentMessage]) -> f64 {
-    let Some(compaction_index) = branch_entries
-        .iter()
-        .rposition(|entry| entry.entry_type() == "compaction")
-    else {
-        return crate::core::compaction::estimate_context_tokens(messages).tokens;
-    };
-    let has_post_compaction_usage = branch_entries
-        .get(compaction_index + 1..)
-        .unwrap_or_default()
-        .iter()
-        .any(|entry| {
-            let known = entry.known();
-            let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
-                return false;
-            };
-            let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
-                return false;
-            };
-            !matches!(
-                assistant.stop_reason,
-                pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
-            ) && crate::core::compaction::calculate_context_tokens(&assistant.usage) > 0.0
-        });
-    if has_post_compaction_usage {
-        crate::core::compaction::estimate_context_tokens(messages).tokens
-    } else {
-        messages.iter().map(crate::core::compaction::estimate_tokens).sum()
     }
 }
 
@@ -3191,6 +3179,9 @@ impl InteractiveMode {
             completed_tool_timings: RefCell::new(IndexMap::new()),
             extension_widgets_above: RefCell::new(IndexMap::new()),
             extension_widgets_below: RefCell::new(IndexMap::new()),
+            extension_overlays: RefCell::new(Vec::new()),
+            extension_editor_dialogs: RefCell::new(Vec::new()),
+            restore_extension_editor_slot: RefCell::new(None),
             on_input_callback: RefCell::new(None),
             last_status_spacer: RefCell::new(None),
             last_status_text: RefCell::new(None),
@@ -4380,7 +4371,8 @@ impl InteractiveMode {
             selected_model.and_then(|model| self.session().model_registry().find(&model.provider, &model.model_id));
         let context_window = model.as_ref().map_or(0.0, |model| model.context_window);
         let branch_entries = manager.get_branch(None);
-        let tokens = estimate_branch_context_tokens(&branch_entries, &session_context.messages);
+        let tokens =
+            crate::core::agent_session::estimate_branch_context_tokens(&branch_entries, &session_context.messages);
         let context_usage = (context_window > 0.0).then(|| ContextUsage {
             tokens: Some(tokens),
             context_window,
@@ -4928,6 +4920,32 @@ impl InteractiveMode {
                 error
             ));
         }
+    }
+
+    fn show_extension_error(&self, extension_path: &JsString, error: &JsString, stack: Option<&str>) {
+        let message = js_format!("Extension \"{}\" error: {}", extension_path, error);
+        self.chat_container.borrow_mut().add_child(component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Error, &message)),
+            1,
+            0,
+        )));
+        if let Some(stack) = stack {
+            let stack_lines: Vec<JsString> = stack
+                .split('\n')
+                .skip(1)
+                .map(|line| {
+                    let trimmed = pi_js_compat::string::js_trim(line);
+                    with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("  {}", trimmed)))
+                })
+                .collect();
+            let stack_text = JsString::join(stack_lines, "\n");
+            if !stack_text.is_empty() {
+                self.chat_container
+                    .borrow_mut()
+                    .add_child(component(Text::new(stack_text, 1, 0)));
+            }
+        }
+        self.ui.request_render();
     }
 
     fn show_error(&self, message: impl Into<JsString>) {
@@ -5914,7 +5932,12 @@ impl InteractiveMode {
     /// `createBaseAutocompleteProvider`.
     fn create_base_autocomplete_provider(&self) -> Rc<dyn AutocompleteProvider> {
         let mut commands: Vec<CommandEntry> = Vec::new();
-        for command in crate::core::slash_commands::builtin_slash_commands() {
+        let builtin_commands = crate::core::slash_commands::builtin_slash_commands();
+        let builtin_names: HashSet<JsString> = builtin_commands
+            .iter()
+            .map(|command| JsString::from(command.name))
+            .collect();
+        for command in builtin_commands {
             let mut slash = SlashCommand::new(command.name);
             slash.description = Some(command.description);
             slash.argument_hint = command.argument_hint.map(JsString::from);
@@ -5937,8 +5960,20 @@ impl InteractiveMode {
             commands.push(CommandEntry::Command(slash));
         }
 
+        let extension_commands: Vec<_> = self
+            .session()
+            .extension_runner()
+            .get_registered_commands()
+            .into_iter()
+            .filter(|command| !builtin_names.contains(&command.invocation_name))
+            .collect();
+        let extension_command_names: HashSet<JsString> =
+            extension_commands.iter().map(|command| command.name.clone()).collect();
         let templates = self.session().prompt_templates();
-        for template in templates {
+        for template in templates
+            .into_iter()
+            .filter(|template| !extension_command_names.contains(&template.name))
+        {
             let mut slash = SlashCommand::new(&template.name);
             slash.description =
                 self.prefix_autocomplete_description(Some(&template.description), Some(&template.source_info));
@@ -5946,14 +5981,7 @@ impl InteractiveMode {
             commands.push(CommandEntry::Command(slash));
         }
 
-        let builtin_names: Vec<&'static str> = crate::core::slash_commands::builtin_slash_commands()
-            .iter()
-            .map(|command| command.name)
-            .collect();
-        for command in self.session().extension_runner().get_registered_commands() {
-            if builtin_names.iter().any(|name| command.name == *name) {
-                continue;
-            }
+        for command in extension_commands {
             let mut slash = SlashCommand::new(&command.invocation_name);
             slash.description =
                 self.prefix_autocomplete_description(command.description.as_ref(), Some(&command.source_info));
@@ -6026,8 +6054,11 @@ impl InteractiveMode {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = factory.clone();
 
         let current_text = self.editor().borrow().get_text()?;
+        let dialog_open = !self.extension_editor_dialogs.borrow().is_empty();
         crate::modes::interactive::working_editor::clear_working_editor(&mut *self.editor().borrow_mut());
-        self.editor_container.borrow_mut().clear();
+        if !dialog_open {
+            self.editor_container.borrow_mut().clear();
+        }
 
         let next_editor: Rc<RefCell<dyn EditorComponent>> = match factory {
             Some(factory) => {
@@ -6093,10 +6124,17 @@ impl InteractiveMode {
         let handle: ComponentRef = component(AnyEditorHandle(Rc::clone(&next_editor)));
         *self.editor.borrow_mut() = next_editor;
         *self.editor_handle.borrow_mut() = Rc::clone(&handle);
-        self.editor_container.borrow_mut().add_child(Rc::clone(&handle));
+        if dialog_open {
+            let mode_id = self.ui_id.get();
+            *self.restore_extension_editor_slot.borrow_mut() = Some(Rc::new(move || {
+                with_mode(mode_id, |mode| mode.restore_editor());
+            }));
+        } else {
+            self.editor_container.borrow_mut().add_child(Rc::clone(&handle));
+            self.ui.set_focus(Some(handle));
+        }
         self.update_editor_border_color();
         self.sync_working_editor_state();
-        self.ui.set_focus(Some(handle));
         self.ui.request_render();
         Ok(())
     }
@@ -7631,7 +7669,16 @@ impl InteractiveMode {
                 shutdown_handler: Some(Arc::new(move || {
                     let _ = shutdown_sender.send(UiRequest::ShutdownRequested);
                 })),
-                on_error: None,
+                on_error: Some(Arc::new({
+                    let sender = sender.clone();
+                    move |error| {
+                        let _ = sender.send(UiRequest::ShowExtensionError {
+                            extension_path: error.extension_path.clone(),
+                            error: error.error.clone(),
+                            stack: error.stack.clone(),
+                        });
+                    }
+                })),
             })
             .await
             .map_err(CallbackError::from)?;
@@ -8943,14 +8990,19 @@ impl InteractiveMode {
     }
 
     async fn cancel_streaming_and_submit_queued_messages(&self) -> Result<(), CallbackError> {
-        let (steering, follow_up) = self.clear_all_queues();
-        let queued: Vec<_> = steering.into_iter().chain(follow_up).collect();
-        if queued.is_empty() {
+        let session = self.session();
+        let compaction_queue_empty = self.compaction_queued_messages.borrow().is_empty();
+        if session.pending_message_count() == 0 && compaction_queue_empty {
             self.update_pending_messages_display();
-            return self.session().abort().await.map_err(CallbackError::from);
+            return session.abort().await.map_err(CallbackError::from);
         }
-        let queued_text = JsString::join(queued, "\n\n");
-        let current = self.editor().borrow().get_text()?;
+        let queued_text = {
+            let mut queued = self.compaction_queued_messages.borrow_mut();
+            let text = JsString::join(queued.iter().map(|message| message.text.clone()), "\n\n");
+            queued.clear();
+            text
+        };
+        let current = self.editor().borrow().get_expanded_text()?;
         let combined = JsString::join(
             [queued_text, current]
                 .into_iter()
@@ -8959,7 +9011,7 @@ impl InteractiveMode {
         );
         self.editor().borrow_mut().set_text(&JsString::default())?;
         self.update_pending_messages_display();
-        self.session()
+        session
             .interrupt(&combined, pi_ai::types::InputSource::Interactive)
             .await
             .map_err(CallbackError::from)
@@ -8992,14 +9044,16 @@ impl InteractiveMode {
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
         });
-        let bash = component(BashExecutionComponent::new(
+        let mut bash_component = BashExecutionComponent::new(
             command.clone(),
             render,
             exclude_from_context,
             BashExecutionOptions {
                 show_elapsed: complete.as_ref().map(|_| false),
             },
-        ));
+        );
+        bash_component.set_expanded(self.tool_output_expanded.get());
+        let bash = component(bash_component);
         if session.is_streaming() {
             self.pending_messages_container.borrow_mut().add_child(Rc::clone(&bash));
             self.pending_bash_components.borrow_mut().push(Rc::clone(&bash));
@@ -9275,8 +9329,9 @@ impl InteractiveMode {
     }
 
     fn reset_extension_ui(&self) -> Result<(), CallbackError> {
+        self.clear_extension_editor_dialogs();
         self.restore_editor();
-        self.ui.hide_overlay();
+        self.clear_extension_overlays();
         self.clear_extension_terminal_input_listeners();
         self.set_extension_footer(None);
         self.set_default_extension_footer(None);
@@ -9294,6 +9349,108 @@ impl InteractiveMode {
         self.set_working_indicator(None);
         *self.hidden_thinking_label.borrow_mut() = "Thinking...".into();
         Ok(())
+    }
+
+    fn open_extension_editor_dialog(&self, token: Rc<()>, component: ComponentRef, dispose: Rc<dyn Fn()>) {
+        if self.extension_editor_dialogs.borrow().is_empty() {
+            let restore = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
+                Rc::clone(&self.editor_container),
+                Rc::clone(&self.ui),
+            );
+            *self.restore_extension_editor_slot.borrow_mut() = Some(restore);
+        }
+        self.extension_editor_dialogs.borrow_mut().push(ExtensionEditorDialog {
+            token,
+            component,
+            dispose,
+        });
+        self.show_top_extension_editor_dialog();
+    }
+
+    fn close_extension_editor_dialog(&self, token: &Rc<()>) {
+        let dialog = {
+            let mut dialogs = self.extension_editor_dialogs.borrow_mut();
+            let Some(index) = dialogs.iter().position(|dialog| Rc::ptr_eq(&dialog.token, token)) else {
+                return;
+            };
+            dialogs.remove(index)
+        };
+        (dialog.dispose)();
+        if self.extension_editor_dialogs.borrow().is_empty() {
+            if let Some(restore) = self.restore_extension_editor_slot.borrow_mut().take() {
+                restore();
+            }
+        } else {
+            self.show_top_extension_editor_dialog();
+        }
+    }
+
+    fn clear_extension_editor_dialogs(&self) {
+        let dialogs = std::mem::take(&mut *self.extension_editor_dialogs.borrow_mut());
+        for dialog in dialogs.into_iter().rev() {
+            (dialog.dispose)();
+        }
+        if let Some(restore) = self.restore_extension_editor_slot.borrow_mut().take() {
+            restore();
+        }
+    }
+
+    fn show_top_extension_editor_dialog(&self) {
+        let top = self
+            .extension_editor_dialogs
+            .borrow()
+            .last()
+            .map(|dialog| Rc::clone(&dialog.component));
+        if let Some(top) = top {
+            self.editor_container.borrow_mut().clear();
+            self.editor_container.borrow_mut().add_child(Rc::clone(&top));
+            self.ui.set_focus(Some(top));
+            self.ui.request_render();
+        }
+    }
+
+    fn extension_editor_dialog_disposer(component: ComponentRef) -> Rc<dyn Fn()> {
+        Rc::new(move || Self::dispose_extension_editor_component(Rc::clone(&component)))
+    }
+
+    fn dispose_extension_editor_component(component: ComponentRef) {
+        // A dialog can close from its own input callback while that component is borrowed.
+        let Ok(mut component) = component.try_borrow_mut() else {
+            tokio::task::spawn_local(async move {
+                component.borrow_mut().dispose();
+            });
+            return;
+        };
+        component.dispose();
+    }
+
+    fn close_extension_overlay(&self, overlay: &Rc<RefCell<Option<OverlayHandle>>>) {
+        let registration = {
+            let mut registrations = self.extension_overlays.borrow_mut();
+            let Some(index) = registrations
+                .iter()
+                .position(|registration| Rc::ptr_eq(&registration.overlay, overlay))
+            else {
+                return;
+            };
+            registrations.remove(index)
+        };
+        Self::dispose_extension_overlay(registration);
+    }
+
+    fn clear_extension_overlays(&self) {
+        let registrations = std::mem::take(&mut *self.extension_overlays.borrow_mut());
+        for registration in registrations.into_iter().rev() {
+            Self::dispose_extension_overlay(registration);
+        }
+    }
+
+    fn dispose_extension_overlay(registration: ExtensionOverlayRegistration) {
+        let overlay = registration.overlay.borrow_mut().take();
+        if let Some(overlay) = overlay {
+            overlay.hide();
+        }
+        registration.component.dispose();
     }
 
     async fn rebind_current_session(self: &Rc<Self>, render_before_bind: bool) -> Result<(), CallbackError> {
@@ -11777,21 +11934,19 @@ impl InteractiveMode {
                 timeout,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let select_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let select_token = Rc::clone(&dialog_token);
                 let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
                     respond_once(&select_respond, Some(option));
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, None);
                 });
                 let selector = ExtensionSelectorComponent::new(
@@ -11816,7 +11971,9 @@ impl InteractiveMode {
                         })),
                     },
                 );
-                self.show_selector(component(selector));
+                let selector = component(selector);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
+                self.open_extension_editor_dialog(dialog_token, selector, dispose);
             }
             UiRequest::Confirm {
                 title,
@@ -11824,21 +11981,19 @@ impl InteractiveMode {
                 timeout,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let yes_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let select_token = Rc::clone(&dialog_token);
                 let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
                     respond_once(&yes_respond, option == "Yes");
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, false);
                 });
                 let selector = ExtensionSelectorComponent::new(
@@ -11855,7 +12010,9 @@ impl InteractiveMode {
                         on_toggle_tools_expanded: None,
                     },
                 );
-                self.show_selector(component(selector));
+                let selector = component(selector);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
+                self.open_extension_editor_dialog(dialog_token, selector, dispose);
             }
             UiRequest::Input {
                 title,
@@ -11864,21 +12021,19 @@ impl InteractiveMode {
                 secret,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let submit_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let submit_token = Rc::clone(&dialog_token);
                 let on_submit: Rc<dyn Fn(JsString)> = Rc::new(move |value| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&submit_token));
                     respond_once(&submit_respond, Some(value));
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, None);
                 });
                 let input = ExtensionInputComponent::new(
@@ -11895,28 +12050,28 @@ impl InteractiveMode {
                         secret,
                     },
                 );
-                self.show_selector(component(input));
+                let input = component(input);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&input));
+                self.open_extension_editor_dialog(dialog_token, input, dispose);
             }
             UiRequest::Editor {
                 title,
                 prefill,
                 respond,
             } => {
-                let restore_editor = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-                    Rc::clone(&self.editor_container),
-                    Rc::clone(&self.ui),
-                );
+                let dialog_token = Rc::new(());
+                let dialog_mode = self.ui_id.get();
                 let respond = Rc::new(RefCell::new(Some(respond)));
                 let submit_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let submit_token = Rc::clone(&dialog_token);
                 let on_submit: Rc<dyn Fn(JsString)> = Rc::new(move |value| {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&submit_token));
                     respond_once(&submit_respond, Some(value));
                 });
                 let cancel_respond = Rc::clone(&respond);
-                let restore = Rc::clone(&restore_editor);
+                let cancel_token = Rc::clone(&dialog_token);
                 let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    restore();
+                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
                     respond_once(&cancel_respond, None);
                 });
                 let editor = ExtensionEditorComponent::new(
@@ -11931,13 +12086,20 @@ impl InteractiveMode {
                         external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
                     },
                 );
-                self.show_selector(component(editor));
+                let editor = component(editor);
+                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&editor));
+                self.open_extension_editor_dialog(dialog_token, editor, dispose);
             }
             UiRequest::Notify { message, notify_type } => match notify_type {
                 Some(NotifyType::Error) => self.show_error(&message),
                 Some(NotifyType::Warning) => self.show_warning(&message),
                 Some(NotifyType::Info) | None => self.show_status(&message),
             },
+            UiRequest::ShowExtensionError {
+                extension_path,
+                error,
+                stack,
+            } => self.show_extension_error(&extension_path, &error, stack.as_deref()),
             UiRequest::BashOutput(chunk) => self.append_bash_output(&chunk),
             UiRequest::ClipboardTempFilesSettled(cleanup_id) => {
                 self.cleanup_clipboard_temp_files_after_settled(cleanup_id);
@@ -12340,15 +12502,12 @@ impl InteractiveMode {
         let context = self.extension_factory_context();
         let respond = Arc::new(std::sync::Mutex::new(Some(respond)));
         let done_respond = Arc::clone(&respond);
-        let component_slot = Rc::new(RefCell::new(None::<std::rc::Weak<dyn ExtensionUiComponent>>));
-        let done_component = Rc::clone(&component_slot);
+        let overlay_handle_slot = Rc::new(RefCell::new(None));
+        let done_overlay_handle_slot = Rc::clone(&overlay_handle_slot);
+        let dialog_token = Rc::new(());
+        let done_dialog_token = Rc::clone(&dialog_token);
         let mode = self.ui_id.get();
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
-        let restore_slot = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
-            Rc::clone(&self.editor_container),
-            Rc::clone(&self.ui),
-        );
-        let done_restore_slot = Rc::clone(&restore_slot);
         let saved_text = self.editor().borrow().get_text()?;
         let done_text = saved_text.clone();
         let closed = Rc::new(Cell::new(false));
@@ -12361,23 +12520,19 @@ impl InteractiveMode {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
-            let component = done_component.borrow().as_ref().and_then(std::rc::Weak::upgrade);
-            with_mode(mode, |mode| {
-                if overlay {
-                    mode.ui.hide_overlay();
-                } else {
+            if overlay {
+                with_mode(mode, |mode| mode.close_extension_overlay(&done_overlay_handle_slot));
+            } else {
+                with_mode(mode, |mode| {
                     mode.editor()
                         .borrow_mut()
                         .set_text(&done_text)
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                    done_restore_slot();
-                }
-            });
+                    mode.close_extension_editor_dialog(&done_dialog_token);
+                });
+            }
             if let Some(respond) = respond {
                 let _ = respond.send(Ok(value));
-            }
-            if let Some(component) = component {
-                component.dispose();
             }
         }));
         let pending = match factory(context, done) {
@@ -12399,7 +12554,7 @@ impl InteractiveMode {
             match result {
                 Ok(inner) => {
                     with_mode(mode, |mode| {
-                        mode.mount_extension_custom(inner.into(), options, component_slot)
+                        mode.mount_extension_custom(inner.into(), options, dialog_token, overlay_handle_slot)
                     });
                 }
                 Err(error) => {
@@ -12409,7 +12564,6 @@ impl InteractiveMode {
                                 .borrow_mut()
                                 .set_text(&saved_text)
                                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                            restore_slot();
                         }
                     });
                     if let Some(respond) = respond.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
@@ -12425,10 +12579,10 @@ impl InteractiveMode {
         &self,
         inner: Rc<dyn ExtensionUiComponent>,
         options: Option<ExtensionUiCustomOptions>,
-        component_slot: Rc<RefCell<Option<std::rc::Weak<dyn ExtensionUiComponent>>>>,
+        dialog_token: Rc<()>,
+        overlay_handle_slot: Rc<RefCell<Option<OverlayHandle>>>,
     ) {
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
-        *component_slot.borrow_mut() = Some(Rc::downgrade(&inner));
         let overlay_options = if overlay {
             options
                 .as_ref()
@@ -12450,15 +12604,25 @@ impl InteractiveMode {
             inner: Rc::clone(&inner),
         });
         if overlay {
-            let handle: Rc<dyn crate::core::extensions::ExtensionUiOverlayHandle> = Rc::new(InteractiveOverlayHandle(
-                self.ui.show_overlay(component_ref, overlay_options),
-            ));
+            let overlay_handle = self.ui.show_overlay(component_ref, overlay_options);
+            *overlay_handle_slot.borrow_mut() = Some(overlay_handle.clone());
+            self.extension_overlays.borrow_mut().push(ExtensionOverlayRegistration {
+                overlay: overlay_handle_slot,
+                component: Rc::clone(&inner),
+            });
+            let handle: Rc<dyn crate::core::extensions::ExtensionUiOverlayHandle> =
+                Rc::new(InteractiveOverlayHandle(overlay_handle));
             inner.on_overlay_handle(Rc::clone(&handle));
             if let Some(on_handle) = options.and_then(|options| options.on_handle) {
                 on_handle(handle);
             }
         } else {
-            self.show_selector(component_ref);
+            let dispose_component = Rc::clone(&inner);
+            self.open_extension_editor_dialog(
+                dialog_token,
+                component_ref,
+                Rc::new(move || dispose_component.dispose()),
+            );
         }
     }
 
@@ -15732,7 +15896,10 @@ mod ui_tests {
                 let estimated_tokens: f64 = messages.iter().map(crate::core::compaction::estimate_tokens).sum();
                 let stale_usage_tokens = crate::core::compaction::estimate_context_tokens(&messages).tokens;
                 assert_ne!(estimated_tokens, stale_usage_tokens);
-                assert_eq!(estimate_branch_context_tokens(&branch, &messages), estimated_tokens);
+                assert_eq!(
+                    crate::core::agent_session::estimate_branch_context_tokens(&branch, &messages),
+                    estimated_tokens
+                );
                 let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
                 assert_eq!(footer.context_usage.unwrap().tokens, Some(estimated_tokens));
 
@@ -15751,7 +15918,10 @@ mod ui_tests {
                     (manager.get_branch(None), manager.build_session_context().messages)
                 };
                 let fresh_usage_tokens = crate::core::compaction::estimate_context_tokens(&messages).tokens;
-                assert_eq!(estimate_branch_context_tokens(&branch, &messages), fresh_usage_tokens);
+                assert_eq!(
+                    crate::core::agent_session::estimate_branch_context_tokens(&branch, &messages),
+                    fresh_usage_tokens
+                );
                 let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
                 assert_eq!(footer.context_usage.unwrap().tokens, Some(fresh_usage_tokens));
 
@@ -15795,6 +15965,101 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let extension_runtime = crate::core::extensions::create_extension_runtime();
+                let mut extensions = Vec::new();
+                for (index, name) in ["model", "model", "alpha"].into_iter().enumerate() {
+                    let name = name.to_owned();
+                    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+                        api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
+                            .unwrap();
+                        Box::pin(async { Ok(()) })
+                    });
+                    extensions.push(
+                        crate::core::extensions::load_extension_from_factory(
+                            factory,
+                            &"/tmp".into(),
+                            Arc::new(crate::core::event_bus::EventBusController::new()),
+                            extension_runtime.clone(),
+                            &JsString::from(format!("/tmp/autocomplete-shadow-{index}")),
+                        )
+                        .await
+                        .unwrap(),
+                    );
+                }
+                let prompts = ["model", "alpha", "solo"]
+                    .into_iter()
+                    .map(|name| {
+                        let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
+                        crate::core::prompt_templates::PromptTemplate {
+                            name: name.into(),
+                            description: JsString::from(format!("{name} template")),
+                            argument_hint: None,
+                            content: "template".into(),
+                            source_info: crate::core::source_info::create_synthetic_source_info(
+                                &file_path,
+                                &crate::core::source_info::SyntheticSourceInfoOptions {
+                                    source: "test".into(),
+                                    scope: None,
+                                    origin: None,
+                                    base_dir: None,
+                                },
+                            ),
+                            file_path,
+                        }
+                    })
+                    .collect();
+                let loader = Arc::new(StaticResourceLoader {
+                    prompts: crate::core::resource_loader::LoadedPrompts {
+                        prompts,
+                        diagnostics: Vec::new(),
+                    },
+                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                        extensions,
+                        errors: Vec::new(),
+                        runtime: extension_runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+                mode.settings_mut(|settings| settings.set_quiet_startup(true));
+                let _events = start(&mode).await;
+                let provider = mode.create_base_autocomplete_provider();
+                let suggestions = |provider: Rc<dyn AutocompleteProvider>, query: &'static str| async move {
+                    let line = JsString::from(query);
+                    provider
+                        .get_suggestions(
+                            vec![line.clone()],
+                            0,
+                            line.len(),
+                            pi_tui::autocomplete::AutocompleteOptions {
+                                signal: Default::default(),
+                                force: true,
+                            },
+                        )
+                        .await
+                        .unwrap()
+                        .items
+                        .into_iter()
+                        .map(|item| item.value)
+                        .collect::<Vec<_>>()
+                };
+
+                let model = suggestions(Rc::clone(&provider), "/model").await;
+                assert_eq!(model.iter().filter(|name| *name == "model").count(), 1, "{model:?}");
+                assert!(model.iter().any(|name| name == "model:1"), "{model:?}");
+                assert!(model.iter().any(|name| name == "model:2"), "{model:?}");
+                let alpha = suggestions(Rc::clone(&provider), "/alpha").await;
+                assert_eq!(alpha.iter().filter(|name| *name == "alpha").count(), 1, "{alpha:?}");
+                assert_eq!(suggestions(provider, "/solo").await, [JsString::from("solo")]);
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -17127,6 +17392,18 @@ mod ui_tests {
     }
 
     struct StaticWidget;
+
+    struct DisposableWidget(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl ExtensionUiComponent for DisposableWidget {
+        fn render(&self, _width: usize) -> Vec<JsString> {
+            vec![JsString::from("disposable widget")]
+        }
+
+        fn dispose(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
 
     impl ExtensionUiComponent for StaticWidget {
         fn render(&self, _width: usize) -> Vec<JsString> {
@@ -19529,6 +19806,12 @@ mod ui_tests {
             .run_until(async {
                 let (mode, terminal, _, _temp) = build_mode().await;
                 let _events = start(&mode).await;
+                let lifecycle_events = Rc::new(RefCell::new(Vec::new()));
+                let observed_events = Rc::clone(&lifecycle_events);
+                terminal.borrow_mut().lifecycle_observer = Some(Rc::new(move |event| {
+                    observed_events.borrow_mut().push(event);
+                    Ok(())
+                }));
                 let tui = mode.extension_factory_context().tui;
                 mode.set_extension_header(Some(Arc::new(|_| {
                     Ok(crate::core::extensions::types::ExtensionUiHeader {
@@ -19549,20 +19832,32 @@ mod ui_tests {
                 );
                 terminal.borrow_mut().writes.clear();
                 tui.stop().unwrap();
-                assert!(
-                    JsString::join(&terminal.borrow().writes, "").contains("\x1b[?1004l"),
-                    "stop must release before returning"
+                assert_eq!(
+                    *lifecycle_events.borrow(),
+                    vec!["stop"],
+                    "stop must finish before returning"
                 );
+                lifecycle_events.borrow_mut().clear();
                 terminal.borrow_mut().writes.clear();
                 tui.start().unwrap();
-                assert!(
-                    JsString::join(&terminal.borrow().writes, "").contains("\x1b[?1004h"),
-                    "start must reacquire before returning"
+                assert_eq!(
+                    *lifecycle_events.borrow(),
+                    vec!["start"],
+                    "start must finish before returning"
                 );
+                lifecycle_events.borrow_mut().clear();
+                terminal.borrow_mut().writes.clear();
                 tui.stop().unwrap();
+                assert_eq!(*lifecycle_events.borrow(), vec!["stop"]);
+                lifecycle_events.borrow_mut().clear();
                 let error = TerminalRawModeError::new(true, "fixture raw-mode failure");
                 terminal.borrow_mut().start_error = Some(error.clone());
                 let actual = tui.start().unwrap_err();
+                assert_eq!(
+                    *lifecycle_events.borrow(),
+                    vec!["start"],
+                    "failed start must reach the terminal"
+                );
                 assert_eq!(actual.thrown_value(), CallbackError::from(error.clone()).thrown_value());
                 assert!(
                     actual
@@ -20044,7 +20339,7 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn extension_ui_retained_done_after_rejection_still_closes_once() {
+    async fn extension_ui_retained_done_after_rejection_preserves_unrelated_overlay() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
@@ -20077,17 +20372,26 @@ mod ui_tests {
                             .borrow_mut()
                             .set_text(&JsString::from("after rejection"))
                             .unwrap();
-                        if overlay {
-                            mode.extension_factory_context()
-                                .tui
-                                .show_overlay(Box::new(StaticWidget), None);
-                        }
+                        let unrelated = if overlay {
+                            Some(
+                                mode.extension_factory_context()
+                                    .tui
+                                    .show_overlay(Box::new(StaticWidget), None),
+                            )
+                        } else {
+                            None
+                        };
                         let done = retained.borrow().clone().unwrap();
                         done.call(None);
-                        assert!(
-                            !mode.ui.has_overlay_entries(),
-                            "Done after rejection still hides the top overlay"
+                        assert_eq!(
+                            mode.ui.has_overlay_entries(),
+                            overlay,
+                            "Done after rejection must preserve unrelated overlays"
                         );
+                        if let Some(unrelated) = unrelated {
+                            assert!(unrelated.is_focused());
+                            unrelated.hide();
+                        }
                         assert_eq!(
                             mode.editor().borrow().get_text().unwrap(),
                             if overlay { "after rejection" } else { "before" }
@@ -20184,6 +20488,324 @@ mod ui_tests {
                 mode.handle_ui_requests().await;
                 assert_eq!(result.await.unwrap(), Some(pi_js_compat::js_json!("closed first")));
                 assert!(!mode.ui.has_overlay_entries());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn closing_a_covered_extension_dialog_keeps_the_top_dialog_visible() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let first_done = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let first_capture = Rc::clone(&first_done);
+                let first_disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let first_disposed = first_disposals.clone();
+                let (first_send, first_receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *first_capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                            first_disposed.clone(),
+                        )))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(false),
+                        ..Default::default()
+                    }),
+                    first_send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+                let first_dialog = mode.editor_container.borrow().children()[0].clone();
+
+                let second_done = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let second_capture = Rc::clone(&second_done);
+                let second_disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let second_disposed = second_disposals.clone();
+                let (second_send, second_receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *second_capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                            second_disposed.clone(),
+                        )))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(false),
+                        ..Default::default()
+                    }),
+                    second_send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+                let second_dialog = mode.editor_container.borrow().children()[0].clone();
+                assert!(!Rc::ptr_eq(&first_dialog, &second_dialog));
+
+                first_done.borrow().as_ref().unwrap().call(None);
+                assert_eq!(first_receive.await.unwrap().unwrap(), None);
+                assert_eq!(mode.editor_container.borrow().children().len(), 1);
+                assert!(
+                    Rc::ptr_eq(&second_dialog, &mode.editor_container.borrow().children()[0]),
+                    "closing a covered dialog must keep the top dialog mounted"
+                );
+                assert_eq!(first_disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
+                assert_eq!(second_disposals.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+                second_done.borrow().as_ref().unwrap().call(None);
+                assert_eq!(second_receive.await.unwrap().unwrap(), None);
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+                assert_eq!(second_disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_ui_input_stack_keeps_top_dialog_when_covered_input_cancels() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let editor = mode.editor_handle.borrow().clone();
+                let (first_send, first_receive) = tokio::sync::oneshot::channel();
+                mode.handle_ui_request(UiRequest::Input {
+                    title: "first".into(),
+                    placeholder: None,
+                    timeout: None,
+                    secret: false,
+                    respond: first_send,
+                })
+                .await;
+                let first = mode.editor_container.borrow().children()[0].clone();
+
+                let (second_send, second_receive) = tokio::sync::oneshot::channel();
+                mode.handle_ui_request(UiRequest::Input {
+                    title: "second".into(),
+                    placeholder: None,
+                    timeout: None,
+                    secret: false,
+                    respond: second_send,
+                })
+                .await;
+                let second = mode.editor_container.borrow().children()[0].clone();
+                assert!(!Rc::ptr_eq(&first, &second));
+
+                first.borrow_mut().handle_input(&"\x1b".into());
+                assert_eq!(first_receive.await.unwrap(), None);
+                assert!(
+                    Rc::ptr_eq(&second, &mode.editor_container.borrow().children()[0]),
+                    "canceling a covered input must leave the top input visible"
+                );
+                tokio::task::yield_now().await;
+
+                second.borrow_mut().handle_input(&"\x1b".into());
+                assert_eq!(second_receive.await.unwrap(), None);
+                assert!(Rc::ptr_eq(&editor, &mode.editor_container.borrow().children()[0]));
+                tokio::task::yield_now().await;
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn custom_editor_replacement_waits_for_extension_dialogs_to_close() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let done = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let capture = Rc::clone(&done);
+                let (send, receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(StaticWidget))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(false),
+                        ..Default::default()
+                    }),
+                    send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+                let dialog = mode.editor_container.borrow().children()[0].clone();
+                let factory: ExtensionEditorFactory =
+                    Arc::new(|_, _, _| Rc::new(RefCell::new(TestEditorComponent)) as Rc<RefCell<dyn EditorComponent>>);
+
+                mode.set_custom_editor_component(Some(factory)).unwrap();
+                assert!(
+                    Rc::ptr_eq(&dialog, &mode.editor_container.borrow().children()[0]),
+                    "custom editor replacement must not displace an open dialog"
+                );
+                done.borrow().as_ref().unwrap().call(None);
+                assert_eq!(receive.await.unwrap().unwrap(), None);
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+                assert!(
+                    !Rc::ptr_eq(
+                        &mode.editor(),
+                        &(mode.default_editor.clone() as Rc<RefCell<dyn EditorComponent>>)
+                    ),
+                    "the replacement editor must appear when the dialog closes"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reset_extension_ui_disposes_all_editor_dialogs_without_double_disposal() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let retained = Rc::new(RefCell::new(Vec::new()));
+
+                for _ in 0..2 {
+                    let (send, _receive) = tokio::sync::oneshot::channel();
+                    let disposed = disposals.clone();
+                    let retained_done = Rc::clone(&retained);
+                    mode.show_extension_custom(
+                        Rc::new(move |_, done| {
+                            retained_done.borrow_mut().push(done);
+                            crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                                disposed.clone(),
+                            )))
+                        }),
+                        Some(ExtensionUiCustomOptions {
+                            overlay: Some(false),
+                            ..Default::default()
+                        }),
+                        send,
+                    )
+                    .unwrap();
+                    tokio::task::yield_now().await;
+                }
+
+                mode.reset_extension_ui().unwrap();
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 2);
+                for done in retained.borrow().iter() {
+                    done.call(None);
+                }
+                assert_eq!(
+                    disposals.load(std::sync::atomic::Ordering::SeqCst),
+                    2,
+                    "late Done must not dispose a reset dialog again"
+                );
+                assert!(Rc::ptr_eq(
+                    &mode.editor_handle.borrow(),
+                    &mode.editor_container.borrow().children()[0]
+                ));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reset_extension_ui_removes_custom_overlays_and_preserves_other_overlays() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let unrelated = mode.ui.show_overlay(component(Text::new("unrelated", 1, 0)), None);
+                let disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let retained = Rc::new(RefCell::new(Vec::new()));
+
+                for _ in 0..2 {
+                    let (send, _receive) = tokio::sync::oneshot::channel();
+                    let disposed = disposals.clone();
+                    let retained_done = Rc::clone(&retained);
+                    mode.show_extension_custom(
+                        Rc::new(move |_, done| {
+                            retained_done.borrow_mut().push(done);
+                            crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(
+                                disposed.clone(),
+                            )))
+                        }),
+                        Some(ExtensionUiCustomOptions {
+                            overlay: Some(true),
+                            ..Default::default()
+                        }),
+                        send,
+                    )
+                    .unwrap();
+                    tokio::task::yield_now().await;
+                }
+
+                assert!(!unrelated.is_focused());
+                assert!(mode.ui.has_overlay_entries());
+                mode.reset_extension_ui().unwrap();
+                assert!(mode.ui.has_overlay_entries(), "reset must preserve unrelated overlays");
+                unrelated.focus();
+                assert!(unrelated.is_focused(), "reset must preserve unrelated overlays");
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 2);
+                for done in retained.borrow().iter() {
+                    done.call(None);
+                }
+                assert_eq!(
+                    disposals.load(std::sync::atomic::Ordering::SeqCst),
+                    2,
+                    "late done must not dispose twice"
+                );
+                assert!(unrelated.is_focused(), "late done must not close unrelated overlays");
+                unrelated.hide();
+                assert!(
+                    !mode.ui.has_overlay_entries(),
+                    "reset must remove every extension overlay"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_ui_done_removes_its_overlay_without_closing_a_newer_overlay() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let retained = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+                let capture = Rc::clone(&retained);
+                let disposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let disposed = disposals.clone();
+                let (send, receive) = tokio::sync::oneshot::channel();
+                mode.show_extension_custom(
+                    Rc::new(move |_, done| {
+                        *capture.borrow_mut() = Some(done);
+                        crate::core::extensions::ready_custom_component(Box::new(DisposableWidget(disposed.clone())))
+                    }),
+                    Some(ExtensionUiCustomOptions {
+                        overlay: Some(true),
+                        ..Default::default()
+                    }),
+                    send,
+                )
+                .unwrap();
+                tokio::task::yield_now().await;
+
+                let unrelated = mode
+                    .extension_factory_context()
+                    .tui
+                    .show_overlay(Box::new(StaticWidget), None);
+                assert!(unrelated.is_focused());
+                retained.borrow().as_ref().unwrap().call(None);
+                assert_eq!(receive.await.unwrap().unwrap(), None);
+                assert!(unrelated.is_focused(), "Done must remove its own overlay");
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
+                unrelated.hide();
+                assert!(
+                    !mode.ui.has_overlay_entries(),
+                    "the custom overlay must not remain underneath"
+                );
+                assert_eq!(disposals.load(std::sync::atomic::Ordering::SeqCst), 1);
             })
             .await;
     }
@@ -21068,6 +21690,169 @@ mod ui_tests {
                         .all(|component| chat.iter().any(|child| Rc::ptr_eq(child, component))),
                     "message_start reuses the submit-time components"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn interrupt_keeps_queued_images_until_session_repackages_input() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let captured = Arc::new(Mutex::new(Vec::new()));
+                let first_entered = Arc::clone(&entered);
+                let second_captured = Arc::clone(&captured);
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
+                        let entered = Arc::clone(&first_entered);
+                        Box::pin(async move {
+                            let signal = options
+                                .expect("initial request options")
+                                .stream
+                                .request
+                                .signal
+                                .expect("initial request abort signal");
+                            entered.notify_one();
+                            signal.wait().await;
+                            Ok(faux_assistant_message(
+                                "aborted response",
+                                pi_ai::providers::faux::FauxAssistantMessageOptions {
+                                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                                    ..Default::default()
+                                },
+                            ))
+                        })
+                    })),
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+                        let captured = Arc::clone(&second_captured);
+                        Box::pin(async move {
+                            let user_content = context
+                                .messages
+                                .iter()
+                                .rev()
+                                .find_map(|message| match message {
+                                    pi_ai::types::Message::User(user) => Some(user.content.clone()),
+                                    _ => None,
+                                })
+                                .expect("replacement user message");
+                            captured.lock().unwrap().push(user_content);
+                            Ok(faux_assistant_message("replacement response", Default::default()))
+                        })
+                    })),
+                ]);
+
+                let session = mode.session();
+                let initial = tokio::task::spawn_local(async move {
+                    session.prompt("initial request", PromptOptions::default()).await
+                });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("initial provider request starts");
+                let image = pi_ai::types::ImageContent::new("AQID", "image/png");
+                mode.session()
+                    .follow_up("", std::slice::from_ref(&image))
+                    .await
+                    .unwrap();
+
+                mode.cancel_streaming_and_submit_queued_messages().await.unwrap();
+                initial.await.unwrap().unwrap();
+
+                assert_eq!(
+                    *captured.lock().unwrap(),
+                    vec![pi_ai::types::UserContent::Blocks(vec![
+                        pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new("")),
+                        pi_ai::types::TextOrImageContent::Image(image),
+                    ])]
+                );
+                assert_eq!(mode.session().pending_message_count(), 0);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn failed_user_bash_extension_is_reported_without_local_execution() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let extension_runtime = crate::core::extensions::create_extension_runtime();
+                let factory: crate::core::extensions::ExtensionFactory = Arc::new(|api| {
+                    api.on_user_bash(
+                        |_: crate::core::extensions::types::UserBashEvent,
+                         _: crate::core::extensions::types::ExtensionContext| {
+                            Box::pin(async {
+                                Err(HandlerError::with_stack(
+                                    "fixture routing failure",
+                                    "Error: fixture routing failure\n    at user_bash\n    at extension",
+                                ))
+                            })
+                                as BoxFuture<
+                                    'static,
+                                    Result<Option<crate::core::extensions::types::UserBashEventResult>, HandlerError>,
+                                >
+                        },
+                    )
+                    .unwrap();
+                    Box::pin(async { Ok(()) })
+                });
+                let extension_path: JsString = "/tmp/failing-user-bash".into();
+                let extension = crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    extension_runtime.clone(),
+                    &extension_path,
+                )
+                .await
+                .unwrap();
+                let loader = Arc::new(StaticResourceLoader {
+                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                        extensions: vec![extension],
+                        errors: Vec::new(),
+                        runtime: extension_runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, _terminal, _faux, temp) = build_mode_with_loader(loader, None).await;
+                let _events = start(&mode).await;
+                mode.bind_extensions().await.unwrap();
+                let marker = temp.path().join("user-bash-must-not-run");
+                mode.handle_bash_command(format!("touch {}", marker.display()).into(), false)
+                    .await;
+                mode.handle_ui_requests().await;
+
+                let displayed = chat_text(&mode);
+                assert!(displayed.contains("Extension \"/tmp/failing-user-bash\" error: fixture routing failure"));
+                assert!(displayed.contains("  at user_bash"));
+                assert!(displayed.contains("  at extension"));
+                assert!(
+                    !displayed.contains("Error: fixture routing failure"),
+                    "stack first line is already shown"
+                );
+                assert!(!marker.exists(), "failed extension routing must not execute local Bash");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn live_user_bash_respects_tool_output_expansion() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+
+                let command: JsString =
+                    "printf '\\106\\111\\122\\123\\124\\n'; for i in {1..24}; do printf 'line-%s\\n' \"$i\"; done"
+                        .into();
+                mode.handle_bash_command(command.clone(), false).await;
+                assert!(!chat_text(&mode).contains("FIRST"));
+
+                mode.tool_output_expanded.set(true);
+                mode.handle_bash_command(command, false).await;
+                assert!(chat_text(&mode).contains("FIRST"));
+                mode.stop().unwrap();
             })
             .await;
     }

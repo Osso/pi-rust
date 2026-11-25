@@ -3,10 +3,13 @@
 use pi_js_compat::collator::locale_compare;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::string::is_js_whitespace_unit;
+use pi_tui::{slice_by_column, visible_width};
 
 use crate::core::extensions::types::ToolInfo;
 
 const DESCRIPTION_WIDTH: usize = 54;
+const DESCRIPTION_ELLIPSIS: &str = "...";
 
 struct ToolInventoryRow {
     active: JsString,
@@ -71,19 +74,37 @@ fn source_label(tool: &ToolInfo) -> JsString {
     source.clone()
 }
 
-/// `slice(0, width - 3).trimEnd() + "..."`; a split surrogate pair stays a lone unit, as in JS.
-fn truncate_description(description: &JsString) -> JsString {
-    if description.len() <= DESCRIPTION_WIDTH {
-        return description.clone();
+fn collapse_description_whitespace(description: &JsString) -> JsString {
+    let mut normalized = JsString::default();
+    let mut pending_space = false;
+    for unit in description.units().iter().copied() {
+        if is_js_whitespace_unit(unit) {
+            pending_space = !normalized.is_empty();
+            continue;
+        }
+        if pending_space {
+            normalized.push_unit(u16::from(b' '));
+        }
+        normalized.push_unit(unit);
+        pending_space = false;
     }
-    description.slice(0, DESCRIPTION_WIDTH - 3).trim_end() + "..."
+    normalized
+}
+
+fn truncate_description(description: &JsString) -> JsString {
+    let single_line = collapse_description_whitespace(description);
+    if visible_width(&single_line) <= DESCRIPTION_WIDTH {
+        return single_line;
+    }
+    let prefix_width = DESCRIPTION_WIDTH - DESCRIPTION_ELLIPSIS.len();
+    slice_by_column(&single_line, 0, prefix_width, true).trim_end() + DESCRIPTION_ELLIPSIS
 }
 
 fn format_rows(headers: &ToolInventoryRow, rows: &[ToolInventoryRow]) -> Vec<JsString> {
-    let mut widths = headers.cells().map(JsString::len);
+    let mut widths = headers.cells().map(|cell| visible_width(cell));
     for row in rows {
         for (width, cell) in widths.iter_mut().zip(row.cells()) {
-            *width = (*width).max(cell.len());
+            *width = (*width).max(visible_width(cell));
         }
     }
 
@@ -96,6 +117,11 @@ fn format_rows(headers: &ToolInventoryRow, rows: &[ToolInventoryRow]) -> Vec<JsS
     lines.into_iter().map(|line| line.trim_end()).collect()
 }
 
+fn pad(value: &JsString, width: usize) -> JsString {
+    let padding = width - visible_width(value);
+    value.clone() + " ".repeat(padding)
+}
+
 fn join_cells(cells: [&JsString; 4], widths: &[usize; 4]) -> JsString {
-    JsString::join(cells.iter().zip(widths).map(|(cell, width)| cell.pad_end(*width)), "  ")
+    JsString::join(cells.iter().zip(widths).map(|(cell, width)| pad(cell, *width)), "  ")
 }

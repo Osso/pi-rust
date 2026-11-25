@@ -1,35 +1,33 @@
 # Coding-agent file processor traceability
 
-Pinned source: `packages/coding-agent/src/cli/file-processor.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
-
+Frozen source: `packages/coding-agent/src/cli/file-processor.ts` at `258073c32c31095f6c887f64585f3820893aa130` (85 lines).
 Rust: `crates/pi-coding-agent/src/cli/file_processor.rs`.
 
-Process module (filesystem + image pipeline). Behavioral proof: `tests/file_processor.rs` (7 tests, including `processes_at_prefixed_paths_retained_by_cli_parser`; remaining pin audit is pending).
+Status: done. The parser retains `@` in `Args.file_args`; the shared read-path resolver strips it once at the filesystem boundary.
 
-| TypeScript source | Observable behavior | Rust proof |
+| Source behavior | Rust representation | Proof |
 |---|---|---|
-| `file-processor.ts:26-29` | `autoResizeImages` defaults to true | `ProcessFileOptions` default; PNG/BMP tests |
-| `file-processor.ts:34-41` | Resolve `~`/screenshot variants, then report `File not found: <absolute>` | `reports_missing_files_with_the_source_message`, `resolves_relative_paths_against_the_working_directory` |
-| `file-processor.ts:44-47` | Empty files are skipped | `skips_empty_files_and_keeps_argument_order` |
-| `file-processor.ts:49-52` | MIME sniffing decides image vs text | PNG/BMP/text tests |
-| `file-processor.ts:53-78` | Omitted images append `<file name="...">message</file>`; processed images append hints or an empty element and push an attachment with the processed MIME type | PNG/BMP tests; omitted path is covered by the image-process slice |
-| `file-processor.ts:79-88` | Text files append `<file name="...">\n<content>\n</file>\n`; read failures report `Could not read file <path>: <message>` | `processes_text_files_normally` |
+| Resolve each argument against `cwd`, expand path variants, strip one leading `@`; report missing paths with the resolved absolute path | `resolve_read_path` | Relative, retained-`@`, and missing-path tests |
+| Reject directories with `<path> is a directory; @ arguments must be files` before reading | `metadata.is_dir()` and `FileProcessorError` | `reports_directory_arguments_with_the_source_message` |
+| Read each non-directory file once; skip only after the resulting byte buffer is empty | `tokio::fs::read`, then `content.is_empty()` | Current-pin source/native named-pipe differential; `skips_empty_files_and_keeps_argument_order` |
+| Detect image MIME from the bytes that were read | `detect_supported_image_mime_type(&content)` | Current-pin pipe differential; PNG/BMP tests |
+| Decode non-images as UTF-8 with replacement and wrap them in `<file>` tags | `String::from_utf8_lossy` and `ProcessedFiles.text` | `processes_text_files_normally`; source `block-images.test.ts` |
+| Convert supported images, then append hints or an omitted-image message and return any attachment | `process_image_argument` | PNG/BMP tests; omitted-image behavior remains covered by `utils::image_process` tests |
+| On read failure, prefix the Node promises-read error with `Could not read file <path>:` | `node_promises_read_error` and `FileProcessorError` | `reports_read_failures_with_the_source_node_message` |
+| `autoResizeImages` defaults to true | `ProcessFileOptions` default | PNG/BMP tests |
 
-## Semantics
+## Proof
 
-- The source prints errors and calls `process.exit(1)`; Rust returns `FileProcessorError` with the same message (the CLI prefixes `Error: ` like the source's `console.error(chalk.red(...))`).
-- Text reads use `String::from_utf8_lossy`, matching Node's `readFile(..., "utf-8")` replacement behavior for invalid sequences.
-- `process.cwd()` is an explicit `cwd` parameter, matching `resolveReadPath(fileArg, process.cwd())`.
+- **VERIFIED (Node v26.11.1):** pinned `test/file-arguments.test.ts` passes 3/3, including named-pipe content and `@`-prefix handling; `test/block-images.test.ts` passes 9/9; `test/image-resize-callers.test.ts` passes 2/2. Logs: `/tmp/pi-rust-repin2/cli/logs/file-arguments-source-node-26.11.1.log` and `file-processor-image-source-node-26.11.1.log`.
+- **VERIFIED (Node v26.11.1):** `suite_tools file_processor` passes 11/11. It includes `differential_file_processor_pipe::file_processor_reads_size_zero_pipe_once_like_the_pinned_source`, directory/read-error cases, image/text cases, and the retained-`@` boundary. Log: `/tmp/pi-rust-repin2/cli/logs/file-processor-targeted-current-pin-node-26.11.1-precommit.log`.
+- **UNVERIFIED:** the pinned CLI-level directory test in `test/suite/print-mode-cli.test.ts` could not run because its spawned Node process could not import the absent workspace build artifact `node_modules/@earendil-works/pi-ai/dist/compat.js`. Log: `/tmp/pi-rust-repin2/cli/logs/file-processor-directory-source-node-26.11.1.log`. The source branch and direct Rust error boundary are covered separately.
 
-## Gaps
+## Semantics and gaps
 
-- `process.exit(1)` is the caller's responsibility.
-- The omitted-image branch needs an image that cannot be normalized; covered by `utils::image_process` tests.
+- The source prints errors and calls `process.exit(1)`; the Rust function returns `FileProcessorError`, and the CLI presents the error.
+- The source reads bytes before MIME detection. This handles named pipes whose metadata length is zero and avoids a second content read.
+- `process.cwd()` is an explicit Rust parameter, matching the source caller's `cwd` argument.
 
-## Discrepancies
+## Historical Q5 MIME correction
 
-None found.
-
-## Q5 shared MIME caller correction (2026-10-23)
-
-Frozen 4f9e6f8a4 file-processor.ts:46 awaits MIME detection and propagates its error unchanged. The corresponding native call now awaits the shared async detector and forwards its lossless message directly. `differential_file_processor_mime_errors` compares existing directory/read and write-only/open failure output against the real frozen processFileArguments. No other file-argument behavior was changed by this slice.
+At pin `4f9e6f8a4`, the file processor used the file-based MIME helper and preserved its error message. The current pin reads the content once and detects MIME from those bytes. The old persistent error oracle is not used for current-pin error paths because the source calls `process.exit(1)`; the current-pin pipe case uses a successful source-oracle request instead.

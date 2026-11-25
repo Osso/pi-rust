@@ -20,11 +20,35 @@ Frozen interactive mode catches extension terminal-input handler exceptions, rep
 
 ## Re-pin 258073c32: compacted child context usage
 
-Frozen child-footer token estimates do not trust assistant usage from before the latest compaction unless a non-error, non-aborted assistant reply after that compaction reports positive context usage. Rust now checks the child branch and uses message estimates while only stale usage remains. `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers both stale and fresh usage cases (1/1) at `/tmp/pi-rust-repin2/interactive2/child-context-compaction-test-final.log`.
+Frozen child-footer token estimates do not trust assistant usage from before the latest compaction unless a non-error, non-aborted assistant reply after that compaction reports positive context usage. Rust now calls the shared `estimate_branch_context_tokens` helper, which also powers `AgentSession::get_context_usage`; it uses message estimates while only stale usage remains. `viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply` covers stale and fresh usage (1/1) at `/tmp/pi-rust-repin2/interactive2/child-context-footer-shared-helper.log`.
 
 ## Re-pin 258073c32: pending-message expansion
 
 Frozen tool-output expansion toggles loaded resources, chat, and pending messages. Rust now applies the toggle to the pending-message container too. `tool_output_expansion_includes_pending_messages` covers both expanded and collapsed output (1/1) at `/tmp/pi-rust-repin2/interactive2/pending-expansion-test.log`.
+
+## Re-pin 258073c32: autocomplete command shadowing
+
+Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; VERIFIED: it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/autocomplete-shadow-test.log`.
+
+## Re-pin 258073c32: live bash expansion
+
+Frozen interactive mode applies the current tool-output expansion state when it creates a live user-bash component. Rust now applies that state before it inserts the component into chat or pending messages. `live_user_bash_respects_tool_output_expansion` proves the oldest output line stays hidden when collapsed and appears when expanded (1/1) at `/tmp/pi-rust-repin2/interactive2/live-bash-expansion-test-final.log`.
+
+## Re-pin 258073c32: queued input during interrupt
+
+Frozen interactive mode passes ordinary queued steering/follow-up messages to `session.interrupt`, which preserves their text and image blocks. Rust no longer clears those queues into text-only editor content first; it clears only the separate compaction queue and lets `AgentSession::interrupt` rebuild the input. `interrupt_keeps_queued_images_until_session_repackages_input` preserves an image-only follow-up during a blocked run (1/1) at `/tmp/pi-rust-repin2/interactive2/interrupt-queued-images-test.log`.
+
+## Re-pin 258073c32: custom extension overlay ownership
+
+VERIFIED: frozen `showExtensionCustom` removes the registered overlay handle, not whichever overlay is currently on top; reset closes registered custom overlays newest first and preserves unrelated overlays (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:1954–1958, 2451–2479`). Rust now registers each mounted custom overlay with its component, removes the exact registration on `Done`, and drains registrations newest first on reset. The reset test proves two custom overlays are removed and disposed once while an unrelated overlay stays open; late `Done` does not dispose again. The completion test proves `Done` removes its own overlay while a newer unrelated overlay remains. `reset_extension_ui_removes_custom_overlays_and_preserves_other_overlays` and `extension_ui_done_removes_its_overlay_without_closing_a_newer_overlay` pass 1/1 each; logs: `/tmp/pi-rust-repin2/interactive2/extension-overlay-reset-green.log`, `/tmp/pi-rust-repin2/interactive2/extension-overlay-done-green.log`. The rejected-factory test also proves a later `Done` does not close an unrelated overlay: `/tmp/pi-rust-repin2/interactive2/extension-overlay-rejected-done-green.log`.
+
+## Re-pin 258073c32: extension editor-dialog stack
+
+VERIFIED: pinned `editorDialogs` keeps only the newest editor-slot dialog visible, removes a specific dialog when it closes, restores the remaining top after a covered dialog closes, and shows the current editor when the last dialog closes (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:543–544, 2226–2257, 2398–2400`). Rust now registers extension dialogs by identity, restores the next top after removal, defers custom-editor display until the stack empties, and closes/disposes the stack on extension reset. The actual `UiRequest::Input` test cancels a covered input and verifies the visible top remains; the custom-component test closes a covered dialog; the editor replacement test verifies the new editor appears after the final dialog closes. `extension_ui_input_stack_keeps_top_dialog_when_covered_input_cancels` passes in the 21/21 `extension_ui` suite; `closing_a_covered_extension_dialog_keeps_the_top_dialog_visible` and `custom_editor_replacement_waits_for_extension_dialogs_to_close` pass 1/1 each. Logs: `/tmp/pi-rust-repin2/interactive2/extension-ui-stack-tests-final.log`, `/tmp/pi-rust-repin2/interactive2/editor-dialog-stack-green.log`, and `/tmp/pi-rust-repin2/interactive2/custom-editor-dialog-green.log`.
+
+## Re-pin 258073c32: extension handler errors
+
+VERIFIED: pinned `handleBashCommand` relies on the extension runner's error event, displays `Extension "<path>" error: <message>` and a trimmed stack, then returns without local Bash execution (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:6422–6430, 1493–1494, 2495–2507`). Rust now routes `ExtensionBindings.on_error` through the UI request queue, renders the same message and stack lines, and keeps the fail-closed return. `failed_user_bash_extension_is_reported_without_local_execution` passes 1/1: it asserts the visible message and stack, and verifies a temp marker file was not created. Log: `/tmp/pi-rust-repin2/interactive2/user-bash-extension-error-green.log`.
 
 ## Whole-module closure (2026-10-25)
 

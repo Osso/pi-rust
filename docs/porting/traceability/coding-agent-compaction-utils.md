@@ -1,46 +1,28 @@
 # Traceability: `packages/coding-agent/src/core/compaction/utils.ts`
 
-Rust: `crates/pi-coding-agent-tools/src/core/compaction/utils.rs`. Tests:
-`tests/compaction_utils.rs`, `tests/differential_compaction.rs`.
+Frozen source: pin `258073c32`; 226 lines. Baseline: `4f9e6f8a4`. The module delta was audited across those revisions; the coverage row records 14 changed lines.
 
-Pinned source: commit `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Rust mapping: `crates/pi-coding-agent-tools/src/core/compaction/utils.rs`, shared summary serialization in `crates/pi-agent-core/src/harness/compaction/utils.rs`, and compaction/branch-summary callers in `crates/pi-coding-agent-tools/src/core/compaction.rs`.
 
-The TypeScript file is a near-copy of `packages/agent/src/harness/compaction/utils.ts`
-([agent-core utils](compaction-utils.md)). File-operation tracking and the
-`SUMMARIZATION_SYSTEM_PROMPT` constant are byte-identical and are re-exported
-from `pi_agent_core`; only `serializeConversation`'s tool-argument serialization
-diverges, so that single function is ported here on top of a shared
-argument-serializer hook.
+## Changed behavior map
 
-## Exported surface
-
-| TypeScript | Rust | Tests |
+| Frozen behavior | Rust mapping | Behavioral proof |
 |---|---|---|
-| `FileOperations` | re-export `pi_agent_core::...::FileOperations` | `differential_serialize_conversation_and_file_lists` |
-| `createFileOps` | re-export `create_file_ops` | same |
-| `extractFileOpsFromMessage` | re-export `extract_file_ops_from_message` | same; branch-preparation differential |
-| `computeFileLists` | re-export `compute_file_lists` | same |
-| `formatFileOperations` | re-export `format_file_operations` | same; `compaction_generation::compacts_with_file_operations_and_source_details` |
-| `serializeConversation` | `serialize_conversation` (coding-agent argument truncation) | 7 tests in `compaction_utils.rs`; differential over six messages |
-| `SUMMARIZATION_SYSTEM_PROMPT` | re-export from `pi_agent_core` | prompt assertions in `compaction_generation.rs`, branch tests |
+| Track paths by last use; `write` and `edit` share `modified`. | `FileOperations`, `touch_path`, `extract_file_ops_from_message` use insertion-ordered sets. | `differential_serialize_conversation_and_file_lists` checks repeated reads, repeated writes, and source order. |
+| Carry `readFiles` and `modifiedFiles` from built-in summaries, skip hook summaries, and apply `String` to stored values. | `add_summary_file_ops` runs for prior compactions and branch summaries. | `differential_summary_file_details_skip_hooks_and_stringify_paths`; `differential_prepare_branch_entries`. |
+| Keep at most 100 recent paths per output list; modified paths are not also read-only. | `compute_file_lists` and `retain_recent_paths`. | `compaction::carries_branch_summary_files_into_compaction_and_keeps_a_newer_read_under_the_cap`; `compaction::retains_recent_file_operations_carried_from_a_compaction` checks both lists, the cap, and a reread moving to newest. |
+| Strip the trailing file-operation suffix before reusing a previous summary. | `strip_file_operations` finds the earliest source-compatible suffix start in UTF-16 text. | `differential_strip_file_operations` compares ordinary, repeated, absent, and non-suffix cases with the frozen helper; `compaction_generation::carries_previous_summary_when_split_turn_has_no_history` checks the caller output. |
+| Truncate JSON tool arguments at 1,000 UTF-16 units and result text at 2,000, without splitting a surrogate pair. | `truncate_summary_head` is passed to the shared serializer for both argument and result paths. Handoff passes its own truncation policy. | `differential_serialize_conversation_and_file_lists` includes both cut-at-surrogate boundaries; existing `compaction_utils` tests cover ASCII truncation and full-output paths. |
+| Use a distinct failure reason for a `length` stop; otherwise use the provider error message or fallback. | `summarization_failure_reason`, used by compaction and branch-summary generation. | `branch_summarization::rejects_branch_summaries_stopped_at_the_token_cap`; `compaction_generation::reports_summarization_failures_with_provider_detail`. |
 
-## Internal branches
+## Shared serializer boundary
 
-| TypeScript | Rust | Notes |
-|---|---|---|
-| `truncateForSummary` | `pi_agent_core::...::utils::truncate_for_summary` | Shared; UTF-16 length and `[... N more characters truncated]` marker. |
-| `serializeToolCallArgument` | `serialize_tool_call_argument` | `JSON.stringify` then 1000-char truncation. `JSON.stringify(undefined)` cannot occur because Rust `serde_json::Value` has no undefined. |
-| `serializeToolResultForSummary` | shared agent-core helper | 2000-char truncation plus `[Output truncated. Full output: …]` rules. |
-| `serializeConversation` loop | `pi_agent_core::...::utils::serialize_conversation_with_arguments` | Shared body; coding-agent passes the truncating argument serializer, agent-core passes `safe_json_stringify`. |
-| `TOOL_CALL_ARGUMENT_MAX_CHARS` / `TOOL_RESULT_MAX_CHARS` | `TOOL_CALL_ARGUMENT_MAX_CHARS` / `TOOL_RESULT_MAX_CHARS` | 1000 / 2000. |
+VERIFIED: the frozen coding-agent helper now uses `sliceHead` for both tool arguments and tool results. Rust uses the same pair-safe `truncate_summary_head` function for those paths. The shared serializer accepts an explicit tool-result truncation policy so the separate handoff example keeps its existing code-unit behavior.
 
-## Deviations / gaps
+## Proof status
 
-- `FileOperations` uses `BTreeSet`, so iteration is lexicographic rather than
-  JavaScript `Set` insertion order. Every exported consumer sorts
-  (`computeFileLists`) or membership-tests, and the differential fixtures use
-  ascending insertion order; raw iteration order is an inherited deviation from
-  the agent-core port, not observable through these exports' outputs.
-- Truncation counts UTF-16 units but stores Rust `String`, so a cut inside a
-  surrogate pair yields U+FFFD instead of a lone surrogate (inherited approved
-  deviation from the agent-core helper).
+VERIFIED: `cargo test -p pi-coding-agent --test suite_session_1 differential_compaction::` passes 11/11; `compaction_utils::` passes 8/8; `compaction::` passes 42/42; `compaction_generation::` passes 20/20; and `cargo test -p pi-coding-agent --test suite_core_1 branch_summarization::rejects_branch_summaries_stopped_at_the_token_cap` passes 1/1. `cargo test -p pi-agent-core --test suite_session repin_compaction_utils::` passes 3/3. These tests cover source differential, suffix stripping, file-list order/cap, truncation boundaries, and length-stop errors.
+
+UNVERIFIED: parent integration gate, source inventory, and touched-crate Clippy. Keep the coverage row partial until those checks pass.
+
+See the [feature spec](../../specs/coding-agent-compaction-utils.md) for the required behavior.
