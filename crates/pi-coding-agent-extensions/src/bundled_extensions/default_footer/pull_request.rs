@@ -29,10 +29,11 @@ pub struct PullRequest {
 
 fn safe_integer(value: Option<&JsValue>) -> Option<u64> {
     let number = value?.as_f64()?;
-    if !number.is_finite() || number.fract() != 0.0 || !(0.0..=MAX_SAFE_INTEGER).contains(&number) {
-        return None;
+    if number.is_finite() && number.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(&number) {
+        Some(number as u64)
+    } else {
+        None
     }
-    Some(number as u64)
 }
 
 fn repository_segment(value: &str) -> bool {
@@ -44,23 +45,37 @@ fn repository_segment(value: &str) -> bool {
 
 fn pull_request_number_from_url(url: &str) -> Option<f64> {
     let parts: Vec<_> = url.split('/').collect();
-    if parts.len() != 7
-        || !parts[0].eq_ignore_ascii_case("https:")
-        || !parts[1].is_empty()
-        || !parts[2].eq_ignore_ascii_case("github.com")
-        || !repository_segment(parts[3])
-        || !repository_segment(parts[4])
-        || !parts[5].eq_ignore_ascii_case("pull")
-    {
+    let [scheme, authority, host, owner, repository, resource, digits] = parts.as_slice() else {
+        return None;
+    };
+    if !scheme.eq_ignore_ascii_case("https:") {
         return None;
     }
-    let digits = parts[6];
-    if !digits
+    if !authority.is_empty() {
+        return None;
+    }
+    if !host.eq_ignore_ascii_case("github.com") {
+        return None;
+    }
+    if !repository_segment(owner) {
+        return None;
+    }
+    if !repository_segment(repository) {
+        return None;
+    }
+    if !resource.eq_ignore_ascii_case("pull") {
+        return None;
+    }
+    let digits = *digits;
+    let starts_with_nonzero_digit = digits
         .as_bytes()
         .first()
-        .is_some_and(|first| (b'1'..=b'9').contains(first))
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
+        .is_some_and(|first| (b'1'..=b'9').contains(first));
+    if !starts_with_nonzero_digit {
+        return None;
+    }
+    let contains_only_digits = digits.bytes().all(|byte| byte.is_ascii_digit());
+    if !contains_only_digits {
         return None;
     }
     digits.parse().ok()
