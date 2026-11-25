@@ -449,8 +449,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use pi_ai::request::{CallbackError, OnDiagnostic, OnRetry};
     use pi_ai::types::{
@@ -603,11 +603,11 @@ mod tests {
     fn invalid_api_and_timestamps_do_not_create_records() {
         let event = error_event();
         let context = context("session-42", 1);
-        let model = model("anthropic-messages", "anthropic", "claude");
+        let non_codex_model = model("anthropic-messages", "anthropic", "claude");
         let identity = ModelIdentity {
-            api: &model.api,
-            provider: &model.provider,
-            id: &model.id,
+            api: &non_codex_model.api,
+            provider: &non_codex_model.provider,
+            id: &non_codex_model.id,
         };
         assert_eq!(serialize_error_record(&event, identity, &context).unwrap(), None);
 
