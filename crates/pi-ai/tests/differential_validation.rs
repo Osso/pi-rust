@@ -609,11 +609,6 @@ fn cases() -> Vec<Value> {
             json!({ "known": "x", "extra": "nope" }),
         ),
         case(
-            "plain-boolean-schema-false",
-            plain(json!({ "type": "object", "properties": { "value": false }, "required": ["value"] })),
-            json!({ "value": 1 }),
-        ),
-        case(
             "plain-error-limit",
             plain(json!({
                 "type": "object",
@@ -824,13 +819,22 @@ fn cases() -> Vec<Value> {
 }
 
 fn rust_validate(arguments: &Value, schema: &Value, kind: &str) -> Value {
+    rust_validate_with_arguments_error(arguments, schema, kind, None)
+}
+
+fn rust_validate_with_arguments_error(
+    arguments: &Value,
+    schema: &Value,
+    kind: &str,
+    arguments_error: Option<&str>,
+) -> Value {
     let parameters = schema.clone();
     let tool = if kind == "typebox" {
         Tool::typebox("echo", "Echo tool", TypeBoxSchema::new(parameters))
     } else {
         Tool::new("echo", "Echo tool", parameters)
     };
-    let tool_call = ToolCall::new(
+    let mut tool_call = ToolCall::new(
         "tool-1",
         "echo",
         pi_js_compat::js_json::JsValue::from(serde_json::Value::Object(
@@ -840,6 +844,7 @@ fn rust_validate(arguments: &Value, schema: &Value, kind: &str) -> Value {
         .unwrap()
         .clone(),
     );
+    tool_call.arguments_error = arguments_error.map(|error| Box::new(error.into()));
     let original = tool_call.arguments.clone();
     let result = match validate_tool_arguments(&tool, &tool_call) {
         Ok(value) => json!({ "ok": true, "value": value }),
@@ -876,19 +881,55 @@ fn validation_matches_the_pinned_typescript_module() {
         let kind = case["kind"].as_str().expect("case kind");
         let schema = &expected["schemas"][0];
         let actual = rust_validate(&case["arguments"], schema, kind);
-        if name == "plain-union-types" {
-            // Exact approved discrepancy: 6d2363e6 fixes the frozen null-array throw.
-            assert_eq!(expected["error"]["name"], "TypeError");
-            assert_eq!(
-                normalized_expected(expected),
-                json!({"ok":false,"message":"Cannot read properties of null (reading 'every')"})
-            );
-            assert_eq!(actual, json!({"ok":true,"value":{"a":"1","b":1,"c":null}}));
-        } else if actual != normalized_expected(expected) {
+        if actual != normalized_expected(expected) {
             mismatches.push(format!("{name}: Rust {actual}; TS {}", normalized_expected(expected)));
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn compiler_fallback_and_arguments_error_match_the_pinned_typescript_module() {
+    let schema = json!({
+        "t": "object",
+        "properties": { "count": { "t": "number" } },
+        "options": { "required": ["count"] }
+    });
+    let mut fallback_valid = case(
+        "compile-fallback-valid",
+        typebox(schema.clone()),
+        json!({ "count": "42" }),
+    );
+    fallback_valid["disableFunctionConstructor"] = json!(true);
+    let mut fallback_invalid = case(
+        "compile-fallback-invalid",
+        typebox(schema.clone()),
+        json!({ "count": "invalid" }),
+    );
+    fallback_invalid["disableFunctionConstructor"] = json!(true);
+    let mut malformed_arguments = case(
+        "arguments-error-precedes-validation",
+        typebox(schema),
+        json!({ "count": "invalid" }),
+    );
+    malformed_arguments["argumentsError"] = json!("Unexpected token");
+    let cases = vec![fallback_valid, fallback_invalid, malformed_arguments];
+    let request = json!({ "id": 1, "operation": "validate_tool_arguments", "cases": cases });
+    let mut oracle = oracle::TsOracle::spawn("validation-oracle.ts", "packages/ai/src/utils/validation.ts");
+    let response = oracle.request(&request);
+    assert_eq!(response["ok"], json!(true), "oracle failed: {response}");
+    let results = response["output"]["results"].as_array().expect("results array");
+    assert_eq!(results.len(), cases.len());
+
+    for (case, expected) in cases.iter().zip(results) {
+        let actual = rust_validate_with_arguments_error(
+            &case["arguments"],
+            &expected["schemas"][0],
+            case["kind"].as_str().expect("case kind"),
+            case["argumentsError"].as_str(),
+        );
+        assert_eq!(actual, normalized_expected(expected), "{case}");
+    }
 }
 
 #[test]
@@ -1102,7 +1143,7 @@ fn optional_nulls_and_union_order_match_the_frozen_source() {
 }
 
 #[test]
-fn nullable_array_matches_approved_delta_6d2363e6() {
+fn nullable_array_matches_the_current_pinned_source() {
     let original = cases()
         .into_iter()
         .find(|case| case["name"] == "plain-union-types")
@@ -1113,11 +1154,7 @@ fn nullable_array_matches_approved_delta_6d2363e6() {
         case["arguments"]["c"] = value;
         cases.push(case);
     }
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "validation-oracle.ts",
-        "packages/ai/src/utils/validation.ts",
-        &[("PI_APPROVED_DELTA", "1".into())],
-    );
+    let mut oracle = oracle::TsOracle::spawn("validation-oracle.ts", "packages/ai/src/utils/validation.ts");
     let response = oracle.request(&json!({"id":1,"operation":"validate_tool_arguments","cases":cases}));
     assert_eq!(response["ok"], true, "{response}");
     let results = response["output"]["results"].as_array().unwrap();

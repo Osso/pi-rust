@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **846 unique files, 202,480 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 727, `gap` 24, `partial` 24, `todo` 71.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 728, `gap` 24, `partial` 24, `todo` 70.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows begin as `todo`; rows with implementation complete but targeted proof pending are `partial`. Old approvals remain pending revalidation.
 
@@ -203,7 +203,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/utils/retry.ts` | 255 | 2 | done | `crates/pi-ai/src/utils/retry.rs` | Re-pin 258073c32 adds shared quota/rate/throughput/transient classification and HTTP retry checks; assistant and text/status frozen differentials plus native/API tests pass. [Traceability](traceability/retry.md). |
 | `ai/src/utils/sanitize-unicode.ts` | 25 | 0 | done | `crates/pi-ai/src/utils/sanitize_unicode.rs` | Surrogate repair over UTF-16 units plus typed identity API; differential.; re-run vs 4f9e6f8a4 pending |
 | `ai/src/utils/typebox-helpers.ts` | 24 | 0 | todo | `crates/pi-ai/src/utils/typebox_helpers.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/utils/typebox_helpers.rs`; `StringEnum` builder plus explicit TypeBox-origin newtype ([traceability](traceability/typebox-helpers.md)).; re-run vs 4f9e6f8a4 pending |
-| `ai/src/utils/validation.ts` | 373 | 2 | todo | `crates/pi-ai/src/utils/validation.rs` | re-pin 258073c32 delta; old status: done; old Rust: `crates/pi-ai/src/utils/validation.rs`; Whole frozen clone/convert/coercion/check/error audit;6source differential+28native tests and six actual built-in history-tool Integer cases GREEN. Synthetic Unsafe-kind gap classified; no new carrier. [Trace](traceability/validation.md). |
+| `ai/src/utils/validation.ts` | 373 | 2 | done | `crates/pi-ai/src/utils/validation.rs` | Re-pin 258073c32 deltas: 7 current-pin differential tests and 29 native tests pass; covers `argumentsError`, compiler fallback, valid plain `oneOf`, and nullable arrays. Synthetic Unsafe-kind gap remains classified; no new carrier. [Trace](traceability/validation.md). |
 | `ai/vitest.config.ts` | 9 | — | todo | — | re-pin 258073c32 delta; old status: gap; old Rust: —; Test-only Vitest configuration is not ported; explicit user waiver revalidated 2026-10-25. [Trace](traceability/ai-vitest-config.md). |
 
 ## coding-agent (599 files, 137508 lines)
