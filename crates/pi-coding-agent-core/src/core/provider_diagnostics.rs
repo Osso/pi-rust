@@ -23,6 +23,7 @@ const MAX_IDENTIFIER_LENGTH: usize = 128;
 type WarningSink = Arc<dyn Fn(&str) + Send + Sync>;
 type SessionRetryNotifier = Arc<dyn Fn(ProviderRetryEvent) + Send + Sync>;
 
+#[derive(Clone)]
 pub(crate) struct ProviderDiagnosticContext {
     session_id: JsString,
     logical_request_number: u64,
