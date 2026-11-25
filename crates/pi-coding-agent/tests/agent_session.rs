@@ -2175,6 +2175,7 @@ async fn navigate_tree_summarizes_the_abandoned_branch_and_attaches_the_summary(
         assert_eq!(pair[1].parent_id(), pair[0].id());
     }
     let first_user_entry = entries[1].id().expect("first user entry").to_owned();
+    let abandoned_leaf_id = fixture.session.session_manager().get_leaf_id().to_owned();
 
     fixture.faux.set_responses(vec![
         faux_assistant_message("BRANCH SUMMARY", FauxAssistantMessageOptions::default()).into(),
@@ -2200,10 +2201,8 @@ async fn navigate_tree_summarizes_the_abandoned_branch_and_attaches_the_summary(
     assert!(summary.summary.contains("BRANCH SUMMARY"));
     // Frozen :6129-6132,6154-6158 attaches the summary at the target user's parent.
     assert_eq!(summary.parent_id.as_ref(), entries[0].id());
-    assert_eq!(
-        summary.from_id,
-        entries[0].id().expect("restriction context id").clone()
-    );
+    // Frozen `branchWithSummary` records the pre-navigation leaf in `fromId`.
+    assert_eq!(summary.from_id, abandoned_leaf_id);
     assert_eq!(summary.from_hook, Some(false));
     let manager = fixture.session.session_manager();
     assert_eq!(manager.get_label(&summary.id), Some(&JsString::from("abandoned")));
