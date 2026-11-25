@@ -66,6 +66,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
     }
     let reload_enabled = probe.is_some();
     let root = PathBuf::from(std::env::var("PI_HARNESS_PRINT_ROOT").unwrap());
+    let lifecycle_root = root.clone();
     let message = probe
         .map(|probe| probe.get("message").unwrap().as_string().unwrap().clone())
         .unwrap_or_default();
@@ -79,12 +80,15 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         .and_then(pi_js_compat::js_json::JsValue::as_bool)
         .unwrap_or(false);
     let factory: ExtensionFactory = Arc::new(move |api| {
+        let lifecycle_root = lifecycle_root.clone();
         if session_start_entries {
             let append = api.clone();
+            let trace_root = lifecycle_root.clone();
             api.on_session_start(
                 move |event: pi_coding_agent::core::extensions::types::SessionStartEvent,
                       _context: pi_coding_agent::core::extensions::ExtensionContext| {
                     let append = append.clone();
+                    let trace_root = trace_root.clone();
                     Box::pin(async move {
                         let reason = match event.reason {
                             pi_coding_agent::core::extensions::types::SessionStartReason::Startup => "startup",
@@ -94,6 +98,12 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
                             pi_coding_agent::core::extensions::types::SessionStartReason::Fork => "fork",
                             pi_coding_agent::core::extensions::types::SessionStartReason::Restart => "restart",
                         };
+                        let mut trace = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(trace_root.join("print-session-starts.jsonl"))
+                            .unwrap();
+                        writeln!(trace, "{reason}").unwrap();
                         append.append_entry(&"start-marker".into(), Some(JsValue::String(reason.into())))?;
                         Ok(None)
                     })
@@ -107,11 +117,19 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         }
         if shutdown_entry {
             let append = api.clone();
+            let trace_root = lifecycle_root.clone();
             api.on_session_shutdown(
                 move |_event: pi_coding_agent::core::extensions::types::SessionShutdownEvent,
                       _context: pi_coding_agent::core::extensions::ExtensionContext| {
                     let append = append.clone();
+                    let trace_root = trace_root.clone();
                     Box::pin(async move {
+                        let mut trace = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(trace_root.join("print-session-shutdown.jsonl"))
+                            .unwrap();
+                        writeln!(trace, "shutdown").unwrap();
                         append.append_entry(&"shutdown-marker".into(), Some(JsValue::String("shutdown".into())))?;
                         Ok(None)
                     })

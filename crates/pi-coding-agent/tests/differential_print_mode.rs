@@ -863,6 +863,12 @@ fn print_json_streams_session_start_and_shutdown_entries() {
     .finish();
 
     assert_eq!(outcome.1, 0, "{}", outcome.2);
+    let start_trace = std::fs::read_to_string(Path::new(&fixture.rust_state).join("print-session-starts.jsonl"))
+        .expect("session-start fixture hook trace");
+    assert_eq!(start_trace.lines().collect::<Vec<_>>(), ["startup", "new"]);
+    let shutdown_trace = std::fs::read_to_string(Path::new(&fixture.rust_state).join("print-session-shutdown.jsonl"))
+        .expect("session-shutdown fixture hook trace");
+    assert_eq!(shutdown_trace.lines().collect::<Vec<_>>(), ["shutdown"]);
     let events: Vec<serde_json::Value> = outcome
         .0
         .iter()
