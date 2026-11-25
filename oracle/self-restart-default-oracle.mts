@@ -337,7 +337,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 	};
 	const runtime = new AgentSessionRuntime(
 		session,
-		{ cwd: request.root, agentDir: request.root },
+		{
+			cwd: request.root,
+			agentDir: request.root,
+			authStorage: { settled: async () => {} },
+		},
 		async () => {
 			throw new Error("unexpected runtime factory");
 		},

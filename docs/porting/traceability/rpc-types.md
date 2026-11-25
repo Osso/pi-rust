@@ -1,6 +1,6 @@
 # RPC types traceability
 
-Frozen source: `packages/coding-agent/src/modes/rpc/rpc-types.ts` at [common pin 4f9e6f8a4](../source-lock.json). This module contains declarations only. The native records represent its declared branches; actual external wire logic is separately literal JsValue in [RPC mode](rpc-mode.md) and [RPC client](rpc-client.md), not an unchecked cast through these records.
+Frozen source: `packages/coding-agent/src/modes/rpc/rpc-types.ts` at current pin `258073c32` in [source-lock.json](../source-lock.json). This module contains declarations only. The re-pin narrows `Model<any>` to `Model<Api>` and removes the unused `RpcCommandType` alias; neither change alters runtime wire behavior. The native records represent declared branches; actual external wire logic is separately literal JsValue in [RPC mode](rpc-mode.md) and [RPC client](rpc-client.md).
 
 | Frozen lines/type | Native capability | Behavioral proof |
 |---|---|---|
@@ -10,7 +10,7 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-types.ts` at [common pin
 |125–225 `RpcResponse` | Native known-envelope construction; raw JsString ids/commands/errors and optional raw JsValue data distinguish null from omission | Envelope serialization/parsing tests; lossless unit tests; actual process RPC mode. Client correlation now returns raw JsValue without this DTO conversion |
 |234–266 `RpcExtensionUIRequest` | All9 methods; raw UTF-16 in every string/id; optional fields omitted; numeric timeouts use shared formatting | All9 exact-wire request serializations; `declared_ui_strings_preserve_every_utf16_unit_when_decoded` covers every method after real scalar-buffering RED |
 |274–277 `RpcExtensionUIResponse` | Value, confirmed and cancelled branches; raw id/value; `cancelled:false` rejects on decode/serialize because declaration requires true | All3 branch parsing; raw-unit test; `ui_cancellation_requires_the_declared_true_literal` RED before validation |
-|283 `RpcCommandType` | `command_type` and32-entry `COMMAND_TYPES` | Every command branch plus old-only rejection; client timeout/error use |
+|Former `RpcCommandType` alias (removed at 258073c32) | No wire/runtime counterpart; Rust retains an internal `command_type` helper and 32-entry `COMMAND_TYPES` for serialization | Type-only source delta; native command branches and serialization tests cover the runtime command set |
 
 ## Boundaries and exclusions
 
@@ -20,4 +20,4 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-types.ts` at [common pin
 - `RpcResponse.command` remains optional JsString for the frozen unknown-type error path whose undefined command is omitted; non-string external command echoes use the mode's raw envelope rather than this DTO.
 - The type-only source has no runtime branches or source bugs to classify. Actual process behavior and approved deep-return gaps are listed in the corresponding client/mode traces.
 
-Current proof ledger: `/tmp/pi-rust-repin-lossless-interactive/rpc-client-proof-ledger.md`. Final DTO target15/15 plus4 lossless lib cases pass after UI/count/true-literal/raw model-command fixes. Whole-pair behavior and scoped gates are recorded in the [checkpoint proof](../rpc-client-proof.md).
+Historical proof ledger: `/tmp/pi-rust-repin-lossless-interactive/rpc-client-proof-ledger.md`. Current pin `258073c32` adds no runtime branch to this declaration-only file; `suite_modes rpc_types::` passes 15/15, and frozen-server getters pass 2/2 (`/tmp/pi-rust-repin2/cli/logs/rpc-client-focused-*`). The earlier whole-pair proof is retained as a [historical checkpoint](../rpc-client-proof.md).

@@ -195,47 +195,72 @@ pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> Result<Loa
         loaded.append(load_templates_from_dir(&project, &source_info));
     }
     for raw_path in &options.prompt_paths {
-        let path = resolve_path(
-            raw_path,
-            &cwd,
-            &PathInputOptions {
-                trim: true,
-                ..Default::default()
-            },
-        )
-        .map_err(|error| error.message().clone())?;
-        let encoded = encode_node_utf8(&path);
-        if !std::path::Path::new(&encoded).exists() {
-            continue;
-        }
-        let metadata = match fs::metadata(&encoded) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                loaded.diagnostics.push(prompt_warning(
-                    pi_js_compat::node_fs::node_fs_error(&error, "stat", &path),
-                    &path,
-                ));
-                continue;
-            }
-        };
-        if metadata.is_dir() {
-            loaded.append(load_templates_from_dir(&path, &source_info));
-        } else if metadata.is_file() && path.ends_with(".md") {
-            let source = match source_info(&path) {
-                Ok(source) => source,
-                Err(message) => {
-                    loaded.diagnostics.push(prompt_warning(message, &path));
-                    continue;
-                }
-            };
-            let (template, diagnostics) = load_template_from_file(&path, &source);
-            if let Some(template) = template {
-                loaded.templates.push(template);
-            }
-            loaded.diagnostics.extend(diagnostics);
-        }
+        loaded.append(load_explicit_prompt_path(raw_path, &cwd, &source_info)?);
     }
     Ok(loaded)
+}
+
+fn load_explicit_prompt_path(
+    raw_path: &JsString,
+    cwd: &JsString,
+    source_info: &dyn Fn(&JsString) -> Result<SourceInfo, JsString>,
+) -> Result<LoadPromptTemplatesResult, JsString> {
+    let path = resolve_path(
+        raw_path,
+        cwd,
+        &PathInputOptions {
+            trim: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| error.message().clone())?;
+    let metadata = match read_prompt_metadata(&path) {
+        Ok(Some(metadata)) => metadata,
+        Ok(None) => return Ok(LoadPromptTemplatesResult::default()),
+        Err(message) => {
+            return Ok(LoadPromptTemplatesResult {
+                diagnostics: vec![prompt_warning(message, &path)],
+                ..Default::default()
+            });
+        }
+    };
+    if metadata.is_dir() {
+        return Ok(load_templates_from_dir(&path, source_info));
+    }
+    if metadata.is_file() && path.ends_with(".md") {
+        return Ok(load_explicit_prompt_file(&path, source_info));
+    }
+    Ok(LoadPromptTemplatesResult::default())
+}
+
+fn read_prompt_metadata(path: &JsString) -> Result<Option<std::fs::Metadata>, JsString> {
+    let encoded = encode_node_utf8(path);
+    if !std::path::Path::new(&encoded).exists() {
+        return Ok(None);
+    }
+    fs::metadata(&encoded)
+        .map(Some)
+        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "stat", path))
+}
+
+fn load_explicit_prompt_file(
+    path: &JsString,
+    source_info: &dyn Fn(&JsString) -> Result<SourceInfo, JsString>,
+) -> LoadPromptTemplatesResult {
+    let source = match source_info(path) {
+        Ok(source) => source,
+        Err(message) => {
+            return LoadPromptTemplatesResult {
+                diagnostics: vec![prompt_warning(message, path)],
+                ..Default::default()
+            };
+        }
+    };
+    let (template, diagnostics) = load_template_from_file(path, &source);
+    LoadPromptTemplatesResult {
+        templates: template.into_iter().collect(),
+        diagnostics,
+    }
 }
 
 fn is_under_path(target: &JsString, root: &JsString) -> bool {
@@ -291,10 +316,18 @@ fn load_template_from_file(
         }
     };
     let raw_content = JsString::from(String::from_utf8_lossy(&bytes).as_ref());
-    let parsed = match parse_frontmatter(&raw_content) {
-        Ok(parsed) => parsed,
-        Err(error) => return (None, vec![prompt_warning(error.message().clone(), file_path)]),
-    };
+    match parse_prompt_template(&raw_content, file_path, source_info) {
+        Ok(template) => (Some(template), Vec::new()),
+        Err(message) => (None, vec![prompt_warning(message, file_path)]),
+    }
+}
+
+fn parse_prompt_template(
+    raw_content: &JsString,
+    file_path: &JsString,
+    source_info: &SourceInfo,
+) -> Result<PromptTemplate, JsString> {
+    let parsed = parse_frontmatter(raw_content).map_err(|error| error.message().clone())?;
     let name = node_basename(file_path);
     let name = name.strip_suffix(".md").unwrap_or(name);
     let mut description = parsed
@@ -317,17 +350,14 @@ fn load_template_from_file(
         .and_then(JsValue::as_string)
         .filter(|hint| !hint.is_empty())
         .cloned();
-    (
-        Some(PromptTemplate {
-            name,
-            description,
-            argument_hint,
-            content: parsed.body,
-            source_info: source_info.clone(),
-            file_path: file_path.clone(),
-        }),
-        Vec::new(),
-    )
+    Ok(PromptTemplate {
+        name,
+        description,
+        argument_hint,
+        content: parsed.body,
+        source_info: source_info.clone(),
+        file_path: file_path.clone(),
+    })
 }
 
 fn load_templates_from_dir(

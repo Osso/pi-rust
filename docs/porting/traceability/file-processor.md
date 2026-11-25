@@ -4,7 +4,7 @@ Pinned source: `packages/coding-agent/src/cli/file-processor.ts` at `532f7d12cd1
 
 Rust: `crates/pi-coding-agent/src/cli/file_processor.rs`.
 
-Process module (filesystem + image pipeline). Behavioral proof: `tests/file_processor.rs` (6 tests, ports of the `processFileArguments` cases in `test/block-images.test.ts` and `test/image-resize-callers.test.ts`).
+Process module (filesystem + image pipeline). Behavioral proof: `tests/file_processor.rs` (7 tests, including `processes_at_prefixed_paths_retained_by_cli_parser`; remaining pin audit is pending).
 
 | TypeScript source | Observable behavior | Rust proof |
 |---|---|---|

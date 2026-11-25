@@ -8,7 +8,10 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 - [x] Preserve parsed external JSON envelopes, property presence, raw UTF-16 and unknown properties through correlation and event delivery. Queue request lines in FIFO order without awaiting OS stdin backpressure; asynchronous stdin errors use Node text and reject every pending request. Hold every option string as JsString until Node's OS UTF-8 conversion; validate raw file/argv/cwd/env strings and preserve synchronous native constructor/code fields without retaining a child.
 - [x] Preserve complete UTF-16 error messages and native own fields through `RpcClientError::message/value`; `Display` performs only Node's actual OS UTF-8 encoding.
 - [x] Apply frozen success truthiness and Error construction before decoding a declared getter result; distinguish missing data from explicit null.
-- [x] Settle wait/collection on the first `agent_end`, regardless of `willRetry`; subscribe before prompting. Remove terminal subscriptions during notification and retain the live listener-array iteration semantics. The internal collection promise expires while prompt acknowledgment is pending and survives a prompt rejection; an unobserved timeout uses the shared process authority. Explicit public-future cancellation retains the approved native SDK boundary.
+- [x] Wait for `agent_settled` after retries and queued work; subscribe before prompting and remove the terminal subscription during notification. Dispatch a snapshot of listeners so self-unsubscription does not skip later listeners.
+- [x] Keep `promptAndWait` collection timeouts observed while the prompt acknowledgment is pending, and cancel the collector when the prompt rejects.
+- [x] Ignore client input frames that are not objects with a string `type`; return matching string-ID responses raw and send other valid frames to listeners.
+- [x] Propagate unsuccessful RPC responses from void command helpers. Send extension UI responses without an RPC acknowledgment and wait for the stdin write callback.
 - [x] Accept binary64 millisecond timeouts and normalize them through the shared Node timer authority. Callback failures use `Result<(), CallbackError>`; frozen's encompassing line-dispatch catch swallows them literally, without uncaught routing.
 - [x] Expose only the frozen declared commands and return types; retain unknown properties and order in declared model reference/info records.
 
@@ -26,7 +29,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_rpc_client.rs`: actual frozen client and native client against identical private stdio fixtures.
+- `crates/pi-coding-agent/tests/differential_rpc_client.rs`: actual frozen client and native client against identical private stdio fixtures. Current-pin cases cover `agent_settled`, malformed line filtering, listener snapshots, failed void commands and all extension UI response payloads.
 - `crates/pi-coding-agent/tests/rpc_client.rs`: native process/lifecycle and command behavior.
 - `crates/pi-coding-agent/tests/rpc_types.rs`: declared DTO wire contracts.
 

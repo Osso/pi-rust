@@ -22,6 +22,7 @@ use serde_json::json;
 
 const PROBE_KEY_ENV: &str = "PI_CONFIG_SELECTOR_KEY";
 const PROBE_ADAPTER_ENV: &str = "PI_CONFIG_SELECTOR_ADAPTER";
+const PROBE_AGENT_DIR_ENV: &str = "PI_CONFIG_SELECTOR_AGENT_DIR";
 const PROBE_OUT_ENV: &str = "PI_CONFIG_SELECTOR_OUT";
 
 struct ScriptedTerminal {
@@ -115,53 +116,67 @@ fn in_memory_settings() -> Rc<RefCell<SettingsManager>> {
     )))
 }
 
-fn run_selector(key: &str, rebind_cancel: bool) -> SelectConfigOutcome {
-    if rebind_cancel {
-        pi_tui::set_keybindings(pi_tui::KeybindingsManager::new(
-            pi_tui::tui_keybindings(),
-            vec![(JsString::from("tui.select.cancel"), vec![JsString::from("escape")])],
-        ));
-    }
+fn run_selector(key: &str, agent_dir: &std::path::Path) -> (SelectConfigOutcome, bool, bool) {
     let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(vec![key.to_owned()])));
-    let agent_dir = temp_dir("agent").display().to_string();
-    select_config(
+    let outcome = select_config(
         ConfigSelectorOptions {
             resolved_paths: Default::default(),
             settings_manager: in_memory_settings(),
             cwd: JsString::from("/work"),
-            agent_dir: JsString::from(agent_dir),
+            agent_dir: JsString::from(agent_dir.display().to_string()),
         },
         terminal,
     )
-    .expect("selector starts")
+    .expect("selector starts");
+    let keybindings = pi_tui::get_keybindings();
+    let custom_up = keybindings
+        .get_keys("tui.select.up")
+        .contains(&JsString::from("ctrl+p"));
+    let custom_down = keybindings
+        .get_keys("tui.select.down")
+        .contains(&JsString::from("ctrl+n"));
+    (outcome, custom_up, custom_down)
 }
 
 fn run_probe(key: &str, rebind_cancel: bool) -> SelectConfigOutcome {
+    let agent_dir = temp_dir("agent");
+    if rebind_cancel {
+        fs::write(
+            agent_dir.join("keybindings.json"),
+            r#"{"tui.select.cancel":["escape"]}"#,
+        )
+        .unwrap();
+    }
+    let value = run_probe_with_agent_dir(key, &agent_dir);
+    fs::remove_dir_all(&agent_dir).unwrap();
+    match value["outcome"].as_str().unwrap() {
+        "closed" => SelectConfigOutcome::Closed,
+        "exit" => SelectConfigOutcome::Exit,
+        other => panic!("unexpected outcome {other}"),
+    }
+}
+
+fn run_probe_with_agent_dir(key: &str, agent_dir: &std::path::Path) -> serde_json::Value {
     let dir = temp_dir("probe");
     let out = dir.join("outcome.json");
-    let mut env_pairs = vec![
+    let env_pairs = [
         (PROBE_KEY_ENV, key.into()),
+        (PROBE_AGENT_DIR_ENV, agent_dir.as_os_str().to_owned()),
         (PROBE_OUT_ENV, out.as_os_str().to_owned()),
         (
             "PI_PACKAGE_DIR",
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
         ),
     ];
-    if rebind_cancel {
-        env_pairs.push(("PI_CONFIG_SELECTOR_REBIND", "1".into()));
-    }
     let output = env_probe::run_probe("config_selector_probe_child", &env_pairs);
     assert!(
         output.status.success(),
         "probe failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(&out).expect("probe outcome")).unwrap();
-    match value["outcome"].as_str().unwrap() {
-        "closed" => SelectConfigOutcome::Closed,
-        "exit" => SelectConfigOutcome::Exit,
-        other => panic!("unexpected outcome {other}"),
-    }
+    let value = serde_json::from_str(&fs::read_to_string(&out).expect("probe outcome")).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    value
 }
 
 fn run_adapter_probe(key: &str) -> String {
@@ -227,13 +242,15 @@ fn config_selector_probe_child() {
         fs::write(out, serde_json::to_string(&value).unwrap()).unwrap();
         return;
     }
-    let rebind_cancel = std::env::var("PI_CONFIG_SELECTOR_REBIND").is_ok();
-    let outcome = run_selector(&key, rebind_cancel);
+    let agent_dir = PathBuf::from(std::env::var(PROBE_AGENT_DIR_ENV).expect("probe agent dir"));
+    let (outcome, custom_up, custom_down) = run_selector(&key, &agent_dir);
     let value = json!({
         "outcome": match outcome {
             SelectConfigOutcome::Closed => "closed",
             SelectConfigOutcome::Exit => "exit",
-        }
+        },
+        "customUp": custom_up,
+        "customDown": custom_down,
     });
     fs::write(out, serde_json::to_string(&value).unwrap()).unwrap();
 }
@@ -248,6 +265,22 @@ fn ctrl_c_closes_through_the_default_cancel_binding() {
     // `tui.select.cancel` defaults to `["escape", "ctrl+c"]`, so ctrl+c takes
     // the onCancel branch before the explicit ctrl+c check.
     assert_eq!(run_probe("\u{3}", false), SelectConfigOutcome::Closed);
+}
+
+#[test]
+fn loads_user_keybindings_from_agent_dir() {
+    let agent_dir = temp_dir("user-keybindings");
+    fs::write(
+        agent_dir.join("keybindings.json"),
+        r#"{"tui.select.up":["up","ctrl+p"],"tui.select.down":["down","ctrl+n"]}"#,
+    )
+    .unwrap();
+
+    let result = run_probe_with_agent_dir("\u{1b}", &agent_dir);
+    assert_eq!(result["outcome"], "closed");
+    assert_eq!(result["customUp"], true);
+    assert_eq!(result["customDown"], true);
+    fs::remove_dir_all(agent_dir).unwrap();
 }
 
 #[test]

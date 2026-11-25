@@ -356,7 +356,7 @@ async fn dispatch_transition(
     command: &JsValue,
     tag: &str,
 ) -> Result<Option<JsValue>, CallbackError> {
-    let result = match tag {
+    let data = match tag {
         "new_session" => {
             let parent_session = truthy_string(command, "parentSession", "new_session.parentSession")?;
             let result = state
@@ -367,22 +367,21 @@ async fn dispatch_transition(
                     with_session: None,
                 })
                 .await?;
-            (result.cancelled, pi_js_compat::js_json!({"cancelled":result.cancelled}))
+            pi_js_compat::js_json!({"cancelled":result.cancelled})
         }
         "switch_session" => {
             let path = core_field(command, "sessionPath", "switch_session.sessionPath", "a string")?;
             let result = state.runtime.switch_session(&path, Default::default()).await?;
-            (result.cancelled, pi_js_compat::js_json!({"cancelled":result.cancelled}))
+            pi_js_compat::js_json!({"cancelled":result.cancelled})
         }
         "fork" => {
             let entry = core_field(command, "entryId", "fork.entryId", "a string")?;
             let result = state.runtime.fork(&entry, ForkPosition::Before, None).await?;
-            let data = js_json::to_value(&ForkResponseData {
+            js_json::to_value(&ForkResponseData {
                 text: result.selected_text,
                 cancelled: result.cancelled,
             })
-            .expect("fork data must serialize");
-            (result.cancelled, data)
+            .expect("fork data must serialize")
         }
         "clone" => {
             let leaf = session
@@ -391,14 +390,11 @@ async fn dispatch_transition(
                 .cloned()
                 .ok_or_else(|| CallbackError::from("Cannot clone session: no current entry selected"))?;
             let result = state.runtime.fork(&leaf, ForkPosition::At, None).await?;
-            (result.cancelled, pi_js_compat::js_json!({"cancelled":result.cancelled}))
+            pi_js_compat::js_json!({"cancelled":result.cancelled})
         }
         _ => unreachable!("transition dispatch is selected above"),
     };
-    if !result.0 {
-        rebind_session(state).await?;
-    }
-    Ok(Some(result.1))
+    Ok(Some(data))
 }
 
 async fn dispatch_model(
@@ -527,7 +523,6 @@ async fn run_rpc_bash(
                 ExecuteBashOptions {
                     exclude_from_context,
                     operations: event_result.operations,
-                    ..Default::default()
                 },
             )
             .await

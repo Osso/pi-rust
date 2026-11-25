@@ -18,6 +18,7 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
 ## Branches
 
 - Empty `argument-hint` and missing `argument-hint` both produce `None`.
+- Non-string `description` falls back to the first non-empty body line; a non-string `argument-hint` is omitted.
 - Description falls back to the first non-empty body line, truncated to 60 UTF-16 units plus `...`.
 - `isUnderPath` chooses user/project source metadata; explicit paths are `temporary` with `baseDir`
   equal to the file's parent (or the directory itself for directory inputs).
@@ -31,17 +32,18 @@ Source baseline: `packages/coding-agent/src/core/prompt-templates.ts` at `4f9e6f
 
 - Rust now matches quoted-empty, escaped-quote, apostrophe, and unmatched-quote behavior, plus defaults for `$@` and `$ARGUMENTS`.
 - Prompt loads return templates and diagnostics. Invalid YAML frontmatter produces a warning while valid siblings load. `ResourceLoader` preserves these diagnostics before appending name-collision diagnostics.
-- Focused native and frozen differential verification is pending.
+- Differential comparison requires the warning type, path, result structure, and loaded siblings to match. The YAML parser message may differ under [AGENTS.md:34](../../../AGENTS.md#L34).
+- Rust accepts only string-valued frontmatter descriptions and hints, matching the pinned `typeof` guards; non-string descriptions use the body fallback, and non-string hints are omitted.
 
 ## Gaps
 
-- Non-string frontmatter `description`/`argument-hint` values remain outside the typed boundary; the TypeScript runtime would pass them through or throw on `.trim()`.
+- YAML parser-message differences are approved by [AGENTS.md:34](../../../AGENTS.md#L34); success/failure, warning type/path, and result structure remain covered.
 - YAML containing unpaired UTF-16 units remains an approved gap.
 - `$` end-of-input semantics match non-multiline JavaScript.
 
-## Current common-pin audit (2026-10-25)
+## Baseline audit at `4f9e6f8a4` (2026-10-25)
 
-Every export and branch above was compared with frozen 4f9e6f8a4. No new realistic-input delta remains. `cargo test -j3 -p pi-coding-agent --test suite_core_2 prompt_templates` passes the full differential (parse/substitute/expand/load); `suite_core_4 prompt_templates::` passes 3 native tests. Logs: `/tmp/ext-api-prompt-baseline.log`, `/tmp/ext-api-suite_core_4-prompt_templates.log`, revision 2683e5cbc. Old compiler-blocked notes below are historical, not current helper proof. Adversarial frontmatter types, filesystem races and numeric extremes are excluded by the current parity bar.
+Every export and branch above was compared with frozen 4f9e6f8a4. No new realistic-input delta remains. `cargo test -j3 -p pi-coding-agent --test suite_core_2 prompt_templates` passes the full differential (parse/substitute/expand/load); `suite_core_4 prompt_templates::` passes 3 native tests. Logs: `/tmp/ext-api-prompt-baseline.log`, `/tmp/ext-api-suite_core_4-prompt_templates.log`, revision 2683e5cbc. Old compiler-blocked notes below are historical, not current helper proof. At this baseline, adversarial frontmatter shapes, filesystem races, and numeric extremes were excluded by the parity bar; the re-pin now covers numeric description and hint values.
 
 ## Historical proof
 
@@ -52,6 +54,15 @@ Every export and branch above was compared with frozen 4f9e6f8a4. No new realist
 ## Q18 common-pin migration
 
 Template text/name/description/hint/file path and load options use JsString. Substitution uses native JsRegex capture ranges. The 258073c32 re-pin adds all-argument defaults and source-compatible quote parsing. The file-description cap retains native 60-unit slices instead of String::from_utf16_lossy. Filesystem operations alone encode paths; entries follow libuv bytewise scandir ordering, not locale comparison. Directory iteration errors are caught as a whole readdir operation. `lossless_resources::substitutions_keep_raw_template_defaults_and_arguments` is compiler-blocked (`resources-red.jsonl`), not runtime PASS. Old scalar corpus results above predate this change.
+
+## Re-pin verification at `258073c32` (2026-11-24)
+
+VERIFIED: the source diff adds structured read/frontmatter diagnostics, guards non-string description/hint values, and returns both templates and diagnostics. The pinned differential now includes numeric `description` and `argument-hint` values, and confirms body fallback plus omitted hint in Rust.
+
+- VERIFIED: `cargo test -p pi-coding-agent --test suite_core_4 prompt_templates::` passed 5/5; log: `/tmp/pi-rust-repin2/session-rt5/prompt-templates-final-readability.log`.
+- VERIFIED: `cargo test -p pi-coding-agent --test suite_core_4 resource_loader::` passed 26/26; log: `/tmp/pi-rust-repin2/session-rt5/resource-loader-compact-errors.log`.
+- VERIFIED: current pinned-source `differential_prompt_templates::prompt_templates_match_the_pinned_typescript_source` passed 1/1 with Node v26.11.1 and the numeric frontmatter fixture; log: `/tmp/pi-rust-repin2/session-rt5/prompt-templates-metadata-differential.log`.
+- VERIFIED: touched-crate Clippy with `-D warnings` passed; log: `/tmp/pi-rust-repin2/session-rt5/prompt-templates-metadata-clippy.log`.
 
 ## Approved unpaired-surrogate YAML gap (2026-10-22)
 
