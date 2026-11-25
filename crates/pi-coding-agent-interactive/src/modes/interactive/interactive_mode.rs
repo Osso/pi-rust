@@ -10337,11 +10337,18 @@ impl InteractiveMode {
 
         let mode_id = self.ui_id.get();
         let leaf_for_select = real_leaf_id.clone();
-        let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |entry_id: JsString| {
+        let on_select: Rc<dyn Fn(JsString, FilterMode)> = Rc::new(move |entry_id: JsString, selected_filter_mode| {
             let leaf = leaf_for_select.clone();
+            let selected_filter_mode = match selected_filter_mode {
+                FilterMode::Default => TreeFilterMode::Default,
+                FilterMode::NoTools => TreeFilterMode::NoTools,
+                FilterMode::UserOnly => TreeFilterMode::UserOnly,
+                FilterMode::LabeledOnly => TreeFilterMode::LabeledOnly,
+                FilterMode::All => TreeFilterMode::All,
+            };
             with_mode(mode_id, |mode| {
                 tokio::task::spawn_local(async move {
-                    mode.handle_tree_selection(entry_id, leaf, initial_filter_mode)
+                    mode.handle_tree_selection(entry_id, leaf, selected_filter_mode)
                         .await
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 });

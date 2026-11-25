@@ -115,6 +115,43 @@ async fn native_audit_main_input_uses_trimmed_submission() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_audit_tree_filter_survives_summary_prompt_cancel() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _, _temp) = build_mode().await;
+            mode.settings_mut(|settings| settings.set_tree_filter_mode(TreeFilterMode::Default));
+            let target: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Earlier entry","timestamp":1000}),
+            )
+            .unwrap();
+            let target_id = mode.session().session_manager().append_message(target).unwrap();
+            let leaf: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Current entry","timestamp":2000}),
+            )
+            .unwrap();
+            mode.session().session_manager().append_message(leaf).unwrap();
+
+            mode.show_tree_selector(None, None);
+            let tree = mode.editor_container.borrow().children()[0].clone();
+            tree.borrow_mut().handle_input(&JsString::from("\u{15}"));
+            tree.borrow_mut().handle_input(&JsString::from("\u{1b}[A"));
+            tree.borrow_mut().handle_input(&JsString::from("\r"));
+            tokio::task::yield_now().await;
+            mode.handle_ui_requests().await;
+
+            assert_eq!(mode.extension_editor_dialogs.borrow().len(), 1);
+            let summary_prompt = mode.extension_editor_dialogs.borrow()[0].component.clone();
+            summary_prompt.borrow_mut().handle_input(&JsString::from("\u{1b}"));
+            tokio::task::yield_now().await;
+
+            let reopened_tree = mode.editor_container.borrow().children()[0].clone();
+            let rendered = JsString::join(reopened_tree.borrow_mut().render(100), "\n");
+            assert!(rendered.contains("[user]"), "{rendered:?}; target={target_id}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_audit_mode_applies_output_padding_to_messages_and_errors() {
     tokio::task::LocalSet::new()
         .run_until(async {

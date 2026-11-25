@@ -50,6 +50,14 @@ VERIFIED: pinned `editorDialogs` keeps only the newest editor-slot dialog visibl
 
 VERIFIED: pinned `handleBashCommand` relies on the extension runner's error event, displays `Extension "<path>" error: <message>` and a trimmed stack, then returns without local Bash execution (`packages/coding-agent/src/modes/interactive/interactive-mode.ts:6422–6430, 1493–1494, 2495–2507`). Rust now routes `ExtensionBindings.on_error` through the UI request queue, renders the same message and stack lines, and keeps the fail-closed return. `failed_user_bash_extension_is_reported_without_local_execution` passes 1/1: it asserts the visible message and stack, and verifies a temp marker file was not created. Log: `/tmp/pi-rust-repin2/interactive2/user-bash-extension-error-green.log`.
 
+## Re-pin 258073c32: current tree filter after selection
+
+VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a row is selected and reuse it when the summary prompt is canceled. Rust now passes the selected `FilterMode` through the tree-selector callback and reopens with that mode. `native_audit_tree_filter_survives_summary_prompt_cancel` changes the filter to User only, selects an earlier entry, cancels the summary prompt, and checks the reopened selector still shows `[user]`.
+
+## Re-pin 258073c32: startup continuation and compaction labels
+
+VERIFIED: hunk 109's startup continuation flow matches Rust's `run` → `start_resumed_run_at_startup` path: it waits for `AgentStart` or for continuation to finish, while continuation errors are shown in the UI. VERIFIED: hunks 119–120 remove the source-specific progress suffix, and Rust's compaction-start label has no source argument or remote suffix. VERIFIED: hunk 121 removes the remote completion text; Rust's local/unspecified completion messages contain no remote endpoint details. INFERRED: the Rust `CompactionSourceType` currently has only `Local`, so the TypeScript remote source branch is not representable in this Rust type; the comparison proves parity for modeled inputs, not remote-source reachability.
+
 ## Whole-module closure (2026-10-25)
 
 **Done at Rust `4bb715393` against frozen `4f9e6f8a4`, all7938 source lines.** The lighter-proof policy supersedes historical pending/partial notes below; no new frozen corpus was added after that directive. All seven exports are accounted for: `InteractiveMode`, `InteractiveModeOptions`, `formatResumeCommand`, `isApiKeyLoginProvider`, `bindInteractiveModeSessionMutationTargetResolver`, `formatCompactionStartLabel`, and `formatCompactionFailureMessage`.
