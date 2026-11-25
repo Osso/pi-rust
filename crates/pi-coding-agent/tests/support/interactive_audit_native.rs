@@ -146,7 +146,7 @@ async fn native_audit_tree_filter_survives_summary_prompt_cancel() {
 
             let reopened_tree = mode.editor_container.borrow().children()[0].clone();
             let rendered = JsString::join(reopened_tree.borrow_mut().render(100), "\n");
-            assert!(rendered.contains("[user]"), "{rendered:?}; target={target_id}");
+            assert!(rendered.contains("[user]"), "{rendered:?}; target={target_id:?}");
         })
         .await;
 }
