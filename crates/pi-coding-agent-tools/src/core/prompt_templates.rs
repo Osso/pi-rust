@@ -166,7 +166,7 @@ pub struct LoadPromptTemplatesOptions {
     pub include_defaults: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LoadPromptTemplatesResult {
     pub templates: Vec<PromptTemplate>,
     pub diagnostics: Vec<ResourceDiagnostic>,
