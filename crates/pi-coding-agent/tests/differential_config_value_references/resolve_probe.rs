@@ -46,6 +46,10 @@ pub(crate) fn run_child() {
     let mode = std::env::var(MODE_ENV).expect("resolve child mode must be set");
     let value = match mode.as_str() {
         "process_only" => resolve_config_value(&format!("${PROCESS}").into(), None),
+        "command_scoped_over_process" => resolve_config_value(
+            &JsString::from("!printf '%s' \"$PI_DIFF_RESOLVE_PROCESS\""),
+            Some(&map(&[(PROCESS, "explicit")])),
+        ),
         "explicit_beats_process" => {
             resolve_config_value(&format!("${PROCESS}").into(), Some(&map(&[(PROCESS, "explicit")])))
         }

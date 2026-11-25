@@ -19,17 +19,6 @@ enum ConfigValueReference {
     Template(Vec<TemplatePart>),
 }
 
-/// Returns the ASCII environment name when the complete value is exactly one reference.
-pub fn get_config_value_env_var_name(config: &JsString) -> Option<String> {
-    let ConfigValueReference::Template(parts) = parse_config_value_reference(config) else {
-        return None;
-    };
-    match parts.as_slice() {
-        [TemplatePart::Environment(name)] => Some(name.clone()),
-        _ => None,
-    }
-}
-
 pub fn get_config_value_env_var_names(config: &JsString) -> Vec<String> {
     let ConfigValueReference::Template(parts) = parse_config_value_reference(config) else {
         return Vec::new();
@@ -187,9 +176,23 @@ impl std::fmt::Display for ConfigValueError {
 
 impl std::error::Error for ConfigValueError {}
 
-fn command_result_cache() -> &'static Mutex<HashMap<JsString, Option<JsString>>> {
-    static CACHE: OnceLock<Mutex<HashMap<JsString, Option<JsString>>>> = OnceLock::new();
+type CommandCacheKey = (JsString, Option<Vec<(String, JsString)>>);
+
+fn command_result_cache() -> &'static Mutex<HashMap<CommandCacheKey, Option<JsString>>> {
+    static CACHE: OnceLock<Mutex<HashMap<CommandCacheKey, Option<JsString>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn command_cache_key(command: &JsString, env: Option<&HashMap<String, JsString>>) -> CommandCacheKey {
+    let environment_entries = env.map(|environment| {
+        let mut entries: Vec<_> = environment
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        entries
+    });
+    (command.clone(), environment_entries)
 }
 
 /// Clears the command cache; exported for tests, like `clearConfigValueCache`.
@@ -203,7 +206,7 @@ pub fn clear_config_value_cache() {
 /// Resolves a config value: `!command`, `$ENV`/`${ENV}` templates, `$$`/`$!` escapes, or a literal.
 pub fn resolve_config_value(config: &JsString, env: Option<&HashMap<String, JsString>>) -> Option<JsString> {
     match parse_config_value_reference(config) {
-        ConfigValueReference::Command => execute_command(config),
+        ConfigValueReference::Command => execute_command(config, env),
         ConfigValueReference::Template(parts) => resolve_template(&parts, env),
     }
 }
@@ -211,7 +214,7 @@ pub fn resolve_config_value(config: &JsString, env: Option<&HashMap<String, JsSt
 /// Like [`resolve_config_value`] but always executes commands.
 pub fn resolve_config_value_uncached(config: &JsString, env: Option<&HashMap<String, JsString>>) -> Option<JsString> {
     match parse_config_value_reference(config) {
-        ConfigValueReference::Command => execute_command_uncached(config),
+        ConfigValueReference::Command => execute_command_uncached(config, env),
         ConfigValueReference::Template(parts) => resolve_template(&parts, env),
     }
 }
@@ -261,30 +264,21 @@ pub fn resolve_config_value_or_throw(
     })
 }
 
-/// Resolves every header value; empty results are dropped.
-pub fn resolve_headers(
-    headers: Option<&HashMap<String, JsString>>,
-    env: Option<&HashMap<String, JsString>>,
-) -> Option<HashMap<String, JsString>> {
-    let headers = headers?;
-    let resolved: HashMap<String, JsString> = headers
-        .iter()
-        .filter_map(|(key, value)| resolve_config_value(value, env).map(|value| (key.clone(), value)))
-        .collect();
-    (!resolved.is_empty()).then_some(resolved)
-}
-
-/// Resolves every header value, reporting the first failure with its header name.
+/// Resolves headers, skipping keys that are overridden elsewhere.
 pub fn resolve_headers_or_throw(
     headers: Option<&HashMap<String, JsString>>,
     description: &JsString,
     env: Option<&HashMap<String, JsString>>,
+    skip: Option<&HashMap<String, JsString>>,
 ) -> Result<Option<HashMap<String, JsString>>, ConfigValueError> {
     let Some(headers) = headers else {
         return Ok(None);
     };
     let mut resolved = HashMap::new();
     for (key, value) in headers {
+        if skip.is_some_and(|overrides| overrides.contains_key(key)) {
+            continue;
+        }
         let value = resolve_config_value_or_throw(value, &js_format!("{} header \"{}\"", description, key), env)?;
         resolved.insert(key.clone(), value);
     }
@@ -315,40 +309,47 @@ fn resolve_environment_value(name: &str, env: Option<&HashMap<String, JsString>>
         })
 }
 
-fn execute_command(command_config: &JsString) -> Option<JsString> {
+fn execute_command(command_config: &JsString, env: Option<&HashMap<String, JsString>>) -> Option<JsString> {
+    let cache_key = command_cache_key(command_config, env);
     if let Some(cached) = command_result_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(command_config)
+        .get(&cache_key)
     {
         return cached.clone();
     }
-    let result = execute_command_uncached(command_config);
+    let result = execute_command_uncached(command_config, env);
     command_result_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(command_config.to_owned(), result.clone());
+        .insert(cache_key, result.clone());
     result
 }
 
-fn execute_command_uncached(command_config: &JsString) -> Option<JsString> {
+fn execute_command_uncached(command_config: &JsString, env: Option<&HashMap<String, JsString>>) -> Option<JsString> {
     let command = command_config.slice(1, command_config.len());
     #[cfg(windows)]
     {
-        let (executed, value) = execute_with_configured_shell(&command);
+        let (executed, value) = execute_with_configured_shell(&command, env);
         if executed {
             return value;
         }
-        execute_with_default_shell(&command)
+        execute_with_default_shell(&command, env)
     }
     #[cfg(not(windows))]
     {
-        execute_with_default_shell(&command)
+        execute_with_default_shell(&command, env)
+    }
+}
+
+fn apply_scoped_environment(process: &mut std::process::Command, env: Option<&HashMap<String, JsString>>) {
+    if let Some(env) = env {
+        process.envs(env.iter().map(|(name, value)| (name.as_str(), encode_node_utf8(value))));
     }
 }
 
 /// `execSync(command)`: `/bin/sh -c`, ten-second timeout, stdout only.
-fn execute_with_default_shell(command: &JsString) -> Option<JsString> {
+fn execute_with_default_shell(command: &JsString, env: Option<&HashMap<String, JsString>>) -> Option<JsString> {
     #[cfg(windows)]
     let mut process = {
         let mut process = std::process::Command::new("cmd");
@@ -361,6 +362,7 @@ fn execute_with_default_shell(command: &JsString) -> Option<JsString> {
         process.arg("-c").arg(encode_node_utf8(command));
         process
     };
+    apply_scoped_environment(&mut process, env);
     process
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -372,7 +374,10 @@ fn execute_with_default_shell(command: &JsString) -> Option<JsString> {
 
 /// The configured shell (stdin transport writes the command to stdin); `false` when it cannot start.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn execute_with_configured_shell(command: &JsString) -> (bool, Option<JsString>) {
+fn execute_with_configured_shell(
+    command: &JsString,
+    env: Option<&HashMap<String, JsString>>,
+) -> (bool, Option<JsString>) {
     let Ok(config) = get_shell_config(None) else {
         return (false, None);
     };
@@ -383,6 +388,7 @@ fn execute_with_configured_shell(command: &JsString) -> (bool, Option<JsString>)
     if !command_from_stdin {
         process.arg(encode_node_utf8(command));
     }
+    apply_scoped_environment(&mut process, env);
     process
         .stdin(if command_from_stdin {
             std::process::Stdio::piped()

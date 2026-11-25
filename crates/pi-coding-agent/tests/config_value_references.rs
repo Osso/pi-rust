@@ -1,4 +1,4 @@
-use pi_coding_agent::core::{get_config_value_env_var_name, get_config_value_env_var_names, is_command_config_value};
+use pi_coding_agent::core::{get_config_value_env_var_names, is_command_config_value};
 use pi_js_compat::js_json::JsString;
 
 fn assert_names(value: &str, expected: &[&str]) {
@@ -14,16 +14,8 @@ fn assert_names(value: &str, expected: &[&str]) {
     }
 }
 
-fn assert_no_single_name(value: &str) {
-    assert_eq!(
-        get_config_value_env_var_name(&JsString::from(value)),
-        None,
-        "unexpected single reference for {value:?}"
-    );
-}
-
 #[test]
-fn exact_single_references_return_borrowed_name_and_one_name_list() {
+fn exact_single_references_return_one_name_list() {
     let cases = [
         ("$TOKEN", "TOKEN"),
         ("${TOKEN}", "TOKEN"),
@@ -33,31 +25,8 @@ fn exact_single_references_return_borrowed_name_and_one_name_list() {
     ];
 
     for (value, expected_name) in cases {
-        assert_eq!(
-            get_config_value_env_var_name(&JsString::from(value)),
-            Some(expected_name.to_owned())
-        );
         assert_names(value, &[expected_name]);
         assert!(!is_command_config_value(&JsString::from(value)));
-    }
-}
-
-#[test]
-fn single_name_helper_requires_the_entire_value_to_be_one_reference() {
-    let cases = [
-        "literal",
-        "prefix $TOKEN",
-        "$TOKEN suffix",
-        "$A$B",
-        "$A$A",
-        "$$TOKEN",
-        "$!TOKEN",
-        "${1A}",
-        "!echo $TOKEN",
-    ];
-
-    for value in cases {
-        assert_no_single_name(value);
     }
 }
 
@@ -138,7 +107,6 @@ fn leading_exclamation_takes_command_precedence_over_templates() {
             "expected command: {value:?}"
         );
         assert_names(value, &[]);
-        assert_no_single_name(value);
     }
 
     for value in ["$!echo", "x!", ""] {
@@ -153,7 +121,6 @@ fn leading_exclamation_takes_command_precedence_over_templates() {
 fn empty_lone_and_unrecognized_dollars_have_no_references() {
     for value in ["", "$", "$-", "$9"] {
         assert_names(value, &[]);
-        assert_no_single_name(value);
         assert!(!is_command_config_value(&JsString::from(value)));
     }
 }
