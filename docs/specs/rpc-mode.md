@@ -6,16 +6,17 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 
 ### Commands and input
 - [x] Emit command responses and original session events, retain raw UTF-16 values, and use the approved fixed native AssistantMessage order. Existing actual-source command-matrix, raw-id, continuation, compaction-failure and callable-status tests cover their named paths.
-- [x] Execute RPC `bash` directly, without the old-only `user_bash` extension hook.
+- [x] Start stdin reading before the first extension bind. Route `extension_ui_response` lines during startup, queue other lines until binding finishes, and cancel pending dialogs if stdin ends before startup completes.
+- [x] Route RPC `bash` through `user_bash`. Record a handler-supplied result, pass handler-supplied operations to local execution, and do not fall back when a handler throws or returns an invalid result.
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
 - [x] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
-- [x] Remove subscriptions from their original owner when rebinding; preserve unrelated replacement-session observers.
-- [x] Register signal listeners before startup can proceed; a first-turn SIGTERM/SIGHUP disposes and exits normally with143/129.
-- [x] Match signal/default-handler exit behavior during pending disposal; keep the receiver responsive for repeated signals and skip duplicate child cleanup.
+- [x] On every rebind, write unreported runtime diagnostics to stderr and subscribe to session and agent events before extension binding. Remove subscriptions from their original owner; preserve unrelated replacement-session observers.
+- [x] Use shared `shutdownSignals()` and `signalExitCode()`: POSIX SIGINT/TERM/HUP exit 130/143/129; Windows uses SIGINT/TERM. The first signal kills tracked detached children and starts shutdown. A repeated signal exits immediately with its own code.
+- [x] Keep the input reader active during startup dialogs. On shutdown, detach input and skip stdout flush after SIGINT/SIGTERM; other shutdown paths flush stdout.
 - [x] Forward the `agent_settled` session event unchanged as one JSONL event with its exact `aborted` value.
 
 ### Extension UI
@@ -29,18 +30,19 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 
 ## Implementation inventory
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: RPC lifecycle, commands, extension UI and output.
-- `crates/pi-coding-agent/src/modes/rpc/jsonl.rs`: input framing and serialization authority.
-- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/input.rs`: literal server ingress and approved per-field core boundary checks.
+- `crates/pi-coding-agent/src/modes/rpc/jsonl.rs`: input framing, serialization authority, and startup-input EOF notification.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/input.rs`: startup input queue/dialog routing, RPC Bash routing, literal command ingress, and approved per-field core boundary checks.
 - `crates/pi-coding-agent-base/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. New re-pin cases await the integration gate.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: dialog behavior tests.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 
 ## Known gaps (current cycle)
 - Approved deep-core/image/return-field representability gaps and runtime timer-warning gap are listed per field in [traceability](../porting/traceability/rpc-mode.md); no silent coercion or drop.
-- Whole-module behavior proof: 29 actual-source/native process cases and 9 owned unit/surface/ordered-process cases. Checkpoint gates are recorded separately.
+- Rust signal registration remains Unix-only; Windows signal parity is not proven.
+- Whole-module behavior proof: the 29 actual-source/native process cases and 9 owned unit/surface/ordered-process cases are the prior checkpoint. Current re-pin tests and integration gates remain open.
 
 ## Out of scope
 - The 2026-10-24 RPC ingress ruling supersedes a blanket typed-command parsing exclusion: apply a simple first-core JS conversion where defined; otherwise reject deep wrong-typed core inputs explicitly and list every affected field as an approved gap in traceability. RPC-local operations remain exact for all JSON values.

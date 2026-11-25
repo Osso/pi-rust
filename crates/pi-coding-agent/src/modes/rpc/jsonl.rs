@@ -147,15 +147,25 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     F: FnMut(String) -> Result<(), CallbackError> + Send + 'static,
 {
+    attach_jsonl_line_reader_with_end(stream, on_line, || {})
+}
+
+pub(super) fn attach_jsonl_line_reader_with_end<R, F, E>(stream: R, on_line: F, on_end: E) -> JsonlLineReader
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    F: FnMut(String) -> Result<(), CallbackError> + Send + 'static,
+    E: FnOnce() + Send + 'static,
+{
     let detached = Arc::new(AtomicBool::new(false));
-    let task = tokio::spawn(read_lines(stream, on_line, Arc::clone(&detached)));
+    let task = tokio::spawn(read_lines(stream, on_line, on_end, Arc::clone(&detached)));
     JsonlLineReader { detached, task }
 }
 
-async fn read_lines<R, F>(mut stream: R, mut on_line: F, detached: Arc<AtomicBool>) -> io::Result<()>
+async fn read_lines<R, F, E>(mut stream: R, mut on_line: F, on_end: E, detached: Arc<AtomicBool>) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     F: FnMut(String) -> Result<(), CallbackError>,
+    E: FnOnce(),
 {
     let mut decoder = JsonlLineDecoder::new();
     let mut chunk = vec![0; READ_CHUNK_BYTES];
@@ -180,6 +190,7 @@ where
             on_line(line).unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
         }
         if length == 0 {
+            on_end();
             return Ok(());
         }
     }

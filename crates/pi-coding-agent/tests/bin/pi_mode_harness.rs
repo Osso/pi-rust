@@ -18,8 +18,8 @@ use pi_ai::providers::faux::{
 };
 use pi_ai::types::StopReason;
 use pi_coding_agent::core::agent_session_runtime::{
-    AgentSessionRuntime, CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeOptions,
-    CreateAgentSessionRuntimeResult,
+    AgentSessionRuntime, AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory,
+    CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult,
 };
 use pi_coding_agent::core::agent_session_services::{
     CreateAgentSessionFromServicesOptions, CreateAgentSessionServicesOptions, create_agent_session_from_services,
@@ -91,6 +91,14 @@ fn env(name: &str) -> String {
 
 fn optional_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn runtime_diagnostics_from_env(name: &str) -> Vec<AgentSessionRuntimeDiagnostic> {
+    let Some(encoded) = optional_env(name) else {
+        return Vec::new();
+    };
+    let value = parse_lossless(&encoded).expect("runtime diagnostics fixture JSON");
+    pi_js_compat::js_json::from_value(&value).expect("runtime diagnostics fixture shape")
 }
 
 fn parse_json_array(text: &str) -> Vec<JsValue> {
@@ -465,13 +473,19 @@ async fn build_runtime(
             Ok(CreateAgentSessionRuntimeResult {
                 session,
                 services,
-                diagnostics: Vec::new(),
+                diagnostics: runtime_diagnostics_from_env("PI_HARNESS_REPLACEMENT_DIAGNOSTICS"),
                 model_fallback_message: None,
             })
         })
     });
 
-    AgentSessionRuntime::new(session, services, factory, Vec::new(), None)
+    AgentSessionRuntime::new(
+        session,
+        services,
+        factory,
+        runtime_diagnostics_from_env("PI_HARNESS_RUNTIME_DIAGNOSTICS"),
+        None,
+    )
 }
 
 async fn run_main_fixture(handle: &FauxProviderHandle) -> i32 {

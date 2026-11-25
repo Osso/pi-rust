@@ -1,6 +1,6 @@
 # rpc-mode traceability
 
-Current whole-module checkpoint: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 GREEN; approved gaps are enumerated per field below. Earlier prerequisite/baseline notes are historical, not completion evidence.
+Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Native stdin pause boundary (2026-10-24)
 
@@ -34,7 +34,7 @@ dialog broker.
 | `notify`, `setStatus`, `setWidget`, `setTitle`, `setEditorText`, `pasteToEditor` | Fire-and-forget requests with a fresh uuid | `RpcUiContext`; request shapes come from `rpc_types` (differentially covered by `rpc_types.rs`) |
 | `requestRender`, working/editor/footer/theme/autocomplete/custom no-ops | No output | trait defaults; `set_theme` returns `Theme switching not supported in RPC mode` (unit test) |
 | `setRebindSession` + `rebindSession` | Bind UI context, mode `rpc`, control DB path, command-context actions, shutdown handler, `onError`; resubscribe | `set_rebind_session`, `rebind_session`; differential exercises rebind through `fork`/`clone`/`new_session` |
-| `registerSignalHandlers` :390–407 | Install synchronously; `SIGTERM` → shutdown(143, SIGTERM), `SIGHUP` → shutdown(129, SIGHUP) | `register_signal_handlers`; `rpc_signal_sigterm_at_first_startup_turn_disposes_and_exits_143` and `rpc_signal_sighup_at_first_startup_turn_disposes_and_exits_129` actual-source/native process RED: native died by OS signal without disposal; source disposed and exited normally. `rpc-mode-startup-signal-red.log`; GREEN2/2 at38ca42f9 in `rpc-mode-startup-signal-green.log` |
+| `registerSignalHandlers` (historical 4f lines390–407) | `SIGTERM` → shutdown143; POSIX `SIGHUP` → shutdown129 | Historical process proof only; the 258073c32 signal set and repeated-signal behavior are recorded in the re-pin section below. |
 | `prompt` | Emit the success response from the preflight callback, otherwise the error; never block the input loop | `start_prompt` on the local set; differential prompt response + events |
 | `steer`, `follow_up`, `abort`, `interrupt`, `abort_retry`, `abort_bash` | Send-only or queued interrupt. Frozen RPC `interrupt` calls the session method with an empty message, so the session owns queue capture. | `input::dispatch_prompting` passes an empty message to `AgentSession::interrupt` without draining queues first. `differential_rpc_mode::rpc_interrupt_preserves_queued_images_like_frozen` passes 1/1; it checks normalized abort/replacement events, exact user content, images, RPC source, and normalized provider message histories. |
 | `new_session`, `switch_session`, `fork`, `clone` | Runtime transition, rebind when not cancelled, exact data shapes | `handle_command`; differential (fork/clone/new_session) |
@@ -43,7 +43,7 @@ dialog broker.
 | `set_thinking_level`, `cycle_thinking_level` | `null` data when cycling is unsupported | `handle_command`; differential |
 | `set_steering_mode`, `set_follow_up_mode` | Persisted queue modes | `handle_command`; differential |
 | `compact`, `set_auto_compaction`, `set_auto_retry` | Compaction result / settings writes; manual-compaction failures surface as an error response | `handle_command`; differential scenario `rpc_mode_reports_manual_compaction_failures` |
-| `bash` :584–589 | Call `executeBash` directly; no `user_bash` hook | `input::dispatch_operation`; `rpc_audit_bash_does_not_emit_the_old_only_user_bash_hook` actual-source/native process RED before correction; GREEN at557de237 |
+| `bash` :584–589 (historical 4f) | Call `executeBash` directly; no `user_bash` hook | This was the old-pin behavior only. The 258073c32 source adds `runRpcBash`; current behavior is specified and mapped below. |
 | `get_session_stats`, `export_html`, `get_entries`, `get_tree`, `get_last_assistant_text`, `get_messages`, `get_commands`, `get_fork_messages`, `set_session_name` | Exact data shapes; `leafId: null` for empty sessions; `text` omitted when absent; `Entry not found: <id>`; `Session name cannot be empty` | `handle_command`; differential |
 | `handleInputLine` parse failure | `Failed to parse command: <V8 message>` | `js_json::parse`; differential malformed line |
 | `handleInputLine` unknown command | Echo the raw JSON tag/id and JS String error subject; ToPrimitive throws enter the command catch | `input::handle_command` and raw wire response; `rpc_external_unknown_command_echoes_original_json_values`, raw UTF16 and raw id tests |
@@ -188,3 +188,19 @@ Final process integration first ran29 cases concurrently:19 passed and10 native 
 ## Historical intermittent observation timeout (acceptance 2026-10-26)
 
 The one-off frozen RPC observation failure (empty source stderr, before import) is a deadline artifact: 19/20 exact-test runs sharing one CPU (`taskset -c 0`) fail identically at the 20 s deadline, while 40/40 ordinary runs pass. It falls under the accepted scheduling/timing gap category; no product change. Evidence: /tmp/accept-intermittents/REPORT.md.
+
+## Re-pin 258073c32 — active
+
+**VERIFIED (pinned source and stored diffs):** `rpc-input.ts:6–41` starts reading before initial binding, routes startup `extension_ui_response` lines, queues other lines until `start`, and cancels pending dialogs on EOF before startup completes. `rpc-mode.ts:328–345` reports unreported diagnostics to stderr and subscribes before binding; `:382–400` uses shared shutdown signal helpers and exits immediately on a repeated signal; `:598–601` routes Bash through `runRpcBash` (`rpc-bash.ts:6–23`), which records handler results or supplies handler operations to local execution and does not fall back after handler failure.
+
+**VERIFIED (Rust source after this re-pin edit):** `StartupInput` attaches before `rebind_session`, routes dialog responses, queues other lines, cancels pending dialogs at startup EOF, and flushes queued input after binding. RPC rebind now drains diagnostics to stderr and installs session/agent observers before extension binding. `run_rpc_bash` emits `user_bash`, records valid replacement results, passes operations through `execute_bash`, and propagates handler failures. RPC signals now use shared signal names/codes and a second signal exits immediately; SIGINT and SIGTERM skip stdout flush as frozen.
+
+**UNVERIFIED:** new process tests cover startup dialog reply plus queued command, startup EOF cancellation, diagnostic de-duplication across rebinds, Bash result/operations/error/invalid-result paths, SIGINT, and repeated-signal exit. Parent deferred post-merge verification to the integration gate, so none of these new cases have run. TypeScript oracle execution on this host remains `UNVERIFIED-host` (Node v26.13.0, required v26.11.1). Rust signal registration remains Unix-only; Windows signal parity is not claimed.
+
+## Re-pin 258073c32 — active
+
+**VERIFIED (pinned source and stored diffs):** `rpc-input.ts:6–41` starts reading before initial binding, routes startup `extension_ui_response` lines, queues other lines until `start`, and cancels pending dialogs on EOF before startup completes. `rpc-mode.ts:328–345` reports unreported diagnostics to stderr and subscribes before binding; `:382–400` uses shared shutdown signal helpers and exits immediately on a repeated signal; `:598–601` routes Bash through `runRpcBash` (`rpc-bash.ts:6–23`), which records handler results or supplies handler operations to local execution and does not fall back after handler failure.
+
+**VERIFIED (Rust source after this re-pin edit):** `StartupInput` attaches before `rebind_session`, routes dialog responses, queues other lines, cancels pending dialogs at startup EOF, and flushes queued input after binding. RPC rebind now drains diagnostics to stderr and installs session/agent observers before extension binding. `run_rpc_bash` emits `user_bash`, records valid replacement results, passes operations through `execute_bash`, and propagates handler failures. RPC signals now use shared signal names/codes and a second signal exits immediately; SIGINT and SIGTERM skip stdout flush as frozen.
+
+**UNVERIFIED:** added process tests cover startup dialog response plus queued command, startup EOF cancellation, initial/replacement diagnostic de-duplication, Bash result/operations/error/invalid-result paths, SIGINT, and repeated-signal exit. Parent deferred post-merge verification to the integration gate, so none of those new cases have run. TypeScript oracle execution on this host remains `UNVERIFIED-host` (Node v26.13.0, required v26.11.1). Windows signal handling remains unimplemented in Rust and is not claimed.

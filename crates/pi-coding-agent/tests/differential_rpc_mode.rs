@@ -401,19 +401,101 @@ fn rpc_audit_rebinding_preserves_replacement_observers() {
 }
 
 #[test]
-fn rpc_audit_bash_does_not_emit_the_old_only_user_bash_hook() {
+fn rpc_bash_emits_user_bash_before_local_execution() {
     let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"bashHook":true}"#)]);
-    let (source, native) = session.command(json!({"id":"bash","type":"bash","command":"printf hello"}));
+    let (source, native) =
+        session.command(json!({"id":"bash","type":"bash","command":"printf hello","excludeFromContext":true}));
     session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&native).unwrap();
+    assert_eq!(response["data"]["output"], "hello");
+    for runtime in ["ts", "rust"] {
+        let hook = std::fs::read_to_string(root.path().join(runtime).join("state/bash-hook.jsonl")).unwrap();
+        let event: Value = serde_json::from_str(hook.lines().next().unwrap()).unwrap();
+        assert_eq!(event["command"], "printf hello");
+        assert_eq!(event["excludeFromContext"], true);
+        assert_eq!(event["cwd"], root.path().join("cwd").display().to_string());
+    }
     let (_, source_code, source_error) = session.ts.finish();
     let (_, native_code, native_error) = session.rust.finish();
     assert_eq!(source_code, native_code);
     assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_bash_returns_and_records_an_extension_result_without_local_execution() {
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"bashHookResult":true}"#)]);
+    let (source, native) = session.command(json!({"id":"bash-result","type":"bash","command":"printf local"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&native).unwrap();
+    assert_eq!(response["data"]["output"], "handled output");
+    assert_eq!(response["data"]["exitCode"], 17);
+    let (source, native) = session.command(json!({"id":"messages","type":"get_messages"}));
+    session.assert_same(&source, &native);
+    let messages: Value = serde_json::from_str(&native).unwrap();
+    assert!(messages["data"]["messages"].as_array().unwrap().iter().any(|message| {
+        message["role"] == "bashExecution"
+            && message["command"] == "printf local"
+            && message["output"] == "handled output"
+    }));
     for runtime in ["ts", "rust"] {
-        assert!(
-            !root.path().join(runtime).join("state/bash-hook.jsonl").exists(),
-            "{runtime} emitted user_bash"
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(runtime).join("state/bash-hook.jsonl"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
         );
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_bash_uses_extension_operations_for_local_execution() {
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"bashHookOperations":true}"#)]);
+    let (source, native) = session.command(json!({"id":"bash-operations","type":"bash","command":"printf local"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&native).unwrap();
+    assert_eq!(response["data"]["output"], "operations output\n");
+    assert_eq!(response["data"]["exitCode"], 7);
+    for runtime in ["ts", "rust"] {
+        let report: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.path().join(runtime).join("state/bash-operations.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(report["command"], "printf local");
+        assert_eq!(report["cwd"], root.path().join("cwd").display().to_string());
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_bash_handler_failures_do_not_fall_back_to_local_execution() {
+    for (fixture, expected_error) in [
+        (r#"{"bashHookThrow":true}"#, "rpc bash hook failed"),
+        (r#"{"bashHookInvalid":true}"#, "Invalid user_bash handler result"),
+    ] {
+        let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", fixture)]);
+        let marker = root.path().join("bash-fallback-ran");
+        let command = format!("printf local > {}", marker.display());
+        let (source, native) = session.command(json!({"id":"bash-failure","type":"bash","command":command}));
+        session.assert_same(&source, &native);
+        let response: Value = serde_json::from_str(&native).unwrap();
+        assert_eq!(response["success"], false);
+        assert!(response["error"].as_str().unwrap().contains(expected_error));
+        assert!(
+            !marker.exists(),
+            "failed user_bash handler must not run the local command"
+        );
+        let (_, source_code, source_error) = session.ts.finish();
+        let (_, native_code, native_error) = session.rust.finish();
+        assert_eq!(source_code, native_code);
+        assert_eq!(source_error, native_error);
     }
 }
 
@@ -432,6 +514,34 @@ fn rpc_audit_takes_over_stdout_before_binding_extensions() {
             "{\"takenOver\":true}"
         );
     }
+}
+
+#[test]
+fn rpc_runtime_diagnostics_report_only_unreported_messages_across_rebinds() {
+    let (mut session, _root) = Session::start_with(&[
+        (
+            "PI_HARNESS_RUNTIME_DIAGNOSTICS",
+            r#"[{"type":"error","message":"startup failure"},{"type":"warning","message":"startup warning"},{"type":"warning","message":"startup warning"}]"#,
+        ),
+        (
+            "PI_HARNESS_REPLACEMENT_DIAGNOSTICS",
+            r#"[{"type":"warning","message":"startup warning"},{"type":"info","message":"replacement info"}]"#,
+        ),
+    ]);
+    let (source, native) = session.command(json!({"id":"new-1","type":"new_session"}));
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"new-2","type":"new_session"}));
+    session.assert_same(&source, &native);
+
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+    assert_eq!(
+        source_error,
+        "Error: startup failure\nWarning: startup warning\nreplacement info\n"
+    );
+    assert_eq!(native_error, source_error);
 }
 
 #[test]
@@ -952,6 +1062,11 @@ fn assert_rpc_startup_signal(config: &'static str, code: i32) {
 }
 
 #[test]
+fn rpc_signal_sigint_at_first_startup_turn_disposes_and_exits_130() {
+    assert_rpc_startup_signal(r#"{"earlySignal":"SIGINT"}"#, 130);
+}
+
+#[test]
 fn rpc_signal_sigterm_at_first_startup_turn_disposes_and_exits_143() {
     assert_rpc_startup_signal(r#"{"earlySignal":"SIGTERM"}"#, 143);
 }
@@ -992,8 +1107,13 @@ fn assert_rpc_pending_disposal_signal(signal: rustix::process::Signal, expected_
 }
 
 #[test]
-fn rpc_signal_other_listener_is_removed_before_pending_disposal() {
+fn rpc_signal_second_hangup_exits_129_while_disposal_is_pending() {
     assert_rpc_pending_disposal_signal(rustix::process::Signal::HUP, 129);
+}
+
+#[test]
+fn rpc_signal_second_sigint_exits_130_while_disposal_is_pending() {
+    assert_rpc_pending_disposal_signal(rustix::process::Signal::INT, 130);
 }
 
 #[test]
@@ -1362,6 +1482,65 @@ fn rpc_mode_routes_extension_ui_dialogs() {
 fn ui_request_id(line: &str) -> String {
     let value: Value = serde_json::from_str(line).expect("ui request json");
     value["id"].as_str().expect("ui request id").to_owned()
+}
+
+#[test]
+fn rpc_startup_input_routes_dialog_replies_and_queues_commands_until_binding_finishes() {
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"startupDialog":true}"#)]);
+    let source_request = session
+        .ts
+        .wait_for(|line| line.contains("\"type\":\"extension_ui_request\""));
+    let native_request = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"extension_ui_request\""));
+    session.assert_same(&source_request, &native_request);
+
+    session.send_both(r#"{"id":"queued-state","type":"get_state"}"#);
+    session
+        .ts
+        .send(&json!({"type":"extension_ui_response","id":ui_request_id(&source_request),"value":"two"}).to_string());
+    session
+        .rust
+        .send(&json!({"type":"extension_ui_response","id":ui_request_id(&native_request),"value":"two"}).to_string());
+    let (source, native) = session.response("queued-state");
+    session.assert_same(&source, &native);
+
+    for runtime in ["ts", "rust"] {
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(runtime).join("state/startup-dialog.json")).unwrap(),
+            r#"{"value":"two"}"#
+        );
+    }
+    let normalizer = session.normalizer.clone();
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(normalizer.normalize(&source_error), normalizer.normalize(&native_error));
+}
+
+#[test]
+fn rpc_startup_eof_cancels_pending_dialogs_and_shuts_down() {
+    let (session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"startupDialog":true}"#)]);
+    let source_request = session
+        .ts
+        .wait_for(|line| line.contains("\"type\":\"extension_ui_request\""));
+    let native_request = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"extension_ui_request\""));
+    session.assert_same(&source_request, &native_request);
+
+    let normalizer = session.normalizer.clone();
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, 0, "{source_error}");
+    assert_eq!(native_code, source_code, "{native_error}");
+    assert_eq!(normalizer.normalize(&source_error), normalizer.normalize(&native_error));
+    for runtime in ["ts", "rust"] {
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(runtime).join("state/startup-dialog.json")).unwrap(),
+            r#"{"value":null}"#
+        );
+    }
 }
 
 #[test]

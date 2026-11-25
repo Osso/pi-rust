@@ -10,6 +10,114 @@ fn type_error(message: impl Into<JsString>) -> CallbackError {
     NativeNodeError::from_constructor(NativeErrorClass::TypeError, message.into()).into()
 }
 
+enum StartupInputPhase {
+    Starting {
+        queued_lines: Vec<String>,
+        input_ended: bool,
+        sender: tokio::sync::mpsc::UnboundedSender<String>,
+    },
+    Running(tokio::sync::mpsc::UnboundedSender<String>),
+    Ended,
+}
+
+pub(super) struct StartupInput {
+    dialogs: DialogBroker,
+    phase: Mutex<StartupInputPhase>,
+}
+
+impl StartupInput {
+    pub(super) fn new(dialogs: DialogBroker, sender: tokio::sync::mpsc::UnboundedSender<String>) -> Self {
+        Self {
+            dialogs,
+            phase: Mutex::new(StartupInputPhase::Starting {
+                queued_lines: Vec::new(),
+                input_ended: false,
+                sender,
+            }),
+        }
+    }
+
+    pub(super) fn receive_line(&self, line: String) -> Result<(), CallbackError> {
+        if let Ok(response) = js_json::parse_lossless(&line)
+            && response.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into())
+        {
+            self.dialogs.resolve(response);
+            return Ok(());
+        }
+
+        match &mut *lock(&self.phase) {
+            StartupInputPhase::Starting { queued_lines, .. } => queued_lines.push(line),
+            StartupInputPhase::Running(sender) => sender
+                .send(line)
+                .map_err(|_| CallbackError::new("RPC input receiver closed"))?,
+            StartupInputPhase::Ended => return Err(CallbackError::new("RPC input received after EOF")),
+        }
+        Ok(())
+    }
+
+    pub(super) fn end(&self) {
+        let cancel_dialogs = {
+            let mut phase = lock(&self.phase);
+            match std::mem::replace(&mut *phase, StartupInputPhase::Ended) {
+                StartupInputPhase::Starting {
+                    queued_lines,
+                    input_ended: false,
+                    sender,
+                } => {
+                    *phase = StartupInputPhase::Starting {
+                        queued_lines,
+                        input_ended: true,
+                        sender,
+                    };
+                    true
+                }
+                StartupInputPhase::Starting {
+                    queued_lines,
+                    input_ended: true,
+                    sender,
+                } => {
+                    *phase = StartupInputPhase::Starting {
+                        queued_lines,
+                        input_ended: true,
+                        sender,
+                    };
+                    false
+                }
+                StartupInputPhase::Running(_) | StartupInputPhase::Ended => false,
+            }
+        };
+        if cancel_dialogs {
+            self.dialogs.cancel_all();
+        }
+    }
+
+    pub(super) fn start(&self) -> Result<(), CallbackError> {
+        let mut phase = lock(&self.phase);
+        match std::mem::replace(&mut *phase, StartupInputPhase::Ended) {
+            StartupInputPhase::Starting {
+                queued_lines,
+                input_ended,
+                sender,
+            } => {
+                for line in queued_lines {
+                    sender
+                        .send(line)
+                        .map_err(|_| CallbackError::new("RPC input receiver closed during startup"))?;
+                }
+                if !input_ended {
+                    *phase = StartupInputPhase::Running(sender);
+                }
+                Ok(())
+            }
+            StartupInputPhase::Running(sender) => {
+                *phase = StartupInputPhase::Running(sender);
+                Err(CallbackError::new("RPC startup input already started"))
+            }
+            StartupInputPhase::Ended => Err(CallbackError::new("RPC startup input already ended")),
+        }
+    }
+}
+
 pub(super) fn property<'a>(value: &'a JsValue, key: &str) -> Result<Option<&'a JsValue>, CallbackError> {
     if value == &JsValue::Null {
         return Err(type_error(format!("Cannot read properties of null (reading '{key}')")));
@@ -393,6 +501,53 @@ fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Re
     Ok(None)
 }
 
+async fn run_rpc_bash(
+    session: &AgentSession,
+    command: &JsString,
+    exclude_from_context: Option<bool>,
+) -> Result<crate::core::bash_executor::BashResult, CallbackError> {
+    let event = crate::core::extensions::types::UserBashEvent {
+        command: command.clone(),
+        exclude_from_context: exclude_from_context.unwrap_or(false),
+        cwd: session.session_manager().get_cwd(),
+    };
+    let event_result = session
+        .extension_runner()
+        .emit_user_bash(&event)
+        .await
+        .map_err(CallbackError::from)?;
+    if let Some(event_result) = event_result {
+        if let Some(result) = event_result.result {
+            let result = js_json::from_value(&result).map_err(|_| type_error("Invalid user_bash result"))?;
+            session.record_bash_result(command, &result, exclude_from_context);
+            return Ok(result);
+        }
+        return session
+            .execute_bash(
+                command,
+                None,
+                ExecuteBashOptions {
+                    exclude_from_context,
+                    operations: event_result.operations,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(CallbackError::from);
+    }
+    session
+        .execute_bash(
+            command,
+            None,
+            ExecuteBashOptions {
+                exclude_from_context,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(CallbackError::from)
+}
+
 async fn dispatch_operation(
     session: &AgentSession,
     command: &JsValue,
@@ -408,16 +563,7 @@ async fn dispatch_operation(
             let text = core_field(command, "command", "bash.command", "a string")?;
             let exclude_from_context =
                 optional_core_field(command, "excludeFromContext", "bash.excludeFromContext", "a boolean")?;
-            let result = session
-                .execute_bash(
-                    &text,
-                    None,
-                    ExecuteBashOptions {
-                        exclude_from_context,
-                        ..Default::default()
-                    },
-                )
-                .await?;
+            let result = run_rpc_bash(session, &text, exclude_from_context).await?;
             Ok(Some(js_json::to_value(&result).expect("bash must serialize")))
         }
         "abort_retry" => {

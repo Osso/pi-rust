@@ -1,10 +1,11 @@
 use pi_ai::request::{BoxFuture, CallbackError};
-use pi_coding_agent::core::extensions::types::{ExtensionContext, ExtensionMode, HandlerError};
+use pi_coding_agent::core::extensions::types::{ExtensionContext, ExtensionMode, HandlerError, UserBashEventResult};
 use pi_coding_agent::core::extensions::{
     ExtensionFactory, LoadExtensionsResult, create_extension_runtime, load_extension_from_factory,
 };
 use pi_coding_agent::core::footer_data_provider::ExtensionStatus;
 use pi_coding_agent::core::resource_loader::{ResourceLoader, StaticResourceLoader};
+use pi_coding_agent::core::tools::bash::{BashExecOptions, BashExecResult, BashOperationError, BashOperations};
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
@@ -17,6 +18,11 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let config = parse_lossless(encoded).unwrap();
     let mode = config.get("status").and_then(JsValue::as_string).cloned();
     let bash_hook = config.get("bashHook").and_then(JsValue::as_bool) == Some(true);
+    let bash_hook_result = config.get("bashHookResult").and_then(JsValue::as_bool) == Some(true);
+    let bash_hook_operations = config.get("bashHookOperations").and_then(JsValue::as_bool) == Some(true);
+    let bash_hook_throw = config.get("bashHookThrow").and_then(JsValue::as_bool) == Some(true);
+    let bash_hook_invalid = config.get("bashHookInvalid").and_then(JsValue::as_bool) == Some(true);
+    let startup_dialog = config.get("startupDialog").and_then(JsValue::as_bool) == Some(true);
     let images_probe = config.get("imagesProbe").and_then(JsValue::as_bool) == Some(true);
     let stdout_probe = config.get("stdoutProbe").and_then(JsValue::as_bool) == Some(true);
     let pending_shutdown = config.get("pendingShutdown").and_then(JsValue::as_bool) == Some(true);
@@ -29,6 +35,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
         .get("earlySignal")
         .and_then(JsValue::as_string)
         .map(|signal| match signal {
+            signal if signal == "SIGINT" => rustix::process::Signal::INT,
             signal if signal == "SIGTERM" => rustix::process::Signal::TERM,
             signal if signal == "SIGHUP" => rustix::process::Signal::HUP,
             _ => panic!("unsupported fixture signal"),
@@ -192,15 +199,12 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
             })
             .unwrap();
         }
-        if bash_hook {
+        if bash_hook || bash_hook_result || bash_hook_operations || bash_hook_throw || bash_hook_invalid {
             let root = root.clone();
             api.on_user_bash(
-                move |_: pi_coding_agent::core::extensions::types::UserBashEvent,
+                move |event: pi_coding_agent::core::extensions::types::UserBashEvent,
                       _: ExtensionContext|
-                      -> BoxFuture<
-                    'static,
-                    Result<Option<pi_coding_agent::core::extensions::types::UserBashEventResult>, HandlerError>,
-                > {
+                      -> BoxFuture<'static, Result<Option<UserBashEventResult>, HandlerError>> {
                     let root = root.clone();
                     Box::pin(async move {
                         let mut log = std::fs::OpenOptions::new()
@@ -208,7 +212,37 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                             .append(true)
                             .open(root.join("bash-hook.jsonl"))
                             .unwrap();
-                        writeln!(log, "called").unwrap();
+                        let event = pi_js_compat::js_json!({
+                            "command":event.command,
+                            "excludeFromContext":event.exclude_from_context,
+                            "cwd":event.cwd,
+                        });
+                        writeln!(log, "{}", stringify_lossless(&event)).unwrap();
+                        if bash_hook_throw {
+                            return Err(HandlerError::new("rpc bash hook failed"));
+                        }
+                        if bash_hook_invalid {
+                            return Ok(Some(UserBashEventResult {
+                                operations: None,
+                                result: Some(pi_js_compat::js_json!({
+                                    "output":17,"exitCode":0,"cancelled":false,"truncated":false
+                                })),
+                            }));
+                        }
+                        if bash_hook_result {
+                            return Ok(Some(UserBashEventResult {
+                                operations: None,
+                                result: Some(pi_js_compat::js_json!({
+                                    "output":"handled output","exitCode":17,"cancelled":false,"truncated":false
+                                })),
+                            }));
+                        }
+                        if bash_hook_operations {
+                            return Ok(Some(UserBashEventResult {
+                                operations: Some(Arc::new(RpcFixtureBashOperations { root: root.clone() })),
+                                result: None,
+                            }));
+                        }
                         Ok(None)
                     })
                 },
@@ -233,6 +267,15 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                     if stdout_probe {
                         let probe = pi_js_compat::js_json!({"takenOver":pi_coding_agent::core::output_guard::is_stdout_taken_over()});
                         std::fs::write(root.join("stdout-probe.json"), stringify_lossless(&probe)).unwrap();
+                    }
+                    if startup_dialog {
+                        let selected = context
+                            .ui()?
+                            .select(&"startup select".into(), &["one".into(), "two".into()], None)
+                            .await
+                            .map_err(HandlerError::from)?;
+                        let report = pi_js_compat::js_json!({"value":selected});
+                        std::fs::write(root.join("startup-dialog.json"), stringify_lossless(&report)).unwrap();
                     }
                     let Some(mode) = mode else { return Ok(None); };
                     let calls_root = root.clone();
@@ -295,6 +338,29 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
         }),
         ..Default::default()
     })
+}
+
+struct RpcFixtureBashOperations {
+    root: PathBuf,
+}
+
+impl BashOperations for RpcFixtureBashOperations {
+    fn exec<'a>(
+        &'a self,
+        command: &'a JsString,
+        cwd: &'a JsString,
+        options: BashExecOptions,
+    ) -> BoxFuture<'a, Result<BashExecResult, BashOperationError>> {
+        Box::pin(async move {
+            let report = pi_js_compat::js_json!({"command":command,"cwd":cwd});
+            std::fs::write(self.root.join("bash-operations.json"), stringify_lossless(&report)).unwrap();
+            (options.on_data)(b"operations output\n").map_err(|error| BashOperationError::new(error.message))?;
+            Ok(BashExecResult {
+                exit_code: Some(7.0),
+                detached: None,
+            })
+        })
+    }
 }
 
 fn error_value(error: &CallbackError) -> JsValue {
