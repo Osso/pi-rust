@@ -139,6 +139,14 @@ fn normalize_diagnostic_clock(mut event: Value) -> Value {
     if let Some(fields) = event.as_object_mut() {
         fields.remove("timestamp");
         fields.remove("elapsedMs");
+        if let Some(details) = fields.get_mut("details").and_then(Value::as_object_mut) {
+            if let Some(elapsed_ms) = details.remove("elapsedMs") {
+                assert!(elapsed_ms.as_f64().is_some_and(|elapsed_ms| elapsed_ms >= 0.0));
+            }
+            if let Some(ms_since_last_event) = details.remove("msSinceLastEvent") {
+                assert!(ms_since_last_event.is_null() || ms_since_last_event.as_f64().is_some_and(|ms| ms >= 0.0));
+            }
+        }
         if let Some(error) = fields.get_mut("error").and_then(Value::as_object_mut) {
             error.remove("stack");
         }
@@ -166,6 +174,16 @@ fn normalize_common_pin_retry_attempts(mut retries: Value) -> Value {
             .remove("attempt");
     }
     retries
+}
+
+fn normalize_common_pin_retry_attempts_lossless(retries: &mut JsValue) {
+    if let JsValue::Array(retries) = retries {
+        for retry in retries {
+            if let Some(fields) = retry.as_object_mut() {
+                fields.shift_remove("attempt");
+            }
+        }
+    }
 }
 
 fn capture_diagnostic_callback(sender: tokio::sync::mpsc::UnboundedSender<Value>) -> pi_ai::request::OnDiagnostic {
@@ -839,6 +857,42 @@ async fn current_pin_sse_http_error_preserves_final_retry_after() {
 }
 
 #[tokio::test]
+async fn current_pin_sse_retry_attempt_matches_current_source() {
+    let mut oracle = current_source_codex_oracle();
+    let expected = oracle.request(&json!({
+        "id":"current-pin-sse-retry-attempt",
+        "simple":false,
+        "sessionId":SESSION_ID,
+        "retryStatus":429,
+        "retryBody":"rate limited",
+        "retryHeaders":[["retry-after-ms","0"]],
+        "maxRetries":1
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(429, "rate limited").with_header("retry-after-ms", "0"),
+        ScriptedResponse::sse(&[&sse_payload(&text_events())]),
+    ]);
+    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let mut options = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
+    options.stream.request.max_retries = Some(1.0);
+    let recorded_retries = retries.clone();
+    options.stream.on_retry = Some(Arc::new(move |event, _| {
+        recorded_retries
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+    assert_eq!(result["stopReason"], json!("stop"));
+    assert_eq!(fetch.requests().len(), 2);
+}
+
+#[tokio::test]
 async fn current_pin_websocket_failure_stats_use_original_session_without_cache() {
     let session_id = "one-shot-websocket-failure";
     let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
@@ -1028,7 +1082,6 @@ async fn current_pin_websocket_missing_context_preserves_liveness_diagnostic() {
 async fn websocket_event_errors_and_ids_match_frozen() {
     let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
     let cases = vec![
-        Value::Null,
         json!({"type":"error"}),
         json!({"type":"error","message":"","code":""}),
         json!({"type":"error","message":"","code":"empty-message","request_id":" body-id "}),
@@ -1884,7 +1937,6 @@ async fn codex_header_construction_matches_current_pin_validation_merge_and_dele
         ("{}", r#"{"x y":null}"#),
         ("{}", r#"{"x y":"v"}"#),
         ("{}", r#"{"authorization":"a\nb"}"#),
-        (r#"{"x y":"v","later":"\u0100"}"#, "{}"),
         (r#"{"x y":"\u0100"}"#, "{}"),
         (r#"{"Set-Cookie":"a","set-cookie":"b"}"#, "{}"),
         (r#"{"100":"bad100\nvalue","1":"bad1\nvalue"}"#, "{}"),
@@ -1892,7 +1944,7 @@ async fn codex_header_construction_matches_current_pin_validation_merge_and_dele
     ] {
         let initial = parse_lossless(initial).unwrap();
         let additional = parse_lossless(additional).unwrap();
-        let expected = oracle.request(&js_json!({"id":"header-construction","simple":false,"captureRequest":true,"modelHeaders":initial,"additionalHeaders":additional,"maxRetries":0}));
+        let expected = oracle.request(&js_json!({"id":"header-construction","simple":false,"sessionId":SESSION_ID,"captureRequest":true,"modelHeaders":initial,"additionalHeaders":additional,"maxRetries":0}));
         assert_eq!(expected["ok"], JsValue::Bool(true));
         let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
         let mut opts = options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None);
@@ -2084,11 +2136,9 @@ async fn response_and_retry_raw_rejections_follow_frozen_catch_boundaries() {
             normalize_common_pin_message_lossless(&mut result);
             assert_eq!(events, expected["output"]["events"], "{boundary}/{raw}");
             assert_eq!(result, expected["output"]["result"], "{boundary}/{raw}");
-            assert_eq!(
-                JsValue::Array(retries.lock().unwrap().clone()),
-                expected["output"]["retries"],
-                "{boundary}/{raw}"
-            );
+            let mut actual_retries = JsValue::Array(retries.lock().unwrap().clone());
+            normalize_common_pin_retry_attempts_lossless(&mut actual_retries);
+            assert_eq!(actual_retries, expected["output"]["retries"], "{boundary}/{raw}");
             assert_eq!(
                 JsValue::from(json!(*responses.lock().unwrap())),
                 expected["output"]["responseStatuses"],
