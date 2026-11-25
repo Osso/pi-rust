@@ -863,6 +863,10 @@ name = "interactive_crash"
 path = "tests/interactive_crash.rs"
 
 [[test]]
+name = "interactive_tmux_keyboard"
+path = "tests/interactive_tmux_keyboard.rs"
+
+[[test]]
 name = "lossless_modes"
 path = "tests/lossless_modes.rs"
 
