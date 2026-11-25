@@ -1,7 +1,7 @@
 # Orchestrator rpc-process
 
 Source: `packages/orchestrator/src/rpc-process.ts` at the [common pin](../source-lock.json). Rust: `crates/pi-orchestrator/src/rpc_process.rs`.
-Status: **done** (realistic-input user-observable parity). [Q3 proof and native approvals](../orchestrator-proof.md).
+Status: **partial** pending current-pin malformed-frame process proof. Prior-pin proof: [Q3 proof and native approvals](../orchestrator-proof.md).
 
 | Export/branch | Behavioral proof |
 | --- | --- |
@@ -10,7 +10,11 @@ Status: **done** (realistic-input user-observable parity). [Q3 proof and native 
 | setUiRequestHandler/onEvent/onExit and unsubscribes | frozen Set identity, repeated callback deduplication and unsubscribe counts: rpc_process; raw supervisor stream tests |
 | spawn/stdin/exit/dispose | six real spawn failure messages, closed stdin EPIPE, SIGKILL/code errors, disposal pending rejection and fatal→serve cleanup: errors/rpc_process/supervisor |
 
-Duplicate in-flight IDs intentionally keep the overwritten original resolver pending through disposal; orphan senders release only with instance lifetime. Malformed child JSON propagates to serve fatal cleanup without an invented immediate rejection. Both preserve parent-approved frozen behavior.
+Duplicate in-flight IDs intentionally keep the overwritten original resolver pending through disposal; orphan senders release only with instance lifetime.
+
+## Re-pin audit — 258073c32
+
+The pinned source now ignores malformed JSON and parsed non-object/array child frames. Native dispatch is updated to ignore these frames and continue reading. The source-paired real-child test and full-row proof are pending; do not mark this row done until they pass.
 
 Proof is bounded to the listed representable runtime/serialization cases; no exhaustive platform or mutation-coverage percentage is claimed.
 

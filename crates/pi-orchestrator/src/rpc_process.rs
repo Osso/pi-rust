@@ -1,5 +1,5 @@
 //! Native child-process transport for the frozen orchestrator RPC wrapper.
-use crate::ipc::protocol::{encode_message, parse_response_line};
+use crate::ipc::protocol::encode_message;
 use indexmap::IndexMap;
 use pi_js_compat::{
     js_format,
@@ -281,14 +281,19 @@ async fn read_stdout(inner: &Inner, mut stdout: tokio::process::ChildStdout) -> 
         for line in decoder.push_bytes(&chunk[..count]) {
             let line = pi_js_compat::string::js_trim(&line);
             if !line.is_empty() {
-                dispatch_line(inner, &JsString::from(line))?;
+                dispatch_line(inner, &JsString::from(line));
             }
         }
     }
 }
 
-fn dispatch_line(inner: &Inner, line: &JsString) -> Result<(), JsString> {
-    let value = parse_response_line(line)?;
+fn dispatch_line(inner: &Inner, line: &JsString) {
+    let Ok(value) = pi_js_compat::js_json::parse_lossless(line.clone()) else {
+        return;
+    };
+    if !value.is_object() {
+        return;
+    }
     let listeners = {
         let mut state = inner.state.lock().unwrap();
         match value["type"].as_string() {
@@ -304,14 +309,13 @@ fn dispatch_line(inner: &Inner, line: &JsString) -> Result<(), JsString> {
             _ => {
                 drop(state);
                 notify_events(inner, &value);
-                return Ok(());
+                return;
             }
         }
     };
     for listener in listeners {
         listener(value.clone());
     }
-    Ok(())
 }
 fn next_listener<T: Clone>(listeners: &IndexMap<usize, T>, previous: Option<usize>) -> Option<(usize, T)> {
     listeners
