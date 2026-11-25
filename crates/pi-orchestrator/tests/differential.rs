@@ -38,9 +38,9 @@ fn frozen_protocol_storage_bidirectional_file_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let messages = json!([{"type":"spawn","cwd":"/tmp/中","label":"a\nb"},{"type":"rpc","instanceId":"i","command":{"type":"get_state","id":"r"}},{"type":"rpc_ready","ok":true},{"type":"response","success":false,"command":"prompt","error":"denied"},{"2":2,"1":1,"n":1.0}]);
     let machine = json!({"id":"machine","createdAt":"2026-10-21T00:00:00.000Z","label":"é"});
-    let replacement = json!({"id":"a","status":"error","extension":{"7":7,"2":2}});
+    let replacement = json!({"id":"a","status":"error","cwd":"/tmp/a","createdAt":"2026-10-21T00:00:00.000Z","extension":{"7":7,"2":2}});
     let expected = oracle(
-        json!({"op":"foundation","messages":messages,"machine":machine,"instances":[{"id":"a","status":"online"},{"id":"b","status":"stopped"}],"replacement":replacement,"removeId":"b"}),
+        json!({"op":"foundation","messages":messages,"machine":machine,"instances":[{"id":"a","status":"online","cwd":"/tmp/a","createdAt":"2026-10-21T00:00:00.000Z"},{"id":"b","status":"stopped","cwd":"/tmp/b","createdAt":"2026-10-21T00:00:00.000Z"}],"replacement":replacement,"removeId":"b"}),
         dir.path(),
     );
     let store = Storage(JsString::from(

@@ -53,18 +53,16 @@ fn storage_upsert_keeps_order_and_remove_preserves_other_records() {
         (d.path().join("data")).to_str().expect("utf-8 test path"),
     ));
     assert!(s.load_instances().unwrap().is_empty());
-    s.upsert_instance(json!({"id":"a","status":"online"})).unwrap();
-    s.upsert_instance(json!({"id":"b","status":"starting"})).unwrap();
-    s.upsert_instance(json!({"id":"a","status":"error"})).unwrap();
+    let record = |id, status| json!({"id":id,"status":status,"cwd":"/tmp","createdAt":"t"});
+    s.upsert_instance(record("a", "online")).unwrap();
+    s.upsert_instance(record("b", "starting")).unwrap();
+    s.upsert_instance(record("a", "error")).unwrap();
     assert_eq!(
         s.load_instances().unwrap(),
-        vec![
-            json!({"id":"a","status":"error"}),
-            json!({"id":"b","status":"starting"})
-        ]
+        vec![record("a", "error"), record("b", "starting")]
     );
     s.remove_instance(&JsString::from("a")).unwrap();
-    assert_eq!(s.load_instances().unwrap(), vec![json!({"id":"b","status":"starting"})]);
+    assert_eq!(s.load_instances().unwrap(), vec![record("b", "starting")]);
 }
 
 #[test]

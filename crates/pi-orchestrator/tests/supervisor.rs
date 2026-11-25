@@ -47,9 +47,9 @@ async fn restart_recovery_and_handler_unknown_instance_contract() {
     let storage = Storage(JsString::from(dir.path().to_str().expect("utf-8 test path")));
     storage
         .save_instances(&[
-            json!({"id":"a","status":"online"}),
-            json!({"id":"b","status":"starting"}),
-            json!({"id":"c","status":"error"}),
+            json!({"id":"a","status":"online","cwd":"/tmp/a","createdAt":"created-a"}),
+            json!({"id":"b","status":"starting","cwd":"/tmp/b","createdAt":"created-b"}),
+            json!({"id":"c","status":"error","cwd":"/tmp/c","createdAt":"created-c"}),
         ])
         .unwrap();
     let supervisor = create(storage);
