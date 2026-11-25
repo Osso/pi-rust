@@ -1,11 +1,11 @@
 # Coding-agent public root index
 
-Frozen source: `packages/coding-agent/src/index.ts` at `258073c32c31095f6c887f64585f3820893aa130` (434 lines).
+Frozen source: `packages/coding-agent/src/index.ts` at `258073c32c31095f6c887f64585f3820893aa130` (434 lines; verified 2026-11-24).
 Native barrel: `crates/pi-coding-agent/src/lib.rs`.
 
 The frozen file contains only named re-exports: 390 source names. All runtime functions, classes and constants forward directly to the existing native implementations. Nine existing native auth/event/footer/model types were missing from the root; external import RED demonstrated the missing public contract before forwarding them. **VERIFIED (pinned source diff):** pin `258073c32` adds `AgentSettledEvent` and `formatReadLineRange`; Rust now re-exports their existing native definitions without wrappers.
 
-Status: **partial pending current-pin root-import tests**. The prior 388-export mapping remains baseline evidence.
+Status: **done**. The prior 388-export mapping remains baseline evidence; the current pin's two additions now pass crate-root import tests.
 
 TypeScript-only narrowing/schema/base interfaces map to the existing native representations below. Native enums carry literal discriminators; JSON-schema argument/detail aliases stay lossless JsValue. Source-absent old table entries (including readStoredCredential and generateSummaryWithUsage) are not counted as frozen exports. Runtime semantics and approved gaps remain owned by each implementation module's trace.
 
@@ -404,7 +404,7 @@ TypeScript-only narrowing/schema/base interfaces map to the existing native repr
 
 ## Proof
 
-`tests/package_index.rs` imports the crate as an external consumer. **VERIFIED (prior-pin proof):** existing tests cover the earlier root forwards, credentials, auth/status, footer text and OAuth token access (`/tmp/settings-models-root-final.log`). **VERIFIED (pinned source diff):** the current pin adds the `AgentSettledEvent` type and `formatReadLineRange` function; the new root imports are covered by `extension_session_read_view` and `differential_render_utils`, with focused runs pending. The 390 current-pin exports map to existing native authorities; imported modules retain separate coverage rows.
+`tests/package_index.rs` imports the crate as an external consumer. **VERIFIED (prior-pin proof):** existing tests cover the earlier root forwards, credentials, auth/status, footer text and OAuth token access (`/tmp/settings-models-root-final.log`). **VERIFIED (pinned Node v26.11.1 + Rust):** `suite_extensions extension_session_read_view::core_and_sdk_barrels_forward_frozen_public_contracts` and `suite_interactive differential_render_utils` pass 1/1 each (`/tmp/pi-rust-repin2/cli/logs/index-root-imports-suite-extensions-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli/logs/index-root-imports-render-utils-node-26.11.1.log`). The 390 current-pin exports map to existing native authorities; imported modules retain separate coverage rows.
 
 ## Gap
 
