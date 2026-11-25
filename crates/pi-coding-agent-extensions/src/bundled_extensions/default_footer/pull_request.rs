@@ -66,7 +66,10 @@ fn pull_request_number_from_url(url: &str) -> Option<f64> {
     if !resource.eq_ignore_ascii_case("pull") {
         return None;
     }
-    let digits = *digits;
+    parse_pull_request_number_segment(digits)
+}
+
+fn parse_pull_request_number_segment(digits: &str) -> Option<f64> {
     let starts_with_nonzero_digit = digits
         .as_bytes()
         .first()
@@ -74,8 +77,7 @@ fn pull_request_number_from_url(url: &str) -> Option<f64> {
     if !starts_with_nonzero_digit {
         return None;
     }
-    let contains_only_digits = digits.bytes().all(|byte| byte.is_ascii_digit());
-    if !contains_only_digits {
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok()
