@@ -2906,7 +2906,8 @@ fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[A
         .unwrap_or_default()
         .iter()
         .any(|entry| {
-            let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref() else {
+            let known = entry.known();
+            let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
                 return false;
             };
             let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
