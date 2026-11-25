@@ -101,7 +101,7 @@ fn truncate_description(description: &JsString) -> JsString {
 }
 
 fn format_rows(headers: &ToolInventoryRow, rows: &[ToolInventoryRow]) -> Vec<JsString> {
-    let mut widths = headers.cells().map(|cell| visible_width(cell));
+    let mut widths = headers.cells().map(visible_width);
     for row in rows {
         for (width, cell) in widths.iter_mut().zip(row.cells()) {
             *width = (*width).max(visible_width(cell));

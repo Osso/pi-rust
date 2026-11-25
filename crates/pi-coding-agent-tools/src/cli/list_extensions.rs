@@ -140,7 +140,7 @@ fn headers() -> ExtensionInventoryRow {
 }
 
 fn format_rows(headers: &ExtensionInventoryRow, rows: &[ExtensionInventoryRow]) -> Vec<JsString> {
-    let mut widths = headers.cells().map(|cell| visible_width(cell));
+    let mut widths = headers.cells().map(visible_width);
     for row in rows {
         for (width, cell) in widths.iter_mut().zip(row.cells()) {
             *width = (*width).max(visible_width(cell));
