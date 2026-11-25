@@ -36,7 +36,7 @@ Frozen interactive mode applies the current tool-output expansion state when it 
 
 ## Re-pin 258073c32: queued input during interrupt
 
-Frozen interactive mode passes ordinary queued steering/follow-up messages to `session.interrupt`, which preserves their text and image blocks. Rust no longer clears those queues into text-only editor content first; it clears only the separate compaction queue and lets `AgentSession::interrupt` rebuild the input. `interrupt_keeps_queued_images_until_session_repackages_input` covers an image-only follow-up during a blocked run; verification is pending.
+Frozen interactive mode passes ordinary queued steering/follow-up messages to `session.interrupt`, which preserves their text and image blocks. Rust no longer clears those queues into text-only editor content first; it clears only the separate compaction queue and lets `AgentSession::interrupt` rebuild the input. `interrupt_keeps_queued_images_until_session_repackages_input` preserves an image-only follow-up during a blocked run (1/1) at `/tmp/pi-rust-repin2/interactive2/interrupt-queued-images-test.log`.
 
 ## Whole-module closure (2026-10-25)
 
