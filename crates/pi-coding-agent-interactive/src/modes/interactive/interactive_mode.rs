@@ -7759,17 +7759,7 @@ impl InteractiveMode {
             let mode = Rc::clone(&self);
             let images = self.options.initial_images.clone();
             tokio::task::spawn_local(async move {
-                if let Err(error) = mode
-                    .session()
-                    .prompt(
-                        &message,
-                        PromptOptions {
-                            images,
-                            ..PromptOptions::default()
-                        },
-                    )
-                    .await
-                {
+                if let Err(error) = mode.prompt_startup_message(&message, images).await {
                     mode.show_error(error.message());
                 }
             });
@@ -7777,7 +7767,7 @@ impl InteractiveMode {
         for message in self.options.initial_messages.clone() {
             let mode = Rc::clone(&self);
             tokio::task::spawn_local(async move {
-                if let Err(error) = mode.session().prompt(&message, PromptOptions::default()).await {
+                if let Err(error) = mode.prompt_startup_message(&message, None).await {
                     mode.show_error(error.message());
                 }
             });
@@ -7810,6 +7800,23 @@ impl InteractiveMode {
         Ok(())
     }
 
+    async fn prompt_startup_message(
+        &self,
+        message: &JsString,
+        images: Option<Vec<ImageContent>>,
+    ) -> Result<(), crate::core::agent_session::AgentSessionError> {
+        self.session()
+            .prompt(
+                message,
+                PromptOptions {
+                    images,
+                    streaming_behavior: Some(StreamingBehavior::Steer),
+                    ..PromptOptions::default()
+                },
+            )
+            .await
+    }
+
     /// `processControlMessage`: submits a claimed control-DB message and records
     /// its completion or failure.
     async fn process_control_message(&self) -> Result<(), JsString> {
@@ -7820,7 +7827,7 @@ impl InteractiveMode {
             self.show_error("Cannot submit control message without a control DB path");
             return Ok(());
         };
-        let result = match self.session().prompt(&message.content, PromptOptions::default()).await {
+        let result = match self.prompt_startup_message(&message.content, None).await {
             Ok(()) => crate::core::session_control_db::complete_incoming_message(control_db_path, message.id)
                 .map_err(|error| JsString::from(error.to_string())),
             Err(error) => Err(error.message().to_owned()),
@@ -9490,6 +9497,8 @@ impl InteractiveMode {
         self.footer_data_provider.set_cwd(self.cwd())?;
         self.hide_thinking_block
             .set(self.settings(|settings| settings.get_hide_thinking_block()));
+        self.output_pad
+            .set(self.settings(|settings| settings.get_output_pad()) as usize);
         self.ui
             .set_show_hardware_cursor(self.settings(|settings| settings.get_show_hardware_cursor()));
         self.ui
@@ -10337,11 +10346,18 @@ impl InteractiveMode {
 
         let mode_id = self.ui_id.get();
         let leaf_for_select = real_leaf_id.clone();
-        let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |entry_id: JsString| {
+        let on_select: Rc<dyn Fn(JsString, FilterMode)> = Rc::new(move |entry_id: JsString, selected_filter_mode| {
             let leaf = leaf_for_select.clone();
+            let selected_filter_mode = match selected_filter_mode {
+                FilterMode::Default => TreeFilterMode::Default,
+                FilterMode::NoTools => TreeFilterMode::NoTools,
+                FilterMode::UserOnly => TreeFilterMode::UserOnly,
+                FilterMode::LabeledOnly => TreeFilterMode::LabeledOnly,
+                FilterMode::All => TreeFilterMode::All,
+            };
             with_mode(mode_id, |mode| {
                 tokio::task::spawn_local(async move {
-                    mode.handle_tree_selection(entry_id, leaf, initial_filter_mode)
+                    mode.handle_tree_selection(entry_id, leaf, selected_filter_mode)
                         .await
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 });

@@ -423,7 +423,7 @@ impl PeriodicChecks {
     }
 }
 
-/// Register the manually installable `periodic-checks` extension.
+/// Register the bundled first-party `periodic-checks` extension.
 pub fn periodic_checks_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let periodic = PeriodicChecks {
         state: Arc::new(Mutex::new(SchedulerState::default())),

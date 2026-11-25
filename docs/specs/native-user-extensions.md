@@ -21,4 +21,5 @@ Rust loads registered native ports through existing settings extension paths, pa
 
 - `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`: `native_settings_packages_resolve_manifest_entries_to_native_identity`.
 - `crates/pi-coding-agent/tests/resource_loader.rs`: `bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_phases`.
+- `crates/pi-coding-agent/tests/main.rs`: `first_party_factories_load_and_register_agent_tools` loads the default first-party Claude bridge factory.
 - `crates/pi-coding-agent/tests/native_user_extensions_process.rs`: `startup_resolves_native_ports_from_user_package_and_extension_paths`.
