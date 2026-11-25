@@ -38,10 +38,10 @@ function compileFixture(t, fixture) {
 	return { fixture, result: runCompiler(compiler, ["-p", configPath]) };
 }
 
-function checkFixture(t, source) {
+function checkFixture(t, source, name = "fixture.ts") {
 	const directory = mkdtempSync(join(tmpdir(), ".typecheck-regression-"));
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
-	const fixture = join(directory, "fixture.ts");
+	const fixture = join(directory, name);
 	writeFileSync(fixture, source);
 	return compileFixture(t, fixture);
 }
@@ -83,7 +83,8 @@ test("no-emit fixtures accept absolute TypeScript module imports", (t) => {
 const parsed = parseSkillBlock("plain user message");
 const absent: null = parsed === null ? parsed : null;
 void absent;`;
-	const { result } = checkFixture(t, source);
+	// `.mts` makes the fixture ESM regardless of the temp directory's package scope.
+	const { result } = checkFixture(t, source, "fixture.mts");
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
