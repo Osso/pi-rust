@@ -22,6 +22,7 @@ const session = {
 	state: { model: request.model, thinkingLevel: "high" },
 	sessionManager: {
 		getEntries: () => [],
+		getLeafId: () => null,
 		getSessionName: () => undefined,
 		getCwd: () => request.cwd,
 	},
