@@ -1,23 +1,29 @@
 # Shared tool argument validation
 
 Source: `packages/ai/src/utils/validation.ts` at
-`4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
+`4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, re-pinned to `258073c32`.
 Trace: [validation](../porting/traceability/validation.md).
 
 ## Contract
 
 - `validateToolCall` selects the first tool with an equal name; missing tools report
   `Tool "<name>" not found`. Validation uses the call name in errors.
+- A truthy `ToolCall.argumentsError` fails before schema validation with
+  `Invalid arguments for tool "<name>": <argumentsError>`. An empty string does not fail.
 - Validation clones arguments. Explicit optional null properties are not deleted.
   Source calls `Value.Convert` on the clone and discards its root replacement
   return, then obtains/compiles the validator before plain-schema coercion.
   Conversion dispatch depends on per-node hidden kinds, not JSON `type` alone.
 - Plain-schema coercion runs only for an object schema without the root
-  `Symbol.for("TypeBox.Kind")` marker. It follows `allOf`, then `anyOf`, then `oneOf`, then declared
-  types, object properties/additional properties, and array items.
-- Each `anyOf`/`oneOf` candidate starts from a fresh clone, is coerced and checked
-  in declaration order. An already-valid later arm does not bypass an earlier
-  coercible arm. If no candidate validates, the original value is unchanged.
+  `Symbol.for("TypeBox.Kind")` marker. It follows `allOf`, `anyOf`, then `oneOf`,
+  then declared types, object properties/additional properties, and array items.
+- Each `anyOf` candidate starts from a fresh clone, is coerced and checked in
+  declaration order.
+- For plain-schema `oneOf`, preserve the input without coercion when it already
+  matches exactly one arm. Otherwise, try coercion in declaration order. If no
+  candidate validates, the original value is unchanged.
+- A schema with `type: ["array", "null"]` accepts null and arrays, then validates
+  each array item.
 - TypeBox string conversion turns null into `"null"`; plain string coercion turns
   null into `""`. Enum validation follows conversion/coercion. Invalid optional
   enum values are errors, not absent properties.
@@ -47,11 +53,12 @@ Trace: [validation](../porting/traceability/validation.md).
 
 ## Current proof boundary
 
-This re-pin repairs optional-null normalization and declared union-arm coercion
-order. It does not establish whole-module parity. Nullable-array handling follows
-its approved guarded-source delta. Nested TypeBox metadata representation and other
-engine limitations remain explicit in the traceability document. Direct core calls with non-object arguments or primitive schemas are
-outside the standing typed-core input policy: frozen `ToolCall.arguments` is
+This re-pin repairs optional-null normalization, declared union-arm coercion order,
+already-valid plain `oneOf` inputs, nullable-array validation, and malformed tool-call
+argument reporting. It does not establish whole-module parity. Nested TypeBox
+metadata representation and other engine limitations remain explicit in the
+traceability document. Direct core calls with non-object arguments or primitive
+schemas are outside the standing typed-core input policy: frozen `ToolCall.arguments` is
 `Record<string, any>` and `Tool.parameters` extends `TSchema` (`types.ts:378,478–481`).
 This does not exclude raw persisted JSON or valid nested JSON values.
 

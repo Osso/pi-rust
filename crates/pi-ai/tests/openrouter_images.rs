@@ -182,6 +182,19 @@ async fn returns_text_and_images_and_builds_the_sdk_request() {
 }
 
 #[tokio::test]
+async fn null_caller_header_suppresses_a_model_default_case_insensitively() {
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(200, &success_body())]);
+    let mut options = options_with_fetch("test", fetch.clone());
+    options.request.headers = Some(indexmap::IndexMap::from([("http-referer".to_owned(), None)]));
+
+    generate_images(model(), text_context(), options)
+        .await
+        .expect("generation returns a result");
+
+    assert_eq!(header(&fetch.requests()[0], "http-referer"), None);
+}
+
+#[tokio::test]
 async fn sends_image_inputs_as_data_urls() {
     let fetch = RecordingFetch::new(vec![ScriptedResponse::json(200, &success_body())]);
     let context = ImagesContext {
@@ -214,7 +227,7 @@ async fn image_only_models_request_image_modality_only() {
 }
 
 #[tokio::test]
-async fn usage_math_matches_the_typescript_cache_write_rule() {
+async fn usage_math_keeps_cache_reads_separate_from_cache_writes() {
     let body = json!({
         "id": "img-2",
         "usage": {
@@ -231,11 +244,11 @@ async fn usage_math_matches_the_typescript_cache_write_rule() {
         .expect("generation returns a result");
     let usage = output.usage.expect("usage");
     assert_eq!(usage.cache_write, 10.0);
-    assert_eq!(usage.cache_read, 30.0);
-    assert_eq!(usage.input, 60.0);
+    assert_eq!(usage.cache_read, 40.0);
+    assert_eq!(usage.input, 50.0);
     assert_eq!(usage.output, 10.0);
     assert_eq!(usage.total_tokens, 110.0);
-    assert_eq!(usage.cost.cache_read, (0.003 / 1_000_000.0) * 30.0);
+    assert_eq!(usage.cost.cache_read, (0.003 / 1_000_000.0) * 40.0);
     assert_eq!(usage.cost.cache_write, (0.01 / 1_000_000.0) * 10.0);
     assert!(output.output.is_empty());
     assert_eq!(fetch.requests().len(), 1);
@@ -257,9 +270,38 @@ async fn cache_write_larger_than_reported_cached_tokens_clamps_cache_read() {
         .await
         .expect("generation returns a result");
     let usage = output.usage.expect("usage");
-    assert_eq!(usage.cache_read, 0.0);
+    assert_eq!(usage.cache_read, 2.0);
     assert_eq!(usage.cache_write, 7.0);
     assert_eq!(usage.input, 0.0);
+}
+
+#[tokio::test]
+async fn content_filtered_responses_return_an_error_without_output() {
+    let body = json!({
+        "id": "img-filtered",
+        "choices": [{
+            "index": 0,
+            "finish_reason": "content_filter",
+            "message": {"role": "assistant", "content": null}
+        }]
+    })
+    .to_string();
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(200, &body)]);
+
+    let output = generate_images(model(), text_context(), options_with_fetch("test", fetch))
+        .await
+        .expect("generation returns a result");
+
+    assert_eq!(output.stop_reason, ImagesStopReason::Error);
+    assert_eq!(
+        output
+            .error_message
+            .expect("error message")
+            .to_utf8()
+            .expect("scalar error"),
+        "Provider finish_reason: content_filter"
+    );
+    assert!(output.output.is_empty());
 }
 
 #[tokio::test]

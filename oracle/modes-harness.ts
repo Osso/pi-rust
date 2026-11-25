@@ -112,6 +112,8 @@ async function main(): Promise<void> {
 	const agentDir = requiredEnv("PI_HARNESS_AGENT_DIR");
 	const sessionDir = requiredEnv("PI_HARNESS_SESSION_DIR");
 	const responses = JSON.parse(requiredEnv("PI_HARNESS_RESPONSES")) as Json[];
+	const runtimeDiagnostics = JSON.parse(optionalEnv("PI_HARNESS_RUNTIME_DIAGNOSTICS") ?? "[]");
+	const replacementDiagnostics = JSON.parse(optionalEnv("PI_HARNESS_REPLACEMENT_DIAGNOSTICS") ?? "[]");
 	const prompts = JSON.parse(
 		optionalEnv("PI_HARNESS_PROMPTS") ?? "[]",
 	) as string[];
@@ -339,7 +341,7 @@ async function main(): Promise<void> {
 		});
 		configureThinkingDeadline(nextSession.session);
 		observePrintReplacement(nextSession.session);
-		return { ...nextSession, services: nextServices, diagnostics: [] };
+		return { ...nextSession, services: nextServices, diagnostics: replacementDiagnostics };
 	};
 
 	const initialMessages = optionalEnv("PI_HARNESS_INITIAL_MESSAGES");
@@ -358,6 +360,7 @@ async function main(): Promise<void> {
 		created.session,
 		services,
 		createRuntime,
+		runtimeDiagnostics,
 	);
 
 	if (mode === "rpc") {

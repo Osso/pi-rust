@@ -2,17 +2,17 @@
 
 Source: `packages/ai/src/utils/headers.ts`.
 Rust: `crates/pi-ai/src/utils/headers.rs`.
-Tests: `crates/pi-ai/tests/headers.rs` (2 behavioral), `crates/pi-ai/tests/differential_headers.rs` (4 header + 3 provider requests vs pinned TS).
+Tests: `crates/pi-ai/tests/headers.rs` (3 behavioral), `crates/pi-ai/tests/differential_headers.rs` (4 header + 3 one-source provider requests vs the pinned TS module).
 
 ## Representation
 - `headersToRecord(headers: Headers)` takes header entries (`IntoIterator<Item = (String, String)>`) because Rust has no Web `Headers` type. Normalization mirrors `Headers.entries()`: ASCII-lowercase names, trim HTTP whitespace (`SP HT LF CR`), append duplicates with `", "`.
-- `providerHeadersToRecord` drops `None` (TS `null`) values and returns `None` for an empty record.
+- `providerHeadersToRecord(...sources)` walks each source in order. Later names replace earlier names case-insensitively, including null suppression; the replacement spelling and position win. It returns `None` for an empty result.
 
 ## Symbols → proof
 | TS | Rust | Test |
 |---|---|---|
 | `headersToRecord` | `headers_to_record` | `lowercases_names_and_joins_duplicate_values_like_headers_entries`, differential 0-2, 6 |
-| `providerHeadersToRecord` | `provider_headers_to_record` | `provider_headers_drop_null_values_and_empty_maps`, differential 3-5 |
+| `providerHeadersToRecord` | `provider_headers_to_record` | `provider_headers_drop_null_values_and_empty_maps`, `later_provider_headers_replace_or_suppress_case_insensitive_names`, differential 3-5 |
 
 ## Approved native ingress boundary
 
@@ -22,6 +22,12 @@ Tests: `crates/pi-ai/tests/headers.rs` (2 behavioral), `crates/pi-ai/tests/diffe
 
 ## Gaps
 - `Headers` constructor validation (invalid names/values, non-ASCII names) is not reproduced; callers pass already-valid entries. Typed-input exclusion.
+
+## Re-pin 258073c32
+
+- VERIFIED — multi-source merge replaces an earlier differently-cased name and removes a prior default on a later null; the native regression passes.
+- VERIFIED — Google request and OpenRouter image request tests prove caller null suppression over model defaults. Mechanical Rust callsite updates use the shared merge for Google and Bedrock and multi-source merge for OpenRouter images.
+- VERIFIED — both header differential tests pass with Node v26.11.1.
 
 ## Discrepancies
 - None.

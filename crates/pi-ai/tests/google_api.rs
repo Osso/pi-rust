@@ -134,6 +134,36 @@ fn vertex_options(env: Value, max_retries: Option<f64>, fetch: Arc<dyn pi_ai::re
 }
 
 #[tokio::test]
+async fn gemini_caller_null_header_suppresses_model_default_case_insensitively() {
+    let mut model = gemini_model("gemini-3-flash-preview");
+    model.headers = Some(indexmap::IndexMap::from([("X-Trace-Id".to_owned(), "model".into())]));
+    let fetch = RecordingFetch::new(vec![text_stream()]);
+    let headers = indexmap::IndexMap::from([("x-trace-id".to_owned(), None)]);
+    let options = SimpleStreamOptions {
+        stream: StreamOptions {
+            request: ProviderRequestOptions {
+                api_key: Some("fake-key".into()),
+                fetch: Some(fetch.clone()),
+                headers: Some(headers),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    collect(gemini_stream_simple(model, context(), options).expect("stream acquisition")).await;
+
+    let request = &fetch.requests()[0];
+    assert!(
+        !request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("x-trace-id"))
+    );
+}
+
+#[tokio::test]
 async fn gemini_stream_simple_without_an_api_key_rejects_acquisition() {
     let Err(error) = gemini_stream_simple(
         gemini_model("gemini-2.5-flash"),

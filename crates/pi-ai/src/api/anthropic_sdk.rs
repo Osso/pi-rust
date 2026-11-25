@@ -10,15 +10,26 @@
 use pi_js_compat::{js_format, js_json::JsString};
 use std::sync::Arc;
 
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortReason, AbortSignal};
 
 use crate::request::{CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
 use crate::types::{Model, ProviderHeaders};
 use crate::utils::abort::AbortError;
+use crate::utils::error_body::{provider_error_cause_from_abort_reason, with_cause_detail};
 use crate::utils::headers::headers_to_record;
 use crate::utils::provider_retry::{ProviderError, ProviderErrorHeaders, ProviderRequestError};
 
 pub(crate) const SDK_VERSION: &str = "0.91.1";
+
+pub(super) fn append_callback_cause(message: &JsString, error: &CallbackError) -> JsString {
+    let cause = match error.thrown_value() {
+        AbortReason::Error(error) | AbortReason::DomException(error) => {
+            error.cause().and_then(provider_error_cause_from_abort_reason)
+        }
+        AbortReason::Value(_) => None,
+    };
+    with_cause_detail(message, cause.as_deref())
+}
 pub(crate) const SDK_USER_AGENT: &str = "Anthropic/JS 0.91.1";
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub(crate) const DEFAULT_TIMEOUT_MS: f64 = 600_000.0;
@@ -172,13 +183,15 @@ pub async fn execute(
                 return Err(ProviderRequestError::Abort(AbortError::new()));
             }
             let timeout = super::stainless_fetch::is_connection_timeout(&error).map_err(ProviderRequestError::Other)?;
+            let message = if timeout {
+                "Request timed out."
+            } else {
+                "Connection error."
+            }
+            .into();
+            let message = append_callback_cause(&message, &error);
             return Err(ProviderRequestError::Provider(ProviderError {
-                message: if timeout {
-                    "Request timed out."
-                } else {
-                    "Connection error."
-                }
-                .into(),
+                message,
                 status: None,
                 headers: ProviderErrorHeaders::new(),
                 body: None,

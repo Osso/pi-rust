@@ -6,13 +6,92 @@ use pi_coding_agent::core::{
     auth_storage::AuthStorage,
     extensions::*,
     model_registry::ModelRegistry,
-    resource_loader::StaticResourceLoader,
+    resource_loader::{ResourceLoader, StaticResourceLoader},
     sdk::{CreateAgentSessionOptions, create_agent_session},
     session_manager::SessionManager,
 };
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicU64};
+
+fn rpc_demo_extension_factory(slot: Arc<Mutex<Option<AgentSession>>>, turn_count: Arc<AtomicU64>) -> ExtensionFactory {
+    Arc::new(move |api| {
+        let result = example::rpc_demo_extension_with_turn_count(api, turn_count.clone());
+        let captured = slot.clone();
+        let registered = api.register_command(
+            "fixture-event",
+            Some("Private RPC event driver".into()),
+            None,
+            Arc::new(move |args, ctx| {
+                let session = captured.lock().unwrap().clone().unwrap();
+                Box::pin(run_fixture_event(args, ctx, session))
+            }),
+        );
+        Box::pin(async move {
+            result?;
+            registered.map_err(HandlerError::new)
+        })
+    })
+}
+
+async fn run_fixture_event(
+    args: JsString,
+    ctx: ExtensionCommandContext,
+    session: AgentSession,
+) -> Result<(), HandlerError> {
+    let input = js_json::parse_lossless(encode_node_utf8(&args)).unwrap();
+    let mut runner = session.extension_runner();
+    let ui = ctx.ui()?;
+    if input.get("noUi") == Some(&JsValue::Bool(true)) {
+        runner.set_ui_context(None, ExtensionMode::Rpc);
+    }
+    let result = if input
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| *kind == "tool_call")
+    {
+        let mut event = js_json::from_value(&input).unwrap();
+        js_json::to_value(&runner.emit_tool_call(&mut event).await?).unwrap()
+    } else {
+        let mut event = js_json::from_value(&input).unwrap();
+        match runner.emit(&mut event).await {
+            EmitResult::None => JsValue::Null,
+            EmitResult::SessionBeforeSwitch(result) => js_json::to_value(&result).unwrap(),
+            other => panic!("unsupported fixture result: {other:?}"),
+        }
+    };
+    runner.set_ui_context(Some(ui.clone()), ExtensionMode::Rpc);
+    ui.notify(
+        &js_format!("fixture result: {}", js_json::stringify_lossless(&result)),
+        Some(NotifyType::Info),
+    )?;
+    Ok(())
+}
+
+async fn load_rpc_demo_resource_loader(
+    cwd: &JsString,
+    slot: Arc<Mutex<Option<AgentSession>>>,
+    turn_count: Arc<AtomicU64>,
+) -> Arc<dyn ResourceLoader> {
+    let runtime = create_extension_runtime();
+    let extension = load_extension_from_factory(
+        rpc_demo_extension_factory(slot, turn_count),
+        cwd,
+        Arc::new(pi_coding_agent::core::event_bus::create_event_bus()),
+        runtime.clone(),
+        &"/fixture/rpc-demo".into(),
+    )
+    .await
+    .unwrap();
+    Arc::new(StaticResourceLoader {
+        extensions: Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: vec![],
+            runtime,
+        }),
+        ..Default::default()
+    })
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -22,72 +101,8 @@ async fn main() {
     let cwd = JsString::from(cwd_arg.as_str());
     let agent = JsString::from(agent_path.display().to_string());
     let slot: Arc<Mutex<Option<AgentSession>>> = Arc::default();
-    let captured = slot.clone();
-    let factory: ExtensionFactory = Arc::new(move |api| {
-        let result = example::rpc_demo_extension(api);
-        let captured = captured.clone();
-        let registered = api.register_command(
-            "fixture-event",
-            Some("Private RPC event driver".into()),
-            None,
-            Arc::new(move |args, ctx| {
-                let session = captured.lock().unwrap().clone().unwrap();
-                Box::pin(async move {
-                    let input = js_json::parse_lossless(encode_node_utf8(&args)).unwrap();
-                    let mut runner = session.extension_runner();
-                    let ui = ctx.ui()?;
-                    if input.get("noUi") == Some(&JsValue::Bool(true)) {
-                        runner.set_ui_context(None, ExtensionMode::Rpc);
-                    }
-                    let result = if input
-                        .get("type")
-                        .and_then(JsValue::as_string)
-                        .is_some_and(|kind| *kind == "tool_call")
-                    {
-                        let mut event = js_json::from_value(&input).unwrap();
-                        js_json::to_value(&runner.emit_tool_call(&mut event).await?).unwrap()
-                    } else {
-                        let mut event = js_json::from_value(&input).unwrap();
-                        match runner.emit(&mut event).await {
-                            EmitResult::None => JsValue::Null,
-                            EmitResult::SessionBeforeSwitch(result) => js_json::to_value(&result).unwrap(),
-                            other => panic!("unsupported fixture result: {other:?}"),
-                        }
-                    };
-                    runner.set_ui_context(Some(ui.clone()), ExtensionMode::Rpc);
-                    ui.notify(
-                        &js_format!("fixture result: {}", js_json::stringify_lossless(&result)),
-                        Some(NotifyType::Info),
-                    )?;
-                    Ok(())
-                })
-            }),
-        );
-        Box::pin(async move {
-            result?;
-            registered.map_err(HandlerError::new)
-        })
-    });
-    let runtime = create_extension_runtime();
-    let mut registry = ExtensionRegistry::new();
-    registry.register("rpc-demo", factory);
-    let extension = load_extension_from_factory(
-        registry.get(&"rpc-demo".into()).unwrap().clone(),
-        &cwd,
-        Arc::new(pi_coding_agent::core::event_bus::create_event_bus()),
-        runtime.clone(),
-        &"/fixture/rpc-demo".into(),
-    )
-    .await
-    .unwrap();
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: vec![],
-            runtime,
-        }),
-        ..Default::default()
-    });
+    let turn_count = Arc::new(AtomicU64::new(0));
+    let loader = load_rpc_demo_resource_loader(&cwd, slot.clone(), turn_count.clone()).await;
     let auth_storage = AuthStorage::in_memory(Vec::<(JsString, JsValue)>::new());
     let models = ModelRegistry::in_memory(auth_storage.clone()).unwrap();
     let settings = Arc::new(Mutex::new(
@@ -123,15 +138,18 @@ async fn main() {
         .unwrap();
     *slot.lock().unwrap() = Some(initial.session.clone());
     let services_next = services.clone();
+    let turn_count_next = turn_count.clone();
     let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |input| {
         let services = services_next.clone();
         let slot = slot.clone();
+        let turn_count = turn_count_next.clone();
         Box::pin(async move {
+            let resource_loader = load_rpc_demo_resource_loader(&input.cwd, slot.clone(), turn_count).await;
             let result = create_agent_session(CreateAgentSessionOptions {
                 cwd: Some(input.cwd),
                 agent_dir: Some(input.agent_dir),
                 model_registry: Some(services.model_registry.clone()),
-                resource_loader: Some(services.resource_loader.clone()),
+                resource_loader: Some(resource_loader.clone()),
                 settings_manager: Some(services.settings_manager.clone()),
                 session_manager: Some(input.session_manager),
                 tools: Some(vec![]),
@@ -142,6 +160,10 @@ async fn main() {
             .await
             .map_err(|error| error.message)?;
             *slot.lock().unwrap() = Some(result.session.clone());
+            let services = AgentSessionServices {
+                resource_loader,
+                ..services
+            };
             Ok(CreateAgentSessionRuntimeResult {
                 session: result.session,
                 services,

@@ -46,12 +46,26 @@ fn http_whitespace(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\n' | '\r')
 }
 
-/// Convert `ProviderHeaders` to a record, dropping explicit `None` suppressions.
-pub fn provider_headers_to_record(headers: Option<&ProviderHeaders>) -> Option<IndexMap<String, JsString>> {
-    let headers = headers?;
-    let record: IndexMap<String, JsString> = headers
-        .iter()
-        .filter_map(|(key, value)| value.as_ref().map(|value| (key.clone(), value.clone())))
-        .collect();
+/// Merge provider header sources in order, replacing names case-insensitively.
+/// A later `None` value removes an earlier header; later spelling and position win.
+pub fn provider_headers_to_record<'a>(
+    sources: impl IntoIterator<Item = Option<&'a ProviderHeaders>>,
+) -> Option<IndexMap<String, JsString>> {
+    let mut record = IndexMap::new();
+    for headers in sources.into_iter().flatten() {
+        for (name, value) in headers {
+            let lowercase = name.to_lowercase();
+            let existing = record
+                .keys()
+                .find(|existing: &&String| existing.to_lowercase() == lowercase)
+                .cloned();
+            if let Some(existing) = existing {
+                record.shift_remove(&existing);
+            }
+            if let Some(value) = value {
+                record.insert(name.clone(), value.clone());
+            }
+        }
+    }
     if record.is_empty() { None } else { Some(record) }
 }

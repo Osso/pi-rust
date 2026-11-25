@@ -40,6 +40,11 @@ The previous repair removed optional-null deletion and union prechecks; its
 **approved delta**, independently tested via the selected guarded source.
 Historical proof artifacts referenced below may be absent on this host.
 
+## Re-pin 258073c32 proof
+
+- VERIFIED — `cargo test -p pi-ai --test suite_core_2 validation::` passes 29 native tests.
+- VERIFIED — `cargo test -p pi-ai --test suite_core_1 differential_validation::` passes 7 current-pin tests with Node v26.11.1. The cases cover compiler fallback with `Function` unavailable, malformed `argumentsError`, nullable arrays, valid `oneOf` values, and the prior validation matrices. Logs are under `/tmp/pi-rust-repin2/ai-core4/`.
+
 ## Current-pin source branch matrix
 
 | Source symbols / branches | Concrete current-pin evidence | Status |
@@ -66,11 +71,16 @@ worktree. Raw observations: `/tmp/pi-rust-repin-validation/boundary-source.jsonl
 - GAP (parent classification2026-10-25): synthetic nested Unsafe integer versus Integer hidden-kind distinctions are not carried; tracked tools use Unsafe only through StringEnum, whose behavior matches. No per-node metadata carrier added.
 - The previous backreference mismatch (`^(a)\\1$` on `aa`) is closed by the
   lossless ECMAScript engine and covered by a unit plus the 227-case differential.
-- Direct core argument `1` and schema `false` probes are outside the standing
+- Direct core argument `1` and boolean-schema probes are outside the standing
   typed-core invalid-JavaScript-input policy, not required API-widening gaps.
   Frozen `types.ts:378` requires `ToolCall.arguments: Record<string, any>`;
-  `types.ts:478–481` requires `Tool.parameters` to extend `TSchema`. Observed TS
-  outcomes remain `"1"` and `TypeError: Invalid value used as weak map key`.
+  `types.ts:478–481` requires `Tool.parameters` to extend `TSchema`.
+  **VERIFIED (current-pin differential on Node v26.11.1):** the nested boolean
+  schema `properties.value = false` makes the 258073c32 TypeScript source return
+  arguments unchanged after `Compile` falls back to `Value.Check`, while Rust
+  rejects it. **INFERRED from the frozen `TSchema` contract:** this malformed
+  schema is outside typed-core parity coverage.
+  The prior root-schema `TypeError` observation is not current-pin evidence.
   This classification does not exclude external persistence decoding, valid nested
   nulls, schema kinds, regular-expression strings, or escaped UTF-16 JSON values.
 

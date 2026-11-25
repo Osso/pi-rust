@@ -1,4 +1,3 @@
-import { selectApprovedModule } from "./approved-delta.mjs";
 import { StringDecoder } from "node:string_decoder";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -34,6 +33,8 @@ type Case = {
 	schema: SchemaNode | Record<string, unknown>;
 	arguments: Record<string, unknown>;
 	toolName?: string;
+	argumentsError?: string;
+	disableFunctionConstructor?: boolean;
 	tools?: ToolSpec[];
 };
 
@@ -155,8 +156,24 @@ function createTool(typebox: TypeboxApi["Type"], spec: { name: string; kind: str
 	};
 }
 
-function createToolCall(name: string, args: Record<string, unknown>): unknown {
-	return { type: "toolCall", id: "tool-1", name, arguments: args };
+function createToolCall(name: string, args: Record<string, unknown>, argumentsError?: string): unknown {
+	return {
+		type: "toolCall",
+		id: "tool-1",
+		name,
+		arguments: args,
+		...(argumentsError === undefined ? {} : { argumentsError }),
+	};
+}
+
+function withFunctionConstructorUnavailable<T>(callback: () => T): T {
+	const originalFunction = globalThis.Function;
+	try {
+		globalThis.Function = undefined as unknown as FunctionConstructor;
+		return callback();
+	} finally {
+		globalThis.Function = originalFunction;
+	}
 }
 
 function execute(request: Request, api: ValidationApi, typebox: TypeboxApi["Type"]): unknown {
@@ -174,11 +191,14 @@ function execute(request: Request, api: ValidationApi, typebox: TypeboxApi["Type
 							}),
 						];
 			schemas = tools.map((tool) => tool.parameters);
-			const toolCall = createToolCall(testCase.toolName ?? "echo", testCase.arguments);
-			const value =
+			const toolCall = createToolCall(testCase.toolName ?? "echo", testCase.arguments, testCase.argumentsError);
+			const validate = () =>
 				request.operation === "validate_tool_call"
 					? api.validateToolCall(tools, toolCall)
 					: api.validateToolArguments(tools[0], toolCall);
+			const value = testCase.disableFunctionConstructor
+				? withFunctionConstructorUnavailable(validate)
+				: validate();
 			return { name: testCase.name, ok: true, value, schemas, argumentsAfter: testCase.arguments };
 		} catch (error) {
 			return { name: testCase.name, ok: false, error: normalizeError(error), schemas, argumentsAfter: testCase.arguments };
@@ -217,8 +237,7 @@ async function main(): Promise<void> {
 	if (sourceModulePath === undefined) {
 		throw new Error("validation oracle requires a source module path");
 	}
-	const module = selectApprovedModule(sourceModulePath, "packages/ai/src/utils/validation.ts");
-	const api = (await import(pathToFileURL(module).href)) as ValidationApi;
+	const api = (await import(pathToFileURL(sourceModulePath).href)) as ValidationApi;
 	const require = createRequire(sourceModulePath);
 	const typebox = (await import(pathToFileURL(require.resolve("typebox")).href)) as TypeboxApi;
 	serveRequests(api, typebox);

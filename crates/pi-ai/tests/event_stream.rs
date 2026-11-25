@@ -51,6 +51,42 @@ async fn end_keeps_queued_events_and_ignores_later_pushes() {
 }
 
 #[tokio::test]
+async fn terminal_event_completes_waiting_reader_and_ignores_later_pushes() {
+    let (sender, mut stream) = number_stream();
+    let producer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        sender.push(-9);
+        sender.push(10);
+    });
+
+    assert_eq!(stream.next().await.map(Result::unwrap), Some(-9));
+    assert!(stream.next().await.is_none());
+    assert_eq!(stream.result().await.expect("result"), "final:-9");
+    producer.await.expect("producer");
+}
+
+#[tokio::test]
+async fn drains_a_large_buffer_in_fifo_order() {
+    let (sender, mut stream) = number_stream();
+    let count = 100_000;
+    for event in 0..count {
+        sender.push(event);
+    }
+    sender.push(-1);
+
+    let mut received = 0;
+    while let Some(event) = stream.next().await {
+        let event = event.expect("no failure");
+        if event == -1 {
+            break;
+        }
+        assert_eq!(event, received);
+        received += 1;
+    }
+    assert_eq!(received, count);
+}
+
+#[tokio::test]
 async fn end_without_result_leaves_result_pending() {
     let (sender, stream) = number_stream();
     sender.end(None);
