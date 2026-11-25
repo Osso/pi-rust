@@ -159,6 +159,7 @@ fn compare_expand(oracle: &mut oracle::TsOracle) {
     let templates = vec![
         template("arg-test", "- arg1: $1\n- rest: ${@:2}"),
         template("plain", "Plain content"),
+        template("greet", "[$1]"),
     ];
     let cases = [
         ("/arg-test label-2\n\nHere is some description #2.", templates.clone()),
@@ -168,6 +169,7 @@ fn compare_expand(oracle: &mut oracle::TsOracle) {
         ("not a command", templates.clone()),
         ("/plain", templates.clone()),
         ("/plain   ", templates.clone()),
+        (r#"/greet "hello "#, templates.clone()),
     ];
 
     for (index, (text, templates)) in cases.iter().enumerate() {
