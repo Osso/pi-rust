@@ -15,7 +15,7 @@ pub fn openrouter_images_provider() -> Arc<dyn ImagesProvider> {
             "OpenRouter API key",
             &["OPENROUTER_API_KEY"],
         ))),
-        models: get_image_models("openrouter").to_vec(),
+        models: get_image_models("openrouter"),
         refresh_models: None,
         api: openrouter_images_api(),
     })

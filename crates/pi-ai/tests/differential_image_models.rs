@@ -53,8 +53,11 @@ fn image_catalog_matches_the_pinned_typescript_module() {
     let mut lookups = Vec::new();
     for (provider, entries) in source.as_object().expect("source catalog") {
         let entries = entries.as_object().expect("provider entries");
-        let source_ids: Vec<_> = entries.keys().collect();
-        let native_ids: Vec<_> = get_image_models(provider).iter().map(|model| &model.id).collect();
+        let source_ids: Vec<_> = entries.keys().cloned().collect();
+        let native_ids: Vec<_> = get_image_models(provider)
+            .iter()
+            .map(|model| model.id.clone())
+            .collect();
         assert_eq!(native_ids, source_ids, "model order for {provider}");
         let models: Vec<_> = entries.values().collect();
         assert_eq!(serde_json::to_value(get_image_models(provider)).unwrap(), json!(models));

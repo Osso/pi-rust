@@ -3013,7 +3013,11 @@ fn assert_clock_bounded_output(events: &[Value], result: &Value, expected: &Valu
         expected["clockBounds"][1].as_i64().unwrap(),
     ];
     let expected_events = expected["events"].as_array().unwrap();
-    assert_eq!(events.len(), expected_events.len());
+    assert_eq!(
+        events.len(),
+        expected_events.len(),
+        "event count mismatch: actual={events:?}; expected={expected_events:?}"
+    );
     for (actual, expected) in events.iter().zip(expected_events) {
         let actual = actual.as_object().unwrap();
         let expected = expected.as_object().unwrap();
@@ -3035,7 +3039,11 @@ fn assert_timed_timeout_output(events: &[Value], result: &Value, expected: &Valu
         expected["clockBounds"][1].as_i64().unwrap(),
     ];
     let expected_events = expected["events"].as_array().unwrap();
-    assert_eq!(events.len(), expected_events.len());
+    assert_eq!(
+        events.len(),
+        expected_events.len(),
+        "event count mismatch: actual={events:?}; expected={expected_events:?}"
+    );
     assert_eq!(
         events.len(),
         1,
