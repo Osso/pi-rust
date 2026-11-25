@@ -862,9 +862,21 @@ fn provider_without_model_error_matches_pinned_cli() {
 }
 
 #[test]
-fn startup_reports_runtime_diagnostics_before_print_dispatch() {
+fn startup_reports_runtime_diagnostics_before_list_and_print_dispatch() {
+    let lock = source_lock();
     assert_matches(
-        &source_lock(),
+        &lock,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "--api-key",
+            "fixture",
+            "--list-models",
+        ],
+    );
+    assert_matches(
+        &lock,
         &[
             "--offline",
             "--no-supervisor",
