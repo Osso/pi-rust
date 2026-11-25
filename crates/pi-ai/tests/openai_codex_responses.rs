@@ -210,6 +210,19 @@ fn decode_body(request: &HttpRequest) -> Value {
     serde_json::from_slice(&decoded).expect("json body")
 }
 
+fn websocket_liveness_details(message: &AssistantMessage) -> &serde_json::Map<String, Value> {
+    message
+        .diagnostics
+        .as_ref()
+        .and_then(|diagnostics| {
+            diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.r#type == "websocket_liveness")
+        })
+        .and_then(|diagnostic| diagnostic.details.as_ref())
+        .expect("websocket liveness diagnostic")
+}
+
 // =============================================================================
 // SSE behavior
 // =============================================================================
@@ -1420,6 +1433,34 @@ async fn websocket_idle_timeout_before_first_event_emits_no_start() {
 }
 
 #[tokio::test]
+async fn rejects_non_object_websocket_frames_as_protocol_errors() {
+    for frame in [json!(null), json!([]), json!(42), json!("text"), json!(true)] {
+        let server = start_ws_server(Arc::new(move |_, _| vec![frame.clone()])).await;
+        let fetch = RecordingFetch::new(Vec::new());
+        let mut opts = ws_options(fetch, Transport::Websocket, None, &mock_token("acc_test"));
+        opts.stream.request.timeout_ms = Some(100.0);
+        opts.stream.request.max_retries = Some(0.0);
+
+        let (_, result) = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            collect(stream(ws_model(&server.url), context(), opts)),
+        )
+        .await
+        .expect("invalid frame ends the WebSocket stream");
+
+        assert_eq!(result.stop_reason, StopReason::Error);
+        assert_eq!(
+            result
+                .error_message
+                .as_ref()
+                .map(|message| message.to_utf8().expect("ASCII error message"))
+                .as_deref(),
+            Some("Invalid Codex WebSocket JSON: Expected JSON object")
+        );
+    }
+}
+
+#[tokio::test]
 async fn websocket_reconnects_once_when_connection_limit_is_reached() {
     let fetch = RecordingFetch::new(Vec::new());
     let server = start_ws_server(Arc::new(|connection, _| {
@@ -1508,10 +1549,9 @@ async fn websocket_reports_missing_cached_continuation_without_an_old_only_retry
         second.error_message.as_ref().unwrap(),
         "Codex error: Previous response with id 'resp_1' not found."
     );
-    assert!(
-        second.diagnostics.is_none(),
-        "source API errors are not transport failures"
-    );
+    let diagnostics = second.diagnostics.as_ref().expect("websocket liveness diagnostic");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].r#type, "websocket_liveness");
     assert_eq!(
         events
             .iter()
@@ -1691,24 +1731,31 @@ async fn streams_encrypted_reasoning_summaries() {
     assert_eq!(signature["encrypted_content"], "enc");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn sends_native_websocket_pings_while_waiting() {
     let fetch = RecordingFetch::new(Vec::new());
-    let server = start_ws_server(Arc::new(|_, _| Vec::new())).await;
+    let server = start_ws_server(Arc::new(|_, _| {
+        vec![json!({"type":"response.output_item.added","item":{"type":"reasoning","id":"rs_1","summary":[]}})]
+    }))
+    .await;
     let mut opts = ws_options(fetch.clone(), Transport::Websocket, None, &mock_token("acc_test"));
     opts.stream.request.timeout_ms = Some(91_000.0);
-    let stream = stream(ws_model(&server.url), context(), opts);
+    let mut stream = stream(ws_model(&server.url), context(), opts);
 
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        server.records.frame_notify.notified(),
-    )
-    .await
-    .expect("server receives response.create");
-    tokio::time::pause();
-    tokio::time::advance(std::time::Duration::from_secs(30)).await;
-    tokio::time::advance(std::time::Duration::from_secs(30)).await;
-    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    let first = stream.next().await.expect("start event").expect("stream event");
+    assert!(matches!(first, AssistantMessageEvent::Start { .. }));
+    for ping_number in 1..=3 {
+        tokio::time::advance(std::time::Duration::from_secs(30)).await;
+        tokio::task::yield_now().await;
+        let ping_response =
+            tokio::time::timeout(std::time::Duration::from_secs(1), server.records.ping_notify.notified()).await;
+        assert!(
+            ping_response.is_ok(),
+            "server did not answer ping {ping_number}; received {} pings",
+            server.records.connections.lock().unwrap()[0].pings
+        );
+        tokio::task::yield_now().await;
+    }
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     let result = stream.result().await.expect("result");
 
@@ -1720,11 +1767,80 @@ async fn sends_native_websocket_pings_while_waiting() {
             .as_deref(),
         Some("WebSocket idle timeout after 91000ms")
     );
+    let liveness = websocket_liveness_details(&result);
+    let elapsed_ms = liveness["elapsedMs"].as_u64().expect("elapsed time");
+    let ms_since_ping = liveness["msSinceLastPing"].as_u64().expect("last ping time");
+    let ms_since_pong = liveness["msSinceLastPong"].as_u64().expect("last pong time");
+    assert!(elapsed_ms >= 91_000);
+    assert_eq!(elapsed_ms - ms_since_ping, 90_000);
+    assert_eq!(elapsed_ms - ms_since_pong, 90_000);
+    assert_eq!(liveness["pingsSent"], json!(3));
+    assert_eq!(liveness["pongsReceived"], json!(3));
+    assert_eq!(liveness["msSinceLastEvent"], json!(91_000));
+    assert_eq!(liveness["lastEventType"], json!("response.output_item.added"));
     tokio::time::resume();
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     // The close frame can overtake the final ping on the wire; the client still
     // emitted a ping on each 30s interval tick.
-    assert!(server.records.connections.lock().unwrap()[0].pings >= 2);
+    assert_eq!(server.records.connections.lock().unwrap()[0].pings, 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn websocket_pong_timeout_records_frozen_liveness_details() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream).await.expect("websocket");
+        assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Text(_)));
+        socket
+            .send(Message::text(
+                json!({
+                    "type":"response.output_item.added",
+                    "item":{"type":"reasoning","id":"rs_1","summary":[]}
+                })
+                .to_string(),
+            ))
+            .await
+            .expect("send event");
+        std::future::pending::<()>().await;
+    });
+    let fetch = RecordingFetch::new(Vec::new());
+    let mut opts = ws_options(fetch, Transport::Websocket, None, &mock_token("acc_test"));
+    opts.stream.request.timeout_ms = Some(90_000.0);
+    opts.stream.request.max_retries = Some(0.0);
+    let mut stream = stream(ws_model(&format!("ws://{address}")), context(), opts);
+
+    let first = stream.next().await.expect("start event").expect("stream event");
+    assert!(matches!(first, AssistantMessageEvent::Start { .. }));
+    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
+    tokio::task::yield_now().await;
+    let result = stream.result().await.expect("result");
+    server.abort();
+    let _ = server.await;
+
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(
+        result
+            .error_message
+            .as_ref()
+            .map(|text| text.to_utf8().unwrap())
+            .as_deref(),
+        Some("WebSocket pong timeout after 10000ms")
+    );
+    let liveness = websocket_liveness_details(&result);
+    assert_eq!(liveness["elapsedMs"], json!(40_000));
+    assert_eq!(liveness["pingsSent"], json!(1));
+    assert_eq!(liveness["pongsReceived"], json!(0));
+    assert_eq!(liveness["msSinceLastPing"], json!(10_000));
+    assert_eq!(liveness["msSinceLastPong"], Value::Null);
+    assert_eq!(liveness["msSinceLastEvent"], json!(40_000));
+    assert_eq!(liveness["lastEventType"], json!("response.output_item.added"));
 }
 
 #[tokio::test]

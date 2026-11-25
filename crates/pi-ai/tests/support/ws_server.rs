@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 pub struct ServerRecords {
     pub connections: Mutex<Vec<ServerConnection>>,
     pub frame_notify: tokio::sync::Notify,
+    pub ping_notify: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -108,9 +109,19 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
                                 }
                             }
                         }
-                        tokio_tungstenite::tungstenite::Message::Ping(_) => {
-                            let mut connections = captured.connections.lock().unwrap();
-                            connections[index].pings += 1;
+                        tokio_tungstenite::tungstenite::Message::Ping(payload) => {
+                            {
+                                let mut connections = captured.connections.lock().unwrap();
+                                connections[index].pings += 1;
+                            }
+                            if socket
+                                .send(tokio_tungstenite::tungstenite::Message::Pong(payload))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                            captured.ping_notify.notify_one();
                         }
                         tokio_tungstenite::tungstenite::Message::Close(frame) => {
                             let mut connections = captured.connections.lock().unwrap();
