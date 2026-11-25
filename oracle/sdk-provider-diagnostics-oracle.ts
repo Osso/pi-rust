@@ -8,7 +8,8 @@ type Session = {
 	agent: { state: { messages: Array<{ errorMessage?: string }> } };
 	prompt(text: string): Promise<unknown>;
 };
-
+type Stream = { push(event: object): void };
+type ProbePaths = { cwd: string; agentDir: string };
 type CaptureModel = {
 	id: string;
 	name: string;
@@ -25,6 +26,28 @@ type CaptureModel = {
 	};
 	contextWindow: number;
 	maxTokens: number;
+};
+type DiagnosticProviderRegistry = {
+	registerProvider(
+		name: string,
+		config: {
+			api: string;
+			streamSimple: (
+				model: CaptureModel,
+				context: unknown,
+				options?: {
+					onDiagnostic?: (event: object, model: CaptureModel) => void;
+				},
+			) => Stream;
+		},
+	): void;
+	unregisterProvider(name: string): void;
+};
+type SourceModules = Awaited<ReturnType<typeof loadSourceModules>>;
+type SessionFixture = {
+	session: Session;
+	getCalls(): number;
+	unregister(): void;
 };
 
 function readSourceModule(): string {
@@ -70,7 +93,21 @@ function createCaptureModel(): CaptureModel {
 	};
 }
 
-function createDatedErrorMessage(model: CaptureModel, sensitive: string) {
+function createErrorDiagnostic(sensitive: string): object {
+	return {
+		phase: "error",
+		timestamp: 1791525600000,
+		elapsedMs: 42,
+		transport: "websocket",
+		attempt: 1,
+		failureKind: "api",
+		upstreamErrorCode: "server_error",
+		requestId: "13b5c7b6-a625-40c7-bcd5-295dd5895a75",
+		payload: sensitive,
+	};
+}
+
+function createErrorMessage(model: CaptureModel, sensitive: string) {
 	return {
 		role: "assistant",
 		content: [],
@@ -91,58 +128,46 @@ function createDatedErrorMessage(model: CaptureModel, sensitive: string) {
 	};
 }
 
-function registerDiagnosticsProvider(
-	registry: unknown,
+function createErrorStream(
 	model: CaptureModel,
 	sensitive: string,
-	createAssistantMessageEventStream: (options?: unknown) => {
-		push(event: object): void;
-	},
+	createAssistantMessageEventStream: () => Stream,
+): Stream {
+	const message = createErrorMessage(model, sensitive);
+	const stream = createAssistantMessageEventStream();
+	stream.push({ type: "start", partial: message });
+	stream.push({ type: "error", reason: "error", error: message });
+	return stream;
+}
+
+function registerDiagnosticsProvider(
+	registry: DiagnosticProviderRegistry,
+	model: CaptureModel,
+	sensitive: string,
+	createAssistantMessageEventStream: () => Stream,
 ): () => number {
 	let calls = 0;
-	const provider = registry as {
-		registerProvider(name: string, config: object): void;
-	};
-	provider.registerProvider(model.provider, {
+	registry.registerProvider(model.provider, {
 		api: model.api,
-		streamSimple: (
-			callbackModel: CaptureModel,
-			_context: unknown,
-			requestOptions:
-				| { onDiagnostic?: (event: object, model: CaptureModel) => void }
-				| undefined,
-		) => {
-			calls++;
-			requestOptions?.onDiagnostic?.(
-				{
-					phase: "error",
-					timestamp: 1791525600000,
-					elapsedMs: 42,
-					transport: "websocket",
-					attempt: 1,
-					failureKind: "api",
-					upstreamErrorCode: "server_error",
-					requestId: "13b5c7b6-a625-40c7-bcd5-295dd5895a75",
-					payload: sensitive,
-				},
+		streamSimple: (callbackModel, _context, options) => {
+			calls += 1;
+			options?.onDiagnostic?.(createErrorDiagnostic(sensitive), callbackModel);
+			return createErrorStream(
 				callbackModel,
+				sensitive,
+				createAssistantMessageEventStream,
 			);
-			const message = createDatedErrorMessage(callbackModel, sensitive);
-			const stream = createAssistantMessageEventStream();
-			stream.push({ type: "start", partial: message });
-			stream.push({ type: "error", reason: "error", error: message });
-			return stream;
 		},
 	});
 	return () => calls;
 }
 
 async function createSessionFixture(
-	modules: Awaited<ReturnType<typeof loadSourceModules>>,
-	paths: { cwd: string; agentDir: string },
+	modules: SourceModules,
+	paths: ProbePaths,
 	model: CaptureModel,
 	sensitive: string,
-): Promise<{ session: Session; getCalls: () => number; unregister(): void }> {
+): Promise<SessionFixture> {
 	const authStorage = modules.AuthStorage.create(
 		join(paths.agentDir, "auth.json"),
 	);
@@ -177,6 +202,16 @@ async function createSessionFixture(
 	};
 }
 
+function createProbePaths(directory: string): ProbePaths {
+	const paths = {
+		cwd: join(directory, "project"),
+		agentDir: join(directory, "agent"),
+	};
+	mkdirSync(paths.cwd);
+	mkdirSync(paths.agentDir);
+	return paths;
+}
+
 function readDiagnosticRecords(file: string): unknown[] {
 	return readFileSync(file, "utf8")
 		.trim()
@@ -184,23 +219,26 @@ function readDiagnosticRecords(file: string): unknown[] {
 		.map((line) => JSON.parse(line));
 }
 
-async function main(): Promise<void> {
-	const modules = await loadSourceModules(dirname(readSourceModule()));
+async function runProbe(
+	sourceModule: string,
+	directory: string,
+): Promise<void> {
+	const modules = await loadSourceModules(dirname(sourceModule));
 	const sensitive = "secret-prompt-body-cookie-authorization-token";
-	const directory = mkdtempSync(join(tmpdir(), "pi-sdk-session-retry-"));
-	const paths = {
-		cwd: join(directory, "project"),
-		agentDir: join(directory, "agent"),
-	};
-	mkdirSync(paths.cwd);
-	mkdirSync(paths.agentDir);
-	const model = createCaptureModel();
-	let fixture: Awaited<ReturnType<typeof createSessionFixture>> | undefined;
+	const fixture = await createSessionFixture(
+		modules,
+		createProbePaths(directory),
+		createCaptureModel(),
+		sensitive,
+	);
 	try {
-		fixture = await createSessionFixture(modules, paths, model, sensitive);
 		await fixture.session.prompt(sensitive);
-		const records = readDiagnosticRecords(
-			join(paths.agentDir, "logs", "provider-diagnostics", "codex.jsonl"),
+		const file = join(
+			directory,
+			"agent",
+			"logs",
+			"provider-diagnostics",
+			"codex.jsonl",
 		);
 		const finalMessage = fixture.session.agent.state.messages.at(-1);
 		process.stdout.write(
@@ -208,12 +246,20 @@ async function main(): Promise<void> {
 				calls: fixture.getCalls(),
 				finalErrorContainsSensitive:
 					finalMessage?.errorMessage?.includes(sensitive) ?? false,
-				records,
+				records: readDiagnosticRecords(file),
 			}),
 		);
 	} finally {
-		fixture?.session.dispose();
-		fixture?.unregister();
+		fixture.session.dispose();
+		fixture.unregister();
+	}
+}
+
+async function main(): Promise<void> {
+	const directory = mkdtempSync(join(tmpdir(), "pi-sdk-session-retry-"));
+	try {
+		await runProbe(readSourceModule(), directory);
+	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
 }
