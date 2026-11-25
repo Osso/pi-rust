@@ -242,8 +242,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         }),
         ..Default::default()
     };
-    let armed = Arc::new(AtomicBool::new(false));
-    RELOAD_ARMED.set(Arc::clone(&armed)).unwrap();
+    let armed = Arc::clone(RELOAD_ARMED.get_or_init(|| Arc::new(AtomicBool::new(false))));
     Arc::new(PrintResources {
         inner,
         root,

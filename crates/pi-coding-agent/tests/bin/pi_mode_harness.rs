@@ -418,13 +418,19 @@ async fn build_runtime(
             .set_messages(pi_js_compat::js_json::from_value(&messages).expect("initial message fixture"));
     }
     let factory_runtime = services.model_registry.clone();
+    let rpc_fixture_enabled = std::env::var_os("PI_HARNESS_RPC_FIXTURE").is_some();
     let factory_loader = resource_loader;
     let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |options: CreateAgentSessionRuntimeOptions| {
         let runtime = factory_runtime.clone();
-        let loader = Arc::clone(&factory_loader);
+        let factory_loader = Arc::clone(&factory_loader);
         let model = model.clone();
         let tools = tools.clone();
         Box::pin(async move {
+            let loader = if rpc_fixture_enabled {
+                factory_loader
+            } else {
+                print_fixture::resource_loader(&options.cwd).await
+            };
             let services = create_agent_session_services(CreateAgentSessionServicesOptions {
                 cwd: options.cwd,
                 agent_dir: Some(options.agent_dir),
