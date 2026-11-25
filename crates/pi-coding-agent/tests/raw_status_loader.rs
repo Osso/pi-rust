@@ -1,14 +1,15 @@
 use crate::shared_oracle as oracle;
-use pi_coding_agent::modes::interactive::components::status_indicator::{StatusIndicator, StatusIndicatorKind};
 use pi_js_compat::js_json::{JsString, parse_lossless};
-use pi_tui::tui::Component;
+use pi_tui::Component;
+use pi_tui::components::loader::{Loader, LoaderIndicatorOptions};
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
 #[test]
-fn raw_status_message_callbacks_and_renders_match_frozen_source() {
+fn raw_loader_message_callbacks_and_renders_match_pinned_tui_source() {
     let mut oracle = oracle::TsOracle::spawn("raw-coding-tui-oracle.ts", "packages/coding-agent/src");
     for raw in [
         JsString::from_utf16(vec![0xd800]),
@@ -21,8 +22,7 @@ fn raw_status_message_callbacks_and_renders_match_frozen_source() {
         let sink = requests.clone();
         let callbacks = Rc::new(RefCell::new(Vec::new()));
         let sink_style = callbacks.clone();
-        let mut status = StatusIndicator::new(
-            StatusIndicatorKind::Working,
+        let mut loader = Loader::new(
             Rc::new(move || sink.set(sink.get() + 1)),
             Rc::new(|text| JsString::from("<") + text + ">"),
             Rc::new(move |text| {
@@ -30,15 +30,18 @@ fn raw_status_message_callbacks_and_renders_match_frozen_source() {
                 JsString::from("[") + text + "]"
             }),
             raw.clone(),
-            None,
+            Some(LoaderIndicatorOptions {
+                frames: Some(Vec::new()),
+                interval_ms: None,
+            }),
         );
         let mut snapshots = Vec::new();
         for width in [1, 4, 12] {
-            snapshots.push(status.render(width));
-            status.set_message(raw.clone() + "updated");
-            snapshots.push(status.render(width));
+            snapshots.push(loader.render(width));
+            loader.set_message(raw.clone() + "updated");
+            snapshots.push(loader.render(width));
         }
-        status.dispose();
+        loader.stop();
         let actual = serde_json::to_string(&(snapshots, callbacks.borrow().clone(), requests.get())).unwrap();
         assert_eq!(
             parse_lossless(actual).unwrap(),

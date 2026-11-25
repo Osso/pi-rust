@@ -68,26 +68,6 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		loader.dispose();
 		return lines;
 	},
-	statusIndicator: (api, request) => {
-		const tui = { requestComponentRender: () => false };
-		let indicator;
-		if (request.kind === "working") {
-			indicator = new api.WorkingStatusIndicator(tui, request.message);
-		} else if (request.kind === "retry") {
-			indicator = new api.RetryStatusIndicator(tui, request.attempt, request.maxAttempts, request.delayMs);
-		} else if (request.kind === "compaction") {
-			indicator = new api.CompactionStatusIndicator(tui, request.reason);
-		} else if (request.kind === "branchSummary") {
-			indicator = new api.BranchSummaryStatusIndicator(tui);
-		} else if (request.kind === "idle") {
-			indicator = new api.IdleStatus();
-		} else {
-			throw new Error(`unknown status kind ${request.kind}`);
-		}
-		const lines = indicator.render(request.width);
-		indicator.dispose?.();
-		return lines;
-	},
 	extensionInput: (api, request) => {
 		const input = new api.ExtensionInputComponent(
 			request.title,
@@ -454,9 +434,7 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		};
 	},
 	numericCountdown: async (api, request, sourceRoot) => {
-		const themeApi = await import(pathToFileURL(`${sourceRoot}/modes/interactive/theme/theme.ts`).href);
-		const timerApi = await import(pathToFileURL(`${sourceRoot}/modes/interactive/components/countdown-timer.ts`).href);
-		themeApi.initTheme("dark", false);
+		const tuiApi = await import(pathToFileURL(`${sourceRoot}/../../tui/src/components/loader.ts`).href);
 		let requests = 0;
 		let expired = 0;
 		let nextId = 0;
@@ -472,18 +450,29 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		globalThis.clearInterval = ((id: number) => { timers.delete(id); }) as typeof clearInterval;
 		try {
 			const ui = { requestRender: () => { requests++; }, requestComponentRender: () => { requests++; return false; } };
+			const retryMessage = (seconds: number) =>
+				`Retrying (${Number(request.attempt)}/${Number(request.maxAttempts)}) in ${seconds}s... (${request.cancelHint} to cancel)`;
+			const loader = new tuiApi.Loader(
+				ui,
+				(spinner: string) => `<${spinner}>`,
+				(text: string) => `[${text}]`,
+				retryMessage(Math.ceil(Number(request.delay) / 1000)),
+				{ frames: [] },
+			);
 			const ticks: string[] = [];
-			const timer = new timerApi.CountdownTimer(Number(request.delay), ui, (seconds: number) => ticks.push(Object.is(seconds, -0) ? "-0" : String(seconds)), () => { expired++; });
-			const retry = new api.RetryStatusIndicator(ui, Number(request.attempt), Number(request.maxAttempts), Number(request.delay));
-			const frames = [retry.render(request.width)];
+			const timer = new api.CountdownTimer(Number(request.delay), ui, (seconds: number) => {
+				ticks.push(Object.is(seconds, -0) ? "-0" : String(seconds));
+				loader.setMessage(retryMessage(seconds));
+			}, () => { expired++; });
+			const frames = [loader.render(request.width)];
 			const active = [timers.size];
 			for (let tick = 0; tick < 3; tick++) {
 				for (const callback of [...timers.values()]) callback();
-				frames.push(retry.render(request.width));
+				frames.push(loader.render(request.width));
 				active.push(timers.size);
 			}
 			timer.dispose();
-			retry.dispose();
+			loader.stop();
 			return { ticks, expired, requests, frames, active, retired: timers.size };
 		} finally {
 			globalThis.setInterval = originalSet;

@@ -46,10 +46,6 @@ use pi_coding_agent::modes::interactive::components::first_time_setup::{
 use pi_coding_agent::modes::interactive::components::keybinding_hints::{
     KeyTextFormatOptions, format_key_text, key_display_text, key_hint, key_text, raw_key_hint,
 };
-use pi_coding_agent::modes::interactive::components::status_indicator::{
-    BranchSummaryStatusIndicator, CompactionStatusIndicator, CompactionStatusReason, IdleStatus, RetryStatusIndicator,
-    WorkingStatusIndicator,
-};
 use pi_coding_agent::modes::interactive::components::user_message::UserMessageComponent;
 use pi_coding_agent::modes::interactive::components::visual_truncate::truncate_to_visual_lines;
 use pi_coding_agent::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates};
@@ -124,17 +120,6 @@ fn config_selector_matches_the_pinned_typescript_source() {
         let expected = oracle.request(&request);
         assert_eq!(expected["ok"], true, "oracle error for {request}: {expected}");
         assert_eq!(actual, expected["output"], "mismatch for {request}");
-    }
-}
-
-#[test]
-fn status_indicators_match_the_pinned_typescript_source() {
-    install_theme();
-    let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
-    for (request, actual) in status_indicator_cases() {
-        let expected = oracle.request(&request);
-        assert_eq!(expected["ok"], true, "{expected}");
-        assert_eq!(actual, expected["output"], "{request}");
     }
 }
 
@@ -870,95 +855,6 @@ fn bordered_loader_cases() -> Vec<(Value, Value)> {
         loader.dispose();
         cases.push((request, output));
     }
-    cases
-}
-
-fn status_indicator_cases() -> Vec<(Value, Value)> {
-    let mut cases = Vec::new();
-    let mut push = |_id: u64, request: Value, output: Value| cases.push((request, output));
-
-    let mut working = WorkingStatusIndicator::new(std::rc::Rc::new(|| {}), "Working...", None);
-    push(
-        80,
-        json!({
-            "id": 80,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
-            "kind": "working",
-            "message": "Working...",
-            "width": 40,
-        }),
-        json!(working.render(40)),
-    );
-    working.dispose();
-
-    let mut retry = RetryStatusIndicator::new(std::rc::Rc::new(|| {}), 1.0, 3.0, 2500.0);
-    push(
-        81,
-        json!({
-            "id": 81,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
-            "kind": "retry",
-            "attempt": 1,
-            "maxAttempts": 3,
-            "delayMs": 2500,
-            "width": 80,
-        }),
-        json!(retry.render(80)),
-    );
-    retry.dispose();
-
-    for (index, (reason, label)) in [
-        (CompactionStatusReason::Manual, "manual"),
-        (CompactionStatusReason::Threshold, "threshold"),
-        (CompactionStatusReason::Overflow, "overflow"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut indicator = CompactionStatusIndicator::new(std::rc::Rc::new(|| {}), reason);
-        push(
-            82 + index as u64,
-            json!({
-                "id": 82 + index as u64,
-                "module": "modes/interactive/components/status-indicator.ts",
-                "operation": "statusIndicator",
-                "kind": "compaction",
-                "reason": label,
-                "width": 90,
-            }),
-            json!(indicator.render(90)),
-        );
-        indicator.dispose();
-    }
-
-    let mut branch = BranchSummaryStatusIndicator::new(std::rc::Rc::new(|| {}));
-    push(
-        85,
-        json!({
-            "id": 85,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
-            "kind": "branchSummary",
-            "width": 90,
-        }),
-        json!(branch.render(90)),
-    );
-    branch.dispose();
-
-    let mut idle = IdleStatus;
-    push(
-        86,
-        json!({
-            "id": 86,
-            "module": "modes/interactive/components/status-indicator.ts",
-            "operation": "statusIndicator",
-            "kind": "idle",
-            "width": 20,
-        }),
-        json!(idle.render(20)),
-    );
     cases
 }
 
