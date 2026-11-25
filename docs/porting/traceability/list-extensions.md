@@ -31,8 +31,8 @@ The source oracle runs from `crates/pi-coding-agent/tests/differential_list_exte
 
 ## Test status
 
-**UNVERIFIED (current execution):** Run `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_extensions differential_list_extensions:: -- --nocapture` after commit. This targeted test compares serialized output against the pinned source for all five fixtures.
+**VERIFIED (pinned Node v26.11.1 + Rust):** `PI_TEST_NODE_DIR=/home/osso/.local/opt/node-v26.11.1-linux-x64 CARGO_BUILD_JOBS=4 cargo test -p pi-coding-agent --test suite_extensions differential_list_extensions:: -- --nocapture` passes 4/4 native tests. The pinned-source differential matches serialized output for all five fixtures (`/tmp/pi-rust-repin2/cli/logs/list-extensions-targeted-current-pin.log`).
 
 ## Deviations
 
-No semantic deviation is intended. The current-pin differential result is pending.
+No discrepancy remains in the audited current-pin branches.
