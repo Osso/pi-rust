@@ -567,7 +567,7 @@ async fn completions_error_metadata_raw_is_human_text_not_scalar_metadata() {
         events,
         options.request.api_key.as_ref().unwrap(),
     );
-    assert!(expected.contains(&JsString::from("nested")));
+    assert!(expected.contains(JsString::from("nested")));
     assert_eq!(expected.units().last(), Some(&0xdfff));
     assert_final_error(stream_for("openai-completions", &url, options), &expected).await;
     server.join().unwrap();
