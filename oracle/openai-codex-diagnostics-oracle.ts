@@ -94,18 +94,21 @@ async function drainStream(stream: AsyncIterable<unknown>): Promise<void> {
 	}
 }
 
-async function runSse(api: Api, request: Request): Promise<unknown> {
-	let calls = 0;
-	const diagnostics: unknown[] = [];
-	const retries: unknown[] = [];
-	const payloads: unknown[] = [];
-	const requestHeaders: Record<string, string>[] = [];
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async (_input, init) => {
-		calls++;
-		requestHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
-		if (calls === 1 && request.networkFailure) throw new TypeError("secret network detail");
-		if (calls === 1 && request.retryStatus !== undefined) {
+type SseCapture = {
+	requestCount: number;
+	requestHeaders: Record<string, string>[];
+	payloads: unknown[];
+};
+
+function createSseFetch(request: Request, capture: SseCapture): typeof fetch {
+	return (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		capture.requestCount++;
+		capture.requestHeaders.push(
+			Object.fromEntries(new Headers(init?.headers).entries()),
+		);
+		if (capture.requestCount === 1 && request.networkFailure)
+			throw new TypeError("secret network detail");
+		if (capture.requestCount === 1 && request.retryStatus !== undefined) {
 			return new Response(request.retryBody ?? "", {
 				status: request.retryStatus,
 				headers: request.retryHeaders ?? [],
@@ -124,37 +127,72 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 			headers: { "content-type": "text/event-stream" },
 		});
 	}) as typeof fetch;
+}
+
+function requestPayloadWithServiceTier(payload: unknown, serviceTier: string | undefined): unknown {
+	if (serviceTier === undefined) return payload;
+	if (typeof payload !== "object" || payload === null) return payload;
+	return { ...(payload as Record<string, unknown>), service_tier: serviceTier };
+}
+
+function createSseStream(
+	api: Api,
+	request: Request,
+	capture: SseCapture,
+	diagnostics: unknown[],
+	retries: unknown[],
+): AsyncIterable<unknown> & { result: () => Promise<unknown> } {
+	const captureRequest = request.captureRequest === true;
+	const payloadServiceTier = request.payloadServiceTier;
+	const onPayload =
+		captureRequest || payloadServiceTier !== undefined
+			? (payload: unknown) => {
+					const outgoing = requestPayloadWithServiceTier(payload, payloadServiceTier);
+					if (captureRequest) capture.payloads.push(outgoing);
+					return outgoing;
+				}
+			: undefined;
+	const startStream = request.simple === false ? api.stream : api.streamSimple;
+	return startStream(model(request), context(), {
+		apiKey: mockToken(),
+		transport: "sse",
+		maxRetries: request.maxRetries,
+		sessionId: request.sessionId,
+		cacheRetention: request.cacheRetention,
+		reasoningEffort: request.reasoningEffort,
+		headers: request.additionalHeaders,
+		onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
+		onRetry: (event: unknown) => retries.push(event),
+		...(onPayload ? { onPayload } : {}),
+	});
+}
+
+async function runSse(api: Api, request: Request): Promise<unknown> {
+	const capture: SseCapture = {
+		requestCount: 0,
+		requestHeaders: [],
+		payloads: [],
+	};
+	const diagnostics: unknown[] = [];
+	const retries: unknown[] = [];
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = createSseFetch(request, capture);
 
 	try {
-		const captureRequest = request.captureRequest === true;
-		const payloadServiceTier = request.payloadServiceTier;
-		const startStream = request.simple === false ? api.stream : api.streamSimple;
-		const stream = startStream(model(request), context(), {
-			apiKey: mockToken(),
-			transport: "sse",
-			maxRetries: request.maxRetries,
-			sessionId: request.sessionId,
-			cacheRetention: request.cacheRetention,
-			reasoningEffort: request.reasoningEffort,
-			headers: request.additionalHeaders,
-			onDiagnostic: (event: unknown) => diagnostics.push(normalizeDiagnostic(event)),
-			onRetry: (event: unknown) => retries.push(event),
-			...(captureRequest || payloadServiceTier !== undefined
-				? {
-					onPayload: (payload: unknown) => {
-						const outgoing =
-							payloadServiceTier !== undefined && typeof payload === "object" && payload !== null
-								? { ...(payload as Record<string, unknown>), service_tier: payloadServiceTier }
-								: payload;
-						if (captureRequest) payloads.push(outgoing);
-						return outgoing;
-					},
-				}
-				: {}),
-		});
+		const stream = createSseStream(api, request, capture, diagnostics, retries);
 		await drainStream(stream);
-		const requestTranscript = captureRequest ? { requestHeaders, payloads } : {};
-		return { requestCount: calls, ...requestTranscript, diagnostics, retries, result: await stream.result() };
+		const requestTranscript =
+			request.captureRequest === true
+				? { requestHeaders: capture.requestHeaders, payloads: capture.payloads }
+				: {};
+		const result = await stream.result();
+		return {
+			requestCount: capture.requestCount,
+			...requestTranscript,
+			diagnostics,
+			retries,
+			result,
+		};
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
