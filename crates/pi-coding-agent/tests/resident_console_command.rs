@@ -85,6 +85,29 @@ fn rendered(console: &ResidentConsoleUi) -> String {
 }
 
 #[test]
+fn console_ignores_streamed_supervisor_response_tool_results() {
+    init_theme_once();
+    let console = ResidentConsoleUi::new(ResidentConsoleService::Architect, &snapshot("/tmp", Vec::new()));
+    let message: pi_agent_core::agent::types::AgentMessage = serde_json::from_value(json!({
+        "role": "toolResult",
+        "toolCallId": "call-1",
+        "toolName": "supervisor_response",
+        "content": [{"type": "text", "text": "internal supervisor response"}],
+        "isError": false,
+        "timestamp": 1,
+    }))
+    .expect("tool result message");
+
+    console.handle_event(ResidentConsoleEvent::MessageStart {
+        message,
+        runtime_message_marker: None,
+    });
+
+    let output = rendered(&console);
+    assert!(!output.contains("internal supervisor response"), "{output}");
+}
+
+#[test]
 fn console_renders_the_header_and_snapshot_branch() {
     init_theme_once();
     let console = ResidentConsoleUi::new(
