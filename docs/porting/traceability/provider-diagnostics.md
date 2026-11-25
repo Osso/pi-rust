@@ -1,0 +1,62 @@
+# Provider diagnostics
+
+Source: current pin `258073c32`, `coding-agent/src/core/provider-diagnostics.ts`, all 129 lines.
+Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
+[Contract](../../specs/provider-diagnostics.md).
+
+## Export and branch map
+
+| Frozen surface / branch | Native mapping | Behavioral proof |
+|---|---|---|
+| `ProviderTransport` | `ProviderDiagnosticTransport` plus the three non-`auto` `Transport` variants | `all_supported_transports_and_failure_kinds_are_serialized` |
+| `ProviderDiagnosticInput` | Error callbacks use `ProviderDiagnosticEvent`; retry callbacks use `ProviderRetryEvent` plus the SDK timestamp/layer | Typed Rust boundary excludes wrong-typed JavaScript payloads |
+| `ProviderDiagnosticModel` | `ModelIdentity` projection of `api`, `provider`, and `id` | `retry_serialization_never_copies_the_reason_or_model_headers` |
+| `ProviderDiagnosticContext` | `ProviderDiagnosticContext { session_id: JsString, logical_request_number: u64 }` | `logical_request_numbers_are_one_based_and_independent_of_attempts` |
+| `ProviderDiagnosticsLoggerOptions` | `ProviderDiagnosticsLogger::new(agent_dir, warn)` | File, permission, and warning tests |
+| `nonnegativeNumber` | `nonnegative_number` | Invalid negative/nonfinite elapsed, delay, and retry-after values are omitted |
+| `positiveInteger` | `positive_integer`, `positive_counter`, `http_status` | Zero, fractional, nonfinite, unsafe, and out-of-range values are omitted |
+| `validatedIdentifier` | `validated_identifier`, `validated_identifier_js` | ASCII, length, control, JSON, and secret-sentinel matrix; UTF-16 session-ID length |
+| `validatedTransport`, failure-kind set | Exhaustive native enums | Three transports × four failure kinds |
+| `serializeRetryFields` | Retry arm of `serialize_retry_record` | Only layer, delay, and an actual fallback transport; `auto` and raw reason are omitted |
+| `serializeErrorFields` | `serialize_error_record` | Exact error field set and omission rules |
+| `serializeProviderDiagnostic` | `serialize_error_record` / `serialize_retry_record` | Codex-only API gate, safe nonnegative timestamp, exact field order and JSON number text |
+| `createProviderDiagnosticsLogger.append` | `append_error` / `append_retry` / `append_record` | Repeated append, private modes, unsupported API, contained I/O failure |
+
+## Persistence and callback proof
+
+- `serialized_records_match_the_pinned_source_in_both_directions` compares the exact Rust JSONL
+  string with frozen `serializeProviderDiagnostic`, then parses the Rust line in frozen source and
+  compares the parsed value. It covers one error and one provider retry.
+- `logger_appends_jsonl_with_restricted_unix_modes` and
+  `logger_restores_private_modes_and_appends_repeatedly` prove `logs/provider-diagnostics` mode
+  `0700`, `codex.jsonl` mode `0600`, exact appended bytes, and mode restoration.
+- `append_failure_warns_once_and_never_escapes`,
+  `permission_denied_destination_warns_once_without_leaking_paths`, and
+  `unsupported_apis_create_no_directory_or_file` prove contained failures and the fixed warning.
+- `wrap_on_diagnostic` logs before invoking the caller callback and preserves both synchronous
+  errors and the returned future result. `wrap_on_retry` logs before invoking the caller callback,
+  preserves its result, and retains the existing session retry notifier.
+- SDK tests in `crates/pi-coding-agent/tests/sdk.rs` prove two logical request numbers, callback
+  preservation, provider-retry metadata without its reason, other-API omission, and unchanged
+  provider errors when the log destination is blocked. The tests serialize access to the
+  process-global API provider registry.
+
+## Recorded boundaries
+
+- The Rust warning sink is an infallible `Fn(&str)`. A JavaScript warning callback that throws is
+  outside that typed boundary; no panic boundary or `catch_unwind` is used.
+- Wrong-typed or exotic JavaScript event objects are excluded by the typed Rust core API. Unknown
+  fields, raw reasons, prompts, headers, stacks, and nested payloads are never copied.
+- Unix mode proof is host-verified. Windows mode behavior remains the repository's platform gap.
+- The `sdk.ts` `auto_retry_start` consumer that emits `retryLayer: "session"` is explicitly deferred
+  to the SDK row. The provider-diagnostics module and provider-retry consumer are complete.
+
+## Evidence
+
+- `cargo test -p pi-coding-agent-core provider_diagnostics::tests`: 15 passed.
+- `cargo test -p pi-coding-agent --test sdk sdk_provider_diagnostics`: 3 passed.
+- `cargo clippy -p pi-coding-agent-core --all-targets -- -D warnings`: passed.
+- `cargo clippy -p pi-coding-agent --all-targets -- -D warnings`: passed.
+- Logs: `/tmp/pi-rust-repin2/settings-perm/provider-tests-final.log`,
+  `provider-sdk-tests-final.log`, `provider-clippy-core-3.log`,
+  `provider-clippy-pi-ai-final.log`, and `provider-clippy-coding-agent-final.log`.

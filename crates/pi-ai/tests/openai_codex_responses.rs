@@ -237,8 +237,8 @@ async fn parses_cr_and_mixed_crlf_sse_before_eof_and_flushes_final_frame() {
     let mixed = format!("data: {created}\r\rdata: {completed}\r\n\n");
     let split = mixed.rfind('\r').expect("mixed delimiter") + 1;
     let fetch = PendingBodyFetch::new_chunks(vec![
-        mixed[..split].as_bytes().to_vec(),
-        mixed[split..].as_bytes().to_vec(),
+        mixed.as_bytes()[..split].to_vec(),
+        mixed.as_bytes()[split..].to_vec(),
     ]);
     let mut opts = options(fetch, Transport::Sse);
     opts.stream.request.timeout_ms = Some(250.0);
@@ -976,7 +976,7 @@ fn ws_options(
 }
 
 fn with_hosted_tool(mut options: OpenAICodexResponsesOptions, tool: Value) -> OpenAICodexResponsesOptions {
-    let tool = pi_js_compat::js_json::parse_lossless(&tool.to_string()).expect("hosted tool JSON");
+    let tool = pi_js_compat::js_json::parse_lossless(tool.to_string()).expect("hosted tool JSON");
     options.stream.request.on_payload = Some(Arc::new(move |mut body, _model| {
         let tool = tool.clone();
         Box::pin(async move {

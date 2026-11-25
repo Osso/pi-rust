@@ -1,0 +1,38 @@
+# Provider diagnostics
+
+Match `coding-agent/src/core/provider-diagnostics.ts` at `258073c32`.
+[Module map](../porting/traceability/provider-diagnostics.md).
+
+## Contract
+
+- [x] Emit diagnostics only for `openai-codex-responses`.
+- [x] Accept error and provider-retry metadata through typed callbacks. Copy only the frozen
+  fields; never copy raw errors, reasons, prompts, tools, headers, stacks, or nested payloads.
+- [x] Require a safe nonnegative integer timestamp and a positive safe-integer logical request
+  number. Omit invalid optional numbers, HTTP statuses outside 100–599, unknown transports, and
+  unknown failure kinds.
+- [x] Accept only bounded ASCII identifiers. Reject controls, whitespace, JSON, and secret
+  sentinels. Preserve JavaScript UTF-16 length at the session-ID boundary.
+- [x] Serialize the exact frozen field order and JSON number text. Retry records contain only
+  layer, delay, and an actual fallback transport; `auto` is omitted.
+- [x] Append to `<agentDir>/logs/provider-diagnostics/codex.jsonl`. On Unix, keep the directory at
+  `0700` and the file at `0600`, including after an external mode change.
+- [x] Contain every serialization or I/O failure. Warn once with exactly
+  `Provider diagnostics could not be written.` and never expose the path or underlying error.
+- [x] Preserve caller diagnostic and retry callbacks, including synchronous errors and returned
+  future results. Logging must not change the provider outcome.
+- [x] Use one logical request number per SDK request, independent of provider attempt numbers.
+
+## Deferred consumer
+
+The SDK `auto_retry_start` subscription that emits `retryLayer: "session"` belongs to the separate
+`sdk.ts` porting row and remains deferred. This contract covers the diagnostics module and the
+provider-retry callback consumer.
+
+## Proof
+
+- Pinned TypeScript serializer oracle proves exact error/retry strings in both directions.
+- Native tests cover validation, sanitization, file bytes/modes, repeated append, contained
+  failures, and callback preservation.
+- SDK integration tests cover request correlation, provider retries, other APIs, and blocked log
+  destinations without live providers or user state.
