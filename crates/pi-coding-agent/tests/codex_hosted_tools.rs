@@ -68,6 +68,7 @@ fn model_with(api: &str, provider: &str) -> pi_ai::types::Model {
 }
 
 type SelectedImageModelCapture = Arc<Mutex<Option<(String, String, Option<JsString>)>>>;
+type CapturedWebSearchRequest = (String, Option<JsString>, Option<JsString>);
 
 async fn selected_image_model(settings: json::JsValue) -> (String, String, Option<JsString>) {
     let selected: SelectedImageModelCapture = Arc::new(Mutex::new(None));
@@ -445,7 +446,7 @@ async fn web_search_keeps_the_authenticated_model_when_selection_changes() {
         )
         .expect("register provider");
 
-    let captured: Arc<Mutex<Option<(String, Option<JsString>, Option<JsString>)>>> = Arc::new(Mutex::new(None));
+    let captured: Arc<Mutex<Option<CapturedWebSearchRequest>>> = Arc::new(Mutex::new(None));
     let capture = Arc::clone(&captured);
     let run_search: RunWebSearch = Arc::new(move |request, _ctx| {
         let header = request
