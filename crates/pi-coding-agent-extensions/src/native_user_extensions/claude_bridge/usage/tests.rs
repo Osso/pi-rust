@@ -81,7 +81,6 @@ async fn claude_bridge_usage_retries_transient_responses_with_jitter_and_retry_a
 }
 #[tokio::test]
 async fn claude_bridge_usage_refreshes_expired_grants_even_when_inference_exits_nonzero() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     std::fs::write(
@@ -95,8 +94,7 @@ async fn claude_bridge_usage_refreshes_expired_grants_even_when_inference_exits_
     )
     .unwrap();
     let executable = home.path().join("claude");
-    std::fs::write(&executable, include_str!("../fixtures/claude.py")).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a","b"]}"#).unwrap(),
         Ok(executable),
@@ -126,7 +124,6 @@ async fn claude_bridge_usage_refreshes_expired_grants_even_when_inference_exits_
 
 #[tokio::test]
 async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     std::fs::write(
@@ -135,8 +132,7 @@ async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch(
     )
     .unwrap();
     let executable = home.path().join("claude");
-    std::fs::write(&executable, include_str!("../fixtures/claude.py")).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
         Ok(executable),
@@ -173,7 +169,6 @@ async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch(
 
 #[tokio::test]
 async fn claude_bridge_usage_throttling_reports_exhaustion_without_false_recovery() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     for name in ["a", "b"] {
@@ -184,8 +179,7 @@ async fn claude_bridge_usage_throttling_reports_exhaustion_without_false_recover
         .unwrap();
     }
     let executable = home.path().join("claude");
-    std::fs::write(&executable, include_str!("../fixtures/claude.py")).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a","b"]}"#).unwrap(),
         Ok(executable),
@@ -439,7 +433,6 @@ async fn claude_bridge_usage_does_not_retry_permanent_errors_or_exceed_wait_budg
 
 #[tokio::test]
 async fn claude_bridge_usage_cancelled_capacity_probe_preserves_quota_evidence_and_reports_aborted() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".claude")).unwrap();
     std::fs::write(
@@ -448,8 +441,7 @@ async fn claude_bridge_usage_cancelled_capacity_probe_preserves_quota_evidence_a
     )
     .unwrap();
     let executable = home.path().join("claude");
-    std::fs::write(&executable, include_str!("../fixtures/claude.py")).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
         Ok(executable),

@@ -5,6 +5,7 @@
 //! unknown codes to `EIO`. The errors are produced at the real OS boundary:
 //! `execve` returns `ETXTBSY`/`EACCES`/`ENOENT`/`ENOTDIR` for these fixtures.
 
+use crate::shared_executable_script as executable_script;
 use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -24,7 +25,7 @@ fn temp_dir() -> tempfile::TempDir {
 
 fn script(dir: &Path, name: &str, mode: u32) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, "#!/bin/sh\nexit 0\n").expect("script");
+    executable_script::write_executable_script(&path, "#!/bin/sh\nexit 0\n");
     fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("script mode");
     path
 }

@@ -3,6 +3,8 @@ use pi_js_compat::{
     js_json::{JsString, JsValue as Value},
 };
 use pi_orchestrator::rpc_process::RpcProcessInstance;
+#[path = "support/executable_script.rs"]
+mod executable_script;
 #[tokio::test]
 async fn child_response_correlation_events_exit_and_disposal() {
     let dir = tempfile::tempdir().unwrap();
@@ -190,7 +192,6 @@ async fn child_signal_error_uses_node_signal_name() {
 
 #[tokio::test]
 async fn native_sibling_pi_receives_rpc_mode_and_working_directory() {
-    use std::os::unix::fs::PermissionsExt;
     if let Some(cwd) = std::env::var_os("ORCHESTRATOR_SIBLING_PROBE") {
         let rpc = RpcProcessInstance::spawn(&JsString::from(
             (std::path::Path::new(&cwd)).to_str().expect("utf-8 test path"),
@@ -208,8 +209,10 @@ async fn native_sibling_pi_receives_rpc_mode_and_working_directory() {
     let runner = dir.path().join("embedding");
     std::fs::copy(std::env::current_exe().unwrap(), &runner).unwrap();
     let pi = dir.path().join("pi");
-    std::fs::write(&pi,"#!/usr/bin/python3\nimport sys,json,os\nfor line in sys.stdin:\n request=json.loads(line)\n print(json.dumps({'type':'response','success':True,'id':request['id'],'command':request['type'],'data':{'argv':sys.argv[1:],'cwd':os.getcwd()}}),flush=True)\n").unwrap();
-    std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &pi,
+        "#!/usr/bin/python3\nimport sys,json,os\nfor line in sys.stdin:\n request=json.loads(line)\n print(json.dumps({'type':'response','success':True,'id':request['id'],'command':request['type'],'data':{'argv':sys.argv[1:],'cwd':os.getcwd()}}),flush=True)\n",
+    );
     let cwd = dir.path().join("working");
     std::fs::create_dir(&cwd).unwrap();
     let output = tokio::process::Command::new(runner)

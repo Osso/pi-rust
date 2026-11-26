@@ -1,3 +1,4 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 
 use pi_coding_agent::utils::paths::{PathInputOptions, normalize_path};
@@ -254,14 +255,12 @@ fn compare_normalized_urls(inputs: &[JsString]) {
 
 #[test]
 fn cloud_sync_real_process_argv_stdio_and_ignored_results_match_source() {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/usr/bin/node", root.path().join("node")).unwrap();
     let executable = root.path().join("setfattr");
     let log = root.path().join("argv.jsonl");
     let script = "#!/usr/bin/python3\nimport json,os,sys\nwith open(os.environ['PATHS_ARGV_LOG'], 'a') as log:\n log.write(json.dumps({'argv':sys.argv[1:], 'stdin':sys.stdin.read()})+'\\n')\nprint('must not escape stdout')\nprint('must not escape stderr',file=sys.stderr)\nsys.exit(23)\n";
-    std::fs::write(&executable, script).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(&executable, script);
     let input = JsString::from("./literal space/@~") + JsString::from_utf16(vec![0xd800]);
     compare_cloud_sync_processes(root.path(), &log, &input);
     let histories: Vec<serde_json::Value> = std::fs::read_to_string(&log)
@@ -277,8 +276,7 @@ fn cloud_sync_real_process_argv_stdio_and_ignored_results_match_source() {
     );
     std::fs::remove_file(&executable).unwrap();
     compare_cloud_sync_processes(root.path(), &log, &input);
-    std::fs::write(&executable, "not an executable image").unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(&executable, "not an executable image");
     compare_cloud_sync_processes(root.path(), &log, &input);
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
 }
@@ -336,5 +334,7 @@ fn cloud_sync_marking_does_not_suppress_synchronous_argument_errors() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

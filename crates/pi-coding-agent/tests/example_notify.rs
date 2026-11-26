@@ -3,10 +3,10 @@ mod example;
 use crate::shared_extensions as extension_support;
 #[path = "support/extension_examples_a.rs"]
 mod harness;
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::extensions::ExtensionFactory;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
 use std::{io::Write, sync::Arc};
 
 struct Output {
@@ -37,8 +37,10 @@ impl Write for Output {
 async fn protocols_precedence_external_fixture_and_output_errors_match_ts() {
     let temp = tempfile::tempdir().unwrap();
     let exe = temp.path().join("powershell.exe");
-    std::fs::write(&exe, "#!/usr/bin/python3\nimport os,sys,json\np=os.environ['NOTIFY_RECEIPT']\nwith open(p+'.tmp','w') as f: json.dump(sys.argv[1:],f)\nos.rename(p+'.tmp',p)\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &exe,
+        "#!/usr/bin/python3\nimport os,sys,json\np=os.environ['NOTIFY_RECEIPT']\nwith open(p+'.tmp','w') as f: json.dump(sys.argv[1:],f)\nos.rename(p+'.tmp',p)\n",
+    );
     let receipt = temp.path().join("receipt.json");
     let path = format!(
         "{}:{}",
@@ -118,6 +120,8 @@ async fn protocols_precedence_external_fixture_and_output_errors_match_ts() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
 #[path = "support/oracle.rs"]

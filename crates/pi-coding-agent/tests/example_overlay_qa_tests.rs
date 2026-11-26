@@ -1,3 +1,5 @@
+use crate::shared_executable_script as executable_script;
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 #[path = "../examples/extensions/overlay_qa_tests.rs"]
 mod overlay_qa_tests;
@@ -734,12 +736,11 @@ impl Drop for ProcessFixture {
     }
 }
 fn process_fixture() -> ProcessFixture {
-    use std::os::unix::fs::PermissionsExt;
     static ENVIRONMENT: Mutex<()> = Mutex::new(());
     let environment_guard = ENVIRONMENT.lock().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let program = directory.path().join("bash");
-    std::fs::write(
+    executable_script::write_executable_script(
         &program,
         r#"#!/usr/bin/python3
 import os,sys,time,json,signal
@@ -767,9 +768,7 @@ while True:
   position=stream.tell()
  time.sleep(0.001)
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = pi_js_compat::process_env::get("PATH").unwrap();
     pi_js_compat::process_env::set("PATH", &format!("{}:{path}", directory.path().display()));
     let control = directory.path().join("control");
@@ -883,6 +882,8 @@ async fn stack_renders_clamped_fill_rows_at_width_three() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
 #[path = "support/oracle.rs"]

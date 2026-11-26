@@ -213,7 +213,5 @@ async fn wait_for_transfer_gh(root: &Path) {
 }
 
 fn write_transfer_program(path: &Path, source: &str) {
-    std::fs::write(path, source).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::shared_executable_script::write_executable_script(path, source);
 }

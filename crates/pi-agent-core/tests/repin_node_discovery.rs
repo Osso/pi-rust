@@ -1,14 +1,10 @@
+#[path = "support/executable_script.rs"]
+mod executable_script;
 #[path = "../../pi-ai/tests/support/oracle.rs"]
 mod oracle;
 use pi_agent_core::harness::env::{NodeExecutionEnv, NodeExecutionEnvOptions};
 use pi_agent_core::harness::{Shell, ShellExecOptions};
 use pi_js_compat::{js_json as json, js_json::JsString};
-use std::os::unix::fs::PermissionsExt;
-
-fn write_executable(path: &std::path::Path, source: &str) {
-    std::fs::write(path, source).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
 
 #[tokio::test]
 async fn posix_shell_discovery_matches_frozen_in_private_mount_namespace() {
@@ -47,7 +43,7 @@ async fn posix_shell_discovery_matches_frozen_in_private_mount_namespace() {
     }
     let support = root.path().join("support-shell");
     std::fs::copy("/usr/bin/sh", &support).unwrap();
-    write_executable(
+    executable_script::write_executable_script(
         &bin.join("sh"),
         &format!(
             "#!{}\nprintf fallback; exec {} \"$@\"\n",
@@ -66,7 +62,7 @@ async fn posix_shell_discovery_matches_frozen_in_private_mount_namespace() {
             "timeout" => format!("exec {}/sleep 60", root.path().join("bin").display()),
             _ => unreachable!(),
         };
-        write_executable(&which, &format!("#!{}\n{script}\n", support.display()));
+        executable_script::write_executable_script(&which, &format!("#!{}\n{script}\n", support.display()));
         let output = std::process::Command::new("bwrap")
             .args([
                 "--die-with-parent",

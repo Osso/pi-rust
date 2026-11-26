@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -117,13 +116,10 @@ impl Fixture {
 
     fn write_systemctl_stub(&self) {
         let path = self.private_bin.join("systemctl");
-        std::fs::write(
+        crate::shared_executable_script::write_executable_script(
             &path,
             "#!/bin/sh\n[ \"$1\" = \"--user\" ] && [ \"$2\" = \"show-environment\" ]\n",
-        )
-        .expect("write private systemctl stub");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("make systemctl stub executable");
+        );
     }
 
     fn environment(&self) -> Vec<(String, String)> {

@@ -1,3 +1,4 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use oracle::TsOracle;
 use pi_coding_agent::core::runtime_process::read_process_identity;
@@ -33,13 +34,14 @@ async fn delete_worker() {
 
 #[test]
 fn deletion_matches_frozen_for_trash_unlink_missing_and_partial_failure() {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let trash = bin.join("trash");
-    std::fs::write(&trash, "#!/usr/bin/python3\nimport os,sys\np=sys.argv[2:]\nassert sum(len(x.encode())+9 for x in p)<=65536\nfor x in p:\n if 'blocked' in x: continue\n if os.path.isfile(x): os.unlink(x)\nif any('blocked' in x for x in p):\n print('intentional partial trash failure',file=sys.stderr)\n sys.exit(1)\n").unwrap();
-    std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &trash,
+        "#!/usr/bin/python3\nimport os,sys\np=sys.argv[2:]\nassert sum(len(x.encode())+9 for x in p)<=65536\nfor x in p:\n if 'blocked' in x: continue\n if os.path.isfile(x): os.unlink(x)\nif any('blocked' in x for x in p):\n print('intentional partial trash failure',file=sys.stderr)\n sys.exit(1)\n",
+    );
     let oracle_path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let mut oracle = TsOracle::spawn_with_environment(
         "session-storage-oracle.ts",
@@ -151,13 +153,14 @@ fn write_metadata(db: &str, path: &std::path::Path, parent: Option<&std::path::P
 #[test]
 fn frozen_tree_deletion_batches_long_paths_and_cleans_partial_metadata() {
     use pi_coding_agent::core::session_control_db::list_session_metadata;
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let bin = temp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let trash = bin.join("trash");
-    std::fs::write(&trash,"#!/usr/bin/python3\nimport os,sys,time\np=sys.argv[2:]\nassert sum(len(x.encode())+9 for x in p)<=65536\ntime.sleep(0.04)\npartial=any('blocked' in x for x in p)\nfor x in p:\n if partial and ('blocked' in x or x.endswith('root.jsonl')): continue\n if os.path.isfile(x): os.unlink(x)\nif partial:\n print('intentional partial trash failure',file=sys.stderr)\n sys.exit(1)\n").unwrap();
-    std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &trash,
+        "#!/usr/bin/python3\nimport os,sys,time\np=sys.argv[2:]\nassert sum(len(x.encode())+9 for x in p)<=65536\ntime.sleep(0.04)\npartial=any('blocked' in x for x in p)\nfor x in p:\n if partial and ('blocked' in x or x.endswith('root.jsonl')): continue\n if os.path.isfile(x): os.unlink(x)\nif partial:\n print('intentional partial trash failure',file=sys.stderr)\n sys.exit(1)\n",
+    );
     let oracle_path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let mut oracle = TsOracle::spawn_with_environment(
         "session-storage-oracle.ts",
@@ -265,18 +268,14 @@ fn frozen_tree_deletion_batches_long_paths_and_cleans_partial_metadata() {
 
 #[test]
 fn deleted_session_cleanup_removes_running_agents_across_runtimes() {
-    use std::os::unix::fs::PermissionsExt;
-
     let temp = tempfile::tempdir().unwrap();
     let bin = temp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let trash = bin.join("trash");
-    std::fs::write(
+    executable_script::write_executable_script(
         &trash,
         "#!/usr/bin/python3\nimport os,sys\nfor path in sys.argv[2:]:\n if os.path.isfile(path): os.unlink(path)\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let root = temp.path().join("root.jsonl");
     let unrelated = temp.path().join("unrelated.jsonl");
@@ -392,11 +391,9 @@ fn trash_split_surrogate_preserves_public_utf16() {
 }
 
 fn assert_trash_diagnostic_matches_frozen(script: &str, utf16: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let trash = root.path().join("trash");
-    std::fs::write(&trash, script).unwrap();
-    std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(&trash, script);
     let path = root.path().join("blocked space ' $(not-a-command)");
     std::fs::create_dir(&path).unwrap();
     let mut oracle = TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
@@ -460,7 +457,7 @@ fn trash_error_messages_match_frozen() {
         let bin = dir.join("bin");
         std::fs::create_dir(&bin).unwrap();
         let trash = bin.join("trash");
-        std::fs::write(&trash, format!("#!/usr/bin/python3\n{body}\n")).unwrap();
+        executable_script::write_executable_script(&trash, &format!("#!/usr/bin/python3\n{body}\n"));
         std::fs::set_permissions(
             &trash,
             std::fs::Permissions::from_mode(if name == "permission" { 0o644 } else { 0o755 }),
@@ -491,5 +488,7 @@ fn trash_error_messages_match_frozen() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

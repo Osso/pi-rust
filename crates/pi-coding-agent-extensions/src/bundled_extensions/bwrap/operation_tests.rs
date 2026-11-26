@@ -219,11 +219,10 @@ async fn signalled_worker_reports_null_exit_code() {
     use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().unwrap();
     let fake = directory.path().join("fake-bwrap");
-    std::fs::write(
+    crate::executable_script::write_executable_script(
         &fake,
         "#!/bin/sh\nif [ \"$1\" = --version ]; then exit 0; fi\nkill -TERM $$\n",
-    )
-    .unwrap();
+    );
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
     let params = SandboxParams {
         bwrap_command: fake.to_str().unwrap().into(),

@@ -1,10 +1,10 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::footer_data_provider::{FooterDataProvider, GitBranchRunner, SystemGitBranchRunner};
 use pi_js_compat::{
     js_json,
     js_json::{JsString, JsValue, parse_lossless, stringify_lossless},
 };
-use std::os::unix::fs::PermissionsExt;
 
 #[tokio::test]
 async fn git_process_exit_decoding_and_default_output_limits_match_frozen() {
@@ -59,8 +59,7 @@ elif case=='failure': os.write(1,b'ignored');sys.exit(7)
         if case == "missing" {
             std::fs::remove_file(&git).unwrap();
         } else {
-            std::fs::write(&git, script).unwrap();
-            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+            executable_script::write_executable_script(&git, script);
         }
         let mut source = oracle::TsOracle::spawn_with_environment(
             "footer-provider-oracle.mts",
@@ -94,5 +93,7 @@ elif case=='failure': os.write(1,b'ignored');sys.exit(7)
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

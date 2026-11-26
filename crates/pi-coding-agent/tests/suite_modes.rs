@@ -66,5 +66,7 @@ pub mod rpc_types;
 pub mod supervisor_client;
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

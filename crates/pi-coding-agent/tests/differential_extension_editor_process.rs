@@ -1,3 +1,4 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 
 use std::{cell::RefCell, rc::Rc};
@@ -356,11 +357,11 @@ file.write_bytes(b"A\xff\r\n\n" if mode == "invalid" else b"plain" if mode == "n
         .unwrap();
     } else {
         let nano = bin.join("nano");
-        std::fs::write(&nano, source).unwrap();
+        executable_script::write_executable_script(&nano, source);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(nano, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(&nano, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
     }
     (script, bin)
@@ -503,5 +504,7 @@ async fn extension_editor_real_process_order_focus_and_live_command_match_frozen
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
