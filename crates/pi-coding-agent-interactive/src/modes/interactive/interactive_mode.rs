@@ -18048,7 +18048,7 @@ mod ui_tests {
                     std::process::id(),
                     None,
                     crate::core::session_control_db::RuntimeMailboxRegistrationOptions {
-                        runtime_instance_id: Some(serde_json::to_string(&other_runtime).unwrap().into()),
+                        runtime_instance_id: Some(serde_json::to_string(&other_runtime).unwrap()),
                         ..Default::default()
                     },
                 )
