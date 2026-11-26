@@ -392,7 +392,7 @@ impl MatchCollection {
                 ..entry
             });
         }
-        if entry.is_match {
+        if entry.is_match && !in_window {
             self.match_limit_reached = true;
         }
         self.match_limit_reached && !(in_window && entry.line_number < trailing_context_end)
@@ -773,7 +773,7 @@ fn format_path(search_path: &JsString, is_directory: bool, file_path: &JsString)
             )
         });
         if !relative.is_empty() && relative != ".." && !relative.starts_with("../") {
-            return relative.replace("\\", "/");
+            return relative;
         }
     }
     node_basename(file_path)
