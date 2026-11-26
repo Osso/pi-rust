@@ -919,6 +919,42 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
         "[]"
     );
     assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
+
+    let fractional_id = "user_question_answer:origin:fractional-question";
+    let mut fractional_answer = relay_mailbox(
+        fractional_id,
+        json!({
+            "id":fractional_id,
+            "kind":"system",
+            "status":"pending",
+            "fromAgentId":"main",
+            "toAgentId":"main",
+            "body":json!({"id":9999.5,"answer":"No matching row."}).to_string(),
+            "createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),
+            "recipientHost":"fixture-local",
+            "recipientSessionId":"user-questions",
+            "recipientAgentId":null,
+            "senderSessionId":"supervisor-session",
+            "senderAgentId":null,
+            "relaySeq":3
+        }),
+    );
+    fractional_answer.seq = 3;
+    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &fractional_answer);
+    import_relay_mailbox(
+        &JsString::from(&native_path),
+        &JsString::from("origin"),
+        &fractional_answer,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 3);
+    assert_eq!(counter(&native_path, "relay-in:origin"), 3);
+    assert_eq!(
+        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
+        "[]"
+    );
+    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
 }
 
 #[test]
