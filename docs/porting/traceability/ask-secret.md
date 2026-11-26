@@ -26,7 +26,7 @@ Native: `crates/pi-coding-agent-extensions/src/bundled_extensions/ask_secret.rs`
 | Default browser process | `ask_secret_process`: private fake authsudo, actual frozen/native default provisioners, exact argv and raw JSON stdin; success, exit 7, running abort and pre-abort |
 | Default-process UTF-16 values | Unmatched secret unit survives as exact JSON escape bytes through actual child stdin |
 | Running abort | RED found native kill-on-drop SIGKILL; native now sends SIGTERM and waits for closure, checked by the real fake process signal handler |
-| Missing executable | Dedicated source-process crash assertion and explicit native error assertion; approved discrepancy below |
+| Missing executable | `ask_secret_process::missing_provisioner_reports_the_frozen_failure` compares current TypeScript and Rust errors and verifies neither `authsudo` child starts |
 
 The process fixture never invokes a live broker. Missing-executable proof uses
 a private PATH containing only node. The other cases shadow authsudo with the
@@ -44,18 +44,18 @@ JSON representation `{}`; comparisons remain exact.
 Final runtime logs: `/tmp/triage-final-suite_extensions-ask-secret.log` and
 `/tmp/triage-final-ask_secret_process-ask-secret.log`. The earlier process
 `red2` log proves SIGKILL drift; `triage-ask-secret-process-final.log` records
-the frozen missing-executable crash before its approved classification.
+the earlier source crash before the `e731bb033` source change; that crash is not the current behavior.
 Revisions and invalidation: `/tmp/repin-baseline-triage-ledger.md`.
 
-- gap / DISCREPANCY (approved 2026-10-25): frozen crashes on unhandled ChildProcess `error` when authsudo is absent; native reports `Secrets Broker provisioning failed`; both outcomes have explicit real-process assertions.
+- Current-pin missing-executable behavior: pending the updated real-process parity proof.
 - gap: Wrong-typed/exotic JSON, close/combined-cleanup OS faults and independent scheduling races follow the project parity exclusions; ordinary validation, persistence and process failures stay explicit.
 
 Owned callback arguments follow the existing native-owned-value approval; JS
 mutation-through-retained callback references is not a separate native API.
 
-## Re-pin 258073c32 audit
+## Re-pin `e731bb033` audit (2026-11-26)
 
-The TS delta changes import ordering and formatting only. It adds no runtime behavior; the existing schema, process, UI, and persistence proofs remain applicable.
+**VERIFIED (frozen source diff):** `258073c32` → `e731bb033` changes browser provisioning to await stdin writing and child exit together with `Promise.all`. **INFERRED (current handler and native spawn paths):** the source catch maps a missing-`authsudo` child error to `Secrets Broker provisioning failed`, matching Rust's synchronous spawn failure mapping. `missing_provisioner_reports_the_frozen_failure` will assert the exact error and confirm that neither provisioning child starts.
 
 ## Final checkpoint evidence
 
