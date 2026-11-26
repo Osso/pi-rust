@@ -18,14 +18,14 @@ The `codex-usage` extension implements `/usage` reports for Codex accounts, Clau
 - [x] `claude` reports only Claude accounts. `openai` reports the Codex accounts and available OpenAI platform rows.
 - [x] Fence each Markdown table. Busy sessions receive the full notification and queue the same message for the next turn.
 - [x] Preserve the Codex usage display below 100% when one-decimal rounding would otherwise show 100.0%.
-- [ ] Keep a reset flow tied to the Codex provider selected before confirmation. Report a consumed reset if the later usage refresh fails, redact the access token from reset-response errors, and expose OAuth refresh failures.
+- [x] Keep a reset flow tied to the Codex provider selected before confirmation. Report a consumed reset if the later usage refresh fails, redact the access token from reset-response errors, and expose OAuth refresh failures.
 
 ### Provider usage
 
 - [x] Read DeepSeek-pool credentials from stored auth only. Report each provider's usage, balance, login state, or sanitized error without dropping other rows.
 - [x] Map OpenCode Go, Open Grove, OpenRouter, DeepSeek, and Command Code windows and balances. Place OpenRouter limits in the reported reset-period column.
-- [ ] For a DeepSeek balance, prefer USD; when none exists, use the first entry and format its finite balance with two decimal places and its currency. Preserve JavaScript string units in the report.
-- [ ] Use the shared ISO reset conversion for Command Code monthly periods, including treating epoch-zero resets as not reported.
+- [x] For a DeepSeek balance, prefer USD; when none exists, use the first entry and format its finite balance with two decimal places and its currency. Preserve JavaScript string units in the report.
+- [x] Use the shared ISO reset conversion for Command Code monthly periods, including treating epoch-zero resets as not reported.
 - [x] Read OpenAI platform account identity with the stored provider key and organization costs with `<agent-dir>/<provider>-admin.key`.
 - [x] Split OpenAI cost buckets into UTC today and month totals from one clock reading. Preserve the account label if the costs request fails.
 
@@ -51,7 +51,7 @@ The `codex-usage` extension implements `/usage` reports for Codex accounts, Clau
 ## Verification
 
 - [x] **VERIFIED (pinned Node v26.11.1 + Rust):** the provider wire oracle matches request methods, URLs, authorization headers, and report tables for the DeepSeek pool and OpenAI platform readers.
-- [x] **VERIFIED (Rust):** all 23 usage-extension tests and 9 focused usage-module tests pass, including the asynchronous UTC-midnight case and exact UTF-16 column spacing.
+- [x] **VERIFIED (Rust):** all 27 `codex_usage_extension` tests and 5 focused DeepSeek module tests pass. These include the asynchronous UTC-midnight case, reset-provider selection, reset error redaction, and UTF-16 currency text.
 
 ## Out of scope
 

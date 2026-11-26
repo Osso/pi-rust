@@ -145,6 +145,8 @@ numeric/date extremes. No live provider or live user state is used.
 | Prefer a USD balance, otherwise format the first DeepSeek balance with its currency; preserve UTF-16 units | `deepseek::map_deepseek_balance`, `DeepseekUsageData.balance` | `maps_deepseek_usd_balance_and_formats_unreported_cells` |
 | Use the shared ISO reset conversion for Command Code monthly periods | `deepseek::map_command_code_usage`, `iso_epoch_seconds` | `maps_command_code_windows_monthly_allowance_and_balance` checks epoch zero |
 
-These corrections match the frozen `codex-usage.ts` and `deepseek-usage.ts`
-changes between `258073c32` and `e731bb033`. The proof uses fixture credentials
-and mock fetch responses; no live provider is called.
+**VERIFIED (pinned diff + Rust tests):** These corrections match the frozen
+`codex-usage.ts` and `deepseek-usage.ts` changes between `258073c32` and
+`e731bb033`. The `codex_usage_extension` filter passes 27/27 tests, and the
+focused DeepSeek module filter passes 5/5. Proof uses fixture credentials and
+mock fetch responses; no live provider is called.
