@@ -1263,10 +1263,7 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
         "path": target_cwd.display().to_string(),
     }));
     let tool_arguments = pi_js_compat::js_json::from_value::<pi_js_compat::js_json::JsObject>(&tool_arguments_value)
-        .expect("relocation arguments")
-        .as_object()
-        .expect("object arguments")
-        .clone();
+        .expect("relocation arguments");
     let request_started = Arc::new(tokio::sync::Notify::new());
     let release_request = Arc::new(tokio::sync::Notify::new());
     let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
