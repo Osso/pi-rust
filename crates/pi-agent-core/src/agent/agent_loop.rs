@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{CallbackError, SimpleStreamOptions};
 use pi_ai::types::{
-    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, TextContent, Tool,
-    ToolCall, ToolResultMessage, UserMessage, UserRole,
+    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, Tool, ToolCall,
+    ToolResultMessage, UserMessage, UserRole,
 };
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventStream, event_stream};
 use pi_ai::utils::validation::validate_tool_arguments;
