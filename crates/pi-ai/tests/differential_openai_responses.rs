@@ -736,6 +736,16 @@ async fn responses_options_match_frozen_selection_empty_session_and_sdk_retry() 
             .on_payload_service_tier(None),
     )
     .await;
+    run_scenario(
+        &mut source,
+        Scenario::new(212, base_model("openai", "gpt-5.5", true), &text).extra(json!({"serviceTier":"fast"})),
+    )
+    .await;
+    run_scenario(
+        &mut source,
+        Scenario::new(213, base_model("openai", "gpt-5.4", true), &text).extra(json!({"serviceTier":"fast"})),
+    )
+    .await;
 
     let routing_model = model_with_compat(
         "openrouter",
@@ -775,6 +785,15 @@ async fn response_auth_headers_and_service_tier_precedence_match_frozen() {
         )
         .await;
     }
+    let mut fast_tier_events = text.clone();
+    fast_tier_events.last_mut().unwrap()["response"]["service_tier"] = json!("fast");
+    run_scenario(
+        &mut source,
+        Scenario::new(214, base_model("openai", "gpt-5.4", true), &fast_tier_events)
+            .extra(json!({"serviceTier":"priority"})),
+    )
+    .await;
+
     for (index, id) in ["gpt-5.5", "gpt-4.1"].into_iter().enumerate() {
         for (case, (request_tier, response_tier)) in [
             (json!("priority"), None),
