@@ -512,10 +512,9 @@ async fn construct_child_session(
 
 fn subscribe_to_parent_abort(signal: &AbortSignal, controller: &AbortController) -> Option<AbortSubscription> {
     let controller = controller.clone();
-    match signal.subscribe(move |reason| controller.abort(Some(reason.clone()))) {
-        Ok(subscription) => Some(subscription),
-        Err(_reason) => None,
-    }
+    signal
+        .subscribe(move |reason| controller.abort(Some(reason.clone())))
+        .ok()
 }
 
 fn commit_failed_spawn_construction(
