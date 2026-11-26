@@ -287,6 +287,10 @@ fn inspection_mail_and_answer_bodies_match_frozen_source() {
             assert_eq!(session_id, &target_session);
             "Fixture session description.".into()
         },
+        |session_ids| {
+            assert!(session_ids.is_empty());
+            Ok(JsObject::new())
+        },
     )
     .unwrap();
     let answer_id = JsString::from(format!("supervisor_response:{}:inspection", route_key_text(&route)));
