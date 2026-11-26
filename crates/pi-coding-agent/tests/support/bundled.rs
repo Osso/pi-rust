@@ -89,6 +89,7 @@ pub struct RecordingUi {
     pub select_result: Mutex<Option<JsString>>,
     pub select_calls: Mutex<Vec<(JsString, Vec<JsString>)>>,
     pub confirm_result: Mutex<bool>,
+    confirm_action: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub footer_factories: Mutex<Vec<ExtensionUiFooterFactory>>,
 }
 
@@ -117,6 +118,10 @@ impl RecordingUi {
     pub fn confirm_result(&self, value: bool) {
         *self.confirm_result.lock().unwrap() = value;
     }
+
+    pub fn on_confirm(&self, action: impl FnOnce() + Send + 'static) {
+        *self.confirm_action.lock().unwrap() = Some(Box::new(action));
+    }
 }
 
 impl ExtensionUiContext for RecordingUi {
@@ -140,6 +145,9 @@ impl ExtensionUiContext for RecordingUi {
         _opts: Option<&ExtensionUiDialogOptions>,
     ) -> BoxFuture<'a, Result<bool, pi_ai::request::CallbackError>> {
         let result = *self.confirm_result.lock().unwrap();
+        if let Some(action) = self.confirm_action.lock().unwrap().take() {
+            action();
+        }
         Box::pin(async move { Ok(result) })
     }
 
@@ -223,6 +231,7 @@ impl HarnessOptions {
 
 pub struct Harness {
     pub runner: ExtensionRunner,
+    pub model: Arc<Mutex<Option<Model>>>,
     pub ui: Arc<RecordingUi>,
     pub actions: Arc<RecordedActions>,
     pub thinking: Arc<Mutex<ThinkingLevel>>,
@@ -333,6 +342,7 @@ impl Harness {
         runner.set_ui_context(Some(ui.clone() as Arc<dyn ExtensionUiContext>), ExtensionMode::Rpc);
         Self {
             runner,
+            model,
             ui,
             actions,
             thinking,
