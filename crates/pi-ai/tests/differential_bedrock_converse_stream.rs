@@ -340,6 +340,74 @@ fn text_script() -> Vec<ResponseSpec> {
     ])]
 }
 
+fn cache_write_1h_scenario() -> Scenario {
+    scripted_stream_scenario(
+        "cache-write-1h",
+        vec![
+            FrameSpec::event("messageStart", json!({"role":"assistant"})),
+            FrameSpec::event(
+                "metadata",
+                json!({"usage":{
+                    "inputTokens":100,"outputTokens":5,"totalTokens":1000105,"cacheWriteInputTokens":1000000,
+                    "cacheDetails":[
+                        {"ttl":"1h","inputTokens":150000},
+                        {"ttl":"5m","inputTokens":600000},
+                        {"ttl":"1h","inputTokens":250000}
+                    ]
+                }}),
+            ),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    )
+}
+
+fn stop_reason_scenarios() -> Vec<Scenario> {
+    [
+        ("stop-content-filtered", "content_filtered"),
+        ("stop-guardrail-intervened", "guardrail_intervened"),
+    ]
+    .into_iter()
+    .map(|(name, reason)| {
+        scripted_stream_scenario(
+            name,
+            vec![
+                FrameSpec::event("messageStart", json!({"role":"assistant"})),
+                FrameSpec::event(
+                    "contentBlockDelta",
+                    json!({"contentBlockIndex":0,"delta":{"text":"partial"}}),
+                ),
+                FrameSpec::event("messageStop", json!({"stopReason":reason})),
+            ],
+        )
+    })
+    .collect()
+}
+
+fn error_tool_result_image_scenario(model: Model, name: &'static str) -> Scenario {
+    let context = context_with_error_tool_result_images(&model);
+    let mut scenario = scripted_stream_scenario(
+        name,
+        vec![
+            FrameSpec::event("messageStart", json!({"role":"assistant"})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    scenario.model = model;
+    scenario.context = context;
+    scenario
+}
+
+fn error_tool_result_image_scenarios() -> Vec<Scenario> {
+    let claude_model = model();
+    let mut nova_model = model();
+    nova_model.id = "amazon.nova-pro-v1:0".to_owned();
+    nova_model.name = "Amazon Nova Pro".into();
+    vec![
+        error_tool_result_image_scenario(claude_model, "claude-error-tool-result-images"),
+        error_tool_result_image_scenario(nova_model, "non-claude-error-tool-result-images"),
+    ]
+}
+
 fn scenarios() -> Vec<Scenario> {
     let mut scenarios = Vec::new();
     scenarios.push(Scenario {
@@ -932,71 +1000,9 @@ fn scenarios() -> Vec<Scenario> {
         simple: None,
     });
 
-    let cache_write_1h = scripted_stream_scenario(
-        "cache-write-1h",
-        vec![
-            FrameSpec::event("messageStart", json!({"role":"assistant"})),
-            FrameSpec::event(
-                "metadata",
-                json!({"usage":{
-                    "inputTokens":100,"outputTokens":5,"totalTokens":1000105,"cacheWriteInputTokens":1000000,
-                    "cacheDetails":[
-                        {"ttl":"1h","inputTokens":150000},
-                        {"ttl":"5m","inputTokens":600000},
-                        {"ttl":"1h","inputTokens":250000}
-                    ]
-                }}),
-            ),
-            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
-        ],
-    );
-    scenarios.push(cache_write_1h);
-
-    for reason in ["content_filtered", "guardrail_intervened"] {
-        scenarios.push(scripted_stream_scenario(
-            if reason == "content_filtered" {
-                "stop-content-filtered"
-            } else {
-                "stop-guardrail-intervened"
-            },
-            vec![
-                FrameSpec::event("messageStart", json!({"role":"assistant"})),
-                FrameSpec::event(
-                    "contentBlockDelta",
-                    json!({"contentBlockIndex":0,"delta":{"text":"partial"}}),
-                ),
-                FrameSpec::event("messageStop", json!({"stopReason":reason})),
-            ],
-        ));
-    }
-
-    let claude_model = model();
-    let claude_context = context_with_error_tool_result_images(&claude_model);
-    let mut claude_images = scripted_stream_scenario(
-        "claude-error-tool-result-images",
-        vec![
-            FrameSpec::event("messageStart", json!({"role":"assistant"})),
-            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
-        ],
-    );
-    claude_images.model = claude_model;
-    claude_images.context = claude_context;
-    scenarios.push(claude_images);
-
-    let mut nova_model = model();
-    nova_model.id = "amazon.nova-pro-v1:0".to_owned();
-    nova_model.name = "Amazon Nova Pro".into();
-    let nova_context = context_with_error_tool_result_images(&nova_model);
-    let mut nova_images = scripted_stream_scenario(
-        "non-claude-error-tool-result-images",
-        vec![
-            FrameSpec::event("messageStart", json!({"role":"assistant"})),
-            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
-        ],
-    );
-    nova_images.model = nova_model;
-    nova_images.context = nova_context;
-    scenarios.push(nova_images);
+    scenarios.push(cache_write_1h_scenario());
+    scenarios.extend(stop_reason_scenarios());
+    scenarios.extend(error_tool_result_image_scenarios());
 
     scenarios
 }
