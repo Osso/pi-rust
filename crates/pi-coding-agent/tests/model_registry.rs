@@ -1247,10 +1247,40 @@ async fn provider_without_overrides_reports_the_current_required_fields() {
     assert_eq!(
         registry.get_error().as_ref(),
         Some(&JsString::from(format!(
-            "Failed to load models.json: Provider local: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".\n\nFile: {}",
+            "Failed to load models.json: Provider local: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"apiKey\", \"compat\", \"modelOverrides\", or \"models\".\n\nFile: {}",
             path.display()
         )))
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn api_key_only_builtin_provider_override_authenticates_builtin_models() {
+    let dir = temp_dir("api-key-only-builtin-provider");
+    let path = dir.join("models.json");
+    fs::write(&path, r#"{"providers":{"anthropic":{"apiKey":"fixture-key"}}}"#).unwrap();
+    let registry = registry(storage_with(&[]), Some(path.display().to_string())).await;
+
+    assert!(registry.get_error().is_none());
+    let anthropic_models = registry
+        .get_all()
+        .into_iter()
+        .filter(|model| model.provider == "anthropic")
+        .collect::<Vec<_>>();
+    assert!(!anthropic_models.is_empty());
+    assert_eq!(
+        registry
+            .get_available()
+            .unwrap()
+            .into_iter()
+            .filter(|model| model.provider == "anthropic")
+            .collect::<Vec<_>>(),
+        anthropic_models
+    );
+    assert!(matches!(
+        registry.get_api_key_and_headers(&anthropic_models[0]).await.unwrap(),
+        ResolvedRequestAuth::Ok { api_key: Some(api_key), .. } if api_key == "fixture-key"
+    ));
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -1234,7 +1234,7 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
             .unwrap_or_default();
         if models.is_empty() {
             if config.get("disabled").and_then(JsValue::as_bool) != Some(true)
-                && ["baseUrl", "headers", "compat"]
+                && ["baseUrl", "headers", "apiKey", "compat"]
                     .iter()
                     .all(|key| config.get(key).is_none())
                 && config.get("disabledModels").is_none()
@@ -1244,7 +1244,7 @@ fn validate_config(providers: &JsObject) -> Result<(), JsString> {
                     .is_none_or(|value| value.is_empty())
             {
                 return Err(js_format!(
-                    "Provider {}: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"compat\", \"modelOverrides\", or \"models\".",
+                    "Provider {}: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"apiKey\", \"compat\", \"modelOverrides\", or \"models\".",
                     provider
                 ));
             }
