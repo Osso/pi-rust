@@ -128,7 +128,11 @@ fn read_rule_file_names(dir_path: &JsString, path: &Path) -> Result<Vec<JsString
         }
 
         let file_path = node_join(dir_path, name.clone());
-        let metadata = match fs::metadata(entry.path()) {
+        let entry_path = entry.path();
+        if !entry_path.exists() {
+            continue;
+        }
+        let metadata = match fs::metadata(entry_path) {
             Ok(metadata) => metadata,
             Err(error) if is_missing_or_not_directory(&error) => continue,
             Err(error) => {

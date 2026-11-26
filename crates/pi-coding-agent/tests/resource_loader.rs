@@ -542,6 +542,8 @@ fn rule_files_use_code_unit_order_and_skip_non_files() {
     std::fs::write(&target, "linked rule.").unwrap();
     symlink(&target, rules_dir.join("10-c.md")).unwrap();
     symlink(rules_dir.join("missing-target.md"), rules_dir.join("broken.md")).unwrap();
+    let loop_path = rules_dir.join("loop.md");
+    symlink(&loop_path, &loop_path).unwrap();
 
     assert_eq!(
         load_rules_from_dir(&JsString::from(rules_dir.to_str().unwrap())).unwrap(),
