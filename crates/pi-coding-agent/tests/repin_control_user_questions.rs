@@ -45,8 +45,6 @@ fn source_wire(ts: &mut oracle::TsOracle, name: &str, args: Value) -> String {
 
 fn native_wire<T: serde::Serialize>(value: &T) -> String {
     js_json::stringify_lossless(&js_json::to_value(value).unwrap())
-        .to_utf8()
-        .unwrap()
 }
 
 fn native_schema(path: &str) -> Vec<(String, String)> {
