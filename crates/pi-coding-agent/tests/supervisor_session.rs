@@ -43,13 +43,15 @@ use tokio::sync::mpsc;
 
 const DUE_TASK_JSON: &str = r#"[{"id":"lt-7ccc","title":"Review pool order","description":"Move open-grove after paid members.","due_at":"2026-11-15T02:00:00Z"}]"#;
 
+type SelectCallLog = Arc<Mutex<Vec<(JsString, Vec<JsString>)>>>;
+
 struct TestUi {
     notifications: Arc<Mutex<Vec<JsString>>>,
     question_panels: Arc<AtomicUsize>,
     question_panel_response: Arc<Mutex<Option<JsValue>>>,
     select_result: Arc<Mutex<Option<JsString>>>,
     input_result: Arc<Mutex<Option<JsString>>>,
-    select_calls: Arc<Mutex<Vec<(JsString, Vec<JsString>)>>>,
+    select_calls: SelectCallLog,
     input_calls: Arc<Mutex<Vec<JsString>>>,
 }
 
@@ -116,7 +118,7 @@ struct Harness {
     question_panel_response: Arc<Mutex<Option<JsValue>>>,
     select_result: Arc<Mutex<Option<JsString>>>,
     input_result: Arc<Mutex<Option<JsString>>>,
-    select_calls: Arc<Mutex<Vec<(JsString, Vec<JsString>)>>>,
+    select_calls: SelectCallLog,
     input_calls: Arc<Mutex<Vec<JsString>>>,
     abort_count: Arc<AtomicUsize>,
     idle: Arc<AtomicBool>,
