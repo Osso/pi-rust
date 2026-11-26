@@ -1110,6 +1110,40 @@ async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
 }
 
 #[tokio::test]
+async fn relocation_preserves_queued_steering_and_follow_up_messages() {
+    let harness = build_harness(false, false).await;
+    let steering = AgentMessage::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text(JsString::from("steer after relocation")),
+        input_source: None,
+        provider_native: None,
+        timestamp: 1.0,
+    });
+    let follow_up = AgentMessage::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text(JsString::from("follow up after relocation")),
+        input_source: None,
+        provider_native: None,
+        timestamp: 2.0,
+    });
+    let outgoing_agent = harness.runtime.session().agent().clone();
+    outgoing_agent.steer(steering.clone());
+    outgoing_agent.follow_up(follow_up.clone());
+
+    let target = harness._temp.path().join("relocated-with-queued-input");
+    std::fs::create_dir(&target).expect("target directory");
+    harness
+        .runtime
+        .relocate(&JsString::from(target.to_str().expect("target path")), None)
+        .await
+        .expect("relocate");
+
+    let replacement_agent = harness.runtime.session().agent().clone();
+    assert_eq!(replacement_agent.clear_steering_queue(), vec![steering]);
+    assert_eq!(replacement_agent.clear_follow_up_queue(), vec![follow_up]);
+}
+
+#[tokio::test]
 async fn prepared_relocation_holds_lifecycle_gate_until_activation() {
     mod oracle {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));

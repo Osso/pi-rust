@@ -691,6 +691,9 @@ impl AgentSessionRuntime {
     }
 
     async fn activate_relocation(&self, prepared: PreparedCwdRelocation) -> Result<(), CallbackError> {
+        let outgoing_agent = self.session().agent().clone();
+        let steering = outgoing_agent.clear_steering_queue();
+        let follow_ups = outgoing_agent.clear_follow_up_queue();
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
         let (session_manager, cwd, session_file) = {
@@ -734,6 +737,13 @@ impl AgentSessionRuntime {
             )
             .await?;
         self.apply(result);
+        let replacement_agent = self.session().agent().clone();
+        for message in steering {
+            replacement_agent.steer(message);
+        }
+        for message in follow_ups {
+            replacement_agent.follow_up(message);
+        }
         self.finish_session_replacement(None).await?;
         Ok(())
     }

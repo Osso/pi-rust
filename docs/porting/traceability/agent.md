@@ -55,3 +55,7 @@ External mutation of a returned owned snapshot is not an implicit write API; app
 - An abort after a tool batch closed its turn starts a second turn for the failure message, so each turn has paired start/end events. Proof: `agent::abort_after_a_tool_batch_starts_a_paired_failure_turn`.
 
 The focused `agent::` suite passes 39 tests. See [Agent core API contract additions](../../specs/agent-core-api.md#re-pin-258073c32-contract-delta).
+
+## Re-pin e731bb033: separate queue drains for relocation
+
+VERIFIED (pinned source): `Agent.clearSteeringQueue()` and `clearFollowUpQueue()` return their own queued messages. Rust's clear methods now return those messages separately, and runtime relocation restores them to their original queue. The runtime regression is added but its execution is pending; see [runtime relocation proof](agent-session-runtime.md#re-pin-e731bb033-queued-input-across-cwd-relocation-2026-11-26).

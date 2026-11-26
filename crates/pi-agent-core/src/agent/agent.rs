@@ -798,17 +798,17 @@ impl Agent {
         self.queue_lock(&self.inner.follow_up_queue).enqueue(message);
     }
 
-    pub fn clear_steering_queue(&self) {
-        self.queue_lock(&self.inner.steering_queue).clear();
+    pub fn clear_steering_queue(&self) -> Vec<AgentMessage> {
+        self.queue_lock(&self.inner.steering_queue).clear()
     }
 
-    pub fn clear_follow_up_queue(&self) {
-        self.queue_lock(&self.inner.follow_up_queue).clear();
+    pub fn clear_follow_up_queue(&self) -> Vec<AgentMessage> {
+        self.queue_lock(&self.inner.follow_up_queue).clear()
     }
 
     pub fn clear_all_queues(&self) -> Vec<AgentMessage> {
-        let steering = self.queue_lock(&self.inner.steering_queue).clear();
-        let follow_up = self.queue_lock(&self.inner.follow_up_queue).clear();
+        let steering = self.clear_steering_queue();
+        let follow_up = self.clear_follow_up_queue();
         steering.into_iter().chain(follow_up).collect()
     }
 
@@ -846,8 +846,8 @@ impl Agent {
             state.pending_tool_calls.clear();
             state.error_message = None;
         }
-        self.clear_follow_up_queue();
-        self.clear_steering_queue();
+        drop(self.clear_follow_up_queue());
+        drop(self.clear_steering_queue());
     }
 
     pub async fn prompt(&self, input: impl Into<PromptInput>) -> Result<(), AgentError> {
