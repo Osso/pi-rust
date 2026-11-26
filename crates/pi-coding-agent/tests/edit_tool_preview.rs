@@ -392,10 +392,8 @@ fn bash_card_shows_only_the_shared_duration() {
             .expect("rendered Bash card is valid UTF-8");
         let duration_lines = rendered
             .lines()
-            .filter(|line| {
-                let line = line.trim();
-                line.starts_with("Elapsed:") || line.starts_with("Took")
-            })
+            .map(str::trim)
+            .filter(|line| line.starts_with("Elapsed:") || line.starts_with("Took"))
             .collect::<Vec<_>>();
         assert_eq!(duration_lines.len(), 1, "expanded={expanded}: {rendered:?}");
         assert!(duration_lines[0].starts_with("Elapsed:"), "{rendered:?}");
