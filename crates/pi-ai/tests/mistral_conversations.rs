@@ -709,7 +709,13 @@ async fn caller_abort_while_waiting_for_headers_is_not_reported_as_timeout() {
     let (_, message) = collect(event_stream).await;
 
     assert_eq!(message.stop_reason, StopReason::Aborted);
-    assert_eq!(message.error_message, Some("This operation was aborted".into()));
+    let error = message
+        .error_message
+        .expect("caller abort error")
+        .to_utf8()
+        .expect("valid abort text");
+    assert!(error.contains("This operation was aborted"));
+    assert!(!error.contains("Mistral response headers timed out"));
 }
 
 #[tokio::test]
