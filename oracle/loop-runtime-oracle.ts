@@ -52,7 +52,11 @@ async function runCase(register: (pi: Api) => void, ops: Op[]): Promise<unknown>
 				if (op.kind === "end") {
 					const message = op.include ? loopPromptMessage(sends, op.old ?? false) : undefined;
 					if (message) await handlers.get("message_end")?.({ message }, ctx);
-					await handlers.get("agent_end")?.({ messages: message ? [message] : [], sessionContinuation: op.continuation ? "cwd-relocation" : undefined }, ctx);
+					if (op.continuation) {
+						await handlers.get("agent_end")?.({ messages: message ? [message] : [], sessionContinuation: "cwd-relocation" }, ctx);
+					} else {
+						await handlers.get("agent_settled")?.({ type: "agent_settled" }, ctx);
+					}
 				}
 				if (op.kind === "shutdown") await handlers.get("session_shutdown")?.({}, ctx);
 			} catch (caught) { if (!(caught instanceof Error)) throw caught; error = caught.message; }
