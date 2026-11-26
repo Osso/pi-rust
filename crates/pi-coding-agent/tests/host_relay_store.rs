@@ -875,6 +875,42 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
         .unwrap()
         .unwrap();
     assert_eq!(replayed.answer, Some("The store now records the answer.".into()));
+
+    let unknown_id = "user_question_answer:origin:expired-question";
+    let mut unknown_answer = relay_mailbox(
+        unknown_id,
+        json!({
+            "id":unknown_id,
+            "kind":"system",
+            "status":"pending",
+            "fromAgentId":"main",
+            "toAgentId":"main",
+            "body":json!({"id":9999,"answer":"The question expired."}).to_string(),
+            "createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),
+            "recipientHost":"fixture-local",
+            "recipientSessionId":"user-questions",
+            "recipientAgentId":null,
+            "senderSessionId":"supervisor-session",
+            "senderAgentId":null,
+            "relaySeq":2
+        }),
+    );
+    unknown_answer.seq = 2;
+    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &unknown_answer);
+    import_relay_mailbox(
+        &JsString::from(&native_path),
+        &JsString::from("origin"),
+        &unknown_answer,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 2);
+    assert_eq!(counter(&native_path, "relay-in:origin"), 2);
+    assert_eq!(
+        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
+        "[]"
+    );
+    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
 }
 
 #[test]
