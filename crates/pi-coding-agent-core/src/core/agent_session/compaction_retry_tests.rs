@@ -223,6 +223,23 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
     let identity = append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(trigger.clone())));
 
+    let message_trace = Arc::new(Mutex::new(Vec::new()));
+    let captured_messages = Arc::clone(&message_trace);
+    session.subscribe(Arc::new(move |event| {
+        let AgentSessionEvent::Message(message_event) = event else {
+            return;
+        };
+        let (phase, message) = match &message_event.event {
+            pi_agent_core::agent::types::AgentEvent::MessageStart { message } => ("start", message),
+            pi_agent_core::agent::types::AgentEvent::MessageEnd { message } => ("end", message),
+            _ => return,
+        };
+        let message = serde_json::to_string(message).expect("serialize agent message");
+        captured_messages
+            .lock()
+            .expect("agent message trace")
+            .push(format!("{phase}: {message}"));
+    }));
     let compaction_ends = Arc::new(Mutex::new(Vec::new()));
     let captured_ends = Arc::clone(&compaction_ends);
     session.subscribe(Arc::new(move |event| {
@@ -316,8 +333,9 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     assert_eq!(
         provider_calls,
         4,
-        "pending_responses={pending_responses}, requests={:#?}",
-        *request_trace.lock().expect("provider request trace")
+        "pending_responses={pending_responses}, requests={:#?}, messages={:#?}",
+        *request_trace.lock().expect("provider request trace"),
+        *message_trace.lock().expect("agent message trace")
     );
     assert_eq!(pending_responses, 0);
     assert!(
