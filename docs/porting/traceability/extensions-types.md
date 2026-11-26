@@ -26,7 +26,7 @@ event/API contracts are Rust-native; factories receive `ExtensionApi`.
 
 ## Command wait contract and stale guard (2026-11-26)
 
-Frozen `extensions/types.ts` documents `ctx.waitForIdle()` as waiting until the session settles, including automatic retry backoff and queued continuations. Native `ExtensionCommandContext::wait_for_idle` remains fallible and returns the bound action future; `extensions.rs::command_context_wait_for_idle_awaits_the_bound_session_action` proves the context awaits that future. The core-modes lane owns the session-level `AgentSession::wait_for_idle` implementation and callback rewiring; the lane integration must supply that method before the full contract is complete. The older stale-context guard remains covered by `extension_session_read_view.rs::stale_command_wait_for_idle_reports_the_frozen_error_instead_of_succeeding`.
+VERIFIED (source commit `500586966`; changed test `packages/coding-agent/test/print-mode.test.ts`): frozen `extensions/types.ts` documents `ctx.waitForIdle()` as waiting until the session settles, including automatic retry backoff and queued continuations. Native `ExtensionCommandContext::wait_for_idle` remains fallible and returns the bound action future; `extensions.rs::command_context_wait_for_idle_awaits_the_bound_session_action` proves the context awaits that future. The core-modes lane owns the session-level `AgentSession::wait_for_idle` implementation and callback rewiring; the lane integration must supply that method before the full contract is complete. The older stale-context guard remains covered by `extension_session_read_view.rs::stale_command_wait_for_idle_reports_the_frozen_error_instead_of_succeeding`.
 
 ## Rejection-preserving handler carrier (2026-10-23)
 
