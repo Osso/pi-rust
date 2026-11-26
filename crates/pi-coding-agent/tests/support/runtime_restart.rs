@@ -139,6 +139,7 @@ async fn new_session_parent_uses_frozen_truthiness_before_factory() {
                         Some(json!({"parent":request.session_manager.get_header().unwrap().parent_session()}));
                 }
             })),
+            false,
         )
         .await;
         let root = harness._temp.path().join("source-parent");
