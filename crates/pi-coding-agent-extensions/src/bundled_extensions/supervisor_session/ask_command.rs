@@ -73,7 +73,7 @@ async fn run_ask(args: JsString, context: ExtensionCommandContext) -> Result<(),
     let Some(ask) = read_ask(args, &targets, ui.as_ref()).await? else {
         return Ok(());
     };
-    let id = store_user_question(&center, &ask.target, &ask.question)?;
+    let id = store_and_queue_user_question(&center, &ask.target, &ask.question)?;
     let notification = js_format!("Asked u{}. The answer shows in pi questions.", id);
     ui.notify(&notification, Some(NotifyType::Info))
         .map_err(|error| JsString::from(error.to_string()))?;
@@ -269,7 +269,11 @@ async fn pick_target(targets: &[AskTarget], ui: &dyn ExtensionUiContext) -> Resu
     Ok(targets.iter().find(|target| target.label == selected).cloned())
 }
 
-fn store_user_question(center: &QuestionCenter, target: &AskTarget, question: &JsString) -> Result<i64, JsString> {
+fn store_and_queue_user_question(
+    center: &QuestionCenter,
+    target: &AskTarget,
+    question: &JsString,
+) -> Result<i64, JsString> {
     let id = post_user_question(
         center.control_db_path.clone(),
         &PostUserQuestionInput {
@@ -280,7 +284,8 @@ fn store_user_question(center: &QuestionCenter, target: &AskTarget, question: &J
         },
     )
     .map_err(control_db_error_message)?;
-    let input = user_question_mailbox_input(center, target, question, id);
+    let created_at = current_iso_timestamp();
+    let input = user_question_mailbox_input(center, target, question, id, created_at);
     enqueue_stored_runtime_mailbox_message(center.control_db_path.clone(), &input).map_err(control_db_error_message)?;
     Ok(id)
 }
@@ -290,6 +295,7 @@ fn user_question_mailbox_input(
     target: &AskTarget,
     question: &JsString,
     id: i64,
+    created_at: JsString,
 ) -> EnqueueStoredRuntimeMailboxMessageInput {
     let message_id = user_question_mailbox_message_id(id);
     let body = user_question_mailbox_body(id, question);
@@ -312,7 +318,7 @@ fn user_question_mailbox_input(
             message_id: message_id.clone(),
             session_path: USER_QUESTION_STORE_PATH.into(),
         },
-        message: user_question_mailbox_message(&message_id, &body, current_iso_timestamp()),
+        message: user_question_mailbox_message(&message_id, &body, created_at),
         updated_at: None,
     }
 }
