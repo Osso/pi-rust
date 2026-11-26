@@ -201,6 +201,7 @@ mod tests {
             "CREATE TABLE multi_agent_mailbox_messages (data TEXT);
              CREATE TABLE shared_channel_messages (created_at TEXT);
              CREATE TABLE supervisor_requests (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                  sender_session_id TEXT,
                  project_id TEXT,
                  payload_json TEXT,
