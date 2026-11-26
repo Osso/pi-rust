@@ -59,6 +59,27 @@ fn parses_provider_stated_delays_from_error_text() {
 }
 
 #[test]
+fn parses_new_pinned_retry_text_forms_and_rounds_milliseconds() {
+    for (text, expected) in [
+        ("Please retry in 41.297487613s.", 41_297.0),
+        ("All credentials are cooling down (reset after 5h)", 18_000_000.0),
+        ("All credentials are cooling down (reset after 17m)", 1_020_000.0),
+        ("All credentials are cooling down (reset after 42s)", 42_000.0),
+        (r#"{"retryDelay":"120.500s"}"#, 120_500.0),
+    ] {
+        assert_eq!(
+            get_retry_after_ms_from_text(Some(&JsString::from(text))),
+            Some(expected),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        get_retry_after_ms_from_text(Some(&JsString::from("reset after an unknown delay"))),
+        None
+    );
+}
+
+#[test]
 fn sdk_error_retry_delay_prefers_headers_then_uses_error_text() {
     let message = JsString::from("Rate limit reached. Please try again in 2m4s.");
     let header = headers(&[("retry-after", "520526")]);

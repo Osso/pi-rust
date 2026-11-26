@@ -7,6 +7,16 @@ use serde_json::{Value, json};
 fn error_messages() -> Vec<&'static str> {
     vec![
         "prompt is too long: 213462 tokens > 200000 maximum",
+        "400 {\"code\":\"1261\",\"message\":\"Prompt too long\"}",
+        "400 {\"code\":\"1261\",\"message\":\"Prompt exceeds max length\"}",
+        "400 {\"type\":\"invalid_parameter_error\",\"message\":\"Range of input length should be [1, 200000]\"}",
+        "github-copilot API error (413): {\"message\":\"failed to parse request\",\"code\":\"\"}",
+        "413 Request Entity Too Large",
+        "github-copilot API error (400): {\"message\":\"failed to parse request\",\"code\":\"\"}",
+        "custom-provider API error (429): Too many requests",
+        "github-copilot API error (400): {\"message\":\"failed to parse request: invalid value 413\"}",
+        "custom-provider API error (4130): invalid input",
+        "4130 failed to parse request",
         "413 {\"error\":{\"type\":\"request_too_large\",\"message\":\"Request exceeds the maximum size\"}}",
         "Error: exceeded request buffer limit while retrying upstream",
         "The input is too long for requested model",
@@ -88,6 +98,10 @@ fn check_requests() -> Vec<Value> {
             "contextWindow": window}));
         id += 1;
     }
+    let mut cerebras_bodyless = assistant_json("400 status code (no body)", "error", 0, 0, 0);
+    cerebras_bodyless["provider"] = json!("cerebras");
+    requests.push(json!({"id": id, "operation": "check", "message": cerebras_bodyless, "contextWindow": null}));
+    id += 1;
     requests.push(json!({"id": id, "operation": "patterns", "samples": error_messages()}));
     requests
 }

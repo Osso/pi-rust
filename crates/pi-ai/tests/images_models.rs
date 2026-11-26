@@ -130,6 +130,19 @@ impl ProviderImages for TestApi {
     }
 }
 
+struct RejectingApi;
+
+impl ProviderImages for RejectingApi {
+    fn generate_images(
+        &self,
+        _model: ImagesModel,
+        _context: ImagesContext,
+        _options: ImagesOptions,
+    ) -> BoxFuture<'_, Result<AssistantImages, CallbackError>> {
+        Box::pin(async { Err(CallbackError::new("renderer unavailable")) })
+    }
+}
+
 fn test_provider(
     id: &str,
     models: Vec<ImagesModel>,
@@ -433,6 +446,34 @@ async fn returns_error_results_for_unknown_providers_and_still_dispatches_unconf
     assert_eq!(calls.lock().expect("calls lock")[0].options.request.api_key, None);
 }
 
+#[tokio::test]
+async fn returns_an_error_result_when_an_unconfigured_provider_rejects() {
+    let models = create_images_models(pi_ai::models::CreateModelsOptions {
+        credentials: None,
+        auth_context: Some(fake_auth_context(&[])),
+    });
+    models.set_provider(create_images_provider(CreateImagesProviderOptions {
+        id: "p1".to_owned(),
+        name: None,
+        auth: ProviderAuth::api_key(static_auth(None)),
+        models: vec![test_model("p1", "model-a")],
+        refresh_models: None,
+        api: Arc::new(RejectingApi),
+    }));
+
+    let result = models
+        .generate_images(test_model("p1", "model-a"), context(), ImagesOptions::default())
+        .await
+        .expect("provider rejection becomes an image result");
+
+    assert_eq!(result.stop_reason, ImagesStopReason::Error);
+    assert!(result.output.is_empty());
+    assert_eq!(
+        result.error_message.as_ref().unwrap().to_utf8().unwrap(),
+        "renderer unavailable"
+    );
+}
+
 type RefreshFn = Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<ImagesModel>, CallbackError>> + Send + Sync>;
 
 fn dynamic_provider(id: &str, refresh: RefreshFn) -> Arc<dyn pi_ai::images_models::ImagesProvider> {
@@ -496,6 +537,68 @@ async fn refreshes_dynamic_providers_with_in_flight_dedupe() {
         .refresh(Some("missing"))
         .await
         .expect("unknown provider is a no-op");
+}
+
+#[tokio::test]
+async fn retries_after_refresh_callback_panics_synchronously() {
+    let calls = Arc::new(Mutex::new(0_u32));
+    let refresh_calls = Arc::clone(&calls);
+    let refresh: RefreshFn = Arc::new(move || {
+        let call = {
+            let mut calls = refresh_calls.lock().expect("refresh calls lock");
+            *calls += 1;
+            *calls
+        };
+        if call == 1 {
+            panic!("loader not ready");
+        }
+        Box::pin(async { Ok(vec![test_model("dyn", "new")]) })
+    });
+    let models = create_images_models(Default::default());
+    models.set_provider(create_images_provider(CreateImagesProviderOptions {
+        id: "dyn".to_owned(),
+        name: None,
+        auth: ProviderAuth::api_key(static_auth(Some(AuthResult {
+            auth: ModelAuth::default(),
+            env: None,
+            source: None,
+        }))),
+        models: vec![test_model("dyn", "old")],
+        refresh_models: Some(refresh),
+        api: Arc::new(TestApi {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        }),
+    }));
+
+    let error = models
+        .refresh(Some("dyn"))
+        .await
+        .expect_err("synchronous refresh panic becomes source error");
+    assert_eq!(error.code, pi_ai::auth::ModelsErrorCode::ModelSource);
+    assert_eq!(
+        error.cause.as_deref().unwrap().as_error().unwrap().message,
+        "loader not ready"
+    );
+    assert_eq!(
+        models
+            .get_models(Some("dyn"))
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["old"]
+    );
+
+    models.refresh(Some("dyn")).await.expect("second refresh retries");
+
+    assert_eq!(*calls.lock().expect("refresh calls lock"), 2);
+    assert_eq!(
+        models
+            .get_models(Some("dyn"))
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["new"]
+    );
 }
 
 #[test]

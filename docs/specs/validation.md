@@ -26,7 +26,8 @@ Trace: [validation](../porting/traceability/validation.md).
   each array item.
 - TypeBox string conversion turns null into `"null"`; plain string coercion turns
   null into `""`. Enum validation follows conversion/coercion. Invalid optional
-  enum values are errors, not absent properties.
+  enum values are errors, not absent properties. `StringEnum` preserves a defined
+  empty-string default while omitting an empty description.
 - Overflow JSON numbers remain binary64 infinities in arguments. Number/integer
   checks reject them with the frozen type error; numeric constraints skip non-finite
   values. String coercion uses JavaScript spelling (`Infinity`, `-Infinity`).

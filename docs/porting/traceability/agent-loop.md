@@ -1,7 +1,7 @@
 # Traceability: `packages/agent-core/src/agent-loop.ts`
 
-Reference: immutable `4f9e6f8a4`. Rust: `crates/pi-agent-core/src/agent/agent_loop.rs`.
-Current evidence and exclusions: [slice-1 proof ledger](agent-core-api-repin.md). Complete with approved owned-value/event-snapshot and typed-input exclusions; latest carrier regression batch retains43 loop tests and direct frozen differentials.
+Reference: immutable `e731bb033` (re-pinned from `258073c32`). Rust: `crates/pi-agent-core/src/agent/agent_loop.rs`.
+Current evidence and exclusions: [slice-1 proof ledger](agent-core-api-repin.md). Approved owned-value/event-snapshot and typed-input exclusions remain. Current e731 proof: 51 focused loop tests, 3 pinned-source differentials, and 3 steering-interruption helper tests.
 
 ## Registered stream-acquisition propagation (2026-10-24)
 
@@ -39,4 +39,12 @@ Typed boundaries retain owned native UTF-16 messages and arbitrary argument/deta
 | Cap text at 11,264 Node-UTF8 bytes / 2,010 lines; cap serialized details separately at 1 MiB and omit the old `maxLines` field | `agent::tool_result_cap` | `agent_loop::caps_tool_result_text_*`, `caps_tool_result_details_with_a_capped_preview`, and `js_details_at_storage_boundary_are_not_truncated` |
 | End a steered request after a completed thinking/text block, retain that block, append the fixed interruption note, and preserve immediate abort for tool calls or before a block | `stream_assistant_response`, `consume_assistant_stream` | `agent::steering_waits_for_a_thinking_block_and_replays_its_completed_content`, `agent::steering_waits_for_a_text_block_and_replays_its_completed_content`, `agent::steering_aborts_before_a_block_and_during_a_tool_call` |
 
-The focused `agent_loop::` suite passes 48 tests. The new-pin agent-loop differential passes. Detailed module exports for the two extracted helpers: [steering interruption](steering-interruption.md) and [tool result cap](tool-result-cap.md).
+## Re-pin e731bb033 delta
+
+| Changed behavior | Rust mapping | Behavioral proof |
+|---|---|---|
+| A partly saved restored batch continues after a remaining terminating call | `resume_pending_tool_batch` | `agent_loop::continues_after_terminating_restored_call_when_batch_has_saved_results` covers either saved call and asserts the pending execution, one model request, and message order |
+| Abort checks before steering polls preserve queued input at run start and after turn hooks | `run_loop` | `agent_loop::pre_aborted_run_does_not_poll_steering_messages`, `agent_loop::abort_during_turn_hooks_does_not_poll_queued_steering` |
+| The continuation reminder allows more work when the current request is incomplete | `END_TURN_CONTINUATION_INSTRUCTION` | `agent_loop::continues_after_assistant_text_until_terminating_tool_result` |
+
+The focused `agent_loop::` suite passes 51 tests; all 3 `differential_agent_loop::` tests pass against the pinned source. Detailed module exports for the two extracted helpers: [steering interruption](steering-interruption.md) and [tool result cap](tool-result-cap.md).

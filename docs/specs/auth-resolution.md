@@ -4,7 +4,7 @@ Frozen contract: `packages/ai/src/auth/resolve.ts` and `auth/types.ts` at [commo
 
 - getAuth returns provider auth without copying model.headers into it. Model headers stay on the request model for API-specific application, separate from auth/explicit-option headers.
 - Every chat/image request supplies its actual model to auth resolution; providers can derive auth from its identity, provider and base URL. Never substitute the first catalog model or invent a representative model.
-- Stored credentials own provider auth; ambient sources run only without stored credentials. Explicit request overrides overlay environment and API-key credentials.
+- Auth source precedence is provider-specific. Cloudflare Workers AI and Gateway resolve each field from a stored credential first, then ambient environment when that credential field is absent. An explicit empty credential field blocks fallback. Explicit request overrides overlay environment and API-key credentials.
 - OAuth refresh runs only when expired, rechecks under the credential-store lock, persists the rotated credential before returning, and preserves source error code/message/cause boundaries.
 - Strings and arbitrary credential extras remain native `JsString`/`JsValue` until their documented filesystem/HTTP boundaries.
 
@@ -14,7 +14,7 @@ Vertex auth has no login callback. A stored credential resolves only a nonempty 
 
 ## Cloudflare provider auth
 
-Cloudflare Workers AI requires a nonempty key/account; Gateway additionally requires a nonempty gateway ID. A stored credential owns every field, including missing values. Auth returns the actual model's base URL with every account/gateway placeholder replaced; Workers replaces an unused gateway placeholder with empty text. Gateway supplies its scoped bearer header and null Authorization/x-api-key overrides. Direct provider dispatch has no ambient stream-wrapper substitution.
+Cloudflare Workers AI requires a nonempty key/account; Gateway additionally requires a nonempty gateway ID. Resolve each field from the stored credential first, then ambient environment when the field is absent; an explicit empty value blocks fallback and fails the required-value check. Auth returns the actual model's base URL with every account/gateway placeholder replaced; Workers replaces an unused gateway placeholder with empty text. Gateway supplies its scoped bearer header and null Authorization/x-api-key overrides. Direct provider dispatch has no ambient stream-wrapper substitution.
 
 ## Resolver boundaries
 

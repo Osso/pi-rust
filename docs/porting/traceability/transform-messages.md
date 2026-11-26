@@ -37,3 +37,9 @@ Owned return values follow the general 2026-10-22 approval. The six frozen conve
 
 ## Discrepancies
 - None. Source ordering is preserved: ID mappings are built during the first pass, stray tool results are kept, and only pending tool calls receive synthetic results.
+
+## Re-pin e731bb033 — errored tool-result images
+
+- VERIFIED — `move_error_tool_result_images` moves images only from errored tool results, keeps their placeholder in the original result, and appends a tool-identifying caption plus images after the grouped results.
+- VERIFIED — the Anthropic differential proves the moved blocks in its user request; the Bedrock differential proves the behavior for Claude and confirms non-Claude models retain the images in the error result.
+- VERIFIED — both provider source-differential modules pass: 7 Anthropic tests and 14 Bedrock tests.

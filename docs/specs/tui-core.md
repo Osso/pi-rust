@@ -22,6 +22,15 @@ Real terminal lifetimes preserve partial UTF8 across OS reads, reclaim the old s
 
 [Current proof and approved numeric domains](../porting/q1-tui-core-proof.md).
 
+## e731bb033 re-pin requirements
+
+- [x] Strip complete ECMA-48 CSI controls from text and HTML while preserving SGR styling and ordinary text.
+- [x] Include an APC cursor marker at the first column of an extracted after-segment, even before visible after-text starts.
+- [x] Treat flow and bottom `RootCompositor` entries as mounted children during focus restoration.
+- [x] Align the old viewport with the next render by matching visible text rows; ignore blank rows, prefer the length shift on ties, and keep the old top when most visible rows changed.
+
+Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` tests; root-compositor mounted-focus 1 test; scrollback 4 unit + 1 TUI render integration test. Crate check/Clippy, format, and inventory proof is recorded in the linked [TUI traceability](../porting/traceability/tui.md), [scrollback traceability](../porting/traceability/scrollback.md), and leaf traces.
+
 ## Core identity and failure contracts
 
 Overwidth changed-line errors restore end-of-content position, show the cursor and stop the terminal before propagating the descriptive error. RenderRegion.try_render never schedules a root render when it fails. Removing a child removes only its first identical reference. Input/color callbacks use Rc-pointer identity (JS function identity), deduplicate registration, and follow live Set iteration order. Every returned unsubscribe handle removes that callback's current registration whenever invoked, including after removal/re-registration or a previous invocation of the same handle. TERMUX_VERSION is dynamically read and only nonempty values enable its height-resize policy. Nested/restarted CSI extraction retains the frozen unanchored SGR match and carries its style across wraps.

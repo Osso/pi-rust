@@ -73,3 +73,7 @@ source.
 ## Q2 findings correction
 
 Empty selected descriptions skip the description block; whitespace-only descriptions remain truthy. `empty_description_skips_block_but_whitespace_does_not` compares absent/empty/space/nonempty rendered callback markers to frozen TS.
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+The e731 source preserves spaces in an active search. Space activates the selected setting only when the query is empty (unless the configured confirm binding matches first); otherwise the space is passed to the search `Input`. Rust no longer removes spaces from multi-character input. `settings_list.rs::preserves_spaces_in_search_and_activates_space_before_a_query` and the updated settings differential cover both paths. Verification is pending.

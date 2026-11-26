@@ -15,6 +15,7 @@ use pi_js_compat::js_json::JsString;
 
 use crate::terminal_controls::strip_terminal_controls;
 use crate::terminal_image::{get_capabilities, hyperlink, is_image_line};
+use crate::text_units::graphemes;
 use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
 
@@ -28,6 +29,8 @@ const MAX_FENCE_INDENT: usize = 3;
 const MIN_FENCE_MARKER_LENGTH: usize = 3;
 const MIN_TABLE_COLUMN_WIDTH: usize = 1;
 const WIDE_TABLE_COLUMN_WIDTH: usize = 2;
+const HTML_COMMENT_START: &str = "<!--";
+const HTML_COMMENT_END: &str = "-->";
 
 /// Caller-supplied text styling function.
 pub type StyleFn = Box<dyn Fn(&JsString) -> JsString>;
@@ -553,8 +556,9 @@ impl Markdown {
                 }
             }
             Token::Html { raw, .. } => {
-                if !raw.is_empty() && !is_html_comment_only(raw) {
-                    lines.push(self.apply_default_style(&raw.trim()));
+                let visible_html = strip_html_comments(raw).trim();
+                if !visible_html.is_empty() {
+                    lines.push(self.apply_default_style(&visible_html));
                 }
             }
             Token::Space { .. } => lines.push(JsString::default()),
@@ -645,8 +649,9 @@ impl Markdown {
                     result.push_str(&context.style_prefix);
                 }
                 Token::Html { raw, .. } => {
-                    if !raw.is_empty() && !is_html_comment_only(raw) {
-                        result.push_str(apply_text_with_newlines(raw));
+                    let visible_html = strip_html_comments(raw);
+                    if !visible_html.is_empty() {
+                        result.push_str(apply_text_with_newlines(&visible_html));
                     }
                 }
                 _ => {
@@ -875,11 +880,13 @@ impl Markdown {
         const MAX_UNBROKEN_WORD_WIDTH: usize = 30;
         let mut natural_widths: Vec<usize> = vec![0; num_cols];
         let mut min_word_widths: Vec<usize> = vec![0; num_cols];
+        let mut has_wide_characters = vec![false; num_cols];
         for (index, cell) in header.iter().enumerate() {
             let text = self.render_inline_tokens(&cell.tokens, style_context);
             natural_widths[index] = visible_width(&text);
             min_word_widths[index] =
                 Self::get_longest_word_width(&text, Some(MAX_UNBROKEN_WORD_WIDTH)).max(MIN_TABLE_COLUMN_WIDTH);
+            has_wide_characters[index] = contains_wide_grapheme(&text);
         }
         for row in rows {
             for (index, cell) in row.iter().enumerate() {
@@ -887,12 +894,14 @@ impl Markdown {
                 natural_widths[index] = natural_widths[index].max(visible_width(&text));
                 min_word_widths[index] =
                     min_word_widths[index].max(Self::get_longest_word_width(&text, Some(MAX_UNBROKEN_WORD_WIDTH)));
+                has_wide_characters[index] |= contains_wide_grapheme(&text);
             }
         }
 
         let column_widths = calculate_table_column_widths(
             &natural_widths,
             &min_word_widths,
+            &has_wide_characters,
             available_for_cells,
             available_width,
             border_overhead,
@@ -983,11 +992,12 @@ impl Markdown {
 fn calculate_table_column_widths(
     natural_widths: &[usize],
     min_word_widths: &[usize],
+    has_wide_characters: &[bool],
     available_for_cells: usize,
     available_width: usize,
     border_overhead: usize,
 ) -> Vec<usize> {
-    let min_column_widths = allocate_minimum_column_widths(min_word_widths, available_for_cells);
+    let min_column_widths = allocate_minimum_column_widths(min_word_widths, has_wide_characters, available_for_cells);
     let min_cells_width: usize = min_column_widths.iter().sum();
     let fitted_widths: Vec<usize> = natural_widths
         .iter()
@@ -1035,14 +1045,25 @@ fn proportionally_grow_table_columns(
         .collect()
 }
 
-fn allocate_minimum_column_widths(min_word_widths: &[usize], available_for_cells: usize) -> Vec<usize> {
+fn allocate_minimum_column_widths(
+    min_word_widths: &[usize],
+    has_wide_characters: &[bool],
+    available_for_cells: usize,
+) -> Vec<usize> {
     if min_word_widths.iter().sum::<usize>() <= available_for_cells {
         return min_word_widths.to_vec();
     }
 
     let wide_floors: Vec<usize> = min_word_widths
         .iter()
-        .map(|width| (*width).min(WIDE_TABLE_COLUMN_WIDTH))
+        .zip(has_wide_characters)
+        .map(|(width, has_wide)| {
+            if *has_wide {
+                (*width).min(WIDE_TABLE_COLUMN_WIDTH)
+            } else {
+                MIN_TABLE_COLUMN_WIDTH
+            }
+        })
         .collect();
     let mut column_widths = if wide_floors.iter().sum::<usize>() <= available_for_cells {
         wide_floors
@@ -1125,9 +1146,27 @@ impl Component for Markdown {
     }
 }
 
-fn is_html_comment_only(html: &JsString) -> bool {
-    let trimmed = html.trim();
-    trimmed.starts_with("<!--") && trimmed.ends_with("-->") && trimmed.len() >= 7
+fn strip_html_comments(html: &JsString) -> JsString {
+    let mut output = JsString::default();
+    let mut remaining = html.clone();
+    loop {
+        let Some(comment_start) = remaining.find(HTML_COMMENT_START) else {
+            output.push_str(&remaining);
+            return output;
+        };
+        output.push_str(remaining.slice(0, comment_start));
+        let after_start = comment_start + HTML_COMMENT_START.len();
+        let comment_tail = remaining.slice(after_start, remaining.len());
+        let Some(comment_end) = comment_tail.find(HTML_COMMENT_END) else {
+            return output;
+        };
+        let after_comment = after_start + comment_end + HTML_COMMENT_END.len();
+        remaining = remaining.slice(after_comment, remaining.len()).clone();
+    }
+}
+
+fn contains_wide_grapheme(text: &JsString) -> bool {
+    graphemes(text).any(|grapheme| visible_width(&grapheme) == 2)
 }
 
 fn has_partial_closing_fence(raw: &JsString) -> bool {

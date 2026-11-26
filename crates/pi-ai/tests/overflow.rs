@@ -2,10 +2,14 @@ use pi_ai::types::{AssistantMessage, StopReason, Usage};
 use pi_ai::utils::overflow::{get_overflow_patterns, is_context_overflow};
 
 fn error_message(message: &str) -> AssistantMessage {
+    error_message_for_provider(message, "ollama")
+}
+
+fn error_message_for_provider(message: &str, provider: &str) -> AssistantMessage {
     AssistantMessage {
         stop_reason: StopReason::Error,
         error_message: Some(message.to_owned().into()),
-        ..AssistantMessage::empty("openai-completions", "ollama", "qwen3.5:35b", 1.0)
+        ..AssistantMessage::empty("openai-completions", provider, "qwen3.5:35b", 1.0)
     }
 }
 
@@ -55,6 +59,18 @@ fn detects_cache_write_tokens_in_silent_and_length_stop_overflow() {
 }
 
 #[test]
+fn detects_zai_prompt_length_errors() {
+    assert!(is_context_overflow(
+        &error_message("400 {\"code\":\"1261\",\"message\":\"Prompt too long\"}"),
+        None
+    ));
+    assert!(is_context_overflow(
+        &error_message("400 {\"code\":\"1261\",\"message\":\"Prompt exceeds max length\"}"),
+        None
+    ));
+}
+
+#[test]
 fn detects_together_and_litellm_context_length_errors() {
     let together =
         error_message("400 The input (516368 tokens) is longer than the model's context length (262144 tokens).");
@@ -87,10 +103,20 @@ fn detects_ds4_configured_context_size_errors_with_commas() {
 }
 
 #[test]
-fn detects_cerebras_no_body_status_errors() {
-    assert!(is_context_overflow(&error_message("400 status code (no body)"), None));
-    assert!(is_context_overflow(&error_message("413 (no body)"), None));
-    assert!(!is_context_overflow(&error_message("500 (no body)"), None));
+fn detects_bodyless_status_errors_only_for_cerebras() {
+    assert!(is_context_overflow(
+        &error_message_for_provider("400 status code (no body)", "cerebras"),
+        None
+    ));
+    assert!(is_context_overflow(
+        &error_message_for_provider("413 (no body)", "cerebras"),
+        None
+    ));
+    assert!(!is_context_overflow(&error_message("400 status code (no body)"), None));
+    assert!(!is_context_overflow(
+        &error_message_for_provider("500 (no body)", "cerebras"),
+        None
+    ));
 }
 
 #[test]
@@ -138,9 +164,11 @@ fn normal_length_stops_are_not_context_overflow() {
 }
 
 #[test]
-fn range_input_wording_is_not_in_frozen_overflow_patterns() {
-    assert!(!is_context_overflow(
-        &error_message("Range of input length should be [1, 100]"),
+fn detects_dashscope_input_length_range_errors() {
+    assert!(is_context_overflow(
+        &error_message(
+            "400 {\"type\":\"invalid_parameter_error\",\"message\":\"Range of input length should be [1, 100]\"}"
+        ),
         None
     ));
 }
@@ -154,16 +182,40 @@ fn negative_context_window_is_truthy_like_javascript() {
 }
 
 #[test]
+fn detects_http_413_request_size_errors_without_matching_unrelated_status_text() {
+    for text in [
+        "github-copilot API error (413): {\"message\":\"failed to parse request\",\"code\":\"\"}",
+        "413 Request Entity Too Large",
+    ] {
+        assert!(is_context_overflow(&error_message(text), None), "{text}");
+    }
+    for text in [
+        "github-copilot API error (400): {\"message\":\"failed to parse request\",\"code\":\"\"}",
+        "custom-provider API error (429): Too many requests",
+        "github-copilot API error (400): {\"message\":\"failed to parse request: invalid value 413\"}",
+        "custom-provider API error (4130): invalid input",
+        "4130 failed to parse request",
+    ] {
+        assert!(!is_context_overflow(&error_message(text), None), "{text}");
+    }
+}
+
+#[test]
 fn exposes_the_overflow_patterns_for_testing() {
     let patterns = get_overflow_patterns();
-    assert_eq!(patterns.len(), 26);
+    assert_eq!(patterns.len(), 28);
     assert!(patterns.iter().any(|pattern| {
         pattern
-            .find("prompt is too long: 213462 tokens > 200000 maximum")
+            .find("prompt too long; exceeded max context length by 100918 tokens")
             .is_some()
     }));
     assert!(
         patterns
+            .iter()
+            .any(|pattern| pattern.find("413 Request Entity Too Large").is_some())
+    );
+    assert!(
+        !patterns
             .iter()
             .any(|pattern| pattern.find("400 status code (no body)").is_some())
     );

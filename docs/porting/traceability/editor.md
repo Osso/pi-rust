@@ -91,6 +91,12 @@ converts TS columns to bytes.
 | `setCursorCol` after text changes | `set_cursor_col`, `grapheme_start_at` | grapheme-join editing tests, sticky movement tests |
 | `expandPasteMarkers` | `expand_registered_paste_markers`, `paste_marker_spans` | exact registered-marker, getExpandedText, submit, and kill-ring tests |
 | `layoutText` / `buildVisualLineMap` / `findVisualLineAt` | same behavior in `layout_text`, `build_visual_line_map`, `find_visual_line_at` | wrapping, sticky, paste marker navigation |
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+Pin `e731bb033` adds four editor behaviors. Bracketed paste extends the active reverse-history query instead of accepting it. Accepting a history entry pushes an undo snapshot when any `EditorState` field changes, including cursor position when the selected text equals the draft. Confirming a slash-prefixed autocomplete item submits only when the cursor is in the slash-command name, not in a path or argument. Page scrolling refreshes an open picker after moving the cursor.
+
+Native regressions are in `editor_history.rs` (pasted query and same-text cursor undo) and `editor_autocomplete.rs` (slash-path Enter and PageUp refresh). The existing direct editor oracle still compares the pinned editor. Verification is pending.
 | `render` prompt/scroll/cursor/padding branches | `Component::render` | all `editor_rendering`, differential renders |
 | `renderHistorySearchLines` | `render_history_search_lines` | reverse-search tests |
 | `handleHistorySearchInput` | `handle_history_search_input` | reverse-search tests |

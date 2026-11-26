@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use components::{focusable_component, inputs, render_count, set_lines, test_component};
 use pi_tui::TUI;
-use pi_tui::tui::{TuiExt, TuiInputListenerResult};
+use pi_tui::root_compositor::{RootCompositor, RootCompositorOptions, RootLayoutEntry};
+use pi_tui::tui::{TuiExt, TuiInputListenerResult, component};
 use virtual_terminal::{VirtualTerminal, concrete};
 
 const FOCUS_IN: &str = "\x1b[I";
@@ -31,6 +32,32 @@ fn writes_contain(terminal: &Rc<RefCell<VirtualTerminal>>, sequence: &str) -> bo
         .units()
         .windows(units.len())
         .any(|window| window == units)
+}
+
+#[test]
+fn root_compositor_children_remain_mounted_during_focus_changes() {
+    let (_terminal, handle) = concrete(40, 10);
+    let tui = TUI::new(handle);
+    let (first, _, first_focused) = focusable_component(&[]);
+    let (second, _, second_focused) = focusable_component(&[]);
+    let (overlay, _, overlay_focused) = focusable_component(&[]);
+    let compositor = RootCompositor::new(RootCompositorOptions {
+        get_height: Rc::new(|| 10),
+        flow: Vec::new(),
+        bottom: vec![
+            RootLayoutEntry::new(first.clone()),
+            RootLayoutEntry::new(second.clone()),
+        ],
+    });
+
+    tui.add_child(component(compositor));
+    tui.show_overlay(overlay, None);
+    tui.set_focus(Some(first));
+    tui.set_focus(Some(second));
+
+    assert!(!first_focused.get());
+    assert!(second_focused.get());
+    assert!(!overlay_focused.get());
 }
 
 #[test]

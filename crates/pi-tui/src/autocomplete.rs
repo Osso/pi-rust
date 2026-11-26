@@ -11,17 +11,21 @@ use std::path::Path;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::collator::locale_compare_utf16;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::string::{is_js_whitespace_char, is_js_whitespace_unit};
+use regex::Regex;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::fuzzy::fuzzy_filter;
-use pi_js_compat::collator::locale_compare_utf16;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
-use pi_js_compat::string::is_js_whitespace_unit;
+use crate::text_units::scalar_values;
+use crate::unicode_tables::is_cjk_break;
 
-const PATH_DELIMITERS: [u16; 5] = [32, 9, 34, 39, 61];
+const CJK_PUNCTUATION_EXCEPTIONS: &str = "，．：；！？（）［］｛｝“”‘’…—";
 
 /// One completion candidate.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,11 +296,7 @@ impl CombinedAutocompleteProvider {
                 .position(|unit| *unit == u16::from(b'\"'))
                 .map_or(0, |index| index + 1)
         } else {
-            after_cursor
-                .units()
-                .iter()
-                .position(|unit| is_js_whitespace_unit(*unit))
-                .unwrap_or(after_cursor.len())
+            find_autocomplete_separator_start(&after_cursor).unwrap_or(after_cursor.len())
         };
         let token_rest = after_cursor.slice(0, token_rest_end);
         let adjusted_after_cursor = if item.value.ends_with(&token_rest) {
@@ -653,7 +653,7 @@ fn parse_path_prefix(prefix: &JsString) -> PathPrefix {
 }
 
 fn build_completion_value(path: &JsString, is_at_prefix: bool, is_quoted_prefix: bool) -> JsString {
-    let needs_quotes = is_quoted_prefix || path.contains(" ");
+    let needs_quotes = is_quoted_prefix || scalar_values(path).any(is_autocomplete_separator);
     let prefix = if is_at_prefix { "@" } else { "" };
     if !needs_quotes {
         return JsString::from(prefix) + path;
@@ -712,8 +712,90 @@ fn build_fd_path_query(query: &JsString) -> JsString {
     pattern
 }
 
+fn punctuation_regex() -> &'static Regex {
+    static PUNCTUATION: OnceLock<Regex> = OnceLock::new();
+    PUNCTUATION.get_or_init(|| Regex::new(r"^\p{Punctuation}$").expect("valid Unicode punctuation regex"))
+}
+
+fn is_autocomplete_separator(character: char) -> bool {
+    if is_js_whitespace_char(character) || CJK_PUNCTUATION_EXCEPTIONS.contains(character) {
+        return true;
+    }
+    if !is_cjk_break(character) {
+        return false;
+    }
+
+    let mut encoded = [0; 4];
+    punctuation_regex().is_match(character.encode_utf8(&mut encoded))
+}
+
+fn is_path_delimiter(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '"' | '\'' | '=')
+}
+
 fn find_last_delimiter(text: &JsString) -> Option<usize> {
-    text.units().iter().rposition(|unit| PATH_DELIMITERS.contains(unit))
+    let mut unit_index = 0;
+    let mut last_delimiter = None;
+    for decoded in std::char::decode_utf16(text.units().iter().copied()) {
+        let Ok(character) = decoded else {
+            unit_index += 1;
+            continue;
+        };
+        let width = character.len_utf16();
+        if is_path_delimiter(character) || is_autocomplete_separator(character) {
+            last_delimiter = Some(unit_index + width - 1);
+        }
+        unit_index += width;
+    }
+    last_delimiter
+}
+
+fn find_autocomplete_separator_start(text: &JsString) -> Option<usize> {
+    let mut unit_index = 0;
+    for decoded in std::char::decode_utf16(text.units().iter().copied()) {
+        let Ok(character) = decoded else {
+            unit_index += 1;
+            continue;
+        };
+        if is_autocomplete_separator(character) {
+            return Some(unit_index);
+        }
+        unit_index += character.len_utf16();
+    }
+    None
+}
+
+fn path_wrapper_closer(unit: u16) -> Option<u16> {
+    let opener = char::from_u32(u32::from(unit))?;
+    let closer = match opener {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '<' => '>',
+        '`' => '`',
+        _ => return None,
+    };
+    Some(closer as u16)
+}
+
+fn strip_leading_wrappers(token: &JsString) -> JsString {
+    let mut result = token.clone();
+    loop {
+        let Some(first) = result.units().first().copied() else {
+            return result;
+        };
+        let Some(closer) = path_wrapper_closer(first) else {
+            return result;
+        };
+        if result.units().iter().skip(1).any(|unit| *unit == closer) {
+            return result;
+        }
+        result = result.slice(1, result.len()).clone();
+    }
+}
+
+fn ends_at_token_start(text: &JsString) -> bool {
+    text.is_empty() || scalar_values(text).last().is_some_and(is_autocomplete_separator)
 }
 
 fn find_unclosed_quote_start(text: &JsString) -> Option<usize> {
@@ -731,11 +813,16 @@ fn find_unclosed_quote_start(text: &JsString) -> Option<usize> {
 }
 
 fn is_token_start(text: &JsString, index: usize) -> bool {
-    index == 0
-        || text
+    let mut start = index;
+    while start > 0 && path_wrapper_closer(text.units()[start - 1]).is_some() {
+        start -= 1;
+    }
+    let previous_is_path_delimiter = start > 0
+        && text
             .units()
-            .get(index - 1)
-            .is_some_and(|unit| PATH_DELIMITERS.contains(unit))
+            .get(start - 1)
+            .is_some_and(|unit| matches!(char::from_u32(u32::from(*unit)), Some(' ' | '\t' | '"' | '\'' | '=')));
+    previous_is_path_delimiter || ends_at_token_start(&text.slice(0, start))
 }
 
 fn extract_quoted_prefix(text: &JsString) -> Option<JsString> {
@@ -760,8 +847,9 @@ fn extract_at_prefix(text: &JsString) -> Option<JsString> {
     }
 
     let token_start = find_last_delimiter(text).map_or(0, |index| index + 1);
-    if text.slice(token_start, text.len()).starts_with("@") {
-        return Some(text.slice(token_start, text.len()));
+    let token = strip_leading_wrappers(&text.slice(token_start, text.len()));
+    if token.starts_with("@") {
+        return Some(token);
     }
     None
 }
@@ -775,6 +863,7 @@ fn extract_path_prefix(text: &JsString, force_extract: bool) -> Option<JsString>
         Some(index) => text.slice(index + 1, text.len()),
         None => text.clone(),
     };
+    let path_prefix = strip_leading_wrappers(&path_prefix);
 
     if force_extract {
         return Some(path_prefix.clone());
@@ -782,8 +871,8 @@ fn extract_path_prefix(text: &JsString, force_extract: bool) -> Option<JsString>
     if path_prefix.contains("/") || path_prefix.starts_with(".") || path_prefix.starts_with("~/") {
         return Some(path_prefix.clone());
     }
-    if path_prefix.is_empty() && text.ends_with(" ") {
-        return Some(path_prefix.clone());
+    if path_prefix.is_empty() && !text.is_empty() && ends_at_token_start(text) {
+        return Some(path_prefix);
     }
     None
 }

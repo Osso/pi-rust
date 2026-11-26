@@ -764,6 +764,13 @@ const SEGMENT_CASES: &[SegmentCase] = &[
         strict_after: false,
     },
     SegmentCase {
+        line: "\x1b[31mabcd\x1b_cursor\x1b\\efgh",
+        before_end: 2,
+        after_start: 4,
+        after_len: 4,
+        strict_after: false,
+    },
+    SegmentCase {
         line: "",
         before_end: 2,
         after_start: 4,

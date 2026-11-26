@@ -5,6 +5,10 @@ use pi_orchestrator::{
     storage::Storage,
 };
 use std::sync::Arc;
+
+#[path = "support/frozen_source.rs"]
+mod frozen_source;
+
 struct Fake;
 struct Body(Option<Vec<u8>>, bool);
 impl HttpBody for Body {
@@ -39,7 +43,7 @@ impl Fetch for Fake {
 }
 #[tokio::test]
 async fn successful_disconnect_ignores_unreadable_body_like_frozen() {
-    let source = "/home/osso/.worktrees/pi-rust-source-258073c32";
+    let source = frozen_source::worktree().display().to_string();
     let d = std::path::PathBuf::from(std::env::var("TMPDIR").unwrap()).join("radius-body");
     std::fs::create_dir_all(&d).unwrap();
     let script = d.join("oracle.mjs");

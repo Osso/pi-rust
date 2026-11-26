@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use futures_util::FutureExt;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinSet;
 
@@ -199,8 +200,11 @@ impl ImagesModels for ImagesModelsCollection {
                 Err(error) => return Ok(error_result(&model, error.message)),
             };
             if resolution.is_none() {
-                // Frozen returns this promise without awaiting inside its try/catch.
-                return provider.generate_images(model, context, options).await;
+                let result = provider.generate_images(model.clone(), context, options).await;
+                return match result {
+                    Ok(result) => Ok(result),
+                    Err(error) => Ok(error_result(&model, error.error_or_string_message()?)),
+                };
             }
             let (request_model, request_options) = request_with_resolution(&model, &options, resolution);
             match provider.generate_images(request_model, context, request_options).await {
@@ -455,13 +459,22 @@ async fn join_or_start_refresh(inflight: &AsyncMutex<Option<Arc<RefreshState>>>)
 }
 
 async fn run_refresh(refresh: ImagesRefreshModels, models: &Mutex<Vec<ImagesModel>>) -> Result<(), CallbackError> {
-    match refresh().await {
-        Ok(refreshed) => {
-            *lock(models) = refreshed;
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
+    let future = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| refresh())).map_err(refresh_panic_error)?;
+    let refreshed = std::panic::AssertUnwindSafe(future)
+        .catch_unwind()
+        .await
+        .map_err(refresh_panic_error)??;
+    *lock(models) = refreshed;
+    Ok(())
+}
+
+fn refresh_panic_error(payload: Box<dyn std::any::Any + Send>) -> CallbackError {
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("Image model refresh callback panicked");
+    CallbackError::new(message)
 }
 
 /// `createImagesProvider()`.

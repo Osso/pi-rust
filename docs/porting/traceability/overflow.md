@@ -19,3 +19,7 @@ No module-specific gaps or frozen source bugs identified. Typed Rust cannot cont
 ## Re-pin delta (258073c32)
 
 Overflow usage totals now include `cacheWrite` as well as `input` and `cacheRead` for silent and length-stop checks. The source also recognizes LiteLLM's `ContextWindowExceededError` phrase. Native tests reproduce both cases. The frozen overflow differential remains the wire-independent source proof.
+
+## Re-pin delta (e731bb033)
+
+The pattern set now recognizes z.ai prompt-length errors, DashScope range errors, and HTTP 413 request-size errors with the frozen anchored formats. Bodyless 400/413 responses indicate overflow only for Cerebras. The native tests cover positive and negative provider/status cases; `differential_overflow` compares both the decisions and the exposed ordered pattern list with the pinned source.

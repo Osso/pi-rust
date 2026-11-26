@@ -10,7 +10,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
@@ -1437,9 +1437,56 @@ pub(crate) async fn open_generate_stream(
     request: &crate::request::ProviderRequestOptions,
 ) -> Result<GoogleStream, GoogleRequestError> {
     let fetch = request.fetch.clone().unwrap_or_else(default_fetch);
-    client
-        .generate_content_stream(params, fetch.as_ref(), request.signal.as_ref())
-        .await
+    let Some(timeout_ms) = request.timeout_ms else {
+        return client
+            .generate_content_stream(params, fetch.as_ref(), request.signal.as_ref())
+            .await;
+    };
+
+    let timeout_controller = AbortController::new();
+    let combined = crate::utils::abort_signals::combine_abort_signals(&[
+        request.signal.clone(),
+        Some(timeout_controller.signal()),
+    ]);
+    let signal = combined.signal().cloned();
+    let future = client.generate_content_stream(params, fetch.as_ref(), signal.as_ref());
+    tokio::pin!(future);
+    let delay_ms = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms);
+    let result = tokio::select! {
+        result = &mut future => result,
+        _ = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)) => {
+            timeout_controller.abort(None);
+            future.await
+        }
+    };
+    if let Some(error) = header_timeout_error(&result, &timeout_controller, request.signal.as_ref(), timeout_ms) {
+        return Err(error);
+    }
+    result
+}
+
+fn header_timeout_error(
+    result: &Result<GoogleStream, GoogleRequestError>,
+    timeout_controller: &AbortController,
+    caller_signal: Option<&AbortSignal>,
+    timeout_ms: f64,
+) -> Option<GoogleRequestError> {
+    if result.is_ok() {
+        return None;
+    }
+    if !timeout_controller.signal().aborted() {
+        return None;
+    }
+    if caller_signal.is_some_and(AbortSignal::aborted) {
+        return None;
+    }
+    Some(GoogleRequestError::new(
+        format!(
+            "Google response headers timed out after {}ms",
+            pi_js_compat::number::js_number_to_string(timeout_ms)
+        ),
+        None,
+    ))
 }
 
 #[cfg(test)]

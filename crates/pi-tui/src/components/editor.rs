@@ -714,7 +714,7 @@ impl Editor {
             self.set_text_internal(&selected, CursorPlacement::End);
         }
         if let Some(draft) = draft
-            && JsString::join(draft.lines.iter(), "\n") != self.get_text()
+            && draft != self.state
         {
             self.undo_stack.push(&EditorSnapshot {
                 state: draft,
@@ -991,11 +991,6 @@ impl Editor {
     }
 
     fn handle_paste(&mut self, pasted_text: &JsString) {
-        self.cancel_autocomplete();
-        self.exit_history_browsing();
-        self.last_action = None;
-        self.push_undo_snapshot();
-
         let decoded = decode_pasted_control_keys(pasted_text);
         let clean_text = normalize_text(&decoded);
         let mut filtered = JsString::from_utf16(
@@ -1006,6 +1001,16 @@ impl Editor {
                 .filter(|unit| *unit == 10 || !is_terminal_control_unit(*unit))
                 .collect(),
         );
+        if self.history_search_draft.is_some() {
+            self.history_search_query.push_str(&filtered);
+            self.update_history_search(0);
+            return;
+        }
+        self.cancel_autocomplete();
+        self.exit_history_browsing();
+        self.last_action = None;
+        self.push_undo_snapshot();
+
         if filtered
             .units()
             .first()
@@ -1541,6 +1546,7 @@ impl Editor {
         let target = (current_visual_line as isize + direction * page_size as isize)
             .clamp(0, visual_lines.len().saturating_sub(1) as isize) as usize;
         self.move_to_visual_line(&visual_lines, current_visual_line, target);
+        self.refresh_stale_autocomplete();
     }
 
     fn move_word_backwards(&mut self) {
@@ -1743,6 +1749,10 @@ impl Editor {
 
     fn is_in_slash_command_context(&self, text_before_cursor: &JsString) -> bool {
         self.is_slash_menu_allowed() && text_before_cursor.trim_start().starts_with('/')
+    }
+
+    fn is_in_slash_command_name_context(&self, text_before_cursor: &JsString) -> bool {
+        self.is_in_slash_command_context(text_before_cursor) && !text_before_cursor.trim_start().contains(" ")
     }
 
     fn get_best_autocomplete_match_index(&self, items: &[AutocompleteItem], prefix: &JsString) -> isize {
@@ -2258,7 +2268,7 @@ impl Component for Editor {
 
     fn handle_input(&mut self, data: &JsString) {
         let keybindings = get_keybindings();
-        if self.handle_history_search_input(data, &keybindings) {
+        if !self.is_in_paste && !data.contains("\x1b[200~") && self.handle_history_search_input(data, &keybindings) {
             return;
         }
 
@@ -2359,6 +2369,10 @@ impl Component for Editor {
                         label: selected.label.clone(),
                         description: selected.description.clone(),
                     };
+                    let current_line = &self.state.lines[self.state.cursor_line];
+                    let before_cursor = current_line.slice(0, self.state.cursor_col);
+                    let submits_command = self.autocomplete_prefix.starts_with("/")
+                        && self.is_in_slash_command_name_context(&before_cursor);
                     self.push_undo_snapshot();
                     self.last_action = None;
                     let result = provider.apply_completion(
@@ -2371,7 +2385,7 @@ impl Component for Editor {
                     self.state.lines = result.lines;
                     self.state.cursor_line = result.cursor_line;
                     self.set_cursor_col(result.cursor_col);
-                    if self.autocomplete_prefix.starts_with('/') {
+                    if submits_command {
                         self.cancel_autocomplete();
                     } else {
                         self.cancel_autocomplete();

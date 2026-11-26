@@ -39,6 +39,26 @@ fn retry_after_helpers_match_the_pinned_typescript_module() {
             vec![],
             None,
         ),
+        (vec![], Some("Please retry in 41.297487613s."), vec![], None),
+        (
+            vec![],
+            Some("All credentials are cooling down (reset after 5h)"),
+            vec![],
+            None,
+        ),
+        (
+            vec![],
+            Some("All credentials are cooling down (reset after 17m)"),
+            vec![],
+            None,
+        ),
+        (
+            vec![],
+            Some("All credentials are cooling down (reset after 42s)"),
+            vec![],
+            None,
+        ),
+        (vec![], Some(r#"{"retryDelay":"120.500s"}"#), vec![], None),
         (vec![], Some("no delay here"), vec![], None),
         (
             vec![],

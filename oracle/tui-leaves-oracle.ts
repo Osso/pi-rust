@@ -170,6 +170,7 @@ type TerminalImageApi = {
 		maxWidthCells: number,
 		maxHeightCells: number | undefined,
 		cell: { widthPx: number; heightPx: number },
+		optimizeAspectRatio?: boolean,
 	): { columns: number; rows: number };
 	getPngDimensions(data: string): { widthPx: number; heightPx: number } | null;
 	getJpegDimensions(data: string): { widthPx: number; heightPx: number } | null;
@@ -471,10 +472,17 @@ async function execute(request: Request, sourceDirectory: string): Promise<unkno
 				maxWidth: number;
 				maxHeight?: number;
 				cell: { widthPx: number; heightPx: number };
+				optimizeAspectRatio?: boolean;
 			}>(request, "cases");
 			return {
 				results: cases.map((testCase) =>
-					api.calculateImageCellSize(testCase.image, testCase.maxWidth, testCase.maxHeight, testCase.cell),
+					api.calculateImageCellSize(
+						testCase.image,
+						testCase.maxWidth,
+						testCase.maxHeight,
+						testCase.cell,
+						testCase.optimizeAspectRatio,
+					),
 				),
 			};
 		}

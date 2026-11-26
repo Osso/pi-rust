@@ -31,3 +31,7 @@ Removed because absent from the pin: metadata/placement/crop registry, deleteAll
 - Node ASCII decoding masks high bits even for invalid image headers; preserved, not tightened.
 
 Mutation evidence: restored iTerm size, wrong filename, dropped GIF/WebP masks, wrong numeric formatter, forced-redraw ID clearing, unsuccessful tmux acceptance are killed by behavioral tests. See Q2 mutation ledger.
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+`calculateImageCellSize` now accepts `optimizeAspectRatio=false` by default. Kitty rendering enables the less-distorted adjacent cell count; iTerm2 keeps the prior ceiling-based reservation. `hyperlink` returns plain text when the URL exceeds 8192 UTF-16 code units. Rust adds the explicit option, chooses the same adjacent count, and applies the limit with `JsString::len`. `differential_terminal_image` covers optimized sizing directly and through Kitty/iTerm2 render cases, plus the long-URL source differential; `terminal_image.rs` covers the UTF-16 threshold. Proof: `terminal_image` passes 36 tests (1 ignored probe entry point), and `differential_terminal_image` passes 1 test. `pi-tui` check/Clippy, fmt check, and inventory pass.

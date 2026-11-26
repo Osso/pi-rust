@@ -420,10 +420,14 @@ fn cloudflare_model_resolution_matches_ts() {
         json!({"model": model, "env": configured}),
         json!({"model": model, "env": configured, "credential":{"type":"api_key", "key":"stored"}}),
         json!({"model": model, "env": configured, "credential":{"type":"api_key", "key":"stored", "env":{"CLOUDFLARE_ACCOUNT_ID":"saved", "CLOUDFLARE_GATEWAY_ID":"saved-gateway"}}}),
+        json!({"model": model, "env": configured, "credential":{"type":"api_key", "key":"", "env":{"CLOUDFLARE_ACCOUNT_ID":"saved"}}}),
+        json!({"model": model, "env": configured, "credential":{"type":"api_key", "key":"stored", "env":{"CLOUDFLARE_ACCOUNT_ID":"", "CLOUDFLARE_GATEWAY_ID":"saved-gateway"}}}),
+        json!({"model": model, "env": configured, "credential":{"type":"api_key", "key":"stored", "env":{"CLOUDFLARE_ACCOUNT_ID":"saved", "CLOUDFLARE_GATEWAY_ID":""}}}),
         json!({"model": model, "env": {"CLOUDFLARE_API_KEY":"", "CLOUDFLARE_ACCOUNT_ID":"account", "CLOUDFLARE_GATEWAY_ID":"gateway"}}),
         json!({"model": model, "env": {"CLOUDFLARE_API_KEY":"cf-key", "CLOUDFLARE_ACCOUNT_ID":"", "CLOUDFLARE_GATEWAY_ID":"gateway"}}),
         json!({"model": model, "env": {"CLOUDFLARE_API_KEY":"cf-key", "CLOUDFLARE_ACCOUNT_ID":"account", "CLOUDFLARE_GATEWAY_ID":""}}),
         json!({"model": workers_model, "env":configured}),
+        json!({"model": workers_model, "env":configured, "credential":{"type":"api_key", "key":"stored"}}),
     ];
     let vertex_model = json!(provider_by_id("google-vertex").get_models().unwrap().remove(0));
     for credential in [

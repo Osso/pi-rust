@@ -21,7 +21,7 @@ use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, clamp_reasoning,
     model_thinking_level,
 };
-use crate::api::transform_messages::transform_messages_with;
+use crate::api::transform_messages::{move_error_tool_result_images, transform_messages_with};
 use crate::http::default_fetch;
 use crate::models::calculate_cost;
 use crate::request::{
@@ -53,6 +53,7 @@ const MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS: usize = 200;
 const AWS_SDK_USER_AGENT: &str = "aws-sdk-js/3.1048.0";
 const MAX_ATTEMPTS: usize = 3;
 const SERVICE: &str = "bedrock";
+const BEDROCK_ONE_HOUR_CACHE_TTL: &str = "1h";
 
 /// How Claude thinking content is returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,6 +495,29 @@ fn build_command_input(
     Ok(JsValue::Object(input))
 }
 
+fn convert_tool_result_group(results: &[ToolResultMessage], model: &Model) -> Result<Vec<JsValue>, BedrockError> {
+    let (results, trailing) = if is_anthropic_claude_model(model) {
+        let moved = move_error_tool_result_images(results);
+        (moved.results, moved.trailing)
+    } else {
+        (results.to_vec(), Vec::new())
+    };
+    let mut content = results.iter().map(convert_tool_result).collect::<Result<Vec<_>, _>>()?;
+    for block in trailing {
+        match block {
+            ToolResultContent::Text(text) => {
+                if let Some(text) = non_blank_text_block(&text.text) {
+                    content.push(text);
+                }
+            }
+            ToolResultContent::Image(image) => {
+                content.push(create_image_block(&image.mime_type, &image.data)?);
+            }
+        }
+    }
+    Ok(content)
+}
+
 fn convert_messages(
     context: &Context,
     model: &Model,
@@ -516,17 +540,17 @@ fn convert_messages(
                 }
             }
             Message::ToolResult(message) => {
-                let mut tool_results = Vec::new();
-                tool_results.push(convert_tool_result(message)?);
+                let mut grouped_results = vec![message.clone()];
                 let mut next = index + 1;
                 while let Some(Message::ToolResult(next_message)) = transformed.get(next) {
-                    tool_results.push(convert_tool_result(next_message)?);
+                    grouped_results.push(next_message.clone());
                     next += 1;
                 }
                 index = next - 1;
+                let content = convert_tool_result_group(&grouped_results, model)?;
                 result.push(object(vec![
                     ("role", pi_js_compat::js_json!("user")),
-                    ("content", JsValue::Array(tool_results)),
+                    ("content", JsValue::Array(content)),
                 ]));
             }
         }
@@ -1098,6 +1122,11 @@ fn handle_message(
                 .get("stopReason")
                 .and_then(crate::api::openai_sdk::ingress_metadata_text);
             output.stop_reason = map_stop_reason(reason.as_deref());
+            if output.stop_reason == StopReason::Error
+                && let Some(reason) = reason.filter(|reason| !reason.is_empty())
+            {
+                output.error_message = Some(pi_js_compat::js_format!("Provider stopped with: {}", reason));
+            }
         }
         "metadata" => {
             if let Some(usage) = payload.get("usage") {
@@ -1404,6 +1433,21 @@ fn handle_content_block_stop(
     Ok(())
 }
 
+fn one_hour_cache_write_tokens(usage: &JsValue) -> Option<f64> {
+    usage.get("cacheDetails").and_then(JsValue::as_array).map(|details| {
+        details
+            .iter()
+            .filter(|detail| {
+                detail
+                    .get("ttl")
+                    .and_then(JsValue::as_string)
+                    .is_some_and(|ttl| ttl == BEDROCK_ONE_HOUR_CACHE_TTL)
+            })
+            .map(|detail| detail.get("inputTokens").and_then(JsValue::as_f64).unwrap_or(0.0))
+            .sum()
+    })
+}
+
 fn handle_metadata(usage: &JsValue, model: &Model, output: &mut AssistantMessage) {
     let input = usage.get("inputTokens").and_then(JsValue::as_f64).unwrap_or(0.0);
     let output_tokens = usage.get("outputTokens").and_then(JsValue::as_f64).unwrap_or(0.0);
@@ -1415,6 +1459,7 @@ fn handle_metadata(usage: &JsValue, model: &Model, output: &mut AssistantMessage
         .get("cacheWriteInputTokens")
         .and_then(JsValue::as_f64)
         .unwrap_or(0.0);
+    let cache_write_1h = one_hour_cache_write_tokens(usage);
     let total = usage
         .get("totalTokens")
         .and_then(JsValue::as_f64)
@@ -1425,7 +1470,7 @@ fn handle_metadata(usage: &JsValue, model: &Model, output: &mut AssistantMessage
         output: output_tokens,
         cache_read,
         cache_write,
-        cache_write_1h: None,
+        cache_write_1h,
         reasoning: None,
         total_tokens: total,
         cost: crate::types::UsageCost::default(),
@@ -1460,7 +1505,8 @@ async fn load_runtime_config(model: &Model, options: &BedrockOptions) -> Result<
         .bearer_token
         .clone()
         .filter(|value| !value.is_empty())
-        .or_else(|| get_provider_env_value("AWS_BEARER_TOKEN_BEDROCK", env));
+        .or_else(|| options.stream.request.api_key.clone().filter(|value| !value.is_empty()))
+        .or_else(|| get_provider_env_value("AWS_BEARER_TOKEN_BEDROCK", env).filter(|value| !value.is_empty()));
     let use_bearer = bearer_token.is_some() && !skip_auth;
 
     let region = match arn_region(&model.id).map(JsString::from) {

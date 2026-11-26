@@ -43,6 +43,51 @@ pub enum GoogleThinkingLevel {
     High,
 }
 
+pub(crate) fn map_google_thinking_level(
+    model: &Model,
+    effort: ModelThinkingLevel,
+    fallback: GoogleThinkingLevel,
+) -> Result<GoogleThinkingLevel, GoogleRequestError> {
+    let Some(mapped) = model
+        .thinking_level_map
+        .as_ref()
+        .and_then(|levels| levels.get(&effort))
+        .and_then(Option::as_ref)
+    else {
+        return Ok(fallback);
+    };
+    let level = mapped.to_utf8().ok().map(|value| value.to_ascii_uppercase());
+    match level.as_deref() {
+        Some("MINIMAL") => Ok(GoogleThinkingLevel::Minimal),
+        Some("LOW") => Ok(GoogleThinkingLevel::Low),
+        Some("MEDIUM") => Ok(GoogleThinkingLevel::Medium),
+        Some("HIGH") => Ok(GoogleThinkingLevel::High),
+        _ => Err(GoogleRequestError::new(
+            pi_js_compat::js_format!(
+                "Unsupported Google thinking level mapping for {}/{}: {} -> {}",
+                model.provider,
+                model.id,
+                thinking_level_name(effort),
+                mapped
+            ),
+            None,
+        )),
+    }
+}
+
+fn thinking_level_name(effort: ModelThinkingLevel) -> &'static str {
+    match effort {
+        ModelThinkingLevel::Off => "off",
+        ModelThinkingLevel::Minimal => "minimal",
+        ModelThinkingLevel::Low => "low",
+        ModelThinkingLevel::Medium => "medium",
+        ModelThinkingLevel::High => "high",
+        ModelThinkingLevel::Xhigh => "xhigh",
+        ModelThinkingLevel::Max => "max",
+        ModelThinkingLevel::Ultra => "ultra",
+    }
+}
+
 /// Gemini `FunctionCallingConfigMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -77,7 +122,9 @@ pub fn retain_thought_signature(existing: Option<&str>, incoming: Option<&str>) 
 
 /// Models that require explicit tool call IDs in function calls/responses.
 pub fn requires_tool_call_id(model_id: &str) -> bool {
-    model_id.starts_with("claude-") || model_id.starts_with("gpt-oss-")
+    model_id.starts_with("claude-")
+        || model_id.starts_with("gpt-oss-")
+        || gemini_major_version(model_id).is_some_and(|major| major >= 3)
 }
 
 fn gemini_major_version(model_id: &str) -> Option<u32> {
@@ -360,6 +407,42 @@ const JSON_SCHEMA_META_DECLARATIONS: [&str; 8] = [
     "definitions",
 ];
 
+const JSON_SCHEMA_NAME_MAPS: [&str; 5] = [
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+];
+
+fn rewrite_const_as_enum(schema: &Value, is_name_map: bool) -> Value {
+    match schema {
+        Value::Array(items) => Value::Array(items.iter().map(|item| rewrite_const_as_enum(item, false)).collect()),
+        Value::Object(object) => {
+            let mut result = Map::new();
+            for (key, value) in object {
+                let child_is_name_map = !is_name_map && JSON_SCHEMA_NAME_MAPS.contains(&key.as_str());
+                result.insert(key.clone(), rewrite_const_as_enum(value, child_is_name_map));
+            }
+            rewrite_const_value(&mut result, is_name_map);
+            Value::Object(result)
+        }
+        _ => schema.clone(),
+    }
+}
+
+fn rewrite_const_value(schema: &mut Map<String, Value>, is_name_map: bool) {
+    if is_name_map || schema.contains_key("enum") {
+        return;
+    }
+    let Some(value @ (Value::String(_) | Value::Number(_))) = schema.get("const") else {
+        return;
+    };
+    let value = value.clone();
+    schema.remove("const");
+    schema.insert("enum".to_owned(), Value::Array(vec![value]));
+}
+
 /// Strip JSON Schema meta-declarations for the legacy OpenAPI `parameters` field.
 fn sanitize_for_open_api(schema: &Value) -> Value {
     let Value::Object(object) = schema else {
@@ -389,7 +472,10 @@ pub fn convert_tools(tools: &[Tool], use_parameters: bool) -> Option<Vec<JsValue
         if use_parameters {
             declaration.insert("parameters".into(), sanitize_for_open_api(&parameters).into());
         } else {
-            declaration.insert("parametersJsonSchema".into(), parameters.into());
+            declaration.insert(
+                "parametersJsonSchema".into(),
+                rewrite_const_as_enum(&parameters, false).into(),
+            );
         }
         declarations.push(JsValue::Object(declaration));
     }

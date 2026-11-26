@@ -5,7 +5,7 @@ This feature reads a provider-requested retry delay from headers or error text. 
 ## What it must do
 
 - [x] Prefer `retry-after-ms`, then numeric `retry-after` seconds, then an HTTP date. Ignore blank or invalid values. Clamp negative delays and past dates to zero.
-- [x] Parse the fixed provider phrase `try again in …s`, with optional hour and minute components. Return no delay when the phrase or required seconds component is absent.
+- [x] Parse `try again in`, `retry in`, and `reset after` durations with optional hour, minute, and second components. Parse Google `retryDelay` JSON seconds. Round valid results to whole milliseconds; return no delay when no supported duration exists.
 - [x] For an SDK error, use a valid retry header first, then parse its message text.
 - [x] Export the helper functions and the 60,000 ms default cap through the AI compatibility entrypoint.
 - [x] Keep the parsed delay on failed OpenAI Responses `AssistantMessage.retryAfterMs` values, from response headers or a provider-stated error message.
@@ -24,7 +24,7 @@ This feature reads a provider-requested retry delay from headers or error text. 
 
 ## Tests asserting this spec
 
-- `crates/pi-ai/tests/retry_after.rs` — native parser behavior and bounded HTTP-date check.
+- `crates/pi-ai/tests/retry_after.rs` — native parser behavior, new duration forms, rounding, and bounded HTTP-date check.
 - `crates/pi-ai/tests/differential_retry_after.rs` — current-pin comparison for deterministic headers and text.
 - `crates/pi-ai/tests/compat.rs` — retry-after exports and built-in override behavior.
 - `crates/pi-ai/tests/differential_openai_responses.rs` — frozen header and streamed-error text propagation.

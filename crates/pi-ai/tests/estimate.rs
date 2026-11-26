@@ -48,9 +48,9 @@ fn ignores_stale_usage_before_a_newer_inserted_prefix_message() {
         tools: None,
     };
     let estimate = estimate_context_tokens(&context);
-    assert_eq!(estimate.tokens, 1_005.0);
+    assert_eq!(estimate.tokens, 1_149.0);
     assert_eq!(estimate.usage_tokens, 0.0);
-    assert_eq!(estimate.trailing_tokens, 1_005.0);
+    assert_eq!(estimate.trailing_tokens, 1_149.0);
     assert_eq!(estimate.last_usage_index, None);
 }
 
@@ -68,9 +68,9 @@ fn uses_assistant_usage_again_after_a_response_to_the_inserted_context() {
         tools: None,
     };
     let estimate = estimate_context_tokens(&context);
-    assert_eq!(estimate.tokens, 2_001.0);
+    assert_eq!(estimate.tokens, 2_002.0);
     assert_eq!(estimate.usage_tokens, 2_000.0);
-    assert_eq!(estimate.trailing_tokens, 1.0);
+    assert_eq!(estimate.trailing_tokens, 2.0);
     assert_eq!(estimate.last_usage_index, Some(3));
 }
 
@@ -97,10 +97,15 @@ fn calculate_context_tokens_falls_back_to_the_component_sum() {
 #[test]
 fn text_estimation_counts_utf16_code_units() {
     assert_eq!(estimate_text_tokens(""), 0.0);
-    assert_eq!(estimate_text_tokens("abcd"), 1.0);
+    assert_eq!(estimate_text_tokens("abcd"), 2.0);
     assert_eq!(estimate_text_tokens("abcde"), 2.0);
     assert_eq!(estimate_text_tokens("😀"), 1.0);
     assert_eq!(estimate_text_tokens("😀😀😀😀😀"), 3.0);
+}
+
+#[test]
+fn estimates_new_text_at_three_and_a_half_characters_per_token() {
+    assert_eq!(estimate_text_tokens(&"x".repeat(3_500)), 1_000.0);
 }
 
 #[test]
@@ -111,11 +116,11 @@ fn image_content_costs_the_fixed_estimate() {
     ];
     assert_eq!(
         estimate_text_and_image_content_tokens(TextOrImageInput::Blocks(&blocks)),
-        1_201.0
+        1_373.0
     );
     assert_eq!(
         estimate_text_and_image_content_tokens(TextOrImageInput::String("abcdefgh")),
-        2.0
+        3.0
     );
 }
 
@@ -135,7 +140,7 @@ fn tool_call_tokens_include_name_and_json_arguments() {
         ..AssistantMessage::empty("anthropic-messages", "anthropic", "test", 1.0)
     }));
     // `read` (4) + `{"path":"a.txt"}` (16) = 20 characters.
-    assert_eq!(estimate_message_tokens(&message), 5.0);
+    assert_eq!(estimate_message_tokens(&message), 6.0);
 }
 
 #[test]
@@ -155,7 +160,7 @@ fn context_prefix_adds_system_prompt_and_tool_definitions() {
     };
     let estimate = estimate_context_tokens(&context);
     let tool_json = serde_json::to_string(&vec![tool]).expect("tool serializes");
-    let expected = 1.0 + 1.0 + (tool_json.encode_utf16().count() as f64 / 4.0).ceil();
+    let expected = 2.0 + 2.0 + (tool_json.encode_utf16().count() as f64 / 3.5).ceil();
     assert_eq!(estimate.tokens, expected);
     assert_eq!(estimate.last_usage_index, None);
 }
@@ -189,7 +194,7 @@ fn tool_definitions_are_ignored_when_assistant_usage_exists() {
     };
     let estimate = estimate_context_tokens(&context);
     // Frozen estimate.ts:96–97 adds only the messages after reported usage.
-    assert_eq!(estimate.tokens, 101.0);
+    assert_eq!(estimate.tokens, 102.0);
     assert_eq!(estimate.usage_tokens, 100.0);
     assert_eq!(estimate.last_usage_index, Some(1));
 }
