@@ -8,10 +8,10 @@ Source: `packages/coding-agent/extensions/browser-cli/src/index.ts`, common pin 
 | exported result/execution/batch interfaces and injected runner/options | native structs/type aliases, exact JsString output/argv/session | existing native/frozen callback differential plus raw-result serialization roundtrip |
 | exported tool factory: metadata, seven guidelines, schema and sequential mode | `create_browser_cli_tool_definition`, `browser_cli_schema` | `suite_extensions::bundled_extensions_tools::browser_cli_matches_typescript` |
 | exported dedicated session id: tool agent, runtime agent, main; absent/empty session throws | `browser_cli_session` | existing callback fixture checks exact session; real child environment test |
-| ordered batch, stop on nonzero/null, args copied, abort observation | `run_browser_cli_batch`, `wait_for_abort` | frozen success/failure differential and native abort test |
+| ordered batch, stop on nonzero/null, args copied, preserve earlier output on failure | `run_browser_cli_batch`, `wait_for_abort` | `suite_extensions::bundled_extensions_tools::browser_cli_matches_typescript` checks earlier stdout/stderr, failing stdout/stderr and exit-code order; native abort test |
 | default runner: pre-abort, spawn args/session env, remove BROWSER_CLI_TAB, capture streams/exit code | `run_browser_cli_command` | real env child; existing injected-runner differential |
 | active abort SIGTERM and child reaping; outer abort must not cancel runner cleanup | detached native runner task, shared TERM capture | `abort_keeps_default_runner_alive_to_send_sigterm_and_reap`: real Python child writes its SIGTERM marker |
-| output stdout/stderr order, no separators, JS trim in errors, unknown exit code | `format_browser_cli_batch_output`, `format_browser_cli_failure` | differential plus BOM-trim and raw UTF-16 unit tests |
+| output stdout/stderr order, JS trim, failed stderr before final exit-code line, unknown exit code | `format_browser_cli_batch_output`, `format_browser_cli_failure` | `browser_cli_matches_typescript`, BOM-trim and raw UTF-16 unit tests |
 
 ## Re-pin proof ledger
 
@@ -26,6 +26,6 @@ Gap: pathological inputs, inherited environment-name oddities and OS-fault shape
 
 - GREEN `4508576e0`/`d5aba2b1e`: five native/process tests, standalone executable gate, two frozen/injected-runner tests and exact first-party registration pass. Logs: `/tmp/bundled-browser-{runtime,availability,differential,reaping}-green.log`, `/tmp/bundled-availability-registration-green.log`. The abort test observes both the SIGTERM marker and disappearance from `/proc`, proving reaping. The factory differential now calls the same exported tool factory as its TS oracle; default availability is separately tested. Clippy warning mode passes with zero browser warnings (`/tmp/bundled-browser-clippy.log`). Changed Rust lines reviewed with the readability checklist.
 
-## Re-pin 258073c32 audit
+## Re-pin `e731bb033` audit (2026-11-26)
 
-The TS delta changes type-import ordering only. It adds no runtime behavior; the existing process and differential proofs remain applicable.
+**VERIFIED (frozen source diff):** `258073c32` → `e731bb033` includes completed command output and the failing command's stdout in the failure message, then places failed stderr and the exit-code line last. The Rust formatter now follows this ordering. The focused frozen/native comparison is pending.

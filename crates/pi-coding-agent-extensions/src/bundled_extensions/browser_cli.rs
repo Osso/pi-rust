@@ -215,7 +215,9 @@ async fn run_browser_cli_batch(
             exit_code: result.exit_code,
         };
         if execution.exit_code != Some(0) {
-            return Err(HandlerError::new(format_browser_cli_failure(index, &execution)));
+            return Err(HandlerError::new(format_browser_cli_failure(
+                index, &results, &execution,
+            )));
         }
         results.push(execution);
     }
@@ -295,26 +297,26 @@ fn format_browser_cli_batch_output(commands: &[BrowserCliCommandExecution]) -> J
     )
 }
 
-fn format_browser_cli_failure(index: usize, result: &BrowserCliCommandExecution) -> JsString {
-    let output = JsString::join(
-        [result.stderr.trim(), result.stdout.trim()]
-            .into_iter()
-            .filter(|value| !value.is_empty()),
-        "\n",
-    );
-    let detail = if output.is_empty() {
-        JsString::default()
-    } else {
-        JsString::from(": ") + output
-    };
-    let exit_code = result
+fn format_browser_cli_failure(
+    index: usize,
+    completed: &[BrowserCliCommandExecution],
+    failed: &BrowserCliCommandExecution,
+) -> JsString {
+    let output = format_browser_cli_batch_output(completed) + failed.stdout.clone();
+    let mut lines = [output.trim_end(), failed.stderr.trim()]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    let exit_code = failed
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| "unknown".to_owned());
-    JsString::from(format!(
-        "browser-cli command {} exited with code {exit_code}",
-        index + 1
-    )) + detail
+    lines.push(pi_js_compat::js_format!(
+        "browser-cli command {} exited with code {}",
+        index + 1,
+        exit_code
+    ));
+    JsString::join(lines, "\n")
 }
 
 fn spawn_error_message(command: &str, error: &std::io::Error) -> pi_js_compat::js_json::JsString {
