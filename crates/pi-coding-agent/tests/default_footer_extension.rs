@@ -919,7 +919,7 @@ async fn selected_agent_shows_slot_and_state() {
 }
 
 #[tokio::test]
-async fn extension_registers_default_footer_and_numbers_unpinned_agents_by_active_order() {
+async fn default_footer_factory_numbers_unpinned_agents_by_active_order() {
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions {
         now: Some(Arc::new(|| Ok("2026-06-27T00:00:00.000Z".into()))),
     }));
