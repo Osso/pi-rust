@@ -12,7 +12,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 ### Snapshots and limits
 - [x] A snapshot returns the retained decoded text, full truncation metadata, and the original spill path when one exists. Metadata uses the shared lossless JSON authority.
 - [x] A final LF counts in total bytes but is excluded from byte-limit fit and spill checks. Exactly `maxBytes` of line data plus a final LF remains complete and does not create a spill file.
-- [x] Rolling-tail snapshots keep the terminal line or blank line after removing a trimmed first line.
+- [x] If clipping a partial first line would leave only blank lines, retain the rolling tail so truncation can show the overlong line's suffix before the blank tail.
 - [x] Intended numeric limits preserve JavaScript binary64 comparison behavior; rolling-byte bounds use JavaScript `Math.max` semantics.
 
 ### Spill and errors
@@ -20,7 +20,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - [x] Synchronous append, finish, snapshot, and path-creation failures return through `Result`, not panic. Bash propagates them through its existing tool-error boundary.
 - [x] A close listener claims pending stream errors; without one, a yielding task delivers the original error through the shared uncaught authority. Close resolves on stream finish; a later descriptor-close error is uncaught, not a close rejection.
 - [x] Constructor path validation fails synchronously before a stream exists and retains the original path; a later close does not reopen it.
-- [x] Bash truncation notices report the retained final line's byte size, including when its terminating LF has arrived.
+
 
 ## How it works
 
@@ -38,6 +38,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - `crates/pi-coding-agent/tests/differential_output_accumulator.rs`
 - `crates/pi-coding-agent/tests/differential_accumulator_sequences.rs`
 - `crates/pi-coding-agent/tests/differential_bash_core.rs`
+- `crates/pi-coding-agent/tests/bash_tool.rs::shows_an_overlong_line_before_a_retained_trailing_blank_line`
 - `crates/pi-coding-agent/tests/differential_accumulator_open_errors.rs`
 - `crates/pi-coding-agent/tests/differential_accumulator_path_error.rs`
 - `crates/pi-coding-agent/tests/differential_tmpdir_consumers.rs`

@@ -286,11 +286,15 @@ impl OutputAccumulator {
             return self.tail_text.clone();
         }
 
-        match self.tail_text.find('\n') {
-            Some(first_newline) if first_newline + 1 < self.tail_text.len() => {
-                self.tail_text.slice(first_newline + 1, self.tail_text.len())
-            }
-            _ => self.tail_text.clone(),
+        let clipped = self
+            .tail_text
+            .find('\n')
+            .map(|first_newline| self.tail_text.slice(first_newline + 1, self.tail_text.len()))
+            .unwrap_or_default();
+        if clipped.trim().is_empty() {
+            self.tail_text.clone()
+        } else {
+            clipped
         }
     }
 

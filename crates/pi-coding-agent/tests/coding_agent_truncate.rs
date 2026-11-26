@@ -54,6 +54,22 @@ fn tail_keeps_a_utf8_safe_suffix_of_an_oversized_last_line() {
 }
 
 #[test]
+fn tail_keeps_an_overlong_line_when_only_blank_lines_follow() {
+    let content = format!("{}\n\n", "x".repeat(DEFAULT_MAX_BYTES + 1));
+    let result = truncate_tail(content, options(2000, DEFAULT_MAX_BYTES));
+
+    assert_eq!(
+        result.content,
+        JsString::from(format!("{}\n", "x".repeat(DEFAULT_MAX_BYTES - 1)))
+    );
+    assert_eq!(result.truncated_by, Some(TruncatedBy::Bytes));
+    assert_eq!(result.total_lines, 2);
+    assert_eq!(result.output_lines, 2);
+    assert_eq!(result.output_bytes, DEFAULT_MAX_BYTES);
+    assert!(result.last_line_partial);
+}
+
+#[test]
 fn tail_classifies_the_line_limit() {
     let result = truncate_tail(
         "1\n2\n3\n4",

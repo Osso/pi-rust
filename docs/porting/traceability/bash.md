@@ -232,7 +232,7 @@ Differential: `oracle/coding-agent-bash-tool-oracle.ts` (request `27800`, 7 case
 - Current-pin interval checkpoint supersedes the historical driver-poll claim: renderer state owns the one-second interval through the existing owner executor. No bash-specific driver-poll timer exists in the current native ToolExecutionComponent.
 - POSIX shell executables containing `/` resolve against execution cwd; literal backslash is an ordinary filename character and uses PATH, proven in the current dedicated witness. No Windows spawn parity is claimed.
 
-## Re-pin e731bb033 — single Bash card duration
+## Re-pin e731bb033 deltas
 
-- Frozen `bash.ts` no longer adds local `Elapsed`/`Took` text or clears/sets `endedAt`; it retains `startedAt` only to run the one-second partial-render invalidation interval. The shared ToolExecution card owns the recorded elapsed duration and completion clock.
-- `bash_renderer_leaves_duration_state_to_the_shared_card` asserts no local labels in partial/final render and no `endedAt` mutation. `bash_card_shows_only_the_shared_duration` asserts one timing line for expanded and collapsed completed cards. `differential_bash_render_state` compares timestamp-bearing renderer state with the frozen source.
+- Frozen `bash.ts` no longer adds local `Elapsed`/`Took` text or clears/sets `endedAt`; it retains `startedAt` only to run the one-second partial-render invalidation interval. The shared ToolExecution card owns the recorded elapsed duration and completion clock. `bash_renderer_leaves_duration_state_to_the_shared_card`, `bash_card_shows_only_the_shared_duration`, and the timestamp-bearing `differential_bash_render_state` prove the renderer behavior.
+- Source commit `4aaeca666` shows the first retained line in a partial-line notice and omits the size estimate when trailing blank lines make the clipped line's size unknown. `bash_tool::shows_an_overlong_line_before_a_retained_trailing_blank_line` proves the suffix, blank tail, first line number, notice and spill.

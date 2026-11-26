@@ -257,23 +257,41 @@ fn timeout_and_abort_errors_include_the_full_output_path() {
 }
 
 #[test]
-fn shows_a_retained_trailing_blank_line_instead_of_the_empty_output_marker() {
+fn shows_an_overlong_line_before_a_retained_trailing_blank_line() {
     let temp = tempfile::tempdir().expect("temp dir");
+    let original = format!("{}\n\n", "x".repeat(DEFAULT_MAX_BYTES + 1));
     let tool = BashTool::with_options(
         temp.path().to_str().expect("utf-8 test path"),
         BashToolOptions {
             operations: Some(Arc::new(ScriptedOperations {
                 lines: 0,
                 error: None,
-                bytes: Some(format!("{}\n\n", "x".repeat(DEFAULT_MAX_BYTES + 1)).into_bytes()),
+                bytes: Some(original.as_bytes().to_vec()),
             })),
             ..Default::default()
         },
     );
     let result = execute(&tool, json!({"command": "blank-tail"})).expect("bash result");
     let output = text(&result);
-    assert!(output.starts_with("\n\n[Showing lines 2-2 of 2"), "{output:?}");
-    assert!(!output.contains("(no output)"), "{output:?}");
+    let details = result.details.as_ref().expect("truncation details");
+    let full_output_path = details["fullOutputPath"]
+        .as_string()
+        .expect("full output path")
+        .to_utf8()
+        .expect("utf-8 output path");
+    let spilled = std::fs::read(&full_output_path).expect("spilled output");
+    std::fs::remove_file(&full_output_path).expect("remove spill file");
+
+    let expected = JsString::from(format!(
+        "{}\n\n\n[Showing last 10.0KB of line 1. Full output: {full_output_path}]",
+        "x".repeat(DEFAULT_MAX_BYTES - 1)
+    ));
+    assert_eq!(output, expected);
+    assert_eq!(spilled.as_slice(), original.as_bytes());
+    assert_eq!(details["truncation"]["totalLines"], json!(2));
+    assert_eq!(details["truncation"]["outputLines"], json!(2));
+    assert_eq!(details["truncation"]["outputBytes"], json!(DEFAULT_MAX_BYTES));
+    assert_eq!(details["truncation"]["lastLinePartial"], json!(true));
 }
 
 #[test]

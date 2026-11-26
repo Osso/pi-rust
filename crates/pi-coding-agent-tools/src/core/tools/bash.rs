@@ -1719,11 +1719,16 @@ fn format_output(
         let path = snapshot.full_output_path.clone().unwrap_or_default();
         let notice = if truncation.last_line_partial {
             let last_bytes = output.lock().expect("output lock").last_line_bytes();
+            let line_size = if last_bytes >= truncation.output_bytes {
+                js_format!(" (line is {})", format_size(last_bytes as f64))
+            } else {
+                JsString::default()
+            };
             js_format!(
-                "\n\n[Showing last {} of line {} (line is {}). Full output: {}]",
+                "\n\n[Showing last {} of line {}{}. Full output: {}]",
                 format_size(truncation.output_bytes as f64),
-                end_line.to_string(),
-                format_size(last_bytes as f64),
+                start_line.to_string(),
+                line_size,
                 path
             )
         } else if truncation.truncated_by == Some(TruncatedBy::Lines) {
