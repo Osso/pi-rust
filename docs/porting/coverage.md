@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **866 unique files, 205,667 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 659, `gap` 26, `partial` 0, `todo` 181.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 660, `gap` 26, `partial` 0, `todo` 180.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -96,7 +96,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/image-models.generated.ts` | 534 | 2 | done | `crates/pi-ai/data/image-models.json`, `crates/pi-ai/src/image_models_generated.rs` | Whole frozen literal: 35 full records; explicit order/membership, all 42 union lookups and static provider records. Targeted GREEN + three killed data-semantic mutants at d8fefff1: [trace](traceability/image-models-generated.md). Finite static data only; helper copy semantics are closed in the `image-models.ts` row. |
 | `ai/src/image-models.ts` | 44 | 3 | done | `crates/pi-ai/src/image_models.rs` | Re-pin 258073c32 `structuredClone` delta: single/list getters return independent owned model copies; provider/model lists are fresh. Current-source copy-isolation proof, 5 behavioral tests and the full catalog differential pass on Node v26.11.1. [Traceability](traceability/image-models.md). |
 | `ai/src/images-api-registry.ts` | 53 | 2 | done | `crates/pi-ai/src/images_api_registry.rs` | API registration/lookup and api-mismatch wrapper; `sourceId` excluded as unobservable (see traceability).; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
-| `ai/src/images-models.ts` | 268 | 2 | todo | `crates/pi-ai/src/images_models.rs` | Re-pin e731bb033 in progress. Existing common-pin collection/auth/refresh proof remains green; new Rust tests cover no-auth provider rejection as an image error result and retry after a synchronous refresh callback panic. Focused proof is pending. [Trace](traceability/images-models.md). |
+| `ai/src/images-models.ts` | 268 | 2 | done | `crates/pi-ai/src/images_models.rs` | VERIFIED — e731bb033 re-pin: `suite_modes images_models::` passed 15/15, including the current-source rejection differential and native tests for no-auth rejection as an image error and retry after a synchronous refresh panic. `cargo check`, Clippy, fmt, diff check, and inventory pass (`done=660`, `gap=26`, `todo=180`). [Trace](traceability/images-models.md), [spec](../specs/images-models.md). |
 | `ai/src/images.ts` | 21 | 3 | done | `crates/pi-ai/src/images.rs` | Builtin registration on first use, registry dispatch, unknown-api error.; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
 | `ai/src/index.ts` | 48 | 3 | done | `crates/pi-ai/src/lib.rs` | Full frozen root export audit; five missing OAuth aliases restored with compile-RED/runtime proof and strict frozen type witness. Imported modules have separate rows. [Trace](traceability/ai-index.md). |
 | `ai/src/legacy-api-aliases.ts` | 108 | 3 | done | `crates/pi-ai/src/legacy_api_aliases.rs` | 16 deprecated stream aliases delegating to the lazy api wrappers; 16-case differential ([traceability](traceability/legacy-api-aliases.md)).; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |

@@ -15,7 +15,7 @@ Tests: `crates/pi-ai/tests/images_models.rs` (10 behavioral after the re-pin tes
 - `ImagesModels` / `MutableImagesModels` → traits; `createImagesModels` → `create_images_models(CreateModelsOptions) -> ImagesModelsCollection`.
 - Providers are stored in a `Vec<(id, Arc<dyn ImagesProvider>)>`; replacing an existing id keeps its original position, matching `Map.set`.
 - `getModel` returns `Option<ImagesModel>` (owned clone) because TypeScript may return `undefined`.
-- `generateImages` returns `BoxFuture<'static, Result<AssistantImages, CallbackError>>`; auth and authenticated-provider failures become `stopReason: "error"` results. The e731bb033 source now also catches a rejected no-auth provider call; Rust proof is listed below.
+- `generateImages` returns `BoxFuture<'static, Result<AssistantImages, CallbackError>>`; auth and provider failures become `stopReason: "error"` results, including rejected no-auth provider calls after the e731bb033 re-pin. Proof is listed below.
 - `ImagesOptions.request` is the image-specific `ImagesRequestOptions`, because TypeScript parameterizes `ProviderRequestOptions` over `ImagesModel` and the chat `ProviderRequestOptions` carries chat-model callbacks.
 - Dynamic refresh uses a shared `RefreshState` (`Notify` + outcome) so concurrent calls await one in-flight fetch; all-provider refresh uses a `JoinSet` and ignores failures.
 - `refresh(Some(id))` returns ModelsError with code ModelSource, exact `Model refresh failed for {id}` message and separate original cause.
@@ -32,7 +32,7 @@ Tests: `crates/pi-ai/tests/images_models.rs` (10 behavioral after the re-pin tes
 | auth failure → error result | `generate_images` error branch | `returns_error_results_for_unknown_providers_and_still_dispatches_unconfigured_auth` |
 | unknown provider → `ModelsError("provider")` | `ModelsErrorCode::Provider` | same, differential `unknown` |
 | unconfigured auth still dispatches | `resolution` `None` branch | `returns_error_results_for_unknown_providers_and_still_dispatches_unconfigured_auth` |
-| unconfigured provider rejection → image error result | awaited no-auth generation branch | `returns_an_error_result_when_an_unconfigured_provider_rejects` (pending re-pin proof) |
+| unconfigured provider rejection → image error result | awaited no-auth generation branch | `returns_an_error_result_when_an_unconfigured_provider_rejects`, differential `unauthenticated_image_rejection_matches_frozen_error_result` |
 | auth `baseUrl` replaces the request model base URL | `request_model.base_url` | `applies_auth_base_url_and_headers_to_the_request_model`, differential |
 | explicit api key wins; auth key otherwise | `.or(auth.api_key)` | `resolves_auth...`, differential |
 | header merge per key, explicit wins, `null` retained | `merge_headers` | `applies_auth_base_url_and_headers...`, differential |
@@ -40,7 +40,7 @@ Tests: `crates/pi-ai/tests/images_models.rs` (10 behavioral after the re-pin tes
 | other options preserved (`metadata`, extra, callbacks, fetch, signal, timeouts) | `options.clone()` + overrides | `options_metadata_and_extra_are_forwarded`, differential |
 | `createImagesProvider` name default / auth / models / api | `create_images_provider` | `create_images_provider_defaults_name_to_id_and_keeps_auth` |
 | `refreshModels` in-flight dedupe | `RefreshState` | `refreshes_dynamic_providers_with_in_flight_dedupe` |
-| refresh failure keeps last-known models, later call retries | refresh error branch | `refreshes_dynamic_providers_with_in_flight_dedupe`; the e731bb033 synchronous-throw regression test is listed below |
+| refresh failure keeps last-known models, later call retries | refresh error branch | `refreshes_dynamic_providers_with_in_flight_dedupe`, `retries_after_refresh_callback_panics_synchronously` |
 | `refresh(provider)` failure → `ModelsError("model_source")` | `ModelsError` | same |
 | `refresh()` all providers best-effort | `refresh_all` + `JoinSet` | same |
 | unknown/static provider refresh is a no-op | early returns | same |
@@ -56,13 +56,13 @@ Whole-module source audit covers both exported factories, all collection operati
 | Approved native callback/runtime domain | A malicious native get_models implementation cannot throw a JavaScript exception through its infallible Vec trait; builtin image providers use snapshot reads. Browser readiness, dropped futures and exotic callback faults follow standing runtime gaps. |
 | Owned-value approval | Catalog returns are owned; mutable JS reference identity is not reproduced. |
 
-No pending whole-module feature. `builtinImagesModels` aggregation is already ported under providers/all; that separate row owns its implementation. [Contract](../../specs/images-models.md).
+No pending common-pin feature remained at that point; the e731bb033 changes are listed below. `builtinImagesModels` aggregation is already ported under providers/all; that separate row owns its implementation. [Contract](../../specs/images-models.md).
 
 ## Re-pin audit (2026-11-26) — provider rejection and synchronous refresh throw
 
 VERIFIED — source pin `e731bb033` awaits generation when auth is unconfigured, so a rejected provider call reaches the catch and becomes an image error result. It schedules `refreshModels` through `Promise.resolve().then(...)`, so a synchronous throw rejects the in-flight promise only after assignment; `finally` clears the promise and a later refresh can retry. Source regressions: `packages/ai/test/images-models.test.ts` covers both boundaries.
 
-Rust implementation and tests are drafted in `crates/pi-ai/src/images_models.rs` and `crates/pi-ai/tests/images_models.rs`: `returns_an_error_result_when_an_unconfigured_provider_rejects` and `retries_after_refresh_callback_panics_synchronously`. Proof is pending.
+VERIFIED — `cargo test --offline -p pi-ai --test suite_modes images_models::` passed 15/15, including both new native tests and current-source differentials. `cargo check --offline -p pi-ai`, `cargo clippy --offline -p pi-ai --all-targets -- -D warnings`, and `cargo fmt --all -- --check` pass. Source-inventory and diff checks are recorded in the lane ledger.
 
 ## Q18 provider request integration (2026-10-22)
 
