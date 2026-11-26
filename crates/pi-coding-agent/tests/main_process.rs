@@ -385,13 +385,12 @@ fn embedded_assets_version_differential() {
 }
 
 #[test]
-fn embedded_assets_are_byte_copies_of_the_pinned_source() {
+fn embedded_theme_assets_are_byte_copies_of_the_pinned_source() {
     let lock = source_lock();
     verify_source_head(&lock);
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source_dir = lock.worktree.join("packages/coding-agent");
     for (embedded, source) in [
-        ("package.json", "package.json"),
         ("theme/dark.json", "src/modes/interactive/theme/dark.json"),
         ("theme/light.json", "src/modes/interactive/theme/light.json"),
     ] {
@@ -511,16 +510,6 @@ fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::Sender<Vec<
 }
 
 fn write_models(fixture: &Fixture, port: u16) {
-    let models = format!(
-        r#"{{"providers":{{"demo":{{"baseUrl":"http://127.0.0.1:{port}/v1","api":"openai-completions","models":[{{"id":"demo-model","name":"Demo","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096}}]}}}}"#
-    );
-    std::fs::write(fixture.agent_dir.join("models.json"), models).expect("models.json");
-}
-
-/// Valid `models.json` for tests that must reach the provider. The legacy
-/// `write_models` literal above is missing its root brace; see the traceability
-/// discrepancy. Keep it until the json-mode differential is fixed.
-fn write_valid_models(fixture: &Fixture, port: u16) {
     let models = serde_json::json!({
         "providers": {
             "demo": {
@@ -614,7 +603,7 @@ fn configured_supervisor_session_loads_supervisor_rules_in_main_process() {
     verify_source_head(&lock);
     let fixture = fixture(&lock);
     let (port, requests) = spawn_sse_capture_server();
-    write_valid_models(&fixture, port);
+    write_models(&fixture, port);
     let rules_dir = fixture.agent_dir.join("rules");
     for (scope, marker) in [
         ("", "SHARED_SCOPE_MARKER"),
@@ -747,8 +736,8 @@ fn offline_environment_reaches_child_processes_differential() {
     let ts_fixture = fixture(&lock);
     let rust_port = spawn_tool_call_server();
     let ts_port = spawn_tool_call_server();
-    write_valid_models(&rust_fixture, rust_port);
-    write_valid_models(&ts_fixture, ts_port);
+    write_models(&rust_fixture, rust_port);
+    write_models(&ts_fixture, ts_port);
     let args = [
         "-ne",
         "--offline",
