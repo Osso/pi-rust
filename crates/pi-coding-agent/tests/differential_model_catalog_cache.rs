@@ -145,6 +145,19 @@ impl Fetch for ResponseFetch {
     }
 }
 
+struct DirectCatalogFetch(ResponseFetch);
+impl Fetch for DirectCatalogFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        assert_eq!(request.url, "https://openrouter.ai/api/v1/models");
+        assert!(signal.is_none());
+        self.0.fetch(request, signal)
+    }
+}
+
 #[tokio::test]
 async fn terminal_http_schema_and_json_errors_match_frozen_module() {
     let dir = tempfile::tempdir().unwrap();
@@ -415,6 +428,61 @@ async fn failed_mkdir_and_cleanup_keep_the_primary_error_and_cleanup_context() {
     assert_eq!(
         std::fs::read_to_string(path.parent().unwrap()).unwrap(),
         "blocked by a file"
+    );
+}
+
+#[tokio::test]
+async fn direct_fetch_keeps_nonfinite_cost_and_signed_zero_until_json_serialization() {
+    let payload = json!({"data":[{"id":"q15-overflow","supported_parameters":["tools"],"pricing":{"prompt":"1e308"}},{"id":"q15-negative-zero","supported_parameters":["tools"],"pricing":{"prompt":"-0.00000000000001"}}]});
+    let fetch = DirectCatalogFetch(ResponseFetch {
+        status: 200,
+        body: serde_json::to_vec(&payload).unwrap(),
+        retry_after: None,
+    });
+    let models = pi_coding_agent::core::model_catalog_cache::fetch_openrouter_catalog(&fetch, None)
+        .await
+        .unwrap();
+    let observed: Vec<_> = models.iter().map(|model| {
+        let cost = model.get("cost").unwrap().get("input").unwrap();
+        json!({"type":if cost.as_f64().is_some() {"number"} else {"object"},"finite":cost.as_f64().is_some_and(f64::is_finite),"negativeZero":cost.as_f64().is_some_and(|number| number == 0.0 && number.is_sign_negative())})
+    }).collect();
+    assert_eq!(
+        json!(observed),
+        json!([
+            {"type":"number","finite":false,"negativeZero":false},
+            {"type":"number","finite":true,"negativeZero":true}
+        ])
+    );
+    let wire = pi_js_compat::js_json::stringify_lossless(&JsValue::Array(models));
+    let serialized: Value = serde_json::from_str(&wire).unwrap();
+    assert_eq!(
+        serialized,
+        json!([
+            {
+                "id": "q15-overflow",
+                "name": "q15-overflow",
+                "api": "openai-completions",
+                "baseUrl": "https://openrouter.ai/api/v1",
+                "provider": "openrouter",
+                "reasoning": false,
+                "input": ["text"],
+                "cost": {"input": null, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                "contextWindow": 4096,
+                "maxTokens": 4096
+            },
+            {
+                "id": "q15-negative-zero",
+                "name": "q15-negative-zero",
+                "api": "openai-completions",
+                "baseUrl": "https://openrouter.ai/api/v1",
+                "provider": "openrouter",
+                "reasoning": false,
+                "input": ["text"],
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                "contextWindow": 4096,
+                "maxTokens": 4096
+            }
+        ])
     );
 }
 

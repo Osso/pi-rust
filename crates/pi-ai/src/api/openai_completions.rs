@@ -1848,7 +1848,7 @@ mod tests {
         assert_eq!(normalize_tool_call_id("short", &model), "short");
         let long = format!("call_{}|item_{}", "x".repeat(40), "y".repeat(40));
         let normalized = normalize_tool_call_id(&long, &model);
-        assert_eq!(normalized, format!("call_{}", "x".repeat(35)));
+        assert_eq!(normalized, "call_xxxxxxxxxxxxxxxxxxxx_106yrfg16xqwdx");
         assert!(normalized.len() <= 40);
     }
 

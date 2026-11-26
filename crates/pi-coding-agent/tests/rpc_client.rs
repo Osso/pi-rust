@@ -224,7 +224,7 @@ setInterval(() => {{}}, 1000);
 }
 
 #[tokio::test]
-async fn collects_events_through_the_first_agent_end_including_retry() {
+async fn collects_events_until_agent_settled_after_retry() {
     let dir = tempfile::tempdir().expect("temp dir");
     let script = write_script(
         &dir,
@@ -236,6 +236,7 @@ lines.on("line", (line) => {
   emit({ type: "agent_end", messages: [], willRetry: true });
   emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 100, errorMessage: "retry" });
   emit({ type: "agent_end", messages: [], willRetry: false });
+  emit({ type: "agent_settled" });
   process.stdout.write(JSON.stringify({ id: command.id, type: "response", command: command.type, success: true }) + "\n");
 });
 "#,
@@ -249,17 +250,22 @@ lines.on("line", (line) => {
         .expect("prompt must complete");
     assert_eq!(
         events,
-        vec![json!({"type": "agent_end", "messages": [], "willRetry": true}),]
-            .into_iter()
-            .map(JsValue::from)
-            .collect::<Vec<_>>()
+        vec![
+            json!({"type": "agent_end", "messages": [], "willRetry": true}),
+            json!({"type": "auto_retry_start", "attempt": 1, "maxAttempts": 3, "delayMs": 100, "errorMessage": "retry"}),
+            json!({"type": "agent_end", "messages": [], "willRetry": false}),
+            json!({"type": "agent_settled"}),
+        ]
+        .into_iter()
+        .map(JsValue::from)
+        .collect::<Vec<_>>()
     );
 
     client.stop().await.expect("client must stop");
 }
 
 #[tokio::test]
-async fn waits_for_the_first_agent_end_including_retry() {
+async fn waits_for_agent_settled_after_retry() {
     let dir = tempfile::tempdir().expect("temp dir");
     let script = write_script(
         &dir,
@@ -269,6 +275,7 @@ lines.on("line", (line) => {
   const command = JSON.parse(line);
   process.stdout.write(JSON.stringify({ type: "agent_end", messages: [], willRetry: true }) + "\n");
   process.stdout.write(JSON.stringify({ type: "agent_end", messages: [], willRetry: false }) + "\n");
+  process.stdout.write(JSON.stringify({ type: "agent_settled" }) + "\n");
   process.stdout.write(JSON.stringify({ id: command.id, type: "response", command: command.type, success: true }) + "\n");
 });
 "#,

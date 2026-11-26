@@ -1,7 +1,7 @@
 //! Port of `packages/tui/test/bug-regression-isimageline-startswith-bug.test.ts`.
 //!
-//! `isImageLine` must detect image escape sequences anywhere in a line so the
-//! Markdown wrapper skips width checks on huge base64 payloads.
+//! `isImageLine` must detect image escape sequences anywhere in a line. Markdown
+//! strips complete terminal-control sequences before it parses input.
 
 use pi_js_compat::js_json::JsString;
 use pi_tui::components::markdown::{Markdown, MarkdownOptions};
@@ -115,8 +115,11 @@ fn does_not_detect_images_in_file_paths() {
 }
 
 #[test]
-fn markdown_does_not_wrap_image_lines() {
-    let line = format!("Output: \u{1b}]1337;File=size=800,600;inline=1:{} end", "A".repeat(400));
+fn markdown_strips_iterm2_image_controls_before_rendering() {
+    let line = format!(
+        "Output: \u{1b}]1337;File=size=800,600;inline=1:{}\u{7} end",
+        "A".repeat(400)
+    );
     let mut markdown = Markdown::new(
         line.clone(),
         0,
@@ -126,8 +129,7 @@ fn markdown_does_not_wrap_image_lines() {
         MarkdownOptions::default(),
     );
     let rendered = markdown.render(20);
-    assert_eq!(rendered.len(), 1);
-    assert!(rendered[0].starts_with("Output: \u{1b}]1337;File="));
+    assert_eq!(rendered, vec!["Output:  end        ".to_string()]);
 }
 
 struct NoopTheme;

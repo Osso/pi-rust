@@ -65,7 +65,7 @@ fn interactive_mermaid_renders_answer_but_not_thinking() {
         Duration::from_secs(20),
     );
     child.write_input("Render fixture\r");
-    child.wait_for("Turn ended: done", Duration::from_secs(20));
+    child.wait_for("MERMAID_TEST_AGENT_SETTLED", Duration::from_secs(20));
     std::thread::sleep(Duration::from_millis(250));
     let mut terminal = VirtualTerminal::new(120, 40);
     terminal.write(&child.output().into());
@@ -113,6 +113,15 @@ fn interactive_mermaid_renders_answer_but_not_thinking() {
     );
 }
 
+fn emit_mermaid_test_completion_marker(event: &pi_coding_agent::core::agent_session::AgentSessionEvent) {
+    if matches!(
+        event,
+        pi_coding_agent::core::agent_session::AgentSessionEvent::AgentSettled(_)
+    ) {
+        eprintln!("MERMAID_TEST_AGENT_SETTLED");
+    }
+}
+
 #[test]
 #[ignore = "interactive pty child"]
 fn mermaid_interactive_child() {
@@ -155,6 +164,9 @@ fn mermaid_interactive_child() {
             });
             let manager = SessionManager::in_memory(Some(&cwd), None).unwrap();
             let runtime = create_agent_session_runtime(factory, &cwd, &agent_dir, manager, None, None).await.unwrap();
+            let _event_subscription = runtime
+                .session()
+                .subscribe(Arc::new(emit_mermaid_test_completion_marker));
             let mode = InteractiveMode::new(runtime, InteractiveModeOptions::default(), None).await.unwrap();
             mode.run().await.unwrap();
         })

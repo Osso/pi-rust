@@ -1,8 +1,8 @@
 //! Ported from `packages/tui/src/components/input.ts`.
 //!
 //! Single-line text input with horizontal scrolling, bracketed paste, a kill
-//! ring, and undo. The TypeScript cursor is a UTF-16 code-unit index; the Rust
-//! cursor likewise counts UTF-16 units, including positions inside a pair.
+//! ring, and undo. The cursor uses UTF-16 code-unit indexes, while input and edit
+//! operations keep it at grapheme boundaries.
 
 use std::rc::Rc;
 

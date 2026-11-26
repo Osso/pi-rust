@@ -1,8 +1,34 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { basename, dirname } from "node:path";
-import { readFile, rm, open } from "node:fs/promises";
+import { readFile, readdir, rm, open } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+
+const FIFO_OPEN_READINESS_TIMEOUT_MS = 5_000;
+const FIFO_OPEN_WAIT_CHANNEL = "wait_for_partner";
+const FIFO_TASKS_PATH = "/proc/self/task";
+
+// The FIFO API has no open-ready hook; Linux reports this wait channel while open(2) is blocked.
+async function waitForBlockedFifoOpen(): Promise<void> {
+	const deadline = performance.now() + FIFO_OPEN_READINESS_TIMEOUT_MS;
+	while (performance.now() < deadline) {
+		const threadIds = await readdir(FIFO_TASKS_PATH);
+		for (const threadId of threadIds) {
+			try {
+				const waitChannel = await readFile(`${FIFO_TASKS_PATH}/${threadId}/wchan`, "utf8");
+				if (waitChannel.trim() === FIFO_OPEN_WAIT_CHANNEL) return;
+			} catch (error) {
+				if (!isMissingProcEntry(error)) throw error;
+			}
+		}
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
+	throw new Error("writeFile did not enter the blocked FIFO open");
+}
+
+function isMissingProcEntry(error: unknown): boolean {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
 
 function abortReason(
 	descriptor:
@@ -156,13 +182,10 @@ async function main(): Promise<void> {
 			execFileSync("mkfifo", [path]);
 			const abort = new AbortController();
 			const write = env.writeFile("write.fifo", "hello", abort.signal);
-			const bytes = new Promise<string>((resolve, reject) =>
-				setTimeout(() => {
-					abort.abort();
-					readFile(path, "utf8").then(resolve, reject);
-				}, 30),
-			);
-			result = { write: await write, text: await bytes };
+			await waitForBlockedFifoOpen();
+			abort.abort();
+			const text = readFile(path, "utf8");
+			result = { write: await write, text: await text };
 		} else if (input.kind === "read-lines-abort") {
 			const path = `${input.root}/read.fifo`;
 			execFileSync("mkfifo", [path]);

@@ -1525,6 +1525,9 @@ mod tests {
     #[test]
     fn id_normalization_matches_openai_shape() {
         assert_eq!(normalize_id_part("a/b+c=="), "a_b_c");
-        assert_eq!(normalize_id_part(&"x".repeat(70)), "x".repeat(64));
+        assert_eq!(
+            normalize_id_part(&"x".repeat(70)),
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_tmmpzgchk7t0"
+        );
     }
 }

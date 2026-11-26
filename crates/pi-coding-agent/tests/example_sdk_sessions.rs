@@ -14,8 +14,8 @@ async fn lists_only_three_of_four_persisted_sessions_and_reopens_latest() {
     let mut b = support::fixture().await;
     let mut c = support::fixture().await;
     let mut d = support::fixture().await;
-    // SessionManager continuation uses the runner's private default metadata DB.
-    // All four SDK sessions and listing must use that same DB, as in the source.
+    // Example sessions use the runner's private default metadata DB.
+    // Differential list calls build independent indexes from the same files.
     for options in [&mut a.options, &mut b.options, &mut c.options, &mut d.options] {
         options.control_db_path = None;
     }
@@ -50,9 +50,10 @@ async fn lists_only_three_of_four_persisted_sessions_and_reopens_latest() {
         ts_continued["path"],
         "real TS/Rust continuation selection"
     );
-    let ts_list = state_source
-        .request(&json!({"operation":"list","cwd":cwd,"dir":dir,"db":a.home.path().join("ts-list.sqlite")}));
-    let rs_list = SessionManager::list(&cwd, Some(&JsString::from(&dir)), None, None).unwrap();
+    let ts_list_db = a.home.path().join("ts-list.sqlite");
+    let ts_list = state_source.request(&json!({"operation":"list","cwd":cwd,"dir":dir,"db":ts_list_db}));
+    let rs_list_db = JsString::from(a.home.path().join("rs-list.sqlite").display().to_string());
+    let rs_list = SessionManager::list(&cwd, Some(&JsString::from(&dir)), None, Some(&rs_list_db)).unwrap();
     let rs_list: Vec<_> = rs_list
         .iter()
         .map(|s| json!({"path":s.path,"id":s.id,"firstMessage":s.first_message}))

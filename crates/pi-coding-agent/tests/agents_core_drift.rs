@@ -304,7 +304,7 @@ fn public_background_completion_uses_live_ui_and_reports_async_getter_failure() 
         let expected = source.request(&serde_json::json!({"kind":"uiCallback","invalidated":invalidated}));
         assert_eq!(expected["before"], 1);
         assert_eq!(expected["after"], if invalidated { 1 } else { 2 });
-        assert_eq!(expected["lifecycle"], "completed");
+        assert_eq!(expected["lifecycle"], "completed", "{expected:?}");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .env(
                 "PI_TEST_BACKGROUND_UI",
@@ -350,11 +350,12 @@ fn public_background_completion_uses_live_ui_and_reports_async_getter_failure() 
 struct ControlledCompletionSession {
     started: tokio::sync::Notify,
     complete: Arc<tokio::sync::Notify>,
+    messages: Arc<Mutex<Vec<Arc<pi_agent_core::AgentMessage>>>>,
 }
 
 impl ChildAgentSession for ControlledCompletionSession {
     fn messages(&self) -> Vec<Arc<pi_agent_core::AgentMessage>> {
-        Vec::new()
+        self.messages.lock().unwrap().clone()
     }
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {
         None
@@ -366,8 +367,19 @@ impl ChildAgentSession for ControlledCompletionSession {
     ) -> pi_ai::request::BoxFuture<'static, Result<(), JsString>> {
         self.started.notify_one();
         let complete = self.complete.clone();
+        let messages = Arc::clone(&self.messages);
         Box::pin(async move {
             complete.notified().await;
+            let mut report = pi_ai::types::AssistantMessage::empty("faux", "faux", "fixture", 1.0);
+            report
+                .content
+                .push(pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
+                    "child report",
+                )));
+            messages
+                .lock()
+                .unwrap()
+                .push(Arc::new(pi_agent_core::AgentMessage::Assistant(Box::new(report))));
             Ok(())
         })
     }
@@ -440,6 +452,7 @@ async fn background_ui_lifetime_child() {
     let session = Arc::new(ControlledCompletionSession {
         started: Default::default(),
         complete: Arc::new(Default::default()),
+        messages: Arc::new(Mutex::new(Vec::new())),
     });
     let factory_session = session.clone();
     let options = MultiAgentExtensionOptions {

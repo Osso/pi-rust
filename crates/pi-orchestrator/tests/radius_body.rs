@@ -39,7 +39,7 @@ impl Fetch for Fake {
 }
 #[tokio::test]
 async fn successful_disconnect_ignores_unreadable_body_like_frozen() {
-    let source = "/home/osso/.worktrees/pi-rust-source-4f9e6f8a4";
+    let source = "/home/osso/.worktrees/pi-rust-source-258073c32";
     let d = std::path::PathBuf::from(std::env::var("TMPDIR").unwrap()).join("radius-body");
     std::fs::create_dir_all(&d).unwrap();
     let script = d.join("oracle.mjs");

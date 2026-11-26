@@ -2,7 +2,7 @@
 
 ## Successor baseline recheck (2026-10-25)
 
-Rechecked each assigned extant target separately with `cargo test -j3 -p <package> --test <suite> <original-module-filter>` at `146eb5622`. Current repairs retain exact frozen assertions except the explicitly approved NUL environment-name runtime gap and approved editor-scroll-width delta. The five handed-off failures remain open here; their owners provide integration proof. Retired targets are not passing tests. Original evidence below is historical.
+Rechecked each assigned extant target separately with `cargo test -j3 -p <package> --test <suite> <original-module-filter>` at `146eb5622`. At that baseline, current repairs retained exact frozen assertions except the explicitly approved NUL environment-name runtime gap and approved editor-scroll-width delta. The editor delta was superseded by pin `258073c32`, which now supplies equivalent bottom-indicator truncation; the current oracles use the pin. The five handed-off failures remain open here; their owners provide integration proof. Retired targets are not passing tests. Original evidence below is historical.
 
 | Package | Original target | Current status / proof |
 | --- | --- | --- |

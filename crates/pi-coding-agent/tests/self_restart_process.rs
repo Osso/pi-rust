@@ -74,10 +74,6 @@ fn env_wire(env: &RestartEnvironment) -> JsValue {
         ("session", JsValue::String(env["PI_SELF_RESTART_SESSION"].clone())),
         ("prompt", JsValue::String(env["PI_SELF_RESTART_PROMPT"].clone())),
         (
-            "interruptedRun",
-            JsValue::String(env[ENV_SELF_RESTART_INTERRUPTED_RUN].clone()),
-        ),
-        (
             "oldPid",
             JsValue::String(if pid == &JsString::from(std::process::id().to_string()) {
                 "SELF".into()

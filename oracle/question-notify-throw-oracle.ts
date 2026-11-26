@@ -4,6 +4,13 @@ import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 import { runOracle } from "./coding-agent-utils-oracle-support.ts";
 
+type QuestionPanel = { handleInput(data: string): void };
+type PanelFactory = (
+	tui: { requestRender(): void },
+	theme: object,
+	keybindings: unknown,
+	done: (value: unknown) => void,
+) => QuestionPanel;
 type Pending = { resolve(value: unknown): void; reject(value: unknown): void };
 type Mailbox = {
 	id: number;
@@ -68,9 +75,23 @@ void runOracle(async (module, request) => {
 			controlDbPath: path,
 			sessionManager: manager,
 			ui: {
-				custom: () =>
+				custom: (factory: PanelFactory) =>
 					new Promise((resolve, reject) => {
-						pending.push({ resolve, reject });
+						const panel = factory(
+							{ requestRender: () => {} },
+							{},
+							{ matches: () => false },
+							resolve,
+						);
+						pending.push({
+							resolve(value) {
+								const panelResult = value as { answers?: Record<string, string> };
+								const answer = panelResult.answers?.[String(request.question)] ?? "";
+								panel.handleInput(answer);
+								panel.handleInput("\r");
+							},
+							reject,
+						});
 					}),
 				notify: (body: string, kind: string) => {
 					notifications.push({ body, kind });

@@ -9,7 +9,7 @@ const { InteractiveMode } = await import(
 const { KeybindingsManager } = await import(
 	pathToFileURL(`${root}/core/keybindings.ts`).href
 );
-const { Container, setKeybindings } = await import(
+const { Container, canonicalKeyId, setKeybindings } = await import(
 	pathToFileURL(`${root}/../../tui/src/index.ts`).href
 );
 const themes = await import(
@@ -49,7 +49,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 					extensionRunner: {
 						getShortcuts: () =>
 							new Map(
-								request.shortcuts.map((shortcut) => [shortcut.key, shortcut]),
+								request.shortcuts.map((shortcut) => [canonicalKeyId(shortcut.key), shortcut] as const),
 							),
 					},
 				},

@@ -78,11 +78,13 @@ void runOracle(async (api, request) => {
 			? {
 					getCwd: () => override.cwd,
 					getEntries: () => usageEntries(override),
+					getLeafId: () => null,
 					getSessionName: () => override.sessionName ?? "",
 				}
 			: {
 					getCwd: () => input.cwd ?? "/tmp/project",
 					getEntries: () => usageEntries(input),
+					getLeafId: () => null,
 					getSessionName: () => input.sessionName ?? "",
 				};
 		const model = override?.model ?? input.model ?? { id: "test-model", provider: "test", contextWindow: 272_000, reasoning: false };
