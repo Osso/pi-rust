@@ -140,6 +140,7 @@ async fn new_session_parent_uses_frozen_truthiness_before_factory() {
                 }
             })),
             false,
+            Vec::new(),
         )
         .await;
         let root = harness._temp.path().join("source-parent");
