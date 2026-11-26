@@ -743,6 +743,12 @@ Frozen handleResumeSession :6683–6689 dispatches on the caught MissingSessionC
 
 `resume_missing_cwd_uses_caught_issue_after_session_file_changes_like_frozen` runs a real runtime switch, rewrites the selected JSONL after error generation but before UI delivery, then cancels the confirmation. The actual frozen methods retain original-missing; native formerly reread changed-missing (RED). Confirmation title/message and actual rendered cancellation status match after the fix (GREEN); the outgoing session remains unchanged. Oracle: `interactive-resume-cwd-error-oracle.mts`. Logs: `resume-cwd-original-error-{red,green}.log`. This does not close archived resume/trust propagation or whole-mode audit gaps.
 
+## Re-pin live-session resume conflict (e731bb033)
+
+VERIFIED (pinned source): `handleResumeSession` rethrows `SessionOpenElsewhereError` before the missing-CWD prompt and fatal-error handling. The resume-tree caller displays the returned message. The native change checks `ControlDbErrorKind::SessionOpenElsewhere`, returns the preserved `CallbackError` before teardown, and routes it to the selector's error display or the runtime-switch caller.
+
+UNVERIFIED (native; targeted proof pending): `resume_open_elsewhere_error_is_returned_before_current_session_teardown` registers a distinct live process identity for a persisted target session, then checks the typed error and unchanged current session.
+
 ## /model main-session host
 
 Frozen `handleModelCommand` :5929–5951 uses `findExactModelReferenceMatch` via candidate refresh/catch :5954–5971; non-exact or absent queries use the actual `showModelSelector` :6121–6152. Native old substring auto-selection and generic ExtensionSelector host are deleted. The actual ModelSelectorComponent mounts/focuses in the editor region, retains the initial search, and restores the editor on selection/cancel; post-selection status/warning/easter behavior is shared by exact-reference and widget paths. Footer provider count uses the same candidate authority rather than another refresh/catch policy.
