@@ -2,7 +2,7 @@
 
 Frozen contract: `4f9e6f8a4` plus deleted-control-data delta `04c240459`, `session-delete.ts` and `extensions/session-archive/src/index.ts`.
 
-- `/archive`, `/delete`, `/unarchive` accept no arguments; require a control DB and persisted current session, with source notification strings.
+- `/archive`, `/delete`, `/unarchive` accept no arguments; require a control DB and persisted current session, with source notification strings. A session path assigned before the first transcript write is not persisted; each command warns and stops.
 - Unarchive changes metadata immediately, reporting already-unarchived sessions.
 - Archive and confirmed delete request shutdown; only quit teardown executes the captured action, once, after final writes. Other shutdown reasons discard it. Failures print to stderr after TUI shutdown.
 - [x] Before deleting, require and await `closeTranscript`; if it is absent, report the frozen error and leave the transcript untouched. The blocked-callback and missing-callback tests pass.
