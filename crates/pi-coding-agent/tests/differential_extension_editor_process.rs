@@ -270,6 +270,9 @@ async fn extension_editor_failure_hints_match_frozen_process() {
     ];
     for (_, request) in &mut cases {
         request["renderWidth"] = json!(200);
+        if request.get("tmpdir").is_none() {
+            request["tmpdir"] = json!(directory.path());
+        }
     }
     let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
     let source = std::path::Path::new(lock["worktree"].as_str().unwrap());
