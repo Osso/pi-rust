@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::auth_storage::{AuthStatus, AuthStorage, GetApiKeyOptions, StorageError, stringify_auth_rejection};
 use crate::core::config_value::{
-    get_config_value_env_var_names, is_command_config_value, is_config_value_configured, resolve_config_value_or_throw,
-    resolve_config_value_uncached,
+    get_config_value_env_var_names, is_command_config_value, is_config_value_configured, lowercase_header_names,
+    resolve_config_value_or_throw, resolve_config_value_uncached,
 };
 
 pub use model_pool::PoolMemberStream;
@@ -852,9 +852,13 @@ fn resolve_headers_or_throw(
     let Some(headers) = headers else {
         return Ok(None);
     };
+    let skipped = skip.map(|overrides| lowercase_header_names(overrides.keys()));
     let mut resolved = IndexMap::new();
     for (name, value) in headers {
-        if skip.is_some_and(|skip| skip.contains_key(name)) {
+        let is_overridden = skipped
+            .as_ref()
+            .is_some_and(|names| names.contains(&name.to_lowercase()));
+        if is_overridden {
             continue;
         }
         let value = resolve_config_value_or_throw(value, &js_format!("{} header \"{}\"", description, name), env)

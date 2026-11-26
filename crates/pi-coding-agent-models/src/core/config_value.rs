@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -264,6 +264,10 @@ pub fn resolve_config_value_or_throw(
     })
 }
 
+pub(crate) fn lowercase_header_names<'a>(names: impl Iterator<Item = &'a String>) -> HashSet<String> {
+    names.map(|name| name.to_lowercase()).collect()
+}
+
 /// Resolves headers, skipping keys that are overridden elsewhere.
 pub fn resolve_headers_or_throw(
     headers: Option<&HashMap<String, JsString>>,
@@ -274,9 +278,13 @@ pub fn resolve_headers_or_throw(
     let Some(headers) = headers else {
         return Ok(None);
     };
+    let skipped = skip.map(|overrides| lowercase_header_names(overrides.keys()));
     let mut resolved = HashMap::new();
     for (key, value) in headers {
-        if skip.is_some_and(|overrides| overrides.contains_key(key)) {
+        let is_overridden = skipped
+            .as_ref()
+            .is_some_and(|names| names.contains(&key.to_lowercase()));
+        if is_overridden {
             continue;
         }
         let value = resolve_config_value_or_throw(value, &js_format!("{} header \"{}\"", description, key), env)?;

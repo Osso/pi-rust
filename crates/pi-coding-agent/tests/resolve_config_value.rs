@@ -253,10 +253,10 @@ fn throws_name_the_failing_source() {
 }
 
 #[test]
-fn header_resolution_skips_overridden_values_before_resolving() {
+fn header_resolution_skips_case_insensitive_overrides_before_resolving() {
     let env = map(&[("PRESENT", "value")]);
     let headers = map(&[("X-Override", "!exit 1"), ("X-Key", "$PRESENT")]);
-    let skip = map(&[("X-Override", "model-value")]);
+    let skip = map(&[("x-override", "model-value")]);
     let resolved = resolve_headers_or_throw(Some(&headers), &JsString::from("Provider"), Some(&env), Some(&skip))
         .unwrap()
         .unwrap();

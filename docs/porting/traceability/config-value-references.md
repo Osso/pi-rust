@@ -48,6 +48,10 @@ The pinned module passes scoped env to cached and uncached commands, overlays it
 
 VERIFIED: `suite_core_4 config_value` passes 13/13; `differential_config_value_references` passes 1/1, including the child-process proof that scoped values override inherited process values; `model_registry_lossless_config` passes 4/4. Touched-crate Clippy (`pi-coding-agent-models` and `pi-coding-agent`), `cargo check -p pi-coding-agent-models`, and formatting pass. The source inventory validates 846 rows. UNVERIFIED: the Windows configured-shell branch remains the existing approved platform gap.
 
+## Re-pin: case-insensitive overridden header names (e731bb033)
+
+Frozen `resolveHeadersOrThrow` (`resolve-config-value.ts:255–270`) lowercases own override-map keys and header names before skipping, so a model header replaces a provider header even when their casing differs. Both Rust helper paths now use that comparison; the `model-registry.test.ts` regression is ported by `model_registry_lossless_config::model_override_header_replaces_provider_header_case_insensitively`. Focused verification is pending.
+
 ## Q18 native credential/config flow
 
 Config literal/template values, native env values, command cache and resolver return text use `JsString`. Names are scalar only after ASCII env-name grammar validation; unmatched units are no-match at that single parser site. Command text and scoped env values encode only at the process boundary. Credential storage uses shared `JsValue` serde without scalar projection.
