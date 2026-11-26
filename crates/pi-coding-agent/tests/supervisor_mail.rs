@@ -183,7 +183,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
             supervisor_value,
             js_json::to_value(&route).unwrap(),
             cancel_reason,
-            js_json::to_value(&local_answers).unwrap()
+            JsValue::Object(local_answers.clone())
         ]),
     );
     cancel_submitted_supervisor_request(
@@ -340,7 +340,7 @@ fn local_submit_and_cancellation_match_frozen_storage() {
             js_json::to_value(&supervisor).unwrap(),
             js_json::to_value(&route).unwrap(),
             "cancelled locally",
-            js_json::to_value(&local_answers).unwrap()
+            JsValue::Object(local_answers.clone())
         ]),
     );
     cancel_submitted_supervisor_request(
@@ -446,7 +446,7 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
             js_json::to_value(&supervisor).unwrap(),
             js_json::to_value(&route).unwrap(),
             source_cancel_reason,
-            js_json::to_value(&local_answers).unwrap()
+            JsValue::Object(local_answers.clone())
         ]),
     );
     let source_cancel = supervisor_cancel_message(&source_outbox);
