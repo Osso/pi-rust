@@ -34,6 +34,28 @@ pub fn queue_supervisor_reply(
     route: &SupervisorReplyRoute,
     reply: &JsObject,
 ) -> Result<i64, ControlDbError> {
+    let (message_kind, message_id, body) = build_supervisor_reply_mail(route, reply)?;
+    enqueue_mail(
+        control_db_path,
+        message_kind,
+        message_id,
+        body,
+        RuntimeMailboxAddress {
+            session_id: supervisor_session_id.clone(),
+            agent_id: None,
+        },
+        RuntimeMailboxAddress {
+            session_id: route.session_id.clone(),
+            agent_id: route.agent_id.clone(),
+        },
+        route.host.clone(),
+    )
+}
+
+fn build_supervisor_reply_mail(
+    route: &SupervisorReplyRoute,
+    reply: &JsObject,
+) -> Result<(RuntimeMailboxMessageKind, JsString, JsValue), ControlDbError> {
     let response = reply
         .get("response")
         .and_then(JsValue::as_object)
@@ -49,27 +71,14 @@ pub fn queue_supervisor_reply(
     } else {
         (RuntimeMailboxMessageKind::Reply, REPLY_PREFIX)
     };
+    let message_id = js_format!("{}{}:{}", message_id_prefix, supervisor_route_key(route), response_kind);
     let mut body = JsObject::new();
     body.insert("type".into(), JsValue::String("supervisor_response".into()));
     body.insert("requestId".into(), JsValue::String(route.request_id.clone()));
     for (key, value) in reply {
         body.insert(key.clone(), value.clone());
     }
-    enqueue_mail(
-        control_db_path,
-        message_kind,
-        js_format!("{}{}:{}", message_id_prefix, supervisor_route_key(route), response_kind),
-        JsValue::Object(body),
-        RuntimeMailboxAddress {
-            session_id: supervisor_session_id.clone(),
-            agent_id: None,
-        },
-        RuntimeMailboxAddress {
-            session_id: route.session_id.clone(),
-            agent_id: route.agent_id.clone(),
-        },
-        route.host.clone(),
-    )
+    Ok((message_kind, message_id, JsValue::Object(body)))
 }
 
 /// Queues a request for a Supervisor session on another host.
@@ -178,13 +187,31 @@ pub fn queue_session_inspection_answer(
     lookup_session_names: impl FnOnce(&[JsString]) -> Result<JsObject, ControlDbError>,
 ) -> Result<i64, ControlDbError> {
     let body = js_json::parse_lossless(request_body).map_err(|error| ControlDbError::new(error.to_string()))?;
+    let route = inspection_reply_route(&body, peer)?;
+    let (supervisor_session_id, response) =
+        build_inspection_response(&body, recipient_session_id, describe_session, lookup_session_names)?;
+    let mut reply = JsObject::new();
+    reply.insert("requestKind".into(), JsValue::String("supervisor_advisory".into()));
+    reply.insert("response".into(), JsValue::Object(response));
+    queue_supervisor_reply(control_db_path, &supervisor_session_id, &route, &reply)
+}
+
+fn inspection_reply_route(body: &JsValue, peer: &JsString) -> Result<SupervisorReplyRoute, ControlDbError> {
     let route_value = body
         .get("replyTo")
         .ok_or_else(|| ControlDbError::new("Invalid Supervisor inspection mail: missing replyTo"))?;
     let mut route: SupervisorReplyRoute =
         js_json::from_value(route_value).map_err(|error| ControlDbError::new(error.to_string()))?;
     route.host = Some(peer.clone());
+    Ok(route)
+}
 
+fn build_inspection_response(
+    body: &JsValue,
+    recipient_session_id: &JsString,
+    describe_session: impl FnOnce(&JsString) -> Result<JsString, ControlDbError>,
+    lookup_session_names: impl FnOnce(&[JsString]) -> Result<JsObject, ControlDbError>,
+) -> Result<(JsString, JsObject), ControlDbError> {
     let names_only = body
         .get("type")
         .and_then(JsValue::as_string)
@@ -201,11 +228,7 @@ pub fn queue_session_inspection_answer(
         response.insert("text".into(), JsValue::String(describe_session(recipient_session_id)?));
         recipient_session_id.clone()
     };
-
-    let mut reply = JsObject::new();
-    reply.insert("requestKind".into(), JsValue::String("supervisor_advisory".into()));
-    reply.insert("response".into(), JsValue::Object(response));
-    queue_supervisor_reply(control_db_path, &supervisor_session_id, &route, &reply)
+    Ok((supervisor_session_id, response))
 }
 
 fn session_inspection_ids(value: Option<&JsValue>) -> Vec<JsString> {
