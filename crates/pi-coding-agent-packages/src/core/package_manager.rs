@@ -42,7 +42,7 @@ use crate::utils::child_process::node_spawn_error_message;
 use crate::utils::git::{GitSource, parse_git_url};
 use crate::utils::paths::{
     PathInputOptions, canonicalize_path, is_local_path, mark_path_ignored_by_cloud_sync, node_basename, node_dirname,
-    node_join, normalize_path, relative_path, resolve_path,
+    node_join, node_resolve, normalize_path, relative_path, resolve_path,
 };
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::JsString;
@@ -2528,33 +2528,36 @@ impl DefaultPackageManager {
             .await
     }
 
-    fn has_missing_git_dependencies(&self, target_dir: &JsString) -> bool {
+    fn has_missing_git_dependencies(&self, target_dir: &JsString) -> Result<bool, PackageManagerError> {
         let package_json_path = node_join(target_dir, "package.json");
         if !path_exists(&package_json_path) {
-            return false;
+            return Ok(false);
         }
         let Ok(content) = std::fs::read(encode_node_utf8(&package_json_path)) else {
-            return false;
+            return Ok(false);
         };
         let Ok(manifest) = js_json::parse_lossless(String::from_utf8_lossy(&content).as_ref()) else {
-            return false;
+            return Ok(false);
         };
         let Some(JsValue::Object(dependencies)) = manifest.get("dependencies") else {
-            return false;
+            return Ok(false);
         };
-        let node_modules_dir = node_join(target_dir, "node_modules");
-        dependencies.keys().any(|name| {
-            let dependency_path = node_join(&node_modules_dir, name);
-            let node_modules_prefix = js_format!("{}/", node_modules_dir.clone());
+        let node_modules_dir = node_resolve(target_dir, "node_modules")?;
+        let node_modules_prefix = js_format!("{}/", node_modules_dir.clone());
+        for name in dependencies.keys() {
+            let dependency_path = node_resolve(&node_modules_dir, name)?;
             if !dependency_path.starts_with(&node_modules_prefix) {
-                return false;
+                continue;
             }
-            !path_exists(&dependency_path)
-        })
+            if !path_exists(&dependency_path) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     async fn repair_missing_git_dependencies(&self, target_dir: &JsString) -> Result<(), PackageManagerError> {
-        if !self.has_missing_git_dependencies(target_dir) {
+        if !self.has_missing_git_dependencies(target_dir)? {
             return Ok(());
         }
         let args = self.get_git_dependency_install_args();
