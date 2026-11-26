@@ -39,6 +39,8 @@ type SnapshotOptions = {
 	caseIndex: number;
 };
 const environmentKeys = ["TMPDIR", "TMP", "TEMP", "PI_BASH_SPILL_FAIL"];
+const SPILL_WAIT_TIMEOUT_MS = 3000;
+const SPILL_POLL_INTERVAL_MS = 5;
 const describe = (text: string) => ({
 	length: text.length,
 	digest: createHash("sha256").update(text).digest("hex"),
@@ -50,48 +52,56 @@ const spillNames = (directory: string) =>
 			)
 		: [];
 async function waitForFile(path: string, size: number): Promise<void> {
-	const deadline = Date.now() + 3000;
+	const deadline = Date.now() + SPILL_WAIT_TIMEOUT_MS;
 	while (!existsSync(path) || statSync(path).size !== size) {
 		if (Date.now() >= deadline)
 			throw new Error(`spill bytes did not finish: ${path}`);
-		await new Promise((resolve) => setTimeout(resolve, 5));
+		await new Promise((resolve) => setTimeout(resolve, SPILL_POLL_INTERVAL_MS));
 	}
 }
+function listNewSpillFiles(before: Set<string>): string[] {
+	return spillNames(tmpdir()).filter((name) => !before.has(name));
+}
+
+async function waitForExpectedSpill(before: Set<string>, caseIndex: number): Promise<string[]> {
+	let names = listNewSpillFiles(before);
+	const deadline = Date.now() + SPILL_WAIT_TIMEOUT_MS;
+	while (names.length !== 1) {
+		if (Date.now() >= deadline) {
+			throw new Error(
+				`case ${caseIndex}: expected one spill file in ${tmpdir()}; found ${names.join(",")}`,
+			);
+		}
+		await new Promise((resolve) => setTimeout(resolve, SPILL_POLL_INTERVAL_MS));
+		names = listNewSpillFiles(before);
+	}
+	return names;
+}
+
+async function describeSpillFile(path: string, expectedBytes: number): Promise<unknown> {
+	await waitForFile(path, expectedBytes);
+	const bytes = readFileSync(path);
+	return {
+		size: bytes.length,
+		digest: createHash("sha256").update(bytes).digest("hex"),
+		mode: statSync(path).mode & 0o777,
+		directory: dirname(path),
+		randomName: /^pi-bash-[0-9a-f]{16}\.log$/.test(basename(path)),
+	};
+}
+
 async function snapshotSpill(
 	result: unknown,
 	chunks: string[],
 	before: Set<string>,
 	options: SnapshotOptions,
 ): Promise<unknown> {
-	let names = spillNames(tmpdir()).filter((name) => !before.has(name));
-	if (options.expectFile) {
-		const deadline = Date.now() + 3000;
-		while (names.length !== 1) {
-			if (Date.now() >= deadline) {
-				throw new Error(
-					`case ${options.caseIndex}: expected spill file was not created in ${tmpdir()}; found ${names.join(",")}`,
-				);
-			}
-			await new Promise((resolve) => setTimeout(resolve, 5));
-			names = spillNames(tmpdir()).filter((name) => !before.has(name));
-		}
-	}
+	const names = options.expectFile ? await waitForExpectedSpill(before, options.caseIndex) : listNewSpillFiles(before);
 	const valueResult = result as { value?: { fullOutputPath?: string } };
-	const path =
-		valueResult.value?.fullOutputPath ??
-		(options.discoverUnreturnedFile && names.length === 1 ? join(tmpdir(), names[0]) : undefined);
-	let fullFile: unknown;
-	if (path) {
-		await waitForFile(path, options.fileBytesAtCompletion);
-		const bytes = readFileSync(path);
-		fullFile = {
-			size: bytes.length,
-			digest: createHash("sha256").update(bytes).digest("hex"),
-			mode: statSync(path).mode & 0o777,
-			directory: dirname(path),
-			randomName: /^pi-bash-[0-9a-f]{16}\.log$/.test(basename(path)),
-		};
-	}
+	const discoveredPath =
+		options.discoverUnreturnedFile && names.length === 1 ? join(tmpdir(), names[0]) : undefined;
+	const path = valueResult.value?.fullOutputPath ?? discoveredPath;
+	const fullFile = path ? await describeSpillFile(path, options.fileBytesAtCompletion) : undefined;
 	return { result, chunks: chunks.map(describe), fullFile };
 }
 async function runCase(api: Api, input: Input, caseIndex: number): Promise<unknown> {
