@@ -680,12 +680,12 @@ async fn image_generation_validates_prompt_and_model() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn image_generation_applies_timeout_to_the_request_signal() {
+async fn image_generation_reports_timeout_after_provider_generic_abort() {
     let run_generation: RunImageGeneration = Arc::new(|request, _ctx| {
         Box::pin(async move {
             let signal = request.signal.expect("signal");
             signal.wait().await;
-            Err(JsString::from("aborted"))
+            Err(JsString::from("Request was aborted"))
         })
     });
     let runtime = create_extension_runtime();
@@ -723,5 +723,5 @@ async fn image_generation_applies_timeout_to_the_request_signal() {
     tokio::time::advance(std::time::Duration::from_millis(5)).await;
     tokio::task::yield_now().await;
     let error = handle.await.expect("join").unwrap_err();
-    assert_eq!(error.message, "aborted");
+    assert_eq!(error.message, "OpenAI hosted image generation timed out after 5ms");
 }
