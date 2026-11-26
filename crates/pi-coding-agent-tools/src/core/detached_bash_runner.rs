@@ -618,7 +618,7 @@ fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
         Err(error) => Err(DetachedBashRunnerError::new(js_format!(
             "Could not inspect Bash payload process group {}: {}",
             pid,
-            error
+            error.to_string()
         ))),
     }
 }
