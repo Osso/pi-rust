@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **866 unique files, 205,667 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 651, `gap` 26, `partial` 0, `todo` 189.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 652, `gap` 26, `partial` 0, `todo` 188.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -54,7 +54,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/api/anthropic-messages.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/anthropic_messages_lazy.rs` | Lazy loader with no deferred capabilities; behavioral test.; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
 | `ai/src/api/anthropic-messages.ts` | 1185 | 1 | done | `crates/pi-ai/src/api/anthropic_messages.rs` + `api/anthropic_sdk.rs` | VERIFIED — e731bb033 preserves root `$schema`, relocates images from error tool results, reports retry delays, tolerates missing delta usage, and reports sensitive-stop text. The provider target passes 34 tests (27 native and 7 current-source differential tests). Re-pin 258073c32 coverage and injected-client/runtime gaps remain in [trace](traceability/anthropic-messages.md). |
 | `ai/src/api/azure-openai-responses.lazy.ts` | 4 | 2 | done | `crates/pi-ai/src/api/azure_openai_responses.rs` | `azure_open_ai_responses_api()` lazy adapter.; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
-| `ai/src/api/azure-openai-responses.ts` | 300 | 1 | todo | `crates/pi-ai/src/api/azure_openai_responses.rs` | re-pin e731bb033 delta; old status: done; old Rust: `crates/pi-ai/src/api/azure_openai_responses.rs`; VERIFIED — current-pin truthy `maxTokens` floor (16) and supported `max`/`ultra` simple reasoning match frozen scenarios 200, 210–211; prior whole-module proof remains in [trace](traceability/azure-openai-responses.md). |
+| `ai/src/api/azure-openai-responses.ts` | 300 | 1 | done | `crates/pi-ai/src/api/azure_openai_responses.rs` | VERIFIED — e731bb033 reports Azure retry delays from response headers, then error text when the header has no delay; current-source scenarios 12–13 prove 900 seconds → 900,000 ms, header precedence, and a 2m4s text fallback. Earlier token-floor/reasoning deltas remain in [trace](traceability/azure-openai-responses.md). |
 | `ai/src/api/bedrock-converse-stream.lazy.ts` | 30 | 2 | done | `crates/pi-ai/src/bedrock_provider.rs` | `bedrock_converse_stream_api` + override seam; lazy test; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
 | `ai/src/api/bedrock-converse-stream.ts` | 1154 | 1 | done | `crates/pi-ai/src/api/bedrock_converse_stream.rs` | VERIFIED — e731bb033 adds API-key bearer auth, one-hour cache-write usage/cost, Claude error-image relocation, and stop-reason error text; the provider target passes 31 tests (14 current-source differentials, 17 native tests). The 258073c32 stream matrix also covers strict terminal tool parsing, redacted replay, Smithy abort boundaries, and service errors. Existing SDK/callback/I/O-order gaps remain. [Trace](traceability/bedrock-converse-stream.md). |
 | `ai/src/api/cloudflare.ts` | 15 | 0 | done | `crates/pi-ai/src/api/cloudflare.rs` | Four endpoint constants; exact differential.; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |

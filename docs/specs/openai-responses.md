@@ -20,7 +20,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 - [x] Backfill missing encrypted reasoning from terminal output while preserving an existing value.
 - [x] Omit trailing reasoning items that have no following Responses output item.
 - [x] Preserve supported `max` and `ultra` reasoning levels in `streamSimple`; omit `off`.
-- [x] Store a retry delay on failed OpenAI Responses messages, using response headers before error text. Omit `retryAfterMs` when no delay is present.
+- [x] Store a retry delay on failed OpenAI and Azure OpenAI Responses messages, using response headers before error text. Omit `retryAfterMs` when no delay is present.
 - [x] Serialize and deserialize `AssistantMessage.retryAfterMs` without changing its numeric value.
 
 ## How it works
@@ -45,7 +45,7 @@ The OpenAI Responses and Azure OpenAI Responses adapters build streaming Respons
 - `crates/pi-ai/tests/differential_openai_responses.rs` — request, error, routing, service-tier (including `fast`), reasoning, retry-delay, and session-header differentials.
 - `crates/pi-ai/tests/differential_openai_responses_shared.rs` — frozen conversion and stream behavior, including cache-write usage, reasoning backfill/replay, trailing reasoning, completed tool-call status, and terminal image failure.
 - `crates/pi-ai/tests/openai_responses_shared.rs` — native output-state assertions for malformed arguments, failed images, incomplete responses, and unfinished calls.
-- `crates/pi-ai/tests/differential_azure_openai_responses.rs` — Azure token floor and reasoning-level differentials.
+- `crates/pi-ai/tests/differential_azure_openai_responses.rs` — Azure token floor, reasoning-level, and retry-delay differentials (scenarios 12–13).
 - `crates/pi-ai/tests/types.rs` — `AssistantMessage.retryAfterMs` round-trip and omission.
 
 ## Known gaps (current cycle)
