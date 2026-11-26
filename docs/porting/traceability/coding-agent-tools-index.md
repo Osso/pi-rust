@@ -9,7 +9,7 @@
 - `differential_tools_index` checks names and order for all 18 entries and compares stable metadata for completed tool rows. It defers full definition metadata for `resume_session`, `search_current_session_history`, `channel_post`, `ask_questions`, and `ask_supervisor` to those assigned rows.
 
 Frozen common-pin map: `packages/coding-agent/src/core/tools/index.ts` at `4f9e6f8a4`.
-Current source pin: `258073c32`.
+Current source pin: `e731bb033`; re-pin delta: `258073c32..e731bb033`.
 Rust: `crates/pi-coding-agent-tools/src/core/tools/mod.rs` and its public tool submodules.
 
 | Frozen lines | Symbols/branches | Proof |
@@ -33,7 +33,7 @@ AgentSession consumer integration (frozen agent-session.ts:5551–5579) is a sep
 
 ## Re-pin delta: `258073c32..e731bb033`
 
-- VERIFIED: `getReloadActiveToolNames` adds default names missing from the previous registry, preserves active-name insertion order, does not re-enable previously available inactive names, and applies `initialActiveToolNames` only to new additions.
-- Rust: `get_reload_active_tool_names` in `crates/pi-coding-agent-tools/src/core/tools/mod.rs`; behavioral tests are in `crates/pi-coding-agent/tests/differential_tools_index.rs`.
+- The source delta adds `getReloadActiveToolNames`: it adds default names missing from the previous registry, preserves active-name insertion order, does not re-enable previously available inactive names, and applies `initialActiveToolNames` only to new additions.
+- VERIFIED: Rust `get_reload_active_tool_names` in `crates/pi-coding-agent-tools/src/core/tools/mod.rs` matches the pinned helper in `reload_helper_matches_the_pinned_typescript_source`; the differential passes 1/1 with default-addition/disabled-preservation and initial-profile fixtures.
 - The reload caller in `agent-session.ts` belongs to the core-modes lane. This lane provides only the pure helper and its tests.
-- VERIFIED at e731bb033: `answer_user_question` is added to the source type/name/default collections, `createToolDefinition`, `createTool`, and `createAllToolDefinitions`. `differential_tools_index` passes 7 tests with one ignored. Rust includes it in the 19-name collections and preserves the source object-key order, where `answer_user_question` precedes `ask_supervisor` even though both name arrays place it after `ask_supervisor`. Core-modes still owns reload caller wiring.
+- VERIFIED at e731bb033: `answer_user_question` is added to the source type/name/default collections, `createToolDefinition`, `createTool`, and `createAllToolDefinitions`. `differential_tools_index` passes 6 tests with one ignored, including the direct reload-helper differential. Rust includes it in the 19-name collections and preserves source object-key order, where `answer_user_question` precedes `ask_supervisor` even though both name arrays place it after `ask_supervisor`. Core-modes owns reload caller wiring.
