@@ -6,19 +6,12 @@ use pi_tui::fuzzy::fuzzy_filter;
 
 use crate::core::auth_guidance::format_no_models_available_message;
 use crate::core::model_registry::ModelRegistry;
-use crate::utils::chalk::Chalk;
-
 /// Runtime surface used by [`list_models`] (the source accepts any duck-typed runtime).
 pub trait ListModelsRuntime {
-    fn get_error(&self) -> Option<JsString>;
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError>;
 }
 
 impl ListModelsRuntime for ModelRegistry {
-    fn get_error(&self) -> Option<JsString> {
-        ModelRegistry::get_error(self)
-    }
-
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError> {
         ModelRegistry::get_available(self)
     }
@@ -46,10 +39,6 @@ pub async fn list_models(
     search_pattern: Option<&JsString>,
     io: &dyn ListModelsIo,
 ) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
-    if let Some(error) = runtime.get_error().filter(|error| !error.is_empty()) {
-        let warning = Chalk::stdout().yellow(JsString::from("Warning: errors loading models.json:\n") + error);
-        io.stderr(&(warning + "\n"));
-    }
     let models = runtime.get_available()?;
     if models.is_empty() {
         let message = format_no_models_available_message().map_err(crate::config::ConfigError::into_native_error)?;

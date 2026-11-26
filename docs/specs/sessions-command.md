@@ -1,11 +1,11 @@
 # Sessions CLI
 
-Port `packages/coding-agent/src/cli/sessions-command.ts` from frozen `4f9e6f8a4`, preserving its commands, output and persistence effects. [Traceability](../porting/traceability/sessions-command.md) maps the implementation.
+Port `packages/coding-agent/src/cli/sessions-command.ts` from pinned `e731bb033`, preserving its commands, output and persistence effects. [Traceability](../porting/traceability/sessions-command.md) maps the implementation.
 
 ## What it must do
 
 - [x] Preserve exact help, argument validation, stdout/stderr writes and exit codes for archive, compress-archived and truncate-tool-output.
-- [x] Archive with a five-day default or positive finite day count; the default effect compresses selected files, removes old files and relocates archived metadata.
+- [x] Archive with a five-day default or positive finite day count; the default effect compresses selected files, removes old files and relocates archived metadata. During refresh, preserve the indexed cwd after session relocation instead of restoring the transcript's initial cwd.
 - [x] Compress only archived .jsonl candidates, excluding resident ids/directories; dry-run changes no files. Preserve order, continue after per-file failures and report failures with exit1.
 - [x] Preserve complete truncation reports and UTF-16 error text.
 
@@ -22,6 +22,7 @@ Port `packages/coding-agent/src/cli/sessions-command.ts` from frozen `4f9e6f8a4`
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/sessions_command.rs`: native persistence/report fixtures and actual-source differentials.
+- `crates/pi-coding-agent/src/cli/sessions_command_metadata_tests.rs`: indexed cwd preservation during metadata refresh.
 - `oracle/sessions-command-oracle.ts`: unchanged frozen command with injected effects.
 
 ## Known gaps (current cycle)

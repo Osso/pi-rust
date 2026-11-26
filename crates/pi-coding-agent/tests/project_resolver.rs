@@ -124,6 +124,23 @@ fn falls_back_from_the_first_remote_name_to_the_directory_basename() {
 }
 
 #[test]
+fn falls_back_to_repository_root_name_from_a_subdirectory_without_remotes() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repository = directory.path().join("example-repo");
+    fs::create_dir_all(repository.join("src")).expect("repository subdirectory");
+    run_git(&repository, &["init"]);
+
+    assert_eq!(
+        resolve_supervisor_project_for_cwd(
+            &JsString::from(repository.join("src").to_str().expect("UTF-8 test path")),
+            &JsString::from(directory.path().join("kb").to_str().expect("UTF-8 test path")),
+        )
+        .expect("project resolution"),
+        "example-repo"
+    );
+}
+
+#[test]
 fn distinguishes_repositories_with_the_same_basename_by_owner_identity() {
     let ambiguous = config(&[
         ("globalcomix", mapping(&["Globalcomix/ops"], &[])),

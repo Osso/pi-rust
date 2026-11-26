@@ -1,14 +1,14 @@
 # List models
 
-Port frozen `cli/list-models.ts` at4f9e6f8a4. [Traceability](../porting/traceability/list-models.md) maps the console and registry boundaries.
+Port pinned `cli/list-models.ts` at `e731bb033`. [Traceability](../porting/traceability/list-models.md) maps the console and registry boundaries.
 
 ## What it must do
 
-- [x] Print a nonempty models.json load warning to stderr before reading available models; a later availability error preserves that already-emitted warning and the concrete native error.
+- [x] Read available models without printing a registry load warning from this module; propagate an availability error without partial list output. Main startup owns its separate once-only diagnostics.
 - [x] Print no-model guidance or no-match text as appropriate; search and human errors retain exact UTF-16 until the stdout/stderr boundary.
 - [x] Fuzzy-match one concatenated provider/id key, including a single token spanning both fields; sort by provider then id with the shared locale comparison.
 - [x] Print the six-column table one console line at a time, with source UTF-16 padding, token-count formatting and flags.
-- [x] Suppress an empty load-error warning; empty/whitespace search keeps the catalog.
+- [x] Empty/whitespace search keeps the catalog; do not duplicate main's model-registry diagnostics.
 
 ## How it works
 
@@ -21,11 +21,11 @@ Port frozen `cli/list-models.ts` at4f9e6f8a4. [Traceability](../porting/traceabi
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_list_models.rs`:13 actual-frozen cases; complete stream-write sequence, partial output on rejection, constructor/own-error properties and raw UTF-16.
+- `crates/pi-coding-agent/tests/differential_list_models.rs`: current-pin source/native cases for table/search output, UTF-16 search input, and availability failure with no list-layer writes.
 
 ## Known gaps (current cycle)
 
-- [ ] Targeted clippy/readability and independent final lane gates remain open.
+- [ ] Final lane Clippy/readability and integration gates remain open.
 
 ## Out of scope
 

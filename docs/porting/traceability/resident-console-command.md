@@ -6,9 +6,7 @@ Rust: `crates/pi-coding-agent/src/cli/resident_console_command.rs`.
 
 ## Current-pin changes
 
-**VERIFIED (pinned source diff):** The parser now recognizes only `--architect`; `--supervisor` returns no resident-console command. The streamed message renderer no longer displays `toolResult` messages as plain text. Snapshot history still uses its separate generic entry renderer.
-
-Rust already matches both removals: `parse_resident_console_args` accepts only `--architect`, and `ResidentConsoleUi::start_message` adds only user and assistant messages to the streamed transcript.
+**VERIFIED (pinned source diff):** The parser now recognizes only `--architect`; `--supervisor` returns no resident-console command. The streamed message renderer no longer displays `toolResult` messages as plain text. If the console attaches after `message_start` but receives `message_end`, it starts and renders that assistant reply. Rust matches these behaviors.
 
 | TypeScript behavior | Rust proof |
 |---|---|
@@ -16,14 +14,14 @@ Rust already matches both removals: `parse_resident_console_args` accepts only `
 | `--architect` selects the Architect service; prompt parts join with spaces and trim | `architect_flag_maps_to_its_service`, `prompt_parts_are_joined_and_trimmed` |
 | A prompt part beginning with `-` returns the service-specific error | `normal_cli_flags_are_rejected_with_the_service_name` |
 | Streamed user/assistant messages render; streamed tool results, including `supervisor_response`, do not render as plain text | `ResidentConsoleUi::handle_event` / `start_message`; `console_ignores_streamed_supervisor_response_tool_results` |
-| Snapshot branch, duplicate-turn filtering, and supported wire events | `console_renders_the_header_and_snapshot_branch`, `console_skips_duplicate_turn_guard_messages`, `console_removes_duplicate_turn_assistant_messages`, `console_wire_events_parse_the_session_stream` |
+| Snapshot branch, duplicate-turn filtering, supported wire events, and a reply completed after mid-message attachment | `console_renders_the_header_and_snapshot_branch`, `console_skips_duplicate_turn_guard_messages`, `console_removes_duplicate_turn_assistant_messages`, `console_wire_events_parse_the_session_stream`, `console_shows_a_reply_that_finishes_after_attach_mid_message` |
 | Runner wiring: TTY requirement, socket, settings, and startup UI | `run_resident_console_command`; no focused runner lifecycle test |
 
 **VERIFIED (source test inventory):** `test/resident-console-command.test.ts` covers `--supervisor` removal, Architect parsing, duplicate-turn output, and flag conflicts. It does not directly test streamed tool-result rendering.
 
 ## Test status
 
-**VERIFIED (pinned Node v26.11.1 + Rust):** `test/resident-console-command.test.ts` passes 4/4 and `cargo test -p pi-coding-agent --test suite_core_4 resident_console_command:: -- --nocapture` passes 10/10. The new Rust test sends a streamed `toolResult` named `supervisor_response` and asserts its text is absent (`/tmp/pi-rust-repin2/cli/logs/resident-console-source-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli-console/resident-ten.log`).
+**VERIFIED (Rust, 2026-11-26):** `cargo test -p pi-coding-agent --test suite_core_4 resident_console_command` passes 11/11, including the mid-message attach regression (`/tmp/pi-rust-repin3/cli-ext3/resident-console.log`). The new Rust test sends a streamed `toolResult` named `supervisor_response` and asserts its text is absent (`/tmp/pi-rust-repin2/cli/logs/resident-console-source-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli-console/resident-ten.log`).
 
 ## Approved recorded runtime gap
 

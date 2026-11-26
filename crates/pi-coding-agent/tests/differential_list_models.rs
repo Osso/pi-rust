@@ -9,16 +9,11 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 struct StubRuntime {
-    error: Option<JsString>,
     models: Vec<Model>,
     available_error: Option<NativeNodeError>,
 }
 
 impl ListModelsRuntime for StubRuntime {
-    fn get_error(&self) -> Option<JsString> {
-        self.error.clone()
-    }
-
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError> {
         match &self.available_error {
             Some(error) => Err(error.clone()),
@@ -188,7 +183,6 @@ fn list_models_matches_the_pinned_typescript_source() {
         }));
 
         let runtime = StubRuntime {
-            error: case.load_error.map(JsString::from),
             available_error: None,
             models: case
                 .models
@@ -261,14 +255,13 @@ fn run_list(runtime: &StubRuntime, search: Option<&JsString>, io: &CaptureIo) ->
 }
 
 #[test]
-fn list_models_preserves_native_search_and_warning_before_availability_failure() {
+fn list_models_preserves_native_search_and_propagates_availability_failure_without_output() {
     let mut oracle = oracle::TsOracle::spawn("list-models-oracle.ts", "packages/coding-agent/src/cli/list-models.ts");
     let search = JsString::from_utf16(vec![0xd800]);
     let models = vec![model("gpt-4.1", "openai", 1000.0, 100.0, false, false)];
     let expected = oracle.request(&pi_js_compat::js_json!({"id":28311,"models":models,"searchPattern":search}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
     let runtime = StubRuntime {
-        error: None,
         models: models
             .iter()
             .map(|model| serde_json::from_value(model.clone()).unwrap())
@@ -287,7 +280,6 @@ fn list_models_preserves_native_search_and_warning_before_availability_failure()
     let original = NativeNodeError::from_constructor(NativeErrorClass::TypeError, message)
         .with_property("code", JsValue::String("E_FIXTURE".into()));
     let runtime = StubRuntime {
-        error: Some(warning),
         models: Vec::new(),
         available_error: Some(original.clone()),
     };
