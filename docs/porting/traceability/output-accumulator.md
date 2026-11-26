@@ -22,21 +22,21 @@ Existing full path-TypeError/state/metadata test first fails the former unit-ret
 | Source symbol/branch | Native representation | Behavioral proof |
 |---|---|---|
 | OutputAccumulatorOptions: maxLines/maxBytes nullish defaults; tempFilePrefix | f64 limits, native UTF-16 prefix; default constants | Retained139 histories;12 explicit negative/fraction/±0/NaN/±Infinity/large-number histories; format/default/raw-prefix cases |
-| OutputSnapshot: content/truncation/fullOutputPath | JsString text/path, full TruncationResult, optional first path | Full values plus exact JSON.stringify metadata bytes in every ordinary/numeric/sequence snapshot |
+| OutputSnapshot: content/truncation/fullOutputPath/fullOutputError | JsString text/path/error, full TruncationResult, optional first path | Full values plus exact JSON.stringify metadata bytes in ordinary/numeric/sequence snapshots; spill-failure matrix compares the first error message and omitted path |
 | Constructor stores limits/prefix; maxRollingBytes=Math.max(maxBytes*2,1) | Shared JS Math.max; no eager path generation |12 number histories; mutable tmpdir first-spill4; untouched/negative sequence |
 | append: finished guard, raw byte accounting, streaming decode, decoded accounting, spill or raw-buffer retention; skip empty raw chunks | Shared TextDecoder authority, owned byte chunks, source-order updates |139 corpus histories; incomplete UTF8, BOM/raw-only spill, empty append, post-finish rejection and intermediate snapshots in sequence histories |
 | finish: idempotent; flush decoder; spill original raw chunks if decoded limit now exceeded | finished flag and unchanged raw replay; not a write-stream finish event | Incomplete two-byte input spills only after decoder flush, disk remains original two bytes; repeated finish/late append sequence |
 | snapshot: tail text/truncateTail, final-LF-excluded byte fit, global count/limit overrides, truncatedBy fallback, optional persistence | Shared exact [truncate](coding-agent-truncate.md) and JS-number limits |139+12 full metadata/JSON histories; final LF remains in totals but alone does not truncate; untouched negative limits persist only when requested; same path after close |
-| closeTempFile: absent stream no-op; clear reference; listen to error/finish; end | File option, stream-presence flag, claimable native-error slot | Close-before-spill, repeated close, append-after-close sequences; seven current in-scope real-fault histories below |
+| closeTempFile: absent stream no-op; clear reference; record close errors | File option, stream-presence flag, first-error message | Close-before-spill, repeated close, append-after-close sequences; e731 spill-error histories compare close and snapshot behavior |
 | getLastLineBytes | Current open-line or most recently ended-line UTF8 byte count | Per-chunk and after-finish checks; split euro, invalid/incomplete/BOM input, newline/open-line transitions, and Bash line-size notice |
 | appendDecodedText: empty fast path, UTF8 counts, rolling threshold, newline count/last newline/open and most-recently-ended line | JsString tail with shared Node byte encoding |139 corpus plus final-LF, ended-line, intermediate rolling snapshots and decoder-flush sequence |
 | trimTail: raw double subtraction, fractional Buffer property, continuation-byte skip, boundary tracking, slice coercion | Shared JS slice index; Buffer decoding only at its actual boundary | Integer/multibyte/fractional numeric and rolling histories. Private start=0/preserved-boundary and buffer<=rolling guards are defensive: public trimming starts only after exact tail bytes exceed twice the immutable rolling bound |
 | getSnapshotText: intact boundary, partial first line with/without newline; retain the overlong first line if clipping it would leave only blank lines | Exact UTF16 LF search/slice and JavaScript trim | Rolling sequence and retained corpus; `bash_tool::shows_an_overlong_line_before_a_retained_trailing_blank_line` proves the pinned user-visible case |
 | shouldUseTempFile: raw OR decoded bytes OR lines, excluding one final LF from byte thresholds | Source comparisons against f64 limits | Raw-only BOM spill, decoder-flush-only spill, final-LF fit, line threshold, byte threshold and numeric histories |
-| ensureTempFile: first-path guard, lazy random path, stream construction, replay then new bytes | Original path retained; synchronous path validation before stream-presence flag; native file plus deferred errors | Mutable tmpdir4, default/custom/raw-prefix naming, complete disk hex, retained-path/append-after-close sequence; sync-path and stream-fault proofs |
+| ensureTempFile: first-path guard, lazy random path, stream construction, replay then new bytes; record the first open/write error | Original path retained; synchronous path validation; native file plus optional error message | Mutable tmpdir4, default/custom/raw-prefix naming, complete disk hex, retained-path/append-after-close sequence; e731 open/write fault snapshots |
 | defaultTempFilePath/byteLength | Node join/tmpdir; eight OS RNG bytes, lowercase hex; Node UTF8 encoder | Default/custom artifact format and raw-D800 prefix with actual disk bytes; no timestamp/counter suffix |
 
-Source's sole built-in consumer is bash.ts:626,678–681: it passes each operation buffer to append without mutating it. Its finishOutput finishes decoding, snapshots, then awaits close. Native owned buffer copies follow the recorded object-identity policy; no built-in alias mutation is required. Snapshot values are owned, not mutable references into later state.
+Source's sole built-in consumer is bash.ts:626,678–681: it passes each operation buffer to append without mutating it. Its `finishOutput` finishes decoding, snapshots to persist, awaits close, then snapshots again so a recorded spill error reaches the final result. Native owned buffer copies follow the recorded object-identity policy; no built-in alias mutation is required. Snapshot values are owned, not mutable references into later state.
 
 ## Numeric and byte proof
 
@@ -46,9 +46,11 @@ Source's sole built-in consumer is bash.ts:626,678–681: it passes each operati
 - Common-pin discrepancy retained: fractional Buffer indexes are undefined; only slice floors. A fractional byte budget can therefore retain too many bytes or decode continuation bytes as U+FFFD. Native follows frozen, not its UTF8-safe comment.
 - At `258073c32`, a fractional rolling index can instead reach an explicit missing-property throw (`maxBytes: 1.25`, byte `13.5`, message `UTF-8 buffer byte 13.5 is missing`). This typed-boundary difference is approved: the Rust API remains infallible, and the case is documented by `fractional_rolling_byte_index_throws_outside_the_typed_domain`, not treated as numeric parity.
 
-## Stream listeners and real faults
+## Historical stream-fault model at 258073c32
 
-Pre-repin synchronous-IO classification was a main ruling, not user approval. `accumulator-stream-seven-faults-red-2.log` disproves it at the current pin:
+This section records the prior-pin behavior. Source commit `d029e512f` supersedes it by recording temp-file errors in snapshots; see the e731bb033 re-pin section below.
+
+Pre-repin synchronous-IO classification was a main ruling, not user approval. `accumulator-stream-seven-faults-red-2.log` disproves it at the 258073c32 pin:
 
 - Open EACCES, first write EIO and buffered replay write EIO: append returns. No stream listener means uncaught; an awaiting close listener rejects close. Native formerly exited during append in all six cases.
 - Descriptor close EBADF occurs after the stream finish event resolves close and removes its listener: uncaught, not a close rejection.
@@ -72,6 +74,11 @@ The shared yielding-slot authority also replaces executor spill's raw spawned th
 [Shared POSIX tmpdir](../../specs/node-tmpdir.md) and first-spill4 prove lazy directory selection and first-path retention after close. Initial import-only failure is not behavioral RED; valid `tmpdir-accumulator-red-2.log` precedes e5155f38 correction. Twelve combined directory consumers passed at ea60354a.
 
 Frozen uses crypto.randomBytes(8); native timestamp XOR counter was replaced by existing getrandom OS authority, big-endian sixteen-digit lowercase hex. Parent requested format-only assertions: no RNG injection, entropy-shaped test or new dependency. Default/custom prefix format and original file bytes pass; default raw-D800 prefix retains exact UTF16 through snapshot and repairs only at the actual OS boundary (`accumulator-default-raw-prefix-green-2.log`). Initial raw-prefix attempt was a test import/constructor compile error, not behavioral evidence.
+
+## Re-pin delta: `e731bb033` spill failures
+
+- Source commit `d029e512f` records the first temp-file error. The final snapshot exposes `fullOutputError` and omits `fullOutputPath`; `bash.ts` closes the stream before taking that snapshot and renders the error in the truncation notice.
+- `differential_accumulator_open_errors` compares open, write, replay-write, and close fault snapshots with the frozen source. `bash_tool::returns_the_truncated_tail_when_full_output_cannot_be_saved` verifies the user-visible ENOENT recovery.
 
 ## Re-pin delta: `258073c32` → `e731bb033`
 
