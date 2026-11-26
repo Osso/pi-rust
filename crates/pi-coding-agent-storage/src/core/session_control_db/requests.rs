@@ -144,16 +144,13 @@ pub enum SupervisorResponse {
     },
 }
 
-fn parse_question_answer_response<E: serde::de::Error>(
-    value: &JsValue,
-) -> Result<
-    (
-        IndexMap<JsString, SupervisorQuestionAnswer>,
-        Option<QuestionAnswerSource>,
-        Option<JsString>,
-    ),
-    E,
-> {
+type QuestionAnswerResponseFields = (
+    IndexMap<JsString, SupervisorQuestionAnswer>,
+    Option<QuestionAnswerSource>,
+    Option<JsString>,
+);
+
+fn parse_question_answer_response<E: serde::de::Error>(value: &JsValue) -> Result<QuestionAnswerResponseFields, E> {
     let answers = js_json::from_value(
         value
             .get("answers")
