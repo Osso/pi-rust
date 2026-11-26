@@ -505,10 +505,11 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		let expired = 0;
 		let nextId = 0;
 		const timers = new Map<number, () => void>();
+		const millisecondsPerSecond = 1_000;
 		const originalSet = globalThis.setInterval;
 		const originalClear = globalThis.clearInterval;
 		globalThis.setInterval = ((callback: () => void, delay: number) => {
-			if (delay !== 1000) throw new Error(`unexpected interval ${delay}`);
+			if (delay !== millisecondsPerSecond) throw new Error(`unexpected interval ${delay}`);
 			const id = ++nextId;
 			timers.set(id, callback);
 			return id;
@@ -516,14 +517,17 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		globalThis.clearInterval = ((id: number) => { timers.delete(id); }) as typeof clearInterval;
 		try {
 			const ui = { requestRender: () => { requests++; }, requestComponentRender: () => { requests++; return false; } };
-			const retryCount = `${Number(request.attempt)}/${Number(request.maxAttempts)}`;
+			const attempt = Number(request.attempt);
+			const maxAttempts = Number(request.maxAttempts);
+			const delaySeconds = Math.ceil(Number(request.delay) / millisecondsPerSecond);
+			const retryCount = `${attempt}/${maxAttempts}`;
 			const retryMessage = (seconds: number) =>
 				`Retrying (${retryCount}) in ${seconds}s... (${request.cancelHint} to cancel)`;
 			const loader = new tuiApi.Loader(
 				ui,
 				(spinner: string) => `<${spinner}>`,
 				(text: string) => `[${text}]`,
-				retryMessage(Math.ceil(Number(request.delay) / 1000)),
+				retryMessage(delaySeconds),
 				{ frames: [] },
 			);
 			const ticks: string[] = [];
