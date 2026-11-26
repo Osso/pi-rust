@@ -12,7 +12,8 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::core::tools::ask_questions::{
-    AskQuestionsTool, Question, ask_questions_in_ui, read_queued_question_answers, read_queued_question_request_id,
+    AskQuestionsTool, Question, ask_questions_in_ui, desktop_notification_session, read_queued_question_answers,
+    read_queued_question_request_id,
 };
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
 use pi_js_compat::abort::AbortController;
@@ -360,6 +361,42 @@ fn panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished
 }
 
 #[test]
+fn panel_single_line_fields_match_frozen_ecmascript_whitespace() {
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "question-panel-history-oracle.ts",
+        "packages/coding-agent/src/core/tools/ask-questions-panel.ts",
+        &[("COLORTERM", "truecolor".into())],
+    );
+    check_panel_history(
+        &mut oracle,
+        json!({
+            "id":1,
+            "questions":[
+                {
+                    "question":"Which data source?\n  Use local?",
+                    "header":"Data\r\n source",
+                    "options":[
+                        {"label":"SQLite\u{FEFF}\r\n\u{00A0}file\u{0085}z","description":"Local\t \r\n  only"},
+                        {"label":"Remote"}
+                    ]
+                },
+                {
+                    "question":"Where should it run?\n\tFor tests?",
+                    "header":"Execution\n location",
+                    "options":[{"label":"Local"}]
+                }
+            ],
+            "cases":[
+                {"width":80},
+                {"key":"\r","width":80},
+                {"key":"\r","width":80},
+                {"width":80}
+            ]
+        }),
+    );
+}
+
+#[test]
 fn narrow_width_panel_rendering_keeps_active_tab_visible() {
     let mut oracle = oracle::TsOracle::spawn_with_environment(
         "question-panel-history-oracle.ts",
@@ -621,6 +658,80 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
 }
 
 #[tokio::test]
+async fn queued_supervisor_answer_settles_before_an_earlier_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().expect("utf-8 test path");
+    let kb = dir.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().expect("utf-8 test path"))).await;
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let session = JsString::from("main-session");
+    register_supervisor_mailbox(&db, &session);
+    let ui = Arc::new(PendingUi::default());
+    let first_context = tool_context::TestContextBuilder::new(root, tool_context::in_memory_session(root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .build()
+        .await
+        .1;
+    let second_context = tool_context::TestContextBuilder::new(root, tool_context::in_memory_session(root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let first_params = json!({"blocking":true,"questions":[{"question":"First?"}]});
+    let first = tokio::spawn(AskQuestionsTool::new().execute(
+        "first-panel".into(),
+        first_params,
+        None,
+        None,
+        Some(first_context),
+        None,
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.entered.notified())
+        .await
+        .expect("earlier panel opened");
+
+    let second_params = json!({"blocking":true,"questions":[{"question":"Queued?"}]});
+    let second = tokio::spawn(AskQuestionsTool::new().execute(
+        "queued-supervisor-answer".into(),
+        second_params,
+        None,
+        None,
+        Some(second_context),
+        None,
+    ));
+    let request = wait_for_question_request(&db).await;
+    answer_supervisor_question(
+        &db,
+        &request,
+        &json!({"kind":"answer","answers":{"Queued?":{"answer":"blue","reason":"evidence"}}}),
+    );
+    let result = tokio::time::timeout(std::time::Duration::from_secs(1), second)
+        .await
+        .expect("queued Supervisor answer must not wait for the earlier panel")
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.details.as_ref().unwrap()["answeredBy"], json!("supervisor"));
+    assert_eq!(
+        result.details.unwrap()["answers"]["Queued?"],
+        json!("blue (Supervisor: evidence)")
+    );
+    assert_eq!(ui.panels.lock().unwrap().len(), 1);
+
+    ui.settle();
+    tokio::time::timeout(std::time::Duration::from_secs(5), first)
+        .await
+        .expect("earlier panel completed")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn local_answer_withdraws_the_supervisor_question_request() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().expect("utf-8 test path");
@@ -661,10 +772,14 @@ async fn local_answer_withdraws_the_supervisor_question_request() {
         json!("first preview")
     );
     let response = request.response.expect("withdrawal response");
-    assert_eq!(response["kind"], json!("answer"));
-    assert_eq!(response["answers"]["Question?"]["answer"], json!("One"));
-    assert_eq!(response["answers"]["Question?"]["reason"], json!(""));
-    assert_eq!(response["answeredBy"], json!("local"));
+    assert_eq!(
+        response,
+        json!({
+            "kind":"answer",
+            "answers":{"Question?":{"answer":"One","reason":""}},
+            "answeredBy":"local"
+        })
+    );
 }
 
 #[tokio::test]
@@ -801,12 +916,33 @@ async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_
 }
 
 #[tokio::test]
+async fn notification_session_reads_the_live_session_name() {
+    let session = tool_context::in_memory_session("/repo", "session");
+    let context = tool_context::TestContextBuilder::new("/repo", session.clone())
+        .build()
+        .await
+        .1;
+    let initial = desktop_notification_session(&context).unwrap();
+    assert_eq!(initial.session_name, None);
+    assert_eq!(initial.cwd, "/repo");
+    assert_eq!(initial.session_id, "session");
+
+    let renamed = JsString::from("Named SDK Session");
+    session.lock().unwrap().set_session_name(Some(&renamed), None).unwrap();
+    assert_eq!(
+        desktop_notification_session(&context).unwrap().session_name,
+        Some(renamed)
+    );
+}
+
+#[tokio::test]
 async fn ask_questions_in_ui_returns_an_aborted_panel_result_without_opening_ui() {
     let ui = Ui::new(Vec::new());
+    let context = ctx(ui).await;
     let controller = AbortController::new();
     controller.abort(None);
     let result = ask_questions_in_ui(
-        ui,
+        context,
         vec![Question {
             question: "Question?".into(),
             header: None,
@@ -884,6 +1020,51 @@ impl ExtensionUiContext for PendingUi {
             Ok(Some(receiver.await.unwrap()))
         })
     }
+}
+
+#[tokio::test]
+async fn queued_abort_settles_before_an_earlier_panel() {
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .build()
+        .await
+        .1;
+    let params = json!({"blocking":true,"questions":[{"question":"Question?"}]});
+    let first = tokio::spawn(AskQuestionsTool::new().execute(
+        "first".into(),
+        json!(params.clone()),
+        None,
+        None,
+        Some(context.clone()),
+        None,
+    ));
+    ui.entered.notified().await;
+
+    let controller = AbortController::new();
+    controller.abort(None);
+    let queued = AskQuestionsTool::new().execute(
+        "queued".into(),
+        json!(params),
+        Some(controller.signal()),
+        None,
+        Some(context),
+        None,
+    );
+    let result = tokio::time::timeout(std::time::Duration::from_millis(100), queued)
+        .await
+        .expect("an aborted queued question must settle before the active panel")
+        .unwrap();
+    assert_eq!(result.details.unwrap()["cancelled"], json!(true));
+    assert_eq!(ui.panels.lock().unwrap().len(), 1);
+
+    ui.settle();
+    tokio::time::timeout(std::time::Duration::from_secs(2), first)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]

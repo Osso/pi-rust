@@ -296,6 +296,16 @@ fn extract_segments_inherits_styling_from_before_the_overlay() {
 }
 
 #[test]
+fn extract_segments_keeps_apc_cursor_markers_at_the_start_of_after() {
+    let segments = extract_segments("\x1b[31mabcd\x1b_cursor\x1b\\efgh", 2, 4, 4, false);
+
+    assert_eq!(segments.before, "\x1b[31mab");
+    assert!(segments.after.starts_with("\x1b_cursor\x1b\\"));
+    assert!(segments.after.ends_with("efgh"));
+    assert_eq!(segments.after_width, 4);
+}
+
+#[test]
 fn apply_background_pads_to_full_width() {
     assert_eq!(
         apply_background_to_line("abc", 5, |text| JsString::from("[") + text + "]"),

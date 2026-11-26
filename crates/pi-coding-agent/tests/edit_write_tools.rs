@@ -346,3 +346,52 @@ fn edit_reports_the_original_message_for_unknown_access_errors() {
     .expect_err("access failure");
     assert_eq!(error, "Could not edit file: broken.txt. Error: disk offline.");
 }
+
+#[test]
+fn edit_preserves_the_line_ending_after_the_matched_range() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("mixed-range-boundary.txt");
+    std::fs::write(&file, b"const text =\r\n  \"value\";\nnext();\n").expect("fixture");
+    let tool = EditTool::new(temp.path().to_str().expect("utf-8 test path"));
+
+    execute(
+        &tool,
+        json!({
+            "path": "mixed-range-boundary.txt",
+            "edits": [{"oldText": "const text =\n  \"value\";", "newText": "const text = \"value\";"}]
+        }),
+    )
+    .expect("edit mixed-ending range");
+
+    assert_eq!(
+        std::fs::read(&file).expect("edited bytes"),
+        b"const text = \"value\";\nnext();\n"
+    );
+}
+
+#[test]
+fn edits_one_line_of_a_large_file_without_quadratic_line_joining() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("large.txt");
+    let cwd = temp.path().to_str().expect("utf-8 test path");
+    let line = format!("{}\n", "0123456789".repeat(5));
+    let unchanged = line.repeat(55_000);
+    let original = format!("{unchanged}old\n{unchanged}");
+    let expected = format!("{unchanged}new\n{unchanged}");
+    std::fs::write(&file, original).expect("fixture");
+    let tool = EditTool::new(cwd);
+
+    let started = std::time::Instant::now();
+    execute(
+        &tool,
+        json!({
+            "path": "large.txt",
+            "edits": [{"oldText": "old\n", "newText": "new\n"}]
+        }),
+    )
+    .expect("edit large file");
+    let elapsed = started.elapsed();
+
+    assert_eq!(std::fs::read_to_string(file).expect("edited file"), expected);
+    assert!(elapsed < std::time::Duration::from_secs(10), "edit took {elapsed:?}");
+}

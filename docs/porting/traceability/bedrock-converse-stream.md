@@ -1,13 +1,13 @@
 # Bedrock ConverseStream traceability
 
-Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../source-lock.json), 1158 lines. Native: `bedrock_converse_stream.rs` plus existing credential, SigV4 and eventstream helpers in `crates/pi-ai/src/api/`.
+Frozen: `packages/ai/src/api/bedrock-converse-stream.ts` at [source lock](../source-lock.json), 1154 lines. Native: `bedrock_converse_stream.rs` plus existing credential, SigV4 and eventstream helpers in `crates/pi-ai/src/api/`.
 
 ## Whole-module audit (2026-11-23)
 
 | Source exports / branches | Current proof |
 |---|---|
 | `BedrockThinkingDisplay`, `BedrockOptions`, `stream`, `streamSimple` | 17 native behaviors, original whole-provider matrix and shared base/budget proofs; raw model.api output is fixed to Bedrock like source; Simple intentionally forwards only base/reasoning/budget fields |
-| configured region/credentials, standard endpoint region, endpoint selection, profile, bearer/skip auth, custom headers | exact actual-Smithy requests/signatures. Four new RED/GREEN cases cover empty region/bearer/profile, explicit profile with configured env credentials, and scoped profile versus actual ambient profile. Explicit credentials win over profile; ambient AWS_PROFILE reads process env, not scoped overrides |
+| configured region/credentials, standard endpoint region, endpoint selection, profile, API-key bearer auth, bearer/skip auth, custom headers | exact actual-Smithy requests/signatures. Four new RED/GREEN cases cover empty region/bearer/profile, explicit profile with configured env credentials, and scoped profile versus actual ambient profile. Explicit credentials win over profile; ambient AWS_PROFILE reads process env, not scoped overrides |
 | SDK endpoint/credential feature headers | exact SDK identity/attempt/auth headers; explicit standard endpoints also carry N. Old notes saying only nonstandard hostnames carry N were incomplete; the scoped-profile source regression proves the standard explicit case |
 | `buildAdditionalModelRequestFields`, GovCloud, Claude/adaptive/xhigh/caching/signature/model-name helpers | original adaptive/budget/display/interleaved/GovCloud/alias/inference-profile cases; current native Model.name carrier remains native; default budgets, custom overrides and off/base clamp preserved |
 | cache retention, system prompt, required/nonblank text, message conversion, consecutive tool results, tool config and image blocks | exact wire strings and recorded command objects; last-user/system cache points and TTL; source empty placeholders, signed-empty thinking replay, redacted reasoning replay, thinking-signature/plain-text fallback and non-Anthropic omission; tool schemas keep empty keys and have no old strict/constrained rewrite |
@@ -21,6 +21,14 @@ VERIFIED: the current-pin `errors-retry` case preserves the parsed `ValidationEx
 ## Re-pin 258073c32 — tool IDs, terminal parsing, and redacted reasoning
 
 The current pin replaces prefix-only tool-ID clipping with `truncateWithHash`; Rust uses `utils::hash::sanitize_and_truncate_tool_call_id`, and `bedrock_long_tool_call_ids_remain_distinct_and_pair_with_results` compares full request bodies with the oracle. It also uses strict `parseToolCallArguments` at block stop and successful message termination, rejects streams without `messageStop`, ignores block starts/deltas with no index, and flushes/strips scratch on stop, normal completion, and error. Redacted reasoning accumulates raw bytes, emits `[Reasoning redacted]`, stores base64 in `thinkingSignature`, and replays that payload as `redactedContent`; supported models retain signed-empty reasoning. The 14-test current-source differential module covers these branches and the full request/event matrix.
+
+## Re-pin e731bb033 — API-key auth, cache writes, and tool-result images
+
+- VERIFIED — configured API keys use bearer authentication; `uses_bearer_token_and_skip_auth_credentials` and the current-source differential pass.
+- VERIFIED — one-hour cache-write tokens populate the separate usage field and match pinned cost accounting in the current-source differential.
+- VERIFIED — Claude error-result images move after grouped tool results, while non-Claude Bedrock models keep images in the error result; both request bodies match the pinned source.
+- VERIFIED — non-success `messageStop.stopReason` values appear in the provider error text; `surfaces_gateway_bodies_and_stop_reason_errors` passes.
+- VERIFIED — the Bedrock current-source differential passes 14 tests; the native provider module passes 17 tests (31 total with the differential module).
 
 ## Recorded SDK/runtime gaps
 

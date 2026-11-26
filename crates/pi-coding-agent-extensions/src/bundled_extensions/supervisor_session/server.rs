@@ -13,7 +13,9 @@ use pi_coding_agent_core::core::session_control_db::{
     list_question_requests, read_supervisor_request, recover_supervisor_requests,
 };
 use pi_coding_agent_core::core::session_manager::{KnownSessionEntry, SessionEntry};
-use pi_coding_agent_core::core::tools::ask_questions::{Question, ask_questions_in_ui, validate_questions};
+use pi_coding_agent_core::core::tools::ask_questions::{
+    Question, ask_questions_in_ui, desktop_notification_session, validate_questions,
+};
 use pi_coding_agent_core::supervisor::mail::{
     deliver_supervisor_mail, ingest_supervisor_request_mail, send_supervisor_reply,
 };
@@ -293,10 +295,11 @@ impl SupervisorSessionServer {
         let signal = controller.signal();
         lock(&self.open_escalations).insert(request_id, controller);
         let ui = context.ui()?;
-        let supervisor_session_id = context.session_manager()?.get_session_id();
+        let notification_session = desktop_notification_session(&context)?;
+        let supervisor_session_id = notification_session.session_id.clone();
         let server = Arc::clone(self);
         tokio::spawn(async move {
-            let result = ask_questions_in_ui(ui.clone(), questions, Some(signal)).await;
+            let result = ask_questions_in_ui(context, questions, Some(signal)).await;
             match result {
                 Ok(panel) if !panel.cancelled => send_escalated_question_answer(
                     &control_db_path,

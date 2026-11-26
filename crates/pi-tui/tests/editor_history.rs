@@ -372,3 +372,36 @@ fn undo_after_accepting_reverse_search_restores_the_draft() {
     send(&mut editor, "\x1b[45;5u");
     assert_eq!(editor.get_text(), "abc");
 }
+
+#[test]
+fn reverse_search_stays_active_while_pasted_text_extends_the_query() {
+    let (mut editor, _) = editor();
+    editor.add_to_history("open config docs");
+    send(&mut editor, "\x12");
+    send(&mut editor, "config");
+    send(&mut editor, "\x1b[200~ docs\x1b[201~");
+
+    assert!(editor.is_history_search_active());
+    assert_eq!(editor.get_text(), "config docs");
+    send(&mut editor, "\r");
+    assert_eq!(editor.get_text(), "open config docs");
+}
+
+#[test]
+fn undo_after_accepting_an_identical_match_restores_the_draft_cursor() {
+    let (mut editor, _) = editor();
+    editor.add_to_history("abc");
+    for character in ["a", "b", "c"] {
+        send(&mut editor, character);
+    }
+    send(&mut editor, "\x1b[D");
+    assert_eq!(cursor(&editor), (0, 2));
+
+    send(&mut editor, "\x12");
+    send(&mut editor, "\r");
+    assert_eq!(cursor(&editor), (0, 3));
+    send(&mut editor, "\x1b[45;5u");
+
+    assert_eq!(editor.get_text(), "abc");
+    assert_eq!(cursor(&editor), (0, 2));
+}

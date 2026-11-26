@@ -3,6 +3,8 @@
 #[path = "validation_history_tool.rs"]
 pub mod validation_history_tool;
 
+#[path = "answer_user_question.rs"]
+pub mod answer_user_question;
 #[path = "ask_questions_tool.rs"]
 pub mod ask_questions_tool;
 #[path = "bash_executor.rs"]

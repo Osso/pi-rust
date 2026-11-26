@@ -38,6 +38,13 @@ Caller audit: frozen `tools/index.ts:311–327,422–430` wraps coordination def
 
 Registered Rust-native extension callbacks require Some from their runner; None is unreachable through built-in callers. `core/extensions/wrapper.rs::wrap_definition_tool` supplies Some(factory), and `DefinitionTool::execute` maps that factory to Some(context). `require_extension_context` returns an explicit HandlerError if a native embedder violates that boundary, never panics or invents a context. This is under the approved Rust-native extension deviation (main confirmed 2026-10-23); no JS undefined-property errors are claimed for native extensions. Native standalone built-ins do not use that helper and match frozen None behavior.
 
+## e731bb033 re-pin delta
+
+- VERIFIED: `b477a0b33` keeps non-text content blocks after replacing oversized text with its capped tail and footer. Rust retains image blocks after the text block; `tool_definition_wrapper::capped_results_preserve_non_text_content_and_non_object_details` checks the image.
+- VERIFIED: `dc78b870c` adds output metadata only to absent, null, or plain-object details. Rust leaves arrays and primitives unchanged; the same test checks an array, number, and boolean.
+- VERIFIED: `0bf4b8b1e` ignores updates after the wrapped definition returns. Rust marks both `DefinitionTool` and `CappedTool` settled before final capping; `definition_wrapper_ignores_updates_after_the_tool_returns` and `ignores_progress_updates_after_the_tool_returns` prove retained callbacks cannot replace the final spill or reach the consumer.
+- VERIFIED: the final `suite_tools` run passes 212 tests, including both wrapper paths and the image/details cases.
+
 ## Approved ingress (c) gap (2026-10-24)
 
 | Rejection value | Frozen outcome | Explicit native outcome / proof |

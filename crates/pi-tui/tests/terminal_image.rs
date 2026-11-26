@@ -377,7 +377,8 @@ fn calculates_cell_sizes() {
             },
             3.0,
             None,
-            cell
+            cell,
+            false
         ),
         ImageCellSize {
             columns: 3.0,
@@ -392,7 +393,8 @@ fn calculates_cell_sizes() {
             },
             10.0,
             Some(5.0),
-            cell
+            cell,
+            false
         ),
         ImageCellSize {
             columns: 1.0,
@@ -407,7 +409,8 @@ fn calculates_cell_sizes() {
             },
             2.0,
             None,
-            cell
+            cell,
+            false
         ),
         ImageCellSize {
             columns: 2.0,
@@ -425,6 +428,29 @@ fn calculates_cell_sizes() {
         ),
         3.0
     );
+}
+
+#[test]
+fn kitty_sizing_rounds_to_the_less_distorted_cell_count() {
+    let dimensions = ImageDimensions {
+        width_px: 615,
+        height_px: 86,
+    };
+    let default_cells = CellDimensions {
+        width_px: 9,
+        height_px: 18,
+    };
+    let round_down = calculate_image_cell_size(dimensions, 60.0, None, default_cells, true);
+    assert_eq!(round_down.columns, 60.0);
+    assert_eq!(round_down.rows, 4.0);
+
+    let different_cells = CellDimensions {
+        width_px: 15,
+        height_px: 28,
+    };
+    let round_up = calculate_image_cell_size(dimensions, 60.0, None, different_cells, true);
+    assert_eq!(round_up.columns, 60.0);
+    assert_eq!(round_up.rows, 5.0);
 }
 
 #[test]
@@ -561,6 +587,16 @@ fn wraps_text_in_osc8_hyperlinks() {
     assert!(result.starts_with("\x1b]8;;https://example.com\x1b\\"));
     assert!(result.contains(styled));
     assert!(result.ends_with("\x1b]8;;\x1b\\"));
+}
+
+#[test]
+fn hyperlink_rejects_urls_over_8192_utf16_units() {
+    let boundary_url = "😀".repeat(4096);
+    let linked = hyperlink("label", boundary_url.clone());
+    assert!(linked.starts_with("\x1b]8;;"));
+
+    let oversized_url = boundary_url + "x";
+    assert_eq!(hyperlink("label", oversized_url), "label");
 }
 
 #[test]

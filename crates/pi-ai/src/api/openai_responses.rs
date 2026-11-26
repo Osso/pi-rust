@@ -244,8 +244,8 @@ pub fn build_params(
 fn get_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
     match service_tier {
         Some("flex") => 0.5,
-        Some("priority") if model_id == "gpt-5.5" => 2.5,
-        Some("priority") => 2.0,
+        Some("priority" | "fast") if model_id == "gpt-5.5" => 2.5,
+        Some("priority" | "fast") => 2.0,
         _ => 1.0,
     }
 }
@@ -597,7 +597,9 @@ mod tests {
     fn service_tier_multiplier_matches_provider_rules() {
         assert_eq!(get_service_tier_cost_multiplier("gpt-5.5", Some("flex")), 0.5);
         assert_eq!(get_service_tier_cost_multiplier("gpt-5.5", Some("priority")), 2.5);
+        assert_eq!(get_service_tier_cost_multiplier("gpt-5.5", Some("fast")), 2.5);
         assert_eq!(get_service_tier_cost_multiplier("gpt-5.4", Some("priority")), 2.0);
+        assert_eq!(get_service_tier_cost_multiplier("gpt-5.4", Some("fast")), 2.0);
         assert_eq!(get_service_tier_cost_multiplier("gpt-5.4", None), 1.0);
     }
 }

@@ -10,6 +10,8 @@ This spec covers `packages/coding-agent/src/core/compaction/compaction.ts` at pi
 - [x] Forward the session ID to history, split-turn, and materialization summary requests. Retry only transient returned provider failures; do not retry acquisition or result rejections.
 - [x] Reject a summary or materialization response stopped at the token cap. Do not use partial text.
 - [x] If a split turn has no new history, carry its previous summary forward without the old file-list suffix. Do not use the removed OpenAI remote-compaction endpoint path.
+- [x] Exclude legacy objective reminders and the generic active-goal continuation from compaction input. Keep ordinary extension messages.
+- [x] If cancellation arrives during a materialization retry wait, return the aborted result instead of interpreting the last provider error.
 
 ## How it works
 

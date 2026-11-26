@@ -1691,7 +1691,9 @@ fn finish_output(
     accumulator
         .close_temp_file()
         .map_err(|error| ToolError::new(error.message.clone()))?;
-    Ok(snapshot)
+    accumulator
+        .snapshot(SnapshotOptions::default())
+        .map_err(|error| ToolError::new(error.message))
 }
 
 fn format_output(
@@ -1714,34 +1716,44 @@ fn format_output(
         if let Some(path) = &snapshot.full_output_path {
             details.insert("fullOutputPath".into(), Value::String(path.clone()));
         }
+        let full_output = if let Some(path) = &snapshot.full_output_path {
+            js_format!("Full output: {}", path)
+        } else {
+            let error = snapshot.full_output_error.clone().unwrap_or_else(|| "undefined".into());
+            js_format!("Could not save the full output: {}", error)
+        };
         let start_line = truncation.total_lines - truncation.output_lines + 1;
         let end_line = truncation.total_lines;
-        let path = snapshot.full_output_path.clone().unwrap_or_default();
         let notice = if truncation.last_line_partial {
             let last_bytes = output.lock().expect("output lock").last_line_bytes();
+            let line_size = if last_bytes >= truncation.output_bytes {
+                js_format!(" (line is {})", format_size(last_bytes as f64))
+            } else {
+                JsString::default()
+            };
             js_format!(
-                "\n\n[Showing last {} of line {} (line is {}). Full output: {}]",
+                "\n\n[Showing last {} of line {}{}. {}]",
                 format_size(truncation.output_bytes as f64),
-                end_line.to_string(),
-                format_size(last_bytes as f64),
-                path
+                start_line.to_string(),
+                line_size,
+                full_output
             )
         } else if truncation.truncated_by == Some(TruncatedBy::Lines) {
             js_format!(
-                "\n\n[Showing lines {}-{} of {}. Full output: {}]",
+                "\n\n[Showing lines {}-{} of {}. {}]",
                 start_line.to_string(),
                 end_line.to_string(),
                 truncation.total_lines.to_string(),
-                path
+                full_output
             )
         } else {
             js_format!(
-                "\n\n[Showing lines {}-{} of {} ({} limit). Full output: {}]",
+                "\n\n[Showing lines {}-{} of {} ({} limit). {}]",
                 start_line.to_string(),
                 end_line.to_string(),
                 truncation.total_lines.to_string(),
                 format_size(DEFAULT_MAX_BYTES as f64),
-                path
+                full_output
             )
         };
         text.push_str(notice);
@@ -1920,7 +1932,6 @@ pub fn render_call(args: &JsValue, _theme: &Theme, context: &ToolRenderContext) 
                 && !state.contains_key("startedAt")
             {
                 state.insert("startedAt".into(), json!(now_millis()));
-                state.shift_remove("endedAt");
             }
         });
     }
@@ -1928,9 +1939,6 @@ pub fn render_call(args: &JsValue, _theme: &Theme, context: &ToolRenderContext) 
 }
 
 const BASH_PREVIEW_LINES: usize = 5;
-fn format_duration(ms: f64) -> String {
-    format!("{}s", pi_js_compat::number::to_fixed(ms / 1000.0, 1))
-}
 fn now_millis() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2058,34 +2066,6 @@ fn update_bash_render_timer(options: &ToolRenderResultOptions, context: &ToolRen
     }
     if !options.is_partial || context.is_error {
         context.state.stop_interval();
-        context.state.update(|state| {
-            if let Value::Object(state) = state
-                && !state.contains_key("endedAt")
-            {
-                state.insert("endedAt".into(), json!(now_millis()));
-            }
-        });
-    }
-}
-
-fn append_bash_duration(
-    component: &mut Container,
-    options: &ToolRenderResultOptions,
-    theme: &Theme,
-    context: &ToolRenderContext,
-) {
-    let state = context.state.get();
-    if let Some(start) = state.get("startedAt").and_then(Value::as_f64) {
-        let end = state.get("endedAt").and_then(Value::as_f64).unwrap_or_else(now_millis);
-        let label = if options.is_partial { "Elapsed" } else { "Took" };
-        component.add_child(Rc::new(RefCell::new(Text::new(
-            js_format!(
-                "\n{}",
-                theme.fg(ThemeColor::Muted, format!("{label} {}", format_duration(end - start)))
-            ),
-            0,
-            0,
-        ))));
     }
 }
 pub fn render_result(
@@ -2139,7 +2119,6 @@ fn rebuild_bash_result(
             0,
         ))));
     }
-    append_bash_duration(component, options, theme, context);
 }
 
 /// `createBashToolDefinition`: the bash tool plus its renderers.

@@ -238,8 +238,8 @@ fn ingest_supervisor_cancel_mail(
     let body = parse_mail_body(message)?;
     let route = read_route(body.get("replyTo"), message_id)?;
     let reason = required_string(&body, "reason").map_err(|_| malformed_mail(message_id))?;
-    let local_answers = body.get("localAnswers").and_then(JsValue::as_object);
-    if cancel_supervisor_request_by_route(control_db_path, &route, &reason, local_answers)? {
+    let local_answers = read_local_answers(&body, message_id)?;
+    if cancel_supervisor_request_by_route(control_db_path, &route, &reason, local_answers.as_ref())? {
         notify_supervisor_request(control_db_path);
     }
     Ok(true)
@@ -286,6 +286,14 @@ fn parse_supervisor_request_mail(
         reply_to: Some(JsValue::Object(reply_to)),
         deadline_at,
     })
+}
+
+fn read_local_answers(body: &JsObject, message_id: &JsString) -> Result<Option<JsObject>, ControlDbError> {
+    match body.get("localAnswers") {
+        None => Ok(None),
+        Some(JsValue::Object(answers)) => Ok(Some(answers.clone())),
+        Some(_) => Err(malformed_mail(message_id)),
+    }
 }
 
 fn required_string(object: &JsObject, field: &str) -> Result<JsString, ControlDbError> {

@@ -28,3 +28,7 @@ Status done at the approved user-observable parity bar. No frozen source bug ide
 ## Re-pin delta (258073c32)
 
 The source now tracks the newest timestamp already seen in the prefix. It uses an assistant usage record only when that assistant timestamp is at least as new as the prefix maximum. This ignores stale usage after a newer inserted summary or prompt while allowing usage from a later response to apply again. Rust mirrors that scan. RED reproduced the stale-usage mismatch; targeted estimate behavior and pinned differential tests pass.
+
+## Re-pin delta (e731bb033)
+
+`CHARS_PER_TOKEN` changes from 4 to 3.5 for text, assistant content, system prompts, and serialized tool definitions. Images remain fixed at 4,800 units. Native `estimate::` tests cover rounding, UTF-16, image, tool, prefix, and trailing-message estimates; `differential_estimate` matches the pinned module. `simple_options` tests prove that the updated estimate changes the output-token clamp.

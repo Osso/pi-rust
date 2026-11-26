@@ -7,6 +7,7 @@ use pi_coding_agent::core::extensions::types::RenderShell;
 use pi_coding_agent::core::tools::{
     ALL_TOOL_NAMES, DEFAULT_ACTIVE_TOOL_NAMES, ToolName, ToolsOptions, create_all_tool_definitions,
     create_coding_tools, create_read_only_tool_definitions, create_tool, create_tool_definition,
+    get_reload_active_tool_names,
 };
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
@@ -140,6 +141,53 @@ fn tool_name_round_trips_the_source_names() {
 }
 
 #[test]
+fn reload_helper_matches_the_pinned_typescript_source() {
+    let cases = [
+        (
+            vec![String::from("read"), String::from("bash")],
+            vec![
+                String::from("read"),
+                String::from("extension_tool"),
+                String::from("read"),
+            ],
+            None,
+        ),
+        (
+            vec![String::from("read")],
+            vec![String::from("read")],
+            Some(vec![String::from("read"), String::from("end_turn")]),
+        ),
+    ];
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-tools-index-oracle.ts",
+        "packages/coding-agent/src/core/tools/index.ts",
+    );
+
+    for (index, (previous_tool_names, active_tool_names, initial_active_tool_names)) in cases.into_iter().enumerate() {
+        let mut request = json!({
+            "id": 27_961 + index,
+            "operation": "reload_active_tool_names",
+            "previousToolNames": previous_tool_names,
+            "activeToolNames": active_tool_names,
+        });
+        if let Some(initial_active_tool_names) = &initial_active_tool_names {
+            request["initialActiveToolNames"] = json!(initial_active_tool_names);
+        }
+        let expected = oracle.request(&request);
+        assert_eq!(expected["ok"], json!(true), "{expected}");
+        assert_eq!(
+            json!(get_reload_active_tool_names(
+                &previous_tool_names,
+                &active_tool_names,
+                initial_active_tool_names.as_deref(),
+            )),
+            expected["output"],
+            "case {index}",
+        );
+    }
+}
+
+#[test]
 fn tool_factories_return_the_source_names_in_order() {
     let cwd = "/tmp/pi-tools-index-differential";
 
@@ -196,6 +244,7 @@ async fn standalone_tool_factories_preserve_undefined_context() {
             json!({"blocking": true, "questions": [{"question": "Q?"}]}),
         ),
         (ToolName::AskSupervisor, json!({"question": "Q?"})),
+        (ToolName::AnswerUserQuestion, json!({"id": 1, "answer": "recorded"})),
     ];
     for (name, params) in cases {
         let expected = oracle

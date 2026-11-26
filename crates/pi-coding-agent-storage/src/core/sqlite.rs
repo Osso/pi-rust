@@ -16,13 +16,21 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 /// Default multi-consumer open settings for shared process-local SQLite DBs.
 pub const DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS: u64 = 10000;
 
+/// A typed control-database error condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlDbErrorKind {
+    General,
+    SessionOpenElsewhere,
+}
+
 /// Error raised by a control-database operation.
 ///
-/// The message is the value the TypeScript runtime puts in `Error#message`. `contention`
-/// records whether the underlying driver reported `SQLITE_BUSY`/`SQLITE_LOCKED`, which
-/// `isSqliteContentionError` uses to retry.
+/// The message is the value the TypeScript runtime puts in `Error#message`. `kind` identifies
+/// errors callers handle by type. `contention` records whether the underlying driver reported
+/// `SQLITE_BUSY`/`SQLITE_LOCKED`, which `isSqliteContentionError` uses to retry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ControlDbError {
+    kind: ControlDbErrorKind,
     message: JsString,
     contention: bool,
     config: Option<Box<crate::config::ConfigError>>,
@@ -33,12 +41,23 @@ pub struct ControlDbError {
 impl ControlDbError {
     pub fn new(message: impl Into<JsString>) -> Self {
         Self {
+            kind: ControlDbErrorKind::General,
             message: message.into(),
             contention: false,
             config: None,
             original: None,
             callback: None,
         }
+    }
+
+    pub fn session_open_elsewhere(message: impl Into<JsString>) -> Self {
+        let mut error = Self::new(message);
+        error.kind = ControlDbErrorKind::SessionOpenElsewhere;
+        error
+    }
+
+    pub fn kind(&self) -> ControlDbErrorKind {
+        self.kind
     }
 
     pub fn message(&self) -> &JsString {
@@ -78,6 +97,7 @@ impl ControlDbError {
             )
             .with_property("errstr", pi_js_compat::js_json::JsValue::String(message.clone()));
         Self {
+            kind: ControlDbErrorKind::General,
             message,
             contention: matches!(failure.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked),
             config: None,
@@ -92,6 +112,7 @@ impl ControlDbError {
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
         );
         Self {
+            kind: ControlDbErrorKind::General,
             message: error.to_string().into(),
             contention,
             config: None,
@@ -119,6 +140,7 @@ impl std::error::Error for ControlDbError {
 impl From<pi_ai::request::CallbackError> for ControlDbError {
     fn from(error: pi_ai::request::CallbackError) -> Self {
         Self {
+            kind: ControlDbErrorKind::General,
             message: error.message.clone(),
             contention: false,
             config: None,
@@ -136,6 +158,7 @@ impl From<ControlDbError> for pi_ai::request::CallbackError {
 impl From<crate::config::ConfigError> for ControlDbError {
     fn from(error: crate::config::ConfigError) -> Self {
         Self {
+            kind: ControlDbErrorKind::General,
             message: error.message().clone(),
             contention: false,
             config: Some(Box::new(error)),
@@ -148,6 +171,7 @@ impl From<crate::config::ConfigError> for ControlDbError {
 impl From<NativeNodeError> for ControlDbError {
     fn from(error: NativeNodeError) -> Self {
         Self {
+            kind: ControlDbErrorKind::General,
             message: error.message.clone(),
             contention: false,
             config: None,

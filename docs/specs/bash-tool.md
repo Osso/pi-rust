@@ -1,6 +1,6 @@
 # Bash tool
 
-Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `258073c32`; `4f9e6f8a4` is the audited baseline. [Module map](../porting/traceability/bash.md).
+Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `258073c32`, with re-pin deltas through `e731bb033`; `4f9e6f8a4` is the audited baseline. [Module map](../porting/traceability/bash.md).
 
 ## What it must do
 
@@ -28,9 +28,11 @@ Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `2
 - [x] Spawn-hook and executor onChunk failures reject at their synchronous boundaries with exact UTF-16 messages; a callback-triggered abort follows executor's cancelled-result branch instead. Existing hooks remain optional.
 - [x] Synchronous custom-operation onData → onUpdate failures reject execution, preserving exact UTF-16 error messages; they do not become uncaught process errors. Actual stream/timer event callback failures remain uncaught.
 - [x] Executor callbacks run outside collector locks, including synchronous onData reentry. Spill files retain complete sanitized bytes through rolling-buffer truncation, byte/line thresholds and ordinary-operation errors.
-- [x] Open/write/close failures and writes after stream end are native unhandled stream events after the originating callback, never silent drops, non-native panics or ordinary ToolError substitutes. Close streams on success, cancellation and ordinary rejection.
-- [x] Complete local process, timeout/abort/stdio/durable-output/adoption and runner-owned restore/detach behavior with exact error/callback boundaries and native UTF-16. A truncated result that retains only a blank line returns that line rather than the empty-output marker.
-- [x] Render elapsed durations with JavaScript `toFixed(1)` and treat empty full-output paths as absent for footer removal and warnings.
+- [ ] Core Bash executor spill-open/write failures return the truncated result without a full-output path instead of crashing; core-modes owns `core/bash-executor.ts` and its proof.
+- [x] Bash tool accumulator spill errors keep the truncated tail, omit `fullOutputPath`, and render `Could not save the full output: <error>` in the notice.
+- [x] Complete local process, timeout/abort/stdio/durable-output/adoption and runner-owned restore/detach behavior with exact error/callback boundaries and native UTF-16. If a retained tail has an overlong line followed by blanks, show its byte-limited suffix and blank tail, not the empty-output marker. Use the first retained line number; omit the line-size estimate when the retained last-line byte count does not describe the clipped line.
+- [x] Do not append Bash-local `Elapsed` or `Took` labels or mutate `endedAt`; the shared tool card renders one elapsed duration and completion clock. Keep the one-second partial-render invalidation interval.
+- [x] Treat empty full-output paths as absent for footer removal and warnings.
 - [x] Reuse call/result components across frames; incompatible prior components preserve native TypeError identity, including recovery on subsequent valid frames.
 - [x] Partial result rendering starts one per-state one-second invalidation interval on the existing owner executor; final/error results cancel it. Restarted intervals have distinct cancellation lifetimes, so queued stale ticks cannot invalidate. Generic UI elapsed text is unchanged; there was no driver-poll timer to remove.
 - [x] Current-pin public API/branch map covers renderer cache/state and all exports, using the project's explicit policy boundaries.
@@ -54,8 +56,10 @@ Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `2
 - `crates/pi-coding-agent/tests/differential_bash_core.rs`:26 frozen custom-operation histories, exact exec inputs/results/updates, raw strings and split UTF-8, inherited PI_* variables and spawn-hook cwd.
 - `crates/pi-coding-agent/tests/differential_bash_core.rs::bash_executor_preserves_custom_binary64_exit_values`:10 direct frozen executor numeric returns, before JSON projection.
 - `crates/pi-coding-agent/tests/differential_interactive_components.rs::bash_execution_matches_the_pinned_typescript_source`: seven bounded current-pin consumer frames, including fractional/exponent error labels.
-- `crates/pi-coding-agent/tests/bash_tool.rs`: local signal exit, #11613 timeout detail and blank-line tail result.
+- `crates/pi-coding-agent/tests/bash_tool.rs`: local signal exit, #11613 timeout detail, overlong-line/blank-tail output, conditional partial-line notice, and spill-open failure recovery.
 - `crates/pi-coding-agent/tests/differential_bash_tool.rs`: real frozen-source local-shell differential for per-stream UTF-8 boundaries and normalized #11613 elapsed text.
+- `crates/pi-coding-agent/tests/edit_tool_preview.rs`: direct Bash rendering leaves duration state to the shared card; rebuilt Bash cards show one shared duration in both expansion states.
+- `crates/pi-coding-agent/tests/differential_bash_render_state.rs`: timestamp-bearing render state and footer path-truthiness outputs match frozen source.
 - `crates/pi-coding-agent/tests/bash_tool_detach.rs`: retained real shell spawn-hook behavior.
 - `crates/pi-coding-agent/tests/differential_bash_executor_stream.rs`: ten frozen executor histories cover callback chunks, BOM/invalid/incomplete UTF-8, ANSI/CR/binary sanitation, cancellation/error paths and optional environment absence.
 - `cargo test -j4 -p pi-coding-agent --test bash-runner-lifecycle`: test-only harness=false target runs real native/frozen tool, lifecycle, coordinator and runner processes; twenty-five histories cover normal/nonzero/timeout/abort, raw completion ingress and filesystem failures, synchronous detach, completed-call refusal and immediate post-detach abort, including activation intent during registration.
@@ -78,6 +82,7 @@ Historical suites not linked in the current matrix are not promoted into accepta
 ## Known gaps (current cycle)
 
 - [x] [Child envp ordering](../porting/traceability/child-process.md#accepted-runtime-gap-child-envp-order) is an accepted runtime gap (user decision 2026-10-24): native std Command sorts envp; frozen uses JS own-key order. The active test asserts both real orders and unchanged names/values; original frozen evidence is retained. No replacement spawn backend or change to pre-spawn validation order.
+- [ ] Core-modes must port and verify the e731bb033 `core/bash-executor.ts` spill-failure behavior; that Rust caller is outside this lane.
 - [ ] Coding-agent package-global lint debt remains parent-owned; current scoped source is clean, not the whole package.
 
 ## Out of scope

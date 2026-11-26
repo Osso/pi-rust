@@ -181,7 +181,7 @@ impl ProviderImages for RejectingApi {
 }
 
 #[test]
-fn unauthenticated_image_rejection_matches_frozen_return_without_await() {
+fn unauthenticated_image_rejection_matches_frozen_error_result() {
     let mut oracle = oracle::TsOracle::spawn("images-models-oracle.ts", "packages/ai/src/images-models.ts");
     let expected = oracle.request(&json!({"id": 1, "operation": "generate", "reject": true}));
     let models = create_images_models(Default::default());
@@ -198,7 +198,11 @@ fn unauthenticated_image_rejection_matches_frozen_return_without_await() {
     }));
     let result = block_on(models.generate_images(test_model("p1", "m1"), context(), Default::default()));
     let actual = match result {
-        Ok(output) => json!({"id": 1, "ok": true, "output": output}),
+        Ok(output) => {
+            let mut output = serde_json::to_value(output).expect("result serializes");
+            output["timestamp"] = json!(0);
+            json!({"id": 1, "ok": true, "output": {"result": output, "calls": []}})
+        }
         Err(error) => json!({"id": 1, "ok": false, "error": {"name": error.name, "message": error.message}}),
     };
     assert_eq!(actual, expected);

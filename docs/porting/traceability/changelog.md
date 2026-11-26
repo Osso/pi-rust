@@ -26,9 +26,11 @@ one parse fixture plus a missing file, 3 comparisons, and 4 `lastVersion` values
 | `changelog.ts:187-199` | Entries newer than `lastVersion`; missing/invalid parts become zero | `get_new_entries(&JsString)`; differential `0.78.5`, `0.79.0`, `0.77`, `garbage`; `unpaired_surrogate_version_parts_count_as_zero` (unexecuted: coding lib does not compile) |
 | `changelog.ts:201` | Re-export `getChangelogPath` | `pub use crate::config::get_changelog_path` |
 
-## Re-pin delta: capture typing only
+## Re-pin delta: parse the leading seen version
 
-The 258073c32 source adds `?? "undefined"` to three guaranteed version-regex captures for strict indexed-access typing. The regex requires all three numeric groups, so this does not change runtime behavior and needs no Rust production change. `suite_core_1 differential_changelog::` passes 4 tests against the common pin.
+VERIFIED (e731bb033 diff, commit `52d5e2afa`): `getNewEntries` trims `lastVersion`, captures an optional lowercase `v` plus the leading `major.minor.patch`, and ignores a prerelease/build suffix. It returns `undefined` when the three numeric components are absent. Rust returns `Option<Vec<ChangelogEntry>>`; the interactive caller records the current version and skips display when parsing returns `None`.
+
+VERIFIED (behavioral proof): `suite_core_1 differential_changelog::` passes 4 tests, including `0.78.5-20261020.7`, `0.78.5+build.3`, `0.78.4-beta.1`, and an incomplete version. The interactive changelog test proves an invalid saved version is replaced without rendering. Numeric extremes beyond the existing repository parity bar remain an approved gap.
 
 ## Gaps
 

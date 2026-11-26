@@ -19,7 +19,9 @@ use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copi
 use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, model_thinking_level,
 };
-use crate::api::transform_messages::{GroupedMessage, group_tool_results, transform_messages_with};
+use crate::api::transform_messages::{
+    GroupedMessage, group_tool_results, move_error_tool_result_images, transform_messages_with,
+};
 use crate::http::default_fetch;
 use crate::models::calculate_cost;
 use crate::request::{CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
@@ -37,6 +39,7 @@ use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
+use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::js_number_value;
 
@@ -373,6 +376,27 @@ fn normalize_tool_call_id_value(id: &str) -> String {
     sanitize_and_truncate_tool_call_id(id, 64)
 }
 
+fn convert_content_block(block: &TextOrImageContent) -> JsValue {
+    match block {
+        TextOrImageContent::Text(text) => {
+            let mut object = JsObject::new();
+            object.insert("type".into(), JsValue::String("text".into()));
+            object.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
+            JsValue::Object(object)
+        }
+        TextOrImageContent::Image(image) => {
+            let mut source = JsObject::new();
+            source.insert("type".into(), JsValue::String("base64".into()));
+            source.insert("media_type".into(), JsValue::String(image.mime_type.clone().into()));
+            source.insert("data".into(), JsValue::String(image.data.clone().into()));
+            let mut object = JsObject::new();
+            object.insert("type".into(), JsValue::String("image".into()));
+            object.insert("source".into(), JsValue::Object(source));
+            JsValue::Object(object)
+        }
+    }
+}
+
 fn convert_content_blocks(content: &[TextOrImageContent]) -> JsValue {
     let has_images = content
         .iter()
@@ -389,27 +413,7 @@ fn convert_content_blocks(content: &[TextOrImageContent]) -> JsValue {
         return JsValue::String(sanitize_surrogates(&joined).into());
     }
 
-    let mut blocks: Vec<JsValue> = content
-        .iter()
-        .map(|block| match block {
-            TextOrImageContent::Text(text) => {
-                let mut object = JsObject::new();
-                object.insert("type".into(), JsValue::String("text".into()));
-                object.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
-                JsValue::Object(object)
-            }
-            TextOrImageContent::Image(image) => {
-                let mut source = JsObject::new();
-                source.insert("type".into(), JsValue::String("base64".into()));
-                source.insert("media_type".into(), JsValue::String(image.mime_type.clone().into()));
-                source.insert("data".into(), JsValue::String(image.data.clone().into()));
-                let mut object = JsObject::new();
-                object.insert("type".into(), JsValue::String("image".into()));
-                object.insert("source".into(), JsValue::Object(source));
-                JsValue::Object(object)
-            }
-        })
-        .collect();
+    let mut blocks: Vec<JsValue> = content.iter().map(convert_content_block).collect();
     let has_text = blocks
         .iter()
         .any(|block| block["type"].as_string().is_some_and(|kind| kind == "text"));
@@ -434,6 +438,16 @@ fn convert_tool_result(message: &ToolResultMessage) -> JsValue {
     JsValue::Object(result)
 }
 
+fn convert_tool_result_group(results: &[ToolResultMessage]) -> JsValue {
+    let moved = move_error_tool_result_images(results);
+    let mut content: Vec<JsValue> = moved.results.iter().map(convert_tool_result).collect();
+    content.extend(moved.trailing.iter().map(convert_content_block));
+    let mut object = JsObject::new();
+    object.insert("role".into(), JsValue::String("user".into()));
+    object.insert("content".into(), JsValue::Array(content));
+    JsValue::Object(object)
+}
+
 fn convert_messages(
     messages: &[Message],
     is_oauth: bool,
@@ -452,13 +466,7 @@ fn convert_messages(
                     params.push(JsValue::Object(object));
                 }
             }
-            GroupedMessage::ToolResults(group) => {
-                let tool_results = group.results.iter().map(convert_tool_result).collect();
-                let mut object = JsObject::new();
-                object.insert("role".into(), JsValue::String("user".into()));
-                object.insert("content".into(), JsValue::Array(tool_results));
-                params.push(JsValue::Object(object));
-            }
+            GroupedMessage::ToolResults(group) => params.push(convert_tool_result_group(&group.results)),
         }
     }
 
@@ -648,7 +656,7 @@ fn convert_tools(
             schema.insert("type".into(), JsValue::String("object".into()));
             schema.insert("properties".into(), properties);
             schema.insert("required".into(), required);
-            for key in ["additionalProperties", "$defs", "definitions"] {
+            for key in ["additionalProperties", "$schema", "$defs", "definitions"] {
                 if let Some(value) = parameters.get(key) {
                     schema.insert(key.into(), value.clone());
                 }
@@ -690,7 +698,7 @@ fn map_stop_reason(reason: &str, stop_details: Option<&JsValue>) -> Result<(Stop
             Ok((StopReason::Error, Some(explanation)))
         }
         "pause_turn" | "stop_sequence" => Ok((StopReason::Stop, None)),
-        "sensitive" => Ok((StopReason::Error, None)),
+        "sensitive" => Ok((StopReason::Error, Some("Anthropic stop_reason: sensitive".into()))),
         other => Err(format!("Unhandled stop reason: {other}")),
     }
 }
@@ -965,7 +973,7 @@ async fn drive_stream(
         .keys()
         .any(|name| name.eq_ignore_ascii_case("x-stainless-retry-count"));
     let mut retry_count = 0;
-    let response = retry_provider_request(
+    let response = match retry_provider_request(
         || {
             let request = sdk_request_for_attempt(&request, retry_count, retry_header_overridden);
             retry_count += 1;
@@ -976,7 +984,13 @@ async fn drive_stream(
         retry_options,
     )
     .await
-    .map_err(provider_request_error_message)?;
+    {
+        Ok(response) => response,
+        Err(error) => {
+            output.retry_after_ms = provider_request_retry_after_ms(&error);
+            return Err(provider_request_error_message(error));
+        }
+    };
 
     if let Some(on_response) = &options.request.on_response {
         let provider_response = ProviderResponse {
@@ -1041,6 +1055,17 @@ fn max_retries(value: Option<f64>) -> usize {
         .filter(|value| *value > 0.0)
         .map(|value| value.floor() as usize)
         .unwrap_or(0)
+}
+
+fn provider_request_retry_after_ms(error: &ProviderRequestError<CallbackError>) -> Option<f64> {
+    match error {
+        ProviderRequestError::Provider(error) => get_error_retry_after_ms(Some(&error.headers), Some(&error.message)),
+        ProviderRequestError::RetryDelayLimit(error) => {
+            let message = error.message();
+            get_error_retry_after_ms(None, Some(&message))
+        }
+        ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
+    }
 }
 
 fn provider_request_error_message(error: ProviderRequestError<CallbackError>) -> pi_js_compat::js_json::JsString {
@@ -1599,6 +1624,9 @@ async fn run_stream(
         } else {
             StopReason::Error
         };
+        output.retry_after_ms = output
+            .retry_after_ms
+            .or_else(|| get_retry_after_ms_from_text(Some(&message)));
         output.error_message = Some(message);
         sender.push(AssistantMessageEvent::Error {
             reason: if aborted {

@@ -40,13 +40,10 @@ pub(super) fn set_text_component(
     Ok(component)
 }
 
-/// `shortenPath`: replace the home-directory prefix with `~`.
+/// `shortenPath`: replace the home-directory prefix with `~` at a path boundary.
 pub fn shorten_path(path: &JsString) -> Result<JsString, NativeNodeError> {
     let home = pi_js_compat::node_os::homedir()?;
-    if path.starts_with(&home) {
-        return Ok(JsString::from("~") + path.slice(home.len(), path.len()));
-    }
-    Ok(path.to_owned())
+    Ok(crate::utils::paths::shorten_home_path(path, &home))
 }
 
 /// `str`: strings pass through, `null`/`undefined` become `""`, other types become `null`.

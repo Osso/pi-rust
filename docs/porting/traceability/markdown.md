@@ -47,3 +47,7 @@ The pinned renderer now strips non-SGR terminal controls before lexing and repla
 | Incremental text changes produce fresh rendered output | `set_text`, `render_cached_tokens` | `incremental_text_change_updates_rendered_output` |
 
 Proof: `cargo test -p pi-tui --test markdown` passes 92/92; `cargo clippy -p pi-tui --all-targets -- -D warnings`, `cargo fmt --all -- --check`, and `python3 scripts/source-inventory.py` pass. Source inventory remains 846 files and 202,480 lines. The historical Q2 corpus remains separate proof; this section maps the re-pin delta tests.
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+HTML rendering now removes every `<!-- ... -->` comment while keeping visible text around comments. An unclosed comment is removed through the end of that HTML token. Table width allocation detects wide graphemes in each rendered column and uses a two-cell floor only for columns that contain one, when the floors fit. `markdown.rs` covers mixed/unclosed comments; `differential_markdown.rs` compares those cases, a 10-column wide-cell table, general CSI controls, and the long bare-URL case against the current source. Proof: `cargo test --offline -p pi-tui --test markdown --test differential_markdown` passes 93 native and 2 differential tests. The `pi-tui` check and Clippy (`--all-targets -- -D warnings`) pass; fmt check and source inventory pass.

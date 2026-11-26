@@ -49,6 +49,15 @@ void runOracle(async (_module, request) => {
 			return Object.keys(index.createToolDefinitionsForAvailableExecutables(cwd, options));
 		} finally { process.env.PATH = savedPath; }
 	}
+	if (request.operation === "reload_active_tool_names") {
+		const previousToolNames = request.previousToolNames as string[];
+		const activeToolNames = request.activeToolNames as string[];
+		const session = {
+			getActiveToolNames: () => activeToolNames,
+			getAllTools: () => previousToolNames.map((name) => ({ name })),
+		};
+		return index.getReloadActiveToolNames(session, request.initialActiveToolNames);
+	}
 	if (request.operation === "execute") {
 		try { return { result: await index.createTool(request.name, cwd).execute("call", request.params) }; }
 		catch (error) { return { error: (error as Error).message }; }

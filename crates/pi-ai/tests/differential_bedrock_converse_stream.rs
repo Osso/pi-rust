@@ -270,6 +270,49 @@ fn context() -> Context {
     }
 }
 
+fn context_with_error_tool_result_images(model: &Model) -> Context {
+    let mut assistant = AssistantMessage::empty(&model.api, &model.provider, &model.id, 0.0);
+    assistant.content = vec![
+        AssistantContent::ToolCall(pi_ai::types::ToolCall::new("call-1", "codemode", Default::default())),
+        AssistantContent::ToolCall(pi_ai::types::ToolCall::new("call-2", "read", Default::default())),
+    ];
+    assistant.stop_reason = StopReason::ToolUse;
+    let failed_result = ToolResultMessage {
+        role: ToolResultRole::Tag,
+        tool_call_id: "call-1".to_owned(),
+        tool_name: "codemode".to_owned(),
+        content: vec![
+            ToolResultContent::Text(pi_ai::types::TextContent::new("Script failed")),
+            ToolResultContent::Image(pi_ai::types::ImageContent::new("AAAA", "image/png")),
+            ToolResultContent::Text(pi_ai::types::TextContent::new("Script error")),
+        ],
+        details: None,
+        is_error: true,
+        timestamp: 0.0,
+    };
+    let successful_result = ToolResultMessage {
+        role: ToolResultRole::Tag,
+        tool_call_id: "call-2".to_owned(),
+        tool_name: "read".to_owned(),
+        content: vec![ToolResultContent::Image(pi_ai::types::ImageContent::new(
+            "BBBB",
+            "image/png",
+        ))],
+        details: None,
+        is_error: false,
+        timestamp: 0.0,
+    };
+    Context {
+        system_prompt: None,
+        messages: vec![
+            Message::Assistant(Box::new(assistant)),
+            Message::ToolResult(failed_result),
+            Message::ToolResult(successful_result),
+        ],
+        tools: None,
+    }
+}
+
 fn options() -> StreamOptions {
     StreamOptions {
         request: ProviderRequestOptions {
@@ -295,6 +338,74 @@ fn text_script() -> Vec<ResponseSpec> {
             json!({"usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}),
         ),
     ])]
+}
+
+fn cache_write_1h_scenario() -> Scenario {
+    scripted_stream_scenario(
+        "cache-write-1h",
+        vec![
+            FrameSpec::event("messageStart", json!({"role":"assistant"})),
+            FrameSpec::event(
+                "metadata",
+                json!({"usage":{
+                    "inputTokens":100,"outputTokens":5,"totalTokens":1000105,"cacheWriteInputTokens":1000000,
+                    "cacheDetails":[
+                        {"ttl":"1h","inputTokens":150000},
+                        {"ttl":"5m","inputTokens":600000},
+                        {"ttl":"1h","inputTokens":250000}
+                    ]
+                }}),
+            ),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    )
+}
+
+fn stop_reason_scenarios() -> Vec<Scenario> {
+    [
+        ("stop-content-filtered", "content_filtered"),
+        ("stop-guardrail-intervened", "guardrail_intervened"),
+    ]
+    .into_iter()
+    .map(|(name, reason)| {
+        scripted_stream_scenario(
+            name,
+            vec![
+                FrameSpec::event("messageStart", json!({"role":"assistant"})),
+                FrameSpec::event(
+                    "contentBlockDelta",
+                    json!({"contentBlockIndex":0,"delta":{"text":"partial"}}),
+                ),
+                FrameSpec::event("messageStop", json!({"stopReason":reason})),
+            ],
+        )
+    })
+    .collect()
+}
+
+fn error_tool_result_image_scenario(model: Model, name: &'static str) -> Scenario {
+    let context = context_with_error_tool_result_images(&model);
+    let mut scenario = scripted_stream_scenario(
+        name,
+        vec![
+            FrameSpec::event("messageStart", json!({"role":"assistant"})),
+            FrameSpec::event("messageStop", json!({"stopReason":"end_turn"})),
+        ],
+    );
+    scenario.model = model;
+    scenario.context = context;
+    scenario
+}
+
+fn error_tool_result_image_scenarios() -> Vec<Scenario> {
+    let claude_model = model();
+    let mut nova_model = model();
+    nova_model.id = "amazon.nova-pro-v1:0".to_owned();
+    nova_model.name = "Amazon Nova Pro".into();
+    vec![
+        error_tool_result_image_scenario(claude_model, "claude-error-tool-result-images"),
+        error_tool_result_image_scenario(nova_model, "non-claude-error-tool-result-images"),
+    ]
 }
 
 fn scenarios() -> Vec<Scenario> {
@@ -580,7 +691,7 @@ fn scenarios() -> Vec<Scenario> {
     let mut bearer_options = options();
     bearer_options.request.api_key = Some(("bedrock-api-key".to_owned()).into());
     scenarios.push(Scenario {
-        name: "source-ignores-api-key",
+        name: "generic-api-key-bearer",
         model: model(),
         context: context(),
         options: bearer_options,
@@ -888,6 +999,11 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: true,
         simple: None,
     });
+
+    scenarios.push(cache_write_1h_scenario());
+    scenarios.extend(stop_reason_scenarios());
+    scenarios.extend(error_tool_result_image_scenarios());
+
     scenarios
 }
 
@@ -1125,6 +1241,15 @@ fn verify_signature(scenario: &Scenario, oracle_request: &Value) {
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .map(pi_js_compat::js_json::JsString::from)
+        .or_else(|| {
+            scenario
+                .options
+                .request
+                .api_key
+                .as_ref()
+                .filter(|value| !value.is_empty())
+                .cloned()
+        })
         .or_else(|| {
             scenario
                 .options

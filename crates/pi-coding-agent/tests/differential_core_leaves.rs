@@ -348,6 +348,7 @@ fn all_tool_capability_exports_and_membership_match_frozen() {
     let queries = [
         "agent_viewer",
         "answer_question",
+        "answer_user_question",
         "attach_session_agent",
         "close_agent",
         "list_agents",

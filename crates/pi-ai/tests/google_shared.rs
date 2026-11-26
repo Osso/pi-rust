@@ -164,13 +164,13 @@ fn thought_signatures_are_retained_until_a_new_non_empty_one_arrives() {
 }
 
 #[test]
-fn tool_call_ids_are_required_only_for_claude_and_gpt_oss() {
+fn tool_call_ids_are_required_for_claude_gpt_oss_and_gemini3() {
     assert!(!requires_tool_call_id("gemini-2.5-flash"));
-    assert!(!requires_tool_call_id("gemini-3.6-flash"));
+    assert!(requires_tool_call_id("gemini-3.6-flash"));
     assert!(requires_tool_call_id("claude-sonnet-4-5"));
     assert!(requires_tool_call_id("gpt-oss-120b"));
-    assert!(!requires_tool_call_id("GEMINI-3-PRO-PREVIEW"));
-    assert!(!requires_tool_call_id("gemini-live-3-flash"));
+    assert!(requires_tool_call_id("GEMINI-3-PRO-PREVIEW"));
+    assert!(requires_tool_call_id("gemini-live-3-flash"));
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn signed_empty_blocks_are_retained_before_a_following_tool_call() {
             {"thought":true,"text":"","thoughtSignature":VALID_SIG},
             {"text":"","thoughtSignature":VALID_SIG},
             {
-                "functionCall":{"name":"bash","args":{"command":"ls"}},
+                "functionCall":{"name":"bash","args":{"command":"ls"},"id":"call_1"},
                 "thoughtSignature":"skip_thought_signature_validator"
             }
         ])
@@ -258,7 +258,7 @@ fn signed_empty_blocks_from_another_model_are_dropped_with_their_signature() {
 }
 
 #[test]
-fn gemini_history_omits_ids_and_studio_adds_unsigned_call_sentinels() {
+fn gemini_three_history_preserves_ids_and_studio_adds_unsigned_call_sentinels() {
     for (api, provider) in [("google-generative-ai", "google"), ("google-vertex", "google-vertex")] {
         let model = model(api, provider, "gemini-3-pro-preview", false);
         let ctx = context(vec![
@@ -283,14 +283,18 @@ fn gemini_history_omits_ids_and_studio_adds_unsigned_call_sentinels() {
         let converted = contents(&model, &ctx);
 
         let calls = function_calls(&converted);
-        assert!(calls.iter().all(|part| part["functionCall"].get("id").is_none()));
+        let call_ids = calls
+            .iter()
+            .map(|part| part["functionCall"]["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(call_ids, vec!["call_1", "call_2"]);
 
         let responses = function_responses(&converted);
-        assert!(
-            responses
-                .iter()
-                .all(|part| part["functionResponse"].get("id").is_none())
-        );
+        let response_ids = responses
+            .iter()
+            .map(|part| part["functionResponse"]["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(response_ids, vec!["call_1", "call_2"]);
         for part in &calls {
             if api == "google-generative-ai" {
                 assert_eq!(part["thoughtSignature"], "skip_thought_signature_validator");

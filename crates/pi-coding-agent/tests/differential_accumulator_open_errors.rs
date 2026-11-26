@@ -1,9 +1,8 @@
 use crate::shared_oracle as oracle;
 
-use pi_coding_agent::core::tools::output_accumulator::{OutputAccumulator, OutputAccumulatorOptions};
+use pi_coding_agent::core::tools::output_accumulator::{OutputAccumulator, OutputAccumulatorOptions, OutputSnapshot};
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -19,22 +18,55 @@ fn events(output: &Output) -> Vec<String> {
         .collect()
 }
 
-fn last_error(output: &Output) -> Value {
-    let mut error = String::from_utf8_lossy(&output.stdout)
+fn snapshot_frame(output: &Output) -> Value {
+    String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|line| line.contains("\"event\""))
-        .map(|line| serde_json::from_str::<Value>(&line[line.find('{').unwrap()..]).unwrap())
-        .filter_map(|frame| frame.get("error").cloned())
-        .fold(None, |_, error| Some(error))
-        .expect("original native error frame");
-    if let Some(path) = error["path"].as_str().map(str::to_owned) {
-        assert!(path.contains("/pi-acc"), "{error}");
-        let message = error["message"].as_str().unwrap();
-        assert!(message.contains(&path));
-        error["message"] = json!(message.replace(&path, "<artifact>"));
-        error["path"] = json!("<artifact>");
+        .map(|line| serde_json::from_str::<Value>(&line[line.find('{').unwrap()..]).expect("event frame"))
+        .find(|frame| frame["event"] == json!("snapshot"))
+        .and_then(|frame| frame.get("snapshot").cloned())
+        .expect("snapshot frame")
+}
+
+fn normalize_snapshot(mut snapshot: Value) -> Value {
+    if let Some(path) = snapshot.get("fullOutputPath").and_then(Value::as_str) {
+        assert!(path.contains("pi-acc"), "{snapshot}");
+        snapshot["fullOutputPath"] = json!("<artifact>");
     }
-    error
+    if let Some(message) = snapshot
+        .get("fullOutputError")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    {
+        snapshot["fullOutputError"] = json!(normalize_error_path(&message));
+    }
+    snapshot
+}
+
+fn normalize_error_path(message: &str) -> String {
+    let Some(path_start) = message.find(" '").map(|index| index + 2) else {
+        return message.to_owned();
+    };
+    let Some(path_end) = message[path_start..].find('\'').map(|index| path_start + index) else {
+        return message.to_owned();
+    };
+    let path = &message[path_start..path_end];
+    assert!(path.contains("pi-acc"), "{message}");
+    message.replace(path, "<artifact>")
+}
+
+fn native_snapshot_value(snapshot: OutputSnapshot) -> Value {
+    let mut value = json!({
+        "content": snapshot.content.to_utf8().expect("snapshot content is valid UTF-8"),
+        "truncation": pi_js_compat::js_json::to_value(&snapshot.truncation).expect("truncation serializes"),
+    });
+    if let Some(path) = snapshot.full_output_path {
+        value["fullOutputPath"] = json!(path.to_utf8().expect("output path is valid UTF-8"));
+    }
+    if let Some(error) = snapshot.full_output_error {
+        value["fullOutputError"] = json!(error.to_utf8().expect("output error is valid UTF-8"));
+    }
+    value
 }
 
 fn compile_fault_fixture(root: &Path) -> OsString {
@@ -58,7 +90,7 @@ fn compile_fault_fixture(root: &Path) -> OsString {
 }
 
 #[test]
-fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
+fn accumulator_spill_errors_match_frozen_snapshots_and_close_behavior() {
     let lock = oracle::read_source_lock();
     oracle::verify_source_head(&lock);
     let mut healthy = oracle::TsOracle::spawn(
@@ -71,7 +103,6 @@ fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
     assert_eq!(control["output"][0]["tempFileHex"], "7061796c6f6164");
     let fixture_root = tempfile::tempdir().unwrap();
     let library = compile_fault_fixture(fixture_root.path());
-    let mut mismatches = Vec::new();
     for (fault, close) in [
         ("open", false),
         ("open", true),
@@ -82,9 +113,6 @@ fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
         ("close", true),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let blocked = root.path().join("blocked");
-        std::fs::create_dir(&blocked).unwrap();
-        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o500)).unwrap();
         let mut env = vec![
             ("TMPDIR", root.path().into()),
             ("PI_ACC_FAULT", fault.into()),
@@ -96,12 +124,7 @@ fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
                 ("PI_BASH_SPILL_PATH", "/pi-acc".into()),
                 (
                     "PI_BASH_SPILL_FAIL",
-                    match fault {
-                        "close" => "close",
-                        "write-close" => "write-close",
-                        _ => "write",
-                    }
-                    .into(),
+                    if fault == "close" { "close" } else { "write" }.into(),
                 ),
             ]);
         }
@@ -115,46 +138,37 @@ fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
         .wait_with_output()
         .unwrap();
         let expected_events = events(&expected);
-        let source_events = if fault == "close" {
-            vec![
-                "append-start",
-                "append-returned",
-                "close-start",
-                "close-resolved",
-                "second-close-resolved",
-                "uncaught",
-            ]
-        } else if close {
-            vec!["append-start", "append-returned", "close-start", "close-rejected"]
-        } else {
-            vec!["append-start", "append-returned", "uncaught"]
-        };
+        let mut source_events = vec!["append-start", "append-returned"];
+        if close {
+            source_events.extend(["close-start", "close-resolved"]);
+            if fault == "close" {
+                source_events.push("second-close-resolved");
+            }
+        }
+        source_events.push("snapshot");
         assert_eq!(
             expected_events,
             source_events,
             "{fault}: {}",
             String::from_utf8_lossy(&expected.stderr)
         );
-        assert_eq!(
-            expected.status.code(),
-            Some(if close && fault != "close" { 0 } else { 1 })
-        );
-        let last: Value =
-            serde_json::from_str(String::from_utf8_lossy(&expected.stdout).lines().last().unwrap()).unwrap();
+        assert_eq!(expected.status.code(), Some(0));
+        let expected_snapshot = normalize_snapshot(snapshot_frame(&expected));
+        assert!(expected_snapshot.get("fullOutputPath").is_none(), "{expected_snapshot}");
         let code = match fault {
-            "open" => "EACCES",
-            "close" | "write-close" => "EBADF",
+            "open" => "ENOENT",
+            "close" => "EBADF",
             _ => "EIO",
         };
-        assert_eq!(last["error"]["code"], code, "{last}");
-        let syscall = match fault {
-            "replay-write" => "write",
-            "write-close" => "close",
-            _ => fault,
-        };
-        assert_eq!(last["error"]["syscall"], syscall, "{last}");
+        assert!(
+            expected_snapshot["fullOutputError"]
+                .as_str()
+                .is_some_and(|message| message.contains(code)),
+            "{expected_snapshot}"
+        );
+        assert_eq!(expected_snapshot["truncation"]["truncated"], json!(true));
         let path = if fault == "open" {
-            blocked.join("pi-acc-native.log")
+            root.path().join("missing/pi-acc-native.log")
         } else {
             root.path().join("pi-acc-native.log")
         };
@@ -170,29 +184,15 @@ fn actual_stream_fault_delivery_matches_listener_and_finish_boundaries() {
             .output()
             .unwrap();
         let actual_events = events(&actual);
-        if actual.status.code() == Some(1) {
-            assert!(
-                String::from_utf8_lossy(&actual.stderr).starts_with(&format!("Error: {code}:")),
-                "{actual:?}"
-            );
-        }
-        assert_eq!(
-            pi_js_compat::js_json::JsValue::from(last_error(&actual)),
-            pi_js_compat::js_json::JsValue::from(last_error(&expected)),
-            "original {fault} error metadata"
-        );
-        if actual_events != expected_events || actual.status.code() != expected.status.code() {
-            mismatches.push(
-                json!({"fault": fault, "close": close, "actual": actual_events, "expected": expected_events,
-                "actualExit": actual.status.code(), "expectedExit": expected.status.code()}),
-            );
-        }
+        let actual_snapshot = normalize_snapshot(snapshot_frame(&actual));
+        assert_eq!(actual_events, expected_events, "{fault} event sequence");
+        assert_eq!(actual.status.code(), Some(0), "{actual:?}");
+        assert_eq!(actual_snapshot, expected_snapshot, "{fault} snapshot");
     }
-    assert!(mismatches.is_empty(), "{}", json!(mismatches));
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "real isolated accumulator stream-error boundary"]
+#[ignore = "real isolated accumulator spill-error snapshot"]
 async fn accumulator_stream_failure_child() {
     let Some(path) = std::env::var_os("PI_ACC_FAILURE_PATH") else {
         return;
@@ -217,6 +217,7 @@ async fn accumulator_stream_failure_child() {
     }
     output.append(b"payload").unwrap();
     println!("{}", json!({"event": "append-returned"}));
+    output.finish().unwrap();
     if std::env::var("PI_ACC_CLOSE").as_deref() == Ok("1") {
         println!("{}", json!({"event": "close-start"}));
         match output.close_temp_file() {
@@ -231,9 +232,11 @@ async fn accumulator_stream_failure_child() {
         }
     }
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    if std::env::var("PI_ACC_CLOSE").as_deref() != Ok("1") {
-        panic!("expected an uncaught stream error before the bounded wait expired");
-    }
+    let snapshot = output.snapshot(Default::default()).unwrap();
+    println!(
+        "{}",
+        json!({"event": "snapshot", "snapshot": native_snapshot_value(snapshot)})
+    );
 }
 
 // Shared support is compiled once per integration target.

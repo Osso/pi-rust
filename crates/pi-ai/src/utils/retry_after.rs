@@ -10,11 +10,17 @@ use crate::utils::provider_retry::ProviderErrorHeaders;
 
 pub use crate::utils::provider_retry::DEFAULT_MAX_RETRY_DELAY_MS;
 
-const RETRY_AFTER_TEXT_PATTERN: &str = r"\btry again in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+(?:\.\d+)?)\s*s)";
+const RETRY_AFTER_TEXT_PATTERN: &str = r"\b(?:(?:try again|retry) in|reset after)\s+(?=\d+\s*[hm]|\d+(?:\.\d+)?\s*s)(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+(?:\.\d+)?)\s*s)?\b";
+const RETRY_INFO_DELAY_PATTERN: &str = r#""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s""#;
 
 fn retry_after_text_pattern() -> &'static JsRegex {
     static PATTERN: OnceLock<JsRegex> = OnceLock::new();
     PATTERN.get_or_init(|| JsRegex::with_flags(RETRY_AFTER_TEXT_PATTERN, "i").expect("retry-after pattern is valid"))
+}
+
+fn retry_info_delay_pattern() -> &'static JsRegex {
+    static PATTERN: OnceLock<JsRegex> = OnceLock::new();
+    PATTERN.get_or_init(|| JsRegex::with_flags(RETRY_INFO_DELAY_PATTERN, "i").expect("retry info pattern is valid"))
 }
 
 /// Parse provider retry headers, preferring milliseconds, then seconds, then an HTTP date.
@@ -50,12 +56,21 @@ pub fn get_retry_after_ms(headers: Option<&ProviderErrorHeaders>) -> Option<f64>
 /// Parse a provider-stated delay such as `Please try again in 2m4s.`
 pub fn get_retry_after_ms_from_text(text: Option<&JsString>) -> Option<f64> {
     let text = text.filter(|text| !text.is_empty())?;
-    let captures = retry_after_text_pattern().captures(text.clone())?;
-    let hours = capture_number(&captures, 1).unwrap_or(0.0);
-    let minutes = capture_number(&captures, 2).unwrap_or(0.0);
-    let seconds = capture_number(&captures, 3)?;
-    let delay = hours * 3_600_000.0 + minutes * 60_000.0 + seconds * 1000.0;
-    delay.is_finite().then_some(delay.max(0.0))
+    if let Some(captures) = retry_after_text_pattern().captures(text.clone()) {
+        let has_delay = (1..=3).any(|index| captures.get(index).is_some());
+        if has_delay {
+            let hours = capture_number(&captures, 1).unwrap_or(0.0);
+            let minutes = capture_number(&captures, 2).unwrap_or(0.0);
+            let seconds = capture_number(&captures, 3).unwrap_or(0.0);
+            let delay = hours * 3_600_000.0 + minutes * 60_000.0 + seconds * 1000.0;
+            return delay.is_finite().then_some(delay.max(0.0).round());
+        }
+    }
+
+    let captures = retry_info_delay_pattern().captures(text.clone())?;
+    let seconds = capture_number(&captures, 1)?;
+    let delay = seconds * 1000.0;
+    delay.is_finite().then_some(delay.max(0.0).round())
 }
 
 fn capture_number(captures: &pi_js_compat::js_regex::JsCaptures, index: usize) -> Option<f64> {

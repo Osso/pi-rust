@@ -326,6 +326,8 @@ fn random_base36(length: usize) -> String {
 
 static COMPAT_MODELS: LazyLock<ModelsCollection> = LazyLock::new(|| builtin_models(CreateModelsOptions::default()));
 
+const AMBIENT_AUTH_MARKER: &str = "<authenticated>";
+
 fn has_explicit_api_key(options: &StreamOptions) -> bool {
     options
         .request
@@ -341,7 +343,9 @@ fn with_env_api_key(
     if has_explicit_api_key(&options) {
         return Ok(options);
     }
-    if let Some(api_key) = get_env_api_key(&model.provider, options.request.env.as_ref())? {
+    if let Some(api_key) = get_env_api_key(&model.provider, options.request.env.as_ref())?
+        && api_key != AMBIENT_AUTH_MARKER
+    {
         options.request.api_key = Some(api_key);
     }
     Ok(options)
@@ -354,7 +358,9 @@ fn with_env_api_key_simple(
     if has_explicit_api_key(&options.stream) {
         return Ok(options);
     }
-    if let Some(api_key) = get_env_api_key(&model.provider, options.stream.request.env.as_ref())? {
+    if let Some(api_key) = get_env_api_key(&model.provider, options.stream.request.env.as_ref())?
+        && api_key != AMBIENT_AUTH_MARKER
+    {
         options.stream.request.api_key = Some(api_key);
     }
     Ok(options)

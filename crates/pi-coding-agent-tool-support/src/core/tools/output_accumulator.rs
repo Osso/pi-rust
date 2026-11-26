@@ -1,14 +1,12 @@
 //! Incrementally tracks streaming output with bounded memory.
 
 use crate::utils::paths::node_join;
-use crate::utils::uncaught::{PendingNativeError, defer_native_error};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::number::{js_math_max, js_slice_index};
 use std::fs::File;
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
 
 use super::truncate::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationOptions, TruncationResult, truncate_tail,
@@ -41,6 +39,7 @@ pub struct OutputSnapshot {
     pub content: JsString,
     pub truncation: TruncationResult,
     pub full_output_path: Option<JsString>,
+    pub full_output_error: Option<JsString>,
 }
 
 /// Snapshot options.
@@ -72,8 +71,7 @@ pub struct OutputAccumulator {
     temp_file_path: Option<JsString>,
     temp_file: Option<File>,
     temp_file_stream_exists: bool,
-    pending_error: PendingNativeError,
-    runtime: Option<tokio::runtime::Handle>,
+    temp_file_error: Option<JsString>,
 }
 
 impl OutputAccumulator {
@@ -100,8 +98,7 @@ impl OutputAccumulator {
             temp_file_path: None,
             temp_file: None,
             temp_file_stream_exists: false,
-            pending_error: Arc::new(Mutex::new(None)),
-            runtime: tokio::runtime::Handle::try_current().ok(),
+            temp_file_error: None,
         }
     }
 
@@ -182,35 +179,34 @@ impl OutputAccumulator {
             self.ensure_temp_file()?;
         }
 
+        let (full_output_path, full_output_error) = match &self.temp_file_error {
+            Some(error) => (None, Some(error.clone())),
+            None => (self.temp_file_path.clone(), None),
+        };
         Ok(OutputSnapshot {
             content: truncation.content.clone(),
             truncation,
-            full_output_path: self.temp_file_path.clone(),
+            full_output_path,
+            full_output_error,
         })
     }
 
-    /// Flushes and closes the temp file, if one is open.
+    /// Closes the temp file and records close failures for the next snapshot.
     pub fn close_temp_file(&mut self) -> Result<(), Box<NativeNodeError>> {
         if !self.temp_file_stream_exists {
             return Ok(());
         }
         self.temp_file_stream_exists = false;
-        let error = self
-            .pending_error
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        // The stream's finish removes its error listener before descriptor close.
         if let Some(file) = self.temp_file.take()
             && let Err(error) = nix::unistd::close(file).map_err(io::Error::from)
         {
-            self.defer_stream_error(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
+            self.record_temp_file_error(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
                 &error,
                 "close",
                 &JsString::default(),
             )));
         }
-        error.map_or(Ok(()), Err)
+        Ok(())
     }
 
     /// Returns the decoded byte length of the current or most recently ended line.
@@ -286,11 +282,15 @@ impl OutputAccumulator {
             return self.tail_text.clone();
         }
 
-        match self.tail_text.find('\n') {
-            Some(first_newline) if first_newline + 1 < self.tail_text.len() => {
-                self.tail_text.slice(first_newline + 1, self.tail_text.len())
-            }
-            _ => self.tail_text.clone(),
+        let clipped = self
+            .tail_text
+            .find('\n')
+            .map(|first_newline| self.tail_text.slice(first_newline + 1, self.tail_text.len()))
+            .unwrap_or_default();
+        if clipped.trim().is_empty() {
+            self.tail_text.clone()
+        } else {
+            clipped
         }
     }
 
@@ -321,17 +321,17 @@ impl OutputAccumulator {
         if let Some(error) = pi_js_compat::node_fs::node_path_argument_error(&path) {
             return Err(NativeNodeError::from(error));
         }
+        let chunks = std::mem::take(&mut self.raw_chunks);
         self.temp_file_stream_exists = true;
         match File::create(encode_node_utf8(&path)) {
             Ok(file) => self.temp_file = Some(file),
             Err(error) => {
-                self.defer_stream_error(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
+                self.record_temp_file_error(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
                     &error, "open", &path,
                 )));
                 return Ok(());
             }
         }
-        let chunks = std::mem::take(&mut self.raw_chunks);
         for chunk in chunks {
             self.write_to_temp_file(&chunk);
         }
@@ -341,27 +341,17 @@ impl OutputAccumulator {
     fn write_to_temp_file(&mut self, data: &[u8]) {
         let error = self.temp_file.as_mut().and_then(|file| file.write_all(data).err());
         if let Some(error) = error {
-            self.defer_stream_error(NativeNodeError::from(
+            self.record_temp_file_error(NativeNodeError::from(
                 pi_js_compat::node_fs::node_file_write_error_record(&error),
             ));
         }
     }
 
-    fn defer_stream_error(&mut self, mut error: NativeNodeError) {
-        if let Some(file) = self.temp_file.take()
-            && let Err(close) = nix::unistd::close(file).map_err(io::Error::from)
-        {
-            error = pi_js_compat::node_fs::node_fs_error_record(&close, "close", &JsString::default()).into();
+    fn record_temp_file_error(&mut self, error: NativeNodeError) {
+        if self.temp_file_error.is_none() {
+            self.temp_file_error = Some(error.message);
         }
-        *self
-            .pending_error
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(error));
-        let runtime = self
-            .runtime
-            .as_ref()
-            .expect("stream error delivery requires the owning Tokio runtime");
-        defer_native_error(self.pending_error.clone(), runtime);
+        self.temp_file.take();
     }
 }
 

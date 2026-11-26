@@ -2,7 +2,7 @@
 
 ## Q18 common-pin UTF-16 checkpoint
 
-Contract: [lossless content](../../specs/lossless-content.md). Source: coding-agent `edit-diff.ts` and its frozen `diff` dependency at `4f9e6f8a4`. Core `edit_diff` and `jsdiff` now retain JsString content, paths, replacement offsets, diff parts and patch lines. Retired harness provenance is not new-pin whole-module evidence.
+Contract: [lossless content](../../specs/lossless-content.md). Source: coding-agent `edit-diff.ts` and its frozen `diff` dependency at `e731bb033`, re-pinned from `258073c32`. Core `edit_diff` and `jsdiff` now retain JsString content, paths, replacement offsets, diff parts and patch lines. Retired harness provenance is not new-pin whole-module evidence.
 
 | Capability | Current implementation | Proof / gap |
 |---|---|---|
@@ -13,6 +13,13 @@ Contract: [lossless content](../../specs/lossless-content.md). Source: coding-ag
 | Coding preview/duplicate context | JsString state/errors, unit offsets, source unit-sliced context; no byte-offset conversion | Frozen duplicate-context and actual coding file cases added; blocked on coding-agent compilation |
 
 `edit-differential-red.jsonl` records compiler RED. Postcommit `edit-checkpoint-green.log`: five core edit tests plus two shared text-operation tests PASS, zero warnings. Historical scalar corpora below have not yet been rerun on this API.
+
+## e731bb033 re-pin delta
+
+- VERIFIED: `969298b98` replaces repeated string concatenation in `joinLinePieces` with a single joined piece list; Rust uses a vector and one `JsString::join`.
+- VERIFIED: `2c10bfe50` records `preservesFinalEnding` per affected group and restores the original ending after the edited range when the final edit does not consume it; Rust's `AffectedLineGroup` and `restore_edited_group` match this rule.
+- VERIFIED: `edit_write_tools::edit_preserves_the_line_ending_after_the_matched_range` asserts exact mixed-ending file bytes. `edits_one_line_of_a_large_file_without_quadratic_line_joining` edits the same 5.6 MB fixture as the pin under a 10-second bound.
+- VERIFIED: `suite_tool_data` passes 112 tests, including the current-pin edit-diff differential and both new behavioral tests.
 
 ## Historical agent-core `edit_diff` (old pin)
 

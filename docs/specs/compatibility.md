@@ -12,6 +12,7 @@ The Rust port uses the pinned Pi TypeScript worktree as a behavioral oracle. Imp
 - [x] Execute the real pinned TypeScript functions through the worktree-local `tsx` runtime.
 - [x] Send identical fixtures to TypeScript and Rust and compare normalized values and errors.
 - [x] Map each ported TypeScript statement and branch to behavioral proof or an explicit gap.
+- [x] AI compatibility `stream` and `streamSimple` do not inject the literal `<authenticated>` sentinel as an API key; the frozen dispatch differential covers both ambient-auth paths ([traceability](../porting/traceability/compat.md#re-pin-delta-e731bb033)).
 - [ ] Classify discrepancies as a Rust bug, TypeScript bug, approved deviation, or underspecified behavior before changing semantics.
 - [x] Stop and ask Alessio when Rust cannot reproduce TypeScript behavior within the approved typed-core boundary.
 - [x] Reject lone-unit protocol header names explicitly with provider/model context at config, cache and generated-catalog ingress; never replace or silently drop them. Header values retain exact UTF16 until Node ByteString validation. [Approved domain and proof](../porting/traceability/headers.md#approved-native-ingress-boundary).
@@ -105,11 +106,13 @@ This slice does not claim all `Intl` options, arbitrary calendar ranges, or exha
 - `docs/porting/source-lock.json` — pins the read-only TypeScript oracle.
 - `oracle/` — invokes selected TypeScript source functions.
 - `crates/*/tests/differential_*.rs` — compares Rust results with the oracle.
+- `crates/pi-ai/src/compat/mod.rs` — AI API dispatch and environment API-key injection.
 - `docs/porting/traceability/` — maps pinned source statements to proof.
 - `crates/pi-js-compat/src/date.rs` — shared JavaScript date parsing and timezone behavior.
 
 ## Tests asserting this spec
 
+- `crates/pi-ai/tests/differential_compat.rs`
 - `crates/pi-js-compat/tests/date.rs`
 - `crates/pi-js-compat/tests/differential_date_parse.rs`
 

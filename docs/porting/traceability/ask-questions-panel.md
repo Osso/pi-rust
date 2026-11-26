@@ -16,7 +16,11 @@ The linked checkpoint records the `4f9e6f8a4` baseline closure, not the current 
 
 The Rust panel now keeps the active tab visible and truncates the tab bar, submit-status line, and help line to the render width. `suite_tools::narrow_width_panel_rendering_keeps_active_tab_visible` passes against the frozen 258073c32 source. Touched-crate Clippy and `cargo fmt --check` also pass.
 
-GAP (VERIFIED; recorded adversarial-input boundary): `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` stops at frame 4 for a width-0 render of a single-select question containing lone surrogate U+D800. The question-body lines differ; the same history passes when that pathological input is absent. The standing parity rule classifies lone-surrogate behavior beyond existing carriers as a gap. No TUI algorithm was changed.
+At the 258073c32 baseline, `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` stopped at frame 4 for a width-0 render of a single-select question containing lone surrogate U+D800. The question-body lines differed; the same history passed when that pathological input was absent. The full history now passes against e731bb033, so this panel-rendering mismatch is closed.
+
+## e731bb033 line formatting and editor-label re-pin
+
+VERIFIED: the frozen source adds `formatSingleLine` to tab headers, option rows, and submit-summary question text, and truncates `Your answer:` to the render width. Rust matches these branches with ECMAScript whitespace handling and width truncation. `suite_tools ask_questions_tool::` passes 14/14, including the full UTF-16/focus/render history through width 0 and `panel_single_line_fields_match_frozen_ecmascript_whitespace` with CRLF/LF, tabs, U+FEFF/U+00A0, and U+0085 control. This closes the panel-specific width-zero mismatch; the broader TextContent/details gap in the feature spec remains separate.
 
 ## Q18 native checkpoint
 

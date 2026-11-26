@@ -1700,6 +1700,13 @@ async fn child_agent_tools_append_control_tools_in_order() {
             .expect("excluded tools")
             .contains(&"rename_agent".to_owned())
     );
+    assert!(
+        options
+            .exclude_tools
+            .as_ref()
+            .expect("excluded tools")
+            .contains(&"answer_user_question".to_owned())
+    );
 }
 
 #[tokio::test]

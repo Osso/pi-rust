@@ -60,7 +60,13 @@ fn build_fixture(base: &Path) {
             ("update.sh", "#!/bin/bash"),
             ("utils.ts", "export {};"),
             ("src/index.ts", "export {};"),
+            ("src/main.ts", "export {};"),
             ("src/components/Button.tsx", "export {};"),
+            ("[slug]/page.tsx", "export {};"),
+            ("(group)/layout.tsx", "export {};"),
+            ("说明.md", "content"),
+            ("文档/说明.md", "nested content"),
+            ("my dir/main.ts", "export {};"),
             ("src/utils/helpers.ts", "export {};"),
             ("packages/tui/src/autocomplete.ts", "export {};"),
             ("packages/ai/src/autocomplete.ts", "export {};"),
@@ -219,6 +225,130 @@ const SUGGESTION_CASES: &[SuggestionCase] = &[
     SuggestionCase {
         line: "/command /",
         force: true,
+    },
+    SuggestionCase {
+        line: "see (./src/ma",
+        force: true,
+    },
+    SuggestionCase {
+        line: "see [slug]/pa",
+        force: true,
+    },
+    SuggestionCase {
+        line: "see (group)/la",
+        force: true,
+    },
+    SuggestionCase {
+        line: "see (\"my dir/ma",
+        force: true,
+    },
+    SuggestionCase {
+        line: "查看，@REA",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看，",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看．",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看：",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看；",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看！",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看？",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看（",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看）",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看［",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看］",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看｛",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看｝",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看“",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看”",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看‘",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看’",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看…",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看—",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看、",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看「",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看《",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看 ",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看\t",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看\u{3000}",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看\u{00a0}",
+        force: false,
+    },
+    SuggestionCase {
+        line: "查看\u{feff}",
+        force: false,
     },
     SuggestionCase { line: "", force: true },
     SuggestionCase { line: " ", force: true },
@@ -385,6 +515,27 @@ fn apply_completion_matches_the_pinned_typescript_source() {
             value: "src/",
             label: "src/",
             prefix: "src",
+        },
+        ApplyCase {
+            line: "see (./src/ma",
+            cursor: 13,
+            value: "./src/main.ts",
+            label: "main.ts",
+            prefix: "./src/ma",
+        },
+        ApplyCase {
+            line: "see (\"my dir/ma",
+            cursor: 15,
+            value: "\"my dir/main.ts\"",
+            label: "main.ts",
+            prefix: "\"my dir/ma",
+        },
+        ApplyCase {
+            line: "查看，@说明.md，后文",
+            cursor: 5,
+            value: "@说明.md",
+            label: "说明.md",
+            prefix: "@说",
         },
     ];
 

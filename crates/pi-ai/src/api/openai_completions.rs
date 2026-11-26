@@ -30,6 +30,7 @@ use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_m
 use crate::utils::hash::{sanitize_and_truncate_tool_call_id, truncate_with_hash};
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
+use crate::utils::openrouter_cost::apply_openrouter_reported_cost;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
@@ -1536,12 +1537,15 @@ fn parse_chunk_usage(usage: &JsValue, model: &Model) -> Usage {
             .get("completion_tokens_details")
             .and_then(|details| details.get("reasoning_tokens"))
             .and_then(JsValue::as_f64)
+            .filter(|value| *value != 0.0 && !value.is_nan())
+            .or_else(|| usage.get("reasoning_tokens").and_then(JsValue::as_f64))
             .unwrap_or(0.0)
             .into(),
         total_tokens: input + output_tokens + cache_read_tokens + cache_write_tokens,
         cost: UsageCost::default(),
     };
     parsed.cost = calculate_cost(model, &parsed);
+    apply_openrouter_reported_cost(model, &mut parsed, usage);
     parsed
 }
 

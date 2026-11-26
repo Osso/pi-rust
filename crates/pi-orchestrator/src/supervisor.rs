@@ -40,7 +40,7 @@ struct LiveInstance {
     radius_id: Option<JsString>,
     session_id: Option<JsString>,
     subscribers: IndexMap<usize, Listener>,
-    ui: Option<Listener>,
+    ui: Vec<Listener>,
     event_subscription: Option<usize>,
     exit_subscription: Option<usize>,
 }
@@ -138,7 +138,7 @@ impl OrchestratorSupervisor {
         }
         live.event_subscription = None;
         live.exit_subscription = None;
-        live.ui = None;
+        live.ui.clear();
     }
     fn bind_process(self: &Arc<Self>, live: &Live, process: RpcProcessInstance) {
         Self::clear_bindings(live);
@@ -204,17 +204,7 @@ impl OrchestratorSupervisor {
     async fn cleanup_resources(&self, live: &Live) -> Result<(), JsString> {
         let process = live.lock().unwrap().process.clone();
         Self::clear_bindings(live);
-        if live.lock().unwrap().radius_id.is_some() {
-            let record = live.lock().unwrap().record.clone();
-            self.radius.disconnect_pi(&record).await?;
-            let mut live = live.lock().unwrap();
-            live.radius_id = None;
-            live.record
-                .as_object_mut()
-                .unwrap()
-                .shift_remove(&JsString::from("radiusPiId"));
-            live.record["lastSeenAt"] = json!((self.options.now)());
-        }
+        let disconnect_result = self.disconnect_radius(live).await;
         {
             let mut live = live.lock().unwrap();
             live.session_id = None;
@@ -225,6 +215,21 @@ impl OrchestratorSupervisor {
         if let Some(process) = process {
             process.dispose().await?;
         }
+        disconnect_result
+    }
+    async fn disconnect_radius(&self, live: &Live) -> Result<(), JsString> {
+        if live.lock().unwrap().radius_id.is_none() {
+            return Ok(());
+        }
+        let record = live.lock().unwrap().record.clone();
+        self.radius.disconnect_pi(&record).await?;
+        let mut live = live.lock().unwrap();
+        live.radius_id = None;
+        live.record
+            .as_object_mut()
+            .unwrap()
+            .shift_remove(&JsString::from("radiusPiId"));
+        live.record["lastSeenAt"] = json!((self.options.now)());
         Ok(())
     }
     pub fn update_instance(&self, instance: Value) -> Result<(), JsString> {
@@ -283,7 +288,7 @@ impl OrchestratorSupervisor {
             radius_id: None,
             session_id: None,
             subscribers: IndexMap::new(),
-            ui: None,
+            ui: Vec::new(),
             event_subscription: None,
             exit_subscription: None,
         }));
@@ -361,7 +366,7 @@ impl OrchestratorSupervisor {
                 .map(|(id, _)| *id)
                 .unwrap_or_else(|| self.ids.fetch_add(1, Ordering::Relaxed));
             live.subscribers.entry(token).or_insert(on_event);
-            live.ui = Some(on_ui.clone());
+            live.ui.push(on_ui.clone());
             token
         };
         Some(Arc::new(SupervisorStream {
@@ -406,7 +411,7 @@ fn event_listener(live: &Live) -> Listener {
 fn ui_listener(live: &Live) -> Listener {
     let live = Arc::downgrade(live);
     Arc::new(move |request| {
-        let handler = live.upgrade().and_then(|live| live.lock().unwrap().ui.clone());
+        let handler = live.upgrade().and_then(|live| live.lock().unwrap().ui.last().cloned());
         if let Some(handler) = handler {
             handler(request);
         }
@@ -439,12 +444,8 @@ impl SupervisorStream {
     }
     pub fn close(&self) {
         let mut live = self.live.lock().unwrap();
-        if live
-            .ui
-            .as_ref()
-            .is_some_and(|callback| Arc::ptr_eq(callback, &self.on_ui))
-        {
-            live.ui = None;
+        if let Some(index) = live.ui.iter().rposition(|callback| Arc::ptr_eq(callback, &self.on_ui)) {
+            live.ui.remove(index);
         }
         live.subscribers.shift_remove(&self.token);
     }

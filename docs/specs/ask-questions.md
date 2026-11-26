@@ -9,13 +9,14 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Relay child requests to the direct parent with child-scoped request IDs; nonblocking returns queued, blocking cancellation retains the sent request.
 - [x] Route parent answers only to active direct children in the same persisted control store; blocking claims only its exact child/request and returns durable-acceptance metadata.
 - [x] Persist tool-result mailbox receipts before deleting claimed answers; do not append the tool result twice.
-- [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId.
+- [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId. An aborted or Supervisor-answered request queued behind another panel settles immediately, while the UI queue remains FIFO.
 - [x] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel.
 - [x] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
 - [x] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
-- [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
+- [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 
 - [x] Desktop notification send/close failures log at the frozen catch boundary and do not cancel the question panel. Native notifier/handle boundaries retain `CallbackError`, including arbitrary throws and raw UTF-16.
+- [x] Prefix ask-questions notification titles with the trimmed session name, or with the cwd basename and first eight session-ID units when the name is empty.
 
 - [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with the frozen TypeError.
 
@@ -48,11 +49,11 @@ Paths above are relative to `crates/pi-coding-agent/`.
 ## Known gaps (current cycle)
 
 - [x] Five production mutants are killed by behavioral failures; all source restored.
-- [ ] Lone-surrogate text/details remain an explicit unapproved gap pending the shared lossless TextContent/details lane; see the [current panel render mismatch](../porting/traceability/ask-questions-panel.md#258073c32-narrow-width-re-pin). This is not a typed-core exclusion.
+- [ ] Lone-surrogate text/details remain an explicit unapproved gap pending the shared lossless TextContent/details lane; the panel-rendering mismatch is closed, but it does not prove all TextContent/details carriers. See [panel traceability](../porting/traceability/ask-questions-panel.md#e731bb033-line-formatting-and-editor-label-re-pin). This is not a typed-core exclusion.
 - [x] Six exact frozen malformed/unchecked answer payload cases pass, retaining source cast behavior.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 
 ## Out of scope
 
-- Live desktop/control state; every test runs through the mandatory Cargo isolation runner.
+- Generic session labeling for non-question desktop notifications is owned by core-modes; this contract covers the explicit ask-questions session context. Live desktop/control state; every test runs through the mandatory Cargo isolation runner.
 - Whole agents runtime parity is not implied by exact registration metadata.

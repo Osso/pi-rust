@@ -430,6 +430,7 @@ pub fn calculate_image_cell_size(
     max_width_cells: f64,
     max_height_cells: Option<f64>,
     cell_dimensions: CellDimensions,
+    optimize_aspect_ratio: bool,
 ) -> ImageCellSize {
     let max_width = js_math_max(1.0, max_width_cells.floor());
     let max_height = max_height_cells.map(|value| js_math_max(1.0, value.floor()));
@@ -444,11 +445,26 @@ pub fn calculate_image_cell_size(
 
     let scaled_width = image_width * scale;
     let scaled_height = image_height * scale;
-    let columns = (scaled_width / f64::from(cell_dimensions.width_px)).ceil();
-    let rows = (scaled_height / f64::from(cell_dimensions.height_px)).ceil();
+    let mut columns = js_math_max(
+        1.0,
+        js_math_min(max_width, (scaled_width / f64::from(cell_dimensions.width_px)).ceil()),
+    );
+    let mut rows = js_math_max(1.0, (scaled_height / f64::from(cell_dimensions.height_px)).ceil());
+    if let Some(max_height) = max_height {
+        rows = js_math_min(max_height, rows);
+    }
 
-    let columns = js_math_max(1.0, js_math_min(max_width, columns));
-    let rows = js_math_max(1.0, max_height.map_or(rows, |max_height| js_math_min(max_height, rows)));
+    if optimize_aspect_ratio {
+        if width_scale <= height_scale {
+            let ideal_rows = (columns * f64::from(cell_dimensions.width_px) * image_height)
+                / (image_width * f64::from(cell_dimensions.height_px));
+            rows = choose_less_distorted_cell_count(rows, ideal_rows);
+        } else {
+            let ideal_columns = (rows * f64::from(cell_dimensions.height_px) * image_width)
+                / (image_height * f64::from(cell_dimensions.width_px));
+            columns = choose_less_distorted_cell_count(columns, ideal_columns);
+        }
+    }
 
     ImageCellSize { columns, rows }
 }
@@ -458,7 +474,22 @@ pub fn calculate_image_rows(
     target_width_cells: f64,
     cell_dimensions: CellDimensions,
 ) -> f64 {
-    calculate_image_cell_size(image_dimensions, target_width_cells, None, cell_dimensions).rows
+    calculate_image_cell_size(image_dimensions, target_width_cells, None, cell_dimensions, false).rows
+}
+
+fn choose_less_distorted_cell_count(upper_count: f64, ideal_count: f64) -> f64 {
+    if upper_count <= 1.0 {
+        return upper_count;
+    }
+
+    let lower_count = upper_count - 1.0;
+    let upper_distortion = js_math_max(upper_count / ideal_count, ideal_count / upper_count);
+    let lower_distortion = js_math_max(lower_count / ideal_count, ideal_count / lower_count);
+    if lower_distortion < upper_distortion {
+        lower_count
+    } else {
+        upper_count
+    }
 }
 
 fn read_u16_be(bytes: &[u8], offset: usize) -> Option<u16> {
@@ -622,6 +653,7 @@ pub fn render_image(
         max_width,
         options.max_height_cells,
         get_cell_dimensions(),
+        protocol == ImageProtocol::Kitty,
     );
 
     match protocol {
@@ -663,9 +695,14 @@ pub fn render_image(
 }
 
 /// Wrap text in an OSC 8 hyperlink.
+const MAX_HYPERLINK_URL_LENGTH: usize = 8192;
+
 pub fn hyperlink(text: impl Into<JsString>, url: impl Into<JsString>) -> JsString {
     let text = text.into();
     let url = url.into();
+    if url.len() > MAX_HYPERLINK_URL_LENGTH {
+        return text;
+    }
     JsString::from("\x1b]8;;") + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"
 }
 

@@ -283,7 +283,7 @@ async fn preserves_refusal_and_sensitive_stop_reasons() {
     .await;
     assert_eq!(result["stopReason"], json!("error"));
     assert!(result.get("rawStopReason").is_none());
-    assert_eq!(result["errorMessage"], json!("An unknown error occurred"));
+    assert_eq!(result["errorMessage"], json!("Anthropic stop_reason: sensitive"));
 }
 
 #[tokio::test]

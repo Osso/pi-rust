@@ -11,6 +11,7 @@ Frozen source: `packages/coding-agent/src/utils/paths.ts` at `258073c32c31095f6c
 | `isLocalPath:41–48` | JS trim; case-insensitive npm/git/github/http/https/ssh scheme exclusions; `file:` remains local | `paths`, `differential_paths`, `lossless_paths`; ordinary names, file URLs, uppercase protocols and raw units |
 | `normalizePath:57–79` | Exact order: optional trim, Unicode spaces, one @, eager home lookup when expansion enabled, bare~/slash expansion, literal file:// conversion | `paths`, common-pin `differential_paths`, native-unit `lossless_paths`; HOME-unset and forced NSS failure process proof in `differential_render_home` ([shared home authority](node-os.md)) |
 | `resolvePath:81–85` | Normalize input before default-option base normalization; absolute/relative POSIX resolve | Common-pin `differential_paths`, `lossless_paths` wrapper matrix and Node POSIX matrix; deleted-cwd propagation covered by `differential_read_classification` and `differential_render_home` |
+| `shortenHomePath` (added at e731bb033) | Replace `homeDir` only when the absolute path equals it or is a descendant; normalize dot segments for the comparison and retain the original path outside home | `shorten_home_path_only_abbreviates_directory_descendants` in `tests/render_utils.rs` covers equal, child, sibling-prefix, relative, and normalized paths |
 | `getCwdRelativePath:87–96` | Explicit cwd lookup; resolved cwd/path; reject .., ../ and absolute escape; empty result becomes . | `paths`, `differential_paths`, `lossless_paths`: descendant/same/ancestor/sibling/dot-prefix/raw-unit paths |
 | `formatPathRelativeToCwdOrAbsolute:98–101` | Relative within cwd, otherwise absolute; POSIX slash output | Same common-pin matrices; absolute and relative raw-unit output |
 | `markPathIgnoredByCloudSync:103–118` | Linux setfattr exact argv; ignored stdio and returned spawn errors/status; synchronous validation throws through Result | `differential_paths_boundaries`: actual-source/native NUL TypeError; real private subprocess exit23, missing executable and ENOEXEC. Exact argv/stdin EOF/raw-unit UTF-8 conversion; no child stdout/stderr leakage. Frozen package-manager caller1893 / native `ensure_npm_project` mechanically propagates original native error |
@@ -18,6 +19,10 @@ Frozen source: `packages/coding-agent/src/utils/paths.ts` at `258073c32c31095f6c
 ## Re-pin delta: scheme matching
 
 The 258073c32 source uses a case-insensitive scheme regex for `isLocalPath`. Rust now checks the ASCII scheme prefix without changing the retained JS trim behavior. The focused path test covers uppercase and mixed-case schemes. `suite_core_4 paths::` passes 11 tests and the common-pin differential passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
+
+## Re-pin delta: shorten only home-directory descendants
+
+VERIFIED (e731bb033 diff, commit `c2ae840a1`): `shortenHomePath` replaces the home prefix only at a directory boundary. Rust adds `shorten_home_path` and routes tool rendering through it. The focused test covers `/home/alex`, descendants, `/home/alex-other`, `/home/alexander`, relative paths, and a normalized descendant. `suite_interactive differential_render_utils::` passes 1 test against the pinned source.
 
 ## Shared Node file-URL authority
 

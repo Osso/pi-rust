@@ -187,3 +187,95 @@ fn cleanup_expired_terminal_agents(db: &Connection, cutoff: &str) -> Result<(), 
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NO_DEADLINE_ISO: &str = "9999-12-31T23:59:59.999Z";
+
+    #[test]
+    fn question_retention_includes_the_exact_three_day_cutoff() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE multi_agent_mailbox_messages (data TEXT);
+             CREATE TABLE shared_channel_messages (created_at TEXT);
+             CREATE TABLE supervisor_requests (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 sender_session_id TEXT,
+                 project_id TEXT,
+                 payload_json TEXT,
+                 deadline_at TEXT,
+                 kind TEXT,
+                 status TEXT,
+                 completed_at TEXT,
+                 created_at TEXT
+             );
+             CREATE TABLE multi_agent_agents (session_path TEXT, agent_id TEXT, data TEXT, updated_at TEXT);
+             CREATE TABLE multi_agent_terminal_outbox (session_path TEXT, agent_id TEXT, delivered_at TEXT, updated_at TEXT);
+             CREATE TABLE user_questions (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 target_host TEXT,
+                 target_session_id TEXT NOT NULL,
+                 question TEXT NOT NULL,
+                 status TEXT NOT NULL CHECK (status IN ('open', 'answered')),
+                 answer TEXT,
+                 created_at TEXT NOT NULL,
+                 answered_at TEXT,
+                 parent_id INTEGER
+             );",
+        )
+        .unwrap();
+        let now_ms = pi_js_compat::date::js_now_millis() as i64;
+        let cutoff = crate::utils::iso_time::format_iso_millis(now_ms - QUESTION_RETENTION_MS);
+        let newer = crate::utils::iso_time::format_iso_millis(now_ms - QUESTION_RETENTION_MS + 1);
+
+        db.execute(
+            "INSERT INTO user_questions (target_session_id, question, status, answer, created_at) VALUES ('s', 'exact', 'answered', 'a', ?)",
+            params![cutoff],
+        )
+        .unwrap();
+        let expired_user_question_id = db.last_insert_rowid();
+        db.execute(
+            "INSERT INTO user_questions (target_session_id, question, status, created_at) VALUES ('s', 'newer', 'open', ?)",
+            params![newer],
+        )
+        .unwrap();
+        let retained_user_question_id = db.last_insert_rowid();
+
+        db.execute(
+            "INSERT INTO supervisor_requests (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at) VALUES ('s', 'p', 'question', '{}', ?, 'pending', ?)",
+            params![NO_DEADLINE_ISO, cutoff],
+        )
+        .unwrap();
+        let expired_supervisor_question_id = db.last_insert_rowid();
+        db.execute(
+            "INSERT INTO supervisor_requests (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at) VALUES ('s', 'p', 'question', '{}', ?, 'pending', ?)",
+            params![NO_DEADLINE_ISO, newer],
+        )
+        .unwrap();
+        let retained_supervisor_question_id = db.last_insert_rowid();
+
+        cleanup_expired_messages_at(&db, now_ms).unwrap();
+
+        let user_question_ids = db
+            .prepare("SELECT id FROM user_questions ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let supervisor_question_ids = db
+            .prepare("SELECT id FROM supervisor_requests WHERE kind = 'question' ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        assert_eq!(user_question_ids, vec![retained_user_question_id]);
+        assert_eq!(supervisor_question_ids, vec![retained_supervisor_question_id]);
+        assert!(expired_user_question_id < retained_user_question_id);
+        assert!(expired_supervisor_question_id < retained_supervisor_question_id);
+    }
+}

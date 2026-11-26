@@ -118,6 +118,15 @@ fn sql_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+fn stored_ids(db: &Connection, query: &str) -> Vec<i64> {
+    db.prepare(query)
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
 fn post_native_supervisor_request(path: &str, kind: SupervisorRequestKind, sender: &str) -> i64 {
     let deadline =
         pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + HOUR_MS);
@@ -365,6 +374,58 @@ fn supervisor_question_retention_is_three_days_and_keeps_recent_completed_questi
     assert!(!source_call(&mut ts, "readSupervisorRequest", json!([source_path, recent_id])).is_null());
     assert!(source_call(&mut ts, "readSupervisorRequest", json!([source_path, review_id])).is_null());
     assert!(read_supervisor_request(&source_path, recent_id).unwrap().is_some());
+}
+
+#[test]
+fn frozen_question_retention_deletes_at_the_exact_three_day_cutoff() {
+    let now_ms = pi_js_compat::date::js_now_millis() as i64;
+    let cutoff = pi_coding_agent::utils::iso_time::format_iso_millis(now_ms - QUESTION_RETENTION_MS);
+    let newer = pi_coding_agent::utils::iso_time::format_iso_millis(now_ms - QUESTION_RETENTION_MS + 1);
+    let (_directory, path) = temp_db();
+    let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+
+    let expired_user_id = source_call(
+        &mut ts,
+        "postUserQuestion",
+        json!([path, {"targetSessionId":"s","question":"At cutoff?"}]),
+    )
+    .as_i64()
+    .unwrap();
+    let retained_user_id = source_call(
+        &mut ts,
+        "postUserQuestion",
+        json!([path, {"targetSessionId":"s","question":"One millisecond newer?"}]),
+    )
+    .as_i64()
+    .unwrap();
+    let expired_request_id = post_source_supervisor_request(&mut ts, &path, "question", "expired");
+    let retained_request_id = post_source_supervisor_request(&mut ts, &path, "question", "retained");
+    let update_sql = format!(
+        "UPDATE user_questions SET created_at = CASE id WHEN {expired_user_id} THEN {} WHEN {retained_user_id} THEN {} END; UPDATE supervisor_requests SET created_at = CASE id WHEN {expired_request_id} THEN {} WHEN {retained_request_id} THEN {} END WHERE kind = 'question'",
+        sql_literal(&cutoff),
+        sql_literal(&newer),
+        sql_literal(&cutoff),
+        sql_literal(&newer),
+    );
+    source_exec(&mut ts, &path, &update_sql);
+
+    let cleanup = ts.request(&json!({
+        "id": 7,
+        "steps": [{"op": "retentionAt", "args": [path, now_ms]}]
+    }));
+    assert_eq!(cleanup["output"][0]["ok"], Value::Bool(true), "{cleanup}");
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        stored_ids(&db, "SELECT id FROM user_questions ORDER BY id"),
+        vec![retained_user_id]
+    );
+    assert_eq!(
+        stored_ids(
+            &db,
+            "SELECT id FROM supervisor_requests WHERE kind = 'question' ORDER BY id"
+        ),
+        vec![retained_request_id],
+    );
 }
 
 #[test]

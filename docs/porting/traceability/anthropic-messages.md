@@ -1,6 +1,6 @@
 # Anthropic messages traceability
 
-Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1188 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
+Frozen: `packages/ai/src/api/anthropic-messages.ts` at [source lock](../source-lock.json), 1185 lines. Native: `crates/pi-ai/src/api/anthropic_messages.rs`, SDK request helper `anthropic_sdk.rs`, lazy wrapper `anthropic_messages_lazy.rs`.
 
 ## Whole-module audit (2026-10-25)
 
@@ -32,6 +32,15 @@ VERIFIED: current-pin scenario42 supplies nonempty text/thinking/signature field
 - VERIFIED — a fake-fetch connection failure preserves the deepest cause and code in `errorMessage`.
 - TYPE-ONLY — `unknown` return/cast changes and indexed-access adjustments do not alter Rust runtime behavior.
 - VERIFIED — `differential_anthropic_messages::` passes 7/7 tests with Node v26.11.1; `anthropic_messages::` passes 27 native tests.
+
+## Re-pin e731bb033 — retry hints, tool-result images, and stop errors
+
+- VERIFIED — root tool schemas preserve `$schema` with the existing dialect keys in the pinned request body.
+- VERIFIED — images in errored tool results move after the grouped tool results with a call-identifying caption; the original result keeps the source placeholder. The Anthropic current-source differential covers the full request body.
+- VERIFIED — retry-after milliseconds come from the response header or, when absent, the supported provider error text. The current-source matrix covers both forms.
+- VERIFIED — missing `message_delta.usage` leaves message-start usage intact; `message_delta_without_usage_preserves_message_start_usage` passes.
+- VERIFIED — `sensitive` stop reasons report the pinned error text; `anthropic_source_sensitive_stop_reports_error_text` and `preserves_refusal_and_sensitive_stop_reasons` pass.
+- VERIFIED — `anthropic_messages::` passes 34 tests (27 native behaviors and 7 current-source differentials) after this re-pin.
 
 ## Recorded SDK/runtime gaps
 

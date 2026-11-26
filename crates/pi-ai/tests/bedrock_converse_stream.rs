@@ -399,6 +399,18 @@ async fn uses_bearer_token_and_skip_auth_credentials() {
     );
     assert!(!headers.iter().any(|(name, _)| name == "x-amz-date"));
 
+    let api_key_fetch = ScriptedFetch::new(vec![ScriptedResponse::ok(body.clone(), &[])]);
+    let mut api_key_options = options(api_key_fetch.clone(), env());
+    api_key_options.request.api_key = Some("generic-api-key".into());
+    drain(stream(model(), context(), api_key_options)).await;
+    let headers = &api_key_fetch.requests()[0].headers;
+    assert!(
+        headers
+            .iter()
+            .any(|(name, value)| name == "Authorization" && value == "Bearer generic-api-key")
+    );
+    assert!(!headers.iter().any(|(name, _)| name == "x-amz-date"));
+
     let skip_fetch = ScriptedFetch::new(vec![ScriptedResponse::ok(body, &[])]);
     let mut skip_env = env();
     skip_env.insert("AWS_BEDROCK_SKIP_AUTH".to_owned(), ("1".to_owned()).into());
@@ -543,7 +555,9 @@ async fn surfaces_gateway_bodies_and_stop_reason_errors() {
     assert!(serde_json::to_value(&message).unwrap().get("rawStopReason").is_none());
     assert_eq!(
         message.error_message.as_ref(),
-        Some(&pi_js_compat::js_json::JsString::from("An unknown error occurred"))
+        Some(&pi_js_compat::js_json::JsString::from(
+            "Provider stopped with: guardrail_intervened",
+        ))
     );
 }
 

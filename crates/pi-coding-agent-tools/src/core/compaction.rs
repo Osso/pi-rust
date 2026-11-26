@@ -147,9 +147,11 @@ pub const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = CompactionSettings {
     keep_recent_messages: 20.0,
 };
 
-const GOAL_REMINDER_PREFIXES: [&str; 2] = [
+const GOAL_REMINDER_PREFIXES: [&str; 4] = [
     "Work toward this objective until it is achieved:",
     "Continue working toward this objective until it is achieved:",
+    "Work toward the active goal.",
+    "Continue working toward the active goal.",
 ];
 
 pub fn now_millis() -> i64 {
@@ -731,6 +733,9 @@ pub async fn materialize_compaction_summary(
     )
     .await
     .map_err(|error| CompactionError::new(error.message()))?;
+    if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+        return Ok(MaterializeCompactionSummaryResult::Aborted);
+    }
     read_compaction_materialization_response(&response)
 }
 

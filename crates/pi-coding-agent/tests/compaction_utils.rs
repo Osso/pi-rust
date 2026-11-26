@@ -5,7 +5,7 @@ use pi_ai::types::{
     ThinkingContent, ThinkingTag, ToolCall, ToolResultMessage, ToolResultRole, Usage, UserContent, UserMessage,
     UserRole,
 };
-use pi_coding_agent::core::compaction::serialize_conversation;
+use pi_coding_agent::core::compaction::{serialize_conversation, strip_file_operations};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use serde_json::{Value, json};
@@ -39,6 +39,28 @@ fn assistant(content: Vec<AssistantContent>) -> Message {
         retry_after_ms: None,
         timestamp: 0.0,
     }))
+}
+
+#[test]
+fn strips_only_trailing_file_lists_when_the_summary_body_quotes_the_same_tags() {
+    let body = concat!(
+        "## Goal\n",
+        "Document the summary footer.\n\n",
+        "<read-files>\n",
+        "example.txt\n",
+        "</read-files>\n\n",
+        "## Next Steps\n",
+        "The deadline is Friday."
+    );
+    let summaries = [
+        format!("{body}\n\n<read-files>\nactual.txt\n</read-files>\n\n<modified-files>\nchanged.ts\n</modified-files>"),
+        format!("{body}\n\n<read-files>\nactual.txt\n</read-files>"),
+        format!("{body}\n\n<modified-files>\nchanged.ts\n</modified-files>"),
+    ];
+
+    for summary in summaries {
+        assert_eq!(strip_file_operations(&summary.into()), body);
+    }
 }
 
 #[test]

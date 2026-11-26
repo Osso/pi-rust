@@ -9,10 +9,11 @@ The wrapper adapts extension `ToolDefinition` values to `AgentTool` and caps the
 - [x] With no context factory, preserve missing context. With a factory, pass the base context to preparation and add execution identity without mutating the base object.
 
 ### Result text and spill
-- [x] Join text entries with newlines and ignore image entries. Do not cap results whose details already contain `truncation` or `fullOutputPath`.
+- [x] Join text entries with newlines and ignore image entries while calculating the cap; retain image blocks in capped output. Do not cap results whose details already contain `truncation` or `fullOutputPath`.
 - [x] Check the agent-core hard cap before tail truncation: more than 11,264 UTF-8 bytes or 2,010 lines requires capping. Text above the default tail limit but within this headroom remains unchanged, including a continuation notice.
 - [x] For results above the hard cap, retain the tail, spill the original UTF-8 text, and attach truncation and path details. Partial updates and the final result share one spill path per invocation; separate invocations use separate paths.
-- [x] Preserve lossless text and details behavior, including indexed properties when array details are merged with output metadata.
+- [x] Merge output metadata into absent, null, or object details. Preserve arrays and primitive details exactly as returned by the tool.
+- [x] Ignore progress updates after execution settles; they must not replace the final result or its spill file.
 
 ### Failure behavior
 - [x] A spill write failure returns synchronously through the wrapper callback so a definition can catch it or propagate it.
