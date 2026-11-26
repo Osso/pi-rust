@@ -150,10 +150,14 @@ impl HttpBody for RejectBody {
         Box::pin(async { self.0.take().map(Err) })
     }
 }
-struct RejectBodyFetch(AbortReason);
+struct RejectBodyFetch {
+    reason: AbortReason,
+    calls: AtomicUsize,
+}
 impl Fetch for RejectBodyFetch {
     fn fetch(&self, _: HttpRequest, _: Option<AbortSignal>) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
-        let error = CallbackError::from_rejection(self.0.clone());
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let error = CallbackError::from_rejection(self.reason.clone());
         Box::pin(async move {
             Ok(HttpResponse {
                 status: 200,
@@ -166,23 +170,47 @@ impl Fetch for RejectBodyFetch {
 }
 
 #[tokio::test]
-async fn response_body_rejections_remain_raw_in_the_unretried_public_helper() {
-    let mut source = oracle::TsOracle::spawn(
+async fn response_body_rejections_are_wrapped_without_retry_by_public_ensure() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("pi/models/openrouter.json");
+    let mut source = oracle::TsOracle::spawn_with_environment(
         "model-catalog-cache-oracle.ts",
         "packages/coding-agent/src/core/model-catalog-cache.ts",
+        &[("XDG_CACHE_HOME", directory.path().as_os_str().to_owned())],
     );
+    let now_ms = 1_766_000_000_000_f64;
     for value in [
         JsValue::Null,
         JsValue::Bool(false),
         pi_js_compat::js_json!({"message":"not an Error"}),
     ] {
-        let expected = source.request(&pi_js_compat::js_json!({"operation":"fetch", "inspectError":true,
-            "bodyFailureSpec":{"kind":"value","value":value}}));
+        let expected = source.request(&pi_js_compat::js_json!({
+            "operation":"ensure",
+            "force":true,
+            "now":now_ms,
+            "inspectError":true,
+            "bodyFailureSpec":{"kind":"value","value":value},
+        }));
         assert_eq!(expected["ok"], JsValue::Bool(true));
-        let fetch = RejectBodyFetch(AbortReason::Value(value));
-        let actual = pi_coding_agent::core::model_catalog_cache::fetch_openrouter_catalog(&fetch, None)
+        assert_eq!(expected["output"]["calls"].as_array().unwrap().len(), 1);
+
+        let fetch = Arc::new(RejectBodyFetch {
+            reason: AbortReason::Value(value),
+            calls: AtomicUsize::new(0),
+        });
+        let actual = ModelCatalogCache::default()
+            .ensure_fresh(
+                &path,
+                EnsureModelCatalogOptions {
+                    force: true,
+                    fetch: fetch.clone(),
+                    now: Arc::new(|| now_ms),
+                },
+            )
             .await
             .unwrap_err();
+
+        assert_eq!(fetch.calls.load(Ordering::SeqCst), 1);
         assert_eq!(actual.value(), expected["output"]["error"]);
     }
 }
