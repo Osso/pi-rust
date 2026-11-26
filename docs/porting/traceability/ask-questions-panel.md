@@ -18,6 +18,10 @@ The Rust panel now keeps the active tab visible and truncates the tab bar, submi
 
 GAP (VERIFIED; recorded adversarial-input boundary): `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` stops at frame 4 for a width-0 render of a single-select question containing lone surrogate U+D800. The question-body lines differ; the same history passes when that pathological input is absent. The standing parity rule classifies lone-surrogate behavior beyond existing carriers as a gap. No TUI algorithm was changed.
 
+## e731bb033 line formatting and editor-label re-pin
+
+PARTIAL: the frozen source adds `formatSingleLine` to tab headers, option rows, and submit-summary question text, and truncates `Your answer:` to the render width. Rust now applies ECMAScript whitespace handling before truncation and truncates the editor label. The frozen `panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished_state` exposed the label mismatch at width 4; `panel_single_line_fields_match_frozen_ecmascript_whitespace` adds CRLF/LF, tab, U+FEFF/U+00A0, and U+0085 control coverage. The updated proofs have not run yet. The approved width-zero lone-surrogate gap remains separate.
+
 ## Q18 native checkpoint
 
 Custom answers, submit actions, input events and every rendered row are `JsString`; native Input/keybinding APIs receive original UTF-16. No renderer encodes option/header/question/answer text. `raw_answer_tests::custom_and_multi_select_answers_keep_original_units` covers raw custom answer aggregation. The ten-history/99-frame differential and eight retained histories are 4f9e6f8a4 baseline proof; the current 258073c32 narrow-width differential is separate. The private raw-answer unit is GREEN with the queued formatter unit: `cargo test -j4 -p pi-coding-agent-core --lib core::tools::ask_questions` (2/0, `question-private-raw-units.log`).

@@ -360,6 +360,42 @@ fn panel_history_preserves_exact_colors_utf16_focus_render_requests_and_finished
 }
 
 #[test]
+fn panel_single_line_fields_match_frozen_ecmascript_whitespace() {
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "question-panel-history-oracle.ts",
+        "packages/coding-agent/src/core/tools/ask-questions-panel.ts",
+        &[("COLORTERM", "truecolor".into())],
+    );
+    check_panel_history(
+        &mut oracle,
+        json!({
+            "id":1,
+            "questions":[
+                {
+                    "question":"Which data source?\n  Use local?",
+                    "header":"Data\r\n source",
+                    "options":[
+                        {"label":"SQLite\u{FEFF}\r\n\u{00A0}file\u{0085}z","description":"Local\t \r\n  only"},
+                        {"label":"Remote"}
+                    ]
+                },
+                {
+                    "question":"Where should it run?\n\tFor tests?",
+                    "header":"Execution\n location",
+                    "options":[{"label":"Local"}]
+                }
+            ],
+            "cases":[
+                {"width":80},
+                {"key":"\r","width":80},
+                {"key":"\r","width":80},
+                {"width":80}
+            ]
+        }),
+    );
+}
+
+#[test]
 fn narrow_width_panel_rendering_keeps_active_tab_visible() {
     let mut oracle = oracle::TsOracle::spawn_with_environment(
         "question-panel-history-oracle.ts",

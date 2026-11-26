@@ -21,7 +21,7 @@ VERIFIED: the pinned question response union includes `answer` with exact questi
 
 ## Local-answer cancellation envelope (e731bb033)
 
-PARTIAL: the pinned source adds optional `localAnswers` to `supervisor_cancel`. Rust appends this field to the remote envelope and passes it to the local question store as a `local` answer with empty reasons. Reciprocal producer and ingestion assertions are added to `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` and `supervisor_mail::request_ingestion_persists_routes_created_by_source_and_native_mail`; these updated proofs have not run yet.
+VERIFIED: the pinned source adds optional `localAnswers` to `supervisor_cancel`. Rust appends this field to the remote envelope and passes it to the local question store as a `local` answer with empty reasons. `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` and `supervisor_mail::request_ingestion_persists_routes_created_by_source_and_native_mail` pass within the `supervisor_mail` module's 7/7 focused tests.
 
 ## Frozen-source proof
 

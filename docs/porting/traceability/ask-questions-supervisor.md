@@ -15,4 +15,6 @@ VERIFIED at the previous pin: `cargo test -p pi-coding-agent-tools ask_questions
 
 VERIFIED at the previous pin: frozen source tests passed 8/8 and 18/18. The TypeScript checkout remains unchanged. Rust storage now records escalation, user answers, revisions, and local withdrawal answers; its proof is pending. `request_evaluation.rs` still needs the cli-ext change to send escalated rows to the asker.
 
-UNVERIFIED: strict Clippy and post-commit cargo check remain for the final gate.
+VERIFIED (e731bb033 Rust): `repin_control_question_requests` passes 3/3, `repin_control_requests` 8/8, `supervisor_mail` 7/7, local-answer withdrawal 1/1, and tools `ask_questions` 6/6. Touched storage/tools/agent Clippy and cargo check pass.
+
+CROSS-LANE GAP: the Rust Supervisor reply dispatcher and Supervisor-session panel still require `Completed` instead of `Escalated`, and model-produced answers still lack `answeredBy: supervisor`; cli-ext owns these changes.
