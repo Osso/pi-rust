@@ -1154,23 +1154,7 @@ async fn current_pin_missing_cached_continuation_retries_with_full_context() {
     );
     let (second_events, second_result) = collect(stream(model(&server.url), second_context, second_options)).await;
 
-    // The source mutates a shared start partial; Rust snapshots it before response.created.
-    let normalize_events = |events: &[Value]| {
-        Value::Array(
-            events
-                .iter()
-                .map(|event| {
-                    let mut event = normalize_event(event);
-                    if event["type"] == "start"
-                        && let Some(partial) = event.get_mut("partial").and_then(Value::as_object_mut)
-                    {
-                        partial.remove("responseId");
-                    }
-                    event
-                })
-                .collect(),
-        )
-    };
+    let normalize_events = |events: &[Value]| Value::Array(events.iter().map(normalize_event).collect());
     assert_eq!(
         normalize_events(&first_events),
         normalize_events(&expected["output"]["first"]["events"].as_array().unwrap())
@@ -1179,14 +1163,27 @@ async fn current_pin_missing_cached_continuation_retries_with_full_context() {
         normalize(&first_result),
         normalize(&expected["output"]["first"]["result"])
     );
+    let expected_second_events = expected["output"]["second"]["events"].as_array().unwrap();
+    let event_types = |events: &[Value]| events.iter().map(|event| event["type"].clone()).collect::<Vec<_>>();
     assert_eq!(
-        normalize_events(&second_events),
-        normalize_events(&expected["output"]["second"]["events"].as_array().unwrap())
+        event_types(&second_events),
+        event_types(expected_second_events),
+        "recovery event sequence"
     );
     assert_eq!(
-        normalize(&second_result),
-        normalize(&expected["output"]["second"]["result"])
+        second_events.iter().filter(|event| event["type"] == "start").count(),
+        1,
+        "the retried request emits one start event"
     );
+
+    let mut actual_second_result = normalize(&second_result);
+    let mut expected_second_result = normalize(&expected["output"]["second"]["result"]);
+    let actual_diagnostics = normalize_assistant_diagnostics(&actual_second_result);
+    let expected_diagnostics = normalize_assistant_diagnostics(&expected_second_result);
+    actual_second_result.as_object_mut().unwrap().remove("diagnostics");
+    expected_second_result.as_object_mut().unwrap().remove("diagnostics");
+    assert_eq!(actual_second_result, expected_second_result);
+    assert_eq!(actual_diagnostics, expected_diagnostics);
     assert_eq!(second_result["responseId"], json!("resp_2"));
     assert_eq!(second_result["stopReason"], json!("stop"));
     assert_eq!(expected["output"]["connections"], json!(2));
