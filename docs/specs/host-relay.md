@@ -14,11 +14,11 @@ Host relay moves runtime-mailbox and shared-channel records between Pi hosts ove
 
 - [x] Outbound canonical mailbox rows remain pending during outages. Per-peer sequence assignment is persistent and atomic. Retry selects the smallest assigned sequence until a matching ACK or creation-age expiry. ACK deletes only the matching serialized payload, host, and sequence.
 - [x] Inbound mail strips relay routing fields, adds the peer as `senderHost`, and commits the mailbox row and high-water mark atomically. Replays and deleted messages do not resurrect. Expired mail advances the cursor without enqueue or notification.
-- [ ] Inspection requests advance the cursor before replying and never enter or wake the inspected session's runtime mailbox. Fresh requests receive the bounded description; expired requests receive no reply.
-- [ ] `supervisor_inspect_names:` requests resolve only the requested session names and return a names-only inspection reply from `pi-session-name-lookup`. The reply uses system mail and the `supervisor_inspect_names_reply:` message-ID prefix.
-- [ ] `user_question_answer:` messages update the matching stored question, advance the inbound cursor, and do not enter the runtime mailbox. Replays do not replace the saved answer. An answer for an unknown question is logged and dropped while the cursor advances.
+- [x] Inspection requests advance the cursor before replying and never enter or wake the inspected session's runtime mailbox. Fresh requests receive the bounded description; expired requests receive no reply.
+- [x] `supervisor_inspect_names:` requests resolve only the requested session names and return a names-only inspection reply from `pi-session-name-lookup`. The reply uses system mail and the `supervisor_inspect_names_reply:` message-ID prefix.
+- [x] `user_question_answer:` messages update the matching stored question, advance the inbound cursor, and do not enter the runtime mailbox. Replays do not replace the saved answer. An answer for an unknown question is logged and dropped while the cursor advances.
 - [x] For other non-system, non-reply mail, a missing live recipient listener causes a not-running system notice to the sender. System and reply mail do not create notices; the excerpt uses the first 120 UTF-16 units.
-- [ ] A not-running notice's store reference includes both the peer and the incoming mailbox session path, so equal message IDs from different sender sessions remain distinct.
+- [x] A not-running notice's store reference includes both the peer and the incoming mailbox session path, so equal message IDs from different sender sessions remain distinct.
 
 ### Shared channels
 
@@ -55,10 +55,11 @@ Host relay moves runtime-mailbox and shared-channel records between Pi hosts ove
 - `crates/pi-coding-agent/tests/host_relay.rs` — SSH launch and reconnect behavior.
 - `crates/pi-coding-agent/tests/host_relay_resident.rs` — resident identity and lifecycle.
 - `crates/pi-coding-agent/tests/supervisor_inspect_session.rs` — remote inspection request and reply handling.
+- `crates/pi-coding-agent/tests/supervisor_mail.rs` — inspection-answer callback and persisted reply behavior.
 
 ## Known gaps (current cycle)
 
-- [ ] Finish and verify the `e731bb033` store delta: expired inspection handling, names-only inspection replies, remote question-answer import, and sender-specific not-running notice references.
+None.
 
 ## Out of scope
 
