@@ -7,7 +7,12 @@ async function captureStatus(source: string, units: number[]): Promise<unknown> 
 	const raw = String.fromCharCode(...units);
 	let requests = 0;
 	const callbacks: string[] = [];
-	const ui = { requestComponentRender: () => { requests++; return false; } };
+	const ui = {
+		requestComponentRender: () => {
+			requests++;
+			return false;
+		},
+	};
 	const colorMessage = (text: string): string => {
 		callbacks.push(text);
 		return `[${text}]`;
