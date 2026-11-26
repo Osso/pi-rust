@@ -24,7 +24,7 @@ Frozen commit `54f22777b` chooses the first available numbered filename when an 
 
 ## Re-pin e731bb033: failed import cleanup (2026-11-26)
 
-VERIFIED (pinned source): after copying an import, `importFromJsonl` removes the destination with force when cwd validation fails and the resolved source/destination paths differ, then rethrows the original validation error. This prevents a failed import from changing the next collision name. Rust now removes that copy before returning the cwd error; a cleanup failure is propagated with Node-style `unlink` context, while `NotFound` matches `force`. `failed_import_with_missing_cwd_removes_copy_and_allows_retry` has been added; execution pending.
+VERIFIED (pinned source): after copying an import, `importFromJsonl` removes the destination with force when cwd validation fails and the resolved source/destination paths differ, then rethrows the original validation error. This prevents a failed import from changing the next collision name. Rust now removes that copy before returning the cwd error; a cleanup failure is propagated with Node-style `unlink` context, while `NotFound` matches `force`. VERIFIED (2026-11-26): `failed_import_with_missing_cwd_removes_copy_and_allows_retry` passes 1/1 at `/tmp/pi-rust-repin3/core-modes/import-missing-cwd-c80763db7.log`; it proves the source remains, the failed destination is absent, the current session stays active, and retry creates only `moved.jsonl`.
 
 ## Pinned interrupted-run continuation (2026-11-23)
 

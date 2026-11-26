@@ -12,7 +12,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] Preserve queued steering and follow-up messages across cwd relocation, keeping each message in its original queue. `relocation_preserves_queued_steering_and_follow_up_messages` passes 1/1 (2026-11-26).
 - [x] Missing import paths retain `SessionImportFileNotFoundError` name, message and `filePath` through the existing callback carrier. Interactive recovery checks the retained error type, not its message prefix; a later ordinary factory failure with similar text remains fatal.
 - [x] Import basename collisions preserve the existing session file and write the imported session to the next free `-N` filename.
-- [ ] If the imported session's cwd is invalid and no override is supplied, remove the failed destination copy before returning the error; preserve the source and allow a retry with a valid cwd override (regression added; execution pending).
+- [x] If the imported session's cwd is invalid and no override is supplied, remove the failed destination copy before returning the error; preserve the source and allow a retry with a valid cwd override. `failed_import_with_missing_cwd_removes_copy_and_allows_retry` passes 1/1 (2026-11-26).
 - [x] Serialize all lifecycle transitions in frozen FIFO order, release after failure, and release prepared relocation before continuing the replacement session.
 - [x] Invoke before-invalidate, before-process-restart and rebind hooks at their frozen boundaries; interactive mode uses that authority instead of partial session adoption.
 - [x] Match reload, working-directory recovery, archived resume/trust propagation, restart cleanup and creation/teardown side effects.
@@ -46,7 +46,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agent_session_runtime.rs` — real runtime lifecycle and replacement behavior, including queued-message preservation across relocation and failed-import cleanup/retry.
+- `crates/pi-coding-agent/tests/agent_session_runtime.rs` — real runtime lifecycle and replacement behavior, including queued-message preservation across relocation and `failed_import_with_missing_cwd_removes_copy_and_allows_retry` (1/1, 2026-11-26).
 - `core::agent_session::reload_active_tool_tests::reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` — ordered default-name restoration and `None` versus `Some([])`.
 - `ui_tests::resume_open_elsewhere_error_is_returned_before_current_session_teardown`, the focused interactive `resume_` tests, and `suite_session_1::repin_storage_control_eligibility` — typed open-elsewhere refusal before teardown; both focused filters pass 4/4 (2026-11-26).
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs` — isolated physical-cwd deletion and relocation behavior.
