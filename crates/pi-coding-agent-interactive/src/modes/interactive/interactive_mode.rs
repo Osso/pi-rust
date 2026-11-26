@@ -10768,7 +10768,7 @@ impl InteractiveMode {
                 *mode.active_session_selector.borrow_mut() = None;
                 tokio::task::spawn_local(async move {
                     if let Err(error) = mode.handle_resume_session(&path, None).await {
-                        mode.show_error(error.message());
+                        mode.show_error(&error.message);
                     }
                 });
             });
