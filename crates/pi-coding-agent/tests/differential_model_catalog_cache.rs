@@ -292,7 +292,13 @@ async fn retryable_http_requests_stop_on_success_or_after_three_attempts() {
         &[("XDG_CACHE_HOME", dir.path().as_os_str().to_owned())],
     );
     let payload = json!({"data":[{"id":"q15-retry","supported_parameters":["tools"]}]});
-    for statuses in [vec![503, 500, 200], vec![429, 200], vec![503, 503, 503], vec![400]] {
+    for statuses in [
+        vec![503, 500, 200],
+        vec![429, 200],
+        vec![408, 200],
+        vec![503, 503, 503],
+        vec![400],
+    ] {
         let expected = oracle.request(&json!({"operation":"ensure","force":true,"now":1766000000000.0,"payload":payload,"statuses":statuses,"inspectError":true}));
         if path.exists() {
             std::fs::remove_file(&path).unwrap();
@@ -318,7 +324,16 @@ async fn retryable_http_requests_stop_on_success_or_after_three_attempts() {
             output["calls"].as_array().unwrap().len()
         );
         match actual {
-            Ok(result) => assert_eq!(serde_json::to_value(result).unwrap(), output["result"]),
+            Ok(result) => {
+                assert_eq!(serde_json::to_value(result).unwrap(), output["result"]);
+                let cached: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                assert!(
+                    cached["models"]
+                        .as_array()
+                        .is_some_and(|models| models.iter().any(|model| model["id"] == "q15-retry")),
+                    "successful retry must persist the recovered catalog"
+                );
+            }
             Err(error) => assert_eq!(error.value().to_serde().unwrap(), output["error"]),
         }
         if path.exists() {
