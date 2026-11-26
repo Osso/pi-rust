@@ -82,6 +82,8 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
     std::fs::create_dir(temp.path().join("build")).expect("ignored build dir");
     std::fs::write(temp.path().join("build/out.ts"), "needle\n").expect("ignored build output");
     std::fs::write(temp.path().join("top.ts"), "needle\n").expect("top-level glob");
+    std::fs::create_dir(temp.path().join("#notes")).expect("hash-prefixed directory");
+    std::fs::write(temp.path().join("#notes/kept.ts"), "needle\n").expect("hash-prefixed glob match");
     let git_root = temp.path().join("git-root");
     std::fs::create_dir_all(git_root.join(".git")).expect("git marker");
     std::fs::create_dir_all(git_root.join("src/deep")).expect("git source dirs");
@@ -121,6 +123,8 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
         json!({"pattern": "needle", "path": "invalid-utf8.txt"}),
         json!({"pattern": "needle", "path": "omitted.txt"}),
         json!({"pattern": "needle", "glob": "./src/*.ts"}),
+        json!({"pattern": "needle", "glob": "#notes/*.ts"}),
+        json!({"pattern": "needle", "glob": "./#notes/*.ts"}),
         json!({"pattern": "needle", "glob": "!./src/**"}),
         json!({"pattern": "needle", "glob": "*.ts"}),
         json!({"pattern": "needle", "glob": "src/*.ts"}),
