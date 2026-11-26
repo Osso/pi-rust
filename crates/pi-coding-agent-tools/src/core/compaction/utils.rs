@@ -139,75 +139,29 @@ fn retain_recent_paths(paths: Vec<JsString>) -> Vec<JsString> {
 
 /// Remove the trailing file-operation suffix before carrying a summary forward.
 pub fn strip_file_operations(summary: &JsString) -> JsString {
-    find_file_operation_suffix_start(summary)
-        .map(|start| summary.slice(0, start))
-        .unwrap_or_else(|| summary.clone())
+    let mut stripped = summary.clone();
+    for (opening, closing) in [
+        (MODIFIED_FILES_OPEN, MODIFIED_FILES_CLOSE),
+        (READ_FILES_OPEN, READ_FILES_CLOSE),
+    ] {
+        if !stripped.ends_with(closing) {
+            continue;
+        }
+        if let Some(start) = last_index_of(&stripped, &JsString::from(opening)) {
+            stripped = stripped.slice(0, start);
+        }
+    }
+    stripped
 }
 
-#[derive(Clone, Copy)]
-enum FileOperationSection {
-    Read,
-    Modified,
-}
-
-fn find_file_operation_suffix_start(summary: &JsString) -> Option<usize> {
-    let read_open = JsString::from(READ_FILES_OPEN);
-    let modified_open = JsString::from(MODIFIED_FILES_OPEN);
+fn last_index_of(value: &JsString, search: &JsString) -> Option<usize> {
+    let mut last = None;
     let mut search_from = 0;
-
-    loop {
-        let read_start = summary.find_from(read_open.clone(), search_from);
-        let modified_start = summary.find_from(modified_open.clone(), search_from);
-        let (start, section) = match (read_start, modified_start) {
-            (None, None) => return None,
-            (Some(start), None) => (start, FileOperationSection::Read),
-            (None, Some(start)) => (start, FileOperationSection::Modified),
-            (Some(read), Some(modified)) if read <= modified => (read, FileOperationSection::Read),
-            (Some(_), Some(modified)) => (modified, FileOperationSection::Modified),
-        };
-        let suffix_matches = match section {
-            FileOperationSection::Read => read_section_matches_suffix(summary, start + read_open.len()),
-            FileOperationSection::Modified => {
-                closing_section_reaches_end(summary, start + modified_open.len(), MODIFIED_FILES_CLOSE)
-            }
-        };
-        if suffix_matches {
-            return Some(start);
-        }
-        search_from = start + 1;
+    while let Some(index) = value.find_from(search.clone(), search_from) {
+        last = Some(index);
+        search_from = index + 1;
     }
-}
-
-fn read_section_matches_suffix(summary: &JsString, content_start: usize) -> bool {
-    let read_close = JsString::from(READ_FILES_CLOSE);
-    let modified_open = JsString::from(MODIFIED_FILES_OPEN);
-    let mut search_from = content_start;
-
-    while let Some(read_end) = summary.find_from(read_close.clone(), search_from) {
-        let after_read = read_end + read_close.len();
-        if after_read == summary.len() {
-            return true;
-        }
-        if summary.find_from(modified_open.clone(), after_read) == Some(after_read)
-            && closing_section_reaches_end(summary, after_read + modified_open.len(), MODIFIED_FILES_CLOSE)
-        {
-            return true;
-        }
-        search_from = read_end + 1;
-    }
-    false
-}
-
-fn closing_section_reaches_end(summary: &JsString, content_start: usize, closing: &str) -> bool {
-    let closing = JsString::from(closing);
-    let mut search_from = content_start;
-    while let Some(end) = summary.find_from(closing.clone(), search_from) {
-        if end + closing.len() == summary.len() {
-            return true;
-        }
-        search_from = end + 1;
-    }
-    false
+    last
 }
 
 /// Serialize LLM messages to text for coding-agent summarization prompts.

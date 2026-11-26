@@ -1,13 +1,13 @@
 # Coding-agent truncation
 
-Port `packages/coding-agent/src/core/tools/truncate.ts` at immutable `258073c32`. This tool contract is distinct from [agent-core truncation](truncation.md).
+Port `packages/coding-agent/src/core/tools/truncate.ts` at immutable `258073c32`, including re-pin changes through `e731bb033`. This tool contract is distinct from [agent-core truncation](truncation.md).
 
 ## What it must do
 
 ### Head and tail limits
 - [x] Preserve UTF-16 content through the source Buffer encoding/decoding boundaries and return complete truncation metadata.
 - [x] Count lines without a final LF. Exclude that LF from the byte-fit check, but keep it in returned content and byte counts when the content fits.
-- [x] For nonnegative integer limits, preserve source limit precedence, whole-line selection, oversized-line handling, and UTF-8 suffix decoding.
+- [x] For nonnegative integer limits, preserve source limit precedence, whole-line selection, oversized-line handling, and UTF-8 suffix decoding. If an overlong line precedes only blank lines, retain its byte-limited suffix when room remains.
 
 ### Single-line truncation
 - [x] Compare UTF-16 length, then truncate at the requested integer boundary without retaining a high surrogate that would split a valid pair; append `... [truncated]`.

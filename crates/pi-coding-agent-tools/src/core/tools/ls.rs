@@ -366,8 +366,9 @@ async fn run_rtk_ls(cwd: &JsString, path: &JsString, signal: Option<&AbortSignal
     let stdout = decode_bounded_rtk_output(capture.output.stdout);
     let stderr = decode_bounded_rtk_output(capture.output.stderr);
     let message = match capture.stopped {
-        Some(CaptureStop::StdoutLimit) => "stdout maxBuffer length exceeded".into(),
-        Some(CaptureStop::StderrLimit) => "stderr maxBuffer length exceeded".into(),
+        Some(CaptureStop::StdoutLimit | CaptureStop::StderrLimit) => {
+            return Ok(retain_complete_rtk_lines(stdout));
+        }
         Some(CaptureStop::Aborted) => "The operation was aborted".into(),
         None if capture.output.status == Some(0) => return Ok(stdout),
         None => js_format!("Command failed: rtk ls {}\n{}", path, stderr),
@@ -430,6 +431,12 @@ fn decode_bounded_rtk_output(bytes: Vec<u8>) -> String {
         end -= 1;
     }
     output.truncate(end);
+    output
+}
+
+fn retain_complete_rtk_lines(mut output: String) -> String {
+    let complete_output_end = output.rfind('\n').map_or(0, |index| index + 1);
+    output.truncate(complete_output_end);
     output
 }
 

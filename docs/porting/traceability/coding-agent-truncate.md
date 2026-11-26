@@ -13,6 +13,10 @@ Rust: `pi_coding_agent::core::tools::truncate`. Content/result text uses JsStrin
 - INFERRED: An empty head input with negative limits can reach the new missing-first-line throw. This is the same approved typed-domain gap; no Rust API widening is required.
 - Source behavior commits include `d2f10115e` (final LF), `2c3554c8c` (surrogate boundary), and `4a4c7c200` (shared `sliceHead` use, including compaction).
 
+## Re-pin delta: `258073c32` → `e731bb033`
+
+- Source commit `4aaeca666` retains a suffix of an overlong line before trailing blank lines when the remaining byte budget is positive. `coding_agent_truncate::tail_keeps_an_overlong_line_when_only_blank_lines_follow` asserts exact content and metadata.
+
 | Capability | Implementation | Current-pin proof / remaining gap |
 |---|---|---|
 | Head/tail no-truncation and whole-line selection | Retain original UTF-16; Node byte counts determine limits | VERIFIED: `differential_coding_agent_truncate` compares 1,729 current-pin cases for nonnegative integer limits; focused tests prove full final-LF content and metadata |

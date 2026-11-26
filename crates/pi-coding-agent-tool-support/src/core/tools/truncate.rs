@@ -150,7 +150,7 @@ struct TailSelection {
 }
 
 fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSelection {
-    let mut output = Vec::new();
+    let mut output: Vec<JsString> = Vec::new();
     let mut output_bytes = 0;
     let mut truncated_by = TruncatedBy::Lines;
     let mut last_line_partial = false;
@@ -159,12 +159,17 @@ fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSel
         if !within_limit {
             break;
         }
-        let line_bytes = encode_node_utf8(line).len() + usize::from(!output.is_empty());
+        let line_byte_count = encode_node_utf8(line).len();
+        let separator_bytes = usize::from(!output.is_empty());
+        let line_bytes = line_byte_count + separator_bytes;
         if (output_bytes + line_bytes) as f64 > options.max_bytes {
             truncated_by = TruncatedBy::Bytes;
-            if output.is_empty() {
-                let partial = truncate_string_to_bytes_from_end(line, options.max_bytes);
-                output_bytes = encode_node_utf8(&partial).len();
+            let remaining_bytes = options.max_bytes - output_bytes as f64 - separator_bytes as f64;
+            let only_blank_lines_follow = !line.trim().is_empty() && output.iter().all(|after| after.trim().is_empty());
+            if output.is_empty() || (only_blank_lines_follow && remaining_bytes > 0.0) {
+                let partial = truncate_string_to_bytes_from_end(line, remaining_bytes);
+                let partial_bytes = encode_node_utf8(&partial).len();
+                output_bytes += line_bytes - line_byte_count + partial_bytes;
                 output.push(partial);
                 last_line_partial = true;
             }

@@ -346,6 +346,33 @@ pub fn node_resolve(base: impl Into<JsString>, tail: impl Into<JsString>) -> Res
     })
 }
 
+/// Replaces a home-directory prefix only when `path` is the home directory or a descendant.
+pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> JsString {
+    if home_dir.is_empty() || !node_is_absolute(path) {
+        return path.clone();
+    }
+
+    let normalized_home = node_normalize(home_dir);
+    let normalized_path = node_normalize(path);
+    let home_parts: Vec<_> = normalized_home.split('/').filter(|part| !part.is_empty()).collect();
+    let path_parts: Vec<_> = normalized_path.split('/').filter(|part| !part.is_empty()).collect();
+    let common = home_parts
+        .iter()
+        .zip(&path_parts)
+        .take_while(|(home, path)| home == path)
+        .count();
+    if common != home_parts.len() {
+        return path.clone();
+    }
+
+    let relative = JsString::join(path_parts.into_iter().skip(common), "/");
+    if relative.is_empty() {
+        "~".into()
+    } else {
+        JsString::from("~/") + relative
+    }
+}
+
 pub fn relative_path(from: impl Into<JsString>, to: impl Into<JsString>) -> Result<JsString, PathError> {
     let from = node_resolve("", from)?;
     let to = node_resolve("", to)?;

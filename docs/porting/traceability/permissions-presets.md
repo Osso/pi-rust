@@ -18,6 +18,10 @@ Authority: complete 70-line module at pinned revision `258073c32`. Rust: `crates
 
 `findApprovalPreset` now throws an explicit error when its typed union is violated. Rust's `ApprovalPresetName` enum cannot represent that invalid input, so no runtime change is needed. The frozen catalog and raw UTF-16 membership tests pass 2/2.
 
+## Re-pin 258073c32 → e731bb033
+
+VERIFIED: `SANDBOX_PROFILES[1].label` is now `Workspace Write`; the former `Default/` prefix is removed. `permissions::keeps_approval_presets_distinct_from_sandbox_profiles` checks the serialized catalog.
+
 ## Reference/consumer audit
 
 Frozen consumers: settings-manager.ts:544 reads the found preset policy; approval-selector.ts reads the array for labels, index lookup, length and selection; sandbox-selector.ts maps profile records to fresh label/profile options. None mutate returned records or catalogs. Native records remain immutable; no mutation-through-returned-reference behavior is needed under the general owned-value approval.

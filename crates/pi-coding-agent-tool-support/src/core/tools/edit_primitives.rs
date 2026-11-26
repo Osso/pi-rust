@@ -59,6 +59,7 @@ pub struct AffectedLineGroup {
     pub start_line: usize,
     pub end_line: usize,
     pub edited_content: JsString,
+    pub preserves_final_ending: bool,
 }
 
 /// A direct-module result record from edit application.
@@ -717,10 +718,18 @@ fn apply_replacement_group(
         .map(|matched| matched.replacement.clone())
         .collect::<Vec<_>>();
     let edited_content = apply_replacements(content.slice(start, end), &replacements, start);
+    let preserves_final_ending = group.replacements.iter().all(|matched| {
+        matched
+            .replacement
+            .match_index
+            .checked_add(matched.replacement.match_length)
+            .is_some_and(|match_end| match_end < end)
+    });
     Ok(AffectedLineGroup {
         start_line: group.start_line,
         end_line: group.end_line,
         edited_content,
+        preserves_final_ending,
     })
 }
 
@@ -832,7 +841,7 @@ pub fn restore_original_line_endings(
             ));
         };
         chunks.extend(unchanged.iter().cloned());
-        chunks.extend(restore_edited_group(&original, &original_lines, &base_lines, group)?);
+        chunks.push(restore_edited_group(&original, &original_lines, &base_lines, group)?);
         original_line_index = group.end_line;
     }
     let Some(remaining) = original_lines.get(original_line_index..) else {
@@ -874,7 +883,7 @@ fn restore_edited_group(
     original_lines: &[JsString],
     base_lines: &[JsString],
     group: &AffectedLineGroup,
-) -> Result<Vec<JsString>, EditError> {
+) -> Result<JsString, EditError> {
     let base_group = lines_in_range(base_lines, group.start_line, group.end_line)?;
     let edited_lines = split_lines_with_endings(&group.edited_content);
     let (prefix, suffix) = count_unchanged_edges(base_group, &edited_lines);
@@ -897,7 +906,25 @@ fn restore_edited_group(
             .iter()
             .cloned(),
     );
-    Ok(chunks)
+    let restored = join_line_pieces(&chunks);
+    Ok(preserve_group_final_ending(restored, original_lines, group))
+}
+
+fn preserve_group_final_ending(restored: JsString, original_lines: &[JsString], group: &AffectedLineGroup) -> JsString {
+    if !group.preserves_final_ending {
+        return restored;
+    }
+    let original_ending = group
+        .end_line
+        .checked_sub(1)
+        .and_then(|index| original_lines.get(index))
+        .map(|line| ending_of(Some(line)))
+        .unwrap_or_default();
+    let restored_ending = ending_of(Some(&restored));
+    if restored_ending.is_empty() || original_ending.is_empty() {
+        return restored;
+    }
+    restored.slice(0, restored.len() - restored_ending.len()) + original_ending
 }
 
 fn lines_in_range(lines: &[JsString], start: usize, end: usize) -> Result<&[JsString], EditError> {
@@ -1058,19 +1085,17 @@ fn replace_trailing_lf(line: &JsString, ending: &JsString) -> JsString {
 }
 
 fn join_line_pieces(pieces: &[JsString]) -> JsString {
-    let mut result = JsString::default();
+    let mut joined = Vec::with_capacity(pieces.len().saturating_mul(2));
     let mut ends_with_cr = false;
-    for piece in pieces {
+    for piece in pieces.iter().filter(|piece| !piece.is_empty()) {
         let starts_with_lf = piece.units().first() == Some(&LINE_FEED);
         if ends_with_cr && starts_with_lf {
-            result.push_str("\n");
+            joined.push(JsString::from("\n"));
         }
-        result.push_str(piece.clone());
-        if !piece.is_empty() {
-            ends_with_cr = piece.units().last() == Some(&CARRIAGE_RETURN);
-        }
+        joined.push(piece.clone());
+        ends_with_cr = piece.units().last() == Some(&CARRIAGE_RETURN);
     }
-    result
+    JsString::join(joined, "")
 }
 
 /// Generates a standard unified patch with file headers only.

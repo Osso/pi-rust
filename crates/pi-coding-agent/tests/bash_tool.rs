@@ -12,6 +12,7 @@ use pi_coding_agent::core::tools::truncate::DEFAULT_MAX_BYTES;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use std::process::Command;
 
 fn execute(tool: &BashTool, params: JsValue) -> Result<AgentToolResult, JsString> {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
@@ -257,23 +258,118 @@ fn timeout_and_abort_errors_include_the_full_output_path() {
 }
 
 #[test]
-fn shows_a_retained_trailing_blank_line_instead_of_the_empty_output_marker() {
+fn shows_an_overlong_line_before_a_retained_trailing_blank_line() {
     let temp = tempfile::tempdir().expect("temp dir");
+    let original = format!("{}\n\n", "x".repeat(DEFAULT_MAX_BYTES + 1));
     let tool = BashTool::with_options(
         temp.path().to_str().expect("utf-8 test path"),
         BashToolOptions {
             operations: Some(Arc::new(ScriptedOperations {
                 lines: 0,
                 error: None,
-                bytes: Some(format!("{}\n\n", "x".repeat(DEFAULT_MAX_BYTES + 1)).into_bytes()),
+                bytes: Some(original.as_bytes().to_vec()),
             })),
             ..Default::default()
         },
     );
     let result = execute(&tool, json!({"command": "blank-tail"})).expect("bash result");
     let output = text(&result);
-    assert!(output.starts_with("\n\n[Showing lines 2-2 of 2"), "{output:?}");
-    assert!(!output.contains("(no output)"), "{output:?}");
+    let details = result.details.as_ref().expect("truncation details");
+    let full_output_path = details["fullOutputPath"]
+        .as_string()
+        .expect("full output path")
+        .to_utf8()
+        .expect("utf-8 output path");
+    let spilled = std::fs::read(&full_output_path).expect("spilled output");
+    std::fs::remove_file(&full_output_path).expect("remove spill file");
+
+    let expected = JsString::from(format!(
+        "{}\n\n\n[Showing last 10.0KB of line 1. Full output: {full_output_path}]",
+        "x".repeat(DEFAULT_MAX_BYTES - 1)
+    ));
+    assert_eq!(output, expected);
+    assert_eq!(spilled.as_slice(), original.as_bytes());
+    assert_eq!(details["truncation"]["totalLines"], json!(2));
+    assert_eq!(details["truncation"]["outputLines"], json!(2));
+    assert_eq!(details["truncation"]["outputBytes"], json!(DEFAULT_MAX_BYTES));
+    assert_eq!(details["truncation"]["lastLinePartial"], json!(true));
+}
+
+#[test]
+fn returns_the_truncated_tail_when_full_output_cannot_be_saved() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let missing_directory = temp.path().join("missing");
+    let child = Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--ignored",
+            "--exact",
+            "bash_tool::spill_open_error_child",
+            "--nocapture",
+        ])
+        .env("TMPDIR", missing_directory)
+        .env("PI_BASH_SPILL_FAILURE_CHILD", "1")
+        .output()
+        .expect("run isolated Bash tool child");
+    assert!(
+        child.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    let frame = stdout
+        .lines()
+        .find(|line| line.contains("\"event\":\"bash-spill-failure\""))
+        .expect("Bash spill result frame");
+    let result: serde_json::Value = serde_json::from_str(frame).expect("Bash spill result JSON");
+    let text = result["text"].as_str().expect("Bash result text");
+    assert!(text.contains("last line"), "{text}");
+    assert!(
+        text.contains("Could not save the full output: ENOENT: no such file or directory, open"),
+        "{text}"
+    );
+    assert!(!text.contains("Full output:"), "{text}");
+    assert_eq!(result["hasFullOutputPath"], serde_json::Value::Bool(false));
+}
+
+#[test]
+#[ignore = "isolated Bash output spill open failure"]
+fn spill_open_error_child() {
+    if std::env::var_os("PI_BASH_SPILL_FAILURE_CHILD").is_none() {
+        return;
+    }
+
+    const EARLIER_LINE_COUNT: usize = 3000;
+    let output = (0..EARLIER_LINE_COUNT)
+        .map(|line| format!("line {line}\n"))
+        .collect::<String>()
+        + "last line\n";
+    let tool = BashTool::with_options(
+        "/repo",
+        BashToolOptions {
+            operations: Some(Arc::new(ScriptedOperations {
+                lines: 0,
+                error: None,
+                bytes: Some(output.into_bytes()),
+            })),
+            ..Default::default()
+        },
+    );
+    let result = execute(&tool, json!({"command": "spill-failure"})).expect("Bash result");
+    let rendered = text(&result).to_utf8().expect("Bash output is valid UTF-8");
+    let has_full_output_path = result
+        .details
+        .as_ref()
+        .is_some_and(|details| details.get("fullOutputPath").is_some());
+    println!(
+        "{}",
+        serde_json::json!({
+            "event": "bash-spill-failure",
+            "text": rendered,
+            "hasFullOutputPath": has_full_output_path,
+        })
+    );
 }
 
 #[test]

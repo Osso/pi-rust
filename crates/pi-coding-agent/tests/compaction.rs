@@ -521,6 +521,8 @@ fn excludes_goal_reminders_but_preserves_other_extension_messages() {
         builder.message(&extension_user(
             "Continue working toward this objective until it is achieved: fix compaction",
         )),
+        builder.message(&extension_user("Continue working toward the active goal.")),
+        builder.message(&default_assistant("continuing")),
         builder.message(&default_assistant(&"x".repeat(40_000))),
     ];
 
@@ -535,8 +537,10 @@ fn excludes_goal_reminders_but_preserves_other_extension_messages() {
     messages.extend(preparation.turn_prefix_messages.clone());
     let text = message_text(&messages);
     assert!(text.contains("Extension context that must remain"));
+    assert!(text.contains("continuing"));
     assert!(!text.contains("Work toward this objective until it is achieved:"));
     assert!(!text.contains("Continue working toward this objective until it is achieved:"));
+    assert!(!text.contains("Continue working toward the active goal."));
 }
 
 #[test]

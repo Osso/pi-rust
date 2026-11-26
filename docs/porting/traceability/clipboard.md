@@ -1,6 +1,6 @@
 # clipboard.ts
 
-Frozen `packages/coding-agent/src/utils/clipboard.ts`,258073c32,145lines. The `4f9e6f8a4..258073c32` delta detaches X11 writers with a five-second lifecycle timeout and detaches wl-copy. Native `utils/clipboard.rs` and the shared child-process spawn helper. [Contract](../../specs/clipboard.md).
+Frozen `packages/coding-agent/src/utils/clipboard.ts`, `e731bb033` (re-pin from `258073c32`),145lines. Native `utils/clipboard.rs` and the shared child-process spawn helper. [Contract](../../specs/clipboard.md).
 
 | Source symbols / branches | Native mapping / proof scope |
 |---|---|
@@ -9,8 +9,14 @@ Frozen `packages/coding-agent/src/utils/clipboard.ts`,258073c32,145lines. The `4
 | isRemoteSession:43–45 | three truthy env fields; empty strings remain false; native/tool successes still emit OSC52 remotely |
 | copyToClipboard:56–145 | Linux skips native; nonLinux native success/error and local/remote ordering; injected addon boundary and OS-platform seam, not copy-method replacement |
 | execSync dispatch:85–114 | pbcopy/clip/Termux and Wayland/X11 environment truthiness; shared sync input/stdio timeout authority for synchronous commands |
-| which/spawn/stdin/unref:110–123 | preflight no explicit timeout; wl-copy uses a separate process group and independent stdin write/end task, no wait/status/timeout; stdin errors deliberately ignored; original asynchronous ENOENT/EACCES deferred to shared uncaught authority |
+| which/wl-copy:110–114 | preflight, then detached `wl-copy -t text/plain` through the five-second writer helper; wait for exit status; writer failure permits X11 fallback |
 | final OSC52/failure:137–145 | exact payload/terminator, copied-or-OSC result, original failure message; stdout Error fields remain uncaught |
+
+## Re-pin delta: report wl-copy failures
+
+VERIFIED (e731bb033 diff, commits `8dbbb1204` and `5f10b2716`): Wayland copy passes `-t text/plain` and waits for the detached writer's result. Spawn, write, timeout, and nonzero-exit failures permit the existing X11 fallback when `DISPLAY` is available; the old fire-and-forget path is removed.
+
+VERIFIED (behavioral proof): `cargo test -p pi-coding-agent --test clipboard` passes 11 tests, including exact wl-copy MIME argv/stdin and fallback after nonzero exit. No dependency was added.
 
 ## Re-pin proof at 258073c32
 
@@ -40,7 +46,7 @@ Frozen module has no readClipboardText/readWaylandClipboardText exports or helpe
 
 Delete five old-only read tests (native text, empty/unavailable text, Wayland preference, empty Wayland no fallback, missing Wayland native fallback). Replace the legacy test asserting nonzero wl-copy falls back to X11 with the opposite frozen-derived assertion, backed by the actual-source differential; no other assertion is loosened. Legacy Wayland fixture keeps its runtime alive until its unref helper starts, without making copy await the process.
 
-**DISCREPANCY:** frozen marks copied immediately even if wl-copy later exits nonzero, or emits an unhandled asynchronous spawn failure after successful which. Reproduce literally; never convert those failures to synchronous X11 fallback. Frozen stdin.on(error) ignores all stdin errors, despite its comment naming EPIPE specifically.
+**Historical 258073c32 discrepancy (superseded at e731bb033):** the earlier pin marked wl-copy successful before exit. The new pin waits for the helper result and allows X11 fallback on failure. The source still ignores stdin errors within that helper; its process result determines success.
 
 ## Explicit boundaries
 

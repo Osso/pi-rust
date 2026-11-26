@@ -11,13 +11,17 @@ Rust mapping: `crates/pi-coding-agent-tools/src/core/compaction/utils.rs`, share
 | Track paths by last use; `write` and `edit` share `modified`. | `FileOperations`, `touch_path`, `extract_file_ops_from_message` use insertion-ordered sets. | `differential_serialize_conversation_and_file_lists` checks repeated reads, repeated writes, and source order. |
 | Carry `readFiles` and `modifiedFiles` from built-in summaries, skip hook summaries, and apply `String` to stored values. | `add_summary_file_ops` runs for prior compactions and branch summaries. | `differential_summary_file_details_skip_hooks_and_stringify_paths`; `differential_prepare_branch_entries`. |
 | Keep at most 100 recent paths per output list; modified paths are not also read-only. | `compute_file_lists` and `retain_recent_paths`. | `compaction::carries_branch_summary_files_into_compaction_and_keeps_a_newer_read_under_the_cap`; `compaction::retains_recent_file_operations_carried_from_a_compaction` checks both lists, the cap, and a reread moving to newest. |
-| Strip the trailing file-operation suffix before reusing a previous summary. | `strip_file_operations` finds the earliest source-compatible suffix start in UTF-16 text. | `differential_strip_file_operations` compares ordinary, repeated, absent, and non-suffix cases with the frozen helper; `compaction_generation::carries_previous_summary_when_split_turn_has_no_history` checks the caller output. |
+| Strip only the trailing `modified-files`, then `read-files`, blocks before reusing a previous summary; earlier matching tags stay in the body. | `strip_file_operations` checks each closing suffix and removes the last matching opening block in UTF-16 text. | `compaction_utils::strips_only_trailing_file_lists_when_the_summary_body_quotes_the_same_tags`; `differential_strip_file_operations`; `compaction_generation::carries_previous_summary_when_split_turn_has_no_history`. |
 | Truncate JSON tool arguments at 1,000 UTF-16 units and result text at 2,000, without splitting a surrogate pair. | `truncate_summary_head` is passed to the shared serializer for both argument and result paths. Handoff passes its own truncation policy. | `differential_serialize_conversation_and_file_lists` includes both cut-at-surrogate boundaries; existing `compaction_utils` tests cover ASCII truncation and full-output paths. |
 | Use a distinct failure reason for a `length` stop; otherwise use the provider error message or fallback. | `summarization_failure_reason`, used by compaction and branch-summary generation. | `branch_summarization::rejects_branch_summaries_stopped_at_the_token_cap`; `compaction_generation::reports_summarization_failures_with_provider_detail`. |
 
 ## Shared serializer boundary
 
 VERIFIED: the frozen coding-agent helper now uses `sliceHead` for both tool arguments and tool results. Rust uses the same pair-safe `truncate_summary_head` function for those paths. The shared serializer accepts an explicit tool-result truncation policy so the separate handoff example keeps its existing code-unit behavior.
+
+## Re-pin 258073c32 → e731bb033
+
+VERIFIED: the Rust helper now follows the pin's reverse-order, last-opening logic. A summary that quotes `<read-files>` in its body keeps that text when the real footer is removed; read-only, modified-only, and combined footers are covered by `strips_only_trailing_file_lists_when_the_summary_body_quotes_the_same_tags`.
 
 ## Proof status
 

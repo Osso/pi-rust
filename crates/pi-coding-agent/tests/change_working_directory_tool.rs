@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::extensions::{ExtensionContext, ExtensionRunner, HandlerError, RelocateCallback};
-use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager};
+use pi_coding_agent::core::session_manager::{
+    NewSessionOptions, SessionManager, SetMetadataControlDbPathOptions, read_session_header,
+};
 use pi_coding_agent::core::tools::change_working_directory::ChangeWorkingDirectoryTool;
 use pi_js_compat::js_json::{JsString, JsValue};
 use pi_js_compat::{js_json, js_json as json};
@@ -106,6 +108,13 @@ impl Fixture {
     }
 
     async fn unbound_context(&self) -> (ExtensionRunner, ExtensionContext) {
+        self.unbound_context_with_control_db(None).await
+    }
+
+    async fn unbound_context_with_control_db(
+        &self,
+        control_db_path: Option<&JsString>,
+    ) -> (ExtensionRunner, ExtensionContext) {
         let current_path = self
             .current
             .get_session_file()
@@ -113,13 +122,25 @@ impl Fixture {
             .to_owned();
         let reader = SessionManager::open(&current_path, Some(&JsString::from(self.session_dir.as_str())), None)
             .expect("reopen current session");
-        crate::tool_context::TestContextBuilder::new(&self.root_cwd, Arc::new(Mutex::new(reader)))
-            .build()
-            .await
+        let builder = crate::tool_context::TestContextBuilder::new(&self.root_cwd, Arc::new(Mutex::new(reader)));
+        let builder = if let Some(control_db_path) = control_db_path {
+            builder.control_db_path(control_db_path.clone())
+        } else {
+            builder
+        };
+        builder.build().await
     }
 
     async fn context(&self, relocate: Option<Arc<RelocateRecorder>>) -> (ExtensionRunner, ExtensionContext) {
-        let (mut runner, _) = self.unbound_context().await;
+        self.context_with_control_db(relocate, None).await
+    }
+
+    async fn context_with_control_db(
+        &self,
+        relocate: Option<Arc<RelocateRecorder>>,
+        control_db_path: Option<&JsString>,
+    ) -> (ExtensionRunner, ExtensionContext) {
+        let (mut runner, _) = self.unbound_context_with_control_db(control_db_path).await;
         let prepare = relocate.map(relocate_callback).unwrap_or_else(|| {
             Arc::new(|_target: &JsString| {
                 Box::pin(async { Ok(()) }) as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
@@ -279,6 +300,58 @@ async fn resolves_a_session_id_to_its_recorded_cwd() {
         fixture.current.get_session_file().expect("current file"),
         &target_session_file
     );
+}
+
+#[tokio::test]
+async fn uses_current_control_metadata_cwd_before_the_initial_session_header() {
+    let fixture = Fixture::new();
+    let header_cwd = fixture.temp_dir.path().join("initial-cwd");
+    let metadata_cwd = fixture.temp_dir.path().join("relocated-cwd");
+    std::fs::create_dir_all(&header_cwd).expect("initial cwd");
+    std::fs::create_dir_all(&metadata_cwd).expect("metadata cwd");
+    let target = fixture.target_session(
+        header_cwd.to_str().expect("utf-8 path"),
+        "019f8def-1111-7000-8000-000000000002",
+    );
+    let target_path = target.get_session_file().expect("target session file").clone();
+    let control_db_path: JsString = fixture
+        .temp_dir
+        .path()
+        .join("control.sqlite")
+        .to_str()
+        .expect("utf-8 db path")
+        .into();
+    let mut target = target;
+    target
+        .set_metadata_control_db_path(
+            Some(&control_db_path),
+            SetMetadataControlDbPathOptions {
+                cwd_override: Some(metadata_cwd.to_str().expect("utf-8 path").into()),
+                ..Default::default()
+            },
+        )
+        .expect("persist current cwd metadata");
+    let recorder = Arc::new(RelocateRecorder::default());
+    let (runner, context) = fixture
+        .context_with_control_db(Some(Arc::clone(&recorder)), Some(&control_db_path))
+        .await;
+
+    let result = execute(context, json!({ "id": target.get_session_id() }))
+        .await
+        .expect("change cwd from current metadata");
+    runner
+        .deliver_tool_result_relocation("change-cwd")
+        .await
+        .expect("deliver relocation");
+
+    let expected_cwd = JsString::from(metadata_cwd.to_str().expect("utf-8 path"));
+    assert_eq!(
+        read_session_header(&target_path).and_then(|header| header.cwd().cloned()),
+        Some(JsString::from(header_cwd.to_str().expect("utf-8 path")))
+    );
+    assert_eq!(result.details.as_ref().expect("details")["cwd"], json!(expected_cwd));
+    assert_eq!(recorder.calls.lock().expect("calls").as_slice(), &[expected_cwd]);
+    assert_eq!(target.get_session_file(), Some(&target_path));
 }
 
 #[tokio::test]

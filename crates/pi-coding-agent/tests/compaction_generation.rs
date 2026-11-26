@@ -14,7 +14,7 @@ use pi_ai::types::{
 use pi_coding_agent::core::compaction::{
     CompactionPreparation, CompactionSettings, CompactionSourceType, CompactionSummaryOptions, GenerateSummaryOptions,
     MaterializeCompactionSummaryOptions, MaterializeCompactionSummaryResult, compact, generate_summary,
-    materialize_compaction_summary,
+    materialize_compaction_summary, summarization_retry::retry_transient_summarization,
 };
 use pi_coding_agent::core::session_manager::CompactionEntry;
 use serde_json::{Value, json};
@@ -247,6 +247,41 @@ async fn materialization_reports_aborted_responses() {
     assert_eq!(result, MaterializeCompactionSummaryResult::Aborted);
 }
 
+#[tokio::test(start_paused = true)]
+async fn materialization_reports_cancellation_when_abort_arrives_during_retry_wait() {
+    let controller = Arc::new(AbortController::new());
+    let abort_controller = Arc::clone(&controller);
+    let abort_task = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        abort_controller.abort(None);
+    });
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![response(StopReason::Error, "", Some(CONNECTION_RESET_MESSAGE))],
+    );
+
+    let result = materialize_compaction_summary(
+        &compaction_entry(Some(native_context())),
+        &model(),
+        &MaterializeCompactionSummaryOptions {
+            reserve_tokens: 16_384.0,
+            api_key: None,
+            headers: None,
+            env: None,
+            signal: Some(controller.signal()),
+            stream_fn: Some(&stream_fn),
+            session_id: None,
+        },
+    )
+    .await
+    .expect("cancellation during retry wait is not a materialization error");
+    abort_task.await.expect("abort timer completes");
+
+    assert_eq!(result, MaterializeCompactionSummaryResult::Aborted);
+    assert_eq!(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), 1);
+}
+
 #[tokio::test]
 async fn materialization_requires_a_native_checkpoint() {
     let error = materialize_compaction_summary(
@@ -406,6 +441,36 @@ async fn uses_the_update_prompt_with_a_previous_summary_and_custom_focus() {
             .prompt
             .ends_with("\n\nAdditional compaction focus requested by the user:\nfocus")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn honors_provider_retry_after_for_transient_summary_failures() {
+    let mut delayed = response(StopReason::Error, "", Some(CONNECTION_RESET_MESSAGE));
+    delayed.retry_after_ms = Some(30_000.0);
+    let responses = Arc::new(Mutex::new(vec![delayed, response(StopReason::Stop, "recovered", None)]));
+    let request_times = Arc::new(Mutex::new(Vec::new()));
+    let request_responses = Arc::clone(&responses);
+    let request_times_for_call = Arc::clone(&request_times);
+    let request = move || {
+        request_times_for_call
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(tokio::time::Instant::now());
+        let response = request_responses
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(0);
+        async move { Ok(response) }
+    };
+
+    let result = retry_transient_summarization(request, None)
+        .await
+        .expect("the retry returns its successful response");
+
+    assert_eq!(result.stop_reason, StopReason::Stop);
+    let request_times = request_times.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(request_times.len(), 2);
+    assert!(request_times[1].duration_since(request_times[0]) >= std::time::Duration::from_secs(30));
 }
 
 #[tokio::test(start_paused = true)]

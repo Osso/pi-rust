@@ -1,6 +1,6 @@
 # Ls tool
 
-Match `coding-agent/src/core/tools/ls.ts` at immutable `258073c32`. [Traceability](../porting/traceability/ls.md).
+Match `coding-agent/src/core/tools/ls.ts` across source pins `258073c32..e731bb033`. [Traceability](../porting/traceability/ls.md).
 
 ## Numeric limits
 - [x] Declare `minimum: 1` in the limit schema. At execution, apply JavaScript `Math.max(1, Math.floor(limit ?? 500))` semantics to both filesystem and RTK paths.
@@ -8,6 +8,7 @@ Match `coding-agent/src/core/tools/ls.ts` at immutable `258073c32`. [Traceabilit
 - [x] RTK listing applies `Array.slice` using the normalized limit; its entry-limit flag compares line count to that same normalized value.
 - [x] Use the normalized limit in details and notice text, including its doubled value. JSON wire serializes non-finite numbers as null.
 - [x] Use the shared [slice-index authority](js-slice-index.md) for RTK slicing.
+- [x] If RTK reaches Node's `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, keep captured stdout through its last complete line and apply the normal entry and byte limits instead of returning a maxBuffer error.
 
 ## Rendering
 - [x] Reuse the prior Text component in each call/result slot; update its text without stale output.
@@ -26,6 +27,6 @@ Match `coding-agent/src/core/tools/ls.ts` at immutable `258073c32`. [Traceabilit
 ## Proof
 VERIFIED: `suite_tools` `ls_tool::` filter passes 9/9 tests, including the schema minimum, fractional flooring, and dangling-entry limit notice cases. `differential_ls_numbers` passes17 injected-operation cases and17 fake-RTK cases; exact traces prove fractional limits floor consistently and filesystem limit checks occur after candidate stat. `differential_ls_filesystem` passes8 real-filesystem boundary cases.
 
-VERIFIED: `differential_ls_rtk_io::rtk_process_outputs_and_bounded_capture` passes; renderer16-frame and abort9-history differentials retain the built-in state/lifetime proof. Strict touched-crate Clippy and `cargo fmt --all -- --check` pass. Final gate logs and revisions live in the tools3 ledger.
+VERIFIED: `differential_ls_rtk_io` passes 2/2, including `rtk_process_outputs_and_bounded_capture` and `rtk_overflow_discards_unterminated_output_and_terminates_the_child`; current-pin cases cover the 120-entry capture limit, stdout/stderr overflow, and child termination. Renderer16-frame and abort9-history differentials retain the built-in state/lifetime proof. Strict touched-crate Clippy, `cargo check`, and `cargo fmt --all -- --check` pass. Final gate logs and revisions live in the core-tools ledger.
 
 No new dependency or numeric deviation.

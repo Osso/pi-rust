@@ -47,12 +47,38 @@ pub const READ_TOOL_SYSTEM_PROMPT_CONTRIBUTION: super::ToolSystemPromptContribut
 /// Optional byte-range operation, borrowing the operation provider and path for the request.
 pub type ReadRange<'a> = Box<dyn Fn(&'a JsString, f64, f64) -> BoxFuture<'a, io::Result<Vec<u8>>> + Send + Sync + 'a>;
 
+/// Reader returned by an optional stream operation.
+pub trait ReadStreamReader: tokio::io::AsyncRead + Unpin + Send {
+    /// Release the stream after selection; custom streams may override this to report close failures.
+    fn close<'a>(self: Box<Self>) -> BoxFuture<'a, io::Result<()>>
+    where
+        Self: 'a,
+    {
+        Box::pin(async move {
+            drop(self);
+            Ok(())
+        })
+    }
+}
+
+/// Optional async byte stream used for bounded reads of oversized text files.
+pub type ReadStream<'a> = BoxFuture<'a, io::Result<Box<dyn ReadStreamReader + 'a>>>;
+
 /// File access used by [`ReadTool`]. Override to delegate reads to a remote system.
 pub trait ReadOperations: Send + Sync {
     fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Vec<u8>>>;
 
     /// Optional `[start, end)` byte reader; absence selects a full-file read.
     fn read_range(&self) -> Option<ReadRange<'_>> {
+        None
+    }
+
+    /// Optional stream reader for oversized text files.
+    fn create_read_stream<'a>(
+        &'a self,
+        _absolute_path: &'a JsString,
+        _signal: Option<AbortSignal>,
+    ) -> Option<ReadStream<'a>> {
         None
     }
 
@@ -100,6 +126,35 @@ impl ReadOperations for LocalReadOperations {
         }))
     }
 
+    fn create_read_stream<'a>(
+        &'a self,
+        absolute_path: &'a JsString,
+        _signal: Option<AbortSignal>,
+    ) -> Option<ReadStream<'a>> {
+        let path = absolute_path.clone();
+        Some(Box::pin(async move {
+            super::node_fs::validate_node_path(&path)?;
+            let file = tokio::fs::File::open(&encode_node_utf8(&path))
+                .await
+                .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "open", &path)))?;
+            let metadata = match file.metadata().await {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    let error = node_fs_error(&error, "stat", &path);
+                    close_local_file(file).await?;
+                    return Err(super::node_fs::operation_error(error));
+                }
+            };
+            let length = if metadata.is_file() && metadata.len() > 0 {
+                metadata.len()
+            } else {
+                u64::MAX
+            };
+            let reader = tokio::io::AsyncReadExt::take(file, length);
+            Ok(Box::new(NodeReadStream { reader, path }) as Box<dyn ReadStreamReader>)
+        }))
+    }
+
     fn stat<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Option<f64>>> {
         Box::pin(async move {
             super::node_fs::validate_node_path(absolute_path)?;
@@ -126,6 +181,41 @@ impl ReadOperations for LocalReadOperations {
                 .await
                 .map_err(|error| super::node_fs::operation_error(error.message))
         })
+    }
+}
+
+async fn close_local_file(file: tokio::fs::File) -> io::Result<()> {
+    let descriptor = std::os::fd::IntoRawFd::into_raw_fd(file.into_std().await);
+    nix::unistd::close(descriptor)
+        .map_err(io::Error::from)
+        .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "close", &JsString::default())))
+}
+
+struct NodeReadStream {
+    reader: tokio::io::Take<tokio::fs::File>,
+    path: JsString,
+}
+
+impl tokio::io::AsyncRead for NodeReadStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let this = self.get_mut();
+        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut this.reader), context, buffer)
+            .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "read", &this.path)))
+    }
+}
+
+impl ReadStreamReader for NodeReadStream {
+    fn close<'a>(self: Box<Self>) -> BoxFuture<'a, io::Result<()>>
+    where
+        Self: 'a,
+    {
+        let NodeReadStream { reader, .. } = *self;
+        let file = reader.into_inner();
+        Box::pin(async move { close_local_file(file).await })
     }
 }
 
@@ -283,7 +373,7 @@ async fn execute_read(
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
     check_aborted(signal.as_ref())?;
 
-    let (content, details) = read_content(tool, &input, &absolute_path, context).await?;
+    let (content, details) = read_content(tool, &input, &absolute_path, signal.as_ref(), context).await?;
     check_aborted(signal.as_ref())?;
     Ok(AgentToolResult {
         content,
@@ -297,6 +387,7 @@ async fn read_content(
     tool: &ReadTool,
     input: &ReadInput,
     absolute_path: &JsString,
+    signal: Option<&AbortSignal>,
     context: Option<crate::core::extensions::types::ExtensionContext>,
 ) -> Result<(Vec<TextOrImageContent>, Option<Value>), ToolError> {
     let operations = tool.operations.as_ref();
@@ -323,7 +414,7 @@ async fn read_content(
             )
             .await
         }
-        None => read_text(operations, absolute_path, input).await,
+        None => read_text(operations, absolute_path, input, signal).await,
     }
 }
 
@@ -441,35 +532,99 @@ struct ReadBuffer {
     bytes: Vec<u8>,
     file_stat: Option<f64>,
     range_limited: bool,
+    stream_selection: Option<super::read_stream::StreamReadSelection>,
 }
 
-async fn read_text_buffer(
-    operations: &dyn ReadOperations,
-    absolute_path: &JsString,
+async fn read_text_buffer<'a>(
+    operations: &'a dyn ReadOperations,
+    absolute_path: &'a JsString,
     input: &ReadInput,
+    signal: Option<&AbortSignal>,
 ) -> Result<ReadBuffer, ToolError> {
     let file_stat = operations
         .stat(absolute_path)
         .await
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
-    let range_read = operations
-        .read_range()
-        .filter(|_| can_use_head_range_read(file_stat, input.offset, input.limit));
-    let range_limited = range_read.is_some();
-    let bytes = if let Some(range_read) = range_read {
-        range_read(absolute_path, 0.0, (DEFAULT_MAX_BYTES + 1) as f64)
-            .await
-            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
+    let range_read = operations.read_range();
+    let has_range_read = range_read.is_some();
+    let range_read =
+        range_read.filter(|_| can_use_head_range_read(file_stat, has_range_read, input.offset, input.limit));
+    if let Some(range_read) = range_read {
+        return read_head_range(absolute_path, file_stat, range_read).await;
+    }
+
+    let stream = if can_use_stream_read(file_stat, has_range_read, input.offset, input.limit) {
+        operations.create_read_stream(absolute_path, signal.cloned())
     } else {
-        operations
-            .read_file(absolute_path)
-            .await
-            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
+        None
     };
+    if let Some(stream) = stream {
+        return read_stream_buffer(stream, file_stat, input, signal).await;
+    }
+
+    read_full_file(operations, absolute_path, file_stat).await
+}
+
+async fn read_head_range<'a>(
+    absolute_path: &'a JsString,
+    file_stat: Option<f64>,
+    range_read: ReadRange<'a>,
+) -> Result<ReadBuffer, ToolError> {
+    let bytes = range_read(absolute_path, 0.0, (DEFAULT_MAX_BYTES + 1) as f64)
+        .await
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
     Ok(ReadBuffer {
         bytes,
         file_stat,
-        range_limited,
+        range_limited: true,
+        stream_selection: None,
+    })
+}
+
+async fn read_stream_buffer(
+    stream: ReadStream<'_>,
+    file_stat: Option<f64>,
+    input: &ReadInput,
+    signal: Option<&AbortSignal>,
+) -> Result<ReadBuffer, ToolError> {
+    let mut reader = stream
+        .await
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    let selection_result = super::read_stream::select_lines_from_stream(
+        reader.as_mut(),
+        super::read_stream::stream_start_line(input.offset),
+        input.limit.map(|limit| limit as usize),
+        signal,
+    )
+    .await;
+    reader
+        .close()
+        .await
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    let selection =
+        selection_result.map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    Ok(ReadBuffer {
+        bytes: Vec::new(),
+        file_stat,
+        range_limited: false,
+        stream_selection: Some(selection),
+    })
+}
+
+async fn read_full_file(
+    operations: &dyn ReadOperations,
+    absolute_path: &JsString,
+    file_stat: Option<f64>,
+) -> Result<ReadBuffer, ToolError> {
+    let bytes = operations
+        .read_file(absolute_path)
+        .await
+        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+    Ok(ReadBuffer {
+        bytes,
+        file_stat,
+        range_limited: false,
+        stream_selection: None,
     })
 }
 
@@ -524,8 +679,13 @@ async fn read_text(
     operations: &dyn ReadOperations,
     absolute_path: &JsString,
     input: &ReadInput,
+    signal: Option<&AbortSignal>,
 ) -> Result<(Vec<TextOrImageContent>, Option<Value>), ToolError> {
-    let buffer = read_text_buffer(operations, absolute_path, input).await?;
+    let buffer = read_text_buffer(operations, absolute_path, input, signal).await?;
+    if let Some(selection) = buffer.stream_selection {
+        let (output_text, details) = render_stream_read_output(input, absolute_path, &selection)?;
+        return Ok((vec![TextOrImageContent::Text(TextContent::new(output_text))], details));
+    }
     let text_content = String::from_utf8_lossy(&buffer.bytes);
     let lines = split_read_lines(
         &text_content,
@@ -555,7 +715,15 @@ async fn read_text(
     Ok((vec![TextOrImageContent::Text(TextContent::new(output_text))], details))
 }
 
-fn can_use_head_range_read(file_stat: Option<f64>, offset: Option<f64>, limit: Option<f64>) -> bool {
+fn can_use_head_range_read(
+    file_stat: Option<f64>,
+    has_range_read: bool,
+    offset: Option<f64>,
+    limit: Option<f64>,
+) -> bool {
+    if !has_range_read {
+        return false;
+    }
     let Some(size) = file_stat else {
         return false;
     };
@@ -566,6 +734,17 @@ fn can_use_head_range_read(file_stat: Option<f64>, offset: Option<f64>, limit: O
         return false;
     }
     limit.is_none_or(|limit| limit > DEFAULT_MAX_LINES as f64)
+}
+
+fn can_use_stream_read(file_stat: Option<f64>, has_range_read: bool, offset: Option<f64>, limit: Option<f64>) -> bool {
+    let is_oversized = file_stat.is_some_and(|size| size > DEFAULT_MAX_BYTES as f64);
+    if !is_oversized {
+        return false;
+    }
+    if can_use_head_range_read(file_stat, has_range_read, offset, limit) {
+        return false;
+    }
+    super::read_stream::can_stream_range(offset, limit)
 }
 
 struct ReadSelection {
@@ -763,6 +942,99 @@ fn render_limited_read(input: &ReadRenderInput<'_>) -> (JsString, Option<Value>)
     let next = pi_js_compat::number::js_number_to_string(input.selection.end_line + 1.0);
     let output = JsString::from(input.selection.content.as_str())
         + format!("\n\n[{remaining} more lines in file. Use offset={next} to continue.]");
+    (output, None)
+}
+
+fn render_stream_read_output(
+    input: &ReadInput,
+    absolute_path: &JsString,
+    selection: &super::read_stream::StreamReadSelection,
+) -> Result<(JsString, Option<Value>), ToolError> {
+    let (_, start_line_display) = read_start_line(input, selection.total_file_lines)?;
+    if selection.truncation.first_line_exceeds_limit {
+        return Ok(render_stream_oversized_line(
+            absolute_path,
+            selection,
+            start_line_display,
+        ));
+    }
+    if selection.truncation.truncated {
+        return Ok(render_stream_truncated_page(selection, start_line_display));
+    }
+    if input.limit.is_some() && selection.end_line < selection.total_file_lines {
+        return Ok(render_stream_limited_page(selection));
+    }
+    Ok((JsString::from(selection.selected_content.as_str()), None))
+}
+
+fn render_stream_oversized_line(
+    absolute_path: &JsString,
+    selection: &super::read_stream::StreamReadSelection,
+    start_line_display: f64,
+) -> (JsString, Option<Value>) {
+    let line_number = pi_js_compat::number::js_number_to_string(start_line_display);
+    let output = js_format!(
+        "[Line {} is {}, exceeds {} limit. Use bash: sed -n '{}p' {} | head -c {}]",
+        line_number,
+        format_size(selection.first_line_bytes as f64),
+        format_size(DEFAULT_MAX_BYTES as f64),
+        line_number,
+        shell_path(absolute_path),
+        DEFAULT_MAX_BYTES,
+    );
+    (
+        output,
+        Some(truncation_details(&selection.truncation, false, None, None)),
+    )
+}
+
+fn render_stream_truncated_page(
+    selection: &super::read_stream::StreamReadSelection,
+    start_line_display: f64,
+) -> (JsString, Option<Value>) {
+    let truncation = &selection.truncation;
+    let end_line_display = start_line_display + truncation.output_lines as f64 - 1.0;
+    let start = pi_js_compat::number::js_number_to_string(start_line_display);
+    let end = pi_js_compat::number::js_number_to_string(end_line_display);
+    let next_offset = pi_js_compat::number::js_number_to_string(end_line_display + 1.0);
+    let notice = stream_truncation_notice(selection, &start, &end, &next_offset);
+    (
+        truncation.content.clone() + notice,
+        Some(truncation_details(truncation, false, None, None)),
+    )
+}
+
+fn stream_truncation_notice(
+    selection: &super::read_stream::StreamReadSelection,
+    start: &str,
+    end: &str,
+    next_offset: &str,
+) -> JsString {
+    if selection.truncation.truncated_by == Some(TruncatedBy::Lines) {
+        js_format!(
+            "\n\n[Showing lines {}-{} of {}. Use offset={} to continue.]",
+            start,
+            end,
+            selection.total_file_lines,
+            next_offset,
+        )
+    } else {
+        js_format!(
+            "\n\n[Showing lines {}-{} of {} ({} limit). Use offset={} to continue.]",
+            start,
+            end,
+            selection.total_file_lines,
+            format_size(DEFAULT_MAX_BYTES as f64),
+            next_offset,
+        )
+    }
+}
+
+fn render_stream_limited_page(selection: &super::read_stream::StreamReadSelection) -> (JsString, Option<Value>) {
+    let remaining = selection.total_file_lines - selection.end_line;
+    let next_offset = selection.end_line.saturating_add(1);
+    let output = JsString::from(selection.selected_content.as_str())
+        + format!("\n\n[{remaining} more lines in file. Use offset={next_offset} to continue.]");
     (output, None)
 }
 

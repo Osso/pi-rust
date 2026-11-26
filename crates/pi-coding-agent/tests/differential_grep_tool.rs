@@ -65,6 +65,7 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
     std::fs::write(temp.path().join("crlf.txt"), "before\r\nneedle\r\nlast\r\n").expect("CRLF");
     std::fs::write(temp.path().join("overlap.txt"), "needle line\nother\nneedle again\n").expect("overlap");
     std::fs::write(temp.path().join("trailing.txt"), "match a\nmatch b\nx\nmatch c\n").expect("trailing context");
+    std::fs::write(temp.path().join("context.txt"), "needle one\nneedle two\n").expect("trailing-context-only match");
     std::fs::write(temp.path().join("exact-limit.txt"), "match one\nother\nmatch two\n").expect("exact limit");
     std::fs::write(
         temp.path().join("omitted.txt"),
@@ -82,6 +83,8 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
     std::fs::create_dir(temp.path().join("build")).expect("ignored build dir");
     std::fs::write(temp.path().join("build/out.ts"), "needle\n").expect("ignored build output");
     std::fs::write(temp.path().join("top.ts"), "needle\n").expect("top-level glob");
+    std::fs::create_dir(temp.path().join("#notes")).expect("hash-prefixed directory");
+    std::fs::write(temp.path().join("#notes/kept.ts"), "needle\n").expect("hash-prefixed glob match");
     let git_root = temp.path().join("git-root");
     std::fs::create_dir_all(git_root.join(".git")).expect("git marker");
     std::fs::create_dir_all(git_root.join("src/deep")).expect("git source dirs");
@@ -98,7 +101,14 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
     std::fs::create_dir(temp.path().join("..cfg")).expect("dot-dot-prefixed dir");
     std::fs::write(temp.path().join("..cfg/x.txt"), "needle\n").expect("dot-dot-prefixed file");
 
-    let cases = vec![
+    #[cfg(unix)]
+    {
+        let backslash_root = temp.path().join("backslash-root");
+        std::fs::create_dir_all(backslash_root.join("src")).expect("backslash source directory");
+        std::fs::write(backslash_root.join("src").join("a\\b.ts"), "needle\n").expect("backslash filename");
+    }
+
+    let mut cases = vec![
         json!({"pattern": "hidden-match"}),
         json!({"pattern": "ignored-match"}),
         json!({"pattern": "beta-match", "glob": "*.md"}),
@@ -115,12 +125,15 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
         json!({"pattern": "alpha-match", "path": "a.txt", "limit": 1.9, "context": 1}),
         json!({"pattern": "match", "path": "exact-limit.txt", "limit": 2}),
         json!({"pattern": "match", "path": "trailing.txt", "limit": 1, "context": 1}),
+        json!({"pattern": "needle", "path": "context.txt", "limit": 1, "context": 1}),
         json!({"pattern": "needle", "path": "overlap.txt", "context": 1}),
         json!({"pattern": "needle", "path": "bare-cr.txt", "context": 1}),
         json!({"pattern": "needle", "path": "crlf.txt", "context": 1}),
         json!({"pattern": "needle", "path": "invalid-utf8.txt"}),
         json!({"pattern": "needle", "path": "omitted.txt"}),
         json!({"pattern": "needle", "glob": "./src/*.ts"}),
+        json!({"pattern": "needle", "glob": "#notes/*.ts"}),
+        json!({"pattern": "needle", "glob": "./#notes/*.ts"}),
         json!({"pattern": "needle", "glob": "!./src/**"}),
         json!({"pattern": "needle", "glob": "*.ts"}),
         json!({"pattern": "needle", "glob": "src/*.ts"}),
@@ -137,6 +150,11 @@ fn coding_agent_grep_tool_matches_the_pinned_typescript_source() {
         json!({"pattern": "needle", "path": "git-root", "glob": "!./*.txt"}),
         json!({"pattern": "needle", "path": "..cfg"}),
     ];
+    #[cfg(unix)]
+    cases.extend([
+        json!({"pattern": "needle", "path": "backslash-root"}),
+        json!({"pattern": "needle", "path": "backslash-root", "glob": "src/*.ts"}),
+    ]);
 
     let mut oracle = oracle::TsOracle::spawn(
         "coding-agent-grep-tool-oracle.ts",
