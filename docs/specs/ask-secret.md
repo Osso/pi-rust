@@ -7,7 +7,7 @@ Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pi
 - [x] Accept exactly one of path/label or record/fields; validate strings and browser field types with frozen messages.
 - [x] Require an interactive TUI; mask file secrets and password fields, preserve field order, and return no secret values.
 - [x] Provision browser credentials with `--fields-json` and a JSON values array on stdin.
-- [ ] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start.
+- [x] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start.
 - [x] Save file secrets with a trailing newline, owner-only directories/files, sync-before-rename and temporary-file cleanup. Reject symlink/non-regular destinations.
 - [x] Match cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename.
 
@@ -26,7 +26,7 @@ Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pi
 
 ## Known gaps (current cycle)
 
-Current-pin tool/UI/file matrices and default-process proofs pass. The missing-executable case needs an updated current-pin source/native proof.
+None. The current frozen-source and native missing-executable test passes.
 
 ## Out of scope
 

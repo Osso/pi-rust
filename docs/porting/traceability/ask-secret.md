@@ -44,10 +44,10 @@ JSON representation `{}`; comparisons remain exact.
 Final runtime logs: `/tmp/triage-final-suite_extensions-ask-secret.log` and
 `/tmp/triage-final-ask_secret_process-ask-secret.log`. The earlier process
 `red2` log proves SIGKILL drift; `triage-ask-secret-process-final.log` records
-the earlier source crash before the `e731bb033` source change; that crash is not the current behavior.
+the earlier source crash before the `e731bb033` source change; this historical crash is not the current behavior.
 Revisions and invalidation: `/tmp/repin-baseline-triage-ledger.md`.
 
-- Current-pin missing-executable behavior: pending the updated real-process parity proof.
+- **VERIFIED (current frozen source + private-process test):** missing `authsudo` returns `Secrets Broker provisioning failed` in TypeScript and Rust; neither provisioning child starts. `ask_secret_process` passes both active tests.
 - gap: Wrong-typed/exotic JSON, close/combined-cleanup OS faults and independent scheduling races follow the project parity exclusions; ordinary validation, persistence and process failures stay explicit.
 
 Owned callback arguments follow the existing native-owned-value approval; JS
@@ -55,7 +55,7 @@ mutation-through-retained callback references is not a separate native API.
 
 ## Re-pin `e731bb033` audit (2026-11-26)
 
-**VERIFIED (frozen source diff):** `258073c32` → `e731bb033` changes browser provisioning to await stdin writing and child exit together with `Promise.all`. **INFERRED (current handler and native spawn paths):** the source catch maps a missing-`authsudo` child error to `Secrets Broker provisioning failed`, matching Rust's synchronous spawn failure mapping. `missing_provisioner_reports_the_frozen_failure` will assert the exact error and confirm that neither provisioning child starts.
+**VERIFIED (frozen source diff + private-process test):** `258073c32` → `e731bb033` changes browser provisioning to await stdin writing and child exit together with `Promise.all`. A missing-`authsudo` child error maps to `Secrets Broker provisioning failed`, matching Rust's synchronous spawn failure mapping. `missing_provisioner_reports_the_frozen_failure` passes with the exact error and confirms that neither `authsudo` child starts. The `ask_secret_process` target passes 2/2 active tests; its child probe remains intentionally ignored and runs from its parent test.
 
 ## Final checkpoint evidence
 
