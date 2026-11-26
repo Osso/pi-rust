@@ -85,9 +85,9 @@ fn local_question_answers(result: Option<&PanelResult>) -> Result<Option<JsObjec
     let Some(result) = result.filter(|result| !result.cancelled) else {
         return Ok(None);
     };
-    match js_json::to_value(&result.answers).map_err(|error| CallbackError::new(error.to_string().into()))? {
+    match js_json::to_value(&result.answers).map_err(|error| CallbackError::new(error.to_string()))? {
         JsValue::Object(answers) => Ok(Some(answers)),
-        _ => Err(CallbackError::new("Expected question answers object".into())),
+        _ => Err(CallbackError::new("Expected question answers object")),
     }
 }
 
