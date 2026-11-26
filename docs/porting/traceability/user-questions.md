@@ -6,8 +6,8 @@
 - `session-control-db/connection.ts` retains question rows for three days from creation, regardless of status, and excludes question requests from the general 24-hour finished-request cleanup.
 - `session-control-db/user-questions.ts` posts, reads, lists, and answers rows. Answer updates may revise an existing answer; a missing ID returns false.
 - Rust: `crates/pi-coding-agent-storage/src/core/session_control_db/{schema,retention,user_questions,mod}.rs`.
-- VERIFIED: `crates/pi-coding-agent/tests/repin_control_user_questions.rs` compares schema DDL in both opener orders, exact ordered JSON rows, answer updates, missing IDs, and three-day retention for open, answered, and Supervisor question rows. The four initial cases pass. An exact-cutoff case was added for the Rust cleanup function and the frozen opener; its post-commit run is pending.
-- VERIFIED: `cargo clippy -p pi-coding-agent-storage --all-targets -- -D warnings` passes. Agent Clippy found and received a one-line test-fixture fix; the root-crate rerun passed before the exact-cutoff test was added.
+- VERIFIED: `crates/pi-coding-agent/tests/repin_control_user_questions.rs` compares schema DDL in both opener orders, exact ordered JSON rows, answer updates, missing IDs, three-day retention for open and answered rows, and the frozen opener at the exact cutoff and +1 ms. All 5 tests pass.
+- VERIFIED: `cargo test -p pi-coding-agent-storage --lib retention::tests::question_retention_includes_the_exact_three_day_cutoff` passes. `cargo clippy -p pi-coding-agent-storage --all-targets -- -D warnings` and `cargo clippy -p pi-coding-agent --all-targets -- -D warnings` pass.
 
 ## Remaining assigned behavior
 
