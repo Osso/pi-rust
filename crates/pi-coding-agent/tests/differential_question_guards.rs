@@ -53,6 +53,23 @@ impl ExtensionUiContext for AnswerUi {
     }
 }
 
+fn question_panel_script(params: &JsValue, raw: &JsString) -> JsValue {
+    let questions = params["questions"].as_array().unwrap();
+    match questions.len() {
+        0 => json!({}),
+        1 if questions[0].get("options").is_some() => json!({"selects":["1."]}),
+        1 => json!({
+            "selects":["Input"],
+            "inputs":[JsString::from("answer-") + raw],
+        }),
+        2 => json!({
+            "selects":["Input","Input","Done"],
+            "inputs":[JsString::from("answer-") + raw,"answer-2"],
+        }),
+        _ => json!({}),
+    }
+}
+
 #[tokio::test]
 async fn validation_headless_and_raw_answer_metadata_match_frozen() {
     let raw = JsString::from_utf16(vec![0xd800]);
@@ -132,7 +149,7 @@ async fn validation_headless_and_raw_answer_metadata_match_frozen() {
             true,
             ExtensionMode::Tui,
             json!({"blocking":true,"questions":[{"question":"10"},{"question":"2"}]}),
-            json!({"answers":{"10":raw,"2":""},"cancelled":false}),
+            json!({"answers":{"10":raw,"2":"answer-2"},"cancelled":false}),
         ),
     ];
     for (has_ui, mode, params, answer) in cases {
@@ -142,7 +159,7 @@ async fn validation_headless_and_raw_answer_metadata_match_frozen() {
                 .mode(mode);
         if has_ui {
             builder = builder.ui(Arc::new(AnswerUi(answer.clone())));
-            request["uiScript"] = json!({"panelResult":answer});
+            request["uiScript"] = question_panel_script(&params, &raw);
             request["contextMode"] = json!(if mode == ExtensionMode::Rpc { "rpc" } else { "tui" });
         }
         let expected = oracle.request(&request);

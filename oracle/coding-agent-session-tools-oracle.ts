@@ -223,6 +223,12 @@ function driveQuestionPanel(
 			panel.handleInput("\r");
 			return;
 		}
+		if (selection === "Input") {
+			const text = inputs.shift();
+			if (text) panel.handleInput(text);
+			panel.handleInput("\r");
+			continue;
+		}
 
 		const optionNumber = Number(selection.match(/(\d+)\./)?.[1] ?? 1);
 		const optionIndex = selection === "Other" ? (question.options?.length ?? 0) : optionNumber - 1;
