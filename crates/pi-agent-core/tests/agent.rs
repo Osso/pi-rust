@@ -146,7 +146,7 @@ async fn steering_after_response_end_does_not_abort_the_completed_request() {
     assert_eq!(requests.len(), 2);
     assert!(!requests[0].1.as_ref().unwrap().aborted());
     let second_messages = serde_json::to_value(&requests[1].0.messages).unwrap();
-    assert_eq!(second_messages[2]["content"][0]["text"], "change course");
+    assert_eq!(second_messages[2]["content"], "change course");
     let assistant_reasons: Vec<_> = agent
         .messages()
         .iter()
