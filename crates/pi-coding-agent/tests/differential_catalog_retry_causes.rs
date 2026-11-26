@@ -171,6 +171,8 @@ impl Fetch for RejectBodyFetch {
 
 #[tokio::test]
 async fn response_body_rejections_are_wrapped_without_retry_by_public_ensure() {
+    const FIXED_TEST_NOW_MS: f64 = 1_766_000_000_000.0;
+
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("pi/models/openrouter.json");
     let mut source = oracle::TsOracle::spawn_with_environment(
@@ -178,7 +180,6 @@ async fn response_body_rejections_are_wrapped_without_retry_by_public_ensure() {
         "packages/coding-agent/src/core/model-catalog-cache.ts",
         &[("XDG_CACHE_HOME", directory.path().as_os_str().to_owned())],
     );
-    let now_ms = 1_766_000_000_000_f64;
     for value in [
         JsValue::Null,
         JsValue::Bool(false),
@@ -187,7 +188,7 @@ async fn response_body_rejections_are_wrapped_without_retry_by_public_ensure() {
         let expected = source.request(&pi_js_compat::js_json!({
             "operation":"ensure",
             "force":true,
-            "now":now_ms,
+            "now":FIXED_TEST_NOW_MS,
             "inspectError":true,
             "bodyFailureSpec":{"kind":"value","value":value},
         }));
@@ -204,7 +205,7 @@ async fn response_body_rejections_are_wrapped_without_retry_by_public_ensure() {
                 EnsureModelCatalogOptions {
                     force: true,
                     fetch: fetch.clone(),
-                    now: Arc::new(move || now_ms),
+                    now: Arc::new(|| FIXED_TEST_NOW_MS),
                 },
             )
             .await
