@@ -15,7 +15,7 @@ use crate::core::extensions::types::{BoxFuture, ExtensionContext, HandlerError};
 
 use super::runner::{
     CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate,
-    PiRequest, PyrunPiRequestHandler, PyrunRunnerClient, PyrunRunnerError,
+    PiRequest, PyrunPiRequestHandler, PyrunProgressCallback, PyrunRunnerClient, PyrunRunnerError,
 };
 
 pub const STREAMED_CONSOLE_LINE_LIMIT: usize = 300;
@@ -367,16 +367,19 @@ fn bound_progress_update(update: &CanonicalPyrunProgressUpdate) -> CanonicalPyru
     }
 }
 
-/// `createPyrunProgressReporter`.
-pub fn create_pyrun_progress_reporter(
+#[derive(Clone)]
+pub struct PyrunProgressReporter {
     on_update: Option<PyrunProgressUpdateCallback>,
-) -> Arc<dyn Fn(CanonicalPyrunProgressUpdate) -> Result<(), HandlerError> + Send + Sync> {
-    let streamed_console_text = Arc::new(std::sync::Mutex::new(JsString::default()));
-    Arc::new(move |update| {
+    streamed_console_text: Arc<std::sync::Mutex<JsString>>,
+}
+
+impl PyrunProgressReporter {
+    pub fn report(&self, update: CanonicalPyrunProgressUpdate) -> Result<(), HandlerError> {
         let bounded_update = bound_progress_update(&update);
         let formatted_progress_text = format_progress_text(&bounded_update);
         let progress_text = if bounded_update.message_type() == "console" {
-            let mut streamed = streamed_console_text
+            let mut streamed = self
+                .streamed_console_text
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let progress_text = append_capped_console_text(&streamed, &formatted_progress_text);
@@ -385,7 +388,7 @@ pub fn create_pyrun_progress_reporter(
         } else {
             formatted_progress_text
         };
-        if let Some(on_update) = &on_update {
+        if let Some(on_update) = &self.on_update {
             on_update(AgentToolResult {
                 content: vec![TextOrImageContent::Text(TextContent::new(progress_text))],
                 details: Some(bounded_update.raw),
@@ -395,7 +398,70 @@ pub fn create_pyrun_progress_reporter(
             .map_err(|error| HandlerError::new(error.message))?;
         }
         Ok(())
-    })
+    }
+
+    pub fn callback(&self) -> Arc<dyn Fn(CanonicalPyrunProgressUpdate) -> Result<(), HandlerError> + Send + Sync> {
+        let reporter = self.clone();
+        Arc::new(move |update| reporter.report(update))
+    }
+
+    pub fn runner_callback(&self) -> PyrunProgressCallback {
+        let reporter = self.clone();
+        Arc::new(move |update| {
+            reporter
+                .report(update)
+                .map_err(|error| PyrunRunnerError::new(error.message))
+        })
+    }
+
+    pub fn console_text(&self) -> JsString {
+        self.streamed_console_text
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// `createPyrunProgressReporter`.
+pub fn create_pyrun_progress_reporter(on_update: Option<PyrunProgressUpdateCallback>) -> PyrunProgressReporter {
+    PyrunProgressReporter {
+        on_update,
+        streamed_console_text: Arc::new(std::sync::Mutex::new(JsString::default())),
+    }
+}
+
+pub fn with_streamed_console(error: HandlerError, reporter: &PyrunProgressReporter) -> HandlerError {
+    let console_text = reporter.console_text().trim_end();
+    if console_text.is_empty() {
+        return error;
+    }
+    HandlerError::new(console_text + "\n\n" + &error.message)
+}
+
+pub fn format_streamed_pyrun_eval_result(
+    params: &PyrunEvalParams,
+    result: CanonicalPyrunEvalResult,
+    reporter: &PyrunProgressReporter,
+) -> AgentToolResult {
+    let streamed_console = reporter.console_text();
+    let streamed_console = if streamed_console.ends_with("\n") {
+        streamed_console.slice(0, streamed_console.len() - 1)
+    } else {
+        streamed_console
+    };
+    let result = if streamed_console.is_empty() {
+        result
+    } else {
+        let mut result = result;
+        result.console = Some(
+            streamed_console
+                .split('\n')
+                .map(CanonicalPyrunConsoleEntry::Text)
+                .collect(),
+        );
+        result
+    };
+    format_canonical_pyrun_eval_result(params, result)
 }
 
 #[derive(Default)]
@@ -449,18 +515,24 @@ pub fn create_pyrun_eval_executor(
             let eval_context = eval_context(&ctx)?;
             let canonical_params = create_canonical_pyrun_eval_params(&params, &eval_context, enable_pi_bridge)?;
             let report_progress = create_pyrun_progress_reporter(on_update);
-            let result = runner
+            let result = match runner
                 .evaluate(
                     canonical_params,
-                    Some(Arc::new(move |update| {
-                        report_progress(update).map_err(|error| PyrunRunnerError::new(error.message))
-                    })),
+                    Some(report_progress.runner_callback()),
                     signal,
                     on_pi_request,
                 )
                 .await
-                .map_err(|error: PyrunRunnerError| HandlerError::new(error.message().clone()))?;
-            Ok(format_canonical_pyrun_eval_result(&params, result))
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    return Err(with_streamed_console(
+                        HandlerError::new(error.message().clone()),
+                        &report_progress,
+                    ));
+                }
+            };
+            Ok(format_streamed_pyrun_eval_result(&params, result, &report_progress))
         })
     })
 }

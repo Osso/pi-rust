@@ -61,13 +61,24 @@ async fn wait_for(predicate: impl Fn() -> bool, what: &str) {
     }
 }
 
-fn target(directory: &TempDir, runner: &str, session_id: &str) -> PyrunSessionProxyTarget {
+#[cfg(target_os = "linux")]
+fn process_parent(pid: u32) -> u32 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let command_end = stat.rfind(')').unwrap();
+    stat[command_end + 2..]
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn target(directory: &TempDir, runner: &str) -> PyrunSessionProxyTarget {
     PyrunSessionProxyTarget {
-        cwd: directory.path().to_str().expect("utf-8 test path").into(),
-        pyrun_session_id: session_id.into(),
         runner_options: PyrunRunnerOptions {
             command: Some(runner.into()),
             args: Some(Vec::new()),
+            cwd: Some(directory.path().to_str().expect("utf-8 test path").into()),
             detached: Some(false),
             ..Default::default()
         },
@@ -80,6 +91,14 @@ fn target(directory: &TempDir, runner: &str, session_id: &str) -> PyrunSessionPr
     }
 }
 
+fn session_client(socket: std::path::PathBuf, directory: &TempDir) -> PyrunSessionClient {
+    PyrunSessionClient::new(
+        socket,
+        owner(),
+        directory.path().to_str().expect("utf-8 test path").into(),
+    )
+}
+
 async fn evaluate(
     client: &PyrunSessionClient,
     code: &str,
@@ -89,8 +108,9 @@ async fn evaluate(
 }
 
 #[tokio::test]
-async fn named_sessions_reuse_context_and_isolate_other_names() {
+async fn one_proxy_hosts_named_sessions_and_separate_cwd_contexts() {
     let directory = tempfile::tempdir().unwrap();
+    let other_cwd = tempfile::tempdir().unwrap();
     let runner = write_runner(
         directory.path(),
         r#"
@@ -102,30 +122,53 @@ for line in sys.stdin:
     calls = ctx.get(session, 0) + 1
     ctx[session] = calls
     print(json.dumps({"type":"progress","text":os.getcwd()}), flush=True)
-    print(json.dumps({"type":"completed","executed":request["code"],"value":[session,calls,os.getpid(),os.getcwd()]}), flush=True)
+    print(json.dumps({"type":"completed","executed":request["code"],"value":[session,calls,os.getpid(),os.getcwd(),os.getppid()]}), flush=True)
 "#,
     );
-    let socket = ensure_proxy(target(&directory, &runner, "work"), None).await;
-    let client = PyrunSessionClient::new(socket.clone(), owner());
+    let socket = ensure_proxy(target(&directory, &runner), None).await;
+    let client = session_client(socket.clone(), &directory);
     let first = evaluate(&client, "first", Some("work")).await.unwrap();
     let second = evaluate(&client, "second", Some("work")).await.unwrap();
-    let other_socket = ensure_proxy(target(&directory, &runner, "other"), None).await;
-    let other_client = PyrunSessionClient::new(other_socket, owner());
+    let other_socket = ensure_proxy(target(&directory, &runner), None).await;
+    assert_eq!(other_socket, socket);
+    let other_client = session_client(other_socket, &directory);
     let other = evaluate(&other_client, "other", Some("other")).await.unwrap();
+    let different_cwd_client = session_client(socket.clone(), &other_cwd);
+    let different_cwd = evaluate(&different_cwd_client, "different cwd", Some("work"))
+        .await
+        .unwrap();
+
     let first_value = first.value.as_ref().unwrap();
     let second_value = second.value.as_ref().unwrap();
     let other_value = other.value.as_ref().unwrap();
-    assert_eq!(first_value[0], json!("work"));
-    assert_eq!(first_value[1], json!(1));
-    assert_eq!(second_value[0], json!("work"));
-    assert_eq!(second_value[1], json!(2));
-    assert_eq!(other_value[0], json!("other"));
-    assert_eq!(other_value[1], json!(1));
-    assert_eq!(first_value[2], second_value[2]);
+    let different_cwd_value = different_cwd.value.as_ref().unwrap();
+    assert_eq!(
+        (first_value[0].clone(), first_value[1].clone()),
+        (json!("work"), json!(1))
+    );
+    assert_eq!(
+        (second_value[0].clone(), second_value[1].clone()),
+        (json!("work"), json!(2))
+    );
+    assert_eq!(
+        (other_value[0].clone(), other_value[1].clone()),
+        (json!("other"), json!(1))
+    );
+    assert_eq!(different_cwd_value[0], json!("work"));
+    assert_eq!(different_cwd_value[1], json!(1));
     assert_eq!(first_value[3], json!(directory.path().to_str().unwrap()));
-    assert_eq!(second_value[3], first_value[3]);
-    assert_eq!(other_value[3], first_value[3]);
+    assert_eq!(different_cwd_value[3], json!(other_cwd.path().to_str().unwrap()));
+    assert_eq!(first_value[4], second_value[4]);
+    assert_eq!(first_value[4], other_value[4]);
+    assert_eq!(first_value[4], different_cwd_value[4]);
+    #[cfg(target_os = "linux")]
+    assert_ne!(
+        process_parent(first_value[4].as_u64().unwrap() as u32),
+        std::process::id()
+    );
+    assert_eq!(first_value[2], second_value[2]);
     assert_ne!(first_value[2], other_value[2]);
+    assert_ne!(first_value[2], different_cwd_value[2]);
 }
 
 #[tokio::test]
@@ -153,9 +196,9 @@ for line in sys.stdin:
 "#,
         ),
     );
-    let socket = ensure_proxy(target(&directory, &runner, "work"), None).await;
-    let client = PyrunSessionClient::new(socket.clone(), owner());
-    let long_client = PyrunSessionClient::new(socket, owner());
+    let socket = ensure_proxy(target(&directory, &runner), None).await;
+    let client = session_client(socket.clone(), &directory);
+    let long_client = session_client(socket, &directory);
     let long = tokio::spawn(async move {
         long_client
             .evaluate(params("long", Some("work")), None, None, None)
@@ -186,8 +229,8 @@ for line in sys.stdin:
     print(json.dumps({"type":"completed","value":reply}), flush=True)
 "#,
     );
-    let socket = ensure_proxy(target(&directory, &runner, "work"), None).await;
-    let client = PyrunSessionClient::new(socket, owner());
+    let socket = ensure_proxy(target(&directory, &runner), None).await;
+    let client = session_client(socket, &directory);
     let updates = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&updates);
     let handler = Arc::new(|request: PiRequest| {
@@ -224,16 +267,42 @@ for line in sys.stdin:
     print(json.dumps({"type":"completed","value":[ctx["calls"],os.getpid()]}), flush=True)
 "#,
     );
-    let socket = ensure_proxy(target(&directory, &runner, "work"), Some(500)).await;
-    let client = PyrunSessionClient::new(socket.clone(), owner());
+    let socket = ensure_proxy(target(&directory, &runner), Some(500)).await;
+    let client = session_client(socket.clone(), &directory);
     let first = evaluate(&client, "first", Some("work")).await.unwrap();
     wait_for(|| !socket.exists(), "idle proxy cleanup").await;
-    let restarted = ensure_proxy(target(&directory, &runner, "work"), Some(500)).await;
+    let restarted = ensure_proxy(target(&directory, &runner), Some(500)).await;
     assert_eq!(restarted, socket);
     let second = evaluate(&client, "second", Some("work")).await.unwrap();
     assert_eq!(first.value.as_ref().unwrap()[0], json!(1));
     assert_eq!(second.value.as_ref().unwrap()[0], json!(1));
     assert_ne!(first.value.as_ref().unwrap()[1], second.value.as_ref().unwrap()[1]);
+}
+
+#[tokio::test]
+async fn proxy_exits_after_its_owner_is_gone_and_python_is_idle() {
+    let directory = tempfile::tempdir().unwrap();
+    let runner = write_runner(
+        directory.path(),
+        r#"
+import json, sys
+for line in sys.stdin:
+    print(json.dumps({"type":"completed","value":42}), flush=True)
+"#,
+    );
+    let mut owner_process = Command::new("sleep").arg("30").spawn().unwrap();
+    let owner_identity = read_process_identity(owner_process.id()).unwrap();
+    owner_process.kill().unwrap();
+    owner_process.wait().unwrap();
+
+    let socket = ensure_proxy(target(&directory, &runner), None).await;
+    let client = PyrunSessionClient::new(
+        socket.clone(),
+        owner_identity,
+        directory.path().to_str().expect("utf-8 test path").into(),
+    );
+    evaluate(&client, "finish", Some("work")).await.unwrap();
+    wait_for(|| !socket.exists(), "proxy exit after owner shutdown").await;
 }
 
 #[tokio::test]
@@ -247,7 +316,7 @@ for line in sys.stdin:
     print(json.dumps({"type":"completed","value":os.getpid()}), flush=True)
 "#,
     );
-    let target = target(&directory, &runner, "work");
+    let target = target(&directory, &runner);
     let executable = std::path::PathBuf::from(env!("CARGO_BIN_EXE_pi"));
     let (first, second) = tokio::join!(
         ensure_pyrun_session_proxy_with_executable(target.clone(), executable.clone()),
@@ -274,7 +343,7 @@ for line in sys.stdin:
     old_owner.kill().unwrap();
     old_owner.wait().unwrap();
     let socket = directory.path().join("transfer.sock");
-    let target = target(&directory, &runner, "work");
+    let target = target(&directory, &runner);
     let config = json!({
         "owner": old_identity,
         "runnerOptions": target.runner_options,
@@ -295,7 +364,7 @@ for line in sys.stdin:
     .unwrap();
     drop(proxy.stdin.take());
     wait_for(|| socket.exists(), "proxy listener").await;
-    let client = PyrunSessionClient::new(socket.clone(), owner());
+    let client = session_client(socket.clone(), &directory);
     let first = evaluate(&client, "first", Some("work")).await.unwrap();
     tokio::time::sleep(Duration::from_millis(2_200)).await;
     let second = evaluate(&client, "second", Some("work")).await.unwrap();
@@ -310,8 +379,8 @@ for line in sys.stdin:
 async fn pre_aborted_named_session_does_not_connect() {
     let directory = tempfile::tempdir().unwrap();
     let runner = write_runner(directory.path(), "import sys\nsys.stdin.readline()\n");
-    let socket = ensure_proxy(target(&directory, &runner, "work"), None).await;
-    let client = PyrunSessionClient::new(socket, owner());
+    let socket = ensure_proxy(target(&directory, &runner), None).await;
+    let client = session_client(socket, &directory);
     let abort = AbortSignal::abort(None);
     let error = client
         .evaluate(params("never", Some("work")), None, Some(abort), None)

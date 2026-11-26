@@ -38,8 +38,9 @@ use super::detached_runner::{
     write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
 };
 use super::eval_tool::{
-    PyrunEvalParams, PyrunPiRequestDispatcher, PyrunProgressUpdateCallback, create_canonical_pyrun_eval_params,
-    create_pyrun_progress_reporter, eval_context, format_canonical_pyrun_eval_result,
+    PyrunEvalParams, PyrunPiRequestDispatcher, PyrunProgressReporter, PyrunProgressUpdateCallback,
+    create_canonical_pyrun_eval_params, create_pyrun_progress_reporter, eval_context,
+    format_canonical_pyrun_eval_result, format_streamed_pyrun_eval_result, with_streamed_console,
 };
 use super::runner::{CanonicalPyrunEvalResult, PyrunRunnerOptions};
 
@@ -229,12 +230,10 @@ fn launch_foreground_pyrun_runner(
 pub(crate) async fn ensure_pyrun_session_proxy(
     input: &DurablePyrunEvaluationInput,
 ) -> Result<Option<JsString>, HandlerError> {
-    let Some(session_id) = &input.params.session_id else {
+    if input.params.session_id.is_none() {
         return Ok(None);
-    };
+    }
     let socket_path = super::session_proxy::ensure_pyrun_session_proxy(super::session_proxy::PyrunSessionProxyTarget {
-        cwd: input.ctx.cwd()?,
-        pyrun_session_id: session_id.clone(),
         runner_options: input.runner_options.clone(),
         session_path: input
             .store
@@ -389,6 +388,20 @@ fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_e
     Ok(true)
 }
 
+fn ensure_pyrun_output_file(path: &JsString) -> Result<(), HandlerError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(js_json::encode_node_utf8(path))
+        .map(|_| ())
+        .map_err(|error| HandlerError::new(error.to_string()))
+}
+
 fn cancel_pyrun_evaluation(state: &DetachState) -> Result<(), HandlerError> {
     match state.ownership() {
         Some(ownership) => state
@@ -407,6 +420,8 @@ fn settle_foreground_evaluation(
     result: Option<&CanonicalPyrunEvalResult>,
     detached: bool,
     has_unread_bytes: bool,
+    reporter: &PyrunProgressReporter,
+    has_truncated_progress: bool,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
     if detached {
         return Ok(None);
@@ -436,7 +451,12 @@ fn settle_foreground_evaluation(
         "completed\n",
     )
     .map_err(|error| HandlerError::new(error.to_string()))?;
-    Ok(Some(format_canonical_pyrun_eval_result(&input.params, result.clone())))
+    Ok(Some(format_durable_pyrun_result(
+        &input.params,
+        result.clone(),
+        reporter,
+        has_truncated_progress,
+    )))
 }
 
 fn read_foreground_pyrun_runner_error(
@@ -539,35 +559,62 @@ fn format_terminal_agent_error(params: &PyrunEvalParams, agent: &AgentNode) -> A
     }
 }
 
-fn pyrun_console_records(records: &[Value]) -> Vec<Value> {
-    records
+fn format_pyrun_artifact_result(
+    params: &PyrunEvalParams,
+    result: CanonicalPyrunEvalResult,
+    records: &[Value],
+) -> Result<AgentToolResult, HandlerError> {
+    let reporter = create_pyrun_progress_reporter(None);
+    for record in records {
+        if record.get("kind").and_then(Value::as_string) == Some(&JsString::from("progress")) {
+            reporter.report(super::runner::CanonicalPyrunProgressUpdate {
+                raw: record["update"].clone(),
+            })?;
+        }
+    }
+    let has_truncated_progress = records
         .iter()
-        .filter(|record| {
-            record.get("kind").and_then(Value::as_string) == Some(&JsString::from("progress"))
-                && record["update"]["type"] == Value::String("console".into())
-                && record["update"]["text"].is_string()
-        })
-        .map(|record| record["update"]["text"].clone())
-        .collect()
+        .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("truncation")))
+        && records
+            .iter()
+            .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("result")));
+    Ok(format_durable_pyrun_result(
+        params,
+        result,
+        &reporter,
+        has_truncated_progress,
+    ))
 }
 
-fn format_lost_pyrun_runtime(params: &PyrunEvalParams, records: &[Value], output_path: &JsString) -> AgentToolResult {
+fn format_durable_pyrun_result(
+    params: &PyrunEvalParams,
+    result: CanonicalPyrunEvalResult,
+    reporter: &PyrunProgressReporter,
+    has_truncated_progress: bool,
+) -> AgentToolResult {
+    if has_truncated_progress {
+        format_canonical_pyrun_eval_result(params, result)
+    } else {
+        format_streamed_pyrun_eval_result(params, result, reporter)
+    }
+}
+
+fn format_lost_pyrun_runtime(
+    params: &PyrunEvalParams,
+    records: &[Value],
+    output_path: &JsString,
+) -> Result<AgentToolResult, HandlerError> {
     let error = "Pyrun runner exited before producing a result.";
     let result = CanonicalPyrunEvalResult {
         approval: None,
-        console: Some(
-            pyrun_console_records(records)
-                .into_iter()
-                .filter_map(|value| js_json::from_value(&value).ok())
-                .collect(),
-        ),
+        console: None,
         error: Some(error.to_owned().into()),
         executed: Some(params.code.clone()),
         result_type: "error".into(),
         value: None,
         raw: None,
     };
-    let mut formatted = format_canonical_pyrun_eval_result(params, result);
+    let mut formatted = format_pyrun_artifact_result(params, result, records)?;
     for item in &mut formatted.content {
         if let TextOrImageContent::Text(text) = item {
             text.text.push_str(js_format!("\nPreserved output: {}", output_path));
@@ -577,7 +624,7 @@ fn format_lost_pyrun_runtime(params: &PyrunEvalParams, records: &[Value], output
         details.insert("outputPath".into(), Value::String(output_path.to_owned()));
         details.insert("type".into(), Value::String("lost_runtime".to_owned().into()));
     }
-    formatted
+    Ok(formatted)
 }
 
 struct PyrunManifestCandidate {
@@ -636,12 +683,7 @@ fn restore_terminal_pyrun_result(records: &[Value]) -> Result<Option<CanonicalPy
             }
             _ => CanonicalPyrunEvalResult {
                 approval: None,
-                console: Some(
-                    pyrun_console_records(records)
-                        .into_iter()
-                        .filter_map(|value| js_json::from_value(&value).ok())
-                        .collect(),
-                ),
+                console: None,
                 error: record.get("error").and_then(Value::as_string).cloned(),
                 executed: None,
                 result_type: "error".into(),
@@ -655,7 +697,10 @@ fn restore_terminal_pyrun_result(records: &[Value]) -> Result<Option<CanonicalPy
 
 enum RestoredRunner {
     Aborted(Box<AgentNode>),
-    Terminal(Box<CanonicalPyrunEvalResult>),
+    Terminal {
+        records: Vec<Value>,
+        result: Box<CanonicalPyrunEvalResult>,
+    },
     Lost(Vec<Value>, JsString),
     Resume(Box<LaunchedRunner>),
 }
@@ -675,18 +720,7 @@ async fn settle_cancelling_pyrun_job(
     };
     // The runner may have died before writing any output; the terminal input
     // hashes the output file, so ensure it exists before building the transition.
-    if !Path::new(&js_json::encode_node_utf8(&manifest.data.artifacts.output_path)).exists() {
-        let mut options = std::fs::OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options
-            .open(js_json::encode_node_utf8(&manifest.data.artifacts.output_path))
-            .map_err(|error| HandlerError::new(error.to_string()))?;
-    }
+    ensure_pyrun_output_file(&manifest.data.artifacts.output_path)?;
     let terminal_at = now_millis();
     let terminal_at_iso = JsString::from(crate::utils::iso_time::format_iso_millis(terminal_at));
     let terminal = create_detached_job_terminal_input(
@@ -763,7 +797,10 @@ fn restore_pyrun_candidate(
     }
     let records = read_complete_artifact_records(&manifest.data.artifacts.output_path).map_err(HandlerError::new)?;
     if let Some(terminal) = restore_terminal_pyrun_result(&records).map_err(HandlerError::new)? {
-        return Ok(RestoredRunner::Terminal(Box::new(terminal)));
+        return Ok(RestoredRunner::Terminal {
+            records,
+            result: Box::new(terminal),
+        });
     }
     if let Some(error) = read_foreground_pyrun_runner_error(&candidate.manifest_path, &manifest.data.activation_path)? {
         fail_foreground_pyrun_runner(
@@ -951,7 +988,9 @@ async fn observe_detachable_pyrun_evaluation(
     let mut result: Option<CanonicalPyrunEvalResult> = None;
     let mut terminal_agent: Option<AgentNode> = None;
     let report_progress = create_pyrun_progress_reporter(input.on_update.clone());
-    let mut progress = super::detached_progress::ArtifactProgressAccumulator::new(report_progress, ARTIFACT_POLL_MS);
+    let mut progress =
+        super::detached_progress::ArtifactProgressAccumulator::new(report_progress.callback(), ARTIFACT_POLL_MS);
+    let mut has_truncated_progress = false;
     let detach_state = Arc::new(DetachState {
         cwd: input.ctx.cwd().unwrap_or_default(),
         job_id: runner.job_id.clone(),
@@ -1003,6 +1042,9 @@ async fn observe_detachable_pyrun_evaluation(
             )
             .map_err(HandlerError::new)?;
             let records = artifact_read.values;
+            has_truncated_progress |= records
+                .iter()
+                .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("truncation")));
             if let Some(consumed) = progress.consume(&records)? {
                 result = Some(js_json::from_value(&consumed).map_err(|error| HandlerError::new(error.to_string()))?);
             }
@@ -1014,6 +1056,8 @@ async fn observe_detachable_pyrun_evaluation(
                 result.as_ref(),
                 ownership.is_some(),
                 artifact_read.has_unread_bytes,
+                &report_progress,
+                has_truncated_progress,
             )? {
                 return Ok(formatted);
             }
@@ -1034,6 +1078,7 @@ async fn observe_detachable_pyrun_evaluation(
                 break;
             }
             if ownership.is_some() && detach_state.is_activated() {
+                ensure_pyrun_output_file(&runner.artifacts.output_path)?;
                 return Ok(detached_result(
                     &input.params,
                     &runner.job_id,
@@ -1066,7 +1111,12 @@ async fn observe_detachable_pyrun_evaluation(
             }
         }
         if let Some(result) = result {
-            return Ok(format_canonical_pyrun_eval_result(&input.params, result));
+            return Ok(format_durable_pyrun_result(
+                &input.params,
+                result,
+                &report_progress,
+                has_truncated_progress,
+            ));
         }
         let Some(agent) = terminal_agent else {
             return Err(HandlerError::new("Detached Pyrun job terminal state is unavailable"));
@@ -1077,7 +1127,7 @@ async fn observe_detachable_pyrun_evaluation(
     progress.close();
     drop(watcher);
     subscription.unregister();
-    loop_result
+    loop_result.map_err(|error| with_streamed_console(error, &report_progress))
 }
 
 /// `runDurableDetachablePyrunEvaluation`.
@@ -1100,15 +1150,22 @@ pub async fn run_durable_detachable_pyrun_evaluation(
         Some(RestoredRunner::Aborted(agent)) => {
             return Ok(format_terminal_agent_error(&input.params, &agent));
         }
-        Some(RestoredRunner::Terminal(result)) => {
-            return Ok(format_canonical_pyrun_eval_result(&input.params, *result));
+        Some(RestoredRunner::Terminal { records, result }) => {
+            return format_pyrun_artifact_result(&input.params, *result, &records);
         }
         Some(RestoredRunner::Lost(records, output_path)) => {
-            return Ok(format_lost_pyrun_runtime(&input.params, &records, &output_path));
+            return format_lost_pyrun_runtime(&input.params, &records, &output_path);
         }
         Some(RestoredRunner::Resume(runner)) => *runner,
         None => {
             let socket_path = ensure_pyrun_session_proxy(&input).await?;
+            if input
+                .signal
+                .as_ref()
+                .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
+            {
+                return Err(HandlerError::new("Pyrun tool call aborted"));
+            }
             launch_foreground_pyrun_runner(&input, &persistence, &controller, started_at, socket_path)
                 .map_err(HandlerError::from)?
         }
@@ -1164,7 +1221,7 @@ mod js_value_tests {
             .unwrap();
         let restored = restore_pyrun_candidate(candidate, &params, &"call".into(), &"job".into());
         assert!(
-            matches!(restored, Ok(RestoredRunner::Terminal(_))),
+            matches!(restored, Ok(RestoredRunner::Terminal { .. })),
             "{:?}",
             restored.err().map(|error| error.message)
         );

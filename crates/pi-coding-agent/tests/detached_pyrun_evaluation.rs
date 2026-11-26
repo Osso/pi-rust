@@ -35,6 +35,7 @@ use pi_coding_agent::core::runtime_process::{ProcessIdentity, read_process_ident
 use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_multi_agent_agent};
 use pi_coding_agent::core::session_manager::{SessionManager, SharedSessionManager};
 use pi_coding_agent::core::tool_detach_registry::ToolDetachRegistry;
+use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use tempfile::TempDir;
@@ -299,6 +300,37 @@ fn content_text(result: &pi_agent_core::AgentToolResult) -> JsString {
 }
 
 #[tokio::test]
+async fn does_not_launch_a_runner_for_an_already_aborted_durable_evaluation() {
+    let fixture = fixture("pre-aborted").await;
+    let marker = PathBuf::from(&fixture.root).join("runner-started");
+    let runner = PathBuf::from(&fixture.root).join("mark-start.py");
+    executable_script::write_executable_script(
+        &runner,
+        &format!(
+            r#"#!/usr/bin/env python3
+from pathlib import Path
+Path({:?}).write_text("started")
+"#,
+            marker
+        ),
+    );
+    let mut input = evaluation_input(&fixture, "pyrun_1", "never run", Some("aborted-call"));
+    input.runner_options = PyrunRunnerOptions {
+        command: Some("python3".into()),
+        args: Some(vec![runner.to_str().expect("utf-8 test path").into()]),
+        ..Default::default()
+    };
+    input.signal = Some(AbortSignal::abort(None));
+
+    let error = run_durable_detachable_pyrun_evaluation(input)
+        .await
+        .expect_err("an already aborted evaluation must reject");
+
+    assert_eq!(error.message, "Pyrun tool call aborted");
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
 async fn replays_a_complete_terminal_result_without_launching_replacement_code() {
     let fixture = fixture("replay-result").await;
     let output = [
@@ -326,10 +358,11 @@ async fn replays_a_complete_terminal_result_without_launching_replacement_code()
 
     assert_eq!(
         result.details.as_ref().expect("details"),
-        &json!({"console": ["terminal output"], "executed": "original code", "type": "completed", "value": 42})
+        &json!({"console": ["streamed output"], "executed": "original code", "type": "completed", "value": 42})
     );
     assert_eq!(result.is_error, Some(false));
-    assert!(content_text(&result).contains("terminal output"));
+    assert!(content_text(&result).contains("streamed output"));
+    assert!(!content_text(&result).contains("terminal output"));
     assert_eq!(std::fs::read_to_string(&artifact.output_path).expect("output"), output);
     assert!(artifact.manifest_path.exists());
     assert!(artifact.script_path.exists());
@@ -365,7 +398,7 @@ async fn replays_a_complete_terminal_error_with_preceding_console_output() {
 
     assert_eq!(
         result.details.as_ref().expect("details"),
-        &json!({"console": ["before failure\n"], "error": "failed durably", "type": "error"})
+        &json!({"console": ["before failure"], "error": "failed durably", "type": "error"})
     );
     assert_eq!(result.is_error, Some(true));
     let text = content_text(&result);
