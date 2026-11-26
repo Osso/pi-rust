@@ -91,8 +91,9 @@ pub use mailbox::{
     mark_runtime_mailbox_signal_keepalive_installed, notify_runtime_mailbox_recipient,
     read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener, read_runtime_mailbox_message,
     read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims, register_runtime_mailbox_listener,
-    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
-    retire_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
+    register_temporary_runtime_mailbox_waiter, release_runtime_mailbox_message_claim,
+    resolve_own_main_runtime_coordination_recipient, retire_runtime_mailbox_listener,
+    take_runtime_mailbox_messages_for_delivery,
 };
 pub use requests::{
     ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput,
@@ -119,7 +120,7 @@ pub use sessions::{
     write_session_thinking_level,
 };
 
-pub use crate::core::sqlite::ControlDbError;
+pub use crate::core::sqlite::{ControlDbError, ControlDbErrorKind};
 pub use schema::{CONTROL_DB_SCHEMA_VERSION, LIFECYCLE_PROTOCOL_SCHEMA_VERSION, initialize_schema};
 pub use user_questions::{
     PostUserQuestionInput, UserQuestion, UserQuestionStatus, list_user_questions, post_user_question,
