@@ -44,8 +44,10 @@ pub struct ToolSystemPromptContribution {
     pub guidelines: &'static [&'static str],
 }
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use indexmap::IndexSet;
 use pi_agent_core::agent::AgentTool;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
@@ -138,6 +140,32 @@ pub const DEFAULT_ACTIVE_TOOL_NAMES: [ToolName; 18] = ToolName::ALL;
 
 /// `allToolNames`.
 pub const ALL_TOOL_NAMES: [ToolName; 18] = ToolName::ALL;
+
+/// Add newly available default tools during reload without re-enabling previously available tools.
+pub fn get_reload_active_tool_names(
+    previous_tool_names: &[String],
+    active_tool_names: &[String],
+    initial_active_tool_names: Option<&[String]>,
+) -> Vec<String> {
+    let previous_tool_names = previous_tool_names.iter().map(String::as_str).collect::<HashSet<_>>();
+    let initial_active_tool_names =
+        initial_active_tool_names.map(|names| names.iter().map(String::as_str).collect::<HashSet<_>>());
+    let mut active_tool_names = active_tool_names.iter().cloned().collect::<IndexSet<_>>();
+
+    for name in DEFAULT_ACTIVE_TOOL_NAMES {
+        let name = name.as_str();
+        if previous_tool_names.contains(name)
+            || initial_active_tool_names
+                .as_ref()
+                .is_some_and(|names| !names.contains(name))
+        {
+            continue;
+        }
+        active_tool_names.insert(name.to_owned());
+    }
+
+    active_tool_names.into_iter().collect()
+}
 
 /// Update the reused `Text` component when the renderer already owns one.
 ///

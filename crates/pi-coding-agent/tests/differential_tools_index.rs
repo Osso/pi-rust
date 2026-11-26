@@ -7,6 +7,7 @@ use pi_coding_agent::core::extensions::types::RenderShell;
 use pi_coding_agent::core::tools::{
     ALL_TOOL_NAMES, DEFAULT_ACTIVE_TOOL_NAMES, ToolName, ToolsOptions, create_all_tool_definitions,
     create_coding_tools, create_read_only_tool_definitions, create_tool, create_tool_definition,
+    get_reload_active_tool_names,
 };
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
@@ -137,6 +138,41 @@ fn tool_name_round_trips_the_source_names() {
         assert_eq!(ToolName::from_name(name.as_str()), Some(name));
     }
     assert_eq!(ToolName::from_name("unknown"), None);
+}
+
+#[test]
+fn reload_activates_new_defaults_without_reenabling_disabled_tools() {
+    let previous_tool_names = vec![String::from("read"), String::from("bash")];
+    let active_tool_names = vec![String::from("read"), String::from("extension_tool"), String::from("read")];
+
+    let actual = get_reload_active_tool_names(&previous_tool_names, &active_tool_names, None);
+    let mut expected = vec![String::from("read"), String::from("extension_tool")];
+    expected.extend(
+        DEFAULT_ACTIVE_TOOL_NAMES
+            .iter()
+            .map(|name| name.as_str())
+            .filter(|name| !matches!(*name, "read" | "bash"))
+            .map(String::from),
+    );
+
+    assert_eq!(actual, expected);
+    assert!(!actual.contains(&String::from("bash")));
+}
+
+#[test]
+fn reload_additions_respect_the_initial_active_tool_profile() {
+    let previous_tool_names = vec![String::from("read")];
+    let active_tool_names = vec![String::from("read")];
+    let initial_active_tool_names = vec![String::from("read"), String::from("end_turn")];
+
+    assert_eq!(
+        get_reload_active_tool_names(
+            &previous_tool_names,
+            &active_tool_names,
+            Some(&initial_active_tool_names),
+        ),
+        vec![String::from("read"), String::from("end_turn")],
+    );
 }
 
 #[test]

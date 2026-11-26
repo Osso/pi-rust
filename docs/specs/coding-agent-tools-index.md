@@ -9,6 +9,9 @@
 - [x] Keep the default active-name list and all-name collection in that order. `broadcast` is not registered.
 - [x] Create one definition or executable tool for each registered name. Returned tool names and definition ordering match the registry.
 
+### Reload behavior
+- [ ] During registry reload, preserve active names in order, add default names that were not in the previous registry, leave previously available but inactive tools disabled, and restrict new defaults to `initialActiveToolNames` when it is set. The `AgentSession` caller is owned by the core-modes lane.
+
 ### Groups and executable availability
 - [x] `createCodingTools` returns read, bash, edit, and write tools; `createReadOnlyTools` returns read, grep, find, ls, outline, symbol, and references.
 - [x] `createReadOnlyToolDefinitions` and `createAllToolDefinitions` return their definitions in source order.
@@ -21,7 +24,7 @@
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/tools/mod.rs` — registry names, options, dispatch, groups, and executable filtering.
+- `crates/pi-coding-agent-tools/src/core/tools/mod.rs` — registry names, reload helper, options, dispatch, groups, and executable filtering.
 - `oracle/coding-agent-tools-index-oracle.ts` — current-pin factory oracle used by the Rust integration test.
 
 ## Tests asserting this spec

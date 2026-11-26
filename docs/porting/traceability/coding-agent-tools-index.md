@@ -30,3 +30,9 @@ Optional-context/preparation carrier details and native-extension exclusions: [t
 Typed ToolName excludes the switch default's invalid runtime name. ToolName::from_name returns None for unknown input. Built-in consumers only read the frozen name collections; native owned copies/constant enumeration follow the approved owned-value deviation.
 
 AgentSession consumer integration (frozen agent-session.ts:5551–5579) is a separate bounded commit with real registry/deleted-cwd behavioral tests. No source bugs classified.
+
+## Re-pin delta: `258073c32..e731bb033`
+
+- VERIFIED: `getReloadActiveToolNames` adds default names missing from the previous registry, preserves active-name insertion order, does not re-enable previously available inactive names, and applies `initialActiveToolNames` only to new additions.
+- Rust: `get_reload_active_tool_names` in `crates/pi-coding-agent-tools/src/core/tools/mod.rs`; behavioral tests are in `crates/pi-coding-agent/tests/differential_tools_index.rs`.
+- The reload caller in `agent-session.ts` belongs to the core-modes lane. This lane provides only the pure helper and its tests.
