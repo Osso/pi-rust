@@ -34,6 +34,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] beforeProcessRestart/setup/withSession reject at their frozen await boundaries, preserving original error/value and setup writes while skipping later steps. Setup receives the live `SharedSessionManager`, so writes before and after an await remain visible even on rejection. Do not clone/publish manager snapshots or hold its lock across awaits. Shared extension adapters must not recover outside runtime. Interactive switch/fork preserve withSession, fork defaults Before and applies frozen editor/pending-summary success state.
 - [x] Preserve existing standalone/noSupervisor rejection boundaries, common-pin fork behavior and native CallbackError projections during re-port.
 - [x] Service creation preserves an SDK-supplied false value for boolean extension flags; a bare/string-valued flag keeps the frozen true behavior.
+- [ ] When `ModelRegistry.getError()` returns a message during service creation, append one non-fatal `warning` diagnostic with the `models.json error: ` prefix; the CLI reports it once through runtime diagnostics.
 
 ## How it works
 

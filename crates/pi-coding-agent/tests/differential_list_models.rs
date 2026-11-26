@@ -261,7 +261,7 @@ fn run_list(runtime: &StubRuntime, search: Option<&JsString>, io: &CaptureIo) ->
 }
 
 #[test]
-fn list_models_preserves_native_search_and_warning_before_availability_failure() {
+fn list_models_preserves_native_search_and_availability_failure() {
     let mut oracle = oracle::TsOracle::spawn("list-models-oracle.ts", "packages/coding-agent/src/cli/list-models.ts");
     let search = JsString::from_utf16(vec![0xd800]);
     let models = vec![model("gpt-4.1", "openai", 1000.0, 100.0, false, false)];

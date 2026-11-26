@@ -12,7 +12,7 @@ Frozen commit `425174585` keeps the current session path stable while `change_wo
 
 ## Re-pin e731bb033: queued input across cwd relocation (2026-11-26)
 
-VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then restores them to the replacement Agent. `relocation_preserves_queued_steering_and_follow_up_messages` checks exact queue contents; the added `relocated_follow_up_is_sent_once_after_the_relocated_turn` drives the actual runtime through relocation and asserts the follow-up appears once in the next provider request. Its focused run is pending.
+VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then restores them to the replacement Agent. `relocation_preserves_queued_steering_and_follow_up_messages` checks exact queue contents; `relocated_follow_up_is_sent_once_after_the_relocated_turn` drives the actual runtime through relocation and asserts the follow-up appears once in the next provider request. VERIFIED (2026-11-26): the end-to-end test passes 1/1 at `/tmp/pi-rust-repin3/core-session/runtime-relocated-follow-up.log`; its factory restores transcript messages through `build_session_context_with_identities`, and its faux replies end the relocated turn before checking follow-up delivery.
 
 ## Pinned fork results (2026-11-23)
 
@@ -28,7 +28,7 @@ VERIFIED (pinned source): after copying an import, `importFromJsonl` removes the
 
 ## Re-pin e731bb033: in-memory fork shutdown ordering (2026-11-26)
 
-VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` covers both `ForkPosition::Before` (new session) and `ForkPosition::At` (branched clone); the shutdown handler sees the outgoing leaf before either mutation.
+VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. VERIFIED (2026-11-26): `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` passes 1/1 at `/tmp/pi-rust-repin3/core-session/runtime-in-memory-fork-order.log`; it covers both `ForkPosition::Before` (new session) and `ForkPosition::At` (branched clone), and the shutdown handler sees the outgoing leaf before either mutation.
 
 ## Re-pin e731bb033: live runtime notification provider
 

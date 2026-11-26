@@ -230,6 +230,12 @@ pub async fn create_agent_session_services(
     resource_loader.reload_with_options(reload_options).await?;
 
     let mut diagnostics = register_pending_providers(&model_registry, &resource_loader)?;
+    if let Some(models_json_error) = model_registry.get_error() {
+        diagnostics.push(AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "warning".to_owned(),
+            message: JsString::from("models.json error: ") + &models_json_error,
+        });
+    }
     diagnostics.extend(apply_extension_flag_values(
         &resource_loader,
         extension_flag_values.as_ref(),

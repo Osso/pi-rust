@@ -1,6 +1,6 @@
 //! Behavioral tests for the `agent-session-services` extension wiring.
 
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -127,6 +127,57 @@ async fn string_extension_flag_without_a_value_is_rejected() {
         services.resource_loader.get_extensions().runtime.flag_value("label"),
         None
     );
+}
+
+#[tokio::test]
+async fn invalid_models_json_is_a_nonfatal_services_warning() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let agent_dir = root.path().join("agent");
+    let project_dir = root.path().join("project");
+    std::fs::create_dir_all(&agent_dir).expect("agent dir");
+    std::fs::create_dir_all(&project_dir).expect("project dir");
+    let models_json = serde_json::json!({
+        "providers": {
+            "local": {
+                "baseUrl": "http://127.0.0.1:9/v1",
+                "api": "openai-completions",
+                "apiKey": "test",
+                "models": [{"id": "local-model", "contextWindow": "32000"}]
+            }
+        }
+    });
+    std::fs::write(agent_dir.join("models.json"), models_json.to_string()).expect("invalid models.json");
+
+    let services = create_agent_session_services(CreateAgentSessionServicesOptions {
+        cwd: JsString::from(project_dir.display().to_string()),
+        agent_dir: Some(JsString::from(agent_dir.display().to_string())),
+        settings_manager: None,
+        model_registry: None,
+        auth_storage: None,
+        extension_flag_values: None,
+        resource_loader_options: Some(DefaultResourceLoaderOptions {
+            no_extensions: true,
+            no_skills: true,
+            no_prompt_templates: true,
+            no_themes: true,
+            no_context_files: true,
+            ..Default::default()
+        }),
+        resource_loader: None,
+        resource_loader_reload_options: None,
+    })
+    .await
+    .expect("invalid models.json must not stop service creation");
+
+    let warnings = services
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.diagnostic_type == "warning")
+        .collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 1, "{:#?}", services.diagnostics);
+    let warning = encode_node_utf8(&warnings[0].message);
+    assert!(warning.starts_with("models.json error: "), "{warning}");
+    assert!(warning.contains("providers.local.models.0.contextWindow"), "{warning}");
 }
 
 #[tokio::test]
