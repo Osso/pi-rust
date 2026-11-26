@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **866 unique files, 205,667 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 661, `gap` 26, `partial` 0, `todo` 179.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 662, `gap` 26, `partial` 0, `todo` 178.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -844,7 +844,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `orchestrator/src/rpc-process.ts` | 210 | — | done | `crates/pi-orchestrator/src/rpc_process.rs` | Re-pin 258073c32 ignores malformed JSON and parsed non-object/array child frames; later valid child responses still resolve. **VERIFIED (Node v26.11.1 + Rust):** `rpc_process` 11/11, including the source-paired real-child malformed-frame test; `supervisor` 8/8. Prior proof covers live Set mutation, pending Map rejection order, inherited-pipe disposal, duplicate IDs, EOF/UTF-8, signals, and framing. Log: `/tmp/pi-rust-repin2/cli/logs/orchestrator-rpc-process-supervisor-current-pin-node-26.11.1.log`. [Traceability](traceability/orchestrator-rpc-process.md). |
 | `orchestrator/src/serve.ts` | 77 | — | done | `crates/pi-orchestrator/src/serve.rs` | Whole common-pin startup/shutdown audit; enabled-Radius real IPC/persistence/fake-child lifecycle PASS. Existing native/frozen SIGINT/SIGTERM, fatal cleanup and startup-failure proof PASS. [Traceability](traceability/orchestrator-serve.md). |
 | `orchestrator/src/storage.ts` | 127 | — | done | `crates/pi-orchestrator/src/storage.rs` | Re-pin 258073c32 validates required/optional string fields and instance statuses, preserves unknown fields, and adds record/path context to JSON syntax errors. **VERIFIED (Node v26.11.1 + Rust):** storage differential matrix 2/2; **VERIFIED (Rust):** foundation storage target 6/6. The matrix covers valid round trips, invalid shapes/statuses/null optionals, missing files, and malformed JSON. Prior proof covers TS↔Rust bytes, ordering, and nine real Node FS diagnostic cases. Logs: `/tmp/pi-rust-repin2/cli/logs/orchestrator-storage-differential-current-pin-node-26.11.1.log`, `/tmp/pi-rust-repin2/cli/logs/orchestrator-storage-foundation-supervisor-current-pin-node-26.11.1.log`. [Traceability](traceability/orchestrator-storage.md). |
-| `orchestrator/src/supervisor.ts` | 361 | — | todo | `crates/pi-orchestrator/src/supervisor.rs` | Re-pin e731bb033 in progress. Existing common-pin lifecycle proof remains; new native tests cover stacked dialog handlers and child disposal after Radius disconnect failure. Focused proof is pending. [Traceability](traceability/orchestrator-supervisor.md), [spec](../specs/orchestrator-supervisor.md). |
+| `orchestrator/src/supervisor.ts` | 361 | — | done | `crates/pi-orchestrator/src/supervisor.rs` | e731bb033 dialog-handler stack and cleanup-finally deltas match native behavior. Supervisor tests 9/9; runtime-services tests 2/2; check, Clippy, formatting, diff check, and inventory pass. [Traceability](traceability/orchestrator-supervisor.md), [spec](../specs/orchestrator-supervisor.md). |
 | `orchestrator/src/types.ts` | 25 | — | done | `crates/pi-orchestrator/src/types.rs` | All statuses and concrete optional-record serde wire shapes; TS storage fixture proof for erased declarations. [Traceability](traceability/orchestrator-types.md). |
 
 ## tui (46 files, 13888 lines)
