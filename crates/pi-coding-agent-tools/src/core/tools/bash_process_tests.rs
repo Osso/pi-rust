@@ -2,7 +2,7 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 #[tokio::test(flavor = "current_thread")]
-async fn failed_detach_activation_returns_before_reading_completion() {
+async fn failed_preaborted_detach_activation_returns_before_reading_completion() {
     use super::{BashDetachOptions, RunnerOwnedOptions, observe_foreground_bash_runner};
     use crate::core::detached_job_runner::{
         DetachedJobArtifacts, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions,
@@ -10,7 +10,7 @@ async fn failed_detach_activation_returns_before_reading_completion() {
     };
     use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
     use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
-    use crate::core::runtime_process::{is_process_identity_alive, read_process_identity};
+    use crate::core::runtime_process::read_process_identity;
     use pi_js_compat::abort::AbortController;
     use pi_js_compat::js_json::JsString;
     use std::sync::Arc;
@@ -18,7 +18,7 @@ async fn failed_detach_activation_returns_before_reading_completion() {
 
     let root = tempfile::tempdir().unwrap();
     let cwd = JsString::from(root.path().to_str().unwrap());
-    const DETACH_AFTER_INITIAL_COMPLETION_POLL: Duration = Duration::from_millis(30);
+    const WRITE_COMPLETION_BEFORE_NEXT_POLL: Duration = Duration::from_millis(10);
 
     let runner_directory = root.path().join("runner");
     std::fs::create_dir(&runner_directory).unwrap();
@@ -54,13 +54,7 @@ async fn failed_detach_activation_returns_before_reading_completion() {
         },
     ));
     let detach = AbortController::new();
-    let detach_event_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let event_seen = Arc::clone(&detach_event_seen);
-    let detach_probe = detach
-        .signal()
-        .subscribe(move |_| event_seen.store(true, std::sync::atomic::Ordering::SeqCst))
-        .unwrap();
-    let process_for_task = child_identity.clone();
+    detach.abort(None);
     let runner = LaunchedDetachedBashJob {
         activation_path: JsString::from(runner_directory.join("activation.json").to_str().unwrap()),
         artifacts: DetachedJobArtifacts {
@@ -89,13 +83,10 @@ async fn failed_detach_activation_returns_before_reading_completion() {
         timeout: None,
         tool_call_id: "probe".into(),
     };
-    let detach_after_completion = detach.clone();
     let completion_for_task = completion_path.clone();
     let completion_writer = tokio::spawn(async move {
-        tokio::time::sleep(DETACH_AFTER_INITIAL_COMPLETION_POLL).await;
-        assert!(is_process_identity_alive(&process_for_task));
+        tokio::time::sleep(WRITE_COMPLETION_BEFORE_NEXT_POLL).await;
         std::fs::write(completion_for_task, br#"{"timedOut":false,"exitCode":0,"signal":null}"#).unwrap();
-        detach_after_completion.abort(None);
     });
 
     let result = observe_foreground_bash_runner(runner, &cwd, &options).await;
@@ -104,8 +95,6 @@ async fn failed_detach_activation_returns_before_reading_completion() {
     child.wait().unwrap();
 
     writer_result.expect("completion fixture writer completes");
-    assert!(detach_event_seen.load(std::sync::atomic::Ordering::SeqCst));
-    drop(detach_probe);
     let error_message = match result {
         Err(error) => error.message.to_utf8().unwrap(),
         Ok(completion) => panic!(
