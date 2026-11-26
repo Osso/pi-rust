@@ -42,9 +42,9 @@ Reference: `258073c32` (re-pinned from `4f9e6f8a4`), `packages/agent-core/src/{a
 
 ## Re-pin e731bb033 contract delta
 
-- [ ] A restored partly saved tool batch continues to the model after a remaining call terminates. Test: `agent_loop::continues_after_terminating_restored_call_when_batch_has_saved_results`.
-- [ ] Steering interruption replays only content through the ended block's `contentIndex`, then appends the interruption note. Tests: `steering_interruption::truncates_a_later_tool_call_after_the_ended_thinking_block`, `steering_interruption::truncates_unfinished_text_after_the_ended_thinking_block`.
-- [ ] An aborted run does not consume steering input before the first model request or after turn hooks. Tests: `agent_loop::pre_aborted_run_does_not_poll_steering_messages`, `agent_loop::abort_during_turn_hooks_does_not_poll_queued_steering`.
-- [ ] Continuation reminder text allows continued work when the request is not complete. Test: `agent_loop::continues_after_assistant_text_until_terminating_tool_result`.
+- [x] A restored partly saved tool batch continues to the model after a remaining call terminates. Test: `agent_loop::continues_after_terminating_restored_call_when_batch_has_saved_results`.
+- [x] Steering interruption replays only content through the ended block's `contentIndex`, then appends the interruption note. Tests: `steering_interruption::truncates_a_later_tool_call_after_the_ended_thinking_block`, `steering_interruption::truncates_unfinished_text_after_the_ended_thinking_block`.
+- [x] An aborted run does not consume steering input before the first model request or after turn hooks. Tests: `agent_loop::pre_aborted_run_does_not_poll_steering_messages`, `agent_loop::abort_during_turn_hooks_does_not_poll_queued_steering`.
+- [x] Continuation reminder text allows continued work when the request is not complete. Test: `agent_loop::continues_after_assistant_text_until_terminating_tool_result`.
 
 Scope excludes shared content/details losslessness. Other old-only harness/session/telemetry/tools/search exports await their owning slices. Proof status and remaining differences: [slice-1 traceability](../porting/traceability/agent-core-api-repin.md).
