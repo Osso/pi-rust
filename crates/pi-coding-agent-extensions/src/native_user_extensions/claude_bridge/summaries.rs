@@ -186,7 +186,7 @@ impl From<CallbackError> for SummaryFailure {
 }
 
 fn retry_after_ms_from_rejection(rejection: &JsValue) -> Result<Option<f64>, CallbackError> {
-    let reset_at = rejection.get("resetsAt").and_then(JsValue::as_number);
+    let reset_at = rejection.get("resetsAt").and_then(JsValue::as_f64);
     let Some(reset_at) = reset_at.filter(|reset_at| reset_at.is_finite()) else {
         return Ok(None);
     };
