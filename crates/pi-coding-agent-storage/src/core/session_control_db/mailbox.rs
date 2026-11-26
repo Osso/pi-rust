@@ -43,6 +43,11 @@ const UPSERT_RUNTIME_MAILBOX_LISTENER_SQL: &str = "
 		updated_at = excluded.updated_at
 ";
 
+const DELETE_TEMPORARY_RUNTIME_MAILBOX_LISTENER_SQL: &str = "
+	DELETE FROM runtime_mailbox_listeners
+	WHERE recipient_session_id = ? AND recipient_agent_id_key = ? AND pid = ? AND runtime_instance_id = ?
+";
+
 /// Result of `readRuntimeMailboxMessageForDelivery`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeMailboxDeliveryRead {
@@ -999,6 +1004,72 @@ pub fn register_runtime_mailbox_listener(
     Ok(())
 }
 
+/// Register a temporary agent-scoped route and return its identity-checked cleanup action.
+pub fn register_temporary_runtime_mailbox_waiter(
+    control_db_path: impl Into<JsString>,
+    recipient: &RuntimeMailboxAddress,
+) -> Result<impl FnOnce() -> Result<(), ControlDbError>, ControlDbError> {
+    let Some(agent_id) = recipient.agent_id.as_ref() else {
+        return Err(ControlDbError::new("Temporary mailbox route requires an agent ID"));
+    };
+    let control_db_path = control_db_path.into();
+    let pid = std::process::id();
+    let runtime_instance_id = get_runtime_process_instance_id()?.to_owned();
+    let registration = RuntimeMailboxRegistration {
+        options: RuntimeMailboxRegistrationOptions::default(),
+        pid,
+        recipient: recipient.clone(),
+        runtime_instance_id: runtime_instance_id.clone(),
+        session_path: None,
+    };
+    insert_temporary_runtime_mailbox_listener(
+        &control_db_path,
+        &registration,
+        &crate::utils::iso_time::now_iso_string(),
+    )?;
+
+    let session_id = recipient.session_id.clone();
+    let agent_id_key = runtime_mailbox_agent_id_key(Some(agent_id));
+    Ok(move || {
+        with_control_db(&control_db_path, |db| {
+            db.execute(
+                DELETE_TEMPORARY_RUNTIME_MAILBOX_LISTENER_SQL,
+                params![session_id, agent_id_key, pid, runtime_instance_id],
+            )?;
+            Ok(())
+        })
+    })
+}
+
+fn insert_temporary_runtime_mailbox_listener(
+    control_db_path: &JsString,
+    registration: &RuntimeMailboxRegistration,
+    now_iso: &str,
+) -> Result<(), ControlDbError> {
+    let recipient = &registration.recipient;
+    with_control_db(control_db_path.clone(), |db| {
+        if read_runtime_mailbox_listener_row(db, recipient)?.is_some() {
+            return Err(ControlDbError::new(js_format!(
+                "Temporary mailbox route already exists for {}",
+                recipient.session_id
+            )));
+        }
+        db.execute(
+            UPSERT_RUNTIME_MAILBOX_LISTENER_SQL,
+            params![
+                recipient.session_id,
+                runtime_mailbox_agent_id_key(recipient.agent_id.as_ref()),
+                registration.pid,
+                registration.runtime_instance_id,
+                Option::<String>::None,
+                Option::<String>::None,
+                now_iso
+            ],
+        )?;
+        Ok(())
+    })
+}
+
 fn prepare_runtime_mailbox_registration(
     db: &Connection,
     registration: &RuntimeMailboxRegistration,
@@ -1143,7 +1214,7 @@ fn assert_runtime_replacement_allowed(
         Some(cwd) => format!("PID {existing_owner_pid}, cwd {cwd}"),
         None => format!("PID {existing_owner_pid}"),
     };
-    Err(ControlDbError::new(js_format!(
+    Err(ControlDbError::session_open_elsewhere(js_format!(
         "Cannot continue session {} because it is open in another Pi process ({}). Close that Pi session, run pi to start a new session, or use pi -r to choose another.",
         session_id,
         process_context
