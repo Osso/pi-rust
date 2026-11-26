@@ -8,7 +8,7 @@ use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, DoneReason, ErrorReason, Model, StopReason};
@@ -406,6 +406,8 @@ fn pool_stream_cases_run_in_isolated_processes() {
     for test_name in [
         "pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members",
         "pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited",
+        "pool_stream_preserves_zero_retry_after_when_a_rate_limit_expires_during_quota_fallback",
+        "pool_stream_preserves_zero_retry_after_when_a_skipped_rate_limit_expires_during_quota_fallback",
         "pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap",
         "pool_stream_does_not_rotate_after_partial_output",
         "pool_stream_reports_a_member_that_ends_without_a_final_event",
@@ -621,6 +623,183 @@ async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_
     assert_eq!(next.provider, "pool");
     assert!(next.retry_after_ms.is_some_and(|wait| wait > 0.0 && wait <= 20_000.0));
     assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_preserves_zero_retry_after_when_a_rate_limit_expires_during_quota_fallback() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-expired-rate-limit-api";
+    const RATE_LIMIT_RETRY_DELAY_MS: f64 = 500.0;
+    const LATER_MEMBER_DELAY: Duration = Duration::from_millis(700);
+    let (dir, registry) = registry_with_pool_members(
+        "pool-expired-rate-limit",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-expired-rate-limit-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    let call = {
+                        let mut calls = captured.lock().unwrap();
+                        calls.push(model.provider.clone());
+                        calls.len()
+                    };
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if model.provider == "pool-first" && call == 1 {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("rate limit exceeded".into());
+                        message.retry_after_ms = Some(RATE_LIMIT_RETRY_DELAY_MS);
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else if model.provider == "pool-second" {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("insufficient_quota".into());
+                        let event = AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        };
+                        tokio::spawn(async move {
+                            tokio::time::sleep(LATER_MEMBER_DELAY).await;
+                            sender.push(event);
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let pool = registry.find("pool", "flash").unwrap();
+    let error = stream_pool(pool.clone(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(error.provider, "pool");
+    assert_eq!(error.retry_after_ms, Some(0.0));
+    assert!(pi_ai::utils::retry::is_retryable_assistant_error(&error));
+
+    let recovery = stream_pool(pool, SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(recovery.provider, "pool-first");
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second", "pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_preserves_zero_retry_after_when_a_skipped_rate_limit_expires_during_quota_fallback() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-skipped-expired-rate-limit-api";
+    const RATE_LIMIT_RETRY_DELAY_MS: f64 = 500.0;
+    const LATER_MEMBER_DELAY: Duration = Duration::from_millis(700);
+    let (dir, registry) = registry_with_pool_members(
+        "pool-skipped-expired-rate-limit",
+        API,
+        &[
+            ("pool-first", "first-model", "first-key"),
+            ("pool-second", "second-model", "second-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "pool-skipped-expired-rate-limit-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    let call = {
+                        let mut calls = captured.lock().unwrap();
+                        calls.push(model.provider.clone());
+                        calls.len()
+                    };
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if call == 1 {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("rate limit exceeded".into());
+                        message.retry_after_ms = Some(RATE_LIMIT_RETRY_DELAY_MS);
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else if call == 3 {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("insufficient_quota".into());
+                        let event = AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        };
+                        tokio::spawn(async move {
+                            tokio::time::sleep(LATER_MEMBER_DELAY).await;
+                            sender.push(event);
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let pool = registry.find("pool", "flash").unwrap();
+    let first = stream_pool(pool.clone(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(first.provider, "pool-second");
+
+    let error = stream_pool(pool.clone(), SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(error.provider, "pool");
+    assert_eq!(error.retry_after_ms, Some(0.0));
+    assert!(pi_ai::utils::retry::is_retryable_assistant_error(&error));
+
+    let recovery = stream_pool(pool, SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(recovery.provider, "pool-first");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec!["pool-first", "pool-second", "pool-second", "pool-first"]
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -14,6 +14,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 - [x] Resolve each attempted member's credentials through the registry and stream through the normal SDK path. Member credentials must not be replaced by credentials attached to the synthetic pool.
 - [x] If a member returns a quota error before visible output, try the next eligible member in configured order.
 - [x] Rotate on rate limits and over-cap retry delays; retain per-member cooldowns across refresh, expire timed cooldowns, preserve abort identity, forward partial output without retry, report streams without a final event, and return an error when no member is eligible.
+- [ ] Keep a zero-delay retryable pool error when a rate-limited member's cooldown expires during later member attempts, whether the member was just rate limited or skipped for an earlier cooldown.
 - [x] When a pool member reports context overflow, perform one overflow compaction and retry the selected pool once; do not treat the response as an unrelated model or repeat overflow recovery.
 - [x] If a member stream fails before its first output event, emit one error for that member and do not try later members.
 
@@ -39,7 +40,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 
 ## Known gaps (current cycle)
 
-No known gaps in the current pool slice.
+- [ ] Port and verify the e731 pool cooldown-expiry retry behavior.
 
 ## Out of scope
 
