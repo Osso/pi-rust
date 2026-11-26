@@ -353,6 +353,22 @@ async fn wait_for_completed_request(db: &JsString, request_id: i64) -> Superviso
     wait_for_request_status(db, request_id, SupervisorRequestStatus::Completed).await
 }
 
+fn supervisor_replies_with_kind(messages: &[RuntimeMailboxMessage], response_kind: &str) -> Vec<JsValue> {
+    messages
+        .iter()
+        .filter(|message| {
+            message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
+        })
+        .filter_map(|message| pi_js_compat::js_json::parse_lossless(&message.body).ok())
+        .filter(|body| {
+            body.get("response")
+                .and_then(|response| response.get("kind"))
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == response_kind)
+        })
+        .collect()
+}
+
 fn post_path_question_request(db: &JsString, request_id: &str) -> i64 {
     let payload = pi_js_compat::js_json::parse_lossless(
         r#"{"questions":[{"question":"Which path should I use?","header":"Path","options":[{"label":"Local"},{"label":"Remote"}]}]}"#,
@@ -803,22 +819,8 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
 
     let messages = list_runtime_mailbox_messages(harness.control_db_path.clone()).unwrap();
     assert_eq!(harness.question_panels.load(Ordering::SeqCst), 1);
-    let user_answer_replies = messages
-        .iter()
-        .filter(|message| {
-            message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
-        })
-        .filter(|message| {
-            let Ok(body) = pi_js_compat::js_json::parse_lossless(&message.body) else {
-                return false;
-            };
-            body.get("response")
-                .and_then(|response| response.get("kind"))
-                .and_then(JsValue::as_string)
-                .is_some_and(|kind| kind == "answer")
-        })
-        .count();
-    assert_eq!(user_answer_replies, 0);
+    assert!(supervisor_replies_with_kind(&messages, "answer").is_empty());
+    assert_eq!(supervisor_replies_with_kind(&messages, "error").len(), 1);
     harness.shutdown().await;
 }
 
@@ -929,20 +931,10 @@ async fn user_answer_completes_escalation_and_reaches_the_asking_mailbox() {
         Some(&JsString::from("Local"))
     );
 
-    let answer_replies: Vec<_> = list_runtime_mailbox_messages(harness.control_db_path.clone())
-        .unwrap()
-        .into_iter()
-        .filter(|message| message.kind == RuntimeMailboxMessageKind::Reply)
-        .filter(|message| message.recipient.session_id == "asking-session")
-        .filter_map(|message| pi_js_compat::js_json::parse_lossless(&message.body).ok())
-        .filter(|body| {
-            body.get("response")
-                .and_then(|response| response.get("kind"))
-                .and_then(JsValue::as_string)
-                .is_some_and(|kind| kind == "answer")
-        })
-        .collect();
+    let messages = list_runtime_mailbox_messages(harness.control_db_path.clone()).unwrap();
+    let answer_replies = supervisor_replies_with_kind(&messages, "answer");
     assert_eq!(answer_replies.len(), 1);
+    assert_eq!(supervisor_replies_with_kind(&messages, "error").len(), 1);
     assert_eq!(
         answer_replies[0].get("answeredBy").and_then(JsValue::as_string),
         Some(&JsString::from("user"))
