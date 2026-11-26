@@ -5,7 +5,7 @@ The goal completion scheduler in `packages/coding-agent/extensions/goal/src/comp
 ## What it must do
 
 ### Completion wait
-- [ ] On initial and repeated wait decisions, preserve the submitted completion report in the persisted `supervisor-status` message with the wait reason and scheduled review time.
+- [x] On initial and repeated wait decisions, preserve the submitted completion report in the persisted `supervisor-status` message with the wait reason and scheduled review time.
 
 ## How it works
 
@@ -24,7 +24,7 @@ The goal completion scheduler in `packages/coding-agent/extensions/goal/src/comp
 
 ## Known gaps (current cycle)
 
-- [ ] Run the persisted-status regression and source/native decision matrix, then close the re-pin row.
+- None identified for this contract.
 
 ## Out of scope
 
