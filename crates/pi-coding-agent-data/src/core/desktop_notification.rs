@@ -1,6 +1,8 @@
 //! Linux desktop notifications (`core/desktop-notification.ts`).
 
+use pi_coding_agent_base::utils::paths::node_basename;
 use pi_js_compat::callback_error::CallbackError;
+use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -43,6 +45,28 @@ pub struct DesktopNotificationSession {
 }
 
 pub type DesktopNotificationSessionProvider = Arc<dyn Fn() -> Option<DesktopNotificationSession> + Send + Sync>;
+
+/// Add the frozen session label used by `sendDesktopNotification`.
+pub fn format_desktop_notification_title(title: &JsString, session: &DesktopNotificationSession) -> JsString {
+    let session_name = session
+        .session_name
+        .as_ref()
+        .map(JsString::trim)
+        .filter(|name| !name.is_empty());
+    let session_label = match session_name {
+        Some(name) => name,
+        None => {
+            let cwd_name = node_basename(session.cwd.clone());
+            let cwd_name = if cwd_name.is_empty() {
+                session.cwd.clone()
+            } else {
+                cwd_name
+            };
+            js_format!("{} ({})", cwd_name, session.session_id.slice(0, 8))
+        }
+    };
+    js_format!("{}: {}", session_label, title)
+}
 
 pub trait DesktopNotificationHandle: Send + Sync {
     fn close(&self) -> Result<(), CallbackError>;
@@ -107,7 +131,10 @@ pub fn send_desktop_notification(
             .clone();
         provider.and_then(|provider| provider())
     });
-    let title = desktop_notification_title(&notification.title, session.as_ref());
+    let title = session.as_ref().map_or_else(
+        || notification.title.clone(),
+        |session| format_desktop_notification_title(&notification.title, session),
+    );
     let pending = PendingNotification::new();
     let expire_time_ms = notification
         .expire_time_ms
@@ -139,32 +166,6 @@ pub fn send_desktop_notification(
         }
     });
     Some(Box::new(pending))
-}
-
-fn desktop_notification_title(title: &JsString, session: Option<&DesktopNotificationSession>) -> JsString {
-    let Some(session) = session else {
-        return title.clone();
-    };
-    let session_name = session
-        .session_name
-        .as_ref()
-        .map(|name| name.trim())
-        .filter(|name| !name.is_empty());
-    let session_label = session_name.unwrap_or_else(|| {
-        let cwd_name = session
-            .cwd
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .last()
-            .unwrap_or_default();
-        let cwd_name = if cwd_name.is_empty() {
-            session.cwd.clone()
-        } else {
-            cwd_name
-        };
-        pi_js_compat::js_format!("{} ({})", cwd_name, session.session_id.slice(0, 8))
-    });
-    pi_js_compat::js_format!("{}: {}", session_label, title)
 }
 
 fn parse_notification_id(output: &str) -> Option<u32> {

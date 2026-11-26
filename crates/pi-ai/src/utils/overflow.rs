@@ -3,8 +3,9 @@ use std::sync::OnceLock;
 use crate::types::{AssistantMessage, StopReason};
 
 /// Patterns matching context-overflow error messages from different providers.
-const OVERFLOW_PATTERNS: [&str; 25] = [
-    r"prompt is too long",
+const OVERFLOW_PATTERNS: [&str; 28] = [
+    r"prompt (?:is )?too long",
+    r"prompt exceeds max length",
     r"request_too_large",
     r"exceeded request buffer limit while retrying upstream",
     r"input is too long for requested model",
@@ -26,10 +27,14 @@ const OVERFLOW_PATTERNS: [&str; 25] = [
     r"prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?",
     r"model_context_window_exceeded",
     r"prompt too long; exceeded (?:max )?context length",
+    r"range of input length should be",
     r"context[_ ]length[_ ]exceeded",
     r"too many tokens",
     r"token limit exceeded",
+    r"^(?:[\w -]+ API error \(413\):|413(?:\s|:|$))",
 ];
+
+const CEREBRAS_BODYLESS_OVERFLOW_PATTERN: &str = r"^4(?:00|13)\s*(?:status code)?\s*\(no body\)";
 
 /// Non-overflow errors that also match an overflow pattern.
 const NON_OVERFLOW_PATTERNS: [&str; 3] = [
@@ -40,11 +45,12 @@ const NON_OVERFLOW_PATTERNS: [&str; 3] = [
 
 fn overflow_regexes() -> &'static Vec<regress::Regex> {
     static PATTERNS: OnceLock<Vec<regress::Regex>> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        let mut patterns: Vec<regress::Regex> = OVERFLOW_PATTERNS.iter().map(|pattern| compile(pattern)).collect();
-        patterns.push(compile(r"^4(?:00|13)\s*(?:status code)?\s*\(no body\)"));
-        patterns
-    })
+    PATTERNS.get_or_init(|| OVERFLOW_PATTERNS.iter().map(|pattern| compile(pattern)).collect())
+}
+
+fn cerebras_bodyless_overflow_regex() -> &'static regress::Regex {
+    static PATTERN: OnceLock<regress::Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| compile(CEREBRAS_BODYLESS_OVERFLOW_PATTERN))
 }
 
 fn non_overflow_regexes() -> &'static Vec<regress::Regex> {
@@ -63,11 +69,15 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<f6
         let is_non_overflow = non_overflow_regexes()
             .iter()
             .any(|pattern| pattern.find_from_ucs2(error_message.units(), 0).next().is_some());
-        if !is_non_overflow
-            && overflow_regexes()
-                .iter()
-                .any(|pattern| pattern.find_from_ucs2(error_message.units(), 0).next().is_some())
-        {
+        let matches_overflow = overflow_regexes()
+            .iter()
+            .any(|pattern| pattern.find_from_ucs2(error_message.units(), 0).next().is_some());
+        let is_cerebras_bodyless = message.provider == "cerebras"
+            && cerebras_bodyless_overflow_regex()
+                .find_from_ucs2(error_message.units(), 0)
+                .next()
+                .is_some();
+        if !is_non_overflow && (matches_overflow || is_cerebras_bodyless) {
             return true;
         }
     }
@@ -88,7 +98,6 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<f6
 pub fn get_overflow_patterns() -> Vec<regress::Regex> {
     OVERFLOW_PATTERNS
         .iter()
-        .chain([&r"^4(?:00|13)\s*(?:status code)?\s*\(no body\)"])
         .map(|pattern| regress::Regex::with_flags(pattern, "i").expect("overflow patterns are valid regexes"))
         .collect()
 }

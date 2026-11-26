@@ -213,6 +213,7 @@ fn release_api_matches_frozen_source() {
         json!({"timeoutMs":1,"mode":"timeout"}),
         json!({"timeoutMs":1,"mode":"slow"}),
         json!({"skip":"1"}),
+        json!({"skip":"1","op":"check"}),
         json!({"skip":"0","op":"version"}),
         json!({"skip":"","op":"release"}),
         json!({"offline":"1"}),

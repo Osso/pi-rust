@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 
 const BAD_FILE_DESCRIPTOR_ERRNO = -9;
 const PROC_FD_DIRECTORY = "/proc/self/fd";
+const ERROR_EVENT_SETTLE_DELAY_MS = 100;
 
 function injectWriteStreamCloseFailure(targetPath: string): void {
 	const originalClose = fs.close;
@@ -40,6 +41,10 @@ function emit(event: string, error?: unknown): void {
 	process.stdout.write(`${JSON.stringify({ event, error: details })}\n`);
 }
 
+function emitSnapshot(snapshot: unknown): void {
+	process.stdout.write(`${JSON.stringify({ event: "snapshot", snapshot })}\n`);
+}
+
 process.once("uncaughtException", (error) => {
 	emit("uncaught", error);
 	process.exitCode = 1;
@@ -56,17 +61,25 @@ const source = (await import(pathToFileURL(process.argv[2]).href)) as {
 		tempFilePrefix: string;
 	}) => {
 		append(data: Buffer): void;
+		finish(): void;
 		closeTempFile(): Promise<void>;
+		snapshot(): {
+			content: string;
+			truncation: unknown;
+			fullOutputPath?: string;
+			fullOutputError?: string;
+		};
 	};
 };
 const accumulator = new source.OutputAccumulator({
 	maxBytes: fault === "replay-write" ? 4 : 1,
-	tempFilePrefix: fault === "open" ? "blocked/pi-acc" : "pi-acc",
+	tempFilePrefix: fault === "open" ? "missing/pi-acc" : "pi-acc",
 });
 emit("append-start");
 if (fault === "replay-write") accumulator.append(Buffer.from("ab"));
 accumulator.append(Buffer.from("payload"));
 emit("append-returned");
+accumulator.finish();
 if (process.env.PI_ACC_CLOSE === "1") {
 	emit("close-start");
 	try {
@@ -80,3 +93,5 @@ if (process.env.PI_ACC_CLOSE === "1") {
 		emit("close-rejected", error);
 	}
 }
+await new Promise<void>((resolve) => setTimeout(resolve, ERROR_EVENT_SETTLE_DELAY_MS));
+emitSnapshot(accumulator.snapshot());

@@ -395,6 +395,51 @@ fn repaints_the_viewport_when_offscreen_change_also_changes_visible_rows() {
 }
 
 #[test]
+fn aligns_viewport_after_offscreen_insert_and_visible_row_change() {
+    let (terminal, handle) = concrete(20, 5);
+    let tui = TUI::new(handle);
+    let (heading, heading_state) = test_component(&["old heading"]);
+    let (body, body_state) = test_component(&[]);
+    let body_lines: Vec<String> = (0..5).map(|index| format!("body row {index}")).collect();
+    set_lines_owned(&body_state, body_lines);
+    tui.add_child(heading);
+    tui.add_child(body);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+
+    set_lines_owned(&heading_state, vec!["new heading", "inserted row 1", "inserted row 2"]);
+    set_lines_owned(
+        &body_state,
+        vec![
+            "body row 0",
+            "body row 1",
+            "body row 2",
+            "body row 3",
+            "body row 4 edited",
+        ],
+    );
+    tui.request_render(false);
+    wait(&tui, &terminal);
+
+    let expected_body = vec![
+        "body row 0",
+        "body row 1",
+        "body row 2",
+        "body row 3",
+        "body row 4 edited",
+    ];
+    assert_eq!(terminal.borrow().viewport(), expected_body);
+    let body_rows: Vec<String> = terminal
+        .borrow()
+        .scroll_buffer()
+        .into_iter()
+        .filter(|line| line.starts_with("body row"))
+        .collect();
+    assert_eq!(body_rows, expected_body);
+    tui.stop().unwrap();
+}
+
+#[test]
 fn clears_reserved_kitty_image_rows_before_drawing_appended_placements() {
     with_kitty_caps(|| {
         let (terminal, handle) = concrete(40, 10);

@@ -389,9 +389,9 @@ fn cloudflare_workers_ai_requires_account_and_returns_scoped_env() {
 }
 
 #[test]
-fn cloudflare_workers_ai_stored_credential_never_merges_ambient_env() {
+fn cloudflare_workers_ai_stored_credential_falls_back_for_missing_account_id() {
     let provider = cloudflare_workers_ai_provider();
-    let result = resolve_optional(
+    let result = resolve(
         provider.as_ref(),
         auth_context(&[("CLOUDFLARE_ACCOUNT_ID", "env-account")], &[]),
         Some(ApiKeyCredential {
@@ -399,7 +399,84 @@ fn cloudflare_workers_ai_stored_credential_never_merges_ambient_env() {
             env: None,
         }),
     );
-    assert!(result.is_none());
+
+    assert_eq!(result.auth.api_key.as_ref(), Some(&JsString::from("stored-key")));
+    assert_eq!(
+        result.auth.base_url.as_ref().unwrap().to_utf8().unwrap(),
+        "https://api.cloudflare.com/client/v4/accounts/env-account/ai/v1"
+    );
+    assert_eq!(
+        result.env,
+        Some(ProviderEnv::from([(
+            "CLOUDFLARE_ACCOUNT_ID".into(),
+            "env-account".into()
+        )]))
+    );
+    assert_eq!(result.source.as_ref(), Some(&JsString::from("stored credential")));
+}
+
+#[test]
+fn cloudflare_ai_gateway_merges_missing_credential_fields_from_ambient_env() {
+    let provider = cloudflare_ai_gateway_provider();
+    let result = resolve(
+        provider.as_ref(),
+        auth_context(
+            &[
+                ("CLOUDFLARE_ACCOUNT_ID", "env-account"),
+                ("CLOUDFLARE_GATEWAY_ID", "env-gateway"),
+            ],
+            &[],
+        ),
+        Some(ApiKeyCredential {
+            key: Some(("stored-key".to_owned()).into()),
+            env: Some(ProviderEnv::from([(
+                "CLOUDFLARE_ACCOUNT_ID".into(),
+                "stored-account".into(),
+            )])),
+        }),
+    );
+
+    let base_url = result.auth.base_url.as_ref().unwrap().to_utf8().unwrap();
+    assert!(base_url.contains("/stored-account/env-gateway/"));
+    assert_eq!(
+        result.env,
+        Some(ProviderEnv::from([
+            ("CLOUDFLARE_ACCOUNT_ID".into(), "stored-account".into()),
+            ("CLOUDFLARE_GATEWAY_ID".into(), "env-gateway".into()),
+        ]))
+    );
+    let headers = result.auth.headers.expect("gateway headers");
+    assert_eq!(
+        headers.get("cf-aig-authorization"),
+        Some(&Some("Bearer stored-key".into()))
+    );
+}
+
+#[test]
+fn cloudflare_workers_ai_empty_credential_fields_block_ambient_fallback() {
+    let provider = cloudflare_workers_ai_provider();
+    let ambient = auth_context(
+        &[
+            ("CLOUDFLARE_API_KEY", "env-key"),
+            ("CLOUDFLARE_ACCOUNT_ID", "env-account"),
+        ],
+        &[],
+    );
+    for credential in [
+        ApiKeyCredential {
+            key: Some(JsString::default()),
+            env: None,
+        },
+        ApiKeyCredential {
+            key: Some("stored-key".into()),
+            env: Some(ProviderEnv::from([(
+                "CLOUDFLARE_ACCOUNT_ID".into(),
+                JsString::default(),
+            )])),
+        },
+    ] {
+        assert!(resolve_optional(provider.as_ref(), Arc::clone(&ambient), Some(credential)).is_none());
+    }
 }
 
 #[test]

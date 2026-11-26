@@ -12,15 +12,15 @@ The 2026-10-26 user decision removed `broadcast` from native standalone capabili
 
 `differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` materializes the actual frozen readonly set rather than serializing it as `{}`. Inputs are concrete names, with case, trailing space, embedded NUL, Unicode, empty and prototype-property controls. Assertions cover exported data, not native implementation shape. Initial focused run is GREEN (`/tmp/pi-rust-repin-core-tools/tool-capabilities-first.log`); no manufactured RED or native behavior correction.
 
-## Re-pin delta: 258073c32
+## Rust/source baseline at 258073c32
 
-The current child-disabled array has eight names: `agent_viewer`, `answer_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`. `list_agents` and `spawn_agent` are no longer child-disabled; both remain in the standalone-disabled set after the supervisor-only names. The agents-core child factory also excludes `change_working_directory` and `set_session_name`, and the child control-tool list includes `spawn_agent`.
+At source pin `258073c32`, the child-disabled array had eight names: `agent_viewer`, `answer_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`. The Rust baseline matched this array. `list_agents` and `spawn_agent` are no longer child-disabled; both remain in the standalone-disabled set after the supervisor-only names. The agents-core child factory also excludes `change_working_directory` and `set_session_name`, and the child control-tool list includes `spawn_agent`.
 
 Current-pin proof: `suite_core_2::differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` compares all exports and concrete lookups; `suite_core_1::core_constants::exposes_tool_capability_constants` checks array order. VERIFIED: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` passes with the merged parent-history custom definition.
 
-## Re-pin delta: e731bb033
+## Re-pin delta: 258073c32..e731bb033
 
-The child-disabled list adds `answer_user_question` immediately after `answer_question`, so children cannot resolve durable user questions. The frozen export/order/membership differential and constant test cover the addition.
+VERIFIED: the pinned source adds `answer_user_question` after `answer_question`; `STANDALONE_DISABLED_TOOL_NAMES` inherits it through the child-list spread. Rust includes the name in source order. The frozen export/membership test (`suite_core_2`, 1/1), constant-order test (`suite_core_1`, 1/1), and child-factory exclusion test (1/1) pass; logs are under `/tmp/pi-rust-repin3/core-tools/answer-tool-*.log`.
 
 ## Read-only built-in consumer audit
 

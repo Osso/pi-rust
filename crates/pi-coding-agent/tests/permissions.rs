@@ -103,7 +103,7 @@ fn keeps_approval_presets_distinct_from_sandbox_profiles() {
     assert_eq!(profiles, ["read-only", "workspace-write", "full-access"]);
     assert_eq!(
         serde_json::to_value(SANDBOX_PROFILES[1]).unwrap(),
-        json!({"name": "workspace-write", "label": "Default/Workspace Write"})
+        json!({"name": "workspace-write", "label": "Workspace Write"})
     );
 }
 

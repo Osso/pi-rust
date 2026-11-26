@@ -1,13 +1,25 @@
 # Read tool
 
-Frozen authority: `packages/coding-agent/src/core/tools/read.ts` at 258073c32. [Current-pin branch traceability](../porting/traceability/read.md).
+Frozen authority: `packages/coding-agent/src/core/tools/read.ts` at `e731bb033`, re-pinned from `258073c32`. [Current-pin branch traceability](../porting/traceability/read.md).
 
 - Preserve file/image output, renderer classification, cancellation ordering and operation error boundaries from frozen. POSIX classification keeps literal backslashes; skill classification precedes docs, then resource names. Path-resolution errors propagate rather than downgrading classification.
 - An abort immediately settles the returned operation with `Operation aborted`, regardless of the supplied reason. Pending underlying work continues; after path resolution/access it stops at frozen checkpoints, while MIME/stat/file/range continuations retain frozen sequencing. Late operation failures cannot replace an already settled abort.
 - After MIME detection, read the optional live extension context model. For a successfully processed image, keep the model warning out of tool content and store the unsupported model ID in result details; render the warning for the user, including when the result is collapsed. Omitted images do not get this warning detail.
 - The schema declares integer offsets and positive integer limits. Keep numeric runtime values in binary64 through line arithmetic, then apply JavaScript slice-index coercion at the array boundary.
-- A range reader is one optional callback, not a callback plus a separate capability flag. Absent callbacks select full reads. Present callbacks select bounded head reads only for the frozen size/offset/limit conditions and read one byte beyond the 10KB limit to distinguish a complete line from a cut line. Discard a cut trailing line; do not claim the head buffer contains the file's total line count.
+- A range reader is one optional callback, not a callback plus a separate capability flag. Its absence disables head-range reads. Present callbacks select bounded head reads only for the frozen size/offset/limit conditions and read one byte beyond 10KB to distinguish a complete line from a cut line. Discard a cut trailing line; do not claim the head buffer contains the file's total line count.
+- For oversized text files that do not use the head-range path, an optional stream selects pages only for integer offsets and non-negative integer limits. Decode UTF-8 across chunk boundaries, bound the returned selection by 10KB/2,000 lines, preserve total line/byte metadata, check abort during iteration, and close the stream after iteration. If streaming is unavailable or the range values are ineligible, use the full-read path.
 - Local reads check R_OK and retain distinct open/read/close errors. A range read performs one positioned read and closes the handle even after read failure.
 - Custom operations retain their diagnostics; an absent or empty detector MIME result selects text. Local errors use the [shared Node/libuv authority](node-libuv-errors.md).
 - Renderers preserve compact skill/docs/resource priority, accept finite numeric strings for read line-range labels, do not syntax-highlight errors, and retain truncation notices. Execution failure messages reach finalized results/hooks/events unchanged; renderer failures retain their native identity until the renderer catch.
 - The agent-config definition canonicalizes requested path and allowed root before access. Reject symlink/parent/sibling escapes with the frozen original-path diagnostic; preserve realpath errors and an empty root's frozen unrestricted behavior.
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-tools/src/core/tools/read.rs` — tool execution, filesystem operations, range/stream selection, output formatting, and renderers.
+- `crates/pi-coding-agent-tools/src/core/tools/read_stream.rs` — incremental UTF-8 decoding and bounded line selection.
+- `crates/pi-coding-agent/tests/read_tool.rs` — local, injected-stream, sparse-file, pagination, truncation, and error behavior.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/read_tool.rs` (included by `suite_tools`)
+- `crates/pi-coding-agent/tests/differential_read_tool.rs` (included by `suite_tools`)

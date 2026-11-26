@@ -15,9 +15,9 @@ The separate transient summary-request retry helper is tracked in [coding-agent-
 | `getLastAssistantUsage`: backwards valid assistant search, skip aborted/error/zero | `get_last_assistant_usage` | Frozen empty/user-only/valid-with-invalid-tail matrix; native three usage tests |
 | `shouldCompact`: parse `thresholdTokens` before the disabled check; use its inclusive threshold capped at 90% of the supplied context window, otherwise the model threshold, then reserve space | Fallible `should_compact` | Ten valid precedence/boundary cases; ten validation/enabled combinations |
 | `findTurnStartIndex`, `CutPointResult`, `findCutPoint` | Keep the configured number of newest context messages, excluding hidden `!!` commands; start after the latest compaction; move cuts back to valid turn/tool boundaries and include adjacent metadata | Frozen cut/turn matrix; native recent-message, hidden-command, tool-result, custom-message, and metadata tests |
-| `CompactionPreparation`, `prepareCompaction` | Latest compaction boundary, first-kept lookup, history/prefix partition, goal-reminder filtering, stale-usage rejection, and file operations in entry order, including built-in branch-summary details | Frozen preparation fixtures; native repeated-compaction, stale-usage, branch-file-list, active-turn, and goal-reminder tests |
+| `CompactionPreparation`, `prepareCompaction` | Latest compaction boundary, first-kept lookup, history/prefix partition, legacy and active-goal reminder filtering, stale-usage rejection, and file operations in entry order, including built-in branch-summary details | Frozen preparation fixtures; native repeated-compaction, stale-usage, branch-file-list, active-turn, and goal-reminder tests |
 | `generateSummary` | `GenerateSummaryOptions` carries `sessionId`; transient returned provider errors use the shared retry helper; `error` and `length` stops fail with the frozen reason | Frozen complete model/context/options/result comparison; native exact request, session-ID, retry, cancellation, provider-error, and token-cap tests |
-| `MaterializeCompactionSummaryOptions`, `MaterializeCompactionSummaryResult`, `materializeCompactionSummary` | Matching options, including `sessionId`; `error` and `length` stops fail with the frozen reason; aborted/summary results remain distinct | Frozen complete checkpoint request and result, aborted, whitespace rejection, missing checkpoint; native exact session-ID and token-cap tests |
+| `MaterializeCompactionSummaryOptions`, `MaterializeCompactionSummaryResult`, `materializeCompactionSummary` | Matching options, including `sessionId`; `error` and `length` stops fail with the frozen reason; signal cancellation after a retry wait returns `Aborted`; aborted/summary results remain distinct | Frozen complete checkpoint request and result, aborted, whitespace rejection, missing checkpoint; native exact session-ID, token-cap, and retry-wait cancellation tests |
 | `compact` | Text-only history/prefix composition, one current file suffix, UUID check, duration/source/details result; when split-turn history is empty, carry the prior summary forward without its old file suffix; no remote compaction endpoint path | Frozen split/history-only/no-history/empty-prefix request and result matrices; native generation and previous-summary tests |
 | `index.ts` | Existing module re-exports | All differential helpers import the actual frozen index |
 
@@ -34,6 +34,11 @@ The 4f9e6f8a4 baseline audit covered extraction, valid cut points, the old prote
 DISCREPANCY: frozen marks a selected custom/branch/bash turn start as split with `turnStartIndex == firstKeptEntryIndex`; this counterintuitive result is retained literally and tested.
 
 Gap: adversarial/wrong-typed inputs, OS faults, numeric extremes and runtime scheduling oddities follow the repository parity exclusion; existing lossless carriers remain intact.
+
+## Re-pin 258073c32 → e731bb033
+
+- VERIFIED: compaction preparation filters the four frozen reminder prefixes, including `Continue working toward the active goal.`; ordinary extension messages remain in the summary. Proof: `compaction::excludes_goal_reminders_but_preserves_other_extension_messages`.
+- VERIFIED: materialization checks the signal after a summary retry wait and reports `Aborted` without a second request. Proof: `compaction_generation::materialization_reports_cancellation_when_abort_arrives_during_retry_wait`.
 
 ## Proof
 

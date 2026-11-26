@@ -5,6 +5,8 @@ use crate::types::{Context, Model, ModelThinkingLevel, ThinkingBudgets, Thinking
 use crate::utils::estimate::estimate_context_tokens;
 
 const CONTEXT_SAFETY_TOKENS: f64 = 4096.0;
+const CONTEXT_SAFETY_RATIO: f64 = 0.15;
+const MIN_OUTPUT_WITH_RATIO_MARGIN: f64 = 32_768.0;
 const MIN_MAX_TOKENS: f64 = 1.0;
 const DEFAULT_MINIMAL_THINKING_BUDGET: f64 = 1024.0;
 
@@ -15,8 +17,13 @@ pub fn clamp_max_tokens_to_context(model: &Model, context: &Context, max_tokens:
     if model.context_window <= 0.0 {
         return max_tokens.max(MIN_MAX_TOKENS);
     }
-    let available = model.context_window - estimate_context_tokens(context).tokens - CONTEXT_SAFETY_TOKENS;
-    max_tokens.min(available.max(MIN_MAX_TOKENS))
+    let input = estimate_context_tokens(context).tokens;
+    let margin = CONTEXT_SAFETY_TOKENS.max((input * CONTEXT_SAFETY_RATIO).ceil());
+    let mut room = model.context_window - input - margin;
+    if room < MIN_OUTPUT_WITH_RATIO_MARGIN {
+        room = MIN_OUTPUT_WITH_RATIO_MARGIN.min(model.context_window - input - CONTEXT_SAFETY_TOKENS);
+    }
+    max_tokens.min(room.max(MIN_MAX_TOKENS))
 }
 
 pub fn build_base_options(

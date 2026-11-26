@@ -408,6 +408,134 @@ fn compat(value: Value) -> Value {
 }
 
 #[tokio::test]
+async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+
+    let copilot = model(
+        "github-copilot",
+        "gemini-2.5-pro",
+        "https://api.githubcopilot.com",
+        true,
+    );
+    let mut copilot_events = text_events("OK");
+    copilot_events[2]["usage"]["prompt_tokens"] = json!(10);
+    copilot_events[2]["usage"]["completion_tokens"] = json!(40);
+    copilot_events[2]["usage"]["completion_tokens_details"] = Value::Null;
+    copilot_events[2]["usage"]["reasoning_tokens"] = json!(30);
+    run_scenario(
+        &mut oracle,
+        Scenario::new(300, copilot.clone(), &copilot_events).simple(),
+    )
+    .await;
+
+    let mut nested_reasoning_events = text_events("OK");
+    nested_reasoning_events[2]["usage"]["reasoning_tokens"] = json!(30);
+    run_scenario(
+        &mut oracle,
+        Scenario::new(304, copilot.clone(), &nested_reasoning_events).simple(),
+    )
+    .await;
+
+    let mut zero_nested_reasoning_events = text_events("OK");
+    zero_nested_reasoning_events[2]["usage"]["completion_tokens_details"]["reasoning_tokens"] = json!(0);
+    zero_nested_reasoning_events[2]["usage"]["reasoning_tokens"] = json!(30);
+    run_scenario(
+        &mut oracle,
+        Scenario::new(305, copilot, &zero_nested_reasoning_events).simple(),
+    )
+    .await;
+
+    let openrouter = model(
+        "openrouter",
+        "deepseek/deepseek-r1-0528",
+        "https://openrouter.ai/api/v1",
+        true,
+    );
+    let mut non_byok_events = text_events("OK");
+    non_byok_events[2]["usage"]["cost"] = json!(0.004);
+    non_byok_events[2]["usage"]["is_byok"] = json!(false);
+    non_byok_events[2]["usage"]["cost_details"] = json!({"upstream_inference_cost": null});
+    run_scenario(
+        &mut oracle,
+        Scenario::new(301, openrouter.clone(), &non_byok_events).simple(),
+    )
+    .await;
+
+    let mut byok_events = text_events("OK");
+    byok_events[2]["usage"]["cost"] = json!(0.0002);
+    byok_events[2]["usage"]["is_byok"] = json!(true);
+    byok_events[2]["usage"]["cost_details"] = json!({"upstream_inference_cost": 0.003});
+    run_scenario(
+        &mut oracle,
+        Scenario::new(302, openrouter.clone(), &byok_events).simple(),
+    )
+    .await;
+
+    let mut component_cost_events = text_events("OK");
+    component_cost_events[2]["usage"]["cost"] = json!(0.0002);
+    component_cost_events[2]["usage"]["is_byok"] = json!(true);
+    component_cost_events[2]["usage"]["cost_details"] = json!({
+        "upstream_inference_cost": null,
+        "upstream_inference_prompt_cost": 0.002,
+        "upstream_inference_completions_cost": 0.003
+    });
+    run_scenario(
+        &mut oracle,
+        Scenario::new(303, openrouter.clone(), &component_cost_events).simple(),
+    )
+    .await;
+
+    run_scenario(
+        &mut oracle,
+        Scenario::new(306, openrouter.clone(), &text_events("OK")).simple(),
+    )
+    .await;
+
+    let mut url_only_model = model("custom-provider", "model", "https://openrouter.ai/api/v1", true);
+    let mut url_only_events = text_events("OK");
+    url_only_events[2]["usage"]["cost"] = json!(0.007);
+    url_only_events[2]["usage"]["is_byok"] = json!(false);
+    run_scenario(
+        &mut oracle,
+        Scenario::new(307, url_only_model.clone(), &url_only_events).simple(),
+    )
+    .await;
+
+    url_only_model["baseUrl"] = json!("https://custom-provider.invalid/v1");
+    run_scenario(
+        &mut oracle,
+        Scenario::new(308, url_only_model, &url_only_events).simple(),
+    )
+    .await;
+
+    let mut invalid_cost_events = text_events("OK");
+    invalid_cost_events[2]["usage"]["cost"] = json!(-1.0);
+    invalid_cost_events[2]["usage"]["is_byok"] = json!(false);
+    run_scenario(
+        &mut oracle,
+        Scenario::new(309, openrouter.clone(), &invalid_cost_events).simple(),
+    )
+    .await;
+
+    let mut invalid_upstream_events = text_events("OK");
+    invalid_upstream_events[2]["usage"]["cost"] = json!(0.0002);
+    invalid_upstream_events[2]["usage"]["is_byok"] = json!(true);
+    invalid_upstream_events[2]["usage"]["cost_details"] = json!({
+        "upstream_inference_cost": -0.001,
+        "upstream_inference_prompt_cost": 0.002,
+        "upstream_inference_completions_cost": 0.003
+    });
+    run_scenario(
+        &mut oracle,
+        Scenario::new(310, openrouter, &invalid_upstream_events).simple(),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn differential_openai_completions() {
     let mut oracle = TsOracle::spawn(
         "openai-responses-oracle.ts",

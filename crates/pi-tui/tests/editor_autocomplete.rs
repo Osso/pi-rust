@@ -4,7 +4,7 @@
 use crate::shared_editor_host as editor_host;
 
 use pi_js_compat::js_json::JsString;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -755,4 +755,81 @@ async fn refreshes_picker_after_end_and_word_moves_before_tab() {
         flush_with_debounce(&mut editor).await;
         assert_eq!(editor.get_text(), line);
     }
+}
+
+#[tokio::test]
+async fn slash_path_completion_does_not_submit_the_command() {
+    let (mut editor, _) = editor();
+    let submitted = Rc::new(RefCell::new(Vec::<JsString>::new()));
+    let submitted_sink = Rc::clone(&submitted);
+    editor.on_submit = Some(Rc::new(move |text: &JsString| {
+        submitted_sink.borrow_mut().push(text.clone());
+    }));
+    editor.set_autocomplete_provider(provider(Rc::new(|lines, cursor_line, cursor_col, _options| {
+        let Some(line) = lines.get(cursor_line) else {
+            return immediate(None);
+        };
+        let before = line.slice(0, cursor_col);
+        let Some(argument) = before.strip_prefix("/open ") else {
+            return immediate(None);
+        };
+        if !argument.starts_with("/tm") {
+            return immediate(None);
+        }
+        immediate(Some(AutocompleteSuggestions {
+            items: vec![
+                AutocompleteItem::new("/tmp/file.txt", "file.txt"),
+                AutocompleteItem::new("/tmp/folder/", "folder/"),
+            ],
+            prefix: argument.clone(),
+        }))
+    })));
+    editor.set_text("/open /tm");
+    send(&mut editor, "\t");
+    flush_with_debounce(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "\r");
+
+    assert_eq!(editor.get_text(), "/open /tmp/file.txt");
+    assert!(submitted.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn refreshes_picker_after_page_scroll_before_tab() {
+    let (mut editor, _) = editor();
+    editor.set_autocomplete_provider(provider(Rc::new(|lines, cursor_line, cursor_col, _options| {
+        let Some(line) = lines.get(cursor_line) else {
+            return immediate(None);
+        };
+        let before = line.slice(0, cursor_col);
+        if before == "/cmd re" {
+            immediate(Some(AutocompleteSuggestions {
+                items: vec![
+                    AutocompleteItem::new("repo", "repo"),
+                    AutocompleteItem::new("remote", "remote"),
+                ],
+                prefix: before,
+            }))
+        } else {
+            immediate(None)
+        }
+    })));
+    let text = std::iter::repeat_n("context", 12)
+        .chain(["/cmd re"])
+        .collect::<Vec<_>>()
+        .join("\n");
+    editor.set_text(text.as_str());
+    rendered(&mut editor);
+    send(&mut editor, "\t");
+    flush_with_debounce(&mut editor).await;
+    assert!(editor.is_showing_autocomplete());
+
+    send(&mut editor, "\x1b[5~");
+    flush_with_debounce(&mut editor).await;
+
+    assert!(!editor.is_showing_autocomplete());
+    send(&mut editor, "\t");
+    flush_with_debounce(&mut editor).await;
+    assert_eq!(editor.get_text(), text);
 }

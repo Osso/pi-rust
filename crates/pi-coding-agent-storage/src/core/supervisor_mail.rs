@@ -118,6 +118,7 @@ pub fn queue_remote_supervisor_cancel(
     supervisor_host: &JsString,
     route: &SupervisorReplyRoute,
     reason: &JsString,
+    local_answers: Option<&JsObject>,
 ) -> Result<i64, ControlDbError> {
     let mut body = JsObject::new();
     body.insert("type".into(), JsValue::String("supervisor_cancel".into()));
@@ -126,6 +127,9 @@ pub fn queue_remote_supervisor_cancel(
         js_json::to_value(route).map_err(|error| ControlDbError::new(error.to_string()))?,
     );
     body.insert("reason".into(), JsValue::String(reason.clone()));
+    if let Some(local_answers) = local_answers {
+        body.insert("localAnswers".into(), JsValue::Object(local_answers.clone()));
+    }
     enqueue_mail(
         control_db_path,
         RuntimeMailboxMessageKind::Message,

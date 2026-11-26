@@ -42,3 +42,7 @@ All coupled consumers have retired the source-absent loop. Removed RetryPolicy, 
 `retry.ts` now exports `ProviderErrorKind`, `ProviderErrorClassification`, `classifyProviderErrorText`, `classifyProviderError`, quota/rate predicates, and `isRetryableHttpError`. Classification precedence is quota exhaustion, deterministic non-retryable, rate limit, throughput limit, transient, then unknown. `isRetryableAssistantError` now returns the shared classification's `retryable` flag. Rust exposes the same API at the crate root and through `compat`.
 
 The re-pin adds account-credit and subscription quota phrases, distinguishes per-minute throughput exhaustion from retryable rate limits, narrows HTTP status matching, and recognizes provider/network transient phrases including `ResourceExhausted`, DNS failures, HTTP/2 resets, and WebSocket connection-limit errors. The current-pin oracle compares assistant-message cases across all classifier results plus 19 direct text/status cases. Two native tests and a public-index surface test cover the new API. No new dependency or runtime-input deviation.
+
+## Re-pin delta (e731bb033)
+
+The pinned classifier adds Qwen/OpenAI rate-throttle wording, admission-ceiling and Cloudflare 525 transient errors, temporary provider-unavailable and Anthropic `api_error` bodies, several gateway/OpenRouter mid-stream failure phrases, unprefixed Daybreak Blue errors, and “repeat the request later”. `retry::classifies_new_pinned_transient_provider_messages` asserts each added class; the current-source differential exercises the same messages.

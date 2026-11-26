@@ -39,6 +39,7 @@ pub fn matches_grep_glob(relative_path: &JsString, raw_glob: &JsString) -> bool 
     let pattern = strip_negation_and_root(&glob);
     let options = MinimatchOptions {
         dot: true,
+        nocomment: true,
         ..MinimatchOptions::default()
     };
     minimatch(relative_path, pattern, &options) != excluded

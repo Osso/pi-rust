@@ -6,8 +6,12 @@ Frozen source: `packages/ai/src/utils/retry-after.ts` at the [common pin](../sou
 |---|---|---|
 | `DEFAULT_MAX_RETRY_DELAY_MS` | Re-export of `provider_retry::DEFAULT_MAX_RETRY_DELAY_MS` | `retry_after::exposes_the_frozen_default_delay_cap_through_compat` |
 | `getRetryAfterMs`: milliseconds, seconds, HTTP date; blank, invalid, negative/past handling | `get_retry_after_ms` | Native header tests and current-pin differential for numeric and invalid values; bounded future-date test covers the clock-dependent branch |
-| `getRetryAfterMsFromText`: optional hours/minutes and required seconds | `get_retry_after_ms_from_text` | Native vectors and current-pin text differential, including fractional seconds and no-match input |
+| `getRetryAfterMsFromText`: retry/reset phrases with optional hours, minutes, or seconds; Google `retryDelay` values; rounded milliseconds | `get_retry_after_ms_from_text` | Native vectors and current-pin text differential, including retry/reset phrases, Google `retryDelay`, fractional seconds, and no-match input |
 | `getErrorRetryAfterMs`: header priority then error text | `get_error_retry_after_ms` | Native and current-pin cases for valid headers, blank-header fallback and plain errors |
 | `compat.ts` wildcard export | `compat/mod.rs` re-export | Compatibility-path assertions in `retry_after` tests |
 
 The deterministic differential excludes HTTP-date values because both sides read `Date.now()` independently. The native date test checks the frozen bounded delay range instead. No new dependency or input-shape deviation.
+
+## Re-pin delta (e731bb033)
+
+Text parsing now accepts `retry in`, `reset after`, and JSON `retryDelay` durations. Hour-only and minute-only values are valid; fractional seconds are rounded with the frozen millisecond rule. `retry_after::parses_new_pinned_retry_text_forms_and_rounds_milliseconds` and the current-pin differential cover these forms.

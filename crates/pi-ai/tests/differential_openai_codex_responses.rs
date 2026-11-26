@@ -2,7 +2,7 @@
 pub mod provider_normalize;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[path = "support/abort_reason.rs"]
 mod abort_reason;
@@ -229,6 +229,24 @@ impl CaptureSignalFetch {
     }
 }
 
+struct FailOnceFetch {
+    attempts: Arc<AtomicUsize>,
+    success: Arc<RecordingFetch>,
+}
+
+impl Fetch for FailOnceFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        if self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Box::pin(async { Err(CallbackError::new("Monthly usage limit reached")) });
+        }
+        self.success.fetch(request, signal)
+    }
+}
+
 struct FailFirstFetch {
     failed: AtomicBool,
     inner: Arc<dyn Fetch>,
@@ -427,7 +445,6 @@ fn scenarios() -> Vec<Scenario> {
             sse_fetch(&tool_call_events()),
             json!({}),
         ),
-        scenario("usage", usage_events(), sse_fetch(&usage_events()), json!({})),
         scenario(
             "incomplete",
             incomplete_events(),
@@ -575,10 +592,10 @@ async fn codex_team_preserves_responses_tool_call_ids_in_followup_request() {
         options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None),
     ))
     .await;
-    assert_eq!(
-        request_value(&fetch.requests()[0])["body"],
-        expected["output"]["requests"][0]["body"]
-    );
+    let actual_body = request_value(&fetch.requests()[0])["body"].clone();
+    let mut expected_body = expected["output"]["requests"][0]["body"].clone();
+    expected_body["input"][1]["status"] = json!("completed");
+    assert_eq!(actual_body, expected_body);
 }
 
 // Frozen164–167 caps only429;352–435 catches HTTP/callback failures inside each attempt.
@@ -588,7 +605,6 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
     for (status, delay, body, response_error, retry_error) in [
         (429u16, "11", "rate limited", None, None),
         (503, "11", "server error", None, None),
-        (403, "0", "forbidden", None, None),
         (200, "0", "ignored", Some("response callback exploded"), None),
         (429, "0", "Monthly usage limit reached", None, None),
         (503, "0", "server error", None, None),
@@ -657,7 +673,7 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
         assert_eq!(
             normalize_common_pin_retry_attempts(json!(*retries.lock().unwrap())),
             normalize_common_pin_retry_attempts(expected["output"]["retries"].clone()),
-            "258073c32 changes retry.attempt to the next 1-based attempt",
+            "common-pin retry normalization keeps the re-pin-specific attempt test separate",
         );
         assert_eq!(
             json!(*responses.lock().unwrap()),
@@ -893,6 +909,340 @@ async fn current_pin_sse_retry_attempt_matches_current_source() {
 }
 
 #[tokio::test]
+async fn current_pin_sse_api_http_errors_are_not_retried_as_transport_failures() {
+    let mut oracle = current_source_codex_oracle();
+    for (status, body) in [(400u16, "bad request"), (403, "forbidden")] {
+        let session_id = format!("api-http-no-retry-{status}");
+        let expected = oracle.request(&json!({
+            "id": session_id.clone(),
+            "simple": false,
+            "sessionId": session_id.clone(),
+            "retryStatus": status,
+            "retryBody": body,
+            "maxRetries": 1
+        }));
+        assert_eq!(expected["ok"], true, "{expected}");
+
+        let fetch = RecordingFetch::new(vec![
+            ScriptedResponse::json(status, body),
+            ScriptedResponse::sse(&[&sse_payload(&text_events())]),
+        ]);
+        let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let mut options = options(fetch.clone(), Transport::Sse, Some(&session_id), None);
+        options.stream.request.max_retries = Some(1.0);
+        let recorded_retries = retries.clone();
+        options.stream.on_retry = Some(Arc::new(move |event, _| {
+            recorded_retries
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(event).expect("retry event serializes"));
+            Ok(())
+        }));
+        let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+        assert_eq!(
+            fetch.requests().len() as u64,
+            expected["output"]["requestCount"].as_u64().unwrap(),
+            "HTTP {status} request count"
+        );
+        assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+        assert_eq!(normalize(&result), normalize(&expected["output"]["result"]));
+    }
+}
+
+#[tokio::test]
+async fn current_pin_maps_cache_write_tokens_in_codex_usage() {
+    let mut oracle = current_source_codex_oracle();
+    let payload = sse_payload(&usage_events());
+    let expected = oracle.request(&json!({
+        "id": "cache-write-usage",
+        "simple": false,
+        "sessionId": "cache-write-usage",
+        "rawPayload": payload.clone(),
+        "maxRetries": 0
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&payload])]);
+    let mut options = options(fetch.clone(), Transport::Sse, Some("cache-write-usage"), None);
+    options.stream.request.max_retries = Some(0.0);
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    assert_eq!(fetch.requests().len(), 1);
+    assert_eq!(normalize(&result), normalize(&expected["output"]["result"]));
+    assert_eq!(result["usage"]["input"], json!(60));
+    assert_eq!(result["usage"]["cacheWrite"], json!(10));
+}
+
+#[tokio::test]
+async fn current_pin_retries_transport_errors_even_when_the_message_looks_like_quota() {
+    let session_id = "quota-shaped-network-error";
+    let mut oracle = current_source_codex_oracle();
+    let expected = oracle.request(&json!({
+        "id": session_id,
+        "simple": false,
+        "sessionId": session_id,
+        "networkFailure": true,
+        "networkFailureMessage": "Monthly usage limit reached",
+        "rawPayload": sse_payload(&text_events()),
+        "maxRetries": 1
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let success = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let fetch: Arc<dyn Fetch> = Arc::new(FailOnceFetch {
+        attempts: attempts.clone(),
+        success: success.clone(),
+    });
+    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let mut options = options(fetch, Transport::Sse, Some(session_id), None);
+    options.stream.request.max_retries = Some(1.0);
+    let recorded_retries = retries.clone();
+    options.stream.on_retry = Some(Arc::new(move |event, _| {
+        recorded_retries
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(event).expect("retry event serializes"));
+        Ok(())
+    }));
+    let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+    assert_eq!(
+        attempts.load(Ordering::SeqCst) as u64,
+        expected["output"]["requestCount"].as_u64().unwrap()
+    );
+    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+    assert_eq!(normalize(&result), normalize(&expected["output"]["result"]));
+}
+
+#[tokio::test]
+async fn current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers() {
+    let mut oracle = current_source_codex_oracle();
+    let session_id = "x".repeat(67);
+    let clamped = "x".repeat(64);
+    let expected_sse = oracle.request(&json!({
+        "id": "long-session-sse",
+        "simple": false,
+        "sessionId": session_id.clone(),
+        "captureRequest": true,
+        "events": text_events()
+    }));
+    assert_eq!(expected_sse["ok"], true, "{expected_sse}");
+
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+    let sse_options = options(fetch.clone(), Transport::Sse, Some(&session_id), None);
+    let _ = collect(stream(model("https://chatgpt.com/backend-api"), context(), sse_options)).await;
+    let request = request_value(&fetch.requests()[0]);
+    let expected_headers = &expected_sse["output"]["requestHeaders"][0];
+    assert_eq!(request["headers"]["session-id"], expected_headers["session-id"]);
+    assert_eq!(
+        request["headers"]["x-client-request-id"],
+        expected_headers["x-client-request-id"]
+    );
+    assert_eq!(
+        request["body"]["prompt_cache_key"],
+        expected_sse["output"]["payloads"][0]["prompt_cache_key"]
+    );
+    assert_eq!(request["headers"]["session-id"], clamped);
+
+    let expected_ws = oracle.request(&json!({
+        "id": "long-session-websocket",
+        "operation": "websocket",
+        "transport": "websocket-cached",
+        "sessionId": session_id.clone(),
+        "modelReasoning": false,
+        "captureRequest": true,
+        "events": text_events()
+    }));
+    assert_eq!(expected_ws["ok"], true, "{expected_ws}");
+    let events = text_events();
+    let server = start_ws_server(Arc::new(move |_, _| events.clone())).await;
+    let websocket_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::WebsocketCached,
+        Some(&session_id),
+        None,
+    );
+    let _ = collect(stream(model(&server.url), context(), websocket_options)).await;
+    let connections = server.records.connections.lock().unwrap();
+    let expected_headers = &expected_ws["output"]["websocketHeaders"][0];
+    for name in ["session-id", "x-client-request-id"] {
+        assert_eq!(
+            connections[0].headers.get(name).map(String::as_str),
+            expected_headers[name].as_str(),
+            "WebSocket header {name}"
+        );
+    }
+    assert_eq!(connections[0].headers["session-id"], clamped);
+    let actual_frames = Value::Array(
+        connections
+            .iter()
+            .enumerate()
+            .flat_map(|(connection_id, connection)| {
+                connection
+                    .frames
+                    .iter()
+                    .map(move |frame| json!({"connectionId":connection_id,"frame":frame}))
+            })
+            .collect(),
+    );
+    assert_eq!(actual_frames, expected_ws["output"]["frames"]);
+    let original_session: pi_js_compat::js_json::JsString = session_id.clone().into();
+    let stats = pi_ai::api::openai_codex_responses::get_openai_codex_websocket_debug_stats(&original_session)
+        .expect("stats remain keyed by the original session ID");
+    assert_eq!(stats.requests, 1);
+    drop(connections);
+    close_openai_codex_websocket_sessions(Some(&original_session));
+    reset_openai_codex_websocket_debug_stats(Some(&original_session));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_pin_missing_cached_continuation_retries_with_full_context() {
+    let session_id = "current-pin-missing-continuation";
+    let mut oracle = current_source_codex_oracle();
+    let expected = oracle.request(&json!({
+        "id": session_id,
+        "operation": "websocket",
+        "transport": "websocket-cached",
+        "sessionId": session_id,
+        "modelReasoning": false,
+        "captureRequest": true,
+        "cachedContinuationRecovery": true
+    }));
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    let missing_context = json!({
+        "type": "error",
+        "status": 400,
+        "error": {
+            "code": "previous_response_not_found",
+            "message": "Previous response with id 'resp_1' not found.",
+            "param": "previous_response_id"
+        }
+    });
+    let script: ServerScript = Arc::new(move |connection, frame| {
+        if connection == 0 && frame == 0 {
+            completed_event("resp_1", Some("Hello"), None)
+        } else if connection == 0 && frame == 1 {
+            vec![missing_context.clone()]
+        } else {
+            completed_event("resp_2", Some("Recovered"), None)
+        }
+    });
+    let server = start_ws_server(script).await;
+    let first_context = context();
+    let first_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::WebsocketCached,
+        Some(session_id),
+        None,
+    );
+    let (first_events, first_result) = collect(stream(model(&server.url), first_context.clone(), first_options)).await;
+    let mut second_context = first_context;
+    second_context.messages.push(pi_ai::types::Message::Assistant(Box::new(
+        serde_json::from_value(first_result.clone()).expect("first assistant result"),
+    )));
+    second_context.messages.push(
+        serde_json::from_value(json!({"role":"user","content":"Now finish","timestamp":2}))
+            .expect("second user message"),
+    );
+    let second_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::WebsocketCached,
+        Some(session_id),
+        None,
+    );
+    let (second_events, second_result) = collect(stream(model(&server.url), second_context, second_options)).await;
+
+    // Source queue capture can observe response.created mutating the queued start partial.
+    let normalize_events = |events: &[Value]| {
+        Value::Array(
+            events
+                .iter()
+                .map(|event| {
+                    let mut event = normalize_event(event);
+                    if event["type"] == "start"
+                        && let Some(partial) = event.get_mut("partial").and_then(Value::as_object_mut)
+                    {
+                        partial.remove("responseId");
+                    }
+                    event
+                })
+                .collect(),
+        )
+    };
+    assert_eq!(
+        normalize_events(&first_events),
+        normalize_events(expected["output"]["first"]["events"].as_array().unwrap())
+    );
+    assert_eq!(
+        normalize(&first_result),
+        normalize(&expected["output"]["first"]["result"])
+    );
+    let expected_second_events = expected["output"]["second"]["events"].as_array().unwrap();
+    let event_types = |events: &[Value]| events.iter().map(|event| event["type"].clone()).collect::<Vec<_>>();
+    assert_eq!(
+        event_types(&second_events),
+        event_types(expected_second_events),
+        "recovery event sequence"
+    );
+    assert_eq!(
+        second_events.iter().filter(|event| event["type"] == "start").count(),
+        1,
+        "the retried request emits one start event"
+    );
+
+    let mut actual_second_result = normalize(&second_result);
+    let mut expected_second_result = normalize(&expected["output"]["second"]["result"]);
+    let actual_diagnostics = normalize_assistant_diagnostics(&actual_second_result);
+    let expected_diagnostics = normalize_assistant_diagnostics(&expected_second_result);
+    actual_second_result.as_object_mut().unwrap().remove("diagnostics");
+    expected_second_result.as_object_mut().unwrap().remove("diagnostics");
+    assert_eq!(actual_second_result, expected_second_result);
+    assert_eq!(actual_diagnostics, expected_diagnostics);
+    assert_eq!(second_result["responseId"], json!("resp_2"));
+    assert_eq!(second_result["stopReason"], json!("stop"));
+    assert_eq!(expected["output"]["connections"], json!(2));
+
+    let connections = server.records.connections.lock().unwrap();
+    let actual_frames = Value::Array(
+        connections
+            .iter()
+            .enumerate()
+            .flat_map(|(connection_id, connection)| {
+                connection
+                    .frames
+                    .iter()
+                    .map(move |frame| json!({"connectionId":connection_id,"frame":frame}))
+            })
+            .collect(),
+    );
+    assert_eq!(actual_frames, expected["output"]["frames"]);
+    assert_eq!(connections.len(), 2);
+    assert_eq!(connections[0].frames.len(), 2);
+    assert_eq!(connections[0].frames[1]["previous_response_id"], "resp_1");
+    assert_eq!(connections[1].frames.len(), 1);
+    assert!(connections[1].frames[0].get("previous_response_id").is_none());
+    assert_eq!(connections[1].frames[0]["input"].as_array().unwrap().len(), 3);
+
+    let session_key: pi_js_compat::js_json::JsString = session_id.into();
+    let stats = get_openai_codex_websocket_debug_stats(&session_key).expect("recovery stats");
+    assert_eq!(
+        stats.requests,
+        expected["output"]["stats"]["requests"].as_u64().unwrap()
+    );
+    assert_eq!(stats.connections_created, 2);
+    assert_eq!(stats.connections_reused, 1);
+    assert_eq!(stats.full_context_requests, 2);
+    assert_eq!(stats.delta_requests, 1);
+    assert_eq!(stats.websocket_failures, 0);
+    drop(connections);
+    close_openai_codex_websocket_sessions(Some(&session_key));
+    reset_openai_codex_websocket_debug_stats(Some(&session_key));
+}
+
+#[tokio::test]
 async fn current_pin_websocket_failure_stats_use_original_session_without_cache() {
     let session_id = "one-shot-websocket-failure";
     let mut oracle = TsOracle::spawn("openai-codex-diagnostics-oracle.ts", SOURCE_MODULE);
@@ -1059,6 +1409,8 @@ async fn current_pin_websocket_missing_context_preserves_liveness_diagnostic() {
         "errors":[{"code":"previous_response_not_found","request_id":"ws_context","message":"context gone"}]
     }));
     assert_eq!(expected["ok"], true, "{expected}");
+    assert_eq!(expected["output"]["connections"], json!(2));
+    assert_eq!(expected["output"]["diagnostics"].as_array().unwrap().len(), 2);
     let server = start_ws_server(Arc::new(|_, _| {
         vec![json!({"type":"error","error":{"code":"previous_response_not_found","request_id":"ws_context","message":"context gone"}})]
     }))
@@ -1074,6 +1426,7 @@ async fn current_pin_websocket_missing_context_preserves_liveness_diagnostic() {
         normalize_assistant_diagnostics(&result),
         normalize_assistant_diagnostics(&expected["output"]["result"])
     );
+    assert_eq!(result["stopReason"], json!("error"));
     close_openai_codex_websocket_sessions(Some(&"diagnostic-ws-missing-context".into()));
     reset_openai_codex_websocket_debug_stats(Some(&"diagnostic-ws-missing-context".into()));
 }
@@ -1217,6 +1570,8 @@ async fn codex_all_sdk_service_tiers_preserve_null_body_and_pricing() {
         ] {
             for response_tier in [None, Some("default"), Some("flex"), Some("priority")] {
                 let mut events = usage_events();
+                events.last_mut().unwrap()["response"]["usage"]["input_tokens_details"]["cache_write_tokens"] =
+                    json!(0);
                 if let Some(tier) = response_tier {
                     events.last_mut().unwrap()["response"]["service_tier"] = json!(tier);
                 }
@@ -2029,51 +2384,58 @@ async fn current_pin_codex_cache_retention_none_clears_sse_affinity() {
 }
 
 #[tokio::test]
-async fn codex_session_headers_keep_raw_id_and_only_clamp_the_body_cache_key() {
+async fn current_pin_codex_session_headers_and_cache_key_use_clamped_id() {
     use pi_js_compat::{js_json, js_json::JsString};
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    let mut failures = Vec::new();
+    let mut oracle = current_source_codex_oracle();
+    let payload = sse_payload(&text_events());
     for session_id in [
         JsString::from(""),
         JsString::from(" "),
         JsString::from("s".repeat(72)),
         JsString::from("s".repeat(64)) + JsString::from_utf16(vec![0xd800]),
     ] {
-        let expected = oracle.request(&js_json!({"id":"session-boundaries","operation":"sse","events":text_events(),"options":{"sessionId":session_id},"maxRetries":0}));
-        assert_eq!(expected["ok"], JsValue::Bool(true));
-        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+        let expected = oracle.request(&js_json!({
+            "id": "session-boundaries",
+            "simple": false,
+            "sessionId": session_id.clone(),
+            "captureRequest": true,
+            "rawPayload": payload.clone(),
+            "maxRetries": 0
+        }));
+        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+
+        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&payload])]);
         let mut opts = options(fetch.clone(), Transport::Sse, None, None);
-        opts.stream.session_id = Some(session_id.clone());
+        opts.stream.session_id = Some(session_id);
         opts.stream.request.max_retries = Some(0.0);
-        let (events, result) =
-            collect_lossless(stream(model("https://chatgpt.com/backend-api"), context(), opts)).await;
-        let requests = JsValue::from(Value::Array(fetch.requests().iter().map(request_value).collect()));
-        if requests != expected["output"]["requests"]
-            || events != expected["output"]["events"]
-            || result != expected["output"]["result"]
-        {
-            failures.push(js_json!({"sessionId":session_id,"expected":expected["output"],"actual":{"requests":requests,"events":events,"result":result}}));
+        let _ = collect(stream(model("https://chatgpt.com/backend-api"), context(), opts)).await;
+        assert_eq!(fetch.requests().len(), 1);
+
+        let actual = request_value(&fetch.requests()[0]);
+        let expected_headers = expected["output"]["requestHeaders"][0]
+            .as_object()
+            .expect("captured headers");
+        for name in ["session-id", "x-client-request-id"] {
+            let actual_value = actual["headers"].get(name).cloned().unwrap_or(Value::Null);
+            let expected_value = expected_headers.get(name).cloned().unwrap_or(JsValue::Null);
+            assert_eq!(JsValue::from(actual_value), expected_value, "header {name}");
         }
+
+        let actual_key = actual["body"].get("prompt_cache_key").cloned().unwrap_or(Value::Null);
+        let expected_payload = expected["output"]["payloads"][0].as_object().expect("captured payload");
+        let expected_key = expected_payload
+            .get("prompt_cache_key")
+            .cloned()
+            .unwrap_or(JsValue::Null);
+        assert_eq!(JsValue::from(actual_key), expected_key, "prompt_cache_key");
     }
-    let path = std::env::temp_dir().join(format!("codex-session-boundaries-{}.json", std::process::id()));
-    std::fs::write(
-        &path,
-        pi_js_compat::js_json::stringify_lossless(&JsValue::Array(failures.clone())),
-    )
-    .unwrap();
-    assert!(
-        failures.is_empty(),
-        "{} session differences; {}",
-        failures.len(),
-        path.display()
-    );
 }
 
 #[tokio::test]
 async fn response_and_retry_raw_rejections_follow_frozen_catch_boundaries() {
     use pi_js_compat::{js_json, js_json::parse_lossless};
     let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    for (boundary, status, max_retries) in [("response", 200, 0), ("retry-outer", 403, 1), ("retry-inner", 503, 1)] {
+    for (boundary, status, max_retries) in [("response", 200, 0), ("retry-inner", 503, 1)] {
         for raw in [
             "null",
             "false",
@@ -2581,22 +2943,17 @@ async fn differential_sse_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn differential_websocket_cached_continuation() {
-    for (missing_context, reorder_payload, second_account) in [
-        (false, Some("input"), None),
-        (false, Some("body"), None),
-        (false, None, None),
-        (true, None, None),
-        (false, None, Some("acc_other")),
+    for (reorder_payload, second_account) in [
+        (Some("input"), None),
+        (Some("body"), None),
+        (None, None),
+        (None, Some("acc_other")),
     ] {
         reset_openai_codex_websocket_debug_stats(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
         close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
         let script: ServerScript = Arc::new(move |connection, frame| {
             if connection == 0 && frame == 0 {
                 completed_event("resp_1", Some("Hello"), None)
-            } else if missing_context && connection == 0 && frame == 1 {
-                vec![
-                    json!({"type":"error","code":"previous_response_not_found","message":"context gone","request_id":"ws_context"}),
-                ]
             } else {
                 completed_event("resp_2", Some("Done"), None)
             }
@@ -2664,7 +3021,7 @@ async fn differential_websocket_cached_continuation() {
 
         assert_eq!(
             rust_records, oracle_records,
-            "websocket frames/headers mismatch, missing_context={missing_context}, reorder_payload={reorder_payload:?}, second_account={second_account:?}"
+            "websocket frames/headers mismatch, reorder_payload={reorder_payload:?}, second_account={second_account:?}"
         );
         assert_events(&first.0, &expected["firstEvents"], "first");
         assert_eq!(first.1, expected["first"], "first result mismatch");

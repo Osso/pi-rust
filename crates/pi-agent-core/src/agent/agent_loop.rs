@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{CallbackError, SimpleStreamOptions};
 use pi_ai::types::{
-    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, TextContent, Tool,
-    ToolCall, ToolResultMessage, UserMessage, UserRole,
+    AssistantContent, AssistantMessage, AssistantMessageEvent, Context, Message, StopReason, Tool, ToolCall,
+    ToolResultMessage, UserMessage, UserRole,
 };
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventStream, event_stream};
 use pi_ai::utils::validation::validate_tool_arguments;
@@ -15,7 +15,7 @@ use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use tokio::task::JoinSet;
 
-use crate::agent::steering_interruption::{STEERING_INTERRUPTION_NOTE, ends_interruptible_block};
+use crate::agent::steering_interruption::interrupted_content_after_block;
 use crate::agent::stream_fn::default_stream_fn;
 use crate::agent::tool_result_cap::cap_tool_result;
 use crate::agent::types::{
@@ -28,7 +28,7 @@ use crate::agent::types::{
 pub type AgentEventSink =
     Arc<dyn Fn(AgentEvent) -> pi_ai::request::BoxFuture<'static, Result<(), AgentError>> + Send + Sync>;
 
-const END_TURN_CONTINUATION_INSTRUCTION: &str = "Your previous response was already delivered. Do not continue, repeat, or infer a new user request. Call `end_turn` now with a concise reason.";
+const END_TURN_CONTINUATION_INSTRUCTION: &str = "Your previous response was already delivered. Do not repeat it or infer a new user request. If the current request is fully handled, call `end_turn` with a concise reason; otherwise continue working on it.";
 
 /// Starts an agent loop with a new prompt message, streaming events.
 pub fn agent_loop(
@@ -192,6 +192,7 @@ async fn resume_pending_tool_batch(
     let Some(pending_tool_message) = restored_pending_tool_message(&current_context.messages) else {
         return Ok(ResumeOutcome::Continue);
     };
+    let batch_partly_saved = matches!(current_context.messages.last(), Some(AgentMessage::ToolResult(_)));
     let batch = execute_tool_calls(current_context, &pending_tool_message, config, signal, emit).await?;
     for result in &batch.messages {
         current_context.messages.push(result.clone().into());
@@ -206,7 +207,7 @@ async fn resume_pending_tool_batch(
     )
     .await?;
     throw_if_aborted(signal)?;
-    if batch.terminate {
+    if batch.terminate && !batch_partly_saved {
         let messages = finish_agent(new_messages.clone(), emit).await?;
         return Ok(ResumeOutcome::Stop(messages));
     }
@@ -307,6 +308,7 @@ async fn run_loop(
         continuation_instruction_pending: false,
         new_messages,
     };
+    throw_if_aborted(&signal)?;
     let mut pending_messages = poll_steering(&state.config).await?;
 
     loop {
@@ -341,6 +343,7 @@ async fn run_loop(
                 return Ok(messages);
             }
 
+            throw_if_aborted(&signal)?;
             pending_messages = poll_steering(&state.config).await?;
         }
 
@@ -767,12 +770,11 @@ async fn consume_assistant_stream(
                 let should_interrupt = should_interrupt_after_block
                     .as_ref()
                     .is_some_and(|should_interrupt| should_interrupt());
-                if should_interrupt && ends_interruptible_block(&event, partial) {
+                if should_interrupt && let Some(interrupted_content) = interrupted_content_after_block(&event, partial)
+                {
                     request_controller.abort(None);
                     let mut interrupted = partial.clone();
-                    interrupted
-                        .content
-                        .push(AssistantContent::Text(TextContent::new(STEERING_INTERRUPTION_NOTE)));
+                    interrupted.content = interrupted_content;
                     interrupted.stop_reason = StopReason::Stop;
                     return Ok(StreamedAssistant {
                         outcome: AssistantStreamOutcome::Interrupted(Box::new(interrupted)),

@@ -1,7 +1,7 @@
 use std::process::{Command, Stdio};
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
 
 use crate::utils::paths::{node_basename, node_dirname};
 
@@ -99,6 +99,13 @@ pub fn resolve_worktree_with_exec(
     cwd: &JsString,
     exec: &dyn GitExec,
 ) -> Result<JsString, WorktreeStartupError> {
+    if name.is_empty() || name.units().contains(&u16::from(b'/')) {
+        let name_json = stringify_lossless(&JsValue::String(name.clone()));
+        return Err(WorktreeStartupError::new(js_format!(
+            "Invalid worktree name {}: use a non-empty name without \"/\"",
+            name_json
+        )));
+    }
     let repo_root = git_output(exec, &["rev-parse", "--show-toplevel"], cwd)
         .map_err(|error| WorktreeStartupError::new(js_format!("Unable to find git repository: {}", error.message())))?;
 

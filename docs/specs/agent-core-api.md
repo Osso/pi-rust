@@ -1,6 +1,6 @@
 # Agent core API
 
-Reference: `258073c32` (re-pinned from `4f9e6f8a4`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
+Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
 
 - Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`.
 - A run failure preserves the current assistant partial, including content/usage/identity; emit `message_start` only when no assistant partial exists.
@@ -39,5 +39,15 @@ Reference: `258073c32` (re-pinned from `4f9e6f8a4`), `packages/agent-core/src/{a
 - [x] Export `sliceHead` through the package index. Return the requested UTF-16 prefix without splitting a valid surrogate pair. Tests: `truncate::root_slice_head_keeps_surrogate_pairs_whole`, `truncate::truncate_line_does_not_split_a_surrogate_pair`.
 
 - [x] Proxy SSE streams process the final unterminated event line, ignore `[DONE]`, and reject malformed or wrongly shaped payloads with frozen errors. Successful bodyless 204/205 responses report `Proxy response body is missing`; clean EOF without a `done` or `error` event fails. Tests: `proxy_eof_and_sse_framing_match_current_frozen`, `proxy_event_matrix_matches_frozen_module`.
+
+## Re-pin e731bb033 contract delta
+
+- [x] A restored partly saved tool batch continues to the model after a remaining call terminates. Test: `agent_loop::continues_after_terminating_restored_call_when_batch_has_saved_results`.
+- [x] Steering interruption replays only content through the ended block's `contentIndex`, then appends the interruption note. Tests: `steering_interruption::truncates_a_later_tool_call_after_the_ended_thinking_block`, `steering_interruption::truncates_unfinished_text_after_the_ended_thinking_block`.
+- [x] An aborted run does not consume steering input before the first model request or after turn hooks. Tests: `agent_loop::pre_aborted_run_does_not_poll_steering_messages`, `agent_loop::abort_during_turn_hooks_does_not_poll_queued_steering`.
+- [x] Continuation reminder text allows continued work when the request is not complete. Test: `agent_loop::continues_after_assistant_text_until_terminating_tool_result`.
+- [x] `continue_run` accepts `start_messages`; after restored tool execution, deliver them as one steering batch and remove them if the restored tool terminates first. Tests: `agent_continue_queue::runs_restored_tools_before_queued_steering`, `agent_continue_queue::delivers_start_messages_together_after_restored_tools`, `agent_continue_queue::removes_start_message_batch_when_restored_tool_terminates`.
+- [x] `clear_steering_queue` and `clear_follow_up_queue` return the removed messages in queue order. Test: `agent_continue_queue::clear_individual_queues_returns_removed_messages`.
+- [x] Steering after an assistant response end queues input without aborting the completed request; on abort, emit the failure message end before the deferred model request end. Tests: `agent::steering_after_response_end_does_not_abort_the_completed_request`, `agent::preserves_streamed_partial_on_abort_without_duplicate_start`.
 
 Scope excludes shared content/details losslessness. Other old-only harness/session/telemetry/tools/search exports await their owning slices. Proof status and remaining differences: [slice-1 traceability](../porting/traceability/agent-core-api-repin.md).

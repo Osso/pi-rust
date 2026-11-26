@@ -244,6 +244,12 @@ impl SettingsList {
 
         let keybindings = get_keybindings();
         let display_indices = self.display_indices(&self.state.borrow());
+        let space_activates = data == " "
+            && (!self.search_enabled
+                || self
+                    .search_input
+                    .as_ref()
+                    .is_some_and(|search_input| search_input.get_value().is_empty()));
         if keybindings.matches(data, "tui.select.up") {
             if display_indices.is_empty() {
                 return;
@@ -275,17 +281,13 @@ impl SettingsList {
                 .min(display_indices.len().saturating_sub(1));
         } else if keybindings.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
-        } else if keybindings.matches(data, "tui.select.confirm") || data == " " {
+        } else if keybindings.matches(data, "tui.select.confirm") || space_activates {
             self.activate_item();
         } else if self.search_enabled
             && let Some(search_input) = &mut self.search_input
         {
-            let sanitized = data.replace(" ", "");
-            if sanitized.is_empty() {
-                return;
-            }
             let previous_query = search_input.get_value().clone();
-            search_input.handle_input(&sanitized);
+            search_input.handle_input(data);
             let query = search_input.get_value().clone();
             if query != previous_query {
                 self.apply_filter(&query);

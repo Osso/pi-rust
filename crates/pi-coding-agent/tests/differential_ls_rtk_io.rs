@@ -8,6 +8,9 @@ use pi_js_compat::js_json::{self, JsValue};
 use std::sync::Arc;
 
 fn ordinary_cases() -> Vec<JsValue> {
+    let capture_limited_listing = (0..120)
+        .map(|index| format!("{index:03}-{}\n", "x".repeat(200)))
+        .collect::<String>();
     vec![
         json!({"stdout":"alpha\nbeta\n","stderr":"","code":0}),
         json!({"stdout":"alpha\nbeta\u{feff}","stderr":"","code":0}),
@@ -24,6 +27,8 @@ fn ordinary_cases() -> Vec<JsValue> {
         json!({"stdout":"long-entry-xxxxxxxxxxxx\n".repeat(650),"stderr":"","code":0,"limit":600}),
         json!({"stdout":" ".repeat(21_000),"stderr":"","code":0}),
         json!({"stdout":"","stderr":" ".repeat(21_000),"code":0}),
+        json!({"stdout":capture_limited_listing,"stderr":"","code":0,"limit":1}),
+        json!({"stdout":"alpha\nbeta\n","stderr":" ".repeat(21_000),"code":0,"limit":1}),
     ]
 }
 fn fake_rtk(root: &std::path::Path) -> String {
@@ -133,16 +138,19 @@ async fn rtk_process_outputs_and_bounded_capture() {
 }
 
 #[tokio::test]
-async fn rtk_overflow_is_bounded_utf8_safe_and_terminates_the_child() {
+async fn rtk_overflow_discards_unterminated_output_and_terminates_the_child() {
     let root = tempfile::tempdir().unwrap();
     let path = fake_rtk(root.path());
     for (index, (stdout, stderr)) in [("€", ""), ("", "€")].into_iter().enumerate() {
         let marker = root.path().join(format!("overflow-completed-{index}"));
         let input = json!({"stdout":stdout,"stderr":stderr,"repeat":2_000_000,"code":0,"marker":marker});
         let result = native_child(root.path(), &path, "overflow", Some(&input));
-        assert_eq!(result["ok"], JsValue::Bool(false), "overflow stream {index}");
-        let error = result["error"].as_string().unwrap().to_utf8().unwrap();
-        assert!(error.len() <= 20 * 1024, "decoded UTF-8 output remains bounded");
+        assert_eq!(result["ok"], json!(true), "overflow stream {index}");
+        assert_eq!(
+            result["value"]["content"][0]["text"],
+            json!("(empty directory)"),
+            "overflow stream {index} must discard the incomplete final line",
+        );
         assert!(!marker.exists(), "overflow must terminate before producer completion");
     }
 }

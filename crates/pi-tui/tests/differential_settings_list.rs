@@ -136,17 +136,15 @@ fn settings_list_rendering_and_callbacks_match_typescript() {
     let cases = json!([
         {
             "items": [
-                {"id": "tui-mode", "label": "TUI mode", "currentValue": "regular", "values": ["regular", "fullscreen"]}
+                {"id": "ui-mode", "label": "UI mode", "currentValue": "regular", "values": ["regular", "fullscreen"]},
+                {"id": "steering-mode", "label": "Steering mode", "currentValue": "all", "values": ["all", "one-at-a-time"]}
             ],
             "maxVisible": 10,
             "enableSearch": true,
             "markers": false,
             "steps": [
-                {"kind": "render", "width": 80},
-                {"kind": "key", "data": "T"},
-                {"kind": "key", "data": "U"},
-                {"kind": "key", "data": "I"},
                 {"kind": "key", "data": " "},
+                {"kind": "key", "data": "mode steering"},
                 {"kind": "render", "width": 80},
                 {"kind": "key", "data": "\r"},
                 {"kind": "render", "width": 80}

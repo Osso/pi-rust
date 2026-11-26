@@ -7,7 +7,7 @@ This spec covers file-operation tracking and summary text helpers in `packages/c
 - [x] Track read paths in least-to-most-recent use order. Track both `write` and `edit` paths as modified. Reusing a path moves it to the newest position.
 - [x] Restore stored `readFiles` and `modifiedFiles` from built-in compaction and branch-summary details with JavaScript `String` conversion. Skip details from hook summaries.
 - [x] Exclude modified paths from `readFiles`; keep at most the 100 most recent paths in each list, oldest first.
-- [x] Remove a trailing file-operation suffix before reusing a summary. Preserve the summary text when no matching suffix exists.
+- [x] Remove only the trailing `modified-files` and `read-files` blocks before reusing a summary. Preserve matching tags quoted earlier in the summary body and preserve the text when no trailing block exists.
 - [x] Serialize tool-call argument values as JSON and truncate at 1,000 UTF-16 units. Truncate tool-result text at 2,000 units. Do not split a valid surrogate pair, and preserve full-output path markers.
 - [x] For a `length` stop, report `generation hit the token cap and the summary is incomplete`. For other failures, report `errorMessage` or `Unknown error`.
 

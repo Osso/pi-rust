@@ -1,6 +1,6 @@
 # Change working directory — common-pin map
 
-Entire `packages/coding-agent/src/core/tools/change-working-directory.ts` at immutable `4f9e6f8a4`; native `core/tools/change_working_directory.rs`. [Contract](../../specs/change-working-directory.md). Actual relocation/activation/restart lifecycle remains runtime-owned; this module validates and schedules it without changing session identity.
+Entire `packages/coding-agent/src/core/tools/change-working-directory.ts` at pinned `e731bb033`, re-pinned from `258073c32`; native `core/tools/change_working_directory.rs`. [Contract](../../specs/change-working-directory.md). Actual relocation/activation/restart lifecycle remains runtime-owned; this module validates and schedules it without changing session identity.
 
 ## Symbol and branch coverage
 
@@ -11,7 +11,7 @@ Entire `packages/coding-agent/src/core/tools/change-working-directory.ts` at imm
 | normalizeTarget: object check; path before id; exactly one; trim id only | Native target enum; JsString trim | Same execution matrix; 9 behavioral tests; raw-unit normalization unit |
 | assertExistingDirectory: exists then separate stat then isDirectory | OS existence check, fallible real `stat_directory_path`, exact Node native error fields; existing message-only ToolError at execute boundary | File/missing/NUL/symlink/raw-unit path histories; real ENOENT/ENOTDIR helper differential against frozen dependency wrapper; schedule gap below |
 | loadTargetCwd path branch: resolve relative to ctx.cwd, directory check | Shared resolve_path; unchanged path whitespace/UTF16 | Absolute/relative/dot-parent/whitespace/symlink/NUL/raw existing/raw missing histories |
-| loadTargetCwd id branch: shared lookup, current-file exclusion, header cwd, directory check | Shared resume-session lookup/read_session_header; original ID in details | ID/prefix/trimmed/raw/unknown/ambiguous/current-ID histories; metadata-selected missing-cwd header with no relocation; exact-short-ID behavioral test |
+| loadTargetCwd id branch: shared lookup, current-file exclusion, current metadata cwd before initial header cwd, directory check | Shared resume-session lookup/read_session_header; original ID in details | ID/prefix/trimmed/raw/unknown/ambiguous/current-ID histories; metadata-selected missing-cwd header with no relocation; exact-short-ID behavioral test |
 | formatCall: truthy path, else truthy id, else target; title/accent | Native JsString format and theme | 11-frame frozen sequence, raw D800 ID, empty path with ID, empty args, narrow width |
 | formatResult: text-only filter/join, error/output styling, empty output | Shared exact tool_result_text/render_tool_output | Same sequence: mixed image/text, raw D800, error status, empty content |
 | execute: absent ctx; child truthiness/short circuit; normalize, previous cwd, load, schedule; terminating content/details | Fallible live ExtensionContext getters; nonempty agent ID or required-ID flag; exact tool-call-ID scheduler | Retained Q5 differential_tools_index None-context matrix;4 child controls including empty-ID false; child guard RED before target validation; complete result/details and recorded relocation comparisons;9 behavioral tests |
@@ -36,6 +36,12 @@ Source's readonly contexts and native owned values follow the recorded typed/own
 - `change-cwd-stat-source-contract.log` GREEN2 real source stat failures with all original fields/zero relocations. `change-cwd-stat-native-api-red.log` fails the missing fallible helper API before implementation; `change-cwd-stat-native-green.log` compares that same production helper's real ENOENT/ENOTDIR against frozen whole errors.
 - `change-cwd-header-contract.log` GREEN metadata-selected missing-cwd rejection and no scheduled relocation. `change-cwd-behavior-green.log` GREEN9 path/session/call-ID behavioral tests.
 - `change-cwd-definition-render-green.log` GREEN complete descriptor and11-frame stateful renderer differential after parent integration. Checkpoint gates and exact revision/command scopes: `/tmp/pi-rust-repin-core-tools/ledger.md`.
+
+## e731bb033 re-pin delta
+
+- VERIFIED: source commit `3b2932c12` reads the target session's current control-database metadata cwd before its initial JSONL-header cwd.
+- VERIFIED: Rust reads `read_session_metadata` when a control DB is available, uses a nonempty metadata cwd first, and keeps the header cwd as the source-defined fallback.
+- VERIFIED: `change_working_directory_tool::uses_current_control_metadata_cwd_before_the_initial_session_header` distinguishes relocated metadata from the unchanged header and proves the scheduled/result cwd. The three-target core-tools test gate passes this case.
 
 ## Checkpoint gate
 

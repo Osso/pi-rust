@@ -14,6 +14,7 @@ fn applied_edits_result_preserves_required_fields_and_debug() {
             start_line: 1,
             end_line: 2,
             edited_content: JsString::from("after\n"),
+            preserves_final_ending: true,
         }],
     };
 
@@ -22,6 +23,7 @@ fn applied_edits_result_preserves_required_fields_and_debug() {
     assert_eq!(result.affected_line_groups[0].start_line, 1);
     assert_eq!(result.affected_line_groups[0].end_line, 2);
     assert_eq!(result.affected_line_groups[0].edited_content, "after\n");
+    assert!(result.affected_line_groups[0].preserves_final_ending);
     assert_debug(&result);
 }
 
@@ -51,9 +53,11 @@ fn applied_edits_result_fields_are_publicly_mutable() {
         start_line: 0,
         end_line: 1,
         edited_content: JsString::from("updated new"),
+        preserves_final_ending: false,
     });
 
     assert_eq!(result.base_content, "updated base");
     assert_eq!(result.new_content, "updated new");
     assert_eq!(result.affected_line_groups.len(), 1);
+    assert!(!result.affected_line_groups[0].preserves_final_ending);
 }

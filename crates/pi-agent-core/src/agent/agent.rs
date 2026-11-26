@@ -12,7 +12,9 @@ use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::JsString;
 use tokio::sync::Notify;
 
-use crate::agent::agent_loop::{AgentEventSink, run_agent_loop, run_agent_loop_continue};
+use crate::agent::agent_loop::{
+    AgentEventSink, restored_pending_tool_message, run_agent_loop, run_agent_loop_continue,
+};
 use crate::agent::steering_interruption::{has_tool_call, update_block_open};
 use crate::agent::stream_fn::default_stream_fn;
 use crate::agent::types::{
@@ -119,47 +121,75 @@ pub struct AgentOptions {
 }
 
 /// Options for [`Agent::continue_run`].
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ContinueOptions {
     pub process_queued_messages_first: bool,
+    pub start_messages: Vec<AgentMessage>,
+}
+
+struct PendingMessageBatch {
+    identity: Arc<()>,
+    messages: Vec<AgentMessage>,
 }
 
 struct PendingMessageQueue {
-    messages: Vec<AgentMessage>,
+    batches: Vec<PendingMessageBatch>,
     mode: QueueMode,
 }
 
 impl PendingMessageQueue {
     fn new(mode: QueueMode) -> Self {
         Self {
-            messages: Vec::new(),
+            batches: Vec::new(),
             mode,
         }
     }
 
     fn enqueue(&mut self, message: AgentMessage) {
-        self.messages.push(message);
+        self.batches.push(PendingMessageBatch {
+            identity: Arc::new(()),
+            messages: vec![message],
+        });
+    }
+
+    fn enqueue_batch(&mut self, messages: Vec<AgentMessage>) -> Option<Arc<()>> {
+        if messages.is_empty() {
+            return None;
+        }
+        let identity = Arc::new(());
+        self.batches.push(PendingMessageBatch {
+            identity: Arc::clone(&identity),
+            messages,
+        });
+        Some(identity)
     }
 
     fn has_items(&self) -> bool {
-        !self.messages.is_empty()
+        !self.batches.is_empty()
     }
 
     fn drain(&mut self) -> Vec<AgentMessage> {
         match self.mode {
-            QueueMode::All => std::mem::take(&mut self.messages),
+            QueueMode::All => self.clear(),
             QueueMode::OneAtATime => {
-                if self.messages.is_empty() {
+                if self.batches.is_empty() {
                     Vec::new()
                 } else {
-                    vec![self.messages.remove(0)]
+                    self.batches.remove(0).messages
                 }
             }
         }
     }
 
+    fn remove_batch(&mut self, identity: &Arc<()>) {
+        self.batches.retain(|batch| !Arc::ptr_eq(&batch.identity, identity));
+    }
+
     fn clear(&mut self) -> Vec<AgentMessage> {
-        std::mem::take(&mut self.messages)
+        std::mem::take(&mut self.batches)
+            .into_iter()
+            .flat_map(|batch| batch.messages)
+            .collect()
     }
 }
 
@@ -250,6 +280,8 @@ struct AgentStorage {
     message_tokens: Vec<AgentMessageIdentity>,
     block_open: bool,
     interrupt_after_block: bool,
+    response_ended: bool,
+    pending_model_request_end: bool,
     turn_open: bool,
 }
 impl AgentStorage {
@@ -265,6 +297,8 @@ impl AgentStorage {
             message_tokens,
             block_open: false,
             interrupt_after_block: false,
+            response_ended: false,
+            pending_model_request_end: false,
             turn_open: false,
         }
     }
@@ -778,7 +812,7 @@ impl Agent {
         self.queue_lock(&self.inner.steering_queue).enqueue(message);
         let should_abort_request = {
             let mut storage = self.state_lock();
-            if !storage.is_model_request_active {
+            if !storage.is_model_request_active || storage.response_ended {
                 return;
             }
             if storage.block_open && !has_tool_call(storage.streaming_message.as_ref()) {
@@ -870,27 +904,45 @@ impl Agent {
         if self.active_run_lock().is_some() {
             return Err(AgentError::already_processing_continue());
         }
-        let last_message = self.state_lock().messages.last().cloned();
+        let ContinueOptions {
+            process_queued_messages_first,
+            start_messages,
+        } = options;
+        let (last_message, has_pending_tool_calls) = {
+            let state = self.state_lock();
+            (
+                state.messages.last().cloned(),
+                restored_pending_tool_message(&state.messages).is_some(),
+            )
+        };
 
-        if options.process_queued_messages_first
+        let process_queued_first = process_queued_messages_first
             || last_message
                 .as_ref()
-                .is_some_and(|message| message.role() == "assistant")
-        {
+                .is_some_and(|message| message.role() == "assistant");
+        if !has_pending_tool_calls && process_queued_first {
             let queued_steering = self.queue_lock(&self.inner.steering_queue).drain();
-            if !queued_steering.is_empty() {
-                return self.run_prompt_messages(queued_steering, true).await;
-            }
-            let queued_follow_ups = self.queue_lock(&self.inner.follow_up_queue).drain();
-            if !queued_follow_ups.is_empty() {
-                return self.run_prompt_messages(queued_follow_ups, false).await;
+            let skip_initial_steering_poll = !queued_steering.is_empty();
+            let mut queued_messages = if skip_initial_steering_poll {
+                queued_steering
+            } else {
+                self.queue_lock(&self.inner.follow_up_queue).drain()
+            };
+            if !queued_messages.is_empty() || !start_messages.is_empty() {
+                queued_messages.extend(start_messages);
+                return self
+                    .run_prompt_messages(queued_messages, skip_initial_steering_poll)
+                    .await;
             }
         }
 
+        let start_batch = self
+            .queue_lock(&self.inner.steering_queue)
+            .enqueue_batch(start_messages);
         if last_message.is_none() {
             return Err(AgentError::no_messages_to_continue());
         }
-        self.run_continuation().await
+        self.run_continuation(start_batch).await
     }
 
     async fn run_prompt_messages(
@@ -914,20 +966,27 @@ impl Agent {
         self.finish_run_with(result, &signal).await
     }
 
-    async fn run_continuation(&self) -> Result<(), AgentError> {
-        self.begin_run()?;
-        let config = self.create_loop_config(false);
-        let context = self.create_context_snapshot();
-        let signal = self.current_signal();
-        let result = run_agent_loop_continue(
-            context,
-            config,
-            self.event_sink(),
-            Some(signal.clone()),
-            Some(self.stream_fn()),
-        )
+    async fn run_continuation(&self, start_batch: Option<Arc<()>>) -> Result<(), AgentError> {
+        let result = async {
+            self.begin_run()?;
+            let config = self.create_loop_config(false);
+            let context = self.create_context_snapshot();
+            let signal = self.current_signal();
+            let result = run_agent_loop_continue(
+                context,
+                config,
+                self.event_sink(),
+                Some(signal.clone()),
+                Some(self.stream_fn()),
+            )
+            .await;
+            self.finish_run_with(result, &signal).await
+        }
         .await;
-        self.finish_run_with(result, &signal).await
+        if let Some(identity) = start_batch {
+            self.queue_lock(&self.inner.steering_queue).remove_batch(&identity);
+        }
+        result
     }
 
     fn begin_run(&self) -> Result<(), AgentError> {
@@ -1173,11 +1232,43 @@ impl Agent {
     }
 
     async fn process_events(&self, event: AgentEvent) -> Result<(), AgentError> {
+        let request_end_is_aborted =
+            matches!(&event, AgentEvent::ModelRequestEnd) && self.signal().is_some_and(|signal| signal.aborted());
+        if request_end_is_aborted {
+            let mut state = self.state_lock();
+            if !state.response_ended {
+                state.pending_model_request_end = true;
+                return Ok(());
+            }
+        }
+
+        let flush_pending_request_end = matches!(
+            &event,
+            AgentEvent::MessageEnd { message }
+                if message.as_assistant().is_some_and(|assistant| assistant.stop_reason == StopReason::Aborted)
+        );
+        self.dispatch_event(event).await?;
+        if flush_pending_request_end {
+            let pending_request_end = {
+                let mut state = self.state_lock();
+                std::mem::take(&mut state.pending_model_request_end)
+            };
+            if pending_request_end {
+                self.dispatch_event(AgentEvent::ModelRequestEnd).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn dispatch_event(&self, event: AgentEvent) -> Result<(), AgentError> {
         let message_identity = {
             let mut state = self.state_lock();
             let mut message_identity = None;
             match &event {
-                AgentEvent::ModelRequestStart => state.is_model_request_active = true,
+                AgentEvent::ModelRequestStart => {
+                    state.is_model_request_active = true;
+                    state.response_ended = false;
+                }
                 AgentEvent::ModelRequestEnd => {
                     state.is_model_request_active = false;
                     state.block_open = false;
@@ -1194,6 +1285,9 @@ impl Agent {
                 AgentEvent::MessageEnd { message } => {
                     state.streaming_message = None;
                     message_identity = Some(state.append_message(message.clone()));
+                    if message.as_assistant().is_some() {
+                        state.response_ended = true;
+                    }
                 }
                 AgentEvent::ToolExecutionStart { tool_call_id, .. } => {
                     state.pending_tool_calls.insert(tool_call_id.clone());

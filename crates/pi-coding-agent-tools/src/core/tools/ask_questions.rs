@@ -10,6 +10,7 @@ use crate::core::extensions::types::{
     ExtensionContext, ExtensionMode, ExtensionUiContext, HandlerError, NotifyType, ToolDefinition, ToolRenderContext,
     ToolRenderResultOptions,
 };
+use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
     RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
@@ -192,15 +193,34 @@ pub(super) struct PanelResult {
 #[derive(Default)]
 pub(super) struct QuestionRace {
     result: OnceLock<PanelResult>,
+    settlement_waiters: Mutex<Vec<oneshot::Sender<PanelResult>>>,
 }
 
 impl QuestionRace {
     pub(super) fn settle(&self, result: PanelResult) -> bool {
-        self.result.set(result).is_ok()
+        if self.result.set(result.clone()).is_err() {
+            return false;
+        }
+        let waiters = std::mem::take(&mut *self.settlement_waiters.lock().expect("question settlement waiters"));
+        for waiter in waiters {
+            let _ = waiter.send(result.clone());
+        }
+        true
     }
 
     pub(super) fn current(&self) -> Option<PanelResult> {
         self.result.get().cloned()
+    }
+
+    fn subscribe_settlement(&self) -> oneshot::Receiver<PanelResult> {
+        let (sender, receiver) = oneshot::channel();
+        let mut waiters = self.settlement_waiters.lock().expect("question settlement waiters");
+        if let Some(result) = self.current() {
+            let _ = sender.send(result);
+        } else {
+            waiters.push(sender);
+        }
+        receiver
     }
 }
 
@@ -310,9 +330,9 @@ struct QuestionJob {
     // A pending panel owns its serialization boundary even if its caller is aborted.
     _queue: Arc<QuestionQueue>,
     questions: Vec<Question>,
+    notification_session_manager: Result<ReadonlySessionManager, CallbackError>,
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
-    notification_context: Option<ExtensionContext>,
     _abort_subscription: Option<AbortSubscription>,
     result: oneshot::Sender<Result<PanelResult, CallbackError>>,
 }
@@ -322,10 +342,10 @@ struct QuestionQueue {
 type Queues = Mutex<HashMap<usize, Weak<QuestionQueue>>>;
 fn queue_questions(
     ui: Arc<dyn ExtensionUiContext>,
+    notification_session_manager: Result<ReadonlySessionManager, CallbackError>,
     questions: Vec<Question>,
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
-    notification_context: Option<ExtensionContext>,
     abort_subscription: Option<AbortSubscription>,
 ) -> (
     Arc<QuestionQueue>,
@@ -343,10 +363,22 @@ fn queue_questions(
                 let result = if let Some(result) = job.race.current() {
                     Ok(result)
                 } else {
-                    let notifier = SystemDesktopNotifier {
-                        context: job.notification_context.take(),
+                    let notification = match &job.notification_session_manager {
+                        Ok(session_manager) => {
+                            let session = desktop_notification_session_from_manager(session_manager);
+                            let notifier = SystemDesktopNotifier {
+                                session: session.clone(),
+                            };
+                            notify_ask_questions_waiting(&notifier, job.questions.len())
+                        }
+                        Err(error) => {
+                            crate::core::desktop_notification::report_callback_error(
+                                "Failed to send ask_questions desktop notification:",
+                                error,
+                            );
+                            None
+                        }
                     };
-                    let notification = notify_ask_questions_waiting(&notifier, job.questions.len());
                     let questions = job.questions.clone();
                     let race = Arc::clone(&job.race);
                     let result = worker_ui
@@ -395,14 +427,39 @@ fn queue_questions(
         .send(QuestionJob {
             _queue: Arc::clone(&queue),
             questions,
+            notification_session_manager,
             race,
             supervisor,
-            notification_context,
             _abort_subscription: abort_subscription,
             result: sender,
         })
         .expect("question worker active");
     (queue, receiver)
+}
+
+async fn wait_for_question_result(
+    pending: oneshot::Receiver<Result<PanelResult, CallbackError>>,
+    race: &QuestionRace,
+) -> Result<PanelResult, CallbackError> {
+    let settled = race.subscribe_settlement();
+    tokio::select! {
+        biased;
+        result = settled => result.map_err(|error| CallbackError::new(error.to_string())),
+        result = pending => result.map_err(|error| CallbackError::new(error.to_string()))?,
+    }
+}
+
+async fn finish_supervisor_question(
+    supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
+    result: Result<PanelResult, CallbackError>,
+) -> Result<PanelResult, CallbackError> {
+    let Some(supervisor) = supervisor else {
+        return result;
+    };
+    match supervisor.finish(result.as_ref().ok()).await {
+        Ok(()) => result,
+        Err(error) => Err(error),
+    }
 }
 
 fn subscribe_question_abort(
@@ -442,20 +499,45 @@ pub struct AskQuestionsPanelResult {
 
 /// Opens the local question panel in this UI's queue, without posting a Supervisor request.
 pub async fn ask_questions_in_ui(
-    ui: Arc<dyn ExtensionUiContext>,
+    context: ExtensionContext,
     questions: Vec<Question>,
     signal: Option<AbortSignal>,
-    notification_context: Option<ExtensionContext>,
 ) -> Result<AskQuestionsPanelResult, CallbackError> {
+    let ui = context.ui().map_err(|error| CallbackError::new(error.message))?;
+    let notification_session_manager = context
+        .session_manager()
+        .map_err(|error| CallbackError::new(error.message));
     let race = Arc::new(QuestionRace::default());
     let abort_subscription = subscribe_question_abort(signal.as_ref(), &race, &ui);
-    let (queue, pending) = queue_questions(ui, questions, race, None, notification_context, abort_subscription);
-    let result = pending.await.map_err(|error| CallbackError::new(error.to_string()))??;
+    let (queue, pending) = queue_questions(
+        ui,
+        notification_session_manager,
+        questions,
+        Arc::clone(&race),
+        None,
+        abort_subscription,
+    );
+    let result = wait_for_question_result(pending, &race).await?;
     drop(queue);
     Ok(AskQuestionsPanelResult {
         answers: result.answers,
         cancelled: result.cancelled,
     })
+}
+
+pub fn desktop_notification_session(context: &ExtensionContext) -> Result<DesktopNotificationSession, CallbackError> {
+    let session_manager = context
+        .session_manager()
+        .map_err(|error| CallbackError::new(error.message))?;
+    Ok(desktop_notification_session_from_manager(&session_manager))
+}
+
+fn desktop_notification_session_from_manager(session_manager: &ReadonlySessionManager) -> DesktopNotificationSession {
+    DesktopNotificationSession {
+        session_name: session_manager.get_session_name(),
+        cwd: session_manager.get_cwd(),
+        session_id: session_manager.get_session_id(),
+    }
 }
 
 #[derive(Clone)]
@@ -543,13 +625,13 @@ async fn deliver_queued(
     target: InboxTarget,
     request: JsString,
     pending: oneshot::Receiver<Result<PanelResult, CallbackError>>,
+    race: Arc<QuestionRace>,
+    supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
     _queue: Arc<QuestionQueue>,
 ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-    let body = match pending
-        .await
-        .map_err(|error| CallbackError::new(error.to_string()))
-        .and_then(|result| result)
-    {
+    let result = wait_for_question_result(pending, &race).await;
+    let result = finish_supervisor_question(supervisor, result).await;
+    let body = match result {
         Ok(result) => format_queued_result(&request, &result),
         Err(error) => {
             let body = js_format!(
@@ -656,6 +738,9 @@ fn execute_questions(
         }
         validate_questions(&parsed.questions).map_err(|error| CallbackError::new(error.message))?;
         let ui = context.ui().map_err(|error| CallbackError::new(error.message))?;
+        let notification_session_manager = context
+            .session_manager()
+            .map_err(|error| CallbackError::new(error.message));
         let target = if parsed.blocking {
             None
         } else {
@@ -674,16 +759,17 @@ fn execute_questions(
         )?;
         let (queue, pending) = queue_questions(
             ui.clone(),
+            notification_session_manager,
             parsed.questions,
-            race,
-            supervisor,
-            Some(context),
+            Arc::clone(&race),
+            supervisor.clone(),
             abort_subscription,
         );
         if let Some(target) = target {
             tokio::spawn(async move {
                 // Frozen ask-questions.ts:314-316 owns the outer delivery-handler catch.
-                if let Err(error) = deliver_queued(ui, target, request.clone(), pending, queue).await {
+                if let Err(error) = deliver_queued(ui, target, request.clone(), pending, race, supervisor, queue).await
+                {
                     crate::core::desktop_notification::report_callback_error(
                         js_format!("Failed question delivery handler (request {}):", request),
                         &error,
@@ -703,7 +789,7 @@ fn execute_questions(
             details["requestId"] = json!(tool_call_id);
             return Ok(result);
         }
-        let result = pending.await.map_err(|error| CallbackError::new(error.to_string()))??;
+        let result = finish_supervisor_question(supervisor, wait_for_question_result(pending, &race).await).await?;
         drop(queue);
         let answers_text = format_answers(&result.answers);
         let text = if result.cancelled {
@@ -732,7 +818,7 @@ fn execute_questions(
 }
 
 struct SystemDesktopNotifier {
-    context: Option<ExtensionContext>,
+    session: DesktopNotificationSession,
 }
 
 impl DesktopNotifier for SystemDesktopNotifier {
@@ -740,27 +826,16 @@ impl DesktopNotifier for SystemDesktopNotifier {
         &self,
         notification: &DesktopNotification,
     ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
-        let session = if let Some(context) = self.context.as_ref() {
-            let manager = context
-                .session_manager()
-                .map_err(|error| CallbackError::new(error.message))?;
-            Some(DesktopNotificationSession {
-                session_name: manager.get_session_name(),
-                cwd: manager.get_cwd(),
-                session_id: manager.get_session_id(),
-            })
-        } else {
-            None
-        };
-        Ok(send_desktop_notification(notification, session.as_ref()))
+        Ok(send_desktop_notification(notification, Some(&self.session)))
     }
 }
 pub fn notify_ask_questions_waiting(
     notifier: &dyn DesktopNotifier,
     question_count: usize,
 ) -> Option<Box<dyn DesktopNotificationHandle>> {
+    let title = JsString::from("Pi question needs input");
     let notification = DesktopNotification {
-        title: "Pi question needs input".into(),
+        title,
         body: if question_count == 1 {
             "Pi is waiting for your answer."
         } else {

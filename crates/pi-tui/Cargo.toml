@@ -15,7 +15,7 @@ unicode-width = "=0.2.0"
 pi-js-compat = { version = "=0.0.0", path = "../pi-js-compat" }
 # Grapheme cluster segmentation matching the Unicode 17.0 tables used by Node's Intl.Segmenter.
 unicode-segmentation = "=1.13.3"
-# Editor paste-marker and autocomplete trigger/debounce patterns.
+# Unicode autocomplete token categories and editor paste-marker/trigger patterns.
 regex = "=1.13.1"
 # Executes the lookaround/backreference grammar ported from marked 18.0.5.
 fancy-regex = "=0.16.2"

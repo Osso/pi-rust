@@ -19,6 +19,39 @@ fn error(error_message: &str) -> AssistantMessage {
 }
 
 #[test]
+fn classifies_new_pinned_transient_provider_messages() {
+    for text in [
+        "Your request rate increased too quickly",
+        "Request rate increased too quickly. Adjust the client logic.",
+    ] {
+        let result = classify_provider_error_text(&JsString::from(text), None);
+        assert_eq!(result.kind, ProviderErrorKind::RateLimited, "{text}");
+        assert!(result.retryable, "{text}");
+    }
+
+    for text in [
+        "waited 73.4s in queue, reaching this model's admission ceiling of 60s",
+        "Cloudflare API error 525",
+        "The provider is temporarily unavailable. Retry shortly.",
+        r#"{"type":"error","error":{"type":"api_error","message":"Unable to complete this request right now."}}"#,
+        "Provider finish_reason: error",
+        "Provider returned an empty response",
+        "The model stopped before completing the response.",
+        "The provider ended the response before it was complete.",
+        "The connection to the provider was reset.",
+        "The provider reported a failure while generating the response.",
+        "Unable to verify Daybreak Blue access. Please try again.",
+        "Unable to process request. Repeat the request later.",
+    ] {
+        assert!(is_retryable_assistant_error(&error(text)), "{text}");
+        assert!(
+            classify_provider_error_text(&JsString::from(text), None).retryable,
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn classifies_provider_retry_errors() {
     assert!(!is_retryable_assistant_error(&error(
         "Incomplete response returned, reason: max_output_tokens"

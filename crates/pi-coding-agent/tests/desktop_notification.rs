@@ -10,7 +10,7 @@ use std::path::Path;
 use pi_coding_agent::core::desktop_notification::{
     DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, DesktopNotification, DesktopNotificationSession,
     DesktopNotificationUrgency, NEVER_EXPIRE_DESKTOP_NOTIFICATION_MS, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS,
-    send_desktop_notification, set_desktop_notification_session_provider,
+    format_desktop_notification_title, send_desktop_notification, set_desktop_notification_session_provider,
 };
 
 const PREFIX: &str = "DESKTOP_NOTIFICATION_PROBE:";
@@ -250,6 +250,38 @@ fn defers_close_until_the_notification_id_resolves() {
     );
     let busctl = busctl.expect("close must run after the id resolves");
     assert_eq!(busctl.last().map(String::as_str), Some("42"));
+}
+
+fn session(session_name: Option<&str>, cwd: &str, session_id: &str) -> DesktopNotificationSession {
+    DesktopNotificationSession {
+        session_name: session_name.map(Into::into),
+        cwd: cwd.into(),
+        session_id: session_id.into(),
+    }
+}
+
+#[test]
+fn uses_the_trimmed_live_session_name() {
+    let title = format_desktop_notification_title(
+        &"Pi question needs input".into(),
+        &session(Some("\u{00a0}Release review\u{feff}"), "/repo", "12345678-session"),
+    );
+    assert_eq!(title, "Release review: Pi question needs input");
+}
+
+#[test]
+fn falls_back_to_cwd_and_the_first_eight_session_id_units() {
+    let title = format_desktop_notification_title(
+        &"Pi question needs input".into(),
+        &session(Some("   "), "/workspace/project", "12345678-rest"),
+    );
+    assert_eq!(title, "project (12345678): Pi question needs input");
+}
+
+#[test]
+fn uses_cwd_when_the_basename_is_empty() {
+    let title = format_desktop_notification_title(&"Ready".into(), &session(None, "/", "abcdefgh-rest"));
+    assert_eq!(title, "/ (abcdefgh): Ready");
 }
 
 #[test]

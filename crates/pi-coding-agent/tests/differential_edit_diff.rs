@@ -105,6 +105,7 @@ fn actual_case(case: &Case, cwd: &str) -> Value {
                     "startLine": group.start_line,
                     "endLine": group.end_line,
                     "editedContent": group.edited_content,
+                    "preservesFinalEnding": group.preserves_final_ending,
                 })).collect::<Vec<_>>(),
             }),
             Err(error) => json!({"ok": false, "error": error.message}),

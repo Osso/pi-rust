@@ -15,6 +15,7 @@ use pi_ai::types::{
 };
 use pi_ai::utils::event_stream::create_assistant_message_event_stream;
 use pi_js_compat::{
+    abort::AbortController,
     js_json as json,
     js_json::{JsString, JsValue},
 };
@@ -83,6 +84,66 @@ async fn does_not_resume_tools_from_failed_restored_assistants() {
                 .any(|event| matches!(event, AgentEvent::ToolExecutionStart { .. }))
         );
     }
+}
+
+#[tokio::test]
+async fn pre_aborted_run_does_not_poll_steering_messages() {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let polls_hook = Arc::clone(&polls);
+    let queued = agent_message(user("queued"));
+    let mut cfg = config();
+    cfg.get_steering_messages = Some(Arc::new(move || {
+        polls_hook.fetch_add(1, Ordering::SeqCst);
+        let queued = queued.clone();
+        Box::pin(async move { Ok(vec![queued]) })
+    }));
+    let controller = AbortController::new();
+    controller.abort(None);
+    let stream = agent_loop(
+        vec![agent_message(user("start"))],
+        context(Vec::new(), Vec::new()),
+        cfg,
+        Some(controller.signal()),
+        Some(scripted_stream_fn(vec![Script::message(text_assistant("unreachable"))])),
+    );
+
+    let (_, failure) = collect_events_allowing_failure(stream).await;
+
+    assert_eq!(failure, Some("Agent run aborted".into()));
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn abort_during_turn_hooks_does_not_poll_queued_steering() {
+    let controller = AbortController::new();
+    let hook_controller = controller.clone();
+    let mut cfg = config();
+    cfg.prepare_next_turn = Some(Arc::new(move |_context| {
+        hook_controller.abort(None);
+        Box::pin(async { Ok(None) })
+    }));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let polls_hook = Arc::clone(&polls);
+    let queued = agent_message(user("queued after hooks"));
+    cfg.get_steering_messages = Some(Arc::new(move || {
+        let poll = polls_hook.fetch_add(1, Ordering::SeqCst);
+        let queued = queued.clone();
+        Box::pin(async move { if poll == 0 { Ok(Vec::new()) } else { Ok(vec![queued]) } })
+    }));
+    let stream = agent_loop(
+        vec![agent_message(user("start"))],
+        context(Vec::new(), Vec::new()),
+        cfg,
+        Some(controller.signal()),
+        Some(scripted_stream_fn(vec![Script::message(text_assistant(
+            "first response",
+        ))])),
+    );
+
+    let (_, failure) = collect_events_allowing_failure(stream).await;
+
+    assert_eq!(failure, Some("Agent run aborted".into()));
+    assert_eq!(polls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -1303,7 +1364,7 @@ async fn continues_after_assistant_text_until_terminating_tool_result() {
     );
     let (events, result) = collect_events(stream).await;
     let messages = result.unwrap();
-    let instruction = "Your previous response was already delivered. Do not continue, repeat, or infer a new user request. Call `end_turn` now with a concise reason.";
+    let instruction = "Your previous response was already delivered. Do not repeat it or infer a new user request. If the current request is fully handled, call `end_turn` with a concise reason; otherwise continue working on it.";
     let second = second_request_messages.lock().unwrap().clone().expect("second request");
     assert!(second.iter().any(|message| match message {
         pi_ai::types::Message::User(user) => matches!(&user.content, UserContent::Text(text) if text == instruction),
@@ -1371,6 +1432,97 @@ async fn stops_after_tool_batch_when_every_result_terminates() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn continues_after_terminating_restored_call_when_batch_has_saved_results() {
+    for saved_call_id in ["read-call", "end-call"] {
+        let executed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let read_executed = Arc::clone(&executed);
+        let mut read_tool = TestTool::new("read", move |id, _params| {
+            read_executed.lock().unwrap().push(id);
+            text_result("note content")
+        });
+        read_tool.parameters = serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}});
+
+        let end_executed = Arc::clone(&executed);
+        let mut end_tool = TestTool::new("end_turn", move |id, params| {
+            end_executed.lock().unwrap().push(id);
+            AgentToolResult {
+                terminate: Some(true),
+                ..text_result(fixture_string(&params["reason"]))
+            }
+        });
+        end_tool.parameters = serde_json::json!({"type": "object", "properties": {"reason": {"type": "string"}}});
+
+        let saved_tool_name = if saved_call_id == "read-call" {
+            "read"
+        } else {
+            "end_turn"
+        };
+        let saved_result = pi_ai::types::ToolResultMessage {
+            role: pi_ai::types::ToolResultRole::Tag,
+            tool_call_id: saved_call_id.to_owned(),
+            tool_name: saved_tool_name.to_owned(),
+            content: vec![TextOrImageContent::Text(TextContent::new("saved result"))],
+            details: None,
+            is_error: false,
+            timestamp: 1000.0,
+        };
+        let restored = tool_use(vec![
+            AssistantContent::ToolCall(tool_call("read-call", "read", json!({"path": "note.txt"}))),
+            AssistantContent::ToolCall(tool_call(
+                "end-call",
+                "end_turn",
+                json!({"reason": "The request is complete"}),
+            )),
+        ]);
+        let model_requests = Arc::new(AtomicUsize::new(0));
+        let model_requests_hook = Arc::clone(&model_requests);
+        let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_model, _context, _options| {
+            model_requests_hook.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                sender.push(AssistantMessageEvent::Done {
+                    reason: pi_ai::types::DoneReason::ToolUse,
+                    message: tool_use(vec![AssistantContent::ToolCall(tool_call(
+                        "follow-up-end-call",
+                        "end_turn",
+                        json!({"reason": "All work is complete"}),
+                    ))]),
+                });
+                Ok(stream)
+            })
+        });
+        let stream = agent_loop_continue(
+            context(
+                vec![
+                    agent_message(user("Finish the task")),
+                    restored.into(),
+                    saved_result.into(),
+                ],
+                vec![Arc::new(read_tool), Arc::new(end_tool)],
+            ),
+            config(),
+            None,
+            Some(stream_fn),
+        )
+        .unwrap();
+        let (_, result) = collect_events(stream).await;
+        let messages = result.unwrap();
+
+        let pending_call_id = if saved_call_id == "read-call" {
+            "end-call"
+        } else {
+            "read-call"
+        };
+        assert_eq!(model_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(*executed.lock().unwrap(), vec![pending_call_id, "follow-up-end-call"]);
+        assert_eq!(
+            messages.iter().map(|message| message.role()).collect::<Vec<_>>(),
+            vec!["toolResult", "assistant", "toolResult"]
+        );
+    }
 }
 
 #[tokio::test]

@@ -316,30 +316,52 @@ pub fn compare_versions(left: &ChangelogEntry, right: &ChangelogEntry) -> i64 {
     left.patch as i64 - right.patch as i64
 }
 
-/// Entries newer than `last_version` (`x.y.z`, missing parts are zero).
-///
-/// Version parts are an ASCII-digit grammar: a part holding an unpaired
-/// surrogate is not a number (`Number` yields NaN, `|| 0`), so a failed
-/// `to_utf8` is zero here.
-pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &JsString) -> Vec<ChangelogEntry> {
-    let parts: Vec<u64> = last_version
-        .split('.')
-        .map(|part| {
-            part.to_utf8()
-                .ok()
-                .and_then(|part| part.parse::<u64>().ok())
-                .unwrap_or(0)
-        })
-        .collect();
-    let last = ChangelogEntry {
-        major: parts.first().copied().unwrap_or(0),
-        minor: parts.get(1).copied().unwrap_or(0),
-        patch: parts.get(2).copied().unwrap_or(0),
+/// Entries newer than the leading `major.minor.patch`, or `None` when it is absent.
+pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &JsString) -> Option<Vec<ChangelogEntry>> {
+    let last = parse_last_changelog_version(last_version)?;
+    Some(
+        entries
+            .iter()
+            .filter(|entry| compare_versions(entry, &last) > 0)
+            .cloned()
+            .collect(),
+    )
+}
+
+fn parse_last_changelog_version(last_version: &JsString) -> Option<ChangelogEntry> {
+    let trimmed = last_version.trim();
+    let units = trimmed.units();
+    let mut position = if units.first() == Some(&u16::from(b'v')) { 1 } else { 0 };
+    let major = read_version_number(units, &mut position)?;
+    expect_version_separator(units, &mut position)?;
+    let minor = read_version_number(units, &mut position)?;
+    expect_version_separator(units, &mut position)?;
+    let patch = read_version_number(units, &mut position)?;
+    Some(ChangelogEntry {
+        major,
+        minor,
+        patch,
         content: String::new(),
-    };
-    entries
-        .iter()
-        .filter(|entry| compare_versions(entry, &last) > 0)
-        .cloned()
-        .collect()
+    })
+}
+
+fn read_version_number(units: &[u16], position: &mut usize) -> Option<u64> {
+    let start = *position;
+    let mut number = 0_u64;
+    while let Some(unit) = units.get(*position).copied() {
+        if !(u16::from(b'0')..=u16::from(b'9')).contains(&unit) {
+            break;
+        }
+        number = number.checked_mul(10)?.checked_add(u64::from(unit - u16::from(b'0')))?;
+        *position += 1;
+    }
+    (*position > start).then_some(number)
+}
+
+fn expect_version_separator(units: &[u16], position: &mut usize) -> Option<()> {
+    if units.get(*position) != Some(&u16::from(b'.')) {
+        return None;
+    }
+    *position += 1;
+    Some(())
 }

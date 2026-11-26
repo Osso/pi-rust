@@ -122,6 +122,15 @@ impl RootCompositor {
             bottom: options.bottom,
         }
     }
+
+    /// Return flow and bottom components in layout order.
+    pub fn children(&self) -> Vec<ComponentRef> {
+        self.flow
+            .iter()
+            .chain(&self.bottom)
+            .map(|entry| Rc::clone(&entry.component))
+            .collect()
+    }
 }
 
 impl Component for RootCompositor {
@@ -153,8 +162,12 @@ impl Component for RootCompositor {
     }
 
     fn invalidate(&mut self) {
-        for entry in self.flow.iter().chain(self.bottom.iter()) {
-            entry.component.borrow_mut().invalidate();
+        for child in self.children() {
+            child.borrow_mut().invalidate();
         }
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 }

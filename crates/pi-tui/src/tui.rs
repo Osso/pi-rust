@@ -15,6 +15,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::keys::{is_key_release, is_key_repeat, matches_key};
+use crate::root_compositor::RootCompositor;
 use crate::scrollback::viewport_top_after_offscreen_change;
 use crate::terminal::{Terminal, TerminalEvent};
 use crate::terminal_colors::{
@@ -2206,10 +2207,16 @@ fn contains_component(root: &ComponentRef, target: &ComponentRef) -> bool {
     if same_component(root, target) {
         return true;
     }
-    let children = root
-        .borrow()
-        .as_container()
-        .map(|container| container.children().to_vec());
+    let children = {
+        let mut root = root.borrow_mut();
+        if let Some(container) = root.as_container() {
+            Some(container.children().to_vec())
+        } else {
+            root.as_any_mut()
+                .and_then(|component| component.downcast_ref::<RootCompositor>())
+                .map(|compositor| compositor.children())
+        }
+    };
     children.is_some_and(|children| children.iter().any(|child| contains_component(child, target)))
 }
 

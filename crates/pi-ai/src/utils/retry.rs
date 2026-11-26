@@ -28,7 +28,13 @@ const NON_RETRYABLE_REASON_PATTERNS: &[&str] = &[
     "Incomplete response returned, reason: content_filter",
 ];
 
-const RATE_LIMIT_PATTERNS: &[&str] = &["rate.?limit", "too many requests", r"\b429\b", "^Throttling error:"];
+const RATE_LIMIT_PATTERNS: &[&str] = &[
+    "rate.?limit",
+    "too many requests",
+    "rate increased too quickly",
+    r"\b429\b",
+    "^Throttling error:",
+];
 const THROUGHPUT_LIMIT_PATTERNS: &[&str] = &["(?:tokens|requests) per min"];
 
 const TRANSIENT_PROVIDER_ERROR_PATTERNS: &[&str] = &[
@@ -37,17 +43,21 @@ const TRANSIENT_PROVIDER_ERROR_PATTERNS: &[&str] = &[
     "servers are currently busy",
     "currently experiencing high demand",
     "model is at capacity",
+    "admission ceiling",
     r"\b500\b",
     r"\b502\b",
     r"\b503\b",
     r"\b504\b",
     r"\b520\b",
     r"\b524\b",
+    r"\b525\b",
     "service.?(?:is.?)?(?:temporarily.?)?unavailable",
+    "provider.?(?:is.?)?temporarily.?unavailable",
     "server.?error",
     "server had an error",
     "internal.?error",
     "provider.?returned.?(?:an.?)?error",
+    r#""type"\s*:\s*"api_error""#,
     "unable to forward upstream",
     "upstream.?request.?failed",
     "upstream_stream_read_error",
@@ -84,13 +94,20 @@ const TRANSIENT_PROVIDER_ERROR_PATTERNS: &[&str] = &[
     "stream ended before a terminal response event",
     "http2 request did not get a response",
     "stream disconnected before completion",
+    "provider finish_reason: error",
+    "returned an empty response",
+    "stopped before completing the response",
     "cut short after the reply had begun",
+    "ended the response before it was complete",
+    "connection to the provider was reset",
+    "reported a failure while generating the response",
     "pending stream has been canceled",
     "retry delay",
-    r"^Codex error: Unable to verify Daybreak Blue access\. Please try again\.(?:\nOpenAI request ID: [^\r\n]+)?$",
+    r"^(?:Codex error: )?Unable to verify Daybreak Blue access\. Please try again\.(?:\nOpenAI request ID: [^\r\n]+)?$",
     "you can retry your request",
     "try your request again",
     "please retry your request",
+    "repeat the request later",
     "ResourceExhausted",
     "subscription_sharing_usage_unavailable",
     "subscription_sharing_user_unavailable",

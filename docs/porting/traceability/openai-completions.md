@@ -38,3 +38,7 @@ Current-pin behavioral proof: `long_tool_call_ids_remain_distinct_and_paired_wit
 - Native events use approved immutable push-time partial snapshots; Rust-only fetch injection is retained, and unset uses the default HTTP path.
 
 Proof ledger: [AI API re-pin proof](../ai-api-repin-proof.md). Earlier ingress/error-only evidence does not substitute for this module audit or claim workspace acceptance.
+
+## Re-pin delta (e731bb033)
+
+Completion usage now falls back to top-level `reasoning_tokens` when nested reasoning is absent or zero. After catalog cost calculation, OpenRouter usage replaces only `cost.total` when it has valid reported accounting: non-BYOK uses OpenRouter's cost; BYOK adds upstream inference cost or valid prompt/completion components. Other usage fields remain unchanged. `repin_usage_accounting_matches_the_frozen_provider_stream` compares these paths with the pinned source using local fake SSE responses.

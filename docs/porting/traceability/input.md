@@ -77,3 +77,7 @@ Consolidation `e60b2edbe` moved this differential into `suite_core` with termina
 ## Discrepancies
 
 The historical F1 byte-offset discrepancy is closed by the `JsString` cursor migration and the 258073c32 input delta. The old `/tmp/pi-rust-repin-tui-components-fix/` checkpoint is historical, not current proof.
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+`Input.setValue` also clears `lastAction`. Rust `Input::set_value` now breaks kill-ring accumulation while retaining the existing kill-ring contents. `tests/input.rs::set_value_breaks_kill_accumulation_before_forward_delete` observes this through the next yank. Verification is pending.

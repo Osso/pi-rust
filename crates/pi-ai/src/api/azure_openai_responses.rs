@@ -28,6 +28,7 @@ use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_m
 use crate::utils::headers::headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
+use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::number::js_number_value;
 
 const DEFAULT_AZURE_API_VERSION: &str = "v1";
@@ -319,6 +320,27 @@ impl Failure {
             Self::Message(message) => message,
         }
     }
+
+    fn retry_after_ms(&self) -> Option<f64> {
+        match self {
+            Self::Sdk(SdkError::Provider(error)) => {
+                get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
+            }
+            Self::Sdk(SdkError::Message(message)) | Self::Message(message) => {
+                get_error_retry_after_ms(None, Some(message))
+            }
+            Self::Request(error) => match error.as_ref() {
+                ProviderRequestError::Provider(error) => {
+                    get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
+                }
+                ProviderRequestError::RetryDelayLimit(error) => {
+                    let message = error.message();
+                    get_error_retry_after_ms(None, Some(&message))
+                }
+                ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
+            },
+        }
+    }
 }
 
 fn retry_options(options: &ProviderRequestOptions) -> ProviderRetryOptions {
@@ -455,7 +477,10 @@ fn run_and_emit(
             } else {
                 StopReason::Error
             };
-            output.error_message = Some(failure.format());
+            let retry_after_ms = failure.retry_after_ms();
+            let error_message = failure.format();
+            output.retry_after_ms = retry_after_ms.or_else(|| get_retry_after_ms_from_text(Some(&error_message)));
+            output.error_message = Some(error_message);
             sender.push(crate::types::AssistantMessageEvent::Error {
                 reason: if output.stop_reason == StopReason::Aborted {
                     ErrorReason::Aborted

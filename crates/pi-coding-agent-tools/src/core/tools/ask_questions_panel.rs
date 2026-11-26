@@ -4,6 +4,7 @@ use crate::core::extensions::types::{ExtensionUiComponent, ExtensionUiDone, Exte
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
+use pi_js_compat::string::is_js_whitespace_unit;
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::tui::{Component, Focusable};
 use pi_tui::utils::{truncate_to_width, visible_width, wrap_text_with_ansi};
@@ -51,6 +52,33 @@ struct State {
     tab: usize,
     editing: bool,
     finished: bool,
+}
+
+fn format_single_line(text: &JsString) -> JsString {
+    let units = text.units();
+    let mut formatted = Vec::with_capacity(units.len());
+    let mut index = 0;
+    while index < units.len() {
+        let start = index;
+        while index < units.len() && is_js_whitespace_unit(units[index]) {
+            index += 1;
+        }
+        if start == index {
+            formatted.push(units[index]);
+            index += 1;
+            continue;
+        }
+        let whitespace = &units[start..index];
+        if whitespace
+            .iter()
+            .any(|unit| *unit == '\r' as u16 || *unit == '\n' as u16)
+        {
+            formatted.push(' ' as u16);
+        } else {
+            formatted.extend_from_slice(whitespace);
+        }
+    }
+    JsString::from_utf16(formatted)
 }
 pub struct QuestionPanel {
     questions: Vec<Question>,
@@ -274,6 +302,7 @@ impl QuestionPanel {
                     "□"
                 };
                 let header = question.header.clone().unwrap_or_else(|| js_format!("Q{}", index + 1));
+                let header = format_single_line(&header);
                 let text = js_format!(" {} {} ", marker, header);
                 if index == state.tab {
                     theme.bg(ThemeBg::SelectedBg, theme.fg(ThemeColor::Text, &text))
@@ -356,6 +385,7 @@ impl QuestionPanel {
                 } else {
                     "  ".into()
                 };
+                let text = format_single_line(&text);
                 let text = if active {
                     theme.fg(ThemeColor::Accent, &text)
                 } else {
@@ -378,10 +408,11 @@ impl QuestionPanel {
                     } else {
                         theme.fg(ThemeColor::Warning, "—")
                     };
+                    let question_text = format_single_line(&question.question);
                     truncate_to_width(
                         &js_format!(
                             "   {}→ {}",
-                            theme.fg(ThemeColor::Muted, &js_format!("{} ", question.question)),
+                            theme.fg(ThemeColor::Muted, &js_format!("{} ", question_text)),
                             value
                         ),
                         width,
@@ -413,7 +444,7 @@ impl QuestionPanel {
             input.set_focused(self.focused.get());
             lines.extend([
                 JsString::default(),
-                js_format!(" {}", theme.fg(ThemeColor::Muted, "Your answer:")),
+                truncate_to_width(&js_format!(" {}", theme.fg(ThemeColor::Muted, "Your answer:")), width),
             ]);
             lines.extend(input.render(width.saturating_sub(2).max(1)));
         }

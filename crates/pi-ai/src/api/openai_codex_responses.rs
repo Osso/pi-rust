@@ -52,7 +52,7 @@ use crate::utils::event_stream::{
 };
 use crate::utils::provider_retry::ProviderErrorHeaders;
 use crate::utils::random_uuid::random_uuid;
-use crate::utils::retry::{is_quota_exhaustion_error_text, is_retryable_http_error};
+use crate::utils::retry::is_retryable_http_error;
 use crate::utils::retry_after::{DEFAULT_MAX_RETRY_DELAY_MS, get_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::number::js_number_value;
 
@@ -73,6 +73,7 @@ const CODEX_TOOL_CALL_PROVIDERS: [&str; 5] = [
 ];
 const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE: u16 = 1009;
 const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE: &str = "websocket_connection_limit_reached";
+const PREVIOUS_RESPONSE_NOT_FOUND_CODE: &str = "previous_response_not_found";
 const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 const SESSION_WEBSOCKET_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
 const SESSION_WEBSOCKET_MAX_AGE_MS: u64 = 45 * 60 * 1000;
@@ -451,8 +452,9 @@ async fn execute_stream(
         .as_ref()
         .filter(|_| options.stream.cache_retention.as_ref() != Some(&crate::types::CacheRetention::None));
     let cache_session_id = session_id.filter(|id| !id.is_empty());
-    let prompt_cache_key = clamp_openai_prompt_cache_key(session_id);
-    let body = build_request_body(model, context, options, prompt_cache_key.as_ref())?;
+    let codex_session_id = clamp_openai_prompt_cache_key(session_id);
+    let request_session_id = codex_session_id.as_ref().filter(|id| !id.is_empty());
+    let body = build_request_body(model, context, options, codex_session_id.as_ref())?;
     let mut body = body;
     if let Some(on_payload) = &options.stream.request.on_payload
         && let Some(next_body) = on_payload(body.clone(), model.clone())
@@ -461,7 +463,7 @@ async fn execute_stream(
     {
         body = next_body;
     }
-    let websocket_request_id = match cache_session_id {
+    let websocket_request_id = match request_session_id {
         Some(id) => id.clone(),
         None => random_uuid()
             .map_err(|error| format_codex_callback_error(error.into()))?
@@ -472,7 +474,7 @@ async fn execute_stream(
         options.stream.request.headers.as_ref(),
         &account_id,
         api_key,
-        session_id,
+        request_session_id,
     )?;
     let websocket_headers = build_websocket_headers(
         model.headers.as_ref(),
@@ -1200,7 +1202,7 @@ fn retry_error_as_native_error(error: CallbackError) -> Result<CallbackError, Co
 enum SseAttemptFailure {
     Transport(Box<CallbackError>),
     HttpResponse {
-        error: Box<CallbackError>,
+        error: Box<CodexStreamError>,
         retry_after_ms: Option<f64>,
     },
 }
@@ -1295,7 +1297,11 @@ async fn fetch_sse_attempt(
     let message = info.friendly_message.map(JsValue::String).unwrap_or(info.message);
     let message = pi_js_compat::js_json::to_js_string(&message).map_err(codex_conversion_error)?;
     Err(SseAttemptFailure::HttpResponse {
-        error: Box::new(CallbackError::new(format_codex_request_id(message, request_id))),
+        error: Box::new(CodexStreamError::Api {
+            code: None,
+            message: format_codex_request_id(message, request_id),
+            payload: None,
+        }),
         retry_after_ms,
     })
 }
@@ -1335,14 +1341,12 @@ async fn fetch_sse_with_retries(
                 return Ok(response);
             }
             Ok(None) => {}
-            Err(failure) => {
-                let error = match failure {
-                    SseAttemptFailure::Transport(error) => *error,
-                    SseAttemptFailure::HttpResponse { error, retry_after_ms } => {
-                        *failure_retry_after_ms = retry_after_ms;
-                        *error
-                    }
-                };
+            Err(SseAttemptFailure::HttpResponse { error, retry_after_ms }) => {
+                *failure_retry_after_ms = retry_after_ms;
+                return Err(*error);
+            }
+            Err(SseAttemptFailure::Transport(error)) => {
+                let error = *error;
                 if let Some(diagnostic) = diagnostic.as_deref_mut() {
                     let failure_kind = if is_aborted(options.stream.request.signal.as_ref())
                         || error.name == "AbortError"
@@ -1358,7 +1362,7 @@ async fn fetch_sse_with_retries(
                     return Err(CodexStreamError::Transport("Request was aborted".into()));
                 }
                 let error = retry_error_as_native_error(error)?;
-                if attempt < max_retries && !is_quota_exhaustion_error_text(&error.message) {
+                if attempt < max_retries {
                     let delay_ms = BASE_DELAY_MS * 2f64.powf(attempt);
                     notify_retry(
                         options,
@@ -2382,6 +2386,7 @@ async fn execute_websocket(
     let transport = execution.options.stream.transport.unwrap_or(Transport::Auto);
     let use_cached_context = matches!(transport, Transport::WebsocketCached | Transport::Auto);
     let mut retried_connection_limit = false;
+    let mut retried_missing_continuation = false;
 
     loop {
         if let Some(diagnostic) = diagnostic.as_deref_mut() {
@@ -2421,6 +2426,15 @@ async fn execute_websocket(
                 }
                 let aborted = is_aborted(execution.options.stream.request.signal.as_ref());
                 let started = websocket_started.load(Ordering::SeqCst);
+                let missing_continuation = matches!(
+                    &error,
+                    CodexStreamError::Api { code: Some(code), .. }
+                        if code == PREVIOUS_RESPONSE_NOT_FOUND_CODE
+                );
+                if !aborted && missing_continuation && !retried_missing_continuation {
+                    retried_missing_continuation = true;
+                    continue;
+                }
                 let connection_limit_before_start = !started && error.is_websocket_connection_limit_reached();
                 if !aborted && connection_limit_before_start && !retried_connection_limit {
                     retried_connection_limit = true;

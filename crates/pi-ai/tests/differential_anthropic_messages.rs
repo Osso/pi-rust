@@ -163,6 +163,160 @@ fn scenario(kind: &'static str, model: Value, context: Value, options: Value, sc
     }
 }
 
+fn error_tool_result_image_context() -> Value {
+    let mut failed_result = tool_result(
+        "call-1",
+        "codemode",
+        json!([
+            {"type":"text","text":"Script failed"},
+            {"type":"image","data":"AAAA","mimeType":"image/png"},
+            {"type":"image","data":"CCCC","mimeType":"image/png"},
+            {"type":"text","text":"Script error"}
+        ]),
+        None,
+    );
+    failed_result["isError"] = json!(true);
+    context(
+        json!([
+            user(json!("Show the screenshots")),
+            assistant(json!([
+                {"type":"toolCall","id":"call-1","name":"codemode","arguments":{}},
+                {"type":"toolCall","id":"call-2","name":"read","arguments":{}}
+            ])),
+            failed_result,
+            tool_result(
+                "call-2",
+                "read",
+                json!([{"type":"image","data":"BBBB","mimeType":"image/png"}]),
+                None,
+            )
+        ]),
+        None,
+        None,
+    )
+}
+
+fn error_tool_result_image_scenario() -> Scenario {
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        error_tool_result_image_context(),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    )
+}
+
+fn error_tool_result_without_images_scenario() -> Scenario {
+    let mut failed_result = tool_result(
+        "call-1",
+        "codemode",
+        json!([{"type":"text","text":"Script failed"}]),
+        None,
+    );
+    failed_result["isError"] = json!(true);
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([
+                user(json!("Run it")),
+                assistant(json!([{"type":"toolCall","id":"call-1","name":"codemode","arguments":{}}])),
+                failed_result
+            ]),
+            None,
+            None,
+        ),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    )
+}
+
+fn root_schema_scenario() -> Scenario {
+    let tool = json!([{
+        "name":"pair_tool",
+        "description":"Takes a pair",
+        "parameters":{
+            "$schema":"http://json-schema.org/draft-07/schema#",
+            "type":"object",
+            "properties":{"pair":{"type":"array","items":[{"type":"string"},{"type":"string"}],"minItems":2,"maxItems":2}},
+            "required":["pair"]
+        }
+    }]);
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Use a pair"))]), None, Some(tool)),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    )
+}
+
+fn missing_usage_scenario() -> Scenario {
+    let events = vec![
+        event(
+            "message_start",
+            json!({"type":"message_start","message":{"id":"msg_no_usage","usage":{"input_tokens":12,"output_tokens":0}}}),
+        ),
+        event(
+            "content_block_start",
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        ),
+        event(
+            "content_block_delta",
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}),
+        ),
+        event("content_block_stop", json!({"type":"content_block_stop","index":0})),
+        event(
+            "message_delta",
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+        ),
+        event("message_stop", json!({"type":"message_stop"})),
+    ];
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Say hello."))]), None, None),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![scripted(sse(&events))],
+    )
+}
+
+fn retry_after_header_scenario() -> Scenario {
+    let body = json!({"type":"error","error":{"type":"rate_limit_error","message":"Rate limit reached"}}).to_string();
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0}),
+        vec![
+            json!({"status":429,"headers":[["content-type","application/json"],["retry-after","900"]],"chunks":[body]}),
+        ],
+    )
+}
+
+fn retry_after_text_scenario() -> Scenario {
+    let message = "All credentials for model claude-opus-5-5 are cooling down via provider claude (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.) (reset after 3h17m42s) [credential errors: account-a: rate_limit_error: Please try again later. (cooling down, 20h37m37s left); account-b: rate_limit_error: Please try again later. (cooling down, 3h17m42s left)]";
+    let body = json!({"type":"error","error":{"type":"rate_limit_error","message":message}}).to_string();
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0}),
+        vec![json!({"status":429,"headers":[["content-type","application/json"]],"chunks":[body]})],
+    )
+}
+
+fn retry_after_absent_scenario() -> Scenario {
+    let body = json!({"type":"error","error":{"type":"rate_limit_error","message":"Rate limit reached"}}).to_string();
+    scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0}),
+        vec![json!({"status":429,"headers":[["content-type","application/json"]],"chunks":[body]})],
+    )
+}
+
 fn scenarios() -> Vec<Scenario> {
     let mut scenarios = Vec::new();
     let tool = json!([{"name": "lookup", "description": "Look up a value",
@@ -870,6 +1024,16 @@ fn scenarios() -> Vec<Scenario> {
         vec![json!({"status":200,"headers":[["content-type","text/event-stream"]],"chunks":crlf_chunks})],
     ));
 
+    scenarios.extend([
+        error_tool_result_image_scenario(),
+        error_tool_result_without_images_scenario(),
+        root_schema_scenario(),
+        missing_usage_scenario(),
+        retry_after_header_scenario(),
+        retry_after_text_scenario(),
+        retry_after_absent_scenario(),
+    ]);
+
     scenarios
 }
 
@@ -1040,7 +1204,7 @@ async fn anthropic_source_sse_decoding_consumes_the_initial_bom() {
 }
 
 #[tokio::test]
-async fn anthropic_source_sensitive_stop_does_not_invent_error_text() {
+async fn anthropic_source_sensitive_stop_reports_error_text() {
     let body = sse(&text_events()).replace("\"stop_reason\":\"end_turn\"", "\"stop_reason\":\"sensitive\"");
     compare_anthropic_contract(
         context(json!([user(json!("hi"))]), None, None),

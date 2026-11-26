@@ -403,6 +403,27 @@ async fn differential_azure_openai_responses() {
     )
     .await;
 
+    run_scenario(
+        &mut oracle,
+        Scenario::new(12, model("https://example.openai.azure.com"), &text).responses(vec![
+            ScriptedResponse::json(
+                429,
+                r#"{"error":{"message":"Request denied; please try again in 2m4s"}}"#,
+            )
+            .with_header("retry-after", "900"),
+        ]),
+    )
+    .await;
+
+    run_scenario(
+        &mut oracle,
+        Scenario::new(13, model("https://example.openai.azure.com"), &text).responses(vec![ScriptedResponse::json(
+            429,
+            r#"{"error":{"message":"Please try again in 2m4s"}}"#,
+        )]),
+    )
+    .await;
+
     let empty_incomplete = vec![json!({
         "type": "response.incomplete",
         "response": {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}

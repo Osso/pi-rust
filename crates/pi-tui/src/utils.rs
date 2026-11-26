@@ -1225,6 +1225,10 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
 }
 
 /// Extract "before" and "after" segments from a line in a single pass.
+fn is_apc_sequence(code: &JsString) -> bool {
+    code.units().get(1) == Some(&(b'_' as u16))
+}
+
 pub fn extract_segments(
     line: impl Into<JsString>,
     before_end: usize,
@@ -1250,7 +1254,10 @@ pub fn extract_segments(
             tracker.process(&ansi.code);
             if current_col < before_end {
                 pending_ansi_before.push_str(&ansi.code);
-            } else if current_col >= after_start && current_col < after_end && after_started {
+            } else if current_col >= after_start
+                && current_col < after_end
+                && (after_started || is_apc_sequence(&ansi.code))
+            {
                 after.push_str(&ansi.code);
             }
             index += ansi.length;

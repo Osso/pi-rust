@@ -42,6 +42,29 @@ fn question_notification_failures_do_not_cancel_panel_settlement() {
     close_ask_questions_notification(handle);
 }
 
+#[derive(Default)]
+struct RecordingNotification(std::sync::Mutex<Option<DesktopNotification>>);
+impl DesktopNotifier for RecordingNotification {
+    fn notify(
+        &self,
+        notification: &DesktopNotification,
+    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
+        *self.0.lock().unwrap() = Some(notification.clone());
+        Ok(None)
+    }
+}
+
+#[test]
+fn ask_questions_notification_uses_the_frozen_base_title() {
+    use pi_coding_agent::core::tools::ask_questions::notify_ask_questions_waiting;
+    let notifier = RecordingNotification::default();
+    assert!(notify_ask_questions_waiting(&notifier, 1).is_none());
+    assert_eq!(
+        notifier.0.lock().unwrap().as_ref().unwrap().title,
+        "Pi question needs input"
+    );
+}
+
 #[tokio::test]
 async fn permission_notifier_send_and_close_failures_preserve_the_prompt_decision() {
     use pi_coding_agent::core::extensions::types::{ToolCallEvent, ToolName};

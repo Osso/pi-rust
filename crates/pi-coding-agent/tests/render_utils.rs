@@ -3,6 +3,7 @@ use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
 use pi_coding_agent::core::tools::render_utils::{
     format_read_line_range, get_text_output, link_path, normalize_display_text, replace_tabs, shorten_path, str_value,
 };
+use pi_coding_agent::utils::paths::shorten_home_path;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_tui::{ImageProtocol, TerminalCapabilities, set_capabilities};
@@ -28,6 +29,32 @@ fn shorten_path_replaces_the_home_prefix() {
         "~/projects/file.txt"
     );
     assert_eq!(shorten_path(&JsString::from("/tmp/file.txt")).unwrap(), "/tmp/file.txt");
+}
+
+#[test]
+fn shorten_home_path_only_abbreviates_directory_descendants() {
+    let home = JsString::from("/home/alex");
+    assert_eq!(shorten_home_path(&home, &home), "~");
+    assert_eq!(
+        shorten_home_path(&JsString::from("/home/alex/notes.txt"), &home),
+        "~/notes.txt"
+    );
+    assert_eq!(
+        shorten_home_path(&JsString::from("/home/alex-other/notes.txt"), &home),
+        "/home/alex-other/notes.txt"
+    );
+    assert_eq!(
+        shorten_home_path(&JsString::from("/home/alexander"), &home),
+        "/home/alexander"
+    );
+    assert_eq!(
+        shorten_home_path(&JsString::from("src/notes.txt"), &home),
+        "src/notes.txt"
+    );
+    assert_eq!(
+        shorten_home_path(&JsString::from("/home/alex/../alex/project"), &home),
+        "~/project"
+    );
 }
 
 #[test]

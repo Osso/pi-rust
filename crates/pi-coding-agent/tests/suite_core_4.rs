@@ -76,6 +76,8 @@ pub mod repin_control_exports;
 pub mod repin_control_lifecycle;
 #[path = "repin_control_migrations.rs"]
 pub mod repin_control_migrations;
+#[path = "repin_control_question_requests.rs"]
+pub mod repin_control_question_requests;
 #[path = "repin_control_raw_json.rs"]
 pub mod repin_control_raw_json;
 #[path = "repin_control_reciprocal.rs"]

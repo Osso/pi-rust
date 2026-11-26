@@ -1,4 +1,5 @@
 use pi_coding_agent_tool_support::core::tools::abortable;
+pub mod answer_user_question;
 pub mod ask_architect;
 pub mod ask_questions;
 pub mod ask_questions_panel;
@@ -23,6 +24,7 @@ pub use pi_coding_agent_tool_support::core::tools::node_fs;
 pub use pi_coding_agent_tool_support::core::tools::output_accumulator;
 pub use pi_coding_agent_tool_support::core::tools::path_utils;
 pub mod read;
+mod read_stream;
 pub mod render_utils;
 pub use pi_coding_agent_tool_support::core::tools::result;
 pub mod resume_session;
@@ -44,8 +46,10 @@ pub struct ToolSystemPromptContribution {
     pub guidelines: &'static [&'static str],
 }
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use indexmap::IndexSet;
 use pi_agent_core::agent::AgentTool;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
@@ -74,11 +78,12 @@ pub enum ToolName {
     ChannelPost,
     AskQuestions,
     AskSupervisor,
+    AnswerUserQuestion,
 }
 
 impl ToolName {
     /// `allToolNames` / `DEFAULT_ACTIVE_TOOL_NAMES` in source order.
-    pub const ALL: [ToolName; 18] = [
+    pub const ALL: [ToolName; 19] = [
         ToolName::Read,
         ToolName::Bash,
         ToolName::Edit,
@@ -97,6 +102,7 @@ impl ToolName {
         ToolName::ChannelPost,
         ToolName::AskQuestions,
         ToolName::AskSupervisor,
+        ToolName::AnswerUserQuestion,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -119,6 +125,7 @@ impl ToolName {
             ToolName::ChannelPost => "channel_post",
             ToolName::AskQuestions => "ask_questions",
             ToolName::AskSupervisor => "ask_supervisor",
+            ToolName::AnswerUserQuestion => "answer_user_question",
         }
     }
 
@@ -134,10 +141,59 @@ impl std::fmt::Display for ToolName {
 }
 
 /// Tools enabled for a default session (`DEFAULT_ACTIVE_TOOL_NAMES` in `tools/index.ts`).
-pub const DEFAULT_ACTIVE_TOOL_NAMES: [ToolName; 18] = ToolName::ALL;
+pub const DEFAULT_ACTIVE_TOOL_NAMES: [ToolName; 19] = ToolName::ALL;
 
 /// `allToolNames`.
-pub const ALL_TOOL_NAMES: [ToolName; 18] = ToolName::ALL;
+pub const ALL_TOOL_NAMES: [ToolName; 19] = ToolName::ALL;
+
+/// `createAllToolDefinitions` object insertion order.
+const TOOL_DEFINITION_ORDER: [ToolName; 19] = [
+    ToolName::Read,
+    ToolName::Bash,
+    ToolName::Edit,
+    ToolName::Write,
+    ToolName::Grep,
+    ToolName::Find,
+    ToolName::Ls,
+    ToolName::Outline,
+    ToolName::Symbol,
+    ToolName::References,
+    ToolName::EndTurn,
+    ToolName::ChangeWorkingDirectory,
+    ToolName::ResumeSession,
+    ToolName::SearchCurrentSessionHistory,
+    ToolName::ListSessions,
+    ToolName::ChannelPost,
+    ToolName::AskQuestions,
+    ToolName::AnswerUserQuestion,
+    ToolName::AskSupervisor,
+];
+
+/// Add newly available default tools during reload without re-enabling previously available tools.
+pub fn get_reload_active_tool_names(
+    previous_tool_names: &[String],
+    active_tool_names: &[String],
+    initial_active_tool_names: Option<&[String]>,
+) -> Vec<String> {
+    let previous_tool_names = previous_tool_names.iter().map(String::as_str).collect::<HashSet<_>>();
+    let initial_active_tool_names =
+        initial_active_tool_names.map(|names| names.iter().map(String::as_str).collect::<HashSet<_>>());
+    let mut active_tool_names = active_tool_names.iter().cloned().collect::<IndexSet<_>>();
+
+    for name in DEFAULT_ACTIVE_TOOL_NAMES {
+        let name = name.as_str();
+        if previous_tool_names.contains(name)
+            || initial_active_tool_names
+                .as_ref()
+                .is_some_and(|names| !names.contains(name))
+        {
+            continue;
+        }
+        active_tool_names.insert(name.to_owned());
+    }
+
+    active_tool_names.into_iter().collect()
+}
 
 /// Update the reused `Text` component when the renderer already owns one.
 ///
@@ -202,7 +258,7 @@ pub struct ToolsOptions {
 
 /// `createAllToolDefinitions`: every built-in definition in source order.
 pub fn create_all_tool_definitions(cwd: &JsString, options: ToolsOptions) -> Vec<(ToolName, ToolDefinition)> {
-    ToolName::ALL
+    TOOL_DEFINITION_ORDER
         .into_iter()
         .map(|name| (name, create_tool_definition(name, cwd, options.clone())))
         .collect()
@@ -255,6 +311,7 @@ pub fn create_tool_definition(name: ToolName, cwd: &JsString, options: ToolsOpti
         ToolName::ListSessions => list_sessions::create_list_sessions_tool_definition(),
         ToolName::ChannelPost => channel_post::create_channel_post_tool_definition(),
         ToolName::AskQuestions => ask_questions::create_ask_questions_tool_definition(),
+        ToolName::AnswerUserQuestion => answer_user_question::create_answer_user_question_tool_definition(),
         ToolName::AskSupervisor => ask_supervisor::create_ask_supervisor_tool_definition(),
     }
 }
@@ -297,7 +354,8 @@ pub fn create_tool(name: ToolName, cwd: &JsString, options: ToolsOptions) -> Arc
         | ToolName::ListSessions
         | ToolName::ChannelPost
         | ToolName::AskQuestions
-        | ToolName::AskSupervisor => wrap_definition(create_tool_definition(name, cwd, options), None),
+        | ToolName::AskSupervisor
+        | ToolName::AnswerUserQuestion => wrap_definition(create_tool_definition(name, cwd, options), None),
     }
 }
 

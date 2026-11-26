@@ -117,7 +117,7 @@ fn compare_stream(
     events: &Value,
     output: &Value,
     options: Option<&Value>,
-) {
+) -> Value {
     let mut request = json!({
         "id": id,
         "operation": "processStream",
@@ -164,7 +164,7 @@ fn compare_stream(
             (expected_error).map(pi_js_compat::js_json::JsString::from),
             "processStream error scenario {id}"
         );
-        return;
+        return actual_output;
     }
 
     assert_json_eq(
@@ -182,6 +182,7 @@ fn compare_stream(
         (expected_error).map(pi_js_compat::js_json::JsString::from),
         "processStream error scenario {id}"
     );
+    actual_output
 }
 
 fn assert_json_eq(actual: &Value, expected: &Value, path: &str) {
@@ -734,10 +735,99 @@ fn reasoning_signatures_follow_frozen_parse_and_type_filter() {
         let context = json!({"messages":[message]});
         compare_conversion(&mut source, scenario_id, &model, &context, &["openai"], None);
     }
+
+    let trailing_reasoning = assistant(
+        json!([{"type":"thinking","thinking":"Plan","thinkingSignature":r#"{"type":"reasoning","id":"rs_plan","summary":[],"encrypted_content":"cipher"}"#}]),
+        "openai-responses",
+        "openai",
+        "test",
+    );
+    let context = json!({"messages": [
+        {"role":"user","content":"Hi","timestamp":1},
+        trailing_reasoning,
+        {"role":"user","content":"Continue","timestamp":3}
+    ]});
+    compare_conversion(&mut source, 206, &model, &context, &["openai"], None);
+}
+
+#[test]
+fn terminal_reasoning_signatures_are_backfilled_before_replay() {
+    let mut source = TsOracle::spawn(
+        "openai-responses-shared-oracle.ts",
+        "packages/ai/src/api/openai-responses-shared.ts",
+    );
+    let model = model("azure-openai-responses", "azure-openai-responses", "gpt-5-mini", true);
+
+    for (id, reasoning_id, done_encrypted_content, terminal_encrypted_content) in [
+        (320, "rs_done", Some("from-output-item-done"), "from-response-completed"),
+        (322, "rs_missing", None, "from-response-completed"),
+    ] {
+        let mut done_item = json!({"type":"reasoning","id":reasoning_id,"summary":[]});
+        if let Some(encrypted_content) = done_encrypted_content {
+            done_item["encrypted_content"] = json!(encrypted_content);
+        }
+        let events = json!([
+            {"type":"response.output_item.added","output_index":0,
+             "item":{"type":"reasoning","id":reasoning_id,"summary":[]}},
+            {"type":"response.output_item.done","output_index":0,"item":done_item},
+            {"type":"response.output_item.added","output_index":1,
+             "item":{"type":"message","id":"msg_followup"}},
+            {"type":"response.output_text.delta","output_index":1,"delta":"Follow-up"},
+            {"type":"response.output_item.done","output_index":1,
+             "item":{"type":"message","id":"msg_followup","content":[{"type":"output_text","text":"Follow-up"}]}},
+            {"type":"response.completed","response":{"id":"resp_reasoning","status":"completed",
+             "output":[
+                {"type":"reasoning","id":reasoning_id,"summary":[],
+                 "encrypted_content":terminal_encrypted_content},
+                {"type":"message","id":"msg_followup","content":[{"type":"output_text","text":"Follow-up"}]}
+             ]}}
+        ]);
+        let mut output = stream_boundary_output();
+        output["api"] = json!("azure-openai-responses");
+        output["provider"] = json!("azure-openai-responses");
+        output["model"] = json!("gpt-5-mini");
+        let assistant = compare_stream(&mut source, id, &model, &events, &output, None);
+        let context = json!({"messages": [
+            {"role":"user","content":"first","timestamp":1},
+            assistant,
+            {"role":"user","content":"follow-up","timestamp":3}
+        ]});
+        compare_conversion(&mut source, id + 1, &model, &context, &["azure-openai-responses"], None);
+    }
 }
 
 fn stream_boundary_output() -> Value {
     json!({"role":"assistant","content":[],"api":"openai-responses","provider":"openai","model":"test","usage":usage(),"stopReason":"stop","timestamp":1234})
+}
+
+#[test]
+fn terminal_usage_separates_cache_write_tokens_from_input() {
+    let mut source = TsOracle::spawn(
+        "openai-responses-shared-oracle.ts",
+        "packages/ai/src/api/openai-responses-shared.ts",
+    );
+    let events = json!([{
+        "type": "response.completed",
+        "response": {
+            "id": "resp_cache_write",
+            "status": "completed",
+            "usage": {
+                "input_tokens": 12000,
+                "output_tokens": 20,
+                "total_tokens": 12020,
+                "input_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 7000}
+            }
+        }
+    }]);
+
+    compare_stream(
+        &mut source,
+        300,
+        &model("openai", "openai-responses", "gpt-5.5", true),
+        &events,
+        &stream_boundary_output(),
+        None,
+    );
 }
 
 #[test]
@@ -852,6 +942,15 @@ fn terminal_tool_and_image_deltas_match_frozen() {
         {"type":"response.completed","response":{"id":"resp_image","status":"completed"}}
     ]);
     compare_stream(&mut source, 13, &model, &failed_image, &output, None);
+
+    let terminal_failed_image = json!([
+        {"type":"response.output_item.added","output_index":0,
+         "item":{"type":"image_generation_call","id":"ig_terminal_failed","status":"in_progress"}},
+        {"type":"response.image_generation_call.partial_image","output_index":0,"partial_image_b64":"preview"},
+        {"type":"response.completed","response":{"id":"resp_terminal_image","status":"completed",
+         "output":[{"type":"image_generation_call","id":"ig_terminal_failed","status":"failed","result":null}]}}
+    ]);
+    compare_stream(&mut source, 18, &model, &terminal_failed_image, &output, None);
 
     let output_limit_drops_unfinished = json!([
         {"type":"response.output_item.added","output_index":0,

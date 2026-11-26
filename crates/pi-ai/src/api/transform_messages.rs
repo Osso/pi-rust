@@ -7,6 +7,7 @@ use crate::types::{
 
 const NON_VISION_USER_IMAGE_PLACEHOLDER: &str = "(image omitted: model does not support images)";
 const NON_VISION_TOOL_IMAGE_PLACEHOLDER: &str = "(tool image omitted: model does not support images)";
+const ERROR_TOOL_IMAGE_PLACEHOLDER: &str = "(image attached after the tool results)";
 
 /// Normalize tool call IDs for cross-provider compatibility.
 ///
@@ -368,6 +369,45 @@ pub fn group_tool_results(messages: &[Message]) -> Vec<GroupedMessage> {
         }
     }
     groups
+}
+
+pub(crate) struct MovedErrorToolResultImages {
+    pub(crate) results: Vec<ToolResultMessage>,
+    pub(crate) trailing: Vec<TextOrImageContent>,
+}
+
+pub(crate) fn move_error_tool_result_images(results: &[ToolResultMessage]) -> MovedErrorToolResultImages {
+    let mut moved_results = Vec::with_capacity(results.len());
+    let mut trailing = Vec::new();
+    for result in results {
+        if !result.is_error {
+            moved_results.push(result.clone());
+            continue;
+        }
+        let images = result
+            .content
+            .iter()
+            .filter(|block| matches!(block, TextOrImageContent::Image(_)))
+            .cloned()
+            .collect::<Vec<_>>();
+        if images.is_empty() {
+            moved_results.push(result.clone());
+            continue;
+        }
+        let caption = format!(
+            "Images from the error result of tool call {} ({}):",
+            result.tool_call_id, result.tool_name
+        );
+        trailing.push(TextOrImageContent::Text(TextContent::new(caption)));
+        trailing.extend(images);
+        let mut moved_result = result.clone();
+        moved_result.content = replace_images_with_placeholder(&result.content, ERROR_TOOL_IMAGE_PLACEHOLDER);
+        moved_results.push(moved_result);
+    }
+    MovedErrorToolResultImages {
+        results: moved_results,
+        trailing,
+    }
 }
 
 fn is_blank(value: impl Into<pi_js_compat::js_json::JsString>) -> bool {

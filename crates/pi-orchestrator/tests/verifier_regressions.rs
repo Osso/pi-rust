@@ -16,16 +16,18 @@ use std::{
     time::Duration,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-const SOURCE: &str = "/home/osso/.worktrees/pi-rust-source-258073c32";
+
+#[path = "support/frozen_source.rs"]
+mod frozen_source;
 fn dir(name: &str) -> PathBuf {
     tempfile::Builder::new().prefix(name).tempdir().unwrap().keep()
 }
 fn ts(script: &std::path::Path) -> tokio::process::Command {
     let mut c = tokio::process::Command::new("node");
     c.arg("--import")
-        .arg(format!("{SOURCE}/node_modules/tsx/dist/loader.mjs"))
+        .arg(frozen_source::worktree().join("node_modules/tsx/dist/loader.mjs"))
         .arg(script)
-        .env("TSX_TSCONFIG_PATH", format!("{SOURCE}/tsconfig.json"))
+        .env("TSX_TSCONFIG_PATH", frozen_source::worktree().join("tsconfig.json"))
         .kill_on_drop(true);
     c
 }
@@ -61,7 +63,8 @@ async fn bom_prefixed_ipc_matches_frozen() {
     let d = dir("bom");
     let path = d.join("orchestrator.sock");
     let script = d.join("peer.mjs");
-    std::fs::write(&script,format!("import {{startIpcServer}} from '{SOURCE}/packages/orchestrator/src/ipc/server.ts';const h=async()=>({{type:'list_result',ok:true,instances:[]}});h.openRpcStream=()=>undefined;const s=await startIpcServer(h);console.log('ready');")).unwrap();
+    let source = frozen_source::worktree().display().to_string();
+    std::fs::write(&script,format!("import {{startIpcServer}} from '{source}/packages/orchestrator/src/ipc/server.ts';const h=async()=>({{type:'list_result',ok:true,instances:[]}});h.openRpcStream=()=>undefined;const s=await startIpcServer(h);console.log('ready');")).unwrap();
     let mut child = ts(&script)
         .env("PI_ORCHESTRATOR_DIR", &d)
         .stdout(std::process::Stdio::piped())
@@ -99,7 +102,8 @@ async fn queued_command_survives_disconnect_like_frozen() {
     let path = d.join("orchestrator.sock");
     let done = d.join("done");
     let script = d.join("peer.mjs");
-    std::fs::write(&script,format!("import {{writeFileSync}} from 'node:fs';import {{startIpcServer}} from '{SOURCE}/packages/orchestrator/src/ipc/server.ts';const h=async()=>({{type:'rpc_ready',ok:true,instance:{{id:'i'}}}});h.openRpcStream=(_id,response,event)=>({{async handleRequest(){{event({{type:'started'}});await new Promise(r=>setTimeout(r,150));writeFileSync({:?},'done');}},close(){{}}}});await startIpcServer(h);console.log('ready');",done.to_str().expect("utf-8 test path"))).unwrap();
+    let source = frozen_source::worktree().display().to_string();
+    std::fs::write(&script,format!("import {{writeFileSync}} from 'node:fs';import {{startIpcServer}} from '{source}/packages/orchestrator/src/ipc/server.ts';const h=async()=>({{type:'rpc_ready',ok:true,instance:{{id:'i'}}}});h.openRpcStream=(_id,response,event)=>({{async handleRequest(){{event({{type:'started'}});await new Promise(r=>setTimeout(r,150));writeFileSync({:?},'done');}},close(){{}}}});await startIpcServer(h);console.log('ready');",done.to_str().expect("utf-8 test path"))).unwrap();
     let mut child = ts(&script)
         .env("PI_ORCHESTRATOR_DIR", &d)
         .stdout(std::process::Stdio::piped())
@@ -217,7 +221,7 @@ handler.openRpcStream = (_id, _response, event) => ({
 await startIpcServer(handler);
 console.log('ready');
 "#
-    .replace("SOURCE", SOURCE)
+    .replace("SOURCE", frozen_source::worktree().to_str().expect("utf-8 source path"))
     .replace("DONE", &serde_json::to_string(&done).unwrap());
     std::fs::write(&script, source).unwrap();
     let mut child = ts(&script)
@@ -273,7 +277,7 @@ try { await processInstance.send({type:'hang',id:'after'}); }
 catch (error) { stoppedError = error.message; }
 console.log(JSON.stringify({pendingError,stoppedError,rejectedBeforePipeEof,disposedBeforePipeEof}));
 "#
-    .replace("SOURCE", SOURCE)
+    .replace("SOURCE", frozen_source::worktree().to_str().expect("utf-8 source path"))
     .replace("FAKE", &serde_json::to_string(&fake).unwrap())
     .replace("CWD", &serde_json::to_string(directory.path()).unwrap());
     std::fs::write(&script, source).unwrap();
@@ -304,7 +308,8 @@ async fn child_exit_is_not_delayed_until_inherited_pipes_close() {
     let fake = d.join("fake.mjs");
     std::fs::write(&fake,"import {spawn} from 'node:child_process';spawn(process.execPath,['-e','setTimeout(()=>{},900)'],{stdio:['ignore',1,2]});process.exit(7);").unwrap();
     let oracle = d.join("oracle.mjs");
-    std::fs::write(&oracle,format!("import {{RpcProcessInstance}} from '{SOURCE}/packages/orchestrator/src/rpc-process.ts';RpcProcessInstance.prototype.getSpawnCommand=()=>({{command:process.execPath,args:[{:?}]}});const p=new RpcProcessInstance({{cwd:{:?}}});const start=Date.now();p.onExit(()=>console.log(Date.now()-start));",fake.to_str().expect("utf-8 test path"),d.to_str().expect("utf-8 test path"))).unwrap();
+    let source = frozen_source::worktree().display().to_string();
+    std::fs::write(&oracle,format!("import {{RpcProcessInstance}} from '{source}/packages/orchestrator/src/rpc-process.ts';RpcProcessInstance.prototype.getSpawnCommand=()=>({{command:process.execPath,args:[{:?}]}});const p=new RpcProcessInstance({{cwd:{:?}}});const start=Date.now();p.onExit(()=>console.log(Date.now()-start));",fake.to_str().expect("utf-8 test path"),d.to_str().expect("utf-8 test path"))).unwrap();
     let output = ts(&oracle).output().await.unwrap();
     assert!(output.status.success());
     let expected: u128 = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();

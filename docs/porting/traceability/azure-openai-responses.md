@@ -1,6 +1,6 @@
 # Azure OpenAI Responses traceability
 
-Frozen: `packages/ai/src/api/azure-openai-responses.ts` at [source lock](../source-lock.json), 298 lines. Native: `crates/pi-ai/src/api/azure_openai_responses.rs`, shared SDK and [Responses algorithms](openai-responses-shared.md).
+Frozen: `packages/ai/src/api/azure-openai-responses.ts` at [source lock](../source-lock.json), 300 lines. Native: `crates/pi-ai/src/api/azure_openai_responses.rs`, shared SDK and [Responses algorithms](openai-responses-shared.md).
 
 ## Whole-module audit (2026-10-25)
 
@@ -26,6 +26,12 @@ SDK request maxRetries is honored with exact attempt headers. pi's maxRetryDelay
 | VERIFIED — supported `max` and `ultra` reasoning levels pass through `streamSimple` without the former standard-level clamp; `off` remains omitted. | `stream_simple`; frozen scenarios 210–211 in the same Azure options differential. |
 
 The OpenAI Responses spec records the shared token-floor contract. Existing Azure URL, deployment, callback, SDK, and stream proofs remain as listed above.
+
+## Re-pin delta (e731bb033)
+
+- VERIFIED — failed Azure requests expose retry delay in milliseconds from the response headers; when the headers provide no delay, the final error text is parsed.
+- VERIFIED — current-source differential scenarios 12–13 prove header precedence (900 seconds becomes 900,000 ms) and the text fallback (2m4s becomes 124,000 ms).
+- VERIFIED — the change reports metadata only; it does not schedule or change retries.
 
 ## Explicit gaps
 

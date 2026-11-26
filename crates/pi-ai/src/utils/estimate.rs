@@ -28,7 +28,7 @@ pub enum TextOrImageInput<'a> {
     Blocks(&'a [TextOrImageContent]),
 }
 
-const CHARS_PER_TOKEN: f64 = 4.0;
+const CHARS_PER_TOKEN: f64 = 3.5;
 const ESTIMATED_IMAGE_CHARS: usize = 4800;
 
 pub fn calculate_context_tokens(usage: &Usage) -> f64 {

@@ -8,10 +8,10 @@ use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use std::sync::Arc;
 
-// Frozen bash.ts:269-271 uses Number.toFixed(1); 534-539 and 577-592
-// gate stripping/warnings on path truthiness, not property presence.
+// Frozen Bash rendering ignores state timestamps after the single-duration fix.
+// Footer stripping and warnings still use path truthiness, not property presence.
 #[test]
-fn bash_result_duration_and_path_truthiness_match_frozen() {
+fn bash_result_render_state_and_path_truthiness_match_frozen() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
     let theme =
         Arc::new(load_theme_from_path(&JsString::from(path.to_str().unwrap()), Some(ColorMode::Truecolor)).unwrap());
