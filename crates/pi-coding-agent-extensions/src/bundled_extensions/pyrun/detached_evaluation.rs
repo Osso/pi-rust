@@ -413,6 +413,11 @@ fn cancel_pyrun_evaluation(state: &DetachState) -> Result<(), HandlerError> {
     }
 }
 
+struct ForegroundProgress<'a> {
+    reporter: &'a PyrunProgressReporter,
+    has_truncated_progress: bool,
+}
+
 fn settle_foreground_evaluation(
     input: &DurablePyrunEvaluationInput,
     runner: &LaunchedRunner,
@@ -420,8 +425,7 @@ fn settle_foreground_evaluation(
     result: Option<&CanonicalPyrunEvalResult>,
     detached: bool,
     has_unread_bytes: bool,
-    reporter: &PyrunProgressReporter,
-    has_truncated_progress: bool,
+    progress: ForegroundProgress<'_>,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
     if detached {
         return Ok(None);
@@ -454,8 +458,8 @@ fn settle_foreground_evaluation(
     Ok(Some(format_durable_pyrun_result(
         &input.params,
         result.clone(),
-        reporter,
-        has_truncated_progress,
+        progress.reporter,
+        progress.has_truncated_progress,
     )))
 }
 
@@ -1056,8 +1060,10 @@ async fn observe_detachable_pyrun_evaluation(
                 result.as_ref(),
                 ownership.is_some(),
                 artifact_read.has_unread_bytes,
-                &report_progress,
-                has_truncated_progress,
+                ForegroundProgress {
+                    reporter: &report_progress,
+                    has_truncated_progress,
+                },
             )? {
                 return Ok(formatted);
             }
