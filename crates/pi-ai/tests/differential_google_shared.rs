@@ -63,7 +63,7 @@ fn google_const_schemas_match_frozen_conversion() {
         },
         "required":["origin"]
     });
-    let tools = js_json!([{"name":"read","parameters":parameters.clone()}]);
+    let tools = js_json!([{"name":"read","description":"Read","parameters":parameters.clone()}]);
     let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");
     let expected = source.request(&js_json!({"operation":"tools","tools":tools,"legacy":false}));
     assert_eq!(expected["ok"], js_json!(true));
