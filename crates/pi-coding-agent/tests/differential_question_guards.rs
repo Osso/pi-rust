@@ -64,7 +64,7 @@ fn question_panel_script(params: &JsValue, raw: &JsString) -> JsValue {
         }),
         2 => json!({
             "selects":["Input","Input","Done"],
-            "inputs":[JsString::from("answer-") + raw,"answer-2"],
+            "inputs":[raw.clone(),"answer-2"],
         }),
         _ => json!({}),
     }
