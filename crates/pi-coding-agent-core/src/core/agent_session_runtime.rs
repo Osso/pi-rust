@@ -447,10 +447,11 @@ impl AgentSessionRuntime {
         set_desktop_notification_session_provider(Some(Arc::new(move || {
             let runtime = notification_runtime.upgrade()?;
             let session = lock(&runtime.state).session.clone();
+            let session_manager = session.session_manager();
             Some(DesktopNotificationSession {
-                session_name: session.session_name(),
-                cwd: session.session_manager().get_cwd().clone(),
-                session_id: session.session_id(),
+                session_name: session_manager.get_session_name(),
+                cwd: session_manager.get_cwd().clone(),
+                session_id: session_manager.get_session_id().clone(),
             })
         })));
         let weak = Arc::downgrade(&self.inner);
