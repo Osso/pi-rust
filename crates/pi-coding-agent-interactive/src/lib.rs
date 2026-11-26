@@ -12,3 +12,7 @@ pub use pi_coding_agent_ui::export_terminal;
 #[cfg(test)]
 #[path = "../../pi-coding-agent/tests/support/oracle.rs"]
 pub(crate) mod test_oracle;
+
+#[cfg(test)]
+#[path = "../../pi-coding-agent/tests/support/executable_script.rs"]
+pub(crate) mod shared_executable_script;
