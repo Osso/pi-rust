@@ -424,14 +424,18 @@ fn desktop_notification_provider_reads_the_live_runtime_session() {
         "#!/bin/sh\nprintf '%s\\n' \"$5\" >> \"$PI_NOTIFY_LOG\"\nprintf '42\\n'\n",
     );
     let log = directory.path().join("notify.log");
+    let stage_log = "/var/tmp/osso/pi-rust-repin3-notification-stage.log";
     let env = [
         ("PATH", std::ffi::OsString::from(bin.to_string_lossy().into_owned())),
         (
             "PI_NOTIFY_LOG",
             std::ffi::OsString::from(log.to_string_lossy().into_owned()),
         ),
+        ("PI_NOTIFY_STAGE_LOG", std::ffi::OsString::from(stage_log)),
     ];
-    env_probe::run_probe("runtime_notification_provider_probe_child", &env);
+    let output = env_probe::run_probe("runtime_notification_provider_probe_child", &env);
+    std::fs::remove_file(stage_log).ok();
+    assert!(output.status.success());
 }
 
 #[test]
@@ -440,14 +444,17 @@ fn runtime_notification_provider_probe_child() {
     if !env_probe::in_probe() {
         return;
     }
+    write_notification_probe_stage("before harness");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test runtime");
     let harness = runtime.block_on(build_harness(false, false));
+    write_notification_probe_stage("after harness");
     let session = harness.runtime.session();
     let named = JsString::from("Bug Hunt");
     session.set_session_name(Some(&named), None).expect("set name");
+    write_notification_probe_stage("after set name");
     let notification = pi_coding_agent::core::desktop_notification::DesktopNotification {
         title: "Title".into(),
         body: "Body".into(),
@@ -456,13 +463,16 @@ fn runtime_notification_provider_probe_child() {
     };
     let _first = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
         .expect("send named notification");
+    write_notification_probe_stage("after first send");
     let renamed = JsString::from("Renamed Hunt");
     session.set_session_name(Some(&renamed), None).expect("rename session");
     let _second = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
         .expect("send renamed notification");
+    write_notification_probe_stage("after second send");
     session.clear_session_name().expect("clear session name");
     let _third = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
         .expect("send unnamed notification");
+    write_notification_probe_stage("after third send");
 
     let log_path = std::path::PathBuf::from(std::env::var_os("PI_NOTIFY_LOG").expect("log path"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -477,6 +487,7 @@ fn runtime_notification_provider_probe_child() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
+    write_notification_probe_stage("after notifier log");
     let calls: Vec<&str> = log.lines().collect();
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0], "Bug Hunt: Title");
@@ -489,6 +500,12 @@ fn runtime_notification_provider_probe_child() {
         .into_owned();
     let short_id = encode_node_utf8(&session.session_id().slice(0, 8));
     assert_eq!(calls[2], format!("{cwd_name} ({short_id}): Title"));
+    write_notification_probe_stage("complete");
+}
+
+fn write_notification_probe_stage(stage: &str) {
+    let stage_log = std::env::var_os("PI_NOTIFY_STAGE_LOG").expect("stage log path");
+    std::fs::write(stage_log, stage).expect("write probe stage");
 }
 
 #[tokio::test]
