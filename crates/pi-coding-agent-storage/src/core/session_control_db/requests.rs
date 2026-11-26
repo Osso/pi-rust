@@ -281,7 +281,7 @@ fn question_answer_response_json(
     answers: &JsObject,
     answered_by: QuestionAnswerSource,
     revised_at: Option<JsString>,
-) -> Result<JsString, ControlDbError> {
+) -> Result<String, ControlDbError> {
     let response = SupervisorResponse::Answer {
         answers: question_answer_map_from_object(answers)?,
         answered_by: Some(answered_by),
