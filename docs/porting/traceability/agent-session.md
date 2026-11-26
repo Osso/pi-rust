@@ -25,6 +25,10 @@ request. VERIFIED (2026-11-25):
 proves two provider calls, and preserves the final provider error. No additional AgentSession state
 or event mutation is required. See the [SDK trace](sdk.md#re-pin-258073c32-session-retry-diagnostics).
 
+## e731 restriction validation and timeout retry state
+
+Frozen `ThinkingTimeoutDispatch.recoveryUsed` distinguishes `false`, `"retry"`, and `"validation"`. Validation spends the dispatch allowance but is not a retry; only `"retry"` emits `auto_retry_start` and `auto_retry_end`. Rust now models `None`, `Retry`, and `Validation` explicitly. VERIFIED (2026-11-26): the 24-scenario actual-source restriction matrix passes, including the approved, blocked, already-used, and validation-error cases; the seven thinking-timeout tests pass.
+
 ## Q13 working-directory recovery hooks (4b checkpoint)
 
 Frozen :870–871/:2315–2320 maps to optional cloned beforeRun/afterTurn callbacks. :1462 runs afterTurn before the unchanged restriction/prepared/duplicate/previous stop predicates. :2966 idle continue, :3034 lock-reserved prompt and :3251 registered command forward to a distinct replacement session; prompt releases its old turn-start permit first. Known-slash validation follows beforeRun under the permit, not before recovery. AgentSessionError stores a boxed Native/Callback source, retaining arbitrary rejection values and native properties; AgentError conversion preserves its source chain.
