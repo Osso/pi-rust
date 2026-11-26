@@ -16,7 +16,6 @@ const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
 
 mod scripted_registry {
     use crate as pi_coding_agent;
-    use std::sync::Arc;
     include!(concat!(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
         "/tests/support/scripted_registry.rs"
