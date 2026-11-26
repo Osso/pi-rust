@@ -140,6 +140,46 @@ impl PeriodicHarness {
     }
 }
 
+async fn assert_checklist_arms(root: &Path, content: &str) {
+    std::fs::write(root.join("periodic-checks.md"), content).unwrap();
+    let harness = PeriodicHarness::load(
+        root,
+        ExtensionMode::Tui,
+        Some(Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()))),
+        &["spawn_agent", "send_agent_message"],
+    )
+    .await;
+    harness.start(SessionStartReason::Startup).await.unwrap();
+    harness.command("status").await.unwrap();
+    assert!(
+        harness
+            .last_notice()
+            .ends_with("interval_seconds: 60\nNext run: in 1 minute")
+    );
+    harness.advance(60_000).await;
+    assert_eq!(harness.call_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_start_arms_checklist_with_bom_frontmatter() {
+    let directory = project_with_checklist(60);
+    assert_checklist_arms(
+        directory.path(),
+        "\u{feff}---\ntype: Periodic Checks\ninterval_seconds: 60\n---\nReport only.\n",
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_start_arms_checklist_with_whitespace_delimiters() {
+    let directory = project_with_checklist(60);
+    assert_checklist_arms(
+        directory.path(),
+        "--- \ntype: Periodic Checks\ninterval_seconds: 60\n---\t\nReport only.\n",
+    )
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn status_keeps_its_deadline_and_live_audits_block_overlap() {
     let directory = project_with_checklist(60);
