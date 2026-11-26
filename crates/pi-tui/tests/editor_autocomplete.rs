@@ -765,11 +765,19 @@ async fn slash_path_completion_does_not_submit_the_command() {
     editor.on_submit = Some(Rc::new(move |text: &JsString| {
         submitted_sink.borrow_mut().push(text.clone());
     }));
-    editor.set_autocomplete_provider(provider(Rc::new(|lines, cursor_line, cursor_col, _options| {
+    let request_log = Rc::new(RefCell::new(Vec::new()));
+    let request_sink = Rc::clone(&request_log);
+    editor.set_autocomplete_provider(provider(Rc::new(move |lines, cursor_line, cursor_col, options| {
         let Some(line) = lines.get(cursor_line) else {
+            request_sink
+                .borrow_mut()
+                .push((cursor_line, cursor_col, JsString::from("<missing>"), options.force));
             return immediate(None);
         };
         let before = line.slice(0, cursor_col);
+        request_sink
+            .borrow_mut()
+            .push((cursor_line, cursor_col, before.clone(), options.force));
         let Some(argument) = before.strip_prefix("/open ") else {
             return immediate(None);
         };
@@ -784,7 +792,11 @@ async fn slash_path_completion_does_not_submit_the_command() {
     editor.set_text("/open /tm");
     send(&mut editor, "\t");
     flush_with_debounce(&mut editor).await;
-    assert!(editor.is_showing_autocomplete());
+    assert!(
+        editor.is_showing_autocomplete(),
+        "requests: {:?}",
+        *request_log.borrow()
+    );
 
     send(&mut editor, "\r");
 
@@ -795,11 +807,19 @@ async fn slash_path_completion_does_not_submit_the_command() {
 #[tokio::test]
 async fn refreshes_picker_after_page_scroll_before_tab() {
     let (mut editor, _) = editor();
-    editor.set_autocomplete_provider(provider(Rc::new(|lines, cursor_line, cursor_col, _options| {
+    let request_log = Rc::new(RefCell::new(Vec::new()));
+    let request_sink = Rc::clone(&request_log);
+    editor.set_autocomplete_provider(provider(Rc::new(move |lines, cursor_line, cursor_col, options| {
         let Some(line) = lines.get(cursor_line) else {
+            request_sink
+                .borrow_mut()
+                .push((cursor_line, cursor_col, JsString::from("<missing>"), options.force));
             return immediate(None);
         };
         let before = line.slice(0, cursor_col);
+        request_sink
+            .borrow_mut()
+            .push((cursor_line, cursor_col, before.clone(), options.force));
         if before == "/cmd re" {
             immediate(Some(AutocompleteSuggestions {
                 items: vec![AutocompleteItem::new("repo", "repo")],
@@ -817,7 +837,11 @@ async fn refreshes_picker_after_page_scroll_before_tab() {
     rendered(&mut editor);
     send(&mut editor, "\t");
     flush_with_debounce(&mut editor).await;
-    assert!(editor.is_showing_autocomplete());
+    assert!(
+        editor.is_showing_autocomplete(),
+        "requests: {:?}",
+        *request_log.borrow()
+    );
 
     send(&mut editor, "\x1b[5~");
     flush_with_debounce(&mut editor).await;
