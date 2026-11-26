@@ -10,9 +10,12 @@ use std::sync::{Arc, Mutex};
 use pi_agent_core::agent::types::{AgentMessage, AgentTool};
 use pi_agent_core::agent::{Agent, AgentInitialState, AgentOptions};
 use pi_agent_core::harness::types::ThinkingLevel;
-use pi_ai::providers::faux::{FauxModelDefinition, RegisterFauxProviderOptions, faux_provider};
+use pi_ai::providers::faux::{
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxResponseStep, RegisterFauxProviderOptions,
+    faux_assistant_message, faux_provider, faux_tool_call,
+};
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{Context, Model};
+use pi_ai::types::{Context, Message, Model, StopReason, UserContent};
 use pi_coding_agent::core::agent_session::{
     AgentSession, AgentSessionConfig, PromptOptions, ToolDefinition, WorkingDirectoryRecoveryHandlers,
 };
@@ -1250,6 +1253,105 @@ async fn relocation_preserves_queued_steering_and_follow_up_messages() {
 }
 
 #[tokio::test]
+async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
+    let harness = build_harness(false, false).await;
+    let target_cwd = harness._temp.path().join("next-project");
+    std::fs::create_dir(&target_cwd).expect("target directory");
+    let initial_prompt = "Move to the next project";
+    let follow_up = "Review the follow-up marker 7421";
+    let tool_arguments = pi_js_compat::js_json::from_value(&json!({
+        "path": target_cwd.display().to_string(),
+    }))
+    .expect("relocation arguments")
+    .as_object()
+    .expect("object arguments")
+    .clone();
+    let request_started = Arc::new(tokio::sync::Notify::new());
+    let release_request = Arc::new(tokio::sync::Notify::new());
+    let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
+
+    let start_signal = Arc::clone(&request_started);
+    let release_signal = Arc::clone(&release_request);
+    let first_contexts = Arc::clone(&observed_contexts);
+    let relocation_arguments = tool_arguments.clone();
+    let second_contexts = Arc::clone(&observed_contexts);
+    let third_contexts = Arc::clone(&observed_contexts);
+    harness.faux.set_responses(vec![
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            first_contexts.lock().unwrap().push(context.messages);
+            let start_signal = Arc::clone(&start_signal);
+            let release_signal = Arc::clone(&release_signal);
+            let arguments = relocation_arguments.clone();
+            Box::pin(async move {
+                start_signal.notify_one();
+                release_signal.notified().await;
+                Ok(faux_assistant_message(
+                    faux_tool_call("change_working_directory", arguments, Some("relocate".into())),
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            second_contexts.lock().unwrap().push(context.messages);
+            Box::pin(async {
+                Ok(faux_assistant_message(
+                    "Relocated turn complete",
+                    FauxAssistantMessageOptions::default(),
+                ))
+            })
+        })),
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            third_contexts.lock().unwrap().push(context.messages);
+            Box::pin(async {
+                Ok(faux_assistant_message(
+                    "Follow-up complete",
+                    FauxAssistantMessageOptions::default(),
+                ))
+            })
+        })),
+    ]);
+
+    let session = harness.runtime.session();
+    let prompt_session = session.clone();
+    let prompt_task =
+        tokio::spawn(async move { prompt_session.prompt(initial_prompt, PromptOptions::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), request_started.notified())
+        .await
+        .expect("initial request starts");
+    session
+        .follow_up(follow_up, &[])
+        .await
+        .expect("follow-up queues during the initial request");
+    release_request.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), prompt_task)
+        .await
+        .expect("relocated turn and follow-up finish")
+        .expect("prompt task joins")
+        .expect("prompt succeeds");
+
+    let observed_contexts = observed_contexts.lock().unwrap();
+    assert_eq!(observed_contexts.len(), 3, "initial, relocated, and follow-up requests");
+    let user_text_count = |messages: &[Message], text: &str| {
+        messages
+            .iter()
+            .filter(|message| match message {
+                Message::User(user) => matches!(&user.content, UserContent::Text(content) if content == text),
+                Message::Assistant(_) | Message::ToolResult(_) => false,
+            })
+            .count()
+    };
+    assert_eq!(user_text_count(&observed_contexts[0], initial_prompt), 1);
+    assert_eq!(user_text_count(&observed_contexts[0], follow_up), 0);
+    assert_eq!(user_text_count(&observed_contexts[1], follow_up), 0);
+    assert_eq!(user_text_count(&observed_contexts[2], follow_up), 1);
+    assert_eq!(harness.faux.state().lock().unwrap().call_count, 3);
+    assert_eq!(harness.faux.get_pending_response_count(), 0);
+}
+
+#[tokio::test]
 async fn prepared_relocation_holds_lifecycle_gate_until_activation() {
     mod oracle {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));
@@ -1448,46 +1550,50 @@ async fn fork_keeps_the_live_cwd_after_relocation() {
 
 #[tokio::test]
 async fn in_memory_fork_tears_down_before_mutating_the_shared_session_manager() {
-    let harness = build_in_memory_harness().await;
-    let manager_handle = harness.runtime.session().session_manager_handle();
-    let user_message = |text: &str, timestamp: f64| {
-        AgentMessage::User(pi_ai::types::UserMessage {
-            role: pi_ai::types::UserRole::Tag,
-            content: pi_ai::types::UserContent::Text(JsString::from(text)),
-            input_source: None,
-            provider_native: None,
-            timestamp,
-        })
-    };
-    let (first_entry_id, previous_leaf_id) = {
-        let mut manager = lock_session_manager(&manager_handle);
-        let first_entry_id = manager
-            .append_message(user_message("fork point", 1.0))
-            .expect("first entry");
-        manager
-            .append_message(user_message("current tail", 2.0))
-            .expect("tail entry");
-        let previous_leaf_id = manager.get_leaf_id().cloned().expect("current leaf");
-        (first_entry_id, previous_leaf_id)
-    };
-    assert_ne!(first_entry_id, previous_leaf_id);
+    for position in [ForkPosition::Before, ForkPosition::At] {
+        let harness = build_in_memory_harness().await;
+        let manager_handle = harness.runtime.session().session_manager_handle();
+        let user_message = |text: &str, timestamp: f64| {
+            AgentMessage::User(pi_ai::types::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text(JsString::from(text)),
+                input_source: None,
+                provider_native: None,
+                timestamp,
+            })
+        };
+        let (first_entry_id, previous_leaf_id) = {
+            let mut manager = lock_session_manager(&manager_handle);
+            let first_entry_id = manager
+                .append_message(user_message("fork point", 1.0))
+                .expect("first entry");
+            manager
+                .append_message(user_message("current tail", 2.0))
+                .expect("tail entry");
+            let previous_leaf_id = manager.get_leaf_id().cloned().expect("current leaf");
+            (first_entry_id, previous_leaf_id)
+        };
+        assert_ne!(first_entry_id, previous_leaf_id);
 
-    let result = harness
-        .runtime
-        .fork(&first_entry_id, ForkPosition::At, None)
-        .await
-        .expect("fork");
-    assert!(!result.cancelled);
+        let result = harness
+            .runtime
+            .fork(&first_entry_id, position, None)
+            .await
+            .expect("fork");
+        assert!(!result.cancelled);
 
-    let logs = harness.logs.lock().unwrap().clone();
-    let expected_shutdown_leaf = format!("shutdown-fork-leaf:{}", encode_node_utf8(&previous_leaf_id));
-    assert!(logs.contains(&expected_shutdown_leaf), "logs: {logs:?}");
-    assert_eq!(
-        lock_session_manager(&harness.runtime.session().session_manager_handle())
-            .get_leaf_id()
-            .cloned(),
-        Some(first_entry_id)
-    );
+        let logs = harness.logs.lock().unwrap().clone();
+        let expected_shutdown_leaf = format!("shutdown-fork-leaf:{}", encode_node_utf8(&previous_leaf_id));
+        assert!(logs.contains(&expected_shutdown_leaf), "logs: {logs:?}");
+        if position == ForkPosition::At {
+            assert_eq!(
+                lock_session_manager(&harness.runtime.session().session_manager_handle())
+                    .get_leaf_id()
+                    .cloned(),
+                Some(first_entry_id)
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ Frozen commit `425174585` keeps the current session path stable while `change_wo
 
 ## Re-pin e731bb033: queued input across cwd relocation (2026-11-26)
 
-VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust now returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then requeues them into the replacement Agent. VERIFIED (2026-11-26): `relocation_preserves_queued_steering_and_follow_up_messages` passes 1/1 at `/tmp/pi-rust-repin3/core-modes/relocation-queued-input-4fe9f8fbe.log`. It asserts exact messages in the matching queues after replacement; it does not run a provider request or prove exactly-once delivery.
+VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then restores them to the replacement Agent. `relocation_preserves_queued_steering_and_follow_up_messages` checks exact queue contents; the added `relocated_follow_up_is_sent_once_after_the_relocated_turn` drives the actual runtime through relocation and asserts the follow-up appears once in the next provider request. Its focused run is pending.
 
 ## Pinned fork results (2026-11-23)
 
@@ -28,7 +28,11 @@ VERIFIED (pinned source): after copying an import, `importFromJsonl` removes the
 
 ## Re-pin e731bb033: in-memory fork shutdown ordering (2026-11-26)
 
-VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust now captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. VERIFIED (2026-11-26): `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` passes 1/1 at `/tmp/pi-rust-repin3/core-modes/inmemory-fork-order-332746393.log`; the shutdown handler sees the old leaf and the replacement uses the selected branch.
+VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` covers both `ForkPosition::Before` (new session) and `ForkPosition::At` (branched clone); the shutdown handler sees the outgoing leaf before either mutation.
+
+## Re-pin e731bb033: live runtime notification provider
+
+Commit `c8166442a` installs the current runtime session provider so generic notifications use live session metadata. Rust binds a weak runtime provider in `bind_session_runtime_actions`, reads the current session manager for each call, and keeps ask-questions on its explicit SDK-session path. The changed source tests are `desktop-notification-session-name.test.ts`; Rust proves live rename and unnamed cwd/ID fallback in `desktop_notification_provider_reads_the_live_runtime_session`, and the explicit SDK path in `ask_questions_notification_uses_explicit_sdk_session`. See the [desktop-notification trace](desktop-notification.md) for title formatting and argv proof.
 
 ## Pinned interrupted-run continuation (2026-11-23)
 
