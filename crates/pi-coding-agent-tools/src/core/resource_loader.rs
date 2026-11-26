@@ -1210,7 +1210,7 @@ impl DefaultResourceLoader {
         paths: &[JsString],
         runtime: Option<crate::core::extensions::extension_runtime::ExtensionRuntime>,
     ) -> Result<LoadExtensionsResult, JsString> {
-        let event_bus: Arc<dyn EventBus> = Arc::clone(&self.event_bus);
+        let event_bus: Arc<dyn EventBus> = self.event_bus.clone();
         self.extension_registry
             .load_extensions(paths, &self.cwd, Some(event_bus), runtime)
             .await
@@ -1709,7 +1709,7 @@ impl DefaultResourceLoader {
             match load_extension_from_factory(
                 input.factory(),
                 &self.cwd,
-                Arc::clone(&self.event_bus),
+                self.event_bus.clone(),
                 runtime.clone(),
                 &extension_path,
             )
