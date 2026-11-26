@@ -1432,16 +1432,9 @@ impl ForegroundBashObservation {
         cwd: &JsString,
         options: &RunnerOwnedOptions,
     ) {
-        if self.aborted.load(Ordering::SeqCst) || self.activation_result().is_some_and(|result| result.is_ok()) {
+        if self.aborted.load(Ordering::SeqCst) || self.activation_result().is_some() {
             return;
         }
-        let completion = read_foreground_bash_completion(&runner.foreground_completion_path)
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(*error));
-        if completion.is_some_and(|value| pi_js_compat::js_json::is_truthy(&value)) {
-            return;
-        }
-        self.forward_output(runner, &options.on_data)
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
         match activate_detached_bash_runner(self, runner, cwd, options) {
             Ok(Some((_ownership, result))) => {
                 *self.activation.lock().expect("bash activation lock") = Some(Ok(result));
@@ -1567,8 +1560,7 @@ fn drain_and_settle_foreground_bash_runner(
     aborted: bool,
     timeout: Option<f64>,
 ) -> Result<Option<BashRunnerResult>, ToolError> {
-    let completion = read_foreground_bash_completion(&runner.foreground_completion_path)
-        .map_err(|error| ToolError::new(error.message))?;
+    let completion = read_foreground_bash_completion(&runner.foreground_completion_path);
     if let Some(completion) = completion {
         observation
             .forward_output(runner, on_data)
@@ -1589,18 +1581,13 @@ fn drain_and_settle_foreground_bash_runner(
     Err(ToolError::new("Detached Bash runner exited without producing a result"))
 }
 
-fn read_foreground_bash_completion(path: &JsString) -> Result<Option<JsValue>, Box<NativeNodeError>> {
+fn read_foreground_bash_completion(path: &JsString) -> Option<JsValue> {
     if !Path::new(&encode_node_utf8(path)).exists() {
-        return Ok(None);
+        return None;
     }
-    let text = read_bash_runner_text(path)?;
-    let completion = pi_js_compat::js_json::parse_lossless(text).map_err(|error| {
-        Box::new(NativeNodeError::from_constructor(
-            pi_js_compat::node_error::NativeErrorClass::SyntaxError,
-            error.into_message(),
-        ))
-    })?;
-    Ok(is_valid_foreground_bash_completion(&completion).then_some(completion))
+    let text = read_bash_runner_text(path).ok()?;
+    let completion = pi_js_compat::js_json::parse_lossless(text).ok()?;
+    is_valid_foreground_bash_completion(&completion).then_some(completion)
 }
 
 fn is_valid_foreground_bash_completion(value: &JsValue) -> bool {
@@ -1641,6 +1628,12 @@ fn activate_detached_bash_runner_with_intent(
     cwd: &JsString,
     options: &RunnerOwnedOptions,
 ) -> Result<Option<(DetachedJobOwnership, BashRunnerResult)>, DetachedBashRunnerError> {
+    if read_foreground_bash_completion(&runner.foreground_completion_path).is_some() {
+        return Ok(None);
+    }
+    observation
+        .forward_output(runner, &options.on_data)
+        .map_err(|error| DetachedBashRunnerError::new(error.message))?;
     if observation.aborted.load(Ordering::SeqCst) || !is_process_identity_alive(&runner.process_identity) {
         return Ok(None);
     }
