@@ -24,39 +24,38 @@ struct Fixture {
     _temp_dir: tempfile::TempDir,
 }
 
-fn auth_data() -> serde_json::Map<String, serde_json::Value> {
-    let mut data = serde_json::Map::new();
-    data.insert("faux".to_owned(), json!({"type":"api_key","key":"faux-key"}));
-    data
-}
-
-async fn fixture() -> Fixture {
-    let temp_dir = tempfile::tempdir().expect("temp dir");
-    let definition = FauxModelDefinition {
+fn create_codex_faux_provider() -> FauxProviderHandle {
+    let model = FauxModelDefinition {
         id: "cache-writer".to_owned(),
-        name: Some("Faux Model".into()),
-        reasoning: Some(true),
-        input: None,
-        cost: None,
         context_window: Some(2_000_000.0),
-        max_tokens: Some(4096.0),
+        ..Default::default()
     };
-    let faux = faux_provider(RegisterFauxProviderOptions {
+    faux_provider(RegisterFauxProviderOptions {
         provider: Some("openai-codex".to_owned()),
         api: Some("openai-codex-responses".to_owned()),
-        models: Some(vec![definition]),
+        models: Some(vec![model]),
         ..Default::default()
-    });
+    })
+}
+
+fn create_codex_pool_registry(temp_dir: &tempfile::TempDir, faux: &FauxProviderHandle) -> ModelRegistry {
     let models_path = temp_dir.path().join("models.json");
     let config = json!({"providers": {}, "pools": {"codex-pool": ["openai-codex/cache-writer"]}});
     std::fs::write(&models_path, serde_json::to_vec(&config).unwrap()).expect("write pool config");
     let registry = ModelRegistry::create(
-        AuthStorage::in_memory(auth_data()),
+        AuthStorage::in_memory(serde_json::Map::new()),
         Some(JsString::from(models_path.to_string_lossy().as_ref())),
     )
     .expect("model registry");
     scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    registry
+}
 
+async fn create_idle_pool_session(
+    temp_dir: &tempfile::TempDir,
+    registry: ModelRegistry,
+    model: pi_ai::types::Model,
+) -> AgentSession {
     let cwd = JsString::from(temp_dir.path().display().to_string());
     let control_db_path = JsString::from(temp_dir.path().join("control.db").display().to_string());
     let session_manager = SessionManager::in_memory(Some(&cwd), None).expect("in-memory session");
@@ -68,24 +67,31 @@ async fn fixture() -> Fixture {
         settings,
         SettingsManagerCreateOptions::default(),
     )));
-    let session =
-        pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {
-            no_supervisor: Some(true),
-            cwd: Some(cwd.clone()),
-            agent_dir: Some(cwd),
-            model_registry: Some(registry),
-            model: Some(faux.get_model(None).expect("configured member model")),
-            thinking_level: Some(pi_agent_core::harness::types::ThinkingLevel::Off),
-            resource_loader: Some(pi_coding_agent::core::resource_loader::StaticResourceLoader::new()),
-            session_manager: Some(session_manager),
-            settings_manager: Some(settings_manager),
-            control_db_path: Some(control_db_path),
-            ..Default::default()
-        })
+    let options = pi_coding_agent::core::sdk::CreateAgentSessionOptions {
+        no_supervisor: Some(true),
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd),
+        model_registry: Some(registry),
+        model: Some(model),
+        thinking_level: Some(pi_agent_core::harness::types::ThinkingLevel::Off),
+        resource_loader: Some(pi_coding_agent::core::resource_loader::StaticResourceLoader::new()),
+        session_manager: Some(session_manager),
+        settings_manager: Some(settings_manager),
+        control_db_path: Some(control_db_path),
+        ..Default::default()
+    };
+    pi_coding_agent::core::sdk::create_agent_session(options)
         .await
         .expect("SDK idle pool session")
-        .session;
+        .session
+}
 
+async fn fixture() -> Fixture {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let faux = create_codex_faux_provider();
+    let registry = create_codex_pool_registry(&temp_dir, &faux);
+    let model = faux.get_model(None).expect("configured member model");
+    let session = create_idle_pool_session(&temp_dir, registry, model).await;
     Fixture {
         session,
         faux,
