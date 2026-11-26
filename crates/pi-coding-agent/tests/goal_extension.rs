@@ -554,6 +554,17 @@ fn deduplicates_restated_goal_scope() {
         "Ship A"
     );
     assert_eq!(
+        deduplicate_current_goal_scope(
+            &JsString::from("Fix login; Fix login timeout in Firefox"),
+            &JsString::from("Fix login"),
+        ),
+        "Fix login; Fix login timeout in Firefox"
+    );
+    assert_eq!(
+        deduplicate_current_goal_scope(&JsString::from("  other  "), &JsString::from("Ship A")),
+        "other"
+    );
+    assert_eq!(
         deduplicate_current_goal_scope(&JsString::from("other"), &JsString::from("Ship A")),
         "other"
     );

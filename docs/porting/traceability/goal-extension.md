@@ -19,7 +19,7 @@ The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings 
 |---|---|---|
 | `parseGoalArgs`, unsupported flags, bare objective, control actions | `goal_args::parse_goal_args` | `goal_extension::parses_goal_args_like_the_command_parser`; differential `parse-args` |
 | `parseGoal`, `parseGoalJson`, evidence filtering | `goal_parsing::{parse_goal, parse_goal_json}` | `parses_goal_json_and_drops_invalid_fields`; differential `parse-goal`, `parse-goal-json` |
-| `deduplicateCurrentGoalScope` | `goal_objective::deduplicate_current_goal_scope` | `deduplicates_restated_goal_scope`; differential `dedupe` |
+| `deduplicateCurrentGoalScope` | `goal_objective::deduplicate_current_goal_scope` | `deduplicates_restated_goal_scope` (whole-clause overlap and trimming); differential `dedupe` |
 | `goalFooterStatus`, `goalStartupMessage`, `goalViewMessage`, `goalSystemBlock` | `goal_presentation::*` | `presents_goal_status_and_system_block`; differential `present` |
 | `findLastAssistantMessage`, abort/empty classification | `goal_turn::*` | `classifies_the_last_assistant_turn`; differential `turn` |
 | `isStaleContextError` | `stale_context::is_stale_context_error` | used by the empty-response and error-status schedulers; behavioral coverage below |
@@ -39,6 +39,10 @@ The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings 
 | Countdown refresher | `wait_countdown::*` | exercised through status append/restore paths; timer behavior is OS-time dependent and not differentially compared |
 | `appendGoalSchedulingError`, `createWaitStatusCallbacks` | `wait_status::*` | used by wait tests |
 | `registerManageGoalTool` schema/description | `goal_tool::*` | `registers_manage_goal_and_goal_command_without_budget_fields`; mission remains command-only |
+
+## Re-pin at `e731bb033`
+
+`deduplicateCurrentGoalScope` now removes only later whole-clause copies of the current objective. A matching substring inside a longer clause stays intact, and the final reviewed objective is trimmed even when no whole-clause match exists. The Rust port uses `JsString` unit offsets for the same UTF-16 boundary checks. The behavior test includes the pinned regression: `Fix login; Fix login timeout in Firefox` must remain unchanged when the current objective is `Fix login`.
 
 ## Supporting core changes
 

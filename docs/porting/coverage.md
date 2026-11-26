@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **866 unique files, 205,667 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 668, `gap` 27, `partial` 3, `todo` 168.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 669, `gap` 27, `partial` 3, `todo` 167.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -405,7 +405,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/extensions/goal/src/goal-agent-end.ts` | 50 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_agent_end.rs` | Focused goal suite covers completion, mission handoff at `agent_end`, review and continuation; [traceability](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/goal-args.ts` | 35 | 0 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_args.rs` | Command parsing and control actions pass native behavior and frozen differential tests; [traceability](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/goal-idle-selection.ts` | 39 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_idle_selection.rs` | Whole frozen pending-first/terminal selection audit and ten result/callback-order differential cases remain green; [map](traceability/goal-idle-selection.md). |
-| `coding-agent/extensions/goal/src/goal-objective.ts` | 26 | 0 | todo | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_objective.rs` | re-pin e731bb033 delta; old status: done; old Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_objective.rs`; Current-pin behavior and frozen differential pass; [traceability](traceability/goal-extension.md). |
+| `coding-agent/extensions/goal/src/goal-objective.ts` | 26 | 0 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_objective.rs` | Re-pin `e731bb033`: remove only later whole-clause copies, preserve overlapping longer clauses, and trim the result; behavioral regression covers the pinned overlap case. [Traceability](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/goal-parsing.ts` | 78 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_parsing.rs` | Current-pin parse fixtures and frozen differential pass; [traceability](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/goal-presentation.ts` | 43 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_presentation.rs` | Current-pin status and system-prompt presentation tests plus frozen differential pass; [traceability](traceability/goal-extension.md). |
 | `coding-agent/extensions/goal/src/goal-review-evidence.ts` | 173 | 22 | done | `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_review_evidence.rs` | Frozen controller covers 20 recent user messages, queued questions, mailbox answers, durable event prefix consumption and payload merges; [map](traceability/goal-review-evidence.md). |
