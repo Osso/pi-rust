@@ -1,3 +1,5 @@
+//! Standalone target: the selector reads process-global theme, registry and auth state,
+//! which concurrent fixtures in the shared interactive suite mutate.
 use crate::shared_oracle as oracle;
 use pi_coding_agent::{
     core::{auth_storage::AuthStorage, model_registry::ModelRegistry, model_resolver::ScopedModel},
@@ -192,3 +194,6 @@ async fn model_selector_refresh_loading_input_and_render_match_frozen_registry()
   let mut error=base;error["name"]=json!("load-error-still-shows-scoped");error["refreshed"]=json!("{");error["steps"]=json!([{"op":"settle"},{"op":"key","value":"\t"},{"op":"key","value":"\r"}]);compare(&mut source,error).await;
  }).await;
 }
+
+#[path = "support/oracle.rs"]
+pub mod shared_oracle;

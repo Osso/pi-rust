@@ -511,6 +511,10 @@ name = "differential_ls_rtk_io"
 path = "tests/differential_ls_rtk_io.rs"
 
 [[test]]
+name = "differential_model_selector"
+path = "tests/differential_model_selector.rs"
+
+[[test]]
 name = "differential_model_selector_nss"
 path = "tests/differential_model_selector_nss.rs"
 

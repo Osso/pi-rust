@@ -34,8 +34,6 @@ pub mod differential_grep_render_sequence;
 pub mod differential_interactive_root;
 #[path = "differential_ls_render_sequence.rs"]
 pub mod differential_ls_render_sequence;
-#[path = "differential_model_selector.rs"]
-pub mod differential_model_selector;
 #[path = "differential_question_render_history.rs"]
 pub mod differential_question_render_history;
 #[path = "differential_render_utils.rs"]
