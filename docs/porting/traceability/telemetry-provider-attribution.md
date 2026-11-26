@@ -36,7 +36,7 @@ match removes the prior spelling and inserts the later spelling/value.
 
 ## Re-pin: case-insensitive attribution header merge (e731bb033)
 
-Frozen `mergeProviderAttributionHeaders` now compares each provider/request header name with existing names using lowercase values, deletes all matches, and inserts the later spelling and value. This lets provider headers replace attribution defaults and request headers replace provider headers without duplicate HTTP names. The frozen regression in `sdk-openrouter-attribution.test.ts` is ported by `provider_and_request_headers_override_defaults_case_insensitively`; targeted verification is pending.
+Frozen `mergeProviderAttributionHeaders` now compares each provider/request header name with existing names using lowercase values, deletes all matches, and inserts the later spelling and value. This lets provider headers replace attribution defaults and request headers replace provider headers without duplicate HTTP names. The frozen regression in `sdk-openrouter-attribution.test.ts` is ported by `provider_and_request_headers_override_defaults_case_insensitively`. VERIFIED (2026-11-26): the focused `suite_core_5` test passes (1/1), and Clippy passes for `pi-coding-agent-tools` and `pi-coding-agent`.
 
 ## Q18 native session header input (2026-10-22)
 

@@ -4,7 +4,7 @@ The coding agent merges provider attribution and OpenCode session headers into m
 
 ## What it must do
 
-- [ ] Merge attribution/session defaults before provider and request headers. Compare header names case-insensitively; a later source replaces the prior value and spelling, and the result contains one name per case-insensitive header.
+- [x] Merge attribution/session defaults before provider and request headers. Compare header names case-insensitively; a later source replaces the prior value and spelling, and the result contains one name per case-insensitive header.
 
 ## How it works
 
