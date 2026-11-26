@@ -812,6 +812,7 @@ async fn ask_questions_in_ui_returns_an_aborted_panel_result_without_opening_ui(
             multi_select: None,
         }],
         Some(controller.signal()),
+        None,
     )
     .await
     .unwrap();

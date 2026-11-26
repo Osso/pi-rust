@@ -13326,6 +13326,7 @@ impl InteractiveMode {
                 urgency: Some(crate::core::desktop_notification::DesktopNotificationUrgency::Normal),
                 expire_time_ms: Some(crate::core::desktop_notification::PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS),
             },
+            None,
         );
         *self.response_complete_notification.borrow_mut() = notification;
     }

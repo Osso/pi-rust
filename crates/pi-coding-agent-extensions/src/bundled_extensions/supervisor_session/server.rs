@@ -294,9 +294,10 @@ impl SupervisorSessionServer {
 
         let ui = context.ui()?;
         let supervisor_session_id = context.session_manager()?.get_session_id();
+        let notification_context = context.clone();
         let server = Arc::clone(self);
         tokio::spawn(async move {
-            let result = ask_questions_in_ui(ui.clone(), questions, Some(signal)).await;
+            let result = ask_questions_in_ui(ui.clone(), questions, Some(signal), Some(notification_context)).await;
             match result {
                 Ok(panel) if !panel.cancelled => {
                     let latest = read_supervisor_request(control_db_path.clone(), request.id);

@@ -1,6 +1,6 @@
 # coding-agent desktop-notification traceability
 
-Pinned source: `packages/coding-agent/src/core/desktop-notification.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned baseline: `packages/coding-agent/src/core/desktop-notification.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`. Re-pin source: `e731bb033bb709a44d51aba6241411ad1123424e` from `258073c32`.
 
 Proof: `crates/pi-coding-agent/tests/desktop_notification.rs` runs the notifier in a child process whose `PATH` holds fake `notify-send`, `busctl`, and `setsid` executables, then asserts the exact argv each one received.
 
@@ -12,6 +12,8 @@ Proof: `crates/pi-coding-agent/tests/desktop_notification.rs` runs the notifier 
 | `DesktopNotifier` | `(notification) => handle \| undefined` | `trait DesktopNotifier` |
 | `toDesktopNotificationHandle` | Shape-checks a value for `close` | Not ported: dynamic shape checks have no Rust analogue (typed handle) |
 | `sendDesktopNotification` non-Linux | `undefined` | `None` when not Linux |
+| Session-aware title | Explicit session wins; otherwise use the live runtime session provider. Keep the title unchanged with no session; else prefix trimmed session name, or cwd basename plus first eight session-ID characters. | `DesktopNotificationSession`, `desktop_notification_title`, and `send_desktop_notification`; explicit ask-questions context and a weak live runtime provider. Focused proofs pending. |
+| Ask-questions session context | Pass the active session directly so SDK sessions work without a runtime provider. | `SystemDesktopNotifier` resolves session context from the queued `ExtensionContext`; proof pending. |
 | notify-send argv | `--print-id`, `--app-name=Pi`, `--expire-time=<ms>`, `--urgency=<u>`, title, body | Same argv; `uses_the_spec_default_expiration_and_critical_urgency`, `preserves_explicit_non_expiring_notifications_and_urgency` |
 | Defaults | Expire `-1`, urgency `critical` | `unwrap_or` defaults; same tests |
 | `createPendingDesktopNotification` | `close()` before the id resolves defers the close | `NotificationState::request_close`; `defers_close_until_the_notification_id_resolves` |
@@ -29,6 +31,7 @@ Proof at `4341289e`: fallible-notifications3tests, retained permission-prompt23t
 ## Exclusions
 
 - `toDesktopNotificationHandle` is not ported; Rust handles are typed trait objects.
+- Rust uses a weak runtime provider, registered by `AgentSessionRuntime::bind_session_runtime_actions`, rather than a module-global callback that can retain a runtime. Ask-questions passes its session explicitly, as in the pinned source.
 
 ## Discrepancies
 

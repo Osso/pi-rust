@@ -2,8 +2,8 @@
 
 use super::result::{error_text_result, text_result};
 use crate::core::desktop_notification::{
-    DesktopNotification, DesktopNotificationHandle, DesktopNotificationUrgency, DesktopNotifier,
-    PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, send_desktop_notification,
+    DesktopNotification, DesktopNotificationHandle, DesktopNotificationSession, DesktopNotificationUrgency,
+    DesktopNotifier, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, send_desktop_notification,
 };
 use crate::core::extensions::types::ContextTool;
 use crate::core::extensions::types::{
@@ -312,6 +312,7 @@ struct QuestionJob {
     questions: Vec<Question>,
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
+    notification_context: Option<ExtensionContext>,
     _abort_subscription: Option<AbortSubscription>,
     result: oneshot::Sender<Result<PanelResult, CallbackError>>,
 }
@@ -324,6 +325,7 @@ fn queue_questions(
     questions: Vec<Question>,
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
+    notification_context: Option<ExtensionContext>,
     abort_subscription: Option<AbortSubscription>,
 ) -> (
     Arc<QuestionQueue>,
@@ -341,7 +343,10 @@ fn queue_questions(
                 let result = if let Some(result) = job.race.current() {
                     Ok(result)
                 } else {
-                    let notification = notify_ask_questions_waiting(&SystemDesktopNotifier, job.questions.len());
+                    let notifier = SystemDesktopNotifier {
+                        context: job.notification_context.take(),
+                    };
+                    let notification = notify_ask_questions_waiting(&notifier, job.questions.len());
                     let questions = job.questions.clone();
                     let race = Arc::clone(&job.race);
                     let result = worker_ui
@@ -392,6 +397,7 @@ fn queue_questions(
             questions,
             race,
             supervisor,
+            notification_context,
             _abort_subscription: abort_subscription,
             result: sender,
         })
@@ -439,10 +445,11 @@ pub async fn ask_questions_in_ui(
     ui: Arc<dyn ExtensionUiContext>,
     questions: Vec<Question>,
     signal: Option<AbortSignal>,
+    notification_context: Option<ExtensionContext>,
 ) -> Result<AskQuestionsPanelResult, CallbackError> {
     let race = Arc::new(QuestionRace::default());
     let abort_subscription = subscribe_question_abort(signal.as_ref(), &race, &ui);
-    let (queue, pending) = queue_questions(ui, questions, race, None, abort_subscription);
+    let (queue, pending) = queue_questions(ui, questions, race, None, notification_context, abort_subscription);
     let result = pending.await.map_err(|error| CallbackError::new(error.to_string()))??;
     drop(queue);
     Ok(AskQuestionsPanelResult {
@@ -665,7 +672,14 @@ fn execute_questions(
             Arc::clone(&race),
             ui.clone(),
         )?;
-        let (queue, pending) = queue_questions(ui.clone(), parsed.questions, race, supervisor, abort_subscription);
+        let (queue, pending) = queue_questions(
+            ui.clone(),
+            parsed.questions,
+            race,
+            supervisor,
+            Some(context),
+            abort_subscription,
+        );
         if let Some(target) = target {
             tokio::spawn(async move {
                 // Frozen ask-questions.ts:314-316 owns the outer delivery-handler catch.
@@ -717,13 +731,30 @@ fn execute_questions(
     })
 }
 
-struct SystemDesktopNotifier;
+struct SystemDesktopNotifier {
+    context: Option<ExtensionContext>,
+}
+
 impl DesktopNotifier for SystemDesktopNotifier {
     fn notify(
         &self,
         notification: &DesktopNotification,
-    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, pi_js_compat::callback_error::CallbackError> {
-        Ok(send_desktop_notification(notification))
+    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
+        let session = self
+            .context
+            .as_ref()
+            .map(|context| {
+                let manager = context
+                    .session_manager()
+                    .map_err(|error| CallbackError::new(error.message))?;
+                Ok(DesktopNotificationSession {
+                    session_name: manager.get_session_name(),
+                    cwd: manager.get_cwd(),
+                    session_id: manager.get_session_id(),
+                })
+            })
+            .transpose()?;
+        Ok(send_desktop_notification(notification, session.as_ref()))
     }
 }
 pub fn notify_ask_questions_waiting(

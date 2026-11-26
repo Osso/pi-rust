@@ -90,6 +90,10 @@ mod dynamic_tools_example;
 #[path = "../examples/extensions/hello.rs"]
 mod hello_example;
 
+#[path = "support/env_probe.rs"]
+mod env_probe;
+#[path = "support/executable_script.rs"]
+mod executable_script;
 #[path = "support/runtime_callback_failures.rs"]
 mod runtime_callback_failures;
 #[path = "support/runtime_initial_event.rs"]
@@ -408,6 +412,83 @@ async fn build_harness_with_runtime_observer(
         faux,
         _temp: temp,
     }
+}
+
+#[test]
+fn desktop_notification_provider_reads_the_live_runtime_session() {
+    let directory = tempfile::tempdir().expect("probe directory");
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).expect("probe bin directory");
+    executable_script::write_executable_script(
+        &bin.join("notify-send"),
+        "#!/bin/sh\nprintf '%s\\n' \"$5\" >> \"$PI_NOTIFY_LOG\"\nprintf '42\\n'\n",
+    );
+    let log = directory.path().join("notify.log");
+    let env = [
+        ("PATH", std::ffi::OsString::from(bin.to_string_lossy().into_owned())),
+        (
+            "PI_NOTIFY_LOG",
+            std::ffi::OsString::from(log.to_string_lossy().into_owned()),
+        ),
+    ];
+    env_probe::run_probe("runtime_notification_provider_probe_child", &env);
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn runtime_notification_provider_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let harness = runtime.block_on(build_harness(false, false));
+    let session = harness.runtime.session();
+    let named = JsString::from("Bug Hunt");
+    session.set_session_name(Some(&named), None).expect("set name");
+    let notification = pi_coding_agent::core::desktop_notification::DesktopNotification {
+        title: "Title".into(),
+        body: "Body".into(),
+        urgency: None,
+        expire_time_ms: None,
+    };
+    let _first = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
+        .expect("send named notification");
+    let renamed = JsString::from("Renamed Hunt");
+    session.set_session_name(Some(&renamed), None).expect("rename session");
+    let _second = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
+        .expect("send renamed notification");
+    session.clear_session_name().expect("clear session name");
+    let _third = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
+        .expect("send unnamed notification");
+
+    let log_path = std::path::PathBuf::from(std::env::var_os("PI_NOTIFY_LOG").expect("log path"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let log = loop {
+        let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+        if log.lines().count() == 3 {
+            break log;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "three notification calls were not captured: {log}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let calls: Vec<&str> = log.lines().collect();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0], "Bug Hunt: Title");
+    assert_eq!(calls[1], "Renamed Hunt: Title");
+    let cwd = session.session_manager().get_cwd().clone();
+    let cwd_name = std::path::Path::new(&encode_node_utf8(&cwd))
+        .file_name()
+        .expect("session cwd basename")
+        .to_string_lossy()
+        .into_owned();
+    let short_id = encode_node_utf8(&session.session_id().slice(0, 8));
+    assert_eq!(calls[2], format!("{cwd_name} ({short_id}): Title"));
 }
 
 #[tokio::test]

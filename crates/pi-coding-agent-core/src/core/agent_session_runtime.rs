@@ -14,6 +14,7 @@ pub use crate::core::agent_session_services::{
     AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionFromServicesOptions,
     CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_services,
 };
+use crate::core::desktop_notification::{DesktopNotificationSession, set_desktop_notification_session_provider};
 use crate::core::extensions::emit_session_shutdown_event;
 use crate::core::extensions::runner::EmitResult;
 use crate::core::extensions::types::HandlerError;
@@ -442,6 +443,16 @@ impl AgentSessionRuntime {
 
     /// Install runtime relocation actions without a second operation lock.
     pub fn bind_session_runtime_actions(&self) {
+        let notification_runtime = Arc::downgrade(&self.inner);
+        set_desktop_notification_session_provider(Some(Arc::new(move || {
+            let runtime = notification_runtime.upgrade()?;
+            let session = lock(&runtime.state).session.clone();
+            Some(DesktopNotificationSession {
+                session_name: session.session_name(),
+                cwd: session.session_manager().get_cwd().clone(),
+                session_id: session.session_id(),
+            })
+        })));
         let weak = Arc::downgrade(&self.inner);
         self.session()
             .set_working_directory_recovery_handlers(WorkingDirectoryRecoveryHandlers {
