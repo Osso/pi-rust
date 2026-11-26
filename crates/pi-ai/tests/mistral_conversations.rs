@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pi_ai::api::mistral_conversations::{MistralOptions, MistralPromptMode, MistralToolChoice, stream, stream_simple};
 use pi_ai::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse, SimpleStreamOptions};
@@ -8,8 +9,9 @@ use pi_ai::types::{
     StopReason, TextContent, TextOrImageContent, ThinkingContent, Tool, ToolCall, ToolResultMessage, ToolResultRole,
     Usage, UserContent, UserMessage, UserRole,
 };
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 const BASE_URL: &str = "https://api.mistral.ai";
 
@@ -61,6 +63,81 @@ impl HttpBody for ChunkBody {
         }
         let chunk = self.chunks.pop_front();
         Box::pin(async move { chunk.map(Ok) })
+    }
+}
+
+struct AbortOnFetch {
+    started: Arc<Notify>,
+}
+
+impl Fetch for AbortOnFetch {
+    fn fetch(
+        &self,
+        _request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        let started = Arc::clone(&self.started);
+        Box::pin(async move {
+            started.notify_one();
+            signal.expect("Mistral request signal").wait().await;
+            Err(CallbackError::new("This operation was aborted"))
+        })
+    }
+}
+
+struct AbortAwareFetch {
+    chunks: Vec<Vec<u8>>,
+    delay: Duration,
+}
+
+impl Fetch for AbortAwareFetch {
+    fn fetch(
+        &self,
+        _request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        let body = AbortAwareBody {
+            chunks: self.chunks.iter().cloned().collect(),
+            signal,
+            delay: self.delay,
+        };
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: 200,
+                status_text: "OK".to_owned(),
+                headers: vec![("content-type".to_owned(), "text/event-stream".to_owned())],
+                body: Box::new(body),
+            })
+        })
+    }
+}
+
+struct AbortAwareBody {
+    chunks: VecDeque<Vec<u8>>,
+    signal: Option<AbortSignal>,
+    delay: Duration,
+}
+
+impl HttpBody for AbortAwareBody {
+    fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
+        let Some(chunk) = self.chunks.pop_front() else {
+            return Box::pin(async { None });
+        };
+        let signal = self.signal.clone();
+        let delay = self.delay;
+        Box::pin(async move {
+            let sleep = tokio::time::sleep(delay);
+            tokio::pin!(sleep);
+            if let Some(signal) = signal {
+                tokio::select! {
+                    _ = signal.wait() => Some(Err(CallbackError::new("This operation was aborted"))),
+                    _ = &mut sleep => Some(Ok(chunk)),
+                }
+            } else {
+                sleep.await;
+                Some(Ok(chunk))
+            }
+        })
     }
 }
 
@@ -145,6 +222,10 @@ fn fetch_with(response: ScriptedResponse) -> (Arc<ScriptedFetch>, Arc<Mutex<Vec<
 }
 
 fn options(fetch: Arc<ScriptedFetch>, api_key: &str) -> MistralOptions {
+    options_with_fetch(fetch, api_key)
+}
+
+fn options_with_fetch(fetch: Arc<dyn Fetch>, api_key: &str) -> MistralOptions {
     let mut options = MistralOptions::default();
     options.stream.request.fetch = Some(fetch);
     options.stream.request.api_key = Some((api_key.to_owned()).into());
@@ -541,7 +622,7 @@ async fn parses_sse_and_utf8_sequences_split_across_transport_chunks() {
 }
 
 #[tokio::test]
-async fn merges_case_distinct_headers_before_sdk_normalization() {
+async fn null_provider_headers_remove_model_and_session_defaults() {
     let (fetch, requests) = fetch_with(sse(&[terminal_event("stop")]));
     let mut model = model("mistral-large-latest", false);
     model.headers = Some(
@@ -570,8 +651,65 @@ async fn merges_case_distinct_headers_before_sdk_normalization() {
 
     let request = requests.lock().unwrap().first().cloned().expect("request");
     let headers: std::collections::BTreeMap<_, _> = request.headers.iter().cloned().collect();
-    assert_eq!(headers["authorization"], "Bearer model-key, null");
-    assert_eq!(headers["x-affinity"], "model-affinity, automatic-affinity");
+    assert_eq!(headers["authorization"], "Bearer request-key");
+    assert!(!headers.contains_key("x-affinity"));
+}
+
+#[tokio::test]
+async fn caller_null_header_removes_model_default_but_keeps_session_affinity() {
+    let (fetch, requests) = fetch_with(sse(&[terminal_event("stop")]));
+    let mut model = model("mistral-large-latest", false);
+    model.headers = Some([("x-label".to_owned(), "model-default".into())].into_iter().collect());
+    let mut options = options(fetch, "test");
+    options.stream.session_id = Some("session-123".into());
+    options.stream.request.headers = Some([("x-label".to_owned(), None)].into_iter().collect());
+
+    collect(stream(model, context(), options)).await;
+
+    let request = requests.lock().unwrap().first().cloned().expect("request");
+    let headers: std::collections::BTreeMap<_, _> = request.headers.iter().cloned().collect();
+    assert!(!headers.contains_key("x-label"));
+    assert_eq!(headers["x-affinity"], "session-123");
+}
+
+#[tokio::test]
+async fn caller_header_replaces_session_affinity_without_case_sensitivity() {
+    let (fetch, requests) = fetch_with(sse(&[terminal_event("stop")]));
+    let mut options = options(fetch, "test");
+    options.stream.session_id = Some("automatic-affinity".into());
+    options.stream.request.headers = Some(
+        [("X-Affinity".to_owned(), Some("manual-affinity".into()))]
+            .into_iter()
+            .collect(),
+    );
+
+    collect(stream(model("mistral-large-latest", false), context(), options)).await;
+
+    let request = requests.lock().unwrap().first().cloned().expect("request");
+    let headers: std::collections::BTreeMap<_, _> = request.headers.iter().cloned().collect();
+    assert_eq!(headers["x-affinity"], "manual-affinity");
+}
+
+#[tokio::test]
+async fn caller_abort_while_waiting_for_headers_is_not_reported_as_timeout() {
+    let started = Arc::new(Notify::new());
+    let controller = AbortController::new();
+    let mut options = options_with_fetch(
+        Arc::new(AbortOnFetch {
+            started: Arc::clone(&started),
+        }),
+        "test",
+    );
+    options.stream.request.signal = Some(controller.signal());
+    options.stream.request.timeout_ms = Some(5_000.0);
+
+    let event_stream = stream(model("mistral-large-latest", false), context(), options);
+    started.notified().await;
+    controller.abort(None);
+    let (_, message) = collect(event_stream).await;
+
+    assert_eq!(message.stop_reason, StopReason::Aborted);
+    assert_eq!(message.error_message, Some("This operation was aborted".into()));
 }
 
 #[tokio::test]
@@ -596,7 +734,7 @@ async fn aborts_while_waiting_for_an_sse_chunk() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn applies_the_sdk_default_deadline_while_ignoring_provider_timeout_option() {
+async fn custom_header_timeout_does_not_change_the_sdk_body_deadline() {
     let mut response = scripted_response(Vec::new());
     response.hang = true;
     let (fetch, _) = fetch_with(response);
@@ -611,6 +749,51 @@ async fn applies_the_sdk_default_deadline_while_ignoring_provider_timeout_option
     assert_eq!(
         message.error_message,
         Some("The operation was aborted due to timeout".into())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn times_out_while_waiting_for_response_headers() {
+    let mut options = options_with_fetch(
+        Arc::new(AbortOnFetch {
+            started: Arc::new(Notify::new()),
+        }),
+        "test",
+    );
+    options.stream.request.timeout_ms = Some(5.0);
+
+    let (_, message) = collect(stream(model("mistral-large-latest", false), context(), options)).await;
+
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert_eq!(
+        message.error_message,
+        Some("Mistral response headers timed out after 5ms".into())
+    );
+    assert!(message.content.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn header_timeout_does_not_abort_a_slow_stream_body() {
+    let response = sse(&[json!({
+        "id": "response-1",
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "finish_reason": "stop", "delta": {"content": "answer"}}],
+    })]);
+    let mut options = options_with_fetch(
+        Arc::new(AbortAwareFetch {
+            chunks: response.chunks,
+            delay: Duration::from_millis(10),
+        }),
+        "test",
+    );
+    options.stream.request.timeout_ms = Some(5.0);
+
+    let (_, message) = collect(stream(model("mistral-large-latest", false), context(), options)).await;
+
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    assert_eq!(
+        message.content,
+        vec![AssistantContent::Text(TextContent::new("answer"))]
     );
 }
 
@@ -641,13 +824,70 @@ async fn preserves_http_status_and_response_bodies_in_errors() {
 }
 
 #[tokio::test]
+async fn ignores_empty_text_deltas_around_thinking() {
+    let make_event = |delta: Value, finish_reason: Option<&str>| {
+        json!({
+            "id": "response-1",
+            "model": "mistral-large-latest",
+            "choices": [{"index": 0, "finish_reason": finish_reason, "delta": delta}],
+        })
+    };
+    let (fetch, _) = fetch_with(sse(&[
+        make_event(json!({"content": ""}), None),
+        make_event(
+            json!({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "Plan"}]}]}),
+            None,
+        ),
+        make_event(json!({"content": ""}), None),
+        make_event(
+            json!({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": " more"}]}]}),
+            None,
+        ),
+        make_event(json!({"content": [{"type": "text", "text": ""}]}), None),
+        make_event(json!({"content": "Answer"}), Some("stop")),
+    ]));
+
+    let (events, message) = collect(stream(
+        model("mistral-large-latest", false),
+        context(),
+        options(fetch, "test"),
+    ))
+    .await;
+
+    assert_eq!(
+        message.content,
+        vec![
+            AssistantContent::Thinking(ThinkingContent::new("Plan more")),
+            AssistantContent::Text(TextContent::new("Answer")),
+        ]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, AssistantMessageEvent::TextStart { .. }))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn maps_frozen_finish_reasons_without_raw_metadata() {
     let scenarios = [
-        ("stop", StopReason::Stop, None),
-        ("error", StopReason::Error, Some("An unknown error occurred")),
-        ("unmapped_error", StopReason::Stop, None),
+        ("stop", StopReason::Stop, None, false),
+        (
+            "error",
+            StopReason::Error,
+            Some("Provider stopped with: error (server error)"),
+            true,
+        ),
+        (
+            "unmapped_error",
+            StopReason::Error,
+            Some("Provider stopped with: unmapped_error"),
+            false,
+        ),
     ];
-    for (finish_reason, expected_stop, expected_error) in scenarios {
+    for (finish_reason, expected_stop, expected_error, expected_retryable) in scenarios {
         let (fetch, _) = fetch_with(sse(&[terminal_event(finish_reason)]));
         let (_, message) = collect(stream(
             model("devstral-medium-latest", false),
@@ -661,6 +901,11 @@ async fn maps_frozen_finish_reasons_without_raw_metadata() {
         assert_eq!(
             message.error_message.as_ref(),
             expected_error.map(pi_js_compat::js_json::JsString::from).as_ref()
+        );
+        assert_eq!(
+            pi_ai::utils::retry::is_retryable_assistant_error(&message),
+            expected_retryable,
+            "{finish_reason}"
         );
     }
 }

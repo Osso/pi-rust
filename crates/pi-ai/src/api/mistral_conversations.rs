@@ -12,24 +12,28 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
-use pi_js_compat::abort::{AbortReason, AbortSignal};
+use pi_js_compat::abort::{AbortController, AbortReason, AbortSignal};
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 use url::Url;
 
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::simple_options::{build_base_options, model_thinking_level};
 use crate::api::transform_messages::transform_messages_with;
 use crate::models::{calculate_cost, clamp_thinking_level};
-use crate::request::{CallbackError, HttpRequest, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
+use crate::request::{
+    CallbackError, Fetch, HttpRequest, HttpResponse, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
+};
 use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, DoneReason, ErrorReason,
-    ImageContent, Message, Modality, Model, ModelThinkingLevel, StopReason, TextContent, ThinkingContent, Tool,
-    ToolCall, ToolResultContent, UserContent,
+    ImageContent, Message, Modality, Model, ModelThinkingLevel, ProviderHeaders, StopReason, TextContent,
+    ThinkingContent, Tool, ToolCall, ToolResultContent, UserContent,
 };
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
 use crate::utils::hash::short_hash;
+use crate::utils::headers::provider_headers_to_record;
 use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::{js_number_to_string, js_number_value};
@@ -450,22 +454,17 @@ async fn request_mistral_stream(
         .fetch
         .clone()
         .unwrap_or_else(crate::http::default_fetch);
-    let response = fetch
-        .fetch(
-            HttpRequest {
-                method: "POST".to_owned(),
-                url: url.to_string(),
-                headers: headers
-                    .iter()
-                    .map(|(name, value)| crate::request::header_value(value).map(|value| (name.clone(), value)))
-                    .collect::<Result<_, _>>()
-                    .map_err(|error| MistralError::message(error.message))?,
-                body: Some(body),
-            },
-            Some(signal.token.clone()),
-        )
-        .await
-        .map_err(format_mistral_request_rejection)?;
+    let request = HttpRequest {
+        method: "POST".to_owned(),
+        url: url.to_string(),
+        headers: headers
+            .iter()
+            .map(|(name, value)| crate::request::header_value(value).map(|value| (name.to_ascii_lowercase(), value)))
+            .collect::<Result<_, _>>()
+            .map_err(|error| MistralError::message(error.message))?,
+        body: Some(body),
+    };
+    let response = fetch_mistral_response(fetch.as_ref(), request, &signal, options).await?;
     if !(200..300).contains(&response.status) {
         let body = read_response_text(response.body, &signal).await?;
         return Err(MistralError::Http {
@@ -486,6 +485,67 @@ async fn request_mistral_stream(
     })
 }
 
+async fn fetch_mistral_response(
+    fetch: &dyn Fetch,
+    request: HttpRequest,
+    signal: &RequestSignal,
+    options: &MistralOptions,
+) -> Result<HttpResponse, MistralError> {
+    let Some(timeout_ms) = options.stream.request.timeout_ms else {
+        return fetch
+            .fetch(request, Some(signal.token.clone()))
+            .await
+            .map_err(format_mistral_request_rejection);
+    };
+
+    let timeout_controller = AbortController::new();
+    let combined = crate::utils::abort_signals::combine_abort_signals(&[
+        Some(signal.token.clone()),
+        Some(timeout_controller.signal()),
+    ]);
+    let fetch_signal = combined.signal().cloned();
+    let future = fetch.fetch(request, fetch_signal.as_ref());
+    tokio::pin!(future);
+    let delay_ms = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms);
+    let result = tokio::select! {
+        result = &mut future => result,
+        _ = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)) => {
+            timeout_controller.abort(None);
+            future.await
+        }
+    };
+    if let Some(error) = mistral_header_timeout_error(
+        &result,
+        &timeout_controller,
+        options.stream.request.signal.as_ref(),
+        timeout_ms,
+    ) {
+        return Err(error);
+    }
+    result.map_err(format_mistral_request_rejection)
+}
+
+fn mistral_header_timeout_error(
+    result: &Result<HttpResponse, CallbackError>,
+    timeout_controller: &AbortController,
+    caller_signal: Option<&AbortSignal>,
+    timeout_ms: f64,
+) -> Option<MistralError> {
+    if result.is_ok() {
+        return None;
+    }
+    if !timeout_controller.signal().aborted() {
+        return None;
+    }
+    if caller_signal.is_some_and(AbortSignal::aborted) {
+        return None;
+    }
+    Some(MistralError::message(format!(
+        "Mistral response headers timed out after {}ms",
+        js_number_to_string(timeout_ms)
+    )))
+}
+
 fn chat_completions_url(model: &Model) -> Result<Url, MistralError> {
     let serialized =
         crate::request::request_url(&model.base_url).map_err(|error| MistralError::message(error.message))?;
@@ -497,51 +557,38 @@ fn chat_completions_url(model: &Model) -> Result<Url, MistralError> {
 }
 
 fn build_mistral_headers(model: &Model, api_key: &JsString, options: &MistralOptions) -> IndexMap<String, JsString> {
-    let mut headers = IndexMap::from([
-        ("accept".to_owned(), JsString::from("text/event-stream")),
+    let sdk_defaults = ProviderHeaders::from([
+        ("accept".to_owned(), Some(JsString::from("text/event-stream"))),
         (
             "authorization".to_owned(),
-            pi_js_compat::js_format!("Bearer {}", api_key),
+            Some(pi_js_compat::js_format!("Bearer {}", api_key)),
         ),
-        ("content-type".to_owned(), JsString::from("application/json")),
-        ("cookie".to_owned(), JsString::default()),
+        ("content-type".to_owned(), Some(JsString::from("application/json"))),
+        ("cookie".to_owned(), Some(JsString::default())),
     ]);
-    headers.extend(mistral_user_headers(model, options));
-    headers.insert("user-agent".to_owned(), "mistral-client-typescript/2.2.6".into());
-    headers
-}
-
-fn mistral_user_headers(model: &Model, options: &MistralOptions) -> IndexMap<String, JsString> {
-    let mut original: IndexMap<String, Option<JsString>> = model
-        .headers
-        .iter()
-        .flatten()
-        .map(|(name, value)| (name.clone(), Some(value.clone())))
-        .collect();
-    for (name, value) in options.stream.request.headers.iter().flatten() {
-        original.insert(name.clone(), value.clone());
+    let mut affinity = ProviderHeaders::new();
+    if should_use_prompt_caching(options) {
+        if let Some(session_id) = &options.stream.session_id {
+            affinity.insert("x-affinity".to_owned(), Some(session_id.clone()));
+        }
     }
-    if should_use_prompt_caching(options)
-        && original
-            .get("x-affinity")
-            .and_then(Option::as_ref)
-            .is_none_or(JsString::is_empty)
-    {
-        original.insert("x-affinity".to_owned(), options.stream.session_id.clone());
-    }
-    let mut normalized: IndexMap<String, JsString> = IndexMap::new();
-    for (name, value) in original {
-        let value = value.unwrap_or_else(|| "null".into());
-        let name = name.to_ascii_lowercase();
-        normalized
-            .entry(name.clone())
-            .and_modify(|existing| {
-                existing.push_str(if name == "cookie" { "; " } else { ", " });
-                existing.push_str(&value);
-            })
-            .or_insert(value);
-    }
-    normalized
+    let model_headers = model.headers.as_ref().map(|headers| {
+        headers
+            .iter()
+            .map(|(name, value)| (name.clone(), Some(value.clone())))
+            .collect::<ProviderHeaders>()
+    });
+    let provider_headers = provider_headers_to_record([
+        Some(&affinity),
+        model_headers.as_ref(),
+        options.stream.request.headers.as_ref(),
+    ]);
+    let provider_headers: Option<ProviderHeaders> =
+        provider_headers.map(|headers| headers.into_iter().map(|(name, value)| (name, Some(value))).collect());
+    let sdk_user_agent =
+        ProviderHeaders::from([("user-agent".to_owned(), Some("mistral-client-typescript/2.2.6".into()))]);
+    provider_headers_to_record([Some(&sdk_defaults), provider_headers.as_ref(), Some(&sdk_user_agent)])
+        .unwrap_or_default()
 }
 
 fn should_use_prompt_caching(options: &MistralOptions) -> bool {
@@ -1208,6 +1255,10 @@ fn append_text_delta(
     text: &pi_js_compat::js_json::JsString,
     current_block: &mut Option<CurrentBlock>,
 ) {
+    let text_delta = sanitize_surrogates(text);
+    if text_delta.is_empty() {
+        return;
+    }
     if !matches!(current_block, Some(CurrentBlock::Text)) {
         start_block(
             output,
@@ -1218,7 +1269,6 @@ fn append_text_delta(
         );
     }
     let index = block_index(output);
-    let text_delta = sanitize_surrogates(text);
     if let Some(AssistantContent::Text(block)) = output.content.get_mut(index) {
         block.text.push_str(&text_delta);
     }
@@ -1490,8 +1540,14 @@ fn apply_finish_reason(output: &mut AssistantMessage, choice: &JsValue) -> bool 
         "stop" => output.stop_reason = StopReason::Stop,
         "length" | "model_length" => output.stop_reason = StopReason::Length,
         "tool_calls" => output.stop_reason = StopReason::ToolUse,
-        "error" => output.stop_reason = StopReason::Error,
-        _ => output.stop_reason = StopReason::Stop,
+        "error" => {
+            output.stop_reason = StopReason::Error;
+            output.error_message = Some("Provider stopped with: error (server error)".into());
+        }
+        _ => {
+            output.stop_reason = StopReason::Error;
+            output.error_message = Some(format!("Provider stopped with: {reason}").into());
+        }
     }
     true
 }
