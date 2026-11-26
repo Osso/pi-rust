@@ -42,6 +42,7 @@ struct QueryHandle {
     stop: pi_js_compat::abort::AbortController,
     tool_ids: Arc<Mutex<HashSet<String>>>,
     session: JsString,
+    cwd: PathBuf,
     settled: tokio::sync::watch::Receiver<bool>,
     observations: Arc<Mutex<QueryObservations>>,
     stale: bool,
@@ -365,6 +366,7 @@ impl BridgeProvider {
                 stop,
                 tool_ids: tool_ids.clone(),
                 session: session_key,
+                cwd: cwd.clone(),
                 settled: completion,
                 observations: observations.clone(),
                 stale: false,
@@ -1738,7 +1740,7 @@ fn mark_local_rebuild(
             .session_id
             .clone()
         {
-            store.seed_live_session(session, id);
+            store.seed_live_session(session, id, &query.cwd);
         }
     }
     store.mark_rebuild(session, rotate || active);

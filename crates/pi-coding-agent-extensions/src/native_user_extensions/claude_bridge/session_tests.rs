@@ -357,6 +357,83 @@ fn claude_bridge_reuse_advances_cursor_past_each_trailing_assistant_without_rewr
 }
 
 #[test]
+fn claude_bridge_session_mirror_rebuilds_in_new_cwd_and_carries_old_native_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd_a = dir.path().join("repo-a");
+    let cwd_b = dir.path().join("repo-b");
+    std::fs::create_dir_all(&cwd_a).unwrap();
+    std::fs::create_dir_all(&cwd_b).unwrap();
+    let mut store = SessionStore::at(dir.path().join("cc"), dir.path().join("agent"));
+    let key = JsString::from("pi/session-cwd");
+    let first: pi_ai::types::Context = js_json::from_value(
+        &js_json::parse_lossless(
+            r#"{"messages":[
+                {"role":"user","content":"@file","timestamp":1},
+                {
+                    "role":"assistant",
+                    "api":"anthropic-messages",
+                    "provider":"claude-bridge",
+                    "model":"m",
+                    "content":[{"type":"text","text":"I read the file."}],
+                    "stopReason":"stop",
+                    "usage":{
+                        "input":0,
+                        "output":0,
+                        "cacheRead":0,
+                        "cacheWrite":0,
+                        "total":0,
+                        "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}
+                    },
+                    "timestamp":2
+                },
+                {"role":"user","content":"What did you read?","timestamp":3}
+            ]}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let id = store.sync(&key, &first, &cwd_a, "m").unwrap().unwrap();
+    store.complete(&key, id.clone(), 3, &cwd_a).unwrap();
+    let old_path = session_records::session_path(&store.claude_dir, &cwd_a, &id).unwrap();
+    let new_path = session_records::session_path(&store.claude_dir, &cwd_b, &id).unwrap();
+    assert!(old_path.exists());
+
+    let mut old_records = session_records::read_records(&old_path).unwrap();
+    let assistant_index = old_records
+        .iter()
+        .position(|record| {
+            record
+                .get("type")
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "assistant")
+        })
+        .unwrap();
+    let assistant_records = old_records.split_off(assistant_index);
+    let mut writer = RecordWriter::new(&id, &cwd_a, "m", old_records).unwrap();
+    writer
+        .attachment(JsValue::object([
+            ("type", JsValue::String("file".into())),
+            ("filename", JsValue::String("notebook.md".into())),
+            ("content", JsValue::String("carried from previous cwd".into())),
+        ]))
+        .unwrap();
+    writer.records.extend(assistant_records);
+    session_records::write_records(&old_path, &writer.records).unwrap();
+
+    let mut next = first.clone();
+    next.messages.push(first.messages[1].clone());
+    next.messages.push(first.messages[2].clone());
+    assert_eq!(store.sync(&key, &next, &cwd_b, "m").unwrap(), Some(id.clone()));
+
+    assert!(!old_path.exists(), "old project transcript should be removed");
+    let new_records = session_records::read_records(&new_path).unwrap();
+    let carried_content = new_records
+        .iter()
+        .find_map(|record| record.get("attachment")?.get("content")?.as_string().cloned());
+    assert_eq!(carried_content, Some("carried from previous cwd".into()));
+}
+
+#[test]
 fn session_associations_survive_restart_and_rotate_on_abort() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path();
