@@ -177,6 +177,37 @@ fn provider_and_request_headers_override_defaults() {
 }
 
 #[test]
+fn provider_and_request_headers_override_defaults_case_insensitively() {
+    let provider_headers = headers(&[
+        ("http-referer", "https://provider.example"),
+        ("x-openrouter-title", "provider-title"),
+    ]);
+    let request_headers = headers(&[("X-OPENROUTER-TITLE", "request-title")]);
+    let merged_headers = merged(
+        &model("openrouter", "https://openrouter.ai/api/v1", "openrouter-model"),
+        &settings(true),
+        None,
+        &[Some(provider_headers), Some(request_headers)],
+    )
+    .unwrap();
+
+    assert_eq!(
+        merged_headers.get("http-referer"),
+        Some(&Some(JsString::from("https://provider.example")))
+    );
+    assert_eq!(
+        merged_headers.get("X-OPENROUTER-TITLE"),
+        Some(&Some(JsString::from("request-title")))
+    );
+    assert_eq!(
+        merged_headers.get("X-OpenRouter-Categories"),
+        Some(&Some(JsString::from("cli-agent")))
+    );
+    assert!(!merged_headers.contains_key("HTTP-Referer"));
+    assert!(!merged_headers.contains_key("X-OpenRouter-Title"));
+}
+
+#[test]
 fn nvidia_provider_and_host_get_billing_header() {
     for model in [
         model("nvidia", "https://example.test/v1", "nvidia-model"),
