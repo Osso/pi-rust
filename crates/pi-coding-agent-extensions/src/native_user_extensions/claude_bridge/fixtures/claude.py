@@ -363,6 +363,13 @@ elif text == "restream":
     event({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
     event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "abandoned content"}})
     answer("replacement content", "msg_new")
+elif text == "provider-retry-after":
+    import time
+    resets_at = time.time() + 3600
+    with open(".fixture-provider-retry-after-reset", "w", encoding="ascii") as output:
+        output.write(str(resets_at))
+    send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at}})
+    send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
 elif text == "rate-limit":
     for info in [
         {"status": "allowed_warning", "utilization": 0.81, "rateLimitType": "five_hour", "surpassedThreshold": 0.8},

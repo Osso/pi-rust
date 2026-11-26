@@ -1322,6 +1322,35 @@ async fn claude_bridge_debug_primary_query_is_not_a_remaining_reentrant_query() 
 }
 
 #[tokio::test]
+async fn claude_bridge_provider_error_preserves_quota_retry_after() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let output = bridge
+        .stream(model(&config), context("provider-retry-after"), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+
+    assert_eq!(output.stop_reason, StopReason::Error);
+    let retry_after_ms = output.retry_after_ms.expect("provider quota reset delay");
+    let resets_at: f64 = std::fs::read_to_string(dir.path().join(".fixture-provider-retry-after-reset"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        * 1000.0;
+    let expected = (resets_at * 1000.0 - now_ms).max(0.0);
+    assert!(
+        retry_after_ms.is_finite() && (retry_after_ms - expected).abs() < 5_000.0,
+        "{retry_after_ms} vs {expected}"
+    );
+}
+
+#[tokio::test]
 async fn claude_bridge_rate_limit_failures_are_labeled_without_losing_utf16() {
     use crate::core::extensions::types::{ExtensionUiContext, NotifyType};
     #[derive(Default)]

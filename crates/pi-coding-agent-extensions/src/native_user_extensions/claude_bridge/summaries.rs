@@ -186,15 +186,6 @@ impl From<CallbackError> for SummaryFailure {
     }
 }
 
-fn retry_after_ms_from_rejection(rejection: &JsValue) -> Result<Option<f64>, CallbackError> {
-    let reset_at = rejection.get("resetsAt").and_then(JsValue::as_f64);
-    let Some(reset_at) = reset_at.filter(|reset_at| reset_at.is_finite()) else {
-        return Ok(None);
-    };
-    let now_ms = super::account_state::now_seconds()? * 1000.0;
-    Ok(Some((reset_at * 1000.0 - now_ms).max(0.0)))
-}
-
 async fn consume(
     launch: &LaunchOptions,
     prompt: &JsString,
@@ -292,7 +283,7 @@ async fn consume_query(
                     .and_then(|error| quota_rejection(error, rejection.as_ref()));
                 if let (Some(failure), Some(rejection)) = (&error, &rejection) {
                     error = Some(super::rate_limit::label(rejection, failure));
-                    retry_after_ms = retry_after_ms_from_rejection(rejection)?;
+                    retry_after_ms = super::rate_limit::retry_after_ms_from_rejection(rejection)?;
                 }
                 if error.is_none() {
                     final_text = string(&frame, "result");

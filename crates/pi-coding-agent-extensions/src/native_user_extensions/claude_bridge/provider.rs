@@ -1018,6 +1018,9 @@ impl QueryActor {
         let rejection = self.rate_limit_rejection.take();
         let result_error = super::stream::result_error(frame);
         if let (Some(error), Some(rejection)) = (&result_error, &rejection) {
+            if let Some(retry_after_ms) = super::rate_limit::retry_after_ms_from_rejection(rejection)? {
+                self.decoder.output.retry_after_ms = Some(retry_after_ms);
+            }
             let labeled = super::rate_limit::label(rejection, error);
             if let JsValue::Object(fields) = frame {
                 fields.insert("subtype".into(), JsValue::String("success".into()));
