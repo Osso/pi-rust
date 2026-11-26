@@ -10,15 +10,15 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - [x] The public `finish` operation flushes decoding only; it does not attach a stream-error listener.
 
 ### Snapshots and limits
-- [ ] A snapshot returns the retained decoded text, full truncation metadata, and either the original spill path or `fullOutputError` when persistence fails. Metadata uses the shared lossless JSON authority.
+- [x] A snapshot returns the retained decoded text, full truncation metadata, and either the original spill path or `fullOutputError` when persistence fails. Metadata uses the shared lossless JSON authority.
 - [x] A final LF counts in total bytes but is excluded from byte-limit fit and spill checks. Exactly `maxBytes` of line data plus a final LF remains complete and does not create a spill file.
 - [x] If clipping a partial first line would leave only blank lines, retain the rolling tail so truncation can show the overlong line's suffix before the blank tail.
 - [x] Intended numeric limits preserve JavaScript binary64 comparison behavior; rolling-byte bounds use JavaScript `Math.max` semantics.
 
 ### Spill and errors
 - [x] The first spill resolves tmpdir at spill time and uses the supplied prefix plus eight cryptographic random bytes as sixteen lowercase hexadecimal digits. Later persistence uses the first path and does not reopen it after close.
-- [ ] Synchronous append, finish, snapshot, and invalid-path failures return through `Result`, not panic. Temp-file open/write/close failures are stored in snapshots instead of reaching Bash as tool errors.
-- [ ] Record the first temp-file open/write/close error. A later snapshot omits `fullOutputPath` and returns its message in `fullOutputError`; closing a failed temp file does not reject.
+- [x] Synchronous append, finish, snapshot, and invalid-path failures return through `Result`, not panic. Temp-file open/write/close failures are stored in snapshots instead of reaching Bash as tool errors.
+- [x] Record the first temp-file open/write/close error. A later snapshot omits `fullOutputPath` and returns its message in `fullOutputError`; closing a failed temp file does not reject.
 - [x] Constructor path validation fails synchronously before a stream exists and retains the original path; a later close does not reopen it.
 
 
@@ -47,7 +47,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the e731bb033 spill-error snapshot behavior with the real-fault differential and Bash tool regression test.
+None within the intended typed-input domain.
 
 ## Out of scope
 

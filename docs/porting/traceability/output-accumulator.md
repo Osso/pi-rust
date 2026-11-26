@@ -78,7 +78,7 @@ Frozen uses crypto.randomBytes(8); native timestamp XOR counter was replaced by 
 ## Re-pin delta: `e731bb033` spill failures
 
 - Source commit `d029e512f` records the first temp-file error. The final snapshot exposes `fullOutputError` and omits `fullOutputPath`; `bash.ts` closes the stream before taking that snapshot and renders the error in the truncation notice.
-- `differential_accumulator_open_errors` compares open, write, replay-write, and close fault snapshots with the frozen source. `bash_tool::returns_the_truncated_tail_when_full_output_cannot_be_saved` verifies the user-visible ENOENT recovery.
+- `differential_accumulator_open_errors` passes 1/1 across seven open/write/replay-write/close fault histories, comparing snapshots and close behavior with the frozen source. `bash_tool::returns_the_truncated_tail_when_full_output_cannot_be_saved` passes 1/1 for user-visible ENOENT recovery.
 
 ## Re-pin delta: `258073c32` → `e731bb033`
 

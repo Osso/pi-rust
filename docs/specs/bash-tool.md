@@ -29,7 +29,7 @@ Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `2
 - [x] Synchronous custom-operation onData → onUpdate failures reject execution, preserving exact UTF-16 error messages; they do not become uncaught process errors. Actual stream/timer event callback failures remain uncaught.
 - [x] Executor callbacks run outside collector locks, including synchronous onData reentry. Spill files retain complete sanitized bytes through rolling-buffer truncation, byte/line thresholds and ordinary-operation errors.
 - [ ] Core Bash executor spill-open/write failures return the truncated result without a full-output path instead of crashing; core-modes owns `core/bash-executor.ts` and its proof.
-- [ ] Bash tool accumulator spill errors keep the truncated tail, omit `fullOutputPath`, and render `Could not save the full output: <error>` in the notice.
+- [x] Bash tool accumulator spill errors keep the truncated tail, omit `fullOutputPath`, and render `Could not save the full output: <error>` in the notice.
 - [x] Complete local process, timeout/abort/stdio/durable-output/adoption and runner-owned restore/detach behavior with exact error/callback boundaries and native UTF-16. If a retained tail has an overlong line followed by blanks, show its byte-limited suffix and blank tail, not the empty-output marker. Use the first retained line number; omit the line-size estimate when the retained last-line byte count does not describe the clipped line.
 - [x] Do not append Bash-local `Elapsed` or `Took` labels or mutate `endedAt`; the shared tool card renders one elapsed duration and completion clock. Keep the one-second partial-render invalidation interval.
 - [x] Treat empty full-output paths as absent for footer removal and warnings.
