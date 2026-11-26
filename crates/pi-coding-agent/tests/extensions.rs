@@ -1396,6 +1396,39 @@ async fn command_context_passes_fork_options_through() {
 }
 
 #[tokio::test]
+async fn command_context_wait_for_idle_awaits_the_bound_session_action() {
+    let runtime = support::runtime();
+    let mut runner = support::runner_for(Vec::new(), "/tmp", runtime, support::model_registry().await);
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait_for_release = Arc::clone(&release);
+    runner.bind_command_context(Some(ExtensionCommandContextActions {
+        show_approval_selector: Arc::new(|| Ok(())),
+        show_sandbox_selector: Arc::new(|| Ok(())),
+        wait_for_idle: Arc::new(move || {
+            let wait_for_release = Arc::clone(&wait_for_release);
+            Box::pin(async move { wait_for_release.notified().await })
+        }),
+        new_session: Arc::new(|_| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        fork: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        navigate_tree: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        switch_session: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        reload: Arc::new(|| Box::pin(async { Ok(()) })),
+        restart: Arc::new(|_| Box::pin(async { Ok(()) })),
+    }));
+
+    let wait = runner
+        .create_command_context()
+        .wait_for_idle()
+        .expect("active command context has the bound idle action");
+    let task = tokio::spawn(wait);
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished());
+
+    release.notify_one();
+    task.await.expect("idle action completes");
+}
+
+#[tokio::test]
 async fn stale_contexts_reject_actions() {
     let runtime = support::runtime();
     let runner = support::runner_for(Vec::new(), "/tmp", runtime, support::model_registry().await);

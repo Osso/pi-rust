@@ -10,7 +10,6 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::number::{js_number_to_string, parse_int};
-use pi_js_compat::string::replace;
 use serde::Serialize;
 
 use crate::config::package_config;
@@ -324,6 +323,17 @@ fn read_export_templates() -> Result<[JsString; 5], ExportError> {
     ])
 }
 
+fn replace_verbatim(input: &JsString, search: &str, replacement: impl Into<JsString>) -> JsString {
+    let replacement = replacement.into();
+    let search = JsString::from(search);
+    let Some(start) = input.find(search.clone()) else {
+        return input.clone();
+    };
+    let mut output = input.clone();
+    output.replace_range(start..start + search.len(), replacement.clone());
+    output
+}
+
 fn generate_html(session_data: &SessionData, theme_name: Option<&JsString>) -> Result<JsString, ExportError> {
     let [template, template_css, template_js, marked_js, highlight_js] = read_export_templates()?;
     let theme_vars = generate_theme_vars(theme_name)?;
@@ -345,16 +355,16 @@ fn generate_html(session_data: &SessionData, theme_name: Option<&JsString>) -> R
     let session_json = pi_js_compat::js_json::stringify_lossless(&session_value);
     let session_data_base64 = btoa(session_json.as_bytes());
 
-    let css = replace(&template_css, "{{THEME_VARS}}", &theme_vars);
-    let css = replace(&css, "{{BODY_BG}}", &body_bg);
-    let css = replace(&css, "{{CONTAINER_BG}}", &container_bg);
-    let css = replace(&css, "{{INFO_BG}}", &info_bg);
+    let css = replace_verbatim(&template_css, "{{THEME_VARS}}", &theme_vars);
+    let css = replace_verbatim(&css, "{{BODY_BG}}", &body_bg);
+    let css = replace_verbatim(&css, "{{CONTAINER_BG}}", &container_bg);
+    let css = replace_verbatim(&css, "{{INFO_BG}}", &info_bg);
 
-    let html = replace(&template, "{{CSS}}", &css);
-    let html = replace(&html, "{{JS}}", &template_js);
-    let html = replace(&html, "{{SESSION_DATA}}", &session_data_base64);
-    let html = replace(&html, "{{MARKED_JS}}", &marked_js);
-    Ok(replace(&html, "{{HIGHLIGHT_JS}}", &highlight_js))
+    let html = replace_verbatim(&template, "{{CSS}}", &css);
+    let html = replace_verbatim(&html, "{{JS}}", &template_js);
+    let html = replace_verbatim(&html, "{{SESSION_DATA}}", &session_data_base64);
+    let html = replace_verbatim(&html, "{{MARKED_JS}}", &marked_js);
+    Ok(replace_verbatim(&html, "{{HIGHLIGHT_JS}}", &highlight_js))
 }
 
 fn is_template_rendered_tool(tool_name: &str) -> bool {

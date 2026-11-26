@@ -49,6 +49,12 @@ async fn export_file_probe() {
     assert_eq!(written, output.display().to_string());
 
     let html = std::fs::read_to_string(encode_node_utf8(&written)).expect("read html");
+    assert!(html.contains(include_str!(
+        "../../pi-coding-agent-tools/src/core/export_html/templates/template.js"
+    )));
+    assert!(html.contains(include_str!(
+        "../../pi-coding-agent-tools/src/core/export_html/templates/vendor/highlight.min.js"
+    )));
     assert!(html.starts_with("<!DOCTYPE html>\n<html lang=\"en\">"));
     assert!(html.contains("--exportPageBg: #18181e;"));
     assert!(html.contains("<script id=\"session-data\" type=\"application/json\">"));

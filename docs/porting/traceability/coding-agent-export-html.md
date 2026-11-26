@@ -39,7 +39,7 @@ parent-invoked. This repairs fixture setup; it does not renew unrelated rows.
 | `deriveExportColors` (light/dark/unparseable) | `derive_export_colors` | dark/light exports |
 | `generateThemeVars` | `generate_theme_vars` | HTML CSS assertions + differential |
 | `generateHtml` template/CSS/JS/session-data replacement | `generate_html` | byte-for-byte differential |
-| JavaScript `String.replace` `$`-substitution | `pi_js_compat::string::replace` | differential (highlight.js contains `$&` and `$$`) |
+| Template/CSS replacement inserts replacement text verbatim, including `$&` and `$$` in embedded scripts | `replace_verbatim` uses first-match UTF-16 slicing and replacement | `export_html::export_file_probe` checks the complete embedded viewer and highlighter assets |
 | base64 session payload | `pi_js_compat::base64::btoa` | decoded session-data assertions + differential |
 | `TEMPLATE_RENDERED_TOOLS` | `TEMPLATE_RENDERED_TOOLS` | live-session export (custom calls absent) |
 | `preRenderCustomTools` | `pre_render_custom_tools` | live-session export; `tool_renderer.rs` |
@@ -65,6 +65,10 @@ export themes; `differential_read_line_range_in_html_preview_matches_frozen`
 passes for numeric-string ranges. Viewer-asset behavior tests exercise the
 current template in Node for cleared labels, custom-result branch filtering,
 custom-result images, custom-message text blocks and a 20,000-entry tree.
+
+## Re-pin 258073c32 → e731bb033
+
+VERIFIED: the pin changes template and CSS replacements to replacer callbacks, so embedded script text is inserted verbatim instead of applying JavaScript replacement-string expansions. Rust now uses `replace_verbatim`; the file-export probe checks that the complete `template.js` and `highlight.min.js` assets remain in the generated HTML.
 
 ## Gaps / deviations
 - Default output names and relative output paths are tested in the standalone target's isolated child cwd; no parent process cwd is changed.

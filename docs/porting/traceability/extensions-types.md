@@ -24,9 +24,9 @@ event/API contracts are Rust-native; factories receive `ExtensionApi`.
 
 `ExtensionApi::resolved_path()` returns the existing resolved entry path for native ports of `import.meta.url` consumers. The [regex-replace port](native-regex-replace.md) proves relative settings entry paths resolve to the actual adjacent CLI while the reported path remains unchanged. It adds no field or persistence/wire change.
 
-## Command wait stale guard (2026-10-25)
+## Command wait contract and stale guard (2026-11-26)
 
-Frozen runner.ts:999–1002 asserts active synchronously before calling waitForIdle. Native `ExtensionCommandContext::wait_for_idle` now returns `Result<BoxFuture<()>, HandlerError>` instead of turning a stale-guard error into an empty successful future. No native consumer called this method; there is no cross-lane propagation. New targeted test covers active completion and exact stale error; RED is the missing fallible contract (`/tmp/ext-api-wait-red.log`), GREEN pending at commit.
+Frozen `extensions/types.ts` documents `ctx.waitForIdle()` as waiting until the session settles, including automatic retry backoff and queued continuations. Native `ExtensionCommandContext::wait_for_idle` remains fallible and returns the bound action future; `extensions.rs::command_context_wait_for_idle_awaits_the_bound_session_action` proves the context awaits that future. The core-modes lane owns the session-level `AgentSession::wait_for_idle` implementation and callback rewiring; the lane integration must supply that method before the full contract is complete. The older stale-context guard remains covered by `extension_session_read_view.rs::stale_command_wait_for_idle_reports_the_frozen_error_instead_of_succeeding`.
 
 ## Rejection-preserving handler carrier (2026-10-23)
 

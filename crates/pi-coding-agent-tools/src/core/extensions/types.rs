@@ -1385,6 +1385,7 @@ impl ExtensionCommandContext {
         super::runner::update_sandbox_status(ui.as_ref(), effective_profile)
     }
 
+    /// Wait until the session settles, including automatic retries and queued continuations.
     pub fn wait_for_idle(&self) -> Result<BoxFuture<'static, ()>, HandlerError> {
         let handler = self.context.read(|state| Arc::clone(&state.wait_for_idle_fn))?;
         Ok(handler())
@@ -3179,6 +3180,7 @@ pub struct ExtensionContextActions {
 pub struct ExtensionCommandContextActions {
     pub show_approval_selector: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync>,
     pub show_sandbox_selector: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync>,
+    /// Wait until the bound session reports no active run, retry, or queued continuation.
     pub wait_for_idle: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
     pub new_session: NewSessionCallback,
     pub fork: ForkCallback,

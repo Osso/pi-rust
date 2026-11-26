@@ -40,6 +40,14 @@ where
             return Ok(response);
         }
         let delay = sample_jittered_delay(base_delay_ms)?;
+        let retry_after = match response.retry_after_ms {
+            Some(retry_after_ms) if retry_after_ms.is_finite() && retry_after_ms > 0.0 => {
+                Duration::try_from_secs_f64(retry_after_ms / 1_000.0)
+                    .map_err(|error| AgentError::new(error.to_string()))?
+            }
+            _ => Duration::ZERO,
+        };
+        let delay = delay.max(retry_after);
         if let Some(signal) = signal {
             tokio::select! {
                 () = tokio::time::sleep(delay) => {}

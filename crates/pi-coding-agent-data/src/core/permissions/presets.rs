@@ -146,7 +146,7 @@ pub const SANDBOX_PROFILES: [SandboxProfile; 3] = [
     },
     SandboxProfile {
         name: SandboxProfileName::WorkspaceWrite,
-        label: "Default/Workspace Write",
+        label: "Workspace Write",
     },
     SandboxProfile {
         name: SandboxProfileName::FullAccess,
