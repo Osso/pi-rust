@@ -1282,10 +1282,14 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     }));
     let tool_arguments = pi_js_compat::js_json::from_value::<pi_js_compat::js_json::JsObject>(&tool_arguments_value)
         .expect("relocation arguments");
-    let relocated_end_turn_arguments =
-        pi_js_compat::js_json::JsObject::from([("reason".into(), JsValue::from("Relocated turn complete"))]);
-    let follow_up_end_turn_arguments =
-        pi_js_compat::js_json::JsObject::from([("reason".into(), JsValue::from("Follow-up complete"))]);
+    let relocated_end_turn_arguments = pi_js_compat::js_json::JsObject::from([(
+        "reason".into(),
+        JsValue::String(JsString::from("Relocated turn complete")),
+    )]);
+    let follow_up_end_turn_arguments = pi_js_compat::js_json::JsObject::from([(
+        "reason".into(),
+        JsValue::String(JsString::from("Follow-up complete")),
+    )]);
     let request_started = Arc::new(tokio::sync::Notify::new());
     let release_request = Arc::new(tokio::sync::Notify::new());
     let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
