@@ -16,7 +16,7 @@ use pi_js_compat::{
 
 use crate::config::package_config;
 use crate::core::diagnostics::{ResourceCollision, ResourceDiagnostic, ResourceDiagnosticType, ResourceType};
-use crate::core::event_bus::{EventBus, create_event_bus};
+use crate::core::event_bus::{EventBus, ReloadableEventBus, create_event_bus, create_reloadable_event_bus};
 use crate::core::extensions::extension_runtime::create_extension_runtime;
 use crate::core::extensions::loader::{
     ExtensionFactory, ExtensionRegistry, clear_extension_cache, is_extension_factory_disabled,
@@ -672,7 +672,7 @@ pub struct DefaultResourceLoader {
     cwd: JsString,
     agent_dir: JsString,
     settings_manager: Arc<Mutex<SettingsManager>>,
-    event_bus: Arc<dyn EventBus>,
+    event_bus: Arc<ReloadableEventBus>,
     package_manager: DefaultPackageManager,
     extension_registry: Arc<ExtensionRegistry>,
     additional_extension_paths: Vec<JsString>,
@@ -725,7 +725,9 @@ impl DefaultResourceLoader {
             cwd,
             agent_dir,
             settings_manager,
-            event_bus: options.event_bus.unwrap_or_else(|| Arc::new(create_event_bus())),
+            event_bus: Arc::new(create_reloadable_event_bus(
+                options.event_bus.unwrap_or_else(|| Arc::new(create_event_bus())),
+            )),
             package_manager,
             extension_registry: options
                 .extension_registry
@@ -880,6 +882,7 @@ impl DefaultResourceLoader {
         if self.state().loaded {
             clear_extension_cache();
         }
+        let remove_previous_extension_listeners = self.event_bus.renew();
 
         let pre_trust_extensions = self.load_pre_trust_extensions(resolve_project_trust).await?;
         self.settings().reload();
@@ -894,6 +897,7 @@ impl DefaultResourceLoader {
             .load_extensions_into(&mut state, &resource_sets, pre_trust_extensions)
             .await;
         self.publish_reload_step(extensions, &state)?;
+        remove_previous_extension_listeners();
         state.resource_metadata_by_path = std::mem::take(&mut resource_sets.metadata_by_path);
         self.publish_reload_step(self.load_skills_into(&mut state, &resource_sets), &state)?;
         self.publish_reload_step(self.load_prompts_into(&mut state, &resource_sets), &state)?;
@@ -1206,8 +1210,9 @@ impl DefaultResourceLoader {
         paths: &[JsString],
         runtime: Option<crate::core::extensions::extension_runtime::ExtensionRuntime>,
     ) -> Result<LoadExtensionsResult, JsString> {
+        let event_bus: Arc<dyn EventBus> = Arc::clone(&self.event_bus);
         self.extension_registry
-            .load_extensions(paths, &self.cwd, Some(Arc::clone(&self.event_bus)), runtime)
+            .load_extensions(paths, &self.cwd, Some(event_bus), runtime)
             .await
             .map_err(|error| error.message)
     }

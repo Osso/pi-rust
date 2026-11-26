@@ -4,6 +4,10 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## What it must do
 
+### Extension listeners
+
+- [ ] Replacing an extension set removes its listeners after the new set loads, while direct shared-bus listeners survive repeated reloads.
+
 ### Context files
 
 - [x] Load context candidates only when they resolve to regular files; skip directories, missing paths, and non-directory parents without warnings.
@@ -39,7 +43,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — context, rule, resource, and prompt discovery.
+- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — context, rule, resource, prompt discovery, and reload-scoped extension event listeners.
 - `crates/pi-coding-agent-tools/src/core/skills.rs` — skill frontmatter validation, directory loading, and ignore-rule rebasing.
 - `crates/pi-coding-agent-packages/src/core/package_manager.rs` — auto-skill discovery and ignore-rule rebasing.
 - `crates/pi-coding-agent-tools/src/core/rules_scope.rs` — shared and scoped rule-directory mapping.
@@ -50,7 +54,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/resource_loader.rs`
+- `crates/pi-coding-agent/tests/resource_loader.rs`, including `reload_replaces_extension_event_listeners_and_preserves_host_listeners`
 - `crates/pi-coding-agent/tests/skills.rs`
 - `crates/pi-coding-agent/tests/package_manager.rs`
 - `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`
@@ -58,7 +62,8 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Known gaps (current cycle)
 
-- [ ] Run the parent integration gate; focused tests, formatting, touched-crate Clippy, and source inventory pass for this slice.
+- [ ] Verify extension-listener replacement across repeated reloads while direct bus listeners remain active.
+- [ ] Run the parent integration gate; the current re-pin delta still needs focused tests, formatting, touched-crate Clippy, and source inventory.
 
 ## Out of scope
 
