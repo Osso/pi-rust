@@ -25,7 +25,7 @@ Frozen source: `packages/coding-agent/src/core/tools/grep.ts` at `258073c32`, se
 - Fractional context and limits are floored before they reach ripgrep or the collector. Context is capped at `Number.MAX_SAFE_INTEGER`.
 - Reaching exactly the requested number of matches does not by itself produce a limit notice. Ripgrep's trailing context is retained; matches inside it display as context.
 - Non-string event paths and line numbers are not treated as filenames or passed to path formatting. `text` and `bytes` use the source decoder; a null event still throws at the event type access boundary.
-- Code-2 searches without a limit stop can return matches with a bounded unsearchable-path notice instead of discarding all results. The native limit-stop path suppresses stderr notices, including buffered errors, as an approved re-pin rule. VERIFIED: the pinned TypeScript can retain stderr buffered before a limit stop, so this is stricter than the oracle for that timing window.
+- Code-2 searches without a limit stop can return matches with a bounded unsearchable-path notice instead of discarding all results. A limit stop with matches keeps stderr notices written before the stop, as pinned grep.ts:372-375. The protocol differential has deterministic cases for stderr before the stop (notice kept) and stderr only after the stop (no notice); both match the pinned source.
 - Ripgrep config is disabled. `.gitignore` works outside repositories. Directory-qualified include/exclude globs are filtered relative to the search root, and `./` is anchored there.
 
 ## Current-pin proof and gaps
