@@ -52,6 +52,52 @@ function exerciseRetainedReentry(api: Api, path: string): unknown {
 	}
 }
 
+const TEMPORARY_LISTENERS_SQL = `
+	SELECT recipient_session_id AS sessionId, recipient_agent_id_key AS agentIdKey,
+		pid, runtime_instance_id AS runtimeInstanceId, session_path AS sessionPath,
+		session_path_asserted_at AS sessionPathAssertedAt, updated_at AS updatedAt
+	FROM runtime_mailbox_listeners
+	ORDER BY recipient_agent_id_key ASC
+`;
+
+function readTemporaryMailboxRows(api: Api, path: string): unknown {
+	return api.withControlDb(path, (db: { prepare(sql: string): { all(...args: unknown[]): unknown[] } }) =>
+		db.prepare(TEMPORARY_LISTENERS_SQL).all(),
+	);
+}
+
+function exerciseTemporaryWaiterPair(
+	api: Api,
+	path: string,
+	sessionId: string,
+	firstAgentId: string,
+	secondAgentId: string,
+): unknown {
+	const first = { sessionId, agentId: firstAgentId };
+	const second = { sessionId, agentId: secondAgentId };
+	const unregisterFirst = api.registerTemporaryRuntimeMailboxWaiter(path, first) as () => void;
+	const unregisterSecond = api.registerTemporaryRuntimeMailboxWaiter(path, second) as () => void;
+	let duplicateError: { name: string; message: string } | null = null;
+	try {
+		api.registerTemporaryRuntimeMailboxWaiter(path, first);
+	} catch (error) {
+		duplicateError = errorOf(error);
+	}
+	const before = readTemporaryMailboxRows(api, path);
+	unregisterFirst();
+	const afterFirst = readTemporaryMailboxRows(api, path);
+	api.registerRuntimeMailboxListener(path, second, process.pid, undefined, { runtimeInstanceId: "replacement" });
+	unregisterSecond();
+	return {
+		before,
+		duplicateError,
+		afterFirst,
+		afterSecond: readTemporaryMailboxRows(api, path),
+		health: normalize(api.readSessionHealth(path, sessionId)),
+		processId: process.pid,
+	};
+}
+
 async function main(): Promise<void> {
 	const sourceRoot = process.argv[2];
 	if (!sourceRoot) throw new Error("control-db oracle requires the coding-agent src directory");
@@ -98,8 +144,18 @@ async function main(): Promise<void> {
 				});
 				return { calls, ok: true };
 			} catch (error) {
-				return { calls, ok: false, error: errorOf(error) };
+				const SessionOpenElsewhereError = api.SessionOpenElsewhereError as typeof Error;
+				return {
+					calls,
+					ok: false,
+					error: errorOf(error),
+					isSessionOpenElsewhere: error instanceof SessionOpenElsewhereError,
+				};
 			}
+		}
+		if (step.op === "temporaryWaiterPair") {
+			const [path, sessionId, firstAgentId, secondAgentId] = step.args as [string, string, string, string];
+			return exerciseTemporaryWaiterPair(api, path, sessionId, firstAgentId, secondAgentId);
 		}
 		if (step.op === "takeThrow") {
 			const [path, recipient, throwAt] = step.args as [string, unknown, number];
