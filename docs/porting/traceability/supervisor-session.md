@@ -1,6 +1,6 @@
 # Supervisor-session extension traceability
 
-Pinned source: `packages/coding-agent/extensions/supervisor-session/src/` at `258073c32c31095f6c887f64585f3820893aa130`. Contract: [Supervisor-session spec](../../specs/supervisor-session.md). Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/`.
+Pinned source: `packages/coding-agent/extensions/supervisor-session/src/` at `e731bb033bb709a44d51aba6241411ad1123424e` (re-pin from `258073c32c31095f6c887f64585f3820893aa130`). Contract: [Supervisor-session spec](../../specs/supervisor-session.md). Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/`.
 
 ## Source-to-Rust map
 
@@ -12,6 +12,9 @@ Pinned source: `packages/coding-agent/extensions/supervisor-session/src/` at `25
 | Start, recovery, wake, claim, request turn, completion, settle, and stop | `SupervisorSessionServer::{start,serve,serve_available_work,evaluate_request_turn,stop}` | `configured_session_serves_a_request_and_gates_supervisor_response`; `supervisor_mailbox_request_is_ingested_and_served` |
 | Approval request interrupts a running chat and resumes it after the request queue drains | `chat_interrupted`, `on_agent_settled`, and `SUPERVISOR_RESUME_MESSAGE_TYPE` | `approval_request_interrupts_chat_and_resumes_after_the_queue_drains` |
 | Runtime mailbox ingests request/cancel mail for the configured session and delivers Supervisor mail | `handle_runtime_mailbox` and registered mailbox handler | `supervisor_mailbox_request_is_ingested_and_served`; request/reply storage and relay cases in `supervisor_mail.rs` |
+| `ask-command.ts` registers `/ask`, resolves direct session-ID prefixes or opens the target/question picker, and reports validation and store errors | `ask_command::{register_ask_command,read_ask,list_ask_targets}` | `ask_command_stores_prefixed_question_and_queues_remote_delivery`, `ask_command_picks_a_local_session_and_reads_the_question`, `ask_command_rejects_empty_ambiguous_unknown_and_invalid_targets`, and cancellation/store-host cases; proof pending |
+| `askUserQuestion` stores the user question and enqueues `answer_user_question` instructions for local or known remote targets | `ask_command::store_user_question`, `post_user_question`, and `enqueue_stored_runtime_mailbox_message` | Direct and picker tests assert the stored row and mailbox/relay delivery; proof pending |
+| `index.ts` registers `/ask`; its escalation panel passes the live extension context to `askQuestionsInUi` | `supervisor_session_extension`, `open_escalated_question_panel` | `/ask` registration tests above; `waiting_notification_title_uses_the_live_session_name` passed 1/1 |
 | Escalated question replies wrap each answer and route it as a user answer; TUI cancellation suppresses the reply | `ask_user_after_escalation`, `question_answer_reply` | `question_answer_reply_wraps_each_user_answer`; `escalated_question_opens_tui_panel_and_cancel_sends_no_reply` passes 1/1. The registered extension invokes the TUI custom-panel boundary and sends no answer reply after cancellation. |
 | `createInspectSessionTool` selects local inspection or relay inspection by host | `create_inspect_session_tool` | `inspect_session_tool_returns_a_local_session_description`; core bidirectional relay tests in `supervisor_inspect_session.rs`; `inspect_session_tool_dispatches_remote_host_requests_through_the_relay` passes 1/1 and observes the requested host's relay queue before cancellation. |
 | `formatSupervisorRequestPrompt` splits instructions, hides `objective`/`userMessages`, and formats request fields | `format_supervisor_request_prompt` | `formats_request_fields_and_hides_private_payload_fields`, `formats_question_options_as_nested_bullets`, and invalid-JSON case |
@@ -20,10 +23,10 @@ Pinned source: `packages/coding-agent/extensions/supervisor-session/src/` at `25
 
 ## Registration and retirement boundary
 
-`supervisor_session` is registered as a first-party extension in source order. The pinned source deletes `packages/coding-agent/src/supervisor/main.ts`; the Rust detached service module, `supervisor` command dispatch, `--supervisor` resident-console mode, and their main-specific tests are retired. `ResidentConsoleService` remains for Architect only. The separate `ResidentRole::Supervisor` and old-session filtering remain because the pinned `resident-session.ts` still recognizes those IDs and directories.
+`supervisor_session` is registered as a first-party extension in source order. The pinned source adds `/ask` registration and deletes `packages/coding-agent/src/supervisor/main.ts`; the Rust detached service module, `supervisor` command dispatch, `--supervisor` resident-console mode, and their main-specific tests are retired. `ResidentConsoleService` remains for Architect only. The separate `ResidentRole::Supervisor` and old-session filtering remain because the pinned `resident-session.ts` still recognizes those IDs and directories.
 
 ## Proof and limits
 
-Post-merge verification after merging `master` at `cc5a1cb42` passes: session integration 10/10, extension unit tests 9/9, Supervisor core differentials 19/19, Supervisor client tests 10/10, Supervisor mail and inspection tests 15/15, host-relay tests 30/30, and Architect console tests 2/2, 3/3, and 26/26. `cargo check -p pi-coding-agent` passes. The six-case runtime differential is included in the 19 Supervisor core tests; its cancellation case now uses the pinned persisted reply-route API in the local oracle fixture.
+The previous broad verification at `cc5a1cb42` is historical and does not cover this re-pin. The session-aware waiting-title test passes 1/1 after merging master. The new `/ask` command tests are present; focused proof is pending.
 
 The extension has focused Rust behavior tests rather than one full TypeScript extension oracle. Due-task HTTP tests bind a local server and inject the existing Fetch implementation; no live tracker or credentials are used. Extension-level TUI cancellation and remote `inspect_session` dispatch pass their focused tests. The shared ask-question panel and bidirectional relay protocol retain their own test coverage.

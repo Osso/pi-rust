@@ -1,6 +1,6 @@
 # Session-bound Supervisor
 
-The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. The pinned source is `packages/coding-agent/extensions/supervisor-session/src/`. See [traceability](../porting/traceability/supervisor-session.md) for the source-to-Rust map.
+The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. The pinned source is `packages/coding-agent/extensions/supervisor-session/src/` at `e731bb033`. See [traceability](../porting/traceability/supervisor-session.md) for the source-to-Rust map.
 
 ## What it must do
 
@@ -12,6 +12,9 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [ ] Open and reopen panels only for recent question rows with `escalated` status; store the user's answer before sending its reply.
 - [x] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
 - [x] Register `inspect_session` for local read-only session inspection.
+- [ ] Register `/ask`. Direct mode must resolve one session-ID prefix and preserve the question text. Bare mode must select a target and ask for a question.
+- [ ] Exclude the current session and configured Supervisor from local targets; include only eligible local sessions and remote sessions found in stored questions. Do not store a question after cancelled or blank input.
+- [ ] Reject a question store configured on another host. Store accepted questions, queue delivery with `answer_user_question` instructions, and report the `u<id>` reference.
 - [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).
 - [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
 - [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles. If one acknowledgement fails, keep only that reminder pending, report the error, and continue other acknowledgements and later due polls.
@@ -25,6 +28,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/mod.rs`: extension registration and lifecycle hooks.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/ask_command.rs`: `/ask` target selection, question storage, and mailbox enqueue.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs`: session-bound request service, tool gate, mailbox handling, and escalation reply mapping.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/inspect_session_tool.rs`: read-only local and remote inspection tool.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs`: request prompt summary and renderer.
@@ -33,7 +37,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/supervisor_session.rs`, including due-task acknowledgement isolation, TUI cancellation and remote inspection dispatch tests
+- `crates/pi-coding-agent/tests/supervisor_session.rs`, including `/ask` prefix, picker, error, cancellation, store, and mailbox tests; due-task acknowledgement isolation; TUI cancellation; and remote inspection dispatch
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests
@@ -41,7 +45,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Known gaps (current cycle)
 
-- None for the ported session-extension rows.
+- [ ] Run the focused `/ask` tests and record the source-inventory status after the command port.
 
 ## Out of scope
 
