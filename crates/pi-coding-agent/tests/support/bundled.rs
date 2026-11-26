@@ -204,6 +204,7 @@ pub struct HarnessOptions {
     pub thinking_level: ThinkingLevel,
     pub settings: Option<Settings>,
     pub auth: Option<JsObject>,
+    pub model_registry: Option<Arc<ModelRegistry>>,
     pub models_path: Option<JsString>,
     pub context_usage: Option<ExtensionContextUsage>,
     pub multi_agent_agent_id: Option<JsString>,
@@ -221,6 +222,7 @@ impl HarnessOptions {
             thinking_level: ThinkingLevel::Off,
             settings: None,
             auth: None,
+            model_registry: None,
             models_path: None,
             context_usage: None,
             multi_agent_agent_id: None,
@@ -263,7 +265,10 @@ impl Harness {
         let multi_agent_agent_id = options.multi_agent_agent_id;
         let multi_agent_requires_agent_id = options.multi_agent_requires_agent_id;
 
-        let registry = model_registry_with(options.auth, options.models_path).await;
+        let registry = match options.model_registry {
+            Some(registry) => registry,
+            None => model_registry_with(options.auth, options.models_path).await,
+        };
         let settings = options
             .settings
             .map(|settings| Arc::new(Mutex::new(SettingsManager::in_memory(settings, Default::default()))));

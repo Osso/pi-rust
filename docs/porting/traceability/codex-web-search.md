@@ -8,7 +8,7 @@ Source: `packages/coding-agent/extensions/codex-web-search/src/index.ts`. Rust:
 | `default` factory (`web_search` tool + `before_provider_request`) | `codex_web_search_extension`, `register` | `codex_hosted_tools.rs::web_search_registers_tool_and_payload_handler` |
 | `createWebSearchToolDefinition` metadata | `create_web_search_tool_definition` | differential `web-metadata`; behavioral registration test |
 | `isOpenAIHostedWebSearchModel` | `is_openai_hosted_web_search_model` | differential `web-model-*` |
-| `executeWebSearch` (query trim, model guard, auth, timeout) | `execute_web_search` | differential `web-execute*`; behavioral tests |
+| `executeWebSearch` (query trim, capture model before async auth, then pair it with resolved credentials and the request) | `execute_web_search` | differential `web-execute*`; `web_search_keeps_the_authenticated_model_when_selection_changes` |
 | `runSearchWithTimeout` (`AbortSignal.any`, timeout message) | `run_search_with_timeout` | behavioral `web_search_times_out_with_source_message`, `web_search_preserves_caller_abort` |
 | `waitForWebSearch` / `throwIfAborted` / `toAbortError` | synchronous reason check + combined signal select, `web_search_abort_error` | `differential_codex_hosted_abort` |
 | `formatTimeout` | `format_timeout` | timeout message assertion |
@@ -33,3 +33,7 @@ Current common-pin proof: frozen helper/execute differential, 12 behavioral test
 ## Re-pin to `258073c32` (2026-11-24)
 
 The request hook now selects by `BeforeProviderRequestEvent.model`, which is the serving model rather than the session pool model. `BeforeProviderRequestEvent` receives that model from the provider payload callback through `ExtensionRunner`. OpenAI Responses requests retain their prior hosted-tool transformation. Anthropic Messages requests replace Pi's client `web_search` custom tool with `{ type: "web_search_20250305", name: "web_search", max_uses: 5 }`, preserve other tools, and remove a duplicate client tool when a `web_search_2*` hosted tool already exists. A pool-context behavioral test sends OpenAI and Anthropic serving models and checks both payloads. The helper test checks the existing-server-tool no-change branch. No live provider request is made.
+
+## Re-pin to `e731bb033` (2026-11-26)
+
+**VERIFIED (frozen source diff + native race test):** the tool captures the selected model before it awaits authentication, then uses that same model for auth resolution and `WebSearchRequest`. The test pauses an expired OAuth refresh, changes the selected model, releases auth, and checks that the request retains the original model, its model-specific header, and its resolved key. Rust already used the same captured `Model` before and after the await; this re-pin adds direct failure-boundary coverage.

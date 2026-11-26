@@ -17,8 +17,12 @@ use pi_coding_agent::bundled_extensions::codex_web_search::{
     RunWebSearch, WebSearchRequest, WebSearchToolOptions, add_anthropic_web_search_tool_to_payload,
     add_web_search_tool_to_payload, is_openai_hosted_web_search_model,
 };
+use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::ExtensionRuntime;
 use pi_coding_agent::core::extensions::{Extension, create_extension_runtime};
+use pi_coding_agent::core::model_registry::{
+    ExtensionOAuthConfig, ModelRegistry, ProviderConfigInput, ProviderModelInput,
+};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 
@@ -380,6 +384,123 @@ async fn web_search_executes_with_injected_search() {
     assert_eq!(request.query, "pi web search");
     assert_eq!(request.api_key.clone(), Some(JsString::from("test-key")));
     assert!(request.signal.is_some());
+}
+
+#[tokio::test]
+async fn web_search_keeps_the_authenticated_model_when_selection_changes() {
+    const PROVIDER: &str = "web-search-auth-race";
+
+    let mut model_a = model_with("openai-responses", PROVIDER);
+    model_a.id = "model-a".to_owned();
+    model_a.headers = Some([("X-Model".to_owned(), JsString::from("model-a"))].into());
+    let mut model_b = model_a.clone();
+    model_b.id = "model-b".to_owned();
+    model_b.headers = Some([("X-Model".to_owned(), JsString::from("model-b"))].into());
+
+    let auth = json!({
+        (PROVIDER): {"type": "oauth", "refresh": "refresh-token", "access": "stale-key", "expires": 0}
+    })
+    .as_object()
+    .expect("auth object")
+    .clone();
+    let registry = Arc::new(ModelRegistry::in_memory(AuthStorage::in_memory(auth)).expect("model registry"));
+    let (refresh_started_tx, refresh_started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let refresh_started = Arc::new(Mutex::new(Some(refresh_started_tx)));
+    let refresh_release = Arc::new(Mutex::new(Some(release_rx)));
+    let oauth = ExtensionOAuthConfig {
+        name: "Web search auth race".to_owned(),
+        uses_callback_server: None,
+        login: Arc::new(|_| Box::pin(async { unreachable!("unused login") })),
+        refresh_token: Arc::new(move |_credentials, _signal| {
+            let started = refresh_started.lock().unwrap().take().expect("single refresh");
+            let release = refresh_release.lock().unwrap().take().expect("single release");
+            Box::pin(async move {
+                started.send(()).expect("test waits for refresh");
+                release.await.expect("test releases refresh");
+                Ok(pi_ai::oauth::OAuthCredentials::new(
+                    "refresh-token",
+                    "key-for-model-a".into(),
+                    9_999_999_999_999.0,
+                ))
+            })
+        }),
+        get_api_key: Arc::new(|credentials| Ok(credentials.access.clone())),
+        modify_models: None,
+    };
+    registry
+        .register_provider(
+            PROVIDER,
+            ProviderConfigInput {
+                name: Some("Web search auth race".into()),
+                api: Some("openai-responses".to_owned()),
+                base_url: Some("https://provider.invalid/v1".into()),
+                oauth: Some(oauth),
+                models: Some(vec![
+                    ProviderModelInput::from(model_a.clone()),
+                    ProviderModelInput::from(model_b.clone()),
+                ]),
+                ..Default::default()
+            },
+        )
+        .expect("register provider");
+
+    let captured: Arc<Mutex<Option<(String, Option<JsString>, Option<JsString>)>>> = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&captured);
+    let run_search: RunWebSearch = Arc::new(move |request, _ctx| {
+        let header = request
+            .headers
+            .as_ref()
+            .and_then(|headers| headers.get("X-Model"))
+            .cloned()
+            .flatten();
+        *capture.lock().unwrap() = Some((request.model.id, request.api_key, header));
+        Box::pin(async { Ok(JsString::from("Search result text")) })
+    });
+    let runtime = create_extension_runtime();
+    let extension = load_web_search(
+        &runtime,
+        WebSearchToolOptions {
+            run_search: Some(run_search),
+            timeout_ms: None,
+        },
+    )
+    .await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(model_a);
+    options.model_registry = Some(registry);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let tool = extension
+        .read()
+        .tools
+        .get("web_search")
+        .expect("web_search tool")
+        .definition
+        .clone();
+    let execution = tokio::spawn((tool.execute)(
+        "call-1".to_owned(),
+        json!({"query": "pi web search"}),
+        None,
+        None,
+        Some(harness.context()),
+    ));
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), refresh_started_rx)
+        .await
+        .expect("OAuth refresh starts")
+        .expect("refresh notification");
+    *harness.model.lock().unwrap() = Some(model_b);
+    release_tx.send(()).expect("release OAuth refresh");
+    execution.await.expect("tool task").expect("web search");
+
+    assert_eq!(
+        captured.lock().unwrap().clone(),
+        Some((
+            "model-a".to_owned(),
+            Some(JsString::from("key-for-model-a")),
+            Some(JsString::from("model-a")),
+        ))
+    );
 }
 
 #[tokio::test(start_paused = true)]
