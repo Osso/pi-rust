@@ -1568,6 +1568,62 @@ async fn importing_a_session_with_a_colliding_name_preserves_the_existing_sessio
 }
 
 #[tokio::test]
+async fn failed_import_with_missing_cwd_removes_copy_and_allows_retry() {
+    let harness = build_harness(false, false).await;
+    let manager_handle = harness.runtime.session().session_manager_handle();
+    let session_dir = lock_session_manager(&manager_handle).get_session_dir().to_owned();
+    let session_dir = std::path::PathBuf::from(encode_node_utf8(&session_dir));
+    let import_path = harness._temp.path().join("import").join("moved.jsonl");
+    std::fs::create_dir_all(import_path.parent().unwrap()).expect("import directory");
+    let missing_cwd = harness._temp.path().join("gone").display().to_string();
+    let header = json!({
+        "type": "session",
+        "version": 3,
+        "id": "moved",
+        "timestamp": "2026-11-26T00:00:00.000Z",
+        "cwd": missing_cwd,
+    });
+    std::fs::write(&import_path, format!("{header}\n")).expect("import session");
+    let source_path = JsString::from(import_path.display().to_string());
+    let destination_path = session_dir.join("moved.jsonl");
+    let original_session_file = harness.runtime.session().session_file();
+
+    let error = match harness.runtime.import_from_jsonl(&source_path, None).await {
+        Ok(_) => panic!("missing imported cwd must reject"),
+        Err(error) => error,
+    };
+    let error_message = encode_node_utf8(&error.message);
+    assert!(error_message.contains("does not exist"), "{error_message}");
+    assert!(import_path.exists(), "the source transcript must remain");
+    assert!(!destination_path.exists(), "the failed copy must be removed");
+    assert_eq!(harness.runtime.session().session_file(), original_session_file);
+
+    let cwd_override = JsString::from(harness._temp.path().display().to_string());
+    let result = harness
+        .runtime
+        .import_from_jsonl(&source_path, Some(&cwd_override))
+        .await
+        .expect("retry with an existing cwd");
+    assert!(!result.cancelled);
+    assert_eq!(
+        harness.runtime.session().session_file(),
+        Some(JsString::from(destination_path.display().to_string()))
+    );
+    let copied_sessions = std::fs::read_dir(&session_dir)
+        .expect("session directory")
+        .map(|entry| {
+            entry
+                .expect("session entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 name")
+        })
+        .filter(|name| name.starts_with("moved") && name.ends_with(".jsonl"))
+        .collect::<Vec<_>>();
+    assert_eq!(copied_sessions, vec!["moved.jsonl".to_owned()]);
+}
+
+#[tokio::test]
 async fn fork_does_not_inherit_the_parent_session_name() {
     let harness = build_harness(false, false).await;
     let control_db_path = attach_control_db(&harness);

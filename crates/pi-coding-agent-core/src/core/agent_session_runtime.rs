@@ -1134,7 +1134,10 @@ impl AgentSessionRuntime {
         self.copy_imported_session(&resolved, &destination_path, &resolved_destination)?;
         let session_manager =
             SessionManager::open(&destination_path, Some(&session_dir), cwd_override).map_err(CallbackError::from)?;
-        assert_session_cwd_exists(&session_manager, &self.cwd())?;
+        if let Err(error) = assert_session_cwd_exists(&session_manager, &self.cwd()) {
+            remove_failed_import_copy(&resolved, &destination_path, &resolved_destination)?;
+            return Err(error);
+        }
         let cwd = session_manager.get_cwd().to_owned();
         self.teardown_current(
             SessionShutdownReason::Resume,
@@ -1247,6 +1250,27 @@ fn copy_imported_session(source: &JsString, destination: &JsString) -> Result<()
         .map_err(copy_error)?;
     file.write_all(&content).map_err(copy_error)?;
     file.set_permissions(permissions).map_err(copy_error)
+}
+
+fn remove_failed_import_copy(
+    source_path: &JsString,
+    destination_path: &JsString,
+    resolved_destination: &JsString,
+) -> Result<(), CallbackError> {
+    if resolved_destination == source_path {
+        return Ok(());
+    }
+    match fs::remove_file(encode_node_utf8(destination_path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            let record = pi_js_compat::node_fs::node_fs_error_record(&error, "unlink", destination_path);
+            Err(
+                CallbackError::from(pi_js_compat::node_error::NativeNodeError::from(record))
+                    .with_original(Arc::new(error)),
+            )
+        }
+    }
 }
 
 #[cfg(unix)]
