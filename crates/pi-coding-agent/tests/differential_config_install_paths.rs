@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 
 use pi_coding_agent::config::{self, InstallContext};
@@ -57,11 +58,10 @@ fn install_paths_preserve_posix_cwd_and_entrypoint_semantics() {
         std::fs::create_dir_all(&package).unwrap();
         std::fs::create_dir_all(&managed).unwrap();
         let tool = temp.path().join("manager");
-        std::fs::write(
+        executable_script::write_executable_script(
             &tool,
-            format!("#!/bin/sh\n/bin/printf '%s\\n' '{}'\n", managed.display()),
-        )
-        .unwrap();
+            &format!("#!/bin/sh\n/bin/printf '%s\\n' '{}'\n", managed.display()),
+        );
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
         let source_cwd = managed.join("source-cwd");
         let native_cwd = managed.join("native-cwd");
@@ -171,5 +171,7 @@ fn install_path_child() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

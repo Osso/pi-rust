@@ -2042,6 +2042,8 @@ async fn late_tools_refresh_the_real_session_without_reactivating_disabled_tools
 use crate::shared_scripted_registry as scripted_registry;
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
 

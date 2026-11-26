@@ -1,3 +1,4 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 
 use pi_coding_agent::modes::rpc::{RpcClient, RpcClientOptions, RpcCommandBody, RpcExtensionUiResponse};
@@ -416,7 +417,10 @@ async fn rpc_client_honors_the_runtime_executable_and_argument_order() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runtime.py");
-    std::fs::write(&path, "#!/usr/bin/python3\nimport json,sys,os\nfor line in sys.stdin:\n c=json.loads(line)\n print(json.dumps({'id':c['id'],'type':'response','command':c['type'],'success':True,'data':{'argv':sys.argv[1:],'env':os.environ['PI_RPC_TOKEN']}}),flush=True)\n").unwrap();
+    executable_script::write_executable_script(
+        &path,
+        "#!/usr/bin/python3\nimport json,sys,os\nfor line in sys.stdin:\n c=json.loads(line)\n print(json.dumps({'id':c['id'],'type':'response','command':c['type'],'success':True,'data':{'argv':sys.argv[1:],'env':os.environ['PI_RPC_TOKEN']}}),flush=True)\n",
+    );
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     let client = RpcClient::new(RpcClientOptions {
         executable_path: Some(path.to_str().unwrap().into()),

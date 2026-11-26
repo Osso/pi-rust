@@ -953,17 +953,14 @@ async fn list_failure_is_reported_as_a_package_error() {
 async fn self_update_uses_global_npm_command_not_project_override() {
     let root = temp_dir("npm-scope");
     let agent = agent_dir("npm-scope");
-    use std::os::unix::fs::PermissionsExt;
     let global_npm = root.join("global-npm");
     let project_npm = root.join("project-npm");
     let package_root = root.join("npm-global/node_modules");
     for executable in [&global_npm, &project_npm] {
-        fs::write(
+        crate::shared_executable_script::write_executable_script(
             executable,
-            format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", package_root.display()),
-        )
-        .unwrap();
-        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", package_root.display()),
+        );
     }
     fs::write(
         agent.join("settings.json"),

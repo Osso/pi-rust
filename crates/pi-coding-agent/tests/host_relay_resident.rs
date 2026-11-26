@@ -1,4 +1,5 @@
 //! Resident/client process boundaries, sandbox-owned files/processes and an executable fake SSH only.
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::host_relay_resident::*;
 use pi_coding_agent::core::runtime_process::{
@@ -56,8 +57,8 @@ impl Fixture {
             )
             .unwrap();
         }
-        fs::write(
-            temp.path().join("ssh"),
+        executable_script::write_executable_script(
+            &temp.path().join("ssh"),
             r#"#!/usr/bin/python3
 import json, os, sys
 from pathlib import Path
@@ -77,9 +78,7 @@ for line in sys.stdin:
   print(json.dumps({'type':'ack','kind':'mailbox','id':frame['seq']}),flush=True)
  elif frame['type']=='channel': print(json.dumps({'type':'ack','kind':'channel','id':frame['originId']}),flush=True)
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(temp.path().join("ssh"), fs::Permissions::from_mode(0o755)).unwrap();
+        );
         Self { temp, exe, db }
     }
     fn command(&self) -> Command {

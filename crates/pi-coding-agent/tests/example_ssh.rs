@@ -1,5 +1,6 @@
 #[path = "../examples/extensions/ssh.rs"]
 mod example;
+use crate::shared_executable_script as executable_script;
 use crate::shared_extensions as support;
 use crate::shared_oracle as oracle;
 use crate::shared_tui_virtual_terminal as virtual_terminal;
@@ -249,7 +250,6 @@ fn snapshot(cwd: &Path, remote: &Path) -> Value {
 #[tokio::test]
 async fn ssh_fixture_remote_matches_pinned_example() {
     if std::env::var_os("SSH_FIXTURE_CHILD").is_none() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let bin = temp.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -262,8 +262,7 @@ async fn ssh_fixture_remote_matches_pinned_example() {
                 .expect(program);
             std::os::unix::fs::symlink(executable, bin.join(program)).unwrap();
         }
-        std::fs::write(bin.join("ssh"), include_str!("support/fake-ssh.py")).unwrap();
-        std::fs::set_permissions(bin.join("ssh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable_script::write_executable_script(&bin.join("ssh"), include_str!("support/fake-ssh.py"));
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "ssh_fixture_remote_matches_pinned_example", "--nocapture"])
             .env("SSH_FIXTURE_CHILD", "1")
@@ -405,6 +404,8 @@ async fn ssh_fixture_remote_matches_pinned_example() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
 #[path = "support/oracle.rs"]

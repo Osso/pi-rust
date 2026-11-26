@@ -119,18 +119,13 @@ fn error_message(error: &std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
     use tempfile::TempDir;
 
     use super::*;
 
     fn write_script(directory: &Path, body: &str) -> String {
         let path = directory.join("fake-claude-memory");
-        fs::write(&path, body).unwrap();
-        let mut permissions = fs::metadata(&path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&path, permissions).unwrap();
+        crate::executable_script::write_executable_script(&path, body);
         path.to_string_lossy().into_owned()
     }
 

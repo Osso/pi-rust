@@ -1,13 +1,12 @@
 #[path = "env_probe.rs"]
 mod manual_env_probe;
+use crate::shared_executable_script as executable_script;
 
 #[test]
 fn oauth_callback_server_manual_input_lifetime_matches_frozen() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let launcher = temp.path().join("xdg-open");
-    std::fs::write(&launcher, "#!/usr/bin/python3\nimport sys\nsys.exit(0)\n").unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(&launcher, "#!/usr/bin/python3\nimport sys\nsys.exit(0)\n");
     let path = format!("{}:{}", temp.path().display(), std::env::var("PATH").unwrap());
     manual_env_probe::run_probe(
         "modes::interactive::interactive_mode::ui_tests::oauth_manual_code_probe",

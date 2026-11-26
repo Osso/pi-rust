@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared_executable_script as executable_script;
 #[path = "auth_refresh_provider.rs"]
 mod auth_refresh_provider;
 use std::time::Duration;
@@ -9,21 +10,17 @@ mod oracle {
 fn configure_systemctl_stub(root: &std::path::Path, command: &mut std::process::Command) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
         let bin = root.join("private-systemctl-bin");
         std::fs::create_dir_all(&bin).unwrap();
         let executable = bin.join("systemctl");
         let marker = root.join("systemctl-arguments.txt");
-        std::fs::write(
+        executable_script::write_executable_script(
             &executable,
             r#"#!/bin/sh
 printf '%s' "$*" > "$PI_TEST_SYSTEMCTL_ARGUMENTS"
 exit 0
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         command.env("PATH", &bin).env("PI_TEST_SYSTEMCTL_ARGUMENTS", &marker);
         Some(marker)
     }

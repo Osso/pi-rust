@@ -1,3 +1,5 @@
+#[path = "support/executable_script.rs"]
+mod executable_script;
 #[path = "../../pi-ai/tests/support/oracle.rs"]
 mod oracle;
 use pi_agent_core::harness::env::{NodeExecutionEnv, NodeExecutionEnvOptions};
@@ -74,7 +76,10 @@ fn legacy_wsl_path_transport_is_not_excluded_on_posix() {
             let root = tempfile::tempdir().unwrap();
             let executable = root.path().join(shell);
             std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
-            std::fs::write(&executable, format!("#!/bin/sh\nprintf '<%s>\\n' \"$@\"\n{tail}\n")).unwrap();
+            executable_script::write_executable_script(
+                &executable,
+                &format!("#!/bin/sh\nprintf '<%s>\\n' \"$@\"\n{tail}\n"),
+            );
             std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
             let input = json!({"kind":"legacy-wsl","root":root.path(),"shellPath":shell,"shell":shell,"command":command,"timeout":timeout});
             let expected: JsValue = oracle.request(&input);

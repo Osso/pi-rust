@@ -968,14 +968,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn git_query_timeout_kills_the_child_and_reports_etimedout() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("temporary directory");
         let program = directory.path().join("git");
-        std::fs::write(&program, "#!/bin/sh\nexec sleep 10\n").expect("timeout script");
-        let mut permissions = std::fs::metadata(&program).expect("script metadata").permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&program, permissions).expect("executable script");
+        crate::executable_script::write_executable_script(&program, "#!/bin/sh\nexec sleep 10\n");
 
         let started = StdInstant::now();
         let result = run_git_program(directory.path(), &program);

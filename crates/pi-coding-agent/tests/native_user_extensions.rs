@@ -1,3 +1,4 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_extensions as support;
 use pi_coding_agent::core::extensions::*;
 use pi_js_compat::js_json::JsString;
@@ -13,7 +14,6 @@ struct RegexFixture {
 
 impl RegexFixture {
     async fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(temp.path().join("extensions")).unwrap();
         std::fs::create_dir_all(temp.path().join("target/release")).unwrap();
@@ -21,7 +21,9 @@ impl RegexFixture {
         std::fs::write(temp.path().join("extensions/regex-replace.ts"), "").unwrap();
         std::fs::write(temp.path().join("scenario.json"), "{}").unwrap();
         let binary = temp.path().join("target/release/regex-replace-json");
-        std::fs::write(&binary, r#"#!/usr/bin/python3
+        executable_script::write_executable_script(
+            &binary,
+            r#"#!/usr/bin/python3
 import json, os, pathlib, sys, time
 root = pathlib.Path(__file__).resolve().parents[2]
 request = json.loads(pathlib.Path(sys.argv[1]).read_text())
@@ -47,8 +49,8 @@ if request['action'] == 'apply':
 paths = [str(root / name) for name in ['z.txt', 'a.txt', 'z.txt']]
 changes = [{'absolutePath': path, 'path': pathlib.Path(path).name, 'originalHash': 'original', 'replacements': 1, 'diff': scenario.get('diff', '-old\n+new'), 'lineChanges': []} for path in paths]
 print(json.dumps({'dryRun': request['action'] == 'plan', 'planHash': 'plan-123', 'matchedFiles': 2, 'totalReplacements': 3, 'filesModified': 2, 'changes': changes}))
-"#).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+"#,
+        );
         let cwd = temp.path().to_str().unwrap();
         let mut registry = ExtensionRegistry::new();
         pi_coding_agent_extensions::native_user_extensions::register(&mut registry);

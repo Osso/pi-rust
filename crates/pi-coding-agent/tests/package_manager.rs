@@ -1330,7 +1330,12 @@ fn missing_npm_binary_reports_the_node_spawn_error_text() {
 fn non_executable_npm_binary_reports_the_node_spawn_error_text() {
     let fixture = Fixture::new();
     let binary = fixture.temp.path().join("npm");
-    fs::write(&binary, "#!/bin/sh\nexit 0\n").unwrap();
+    executable_script::write_executable_script(&binary, "#!/bin/sh\nexit 0\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o644)).unwrap();
+    }
     let settings = FakeSettings::new(Default::default(), Default::default(), false)
         .with_npm_command(vec![binary.to_string_lossy().into_owned().into()]);
     let manager = fixture.manager(settings);

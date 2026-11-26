@@ -595,8 +595,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn github_reader_uses_the_session_directory_and_exact_arguments() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("temporary GitHub executable");
         let repository = tempfile::tempdir().expect("temporary repository");
         let arguments = directory.path().join("arguments");
@@ -607,12 +605,7 @@ mod tests {
             response
         );
         let executable = directory.path().join("github");
-        std::fs::write(&executable, script).expect("write fake GitHub command");
-        let mut permissions = std::fs::metadata(&executable)
-            .expect("fake command metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&executable, permissions).expect("make fake command executable");
+        crate::executable_script::write_executable_script(&executable, &script);
         let reader =
             GithubCliPullRequestReader::with_limits(executable.into_os_string(), GITHUB_TIMEOUT, MAX_OUTPUT_BYTES);
 
@@ -636,8 +629,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn github_reader_stops_commands_on_timeout_and_output_limit() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("temporary GitHub executable");
         let executable = directory.path().join("github");
         let cwd = directory.path().to_str().expect("UTF-8 repository path");
@@ -645,12 +636,7 @@ mod tests {
             ("while :; do :; done\n", Duration::from_millis(25), MAX_OUTPUT_BYTES),
             ("printf '123456789\\n'\n", GITHUB_TIMEOUT, 8),
         ] {
-            std::fs::write(&executable, format!("#!/bin/sh\n{body}")).expect("write fake GitHub command");
-            let mut permissions = std::fs::metadata(&executable)
-                .expect("fake command metadata")
-                .permissions();
-            permissions.set_mode(0o755);
-            std::fs::set_permissions(&executable, permissions).expect("make fake command executable");
+            crate::executable_script::write_executable_script(&executable, &format!("#!/bin/sh\n{body}"));
             let reader =
                 GithubCliPullRequestReader::with_limits(executable.clone().into_os_string(), timeout, max_output);
             let result = reader.read(cwd.into(), "main".into()).await;

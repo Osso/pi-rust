@@ -6,7 +6,6 @@ use pi_ai::types::{
     UserRole,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
-use std::os::unix::fs::PermissionsExt;
 
 pub(super) async fn setup() -> (
     tempfile::TempDir,
@@ -15,8 +14,7 @@ pub(super) async fn setup() -> (
 ) {
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("claude");
-    std::fs::write(&executable, include_str!("fixtures/claude.py")).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_script::write_executable_script(&executable, include_str!("fixtures/claude.py"));
     std::fs::create_dir(dir.path().join(".pi")).unwrap();
     std::fs::write(dir.path().join(".pi/claude-bridge.json"), serde_json::to_string(&serde_json::json!({"startupNoticeShown":"2026-10-25", "provider":{"pathToClaudeCodeExecutable":executable}})).unwrap()).unwrap();
     let mut registry = ExtensionRegistry::new();
@@ -382,8 +380,7 @@ async fn claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config()
     let alternate_fixture = format!(
         "{shebang}\nwith open('.fixture-selected-executable', 'a', encoding='ascii') as marker:\n    marker.write('alternate\\n')\n{body}"
     );
-    std::fs::write(&alternate, alternate_fixture).unwrap();
-    std::fs::set_permissions(&alternate, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_script::write_executable_script(&alternate, &alternate_fixture);
     std::fs::write(
         project_config_dir.join("claude-bridge.json"),
         serde_json::to_string(&serde_json::json!({
@@ -534,7 +531,7 @@ async fn claude_bridge_short_unowned_caller_preserves_the_longer_native_session(
         .await
         .unwrap();
     assert_eq!(short.stop_reason, StopReason::Stop, "{:?}", short.error_message);
-    std::fs::write(dir.path().join("claude"), script).unwrap();
+    crate::executable_script::write_executable_script(&dir.path().join("claude"), script);
     history.messages.extend(context("assert-preserved-native").messages);
     let resumed = bridge
         .stream(model(&config), history, Some(opts))

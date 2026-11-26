@@ -1,5 +1,6 @@
 #[path = "support/env_probe.rs"]
 mod env_probe;
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use pi_coding_agent::modes::interactive::components::login_dialog::LoginDialogComponent;
 use pi_js_compat::js_json::JsString;
@@ -26,11 +27,12 @@ fn describe_reason(reason: Option<pi_js_compat::abort::AbortReason>) -> Value {
 
 #[test]
 fn login_prompt_lifetimes_and_empty_optionals_match_frozen() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = tempfile::tempdir().unwrap();
     let launcher = fixture.path().join("xdg-open");
-    std::fs::write(&launcher, "#!/usr/bin/python3\nimport json, os, sys\nwith open(os.environ['PI_LOGIN_BROWSER_LOG'], 'a') as output:\n    output.write(json.dumps(sys.argv[1:]) + '\\n')\n").unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &launcher,
+        "#!/usr/bin/python3\nimport json, os, sys\nwith open(os.environ['PI_LOGIN_BROWSER_LOG'], 'a') as output:\n    output.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+    );
     let log = fixture.path().join("browser.jsonl");
     let path = format!("{}:{}", fixture.path().display(), std::env::var("PATH").unwrap());
     env_probe::run_probe(
@@ -171,5 +173,7 @@ fn login_lifecycle_probe() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

@@ -2,6 +2,7 @@
 //! binary: the pinned TypeScript `PyrunRunnerClient` and the Rust client run
 //! identical inputs and must return identical result JSON.
 
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 
 use pi_coding_agent::bundled_extensions::pyrun::runner::{
@@ -39,11 +40,10 @@ fn missing_broken_and_nonexecutable_runners_fail_instead_of_skipping() {
     let runner = directory.path().join("pyrun-jsonl");
     for mode in ["missing", "broken", "nonexecutable"] {
         if mode != "missing" {
-            std::fs::write(
+            executable_script::write_executable_script(
                 &runner,
                 "#!/usr/bin/python3\nimport sys\nsys.stderr.write('entropy probe failure')\nsys.exit(42)\n",
-            )
-            .unwrap();
+            );
             let permissions = if mode == "broken" { 0o755 } else { 0o644 };
             std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(permissions)).unwrap();
         }
@@ -117,5 +117,7 @@ async fn matches_typescript_runner_results_against_real_pyrun_jsonl() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

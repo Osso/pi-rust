@@ -1,5 +1,6 @@
 #[path = "support/env_probe.rs"]
 mod env_probe;
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use pi_coding_agent::{
     core::{
@@ -18,11 +19,12 @@ use std::{cell::RefCell, path::Path, rc::Rc, time::Instant};
 
 #[test]
 fn selector_mutations_match_real_files_and_control_database() {
-    use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().unwrap();
     let trash = bin.path().join("trash");
-    std::fs::write(&trash,"#!/usr/bin/python3\nimport os,sys\nfor path in sys.argv[2:]:\n if os.path.isfile(path): os.unlink(path)\nif any(os.path.isdir(path) for path in sys.argv[2:]):\n print('blocked directory',file=sys.stderr)\n sys.exit(1)\n").unwrap();
-    std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &trash,
+        "#!/usr/bin/python3\nimport os,sys\nfor path in sys.argv[2:]:\n if os.path.isfile(path): os.unlink(path)\nif any(os.path.isdir(path) for path in sys.argv[2:]):\n print('blocked directory',file=sys.stderr)\n sys.exit(1)\n",
+    );
     let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
     env_probe::run_probe(
         "mutation_probe",
@@ -249,5 +251,7 @@ async fn mutation_probe() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;

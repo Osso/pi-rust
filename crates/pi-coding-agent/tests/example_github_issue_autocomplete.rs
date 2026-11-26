@@ -3,9 +3,10 @@ mod example;
 use crate::shared_extensions as extension_support;
 #[path = "support/extension_examples_b.rs"]
 mod harness;
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use serde_json::json;
-use std::{os::unix::fs::PermissionsExt, sync::Arc};
+use std::sync::Arc;
 
 #[tokio::test]
 async fn fixture_requests_cache_errors_and_completions_match() {
@@ -14,8 +15,10 @@ async fn fixture_requests_cache_errors_and_completions_match() {
     let bin = temp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let gh = bin.join("gh");
-    std::fs::write(&gh, "#!/usr/bin/python3\nimport json,sys,pathlib\np=pathlib.Path.cwd()\nwith (p/'requests').open('a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\nx=json.loads((p/'response').read_text())\nprint(x['stdout'],end='')\nprint(x['stderr'],end='',file=sys.stderr)\nsys.exit(x['code'])\n").unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable_script::write_executable_script(
+        &gh,
+        "#!/usr/bin/python3\nimport json,sys,pathlib\np=pathlib.Path.cwd()\nwith (p/'requests').open('a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\nx=json.loads((p/'response').read_text())\nprint(x['stdout'],end='')\nprint(x['stderr'],end='',file=sys.stderr)\nsys.exit(x['code'])\n",
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     pi_js_compat::process_env::set("PATH", &path);
     assert!(
@@ -103,6 +106,8 @@ async fn fixture_requests_cache_errors_and_completions_match() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
 #[path = "support/oracle.rs"]

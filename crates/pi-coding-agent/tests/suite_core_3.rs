@@ -122,6 +122,8 @@ pub mod supervisor_mail;
 // Shared support is compiled once per integration target.
 #[path = "../../pi-ai/tests/support/oracle.rs"]
 pub mod shared_ai_oracle;
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/image_fixtures.rs"]
 pub mod shared_image_fixtures;
 #[path = "support/oracle.rs"]

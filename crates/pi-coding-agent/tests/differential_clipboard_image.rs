@@ -1,7 +1,7 @@
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use pi_coding_agent::utils::clipboard_image::{ClipboardEnvironment, read_clipboard_image};
@@ -332,11 +332,11 @@ async fn frozen_clipboard_image_module_matrix() {
             )
             .unwrap();
         }
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clipboard_image_tool.py");
         for tool in ["wl-paste", "xclip", "wslpath", "powershell.exe"] {
-            let path = bin.join(tool);
-            std::fs::copy(&fixture, &path).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            executable_script::write_executable_script(
+                &bin.join(tool),
+                include_str!("fixtures/clipboard_image_tool.py"),
+            );
         }
         let request = json!({"bin":bin,"temporary":image_root,"env":environment,"platform":config["platform"].as_str().unwrap_or("linux")});
         std::fs::write(root.join("request.json"), serde_json::to_vec(&request).unwrap()).unwrap();
@@ -460,5 +460,7 @@ fn clipboard_image_helpers_match_frozen_js_whitespace_and_truthiness() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/executable_script.rs"]
+pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
