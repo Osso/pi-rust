@@ -28,11 +28,12 @@ The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings 
 | `createGoalReviewEvidenceController`: latest 20 user messages, blocking answers, open nonblocking questions, mailbox answers, durable events and prefix consumption | `goal_review_evidence::*` | frozen `goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption`; [evidence map](goal-review-evidence.md) |
 | `withSupervisorReviewStatus`, resident review | `supervisor_review::*` | wrapper returns an `error` decision on review failure (traceability note: resident client is shared with `supervisor::client`) |
 | `parseGoalArgs` command dispatch, set/view/pause/resume/clear | `index::handle_goal_command` | command tests |
-| `GoalWorkStarter`: one outstanding FollowUp prompt, agent-start clearing, agent-end handoff window, shutdown clearing | `goal_work::GoalWorkStarter` | `goal_work_sends_one_pending_prompt_until_agent_start`; mission handoff tests |
+| `GoalWorkStarter`: one outstanding FollowUp prompt, agent-start clearing, agent-end handoff window, shutdown clearing | `goal_work::GoalWorkStarter` | `goal_work_sends_one_pending_prompt_until_agent_start`; mission handoff tests; exact pinned continuation text |
 | `registerMissionCommand` and mission set/view/pause/resume/clear, latest-history restoration, and goal handoff | `mission::MissionController` | mission lifecycle tests; `mission_history_custom_entries_match_frozen_source`; compacted/reopened restore tests |
 | Continuous mission completion | `index::apply_completion_decision`, `run_complete_goal_action` | model completion rejection and Supervisor-completion continuation tests |
 | `manageGoal` set/pause/resume/complete/clear/status | `index::manage_goal` | tool tests |
 | Supervisor decision handling (idle + completion) | `index::apply_goal_idle_decision`, `apply_completion_decision` | agent-end, completion, and wait tests |
+| Completion pause lifecycle: return `details.completionPaused`, clear an earlier completion wait, skip `agent_end` review only for the same paused goal, and clear the marker on the next `before_agent_start` | `index::register_manage_goal`, `register_agent_goal_handlers`, `GoalExtensionRuntime::completion_paused_goals` | `completion_pause_clears_prior_wait_and_suppresses_stale_review`; `completion_pause_does_not_suppress_review_for_a_replacement_goal` |
 | Evidence scheduling, completion scheduling, empty-response retry, error-status settlement | `completion_scheduling`, `empty_response_scheduling`, `error_status_scheduling`, `goal_scheduling` | 52-test focused goal suite; `idle_review_with_wait_schedules_a_fifty_five_minute_review_status`; non-stale timer errors reach the process-level uncaught handler ([throw-audit](throw-audit.md)) |
 | Session start/fork inheritance, shutdown, input/tool-result/mailbox evidence, agent start/end, before-agent-start injection | `index::register_*` | `session_start_restores_running_goal_and_requests_continuation`, mission restore/handoff tests, `injects_the_running_objective_into_the_system_prompt` |
 | Supervisor status/message renderers, instruction wrapper, countdown formatting | `rendering::*` | module tests `wraps_and_unwraps_supervisor_instructions`, `formats_review_countdown`; `supervisor_message_renderer_does_not_insert_a_blank_line` |
@@ -43,6 +44,8 @@ The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings 
 ## Re-pin at `e731bb033`
 
 `deduplicateCurrentGoalScope` now removes only later whole-clause copies of the current objective. A matching substring inside a longer clause stays intact, and the final reviewed objective is trimmed even when no whole-clause match exists. The Rust port uses `JsString` unit offsets for the same UTF-16 boundary checks. The behavior test includes the pinned regression: `Fix login; Fix login timeout in Firefox` must remain unchanged when the current objective is `Fix login`.
+
+The generic continuation now uses the shared pinned `GENERIC_GOAL_CONTINUATION` text, including the `ask_questions` and plain-text blocker instruction. The constant is public so the interactive follow-up preview can classify the updated message in its owning crate. Goal tests assert the exact continuation delivered as a FollowUp.
 
 ## Supporting core changes
 

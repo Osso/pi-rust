@@ -23,6 +23,7 @@ use pi_coding_agent::bundled_extensions::goal::goal_turn::{
 use pi_coding_agent::bundled_extensions::goal::goal_types::{
     Goal, GoalExtensionOptions, GoalReviewInput, GoalSupervisorResponse, GoalSupervisorReview,
 };
+use pi_coding_agent::bundled_extensions::goal::goal_work::GENERIC_GOAL_CONTINUATION;
 use pi_coding_agent::bundled_extensions::goal::install_goal_extension;
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
@@ -80,6 +81,7 @@ struct Harness {
     session: SharedSessionManager,
     records: Arc<Mutex<Records>>,
     review_payloads: Arc<Mutex<Vec<(String, Value)>>>,
+    review_decision: Arc<Mutex<GoalSupervisorResponse>>,
     idle: Arc<AtomicBool>,
     pending: Arc<AtomicBool>,
     active_agents: Arc<Mutex<f64>>,
@@ -197,13 +199,14 @@ async fn harness_with_session(
     let pending = Arc::new(AtomicBool::new(false));
     let active_agents = Arc::new(Mutex::new(0.0));
     let review_payloads_for_review = Arc::clone(&review_payloads);
-    let default_decision = Arc::new(Mutex::new(default_decision));
+    let review_decision = Arc::new(Mutex::new(default_decision));
+    let decision_for_review = Arc::clone(&review_decision);
     let review_goal: GoalSupervisorReview = Arc::new(move |input: GoalReviewInput| {
         review_payloads_for_review
             .lock()
             .unwrap()
             .push((input.kind.as_str().to_owned(), Value::Object(input.payload.clone())));
-        let decision = default_decision.lock().unwrap().clone();
+        let decision = decision_for_review.lock().unwrap().clone();
         Box::pin(async move { Ok(decision) })
             as pi_coding_agent::core::extensions::types::BoxFuture<
                 'static,
@@ -311,6 +314,7 @@ async fn harness_with_session(
         session,
         records,
         review_payloads,
+        review_decision,
         idle,
         pending,
         active_agents,
@@ -629,6 +633,10 @@ async fn registers_manage_goal_and_goal_command_without_budget_fields() {
 
 #[tokio::test]
 async fn goal_continuation_prompt_uses_follow_up_delivery() {
+    assert_eq!(
+        GENERIC_GOAL_CONTINUATION,
+        "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
+    );
     let harness = harness(
         "goal-follow-up-delivery",
         GoalSupervisorResponse::Continue {
@@ -668,7 +676,9 @@ async fn sets_goal_from_command_and_continues_when_idle() {
     assert_eq!(
         records.user_messages,
         vec![UserMessageContent::Text(
-            "Continue working toward the active goal.".to_owned().into()
+            "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
+                .to_owned()
+                .into()
         )]
     );
     assert_eq!(
@@ -708,7 +718,9 @@ async fn mission_command_persists_a_continuous_goal_and_starts_work_once() {
     assert_eq!(
         records.user_messages,
         vec![UserMessageContent::Text(
-            "Continue working toward the active goal.".to_owned().into()
+            "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
+                .to_owned()
+                .into()
         )]
     );
     assert_eq!(records.user_message_deliveries, [Some(UserMessageDelivery::FollowUp)]);
@@ -1388,6 +1400,82 @@ async fn completion_requires_a_report_and_marks_the_goal_complete() {
     let goal = harness.stored_goal().unwrap();
     assert!(goal.completed_at.is_some());
     assert_eq!(goal.completion_reason.clone(), Some(JsString::from("tests pass")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn completion_pause_clears_prior_wait_and_suppresses_stale_review() {
+    let harness = harness(
+        "completion-pause-clears-wait",
+        GoalSupervisorResponse::Wait {
+            display_id: None,
+            reason: "child still running".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Verify the release").await;
+    harness.records.lock().unwrap().user_messages.clear();
+    let first = harness
+        .run_tool(json!({"action": "complete", "completionReport": "Tests passed."}))
+        .await;
+    assert_eq!(text_of(&first), "Goal remains active: child still running");
+
+    *harness.review_decision.lock().unwrap() = GoalSupervisorResponse::Pause {
+        display_id: None,
+        reason: "The user must approve deployment.".into(),
+    };
+    let paused = harness
+        .run_tool(json!({"action": "complete", "completionReport": "Approval is pending."}))
+        .await;
+    assert_eq!(
+        text_of(&paused),
+        "Goal remains active: The user must approve deployment."
+    );
+    assert_eq!(paused.details, Some(json!({"completionPaused": true})));
+
+    *harness.review_decision.lock().unwrap() = GoalSupervisorResponse::Continue {
+        display_id: None,
+        instructions: "Continue.".into(),
+        reason: "stale completion wait".into(),
+    };
+    harness.run_agent_end(vec![assistant_message("waiting", "stop")]).await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
+
+    tokio::time::advance(std::time::Duration::from_secs(55 * 60)).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
+    assert!(harness.records.lock().unwrap().user_messages.is_empty());
+}
+
+#[tokio::test]
+async fn completion_pause_does_not_suppress_review_for_a_replacement_goal() {
+    let harness = harness(
+        "completion-pause-replacement",
+        GoalSupervisorResponse::Pause {
+            display_id: None,
+            reason: "The user must approve deployment.".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Deploy the release").await;
+    harness.run_agent_start().await;
+    harness
+        .run_tool(json!({"action": "complete", "completionReport": "Ready to deploy."}))
+        .await;
+    harness.run_command("set Run the standalone tests").await;
+    harness.idle.store(true, Ordering::SeqCst);
+
+    harness
+        .run_agent_end(vec![assistant_message("tests finished", "stop")])
+        .await;
+
+    let payloads = harness.review_payloads.lock().unwrap();
+    assert_eq!(payloads.len(), 2);
+    assert_eq!(payloads[0].0, "goal_completion_review");
+    assert_eq!(payloads[0].1["objective"], json!("Deploy the release"));
+    assert_eq!(payloads[1].0, "goal_idle_review");
+    assert_eq!(payloads[1].1["objective"], json!("Run the standalone tests"));
 }
 
 #[tokio::test]
