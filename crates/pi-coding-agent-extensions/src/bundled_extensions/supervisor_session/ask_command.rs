@@ -351,7 +351,7 @@ fn user_question_mailbox_message(message_id: &JsString, body: &JsString, created
 }
 
 fn handler_error_message(error: HandlerError) -> JsString {
-    JsString::from(error.message)
+    error.message
 }
 
 fn control_db_error_message(error: impl std::fmt::Display) -> JsString {
