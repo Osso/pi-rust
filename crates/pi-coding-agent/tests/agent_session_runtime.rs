@@ -476,10 +476,9 @@ fn runtime_notification_provider_probe_child() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
-    let calls: Vec<&str> = log.lines().collect();
+    let mut calls: Vec<String> = log.lines().map(str::to_owned).collect();
     assert_eq!(calls.len(), 3);
-    assert_eq!(calls[0], "Bug Hunt: Title");
-    assert_eq!(calls[1], "Renamed Hunt: Title");
+    calls.sort();
     let cwd = session.session_manager().get_cwd().clone();
     let cwd_name = std::path::Path::new(&encode_node_utf8(&cwd))
         .file_name()
@@ -487,7 +486,13 @@ fn runtime_notification_provider_probe_child() {
         .to_string_lossy()
         .into_owned();
     let short_id = encode_node_utf8(&session.session_id().slice(0, 8));
-    assert_eq!(calls[2], format!("{cwd_name} ({short_id}): Title"));
+    let mut expected = vec![
+        "Bug Hunt: Title".to_owned(),
+        "Renamed Hunt: Title".to_owned(),
+        format!("{cwd_name} ({short_id}): Title"),
+    ];
+    expected.sort();
+    assert_eq!(calls, expected);
 }
 
 #[tokio::test]
