@@ -92,8 +92,7 @@ mod hello_example;
 
 #[path = "support/env_probe.rs"]
 mod env_probe;
-#[path = "support/executable_script.rs"]
-mod executable_script;
+use crate::shared_executable_script as executable_script;
 #[path = "support/runtime_callback_failures.rs"]
 mod runtime_callback_failures;
 #[path = "support/runtime_initial_event.rs"]
