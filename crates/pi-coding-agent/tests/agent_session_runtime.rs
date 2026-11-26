@@ -1335,11 +1335,19 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
         .await
         .expect("follow-up queues during the initial request");
     release_request.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while observed_contexts.lock().unwrap().len() < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("relocated turn and follow-up provider requests start");
     tokio::time::timeout(std::time::Duration::from_secs(5), prompt_task)
         .await
         .expect("relocated turn and follow-up finish")
         .expect("prompt task joins")
         .expect("prompt succeeds");
+    assert_eq!(harness.runtime.cwd(), JsString::from(target_cwd.display().to_string()));
 
     let observed_contexts = observed_contexts.lock().unwrap();
     assert_eq!(observed_contexts.len(), 3, "initial, relocated, and follow-up requests");
