@@ -26,7 +26,7 @@ struct TemporaryMailboxListenerSnapshot {
 }
 
 fn read_temporary_mailbox_listener_rows(path: &JsString) -> Vec<TemporaryMailboxListenerSnapshot> {
-    with_control_db(path.clone(), |db| {
+    with_control_db(path, |db| {
         let mut statement = db.prepare(
             "SELECT recipient_session_id AS sessionId, recipient_agent_id_key AS agentIdKey, pid, runtime_instance_id AS runtimeInstanceId, session_path AS sessionPath, session_path_asserted_at AS sessionPathAssertedAt, updated_at AS updatedAt FROM runtime_mailbox_listeners ORDER BY recipient_agent_id_key ASC",
         )?;
@@ -261,11 +261,11 @@ fn temporary_runtime_mailbox_waiters_match_frozen_agent_scope_and_cleanup_identi
     assert_eq!(source_response["output"][0]["ok"], json!(true), "{source_response:?}");
     let source_value = &source_response["output"][0]["value"];
     let source_before: Vec<TemporaryMailboxListenerSnapshot> =
-        js_json::from_value(&source_value["before"]).expect("source listener rows");
+        serde_json::from_value(source_value["before"].clone()).expect("source listener rows");
     let source_after_first: Vec<TemporaryMailboxListenerSnapshot> =
-        js_json::from_value(&source_value["afterFirst"]).expect("source rows after first cleanup");
+        serde_json::from_value(source_value["afterFirst"].clone()).expect("source rows after first cleanup");
     let source_after_second: Vec<TemporaryMailboxListenerSnapshot> =
-        js_json::from_value(&source_value["afterSecond"]).expect("source rows after replacement cleanup");
+        serde_json::from_value(source_value["afterSecond"].clone()).expect("source rows after replacement cleanup");
 
     let unregister_first = register_temporary_runtime_mailbox_waiter(&native_db, &first).unwrap();
     let unregister_second = register_temporary_runtime_mailbox_waiter(&native_db, &second).unwrap();
@@ -275,11 +275,7 @@ fn temporary_runtime_mailbox_waiters_match_frozen_agent_scope_and_cleanup_identi
     assert_eq!(duplicate.kind(), ControlDbErrorKind::General);
     assert_eq!(
         duplicate.message().to_utf8().unwrap(),
-        source_value["duplicateError"]["message"]
-            .as_string()
-            .unwrap()
-            .to_utf8()
-            .unwrap()
+        source_value["duplicateError"]["message"].as_str().unwrap()
     );
     let native_before = read_temporary_mailbox_listener_rows(&native_db);
     assert_eq!(list_runtime_mailbox_listeners(&native_db).unwrap().len(), 2);
@@ -337,7 +333,7 @@ fn temporary_runtime_mailbox_waiters_match_frozen_agent_scope_and_cleanup_identi
     assert_eq!(source_after_first[0].agent_id_key, "lookup-two");
     assert_eq!(source_after_second[0].runtime_instance_id, "replacement");
     assert_eq!(native_after_second[0].runtime_instance_id, "replacement");
-    assert_eq!(source_value["health"], JsValue::Null);
+    assert!(source_value["health"].is_null());
     assert!(read_session_health(&native_db, &session_id).unwrap().is_none());
 }
 
