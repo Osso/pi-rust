@@ -191,16 +191,29 @@ fn fake_rg(root: &std::path::Path) -> String {
         .unwrap();
     assert!(node.status.success());
     let node = String::from_utf8(node.stdout).unwrap();
-    let body = r#"if(process.argv[2]==='--version')process.exit(0);
-const fs=require('node:fs');const p=JSON.parse(process.env.PI_FAKE_RG_PROTOCOL);
-const stdout=p.stdoutBytes?Buffer.from(p.stdoutBytes):(p.stdout||'');
-const stderr=p.stderrBytes?Buffer.from(p.stderrBytes):(p.stderr||'');
-if(p.waitForStop)process.on('SIGTERM',()=>process.exit(0));
-if(p.stderrFirst)fs.writeSync(2,stderr);
-fs.writeSync(1,stdout);
-if(p.stderrAfterLimit)setTimeout(()=>{fs.writeSync(2,stderr);process.exit(p.code||0)},p.stderrDelayMs);
-else if(p.waitForStop)setTimeout(()=>process.exit(p.code||0),p.stderrDelayMs);
-else{if(!p.stderrFirst)fs.writeSync(2,stderr);process.exit(p.code||0)}
+    let body = r#"if (process.argv[2] === "--version") {
+    process.exit(0);
+}
+const fs = require("node:fs");
+const p = JSON.parse(process.env.PI_FAKE_RG_PROTOCOL);
+const stdout = p.stdoutBytes ? Buffer.from(p.stdoutBytes) : (p.stdout || "");
+const stderr = p.stderrBytes ? Buffer.from(p.stderrBytes) : (p.stderr || "");
+if (p.waitForStop) {
+    process.on("SIGTERM", () => process.exit(0));
+}
+if (p.stderrFirst) fs.writeSync(2, stderr);
+fs.writeSync(1, stdout);
+if (p.stderrAfterLimit) {
+    setTimeout(() => {
+        fs.writeSync(2, stderr);
+        process.exit(p.code || 0);
+    }, p.stderrDelayMs);
+} else if (p.waitForStop) {
+    setTimeout(() => process.exit(p.code || 0), p.stderrDelayMs);
+} else {
+    if (!p.stderrFirst) fs.writeSync(2, stderr);
+    process.exit(p.code || 0);
+}
 "#;
     executable_script::write_executable_script(&bin.join("rg"), &format!("#!{}\n{body}", node.trim()));
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
