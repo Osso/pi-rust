@@ -526,7 +526,7 @@ async fn session_argument_for_new_file_uses_resolved_startup_cwd() {
         .expect("open new session file");
 
     assert_eq!(opened.get_cwd(), &cwd);
-    assert_eq!(opened.get_session_file(), Some(session_path));
+    assert_eq!(opened.get_session_file(), Some(&session_path));
 }
 
 #[test]
