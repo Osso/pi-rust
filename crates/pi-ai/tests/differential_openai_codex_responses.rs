@@ -1154,7 +1154,23 @@ async fn current_pin_missing_cached_continuation_retries_with_full_context() {
     );
     let (second_events, second_result) = collect(stream(model(&server.url), second_context, second_options)).await;
 
-    let normalize_events = |events: &[Value]| Value::Array(events.iter().map(normalize_event).collect());
+    // The source mutates a shared start partial; Rust snapshots it before response.created.
+    let normalize_events = |events: &[Value]| {
+        Value::Array(
+            events
+                .iter()
+                .map(|event| {
+                    let mut event = normalize_event(event);
+                    if event["type"] == "start"
+                        && let Some(partial) = event.get_mut("partial").and_then(Value::as_object_mut)
+                    {
+                        partial.remove("responseId");
+                    }
+                    event
+                })
+                .collect(),
+        )
+    };
     assert_eq!(
         normalize_events(&first_events),
         normalize_events(&expected["output"]["first"]["events"].as_array().unwrap())
