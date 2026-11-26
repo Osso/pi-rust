@@ -567,10 +567,10 @@ fn build_mistral_headers(model: &Model, api_key: &JsString, options: &MistralOpt
         ("cookie".to_owned(), Some(JsString::default())),
     ]);
     let mut affinity = ProviderHeaders::new();
-    if should_use_prompt_caching(options) {
-        if let Some(session_id) = &options.stream.session_id {
-            affinity.insert("x-affinity".to_owned(), Some(session_id.clone()));
-        }
+    if should_use_prompt_caching(options)
+        && let Some(session_id) = &options.stream.session_id
+    {
+        affinity.insert("x-affinity".to_owned(), Some(session_id.clone()));
     }
     let model_headers = model.headers.as_ref().map(|headers| {
         headers
