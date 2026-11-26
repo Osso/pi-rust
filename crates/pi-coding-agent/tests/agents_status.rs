@@ -81,7 +81,7 @@ fn status_tree_and_rendering_match_frozen_for_widths_lifecycles_and_linger() {
     agents[4].error = Some(pi_js_compat::js_json::from_value(&json!({"message":"failed\nrequest"})).unwrap());
     let now = pi_js_compat::date::date_parse("2026-10-25T00:00:20.000Z");
     for values in [vec![], agents[..1].to_vec(), agents.clone(), agents[4..].to_vec()] {
-        for width in [0, 1, 8, 24, 60, 120] {
+        for width in [0, 1, 8, 24, 54, 60, 120] {
             let source = ts.request(&json!({"id":1,"agents":values,"now":now,"width":width,"colors":colors}));
             let rows: Vec<JsValue> = collect_agent_rows(&values, now)
                 .iter()

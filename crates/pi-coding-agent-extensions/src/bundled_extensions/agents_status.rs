@@ -177,7 +177,8 @@ fn render_agent_row(row: &AgentRow<'_>, columns: (usize, usize), width: usize, n
         "…",
         false,
     );
-    let activity_width = width.saturating_sub(visible_width(&left) + elapsed_width + 2);
+    // Keep one visible column between activity and elapsed time.
+    let activity_width = width.saturating_sub(visible_width(&left) + elapsed_width + 1);
     let activity = truncate_to_width_with(single_line(&describe_activity(row.agent)), activity_width, "…", false);
     let padding = width
         .saturating_sub(visible_width(&left) + visible_width(&activity) + elapsed_width)
