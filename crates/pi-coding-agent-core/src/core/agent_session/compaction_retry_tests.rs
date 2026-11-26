@@ -214,16 +214,22 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
             .iter()
             .any(|(reason, will_retry, aborted)| reason == "overflow" && *will_retry && !*aborted)
     );
-    assert!(session.messages().iter().any(|message| matches!(
-        message,
-        AgentMessage::Assistant(assistant)
-            if assistant.content.iter().any(|content| matches!(
-                content,
-                pi_ai::types::AssistantContent::Text(text) if text.text == RETRY_ANSWER
-            ))
-    )));
-    assert_eq!(faux.state().lock().expect("provider state").call_count, 4);
-    assert_eq!(faux.get_pending_response_count(), 0);
+    let provider_calls = faux.state().lock().expect("provider state").call_count;
+    let pending_responses = faux.get_pending_response_count();
+    let messages = session.messages();
+    assert_eq!(provider_calls, 4);
+    assert_eq!(pending_responses, 0);
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            AgentMessage::Assistant(assistant)
+                if assistant.content.iter().any(|content| matches!(
+                    content,
+                    pi_ai::types::AssistantContent::Text(text) if text.text == RETRY_ANSWER
+                ))
+        )),
+        "provider_calls={provider_calls}, pending_responses={pending_responses}, messages={messages:?}"
+    );
     assert_eq!(
         session
             .session_manager()
