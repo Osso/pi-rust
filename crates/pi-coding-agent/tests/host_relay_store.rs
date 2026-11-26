@@ -695,7 +695,14 @@ fn inspection_names_request_returns_names_only_system_reply() {
         "messageCount":0,
         "firstMessage":""
     });
-    call(&mut ts, "db", "writeSessionMetadata", json!([frozen_path, metadata]));
+    call(
+        &mut ts,
+        "db",
+        "writeSessionMetadata",
+        json!([frozen_path, metadata.clone()]),
+    );
+    let native_metadata: WritableSessionMetadata = serde_json::from_value(metadata).unwrap();
+    write_session_metadata(&native_path, &native_metadata).unwrap();
     let message_id = "supervisor_inspect_names:supervisor-session:main:names-1";
     let message = relay_mailbox(
         message_id,
