@@ -424,18 +424,23 @@ fn rewrite_const_as_enum(schema: &Value, is_name_map: bool) -> Value {
                 let child_is_name_map = !is_name_map && JSON_SCHEMA_NAME_MAPS.contains(&key.as_str());
                 result.insert(key.clone(), rewrite_const_as_enum(value, child_is_name_map));
             }
-            if !is_name_map
-                && !result.contains_key("enum")
-                && let Some(value @ (Value::String(_) | Value::Number(_))) = result.get("const")
-            {
-                let value = value.clone();
-                result.remove("const");
-                result.insert("enum".to_owned(), Value::Array(vec![value]));
-            }
+            rewrite_const_value(&mut result, is_name_map);
             Value::Object(result)
         }
         _ => schema.clone(),
     }
+}
+
+fn rewrite_const_value(schema: &mut Map<String, Value>, is_name_map: bool) {
+    if is_name_map || schema.contains_key("enum") {
+        return;
+    }
+    let Some(value @ (Value::String(_) | Value::Number(_))) = schema.get("const") else {
+        return;
+    };
+    let value = value.clone();
+    schema.remove("const");
+    schema.insert("enum".to_owned(), Value::Array(vec![value]));
 }
 
 /// Strip JSON Schema meta-declarations for the legacy OpenAPI `parameters` field.

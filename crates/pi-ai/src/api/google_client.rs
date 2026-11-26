@@ -1459,19 +1459,34 @@ pub(crate) async fn open_generate_stream(
             future.await
         }
     };
-    if result.is_err()
-        && timeout_controller.signal().aborted()
-        && !request.signal.as_ref().is_some_and(AbortSignal::aborted)
-    {
-        return Err(GoogleRequestError::new(
-            format!(
-                "Google response headers timed out after {}ms",
-                pi_js_compat::number::js_number_to_string(timeout_ms)
-            ),
-            None,
-        ));
+    if let Some(error) = header_timeout_error(&result, &timeout_controller, request.signal.as_ref(), timeout_ms) {
+        return Err(error);
     }
     result
+}
+
+fn header_timeout_error(
+    result: &Result<GoogleStream, GoogleRequestError>,
+    timeout_controller: &AbortController,
+    caller_signal: Option<&AbortSignal>,
+    timeout_ms: f64,
+) -> Option<GoogleRequestError> {
+    if result.is_ok() {
+        return None;
+    }
+    if !timeout_controller.signal().aborted() {
+        return None;
+    }
+    if caller_signal.is_some_and(AbortSignal::aborted) {
+        return None;
+    }
+    Some(GoogleRequestError::new(
+        format!(
+            "Google response headers timed out after {}ms",
+            pi_js_compat::number::js_number_to_string(timeout_ms)
+        ),
+        None,
+    ))
 }
 
 #[cfg(test)]
