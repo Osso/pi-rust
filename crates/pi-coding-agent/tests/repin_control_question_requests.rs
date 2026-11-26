@@ -57,8 +57,12 @@ fn native_wire<T: Serialize>(value: &T) -> String {
     js_json::stringify_lossless(&js_json::to_value(value).unwrap())
 }
 
+fn js_object(value: &Value) -> JsObject {
+    js_json::from_value(&JsValue::from(value)).unwrap()
+}
+
 fn payload() -> JsObject {
-    js_json::from_value(&json!({"questions":[{"question":QUESTION}]})).unwrap()
+    js_object(&json!({"questions":[{"question":QUESTION}]}))
 }
 
 fn post_native_question(path: &str, request_id: &str) -> i64 {
@@ -98,13 +102,8 @@ fn complete_native_question(path: &str, id: i64, token: &str, response: Value) {
         .unwrap()
         .expect("question request should be claimable");
     assert_eq!(claimed.id, id);
-    complete_supervisor_request(
-        path,
-        id,
-        &JsString::from(token),
-        &js_json::from_value::<JsValue>(&response).unwrap(),
-    )
-    .unwrap();
+    let response = JsValue::from(&response);
+    complete_supervisor_request(path, id, &JsString::from(token), &response).unwrap();
 }
 
 fn complete_source_question(ts: &mut oracle::TsOracle, path: &str, id: i64, token: &str, response: Value) {
@@ -150,7 +149,7 @@ fn question_escalation_answers_and_listing_are_reciprocal() {
         source_wire(&mut ts, "readSupervisorRequest", json!([path, native_id]))
     );
 
-    let answers = js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap();
+    let answers = js_object(&json!({"Which test runner should this project use?":"vitest"}));
     let answered = answer_escalated_question(&path, source_id, &answers).unwrap().unwrap();
     assert_eq!(answered.status, SupervisorRequestStatus::Completed);
     assert_eq!(
@@ -257,7 +256,7 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
     let native_revision = revise_question_answer(
         &path,
         native_id,
-        &js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap(),
+        &js_object(&json!({"Which test runner should this project use?":"vitest"})),
     )
     .unwrap()
     .unwrap();
@@ -288,7 +287,7 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
     let cancelled_revision = revise_question_answer(
         &path,
         cancelled_id,
-        &js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap(),
+        &js_object(&json!({"Which test runner should this project use?":"vitest"})),
     )
     .unwrap()
     .unwrap();
@@ -330,7 +329,7 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
         revise_question_answer(
             &path,
             pending_id,
-            &js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap(),
+            &js_object(&json!({"Which test runner should this project use?":"vitest"})),
         )
         .unwrap()
         .is_none()

@@ -484,7 +484,7 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     );
     assert_eq!(
         call(&mut source, "readSupervisorRequest", json!([path, source_id]))["response"],
-        response.to_serde().unwrap()
+        response
     );
 
     for response in [
