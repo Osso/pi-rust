@@ -85,7 +85,13 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
 
 `AgentSession.waitForIdle()` first waits for the core agent, then waits for `agent_settled` while the session dispatch remains active. The dispatch covers retry backoff and queued continuations. Rust uses `thinking_timeout_dispatch` as the active-state marker, subscribes to the public settled event, rechecks the marker after subscription to avoid a lost event, and waits for the agent again after settlement. Print/RPC and interactive command-context callbacks use `AgentSession::wait_for_idle` instead of `Agent::wait_for_idle`.
 
-`tests/agent_session.rs::wait_for_idle_spans_retry_backoff_and_queued_continuation` gates an initial error, a session retry, and its queued follow-up. It proves the wait stays pending during backoff and while the queued continuation is active, then returns after the three provider requests finish.
+`tests/agent_session.rs::wait_for_idle_spans_retry_backoff_and_queued_continuation` gates an initial error, a session retry, and its queued follow-up. It proves the wait stays pending during backoff and while the queued continuation is active, then returns after the three provider requests finish. VERIFIED (2026-11-26): the focused test passes 1/1.
+
+## Re-pin reload active tool names (e731bb033)
+
+VERIFIED (pinned source): `getReloadActiveToolNames` starts with current active names, then appends default active names absent from the pre-reload tool registry. If initial names are `undefined`, every eligible default can return; if they are supplied, only names in that list can return. A default name present in the old registry stays inactive if it was not active.
+
+Rust `AgentSession::reload` now computes the same ordered selection before rebuilding the tool registry. VERIFIED (2026-11-26): `reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` passes 1/1 for missing/default names, order, duplicates, and the `None` versus `Some([])` distinction. `idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error` passes 1/1 and exercises the reload caller. The first test targets the deterministic name-selection boundary; the existing reload fixture does not simulate a built-in tool appearing dynamically.
 
 ## Exported symbols
 

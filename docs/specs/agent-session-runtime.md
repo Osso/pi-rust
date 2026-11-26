@@ -14,7 +14,8 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] Serialize all lifecycle transitions in frozen FIFO order, release after failure, and release prepared relocation before continuing the replacement session.
 - [x] Invoke before-invalidate, before-process-restart and rebind hooks at their frozen boundaries; interactive mode uses that authority instead of partial session adoption.
 - [x] Match reload, working-directory recovery, archived resume/trust propagation, restart cleanup and creation/teardown side effects.
-- [ ] If another live runtime owns the target session, fail before teardown with `SessionOpenElsewhereError`; interactive resume rethrows it for error display instead of treating it as a missing-CWD or fatal runtime error.
+- [x] On reload, keep current active tools and restore only default names absent from the prior registry; `initialActiveToolNames` `undefined` differs from a supplied empty list.
+- [x] If another live runtime owns the target session, fail before teardown with `SessionOpenElsewhereError`; interactive resume rethrows it for error display instead of treating it as a missing-CWD or fatal runtime error.
 - [x] Reject runtime reload while a response streams or compaction runs. Keep the operation active and return the frozen error for the matching state.
 - [x] Restart resolves trailing pending calls before its notice: first matching detached job wins, restart_self succeeds, other unfinished calls receive an interruption error. Resume handoff clears CLI provider/model/thinking overrides; empty session handoffs and empty notices are rejected/skipped like frozen. [Source/proof](../porting/traceability/self-restart.md).
 - [x] Restored-session continuation returns true for a trailing `self_restart` notice with `details.interruptedRun === true`, even when the previous input is custom. False or absent markers use the normal message rules. [Traceability](../porting/traceability/agent-session-continuation.md).
@@ -44,6 +45,8 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session_runtime.rs` — real runtime lifecycle and replacement behavior.
+- `core::agent_session::reload_active_tool_tests::reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` — ordered default-name restoration and `None` versus `Some([])`.
+- `ui_tests::resume_open_elsewhere_error_is_returned_before_current_session_teardown`, the focused interactive `resume_` tests, and `suite_session_1::repin_storage_control_eligibility` — typed open-elsewhere refusal before teardown; both focused filters pass 4/4 (2026-11-26).
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs` — isolated physical-cwd deletion and relocation behavior.
 - `oracle/agent-session-runtime-gate-oracle.mts` — actual frozen prepare/new/activate gate differential.
 - `oracle/agent-session-runtime-rebind-oracle.mts` — held rebind and worker/owner FIFO characterization.

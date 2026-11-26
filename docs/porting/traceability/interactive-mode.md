@@ -745,9 +745,9 @@ Frozen handleResumeSession :6683–6689 dispatches on the caught MissingSessionC
 
 ## Re-pin live-session resume conflict (e731bb033)
 
-VERIFIED (pinned source): `handleResumeSession` rethrows `SessionOpenElsewhereError` before the missing-CWD prompt and fatal-error handling. The resume-tree caller displays the returned message. The native change checks `ControlDbErrorKind::SessionOpenElsewhere`, returns the preserved `CallbackError` before teardown, and routes it to the selector's error display or the runtime-switch caller.
+VERIFIED (pinned source): `handleResumeSession` rethrows `SessionOpenElsewhereError` before the missing-CWD prompt and fatal-error handling. The resume-tree caller displays the returned message. VERIFIED (native code path; not a rendered-frame test): Rust checks `ControlDbErrorKind::SessionOpenElsewhere`, returns the preserved `CallbackError` before teardown, routes it to `show_error` in the selector, and sends it to the runtime-switch caller.
 
-UNVERIFIED (native; targeted proof pending): `resume_open_elsewhere_error_is_returned_before_current_session_teardown` registers a distinct live process identity for a persisted target session, then checks the typed error and unchanged current session.
+VERIFIED (2026-11-26): `resume_open_elsewhere_error_is_returned_before_current_session_teardown` passes 1/1. It registers a distinct live process identity for a persisted target and confirms that the typed `SessionOpenElsewhere` error returns before current-session teardown. The focused `resume_` tests pass 4/4, and `repin_storage_control_eligibility` passes 4/4. Logs: `/tmp/pi-rust-repin3/core-modes/resume-ui-ab9231997.log` and `/tmp/pi-rust-repin3/core-modes/storage-control-eligibility-ab9231997.log`.
 
 ## /model main-session host
 
