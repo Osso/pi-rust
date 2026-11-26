@@ -1,6 +1,6 @@
 # Google GenerateContent streams
 
-The Google Generative AI and Google Vertex adapters consume `GenerateContentResponse` streams. Frozen sources are `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts` at the [source lock](../porting/source-lock.json). [Traceability](../porting/traceability/google-client.md) records the shared streaming boundary.
+The Google Generative AI and Google Vertex adapters consume `GenerateContentResponse` streams and apply provider-specific stream options. Frozen sources are `packages/ai/src/api/google-generative-ai.ts` and `packages/ai/src/api/google-vertex.ts` at the [source lock](../porting/source-lock.json). [Traceability](../porting/traceability/google-client.md) records the shared SDK boundary.
 
 ## What it must do
 
@@ -10,6 +10,9 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - [x] Apply chunk usage before reporting a truthy `promptFeedback.blockReason` as `Prompt blocked: ...`; retain usage and exact UTF-16 reason text in the error result. An empty block reason does not block the response.
 - [x] Merge model headers before caller headers. Caller values replace matching names case-insensitively, and a caller `null` value removes an earlier header.
 - [x] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
+- [ ] For Gemini 3 models and Studio Gemma 4, use a string `thinkingLevelMap` value as the case-insensitive Google thinking level; use the provider's normal level when no string mapping exists.
+- [ ] Apply `timeoutMs` only while waiting for response headers. Do not cut off a response body that continues after headers arrive.
+- [ ] Expose retry delay metadata from Google error headers or the error message when a delay is present; leave it absent when no delay is available.
 
 ## How it works
 
@@ -28,11 +31,14 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 
 - `crates/pi-ai/tests/differential_google_api.rs::google_stream_repin_cases_match_frozen_for_both_adapters` — actual-source Studio and Vertex scenarios for part handling, terminal reasons, prompt blocking, and header merge behavior.
 - `crates/pi-ai/tests/differential_google_api.rs::google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters` — lossless actual-source comparison for unmatched UTF-16 block-reason text.
+- `crates/pi-ai/tests/differential_google_api.rs::google_thinking_level_maps_match_frozen_for_both_apis` — actual-source request comparison for Gemini 3 maps and Studio Gemma 4.
+- `crates/pi-ai/tests/differential_google_api.rs::google_retry_after_metadata_matches_frozen_for_both_apis` — actual-source retry metadata from RetryInfo, prose, and headers.
+- `crates/pi-ai/tests/google_api.rs::google_timeout_covers_response_headers_but_not_stream_body` — delayed fetch verifies timeout behavior at the response-header boundary for both adapters.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
 ## Known gaps (current cycle)
 
-No stream-specific gaps remain in the verified matrix. Broader SDK, ADC, and generic header-helper gaps are listed in the linked provider traces.
+- [ ] Run the new thinking-map, retry-metadata, and delayed-header tests before marking these contracts verified. Broader SDK and ADC gaps remain in the linked provider traces.
 
 ## Out of scope
 

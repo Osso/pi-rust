@@ -8,7 +8,8 @@ use serde_json::{Map, Value, json};
 use crate::api::google_client::{GoogleClient, completed_reason, open_generate_stream, pump_stream};
 use crate::api::google_shared::{
     GenerateContentParamsInput, GoogleRequestError, GoogleThinkingLevel, build_generate_content_params,
-    is_gemini3_flash_id, is_gemini3_pro_id, is_gemma4_id, model_thinking_level, thinking_effort_name,
+    is_gemini3_flash_id, is_gemini3_pro_id, is_gemma4_id, map_google_thinking_level, model_thinking_level,
+    thinking_effort_name,
 };
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::simple_options::build_base_options;
@@ -21,6 +22,7 @@ use crate::types::{
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
+use crate::utils::retry_after::get_retry_after_ms_from_text;
 
 /// `GoogleOptions` from the TypeScript adapter.
 #[derive(Clone, Default)]
@@ -100,10 +102,14 @@ pub fn stream_simple(
                 clamped
             };
             if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) || is_gemma4_id(&model.id) {
+                let level = get_thinking_level(effort, &model)
+                    .map(|fallback| map_google_thinking_level(&model, effort, fallback))
+                    .transpose()
+                    .map_err(|error| crate::request::CallbackError::new(error.message))?;
                 Some(GoogleThinkingOptions {
                     enabled: true,
                     budget_tokens: None,
-                    level: get_thinking_level(effort, &model),
+                    level,
                 })
             } else {
                 Some(GoogleThinkingOptions {
@@ -169,6 +175,9 @@ fn run_stream(model: Model, context: Context, options: GoogleOptions) -> Assista
         match run(&sender, &mut output, &model, &context, &options, signal.as_ref()).await {
             Ok(()) => {}
             Err(message) => {
+                output.retry_after_ms = output
+                    .retry_after_ms
+                    .or_else(|| get_retry_after_ms_from_text(Some(&message)));
                 let reason = if signal.as_ref().is_some_and(AbortSignal::aborted) {
                     output.stop_reason = StopReason::Aborted;
                     ErrorReason::Aborted
@@ -198,16 +207,24 @@ async fn run(
 ) -> Result<(), pi_js_compat::js_json::JsString> {
     let client = resolve_client(model, options)?;
     let params = prepare_params(model, context, options).await?;
-    let mut google_stream = open_generate_stream(&client, &params, &options.stream.request)
-        .await
-        .map_err(|error| error.message)?;
+    let mut google_stream = match open_generate_stream(&client, &params, &options.stream.request).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            output.retry_after_ms = error.retry_after_ms();
+            return Err(error.message);
+        }
+    };
 
     sender.push(AssistantMessageEvent::Start {
         partial: output.clone(),
     });
-    let finished = pump_stream(&mut google_stream, output, sender, model)
-        .await
-        .map_err(|error| error.message)?;
+    let finished = match pump_stream(&mut google_stream, output, sender, model).await {
+        Ok(finished) => finished,
+        Err(error) => {
+            output.retry_after_ms = error.retry_after_ms();
+            return Err(error.message);
+        }
+    };
 
     let reason = completed_reason(output, signal)?;
     if !finished {

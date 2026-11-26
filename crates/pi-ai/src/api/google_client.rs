@@ -10,7 +10,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
@@ -30,6 +30,8 @@ use crate::types::{
 use crate::utils::event_stream::AssistantMessageEventSender;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::provider_retry::ProviderErrorHeaders;
+use crate::utils::retry_after::get_error_retry_after_ms;
 
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const JWT_LIFETIME_SECONDS: i64 = 3600;
@@ -589,6 +591,10 @@ fn check_chunk_error(text: &str) -> Result<(), GoogleRequestError> {
 
 async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
     let status = response.status;
+    let mut error_headers = ProviderErrorHeaders::new();
+    for (name, value) in &response.headers {
+        error_headers.insert(name.clone(), value.clone());
+    }
     let is_json = response
         .headers
         .iter()
@@ -605,7 +611,9 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
             "error": {"message": text, "code": status, "status": response.status_text}
         }))
     };
-    GoogleRequestError::new(message, Some(f64::from(status)))
+    let message_for_retry = JsString::from(message.as_str());
+    let retry_after_ms = get_error_retry_after_ms(Some(&error_headers), Some(&message_for_retry));
+    GoogleRequestError::new(message, Some(f64::from(status))).with_retry_after_ms(retry_after_ms)
 }
 
 async fn read_body_text(mut body: Box<dyn HttpBody>) -> String {
@@ -1437,9 +1445,41 @@ pub(crate) async fn open_generate_stream(
     request: &crate::request::ProviderRequestOptions,
 ) -> Result<GoogleStream, GoogleRequestError> {
     let fetch = request.fetch.clone().unwrap_or_else(default_fetch);
-    client
-        .generate_content_stream(params, fetch.as_ref(), request.signal.as_ref())
-        .await
+    let Some(timeout_ms) = request.timeout_ms else {
+        return client
+            .generate_content_stream(params, fetch.as_ref(), request.signal.as_ref())
+            .await;
+    };
+
+    let timeout_controller = AbortController::new();
+    let combined = crate::utils::abort_signals::combine_abort_signals(&[
+        request.signal.clone(),
+        Some(timeout_controller.signal()),
+    ]);
+    let signal = combined.signal().cloned();
+    let future = client.generate_content_stream(params, fetch.as_ref(), signal.as_ref());
+    tokio::pin!(future);
+    let delay_ms = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms);
+    let result = tokio::select! {
+        result = &mut future => result,
+        _ = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)) => {
+            timeout_controller.abort(None);
+            future.await
+        }
+    };
+    if result.is_err()
+        && timeout_controller.signal().aborted()
+        && !request.signal.as_ref().is_some_and(AbortSignal::aborted)
+    {
+        return Err(GoogleRequestError::new(
+            format!(
+                "Google response headers timed out after {}ms",
+                pi_js_compat::number::js_number_to_string(timeout_ms)
+            ),
+            None,
+        ));
+    }
+    result
 }
 
 #[cfg(test)]

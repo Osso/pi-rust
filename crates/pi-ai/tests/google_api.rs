@@ -4,13 +4,20 @@
 mod google_fetch;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use google_fetch::{RecordingFetch, ScriptedResponse};
-use pi_ai::api::google_generative_ai::{google_generative_ai_api, stream_simple as gemini_stream_simple};
-use pi_ai::api::google_vertex::{google_vertex_api, stream_simple as vertex_stream_simple};
-use pi_ai::request::{ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions};
+use pi_ai::api::google_generative_ai::{
+    google_generative_ai_api, stream as gemini_stream, stream_simple as gemini_stream_simple,
+};
+use pi_ai::api::google_vertex::{google_vertex_api, stream as vertex_stream, stream_simple as vertex_stream_simple};
+use pi_ai::request::{
+    BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse, ProviderRequestOptions, ProviderStreams,
+    SimpleStreamOptions, StreamOptions,
+};
 use pi_ai::types::{Context, Model};
 use pi_ai::utils::event_stream::AssistantMessageEventStream;
+use pi_js_compat::abort::AbortSignal;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::Verifier;
@@ -59,6 +66,88 @@ fn context() -> Context {
 async fn collect(mut stream: AssistantMessageEventStream) -> pi_ai::types::AssistantMessage {
     while stream.next().await.is_some() {}
     stream.result().await.expect("stream result")
+}
+
+struct DelayedFetch {
+    inner: Arc<RecordingFetch>,
+    header_delay: Duration,
+    body_delay: Duration,
+}
+
+impl Fetch for DelayedFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        let inner = Arc::clone(&self.inner);
+        let header_delay = self.header_delay;
+        let body_delay = self.body_delay;
+        Box::pin(async move {
+            let headers = tokio::time::sleep(header_delay);
+            tokio::pin!(headers);
+            if let Some(signal) = signal.as_ref() {
+                tokio::select! {
+                    _ = &mut headers => {}
+                    _ = signal.wait() => return Err(CallbackError::new("This operation was aborted")),
+                }
+            } else {
+                headers.await;
+            }
+            let mut response = inner.fetch(request, signal).await?;
+            response.body = Box::new(DelayedBody {
+                inner: response.body,
+                delay: body_delay,
+            });
+            Ok(response)
+        })
+    }
+}
+
+struct DelayedBody {
+    inner: Box<dyn HttpBody>,
+    delay: Duration,
+}
+
+impl HttpBody for DelayedBody {
+    fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
+        let inner = &mut self.inner;
+        let delay = self.delay;
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            inner.next_chunk().await
+        })
+    }
+}
+
+async fn collect_timed_google_stream(
+    api: &str,
+    header_delay: Duration,
+    body_delay: Duration,
+) -> pi_ai::types::AssistantMessage {
+    let inner = RecordingFetch::new(vec![ScriptedResponse::sse(&[
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"late\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+    ])]);
+    let fetch: Arc<dyn Fetch> = Arc::new(DelayedFetch {
+        inner,
+        header_delay,
+        body_delay,
+    });
+    let options = StreamOptions {
+        request: ProviderRequestOptions {
+            api_key: Some(("test-key".to_owned()).into()),
+            fetch: Some(fetch),
+            timeout_ms: Some(40.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let stream = if api == "google-vertex" {
+        vertex_stream(vertex_model("gemini-2.5-flash"), context(), options)
+    } else {
+        gemini_stream(gemini_model("gemini-2.5-flash"), context(), options)
+    };
+    collect(stream).await
 }
 
 fn base64url_decode(text: &str) -> Vec<u8> {
@@ -401,4 +490,29 @@ async fn aborted_vertex_streams_report_an_aborted_message() {
         message.error_message.as_ref(),
         Some(&pi_js_compat::js_json::JsString::from("This operation was aborted"))
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn google_timeout_covers_response_headers_but_not_stream_body() {
+    for api in ["google-generative-ai", "google-vertex"] {
+        let timed_out = collect_timed_google_stream(api, Duration::from_millis(300), Duration::ZERO).await;
+        assert_eq!(timed_out.stop_reason, pi_ai::types::StopReason::Error);
+        assert!(
+            timed_out
+                .error_message
+                .as_ref()
+                .expect("timeout message")
+                .to_utf8()
+                .expect("valid timeout text")
+                .contains("timed out after 40ms")
+        );
+        assert!(timed_out.content.is_empty());
+
+        let completed = collect_timed_google_stream(api, Duration::ZERO, Duration::from_millis(120)).await;
+        assert_eq!(completed.stop_reason, pi_ai::types::StopReason::Stop);
+        assert_eq!(
+            serde_json::to_value(completed).unwrap()["content"],
+            json!([{"type":"text","text":"late"}])
+        );
+    }
 }

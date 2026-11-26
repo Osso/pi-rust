@@ -1387,6 +1387,90 @@ async fn differential_google_vertex() {
 }
 
 #[tokio::test]
+async fn google_thinking_level_maps_match_frozen_for_both_apis() {
+    let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    let maps = [json!({}), json!({"low":"HIGH"}), json!({"low":"medium"})];
+    for (provider_index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
+        for (map_index, thinking_level_map) in maps.iter().enumerate() {
+            let mut model = if api == "google-vertex" {
+                vertex_model("gemini-3-flash-preview")
+            } else {
+                gemini_model("gemini-3-flash-preview")
+            };
+            model["thinkingLevelMap"] = thinking_level_map.clone();
+            run_scenario(
+                &mut source,
+                Scenario::new(480 + (provider_index * maps.len() + map_index) as u32, api, model)
+                    .reasoning("low")
+                    .responses(vec![sse_events_response(&text_events("mapped"))]),
+            )
+            .await;
+        }
+    }
+    let mut gemma = gemini_model("gemma-4-26b-it");
+    gemma["thinkingLevelMap"] = json!({"low":"HIGH"});
+    run_scenario(
+        &mut source,
+        Scenario::new(486, "google-generative-ai", gemma)
+            .reasoning("low")
+            .responses(vec![sse_events_response(&text_events("gemma"))]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn google_retry_after_metadata_matches_frozen_for_both_apis() {
+    let cases = [
+        (
+            r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"120.500s"}]}}"#,
+            None,
+            Some(120_500.0),
+        ),
+        (
+            r#"{"error":{"message":"Please try again in 2m4s."}}"#,
+            None,
+            Some(124_000.0),
+        ),
+        (
+            r#"{"error":{"message":"Please retry in 41.297487613s."}}"#,
+            None,
+            Some(41_297.0),
+        ),
+        (r#"{"error":{"message":"Quota exceeded."}}"#, None, None),
+        (
+            r#"{"error":{"message":"Quota exceeded."}}"#,
+            Some("900"),
+            Some(900_000.0),
+        ),
+    ];
+    let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+    for (provider_index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
+        let model = if api == "google-vertex" {
+            vertex_model("gemini-3-flash-preview")
+        } else {
+            gemini_model("gemini-3-flash-preview")
+        };
+        for (case_index, (body, retry_header, expected_retry_ms)) in cases.into_iter().enumerate() {
+            let mut response = ScriptedResponse::json(429, body);
+            if let Some(retry_header) = retry_header {
+                response = response.with_header("retry-after", retry_header);
+            }
+            let actual = run_scenario(
+                &mut source,
+                Scenario::new(
+                    490 + (provider_index * cases.len() + case_index) as u32,
+                    api,
+                    model.clone(),
+                )
+                .responses(vec![response]),
+            )
+            .await;
+            assert_eq!(actual["result"]["retryAfterMs"], json!(expected_retry_ms));
+        }
+    }
+}
+
+#[tokio::test]
 async fn google_latest_alias_uses_server_managed_thinking_for_both_apis() {
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     let text = text_events("latest");

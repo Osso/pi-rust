@@ -49,6 +49,31 @@ fn shared_google_content_and_tool_payload_order_match_frozen() {
 }
 
 #[test]
+fn google_const_schemas_match_frozen_conversion() {
+    let parameters = js_json!({
+        "type":"object",
+        "properties":{
+            "origin":{"type":"string","const":"zq-src-7"},
+            "mode":{"anyOf":[{"type":"string","const":"a"},{"type":"string","const":"b"}]},
+            "level":{"oneOf":[{"const":1},{"const":2}]},
+            "flag":{"type":"boolean","const":true},
+            "existing":{"type":"string","const":"kept","enum":["kept","other"]},
+            "list":{"type":"array","items":{"const":"x"}},
+            "const":{"type":"string"}
+        },
+        "required":["origin"]
+    });
+    let tools = js_json!([{"name":"read","parameters":parameters.clone()}]);
+    let mut source = oracle::TsOracle::spawn("google-shared-oracle.ts", "packages/ai/src/api/google-shared.ts");
+    let expected = source.request(&js_json!({"operation":"tools","tools":tools,"legacy":false}));
+    assert_eq!(expected["ok"], js_json!(true));
+    let native: Vec<pi_ai::types::Tool> = pi_js_compat::js_json::from_value(&tools).unwrap();
+    let actual = js_json!(convert_tools(&native, false));
+    assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected["output"]));
+    assert_eq!(parameters["properties"]["origin"]["const"], js_json!("zq-src-7"));
+}
+
+#[test]
 fn signed_empty_google_replay_blocks_match_frozen() {
     let api = "google-generative-ai";
     let id = "gemini-3.1-pro";
@@ -86,6 +111,32 @@ fn google_tool_id_replacement_counts_utf16_units() {
         .map(|call_id| js_json!({"role":"toolResult","toolCallId":call_id,"toolName":"read","content":[{"type":"text","text":"done"}],"isError":false,"timestamp":1234}))
         .collect::<Vec<_>>();
     compare_messages(model(api, id), js_json!({"messages":[calls,results[0],results[1]]}));
+}
+
+#[test]
+fn gemini_three_tool_calls_and_results_keep_ids_like_frozen() {
+    for (api, provider, id) in [
+        ("google-generative-ai", "google", "gemini-3.1-pro"),
+        ("google-generative-ai", "google", "gemini-3.6-flash"),
+        ("google-vertex", "google-vertex", "gemini-3.1-pro"),
+    ] {
+        let mut model_value = model(api, id);
+        model_value["provider"] = js_json!(provider);
+        let mut calls = assistant(
+            js_json!([
+                {"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"ls"}},
+                {"type":"toolCall","id":"call_2","name":"bash","arguments":{"command":"pwd"}}
+            ]),
+            api,
+            id,
+        );
+        calls["provider"] = js_json!(provider);
+        let results = [
+            js_json!({"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"hi"}],"isError":false,"timestamp":1234}),
+            js_json!({"role":"toolResult","toolCallId":"call_2","toolName":"bash","content":[{"type":"text","text":"files"}],"isError":false,"timestamp":1234}),
+        ];
+        compare_messages(model_value, js_json!({"messages":[calls,results[0],results[1]]}));
+    }
 }
 
 #[test]
@@ -159,6 +210,8 @@ fn all_google_shared_helper_exports_match_frozen() {
         "claude-opus-4",
         "gpt-oss-120b",
         "gemini-2.5-flash",
+        "gemini-3.6-flash",
+        "gemini-live-3.6-flash",
     ];
     for (index, reason) in reasons.into_iter().enumerate() {
         let model_id = ids[index % ids.len()];
