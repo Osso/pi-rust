@@ -435,7 +435,7 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     assert_eq!(source_read["replyTo"]["host"], json!("asker-host"));
 
     let source_cancel_reason = JsString::from("source canceled the native request");
-    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("vitest".into()))]);
+    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("source-answer".into()))]);
     oracle_call(
         &mut source,
         "mail",
@@ -463,18 +463,19 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
         rust_row.response,
         Some(json!({
             "kind":"answer",
-            "answers":{"Which runner?":{"answer":"vitest","reason":""}},
+            "answers":{"Which runner?":{"answer":"source-answer","reason":""}},
             "answeredBy":"local"
         }))
     );
 
     let native_cancel_reason = JsString::from("native canceled the source request");
+    let native_local_answers = js_json::from_value(&json!({"Which runner?":"native-answer"})).unwrap();
     cancel_submitted_supervisor_request(
         &native_outbox.as_str().into(),
         &supervisor,
         &route,
         &native_cancel_reason,
-        None,
+        Some(&native_local_answers),
     )
     .unwrap();
     let native_cancel = supervisor_cancel_message(&native_outbox);
@@ -501,7 +502,11 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     assert_eq!(source_row["status"], json!("cancelled"));
     assert_eq!(
         source_row["response"],
-        json!({"kind":"error","reason":"native canceled the source request"})
+        json!({
+            "kind":"answer",
+            "answers":{"Which runner?":{"answer":"native-answer","reason":""}},
+            "answeredBy":"local"
+        })
     );
 }
 

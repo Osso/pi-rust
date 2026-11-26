@@ -7,7 +7,7 @@ Source: `packages/coding-agent/src/supervisor/mail.ts` at `258073c32`; storage d
 | Frozen export | Rust mapping |
 | --- | --- |
 | `sendSupervisorReply`, `sendRemoteSupervisorRequest`, `sendRemoteSupervisorCancel`, `sendSessionInspectionRequest` | `pi-coding-agent-storage::core::supervisor_mail` persists canonical `supervisor-mail` rows; `pi-coding-agent-tools::supervisor::mail` exposes the caller API. |
-| `submitSupervisorRequest`, `cancelSubmittedSupervisorRequest` | Local route-aware DB operation or remote mailbox queue in `tools/src/supervisor/mail.rs`. |
+| `submitSupervisorRequest`, `cancelSubmittedSupervisorRequest` | Local route-aware DB operation or remote mailbox queue in `tools/src/supervisor/mail.rs`; cancellation can carry optional local question answers. |
 | `isSessionInspectionRequest`, `answerSessionInspectionRequest`, `describeSession` | Storage mail-ID predicate, inspection-answer queue helper, and local session description; `host_relay_store.rs` commits the inbound cursor before queuing the reply. |
 | `inspectRemoteSession` | `tools/src/supervisor/inspect_session.rs` watches the route, sends the request, and handles reply, abort, and 30-second timeout. |
 | `ingestSupervisorRequestMail` | Parses relayed request/cancel rows, persists the route, and wakes the local Supervisor in `tools/src/supervisor/mail.rs`. |
@@ -15,9 +15,13 @@ Source: `packages/coding-agent/src/supervisor/mail.ts` at `258073c32`; storage d
 
 ## Persisted request dependency
 
-VERIFIED: the pinned `supervisor.ts` stores `replyTo` in `supervisor_requests.reply_to_json` and cancels by `senderSessionId` plus `replyTo.requestId`. Rust uses `SupervisorReplyRoute` for routing and retains the persisted route as raw `JsValue`, including unknown fields, while permitting route cancellation for pending/claimed requests and completed `question` requests. The existing schema migration already supplies `reply_to_json`.
+VERIFIED: the pinned `supervisor.ts` stores `replyTo` in `supervisor_requests.reply_to_json` and cancels by `senderSessionId` plus `replyTo.requestId`. At the 258073c32 pin, Rust used `SupervisorReplyRoute` for routing and retained the persisted route as raw `JsValue`, including unknown fields, while permitting route cancellation for pending/claimed requests and completed `question` requests. The e731bb033 re-pin below narrows cancellation to pending, claimed, or escalated requests. The existing schema migration already supplies `reply_to_json`.
 
 VERIFIED: the pinned question response union includes `answer` with exact question keys and `{answer, reason}` values, `escalate`, and `error`. Rust request storage accepts those response kinds. The service parser validates that answers cover the exact payload questions with nonblank answers and reasons.
+
+## Local-answer cancellation envelope (e731bb033)
+
+PARTIAL: the pinned source adds optional `localAnswers` to `supervisor_cancel`. Rust appends this field to the remote envelope and passes it to the local question store as a `local` answer with empty reasons. Reciprocal producer and ingestion assertions are added to `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` and `supervisor_mail::request_ingestion_persists_routes_created_by_source_and_native_mail`; these updated proofs have not run yet.
 
 ## Frozen-source proof
 

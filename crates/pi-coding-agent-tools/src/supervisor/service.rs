@@ -10,9 +10,9 @@ use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::core::session_control_db::{
-    ControlDbError, SupervisorQuestionAnswer, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus,
-    SupervisorResponse, complete_supervisor_request, has_pending_supervisor_approval_request, read_supervisor_request,
-    requeue_supervisor_request,
+    ControlDbError, QuestionAnswerSource, SupervisorQuestionAnswer, SupervisorRequest, SupervisorRequestKind,
+    SupervisorRequestStatus, SupervisorResponse, complete_supervisor_request, has_pending_supervisor_approval_request,
+    read_supervisor_request, requeue_supervisor_request,
 };
 use pi_js_compat::{js_format, js_json};
 
@@ -289,7 +289,8 @@ fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<Sup
     }
     Some(SupervisorResponse::Answer {
         answers,
-        answered_by: Some("supervisor".into()),
+        answered_by: Some(QuestionAnswerSource::Supervisor),
+        revised_at: None,
     })
 }
 

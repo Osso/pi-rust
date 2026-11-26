@@ -511,22 +511,15 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     );
     let cancelled = read_supervisor_request(path, source_id).unwrap().unwrap();
     assert_eq!(cancelled.status, SupervisorRequestStatus::Cancelled);
-    assert_eq!(
-        cancelled.response,
-        Some(json!({
-            "kind":"answer",
-            "answers":{"Which format?":{"answer":"JSONL","reason":""}},
-            "answeredBy":"local"
-        }))
-    );
-    assert_eq!(
-        call(&mut source, "readSupervisorRequest", json!([path, source_id]))["response"],
-        json!({
-            "kind":"answer",
-            "answers":{"Which format?":{"answer":"JSONL","reason":""}},
-            "answeredBy":"local"
-        })
-    );
+    let local_answer = json!({
+        "kind":"answer",
+        "answers":{"Which format?":{"answer":"JSONL","reason":""}},
+        "answeredBy":"local"
+    });
+    assert_eq!(cancelled.response, Some(local_answer.clone()));
+    let source_cancelled = call(&mut source, "readSupervisorRequest", json!([path, source_id]));
+    assert_eq!(source_cancelled["status"], json!("cancelled"));
+    assert_eq!(source_cancelled["response"], local_answer);
 
     let completed_route = json!({"sessionId":"asker-completed","agentId":null,"requestId":"completed-question"});
     let completed_id = call(
@@ -552,15 +545,20 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     )
     .unwrap();
     complete_supervisor_request(path, completed_id, &"completed-question-claim".into(), &answer).unwrap();
+    let typed: SupervisorResponse = js_json::from_value(&answer).unwrap();
+    assert_eq!(typed.kind_name(), "answer");
     let completed_route: SupervisorReplyRoute = js_json::from_value(&completed_route).unwrap();
     assert!(
-        !cancel_supervisor_request_by_route(path, &completed_route, &"withdrawn after completion".into(), None,)
+        !cancel_supervisor_request_by_route(path, &completed_route, &"withdrawn after completion".into(), None)
             .unwrap()
     );
     assert_eq!(
         read_supervisor_request(path, completed_id).unwrap().unwrap().status,
         SupervisorRequestStatus::Completed
     );
+    let source_completed = call(&mut source, "readSupervisorRequest", json!([path, completed_id]));
+    assert_eq!(source_completed["status"], json!("completed"));
+    assert_eq!(source_completed["response"], answer.to_serde().unwrap());
 
     for response in [
         r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,

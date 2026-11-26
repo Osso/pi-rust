@@ -88,6 +88,14 @@ pub enum SupervisorRequestStatus {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuestionAnswerSource {
+    Supervisor,
+    User,
+    Local,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupervisorQuestionAnswer {
@@ -125,7 +133,8 @@ pub enum SupervisorResponse {
     },
     Answer {
         answers: IndexMap<JsString, SupervisorQuestionAnswer>,
-        answered_by: Option<JsString>,
+        answered_by: Option<QuestionAnswerSource>,
+        revised_at: Option<JsString>,
     },
     Escalate {
         reason: JsString,
@@ -133,6 +142,51 @@ pub enum SupervisorResponse {
     Error {
         reason: JsString,
     },
+}
+
+fn parse_question_answer_response<E: serde::de::Error>(
+    value: &JsValue,
+) -> Result<
+    (
+        IndexMap<JsString, SupervisorQuestionAnswer>,
+        Option<QuestionAnswerSource>,
+        Option<JsString>,
+    ),
+    E,
+> {
+    let answers = js_json::from_value(
+        value
+            .get("answers")
+            .ok_or_else(|| serde::de::Error::custom("expected supervisor response object answers"))?,
+    )
+    .map_err(serde::de::Error::custom)?;
+    let answered_by = match value.get("answeredBy") {
+        None => None,
+        Some(JsValue::String(source)) => {
+            let source = source.to_utf8().map_err(serde::de::Error::custom)?;
+            Some(match source.as_str() {
+                "supervisor" => QuestionAnswerSource::Supervisor,
+                "user" => QuestionAnswerSource::User,
+                "local" => QuestionAnswerSource::Local,
+                _ => return Err(serde::de::Error::custom("unknown question answer source")),
+            })
+        }
+        Some(_) => {
+            return Err(serde::de::Error::custom(
+                "expected supervisor response string answeredBy",
+            ));
+        }
+    };
+    let revised_at = match value.get("revisedAt") {
+        None => None,
+        Some(JsValue::String(timestamp)) => Some(timestamp.clone()),
+        Some(_) => {
+            return Err(serde::de::Error::custom(
+                "expected supervisor response string revisedAt",
+            ));
+        }
+    };
+    Ok((answers, answered_by, revised_at))
 }
 
 impl<'de> Deserialize<'de> for SupervisorResponse {
@@ -173,15 +227,14 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
             "advisory" => Self::Advisory {
                 answer: text("answer")?,
             },
-            "answer" => Self::Answer {
-                answers: js_json::from_value(
-                    value
-                        .get("answers")
-                        .ok_or_else(|| serde::de::Error::custom("expected supervisor response object answers"))?,
-                )
-                .map_err(serde::de::Error::custom)?,
-                answered_by: value.get("answeredBy").and_then(JsValue::as_string).cloned(),
-            },
+            "answer" => {
+                let (answers, answered_by, revised_at) = parse_question_answer_response(&value)?;
+                Self::Answer {
+                    answers,
+                    answered_by,
+                    revised_at,
+                }
+            }
             "escalate" => Self::Escalate {
                 reason: text("reason")?,
             },
@@ -203,22 +256,39 @@ fn question_answers_value(
     Ok(JsValue::Object(values))
 }
 
-fn question_answer_response_json(answers: &JsObject, answered_by: &str) -> String {
-    let mut stored_answers = JsObject::new();
-    for (question, answer) in js_json::object_entries_lossless(answers) {
-        stored_answers.insert(
-            question.clone(),
-            JsValue::object([
-                ("answer", answer.clone()),
-                ("reason", JsValue::String(JsString::default())),
-            ]),
-        );
-    }
-    js_json::stringify_lossless(&JsValue::object([
-        ("kind", JsValue::String("answer".into())),
-        ("answers", JsValue::Object(stored_answers)),
-        ("answeredBy", JsValue::String(answered_by.into())),
-    ]))
+fn question_answer_map_from_object(
+    answers: &JsObject,
+) -> Result<IndexMap<JsString, SupervisorQuestionAnswer>, ControlDbError> {
+    answers
+        .iter()
+        .map(|(question, value)| {
+            let answer = value
+                .as_string()
+                .cloned()
+                .ok_or_else(|| ControlDbError::new(js_format!("Expected string answer for question {}", question)))?;
+            Ok((
+                question.clone(),
+                SupervisorQuestionAnswer {
+                    answer,
+                    reason: JsString::default(),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn question_answer_response_json(
+    answers: &JsObject,
+    answered_by: QuestionAnswerSource,
+    revised_at: Option<JsString>,
+) -> Result<JsString, ControlDbError> {
+    let response = SupervisorResponse::Answer {
+        answers: question_answer_map_from_object(answers)?,
+        answered_by: Some(answered_by),
+        revised_at,
+    };
+    let value = js_json::to_value(&response).map_err(|error| ControlDbError::new(error.to_string()))?;
+    Ok(js_json::stringify_lossless(&value))
 }
 
 impl Serialize for SupervisorResponse {
@@ -265,12 +335,19 @@ impl Serialize for SupervisorResponse {
                 map.serialize_entry("answer", answer)?;
                 map.serialize_entry("kind", "advisory")?;
             }
-            Self::Answer { answers, answered_by } => {
+            Self::Answer {
+                answers,
+                answered_by,
+                revised_at,
+            } => {
                 map.serialize_entry("kind", "answer")?;
                 let answer_values = question_answers_value(answers).map_err(serde::ser::Error::custom)?;
                 map.serialize_entry("answers", &answer_values)?;
                 if let Some(answered_by) = answered_by {
                     map.serialize_entry("answeredBy", answered_by)?;
+                }
+                if let Some(revised_at) = revised_at {
+                    map.serialize_entry("revisedAt", revised_at)?;
                 }
             }
             Self::Escalate { reason } => {
@@ -701,10 +778,13 @@ pub fn cancel_supervisor_request_by_route(
     local_answers: Option<&JsObject>,
 ) -> Result<bool, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let response = local_answers.map_or_else(
-        || js_json::stringify_lossless(&pi_js_compat::js_json!({"kind":"error","reason":reason.clone()})),
-        |answers| question_answer_response_json(answers, "local"),
-    );
+    let response = match local_answers {
+        Some(answers) => question_answer_response_json(answers, QuestionAnswerSource::Local, None)?,
+        None => js_json::stringify_lossless(&pi_js_compat::js_json!({
+            "kind": "error",
+            "reason": reason.clone()
+        })),
+    };
     with_control_db(&control_db_path, |db| {
         with_immediate_transaction(db, |db| {
             Ok(db.execute(
@@ -801,30 +881,29 @@ pub fn read_supervisor_request(
 /// `listQuestionRequests`: recent question rows, newest first.
 pub fn list_question_requests(control_db_path: impl Into<JsString>) -> Result<Vec<SupervisorRequest>, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let cutoff = crate::utils::iso_time::format_iso_millis(
-        pi_js_compat::date::js_now_millis() as i64 - super::retention::QUESTION_RETENTION_MS,
-    );
+    let now_ms = pi_js_compat::date::js_now_millis() as i64;
+    let cutoff = crate::utils::iso_time::format_iso_millis(now_ms - super::retention::QUESTION_RETENTION_MS);
     with_control_db(&control_db_path, |db| {
         let mut statement = db.prepare(&format!(
             "SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests
              WHERE kind = 'question' AND created_at > ? ORDER BY id DESC"
         ))?;
-        let rows = statement.query_map(params![cutoff], query_supervisor_request_row)?;
-        rows.collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(supervisor_request_from_row)
-            .collect()
+        let rows = statement
+            .query_map(params![cutoff], query_supervisor_request_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(supervisor_request_from_row).collect()
     })
 }
 
-/// `answerEscalatedQuestion`: the first user answer completes an escalated question.
+/// `answerEscalatedQuestion`: the first user answer wins while the request is escalated.
 pub fn answer_escalated_question(
     control_db_path: impl Into<JsString>,
     request_id: i64,
     answers: &JsObject,
 ) -> Result<Option<SupervisorRequest>, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let response = question_answer_response_json(answers, "user");
+    let response_json = question_answer_response_json(answers, QuestionAnswerSource::User, None)?;
+    let completed_at = crate::utils::iso_time::now_iso_string();
     with_control_db(&control_db_path, |db| {
         let row = db
             .query_row(
@@ -833,7 +912,33 @@ pub fn answer_escalated_question(
                      WHERE id = ? AND kind = 'question' AND status = 'escalated'
                      RETURNING {SUPERVISOR_REQUEST_COLUMNS}"
                 ),
-                params![crate::utils::iso_time::now_iso_string(), response, request_id],
+                params![completed_at, response_json, request_id],
+                query_supervisor_request_row,
+            )
+            .optional()?;
+        row.map(supervisor_request_from_row).transpose()
+    })
+}
+
+/// `reviseQuestionAnswer`: replace an existing or withdrawn question answer.
+pub fn revise_question_answer(
+    control_db_path: impl Into<JsString>,
+    request_id: i64,
+    answers: &JsObject,
+) -> Result<Option<SupervisorRequest>, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    let revised_at = JsString::from(crate::utils::iso_time::now_iso_string());
+    let response_json = question_answer_response_json(answers, QuestionAnswerSource::User, Some(revised_at))?;
+    with_control_db(&control_db_path, |db| {
+        let row = db
+            .query_row(
+                &format!(
+                    "UPDATE supervisor_requests SET response_json = ?
+                     WHERE id = ? AND kind = 'question'
+                       AND (status = 'cancelled' OR json_extract(response_json, '$.kind') = 'answer')
+                     RETURNING {SUPERVISOR_REQUEST_COLUMNS}"
+                ),
+                params![response_json, request_id],
                 query_supervisor_request_row,
             )
             .optional()?;

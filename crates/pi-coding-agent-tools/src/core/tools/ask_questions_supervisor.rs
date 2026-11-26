@@ -37,10 +37,8 @@ impl SupervisorQuestionHandle {
             return self.stop_watcher().await;
         }
 
-        let local_answers = result
-            .filter(|result| !result.cancelled)
-            .and_then(|result| result.answers.as_object());
-        self.withdraw(local_answers).await
+        let local_answers = local_question_answers(result)?;
+        self.withdraw(local_answers.as_ref()).await
     }
 
     async fn withdraw(&mut self, local_answers: Option<&JsObject>) -> Result<(), CallbackError> {
@@ -80,6 +78,16 @@ impl SupervisorQuestionHandle {
                 error.to_string()
             ))),
         }
+    }
+}
+
+fn local_question_answers(result: Option<&PanelResult>) -> Result<Option<JsObject>, CallbackError> {
+    let Some(result) = result.filter(|result| !result.cancelled) else {
+        return Ok(None);
+    };
+    match js_json::to_value(&result.answers).map_err(|error| CallbackError::new(error.to_string().into()))? {
+        JsValue::Object(answers) => Ok(Some(answers)),
+        _ => Err(CallbackError::new("Expected question answers object".into())),
     }
 }
 
