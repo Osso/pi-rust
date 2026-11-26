@@ -6,7 +6,9 @@ use std::process::{Command, Stdio};
 
 /// Write `contents` to `path` and mark it executable (mode `0o755`).
 pub fn write_executable_script(path: &Path, contents: &str) {
-    let mut writer = Command::new("sh")
+    // Callers may run with a PATH that only contains fake tools; the writer uses the system tools.
+    let mut writer = Command::new("/bin/sh")
+        .env("PATH", "/usr/bin:/bin")
         .arg("-c")
         .arg("cat > \"$1\" && chmod 755 \"$1\"")
         .arg("sh")
