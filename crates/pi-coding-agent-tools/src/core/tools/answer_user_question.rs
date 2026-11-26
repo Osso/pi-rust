@@ -146,7 +146,7 @@ fn serialize_answer_body(params: &AnswerUserQuestionToolInput) -> JsString {
     let mut body = JsObject::new();
     body.insert("id".into(), JsValue::Number(params.id));
     body.insert("answer".into(), JsValue::String(params.answer.clone()));
-    js_json::stringify_lossless(&JsValue::Object(body))
+    js_json::stringify_lossless(&JsValue::Object(body)).into()
 }
 
 impl ContextTool<Option<ExtensionContext>> for AnswerUserQuestionTool {
