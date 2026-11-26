@@ -962,9 +962,12 @@ async fn ask_command_finds_remote_targets_in_stored_user_questions() {
 
     let questions = list_user_questions(&harness.control_db_path).unwrap();
     assert_eq!(questions.len(), 2);
-    assert_eq!(questions[1].target_session_id, "worker-from-user-question");
-    assert_eq!(questions[1].target_host, Some(host.clone()));
-    assert_eq!(questions[1].question, "Why is this failing?");
+    let added_question = questions
+        .iter()
+        .find(|question| question.question == "Why is this failing?")
+        .expect("question from /ask is stored");
+    assert_eq!(added_question.target_session_id, "worker-from-user-question");
+    assert_eq!(added_question.target_host, Some(host.clone()));
     assert_eq!(
         *harness.notifications.lock().unwrap(),
         vec![JsString::from("Asked u2. The answer shows in pi questions.")]
