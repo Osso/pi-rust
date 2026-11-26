@@ -18,6 +18,9 @@ const DETAIL_ARGUMENT_KEYS: [&str; 10] = [
 
 pub const MAX_ACTIVITY_DETAIL_LENGTH: usize = 160;
 
+const HIGH_SURROGATE_START: u16 = 0xd800;
+const HIGH_SURROGATE_END: u16 = 0xdbff;
+
 pub fn summarize_tool_arguments(args: &JsValue) -> Option<JsString> {
     for key in DETAIL_ARGUMENT_KEYS {
         let Some(value) = args.get(key).and_then(JsValue::as_string) else {
@@ -28,7 +31,17 @@ pub fn summarize_tool_arguments(args: &JsValue) -> Option<JsString> {
             continue;
         }
         return Some(if single_line.len() > MAX_ACTIVITY_DETAIL_LENGTH {
-            single_line.slice(0, MAX_ACTIVITY_DETAIL_LENGTH - 1) + "…"
+            let cut = MAX_ACTIVITY_DETAIL_LENGTH - 1;
+            let end = if single_line
+                .units()
+                .get(cut - 1)
+                .is_some_and(|unit| (HIGH_SURROGATE_START..=HIGH_SURROGATE_END).contains(unit))
+            {
+                cut - 1
+            } else {
+                cut
+            };
+            single_line.slice(0, end) + "…"
         } else {
             single_line
         });
