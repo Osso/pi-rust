@@ -134,7 +134,13 @@ fn apply_request(
     ctx: &ExtensionContext,
     enabled: bool,
 ) -> Result<Option<JsValue>, HandlerError> {
-    if !enabled || is_child_runtime(ctx)? || !is_codex_provider(Some(&event.model)) {
+    if !enabled {
+        return Ok(None);
+    }
+    if is_child_runtime(ctx)? {
+        return Ok(None);
+    }
+    if !is_codex_provider(Some(&event.model)) {
         return Ok(None);
     }
     let JsValue::Object(mut payload) = event.payload else {
