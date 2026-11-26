@@ -161,42 +161,37 @@ pub fn map_openrouter_usage(key_payload: &JsValue, credits_payload: &JsValue) ->
     usage
 }
 
+fn has_usd_balance(info: &JsValue) -> bool {
+    info.get("currency")
+        .and_then(JsValue::as_string)
+        .is_some_and(|currency| currency == "USD")
+}
+
+fn format_deepseek_balance(info: &JsValue) -> Option<JsString> {
+    let balance_text = info.get("total_balance")?.as_string()?;
+    let balance = parse_float_utf16(balance_text.units());
+    if !balance.is_finite() {
+        return None;
+    }
+    if has_usd_balance(info) {
+        return Some(format_usd(balance).into());
+    }
+    let currency = match info.get("currency") {
+        Some(currency) => pi_js_compat::js_json::to_js_string(currency).ok()?,
+        None => "undefined".into(),
+    };
+    Some(pi_js_compat::js_format!("{} {}", to_fixed(balance, 2), currency))
+}
+
 pub fn map_deepseek_balance(payload: &JsValue) -> DeepseekUsageData {
     let infos = payload.get("balance_infos").and_then(JsValue::as_array);
     let info = infos
         .into_iter()
         .flatten()
-        .find(|info| {
-            info.get("currency")
-                .and_then(JsValue::as_string)
-                .is_some_and(|value| value == "USD")
-        })
+        .find(|info| has_usd_balance(info))
         .or_else(|| infos.and_then(|entries| entries.first()));
-    let balance = info.and_then(|info| {
-        let total = info
-            .get("total_balance")
-            .and_then(JsValue::as_string)
-            .map(|text| parse_float_utf16(text.units()))
-            .filter(|number| number.is_finite())?;
-        let currency = info
-            .get("currency")
-            .map(pi_js_compat::js_json::to_js_string)
-            .transpose()
-            .ok()?
-            .unwrap_or_else(|| "undefined".into());
-        let balance = if info
-            .get("currency")
-            .and_then(JsValue::as_string)
-            .is_some_and(|value| value == "USD")
-        {
-            format_usd(total).into()
-        } else {
-            pi_js_compat::js_format!("{} {}", to_fixed(total, 2), currency)
-        };
-        Some(balance)
-    });
     DeepseekUsageData {
-        balance,
+        balance: info.and_then(format_deepseek_balance),
         ..DeepseekUsageData::default()
     }
 }

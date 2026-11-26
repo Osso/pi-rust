@@ -604,6 +604,23 @@ async fn read_post_reset_usage(ctx: &ExtensionCommandContext, fetch: &dyn Fetch,
     }
 }
 
+async fn confirm_codex_usage_reset(
+    ctx: &ExtensionCommandContext,
+    available_credits: f64,
+) -> Result<bool, HandlerError> {
+    ctx.ui()?
+        .confirm(
+            &"Are you sure you want to reset OpenAI Codex usage?".into(),
+            &pi_js_compat::js_format!(
+                "This will consume 1 of {} available reset credits.",
+                js_number_to_string(available_credits)
+            ),
+            None,
+        )
+        .await
+        .map_err(HandlerError::from)
+}
+
 async fn reset_codex_usage_and_send_result(
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
@@ -611,7 +628,8 @@ async fn reset_codex_usage_and_send_result(
 ) -> Result<(), HandlerError> {
     let provider_id = resolve_codex_provider_id(ctx)?;
     let usage_before_reset = read_codex_usage_for_provider(ctx, fetch, &provider_id).await?;
-    if usage_before_reset.reset_credits_available.unwrap_or(0.0) <= 0.0 {
+    let available_credits = usage_before_reset.reset_credits_available.unwrap_or(0.0);
+    if available_credits <= 0.0 {
         send_codex_usage_message(
             ctx,
             pi,
@@ -619,20 +637,7 @@ async fn reset_codex_usage_and_send_result(
         )?;
         return Ok(());
     }
-
-    let reset_confirmed = ctx
-        .ui()?
-        .confirm(
-            &"Are you sure you want to reset OpenAI Codex usage?".into(),
-            &pi_js_compat::js_format!(
-                "This will consume 1 of {} available reset credits.",
-                js_number_to_string(usage_before_reset.reset_credits_available.unwrap_or(0.0))
-            ),
-            None,
-        )
-        .await
-        .map_err(HandlerError::from)?;
-    if !reset_confirmed {
+    if !confirm_codex_usage_reset(ctx, available_credits).await? {
         return Ok(());
     }
 
