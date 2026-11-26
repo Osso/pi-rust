@@ -4620,6 +4620,7 @@ impl AgentSession {
         Box::pin(self.run_agent_with_thinking_timeout(
             self.inner.agent.continue_run(pi_agent_core::agent::ContinueOptions {
                 process_queued_messages_first,
+                start_messages: Vec::new(),
             }),
             dispatch,
         ))
