@@ -740,20 +740,18 @@ impl DesktopNotifier for SystemDesktopNotifier {
         &self,
         notification: &DesktopNotification,
     ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
-        let session = self
-            .context
-            .as_ref()
-            .map(|context| {
-                let manager = context
-                    .session_manager()
-                    .map_err(|error| CallbackError::new(error.message))?;
-                Ok(DesktopNotificationSession {
-                    session_name: manager.get_session_name(),
-                    cwd: manager.get_cwd(),
-                    session_id: manager.get_session_id(),
-                })
+        let session = if let Some(context) = self.context.as_ref() {
+            let manager = context
+                .session_manager()
+                .map_err(|error| CallbackError::new(error.message))?;
+            Some(DesktopNotificationSession {
+                session_name: manager.get_session_name(),
+                cwd: manager.get_cwd(),
+                session_id: manager.get_session_id(),
             })
-            .transpose()?;
+        } else {
+            None
+        };
         Ok(send_desktop_notification(notification, session.as_ref()))
     }
 }
