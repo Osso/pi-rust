@@ -9253,6 +9253,10 @@ impl AgentSession {
                 .unwrap_or_else(|| "Tool execution was blocked".to_owned().into());
             return Ok(create_tool_call_error_result(reason));
         }
+        // A tool_call handler can abort the turn; do not run its nested tool call.
+        if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+            return Ok(create_tool_call_error_result("Operation aborted"));
+        }
         let args = before_context.args_snapshot();
         let result = match tool
             .execute(tool_call_id, args.clone(), signal, Arc::new(|_| Ok(())), None)

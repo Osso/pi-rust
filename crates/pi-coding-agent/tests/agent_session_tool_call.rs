@@ -1,5 +1,6 @@
 use super::*;
 
+use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::JsObject;
 use std::sync::{Arc, Mutex};
 
@@ -99,17 +100,20 @@ struct ProgrammaticCallFixture {
     fixture: Fixture,
     api: ExtensionApi,
     observations: Observations,
+    abort_controller: AbortController,
 }
 
 async fn setup_programmatic_call_fixture(no_supervisor: Option<bool>) -> ProgrammaticCallFixture {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap().to_owned();
     let observations = Observations::default();
+    let abort_controller = AbortController::new();
     let runtime = extension_support::runtime();
     let api_handle = Arc::new(Mutex::new(None));
     let setup_api_handle = Arc::clone(&api_handle);
     let gate_observations = Arc::clone(&observations.gated);
     let result_observations = Arc::clone(&observations.after);
+    let gate_abort_controller = abort_controller.clone();
     let extension = extension_support::extension(
         &runtime,
         &cwd,
@@ -127,6 +131,10 @@ async fn setup_programmatic_call_fixture(no_supervisor: Option<bool>) -> Program
                         .cloned()
                         .unwrap_or_default();
                     gate_observations.lock().unwrap().push(input.clone());
+                    if input == "prepared:abort" {
+                        gate_abort_controller.abort(None);
+                        return Box::pin(async { Ok(None) });
+                    }
                     if input == "blocked" || input == "prepared:blocked" {
                         return Box::pin(async {
                             Ok(Some(ToolCallEventResult {
@@ -229,6 +237,7 @@ async fn setup_programmatic_call_fixture(no_supervisor: Option<bool>) -> Program
         fixture,
         api,
         observations,
+        abort_controller,
     }
 }
 
@@ -251,6 +260,31 @@ fn result_text(result: &AgentToolResult) -> JsString {
         TextOrImageContent::Text(content) => content.text.clone(),
         TextOrImageContent::Image(_) => panic!("expected text tool result"),
     }
+}
+
+#[tokio::test]
+async fn programmatic_call_does_not_execute_after_the_before_hook_aborts_its_signal() {
+    let test = setup_programmatic_call_fixture(None).await;
+    let result = test
+        .api
+        .call_tool(
+            "programmatic".to_owned(),
+            JsValue::from(json!({"text": "abort"})),
+            Some(test.abort_controller.signal()),
+            Some("aborted-call".to_owned()),
+        )
+        .await
+        .expect("an aborted call returns an error result");
+
+    assert_eq!(result_text(&result), "Operation aborted");
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(
+        test.observations.gated.lock().unwrap().as_slice(),
+        [JsString::from("prepared:abort")]
+    );
+    assert!(test.observations.executed.lock().unwrap().is_empty());
+    assert!(test.observations.after.lock().unwrap().is_empty());
+    test.fixture.session.dispose();
 }
 
 #[tokio::test]

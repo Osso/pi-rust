@@ -7,6 +7,7 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 - [x] Reject standalone-disabled tools, recursive `pyrun_eval` calls, and inactive tools before argument preparation. Return the matching error for each case.
 - [x] Run tool argument preparation before schema validation. Pass before-hook input rewrites to execution.
 - [x] Return a tool error result when a before hook blocks execution. Do not execute the tool or run the after hook for a blocked call.
+- [ ] If a before-tool-call hook aborts the request signal, return an `Operation aborted` error result without executing the tool or running its after hook.
 - [x] Convert tool execution failures into error results and still run the after hook with the error state.
 - [x] Run the after hook for successful calls and apply its returned content, details, and error state.
 
@@ -26,11 +27,12 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 - `agent_session_tool_call.rs::standalone_programmatic_call_rejects_disabled_tools_first`
 - `agent_session_tool_call.rs::programmatic_tool_call_checks_active_state_before_argument_validation`
 - `agent_session_tool_call.rs::programmatic_call_prepares_arguments_and_returns_block_error_results`
+- `agent_session_tool_call.rs::programmatic_call_does_not_execute_after_the_before_hook_aborts_its_signal`
 - `agent_session_tool_call.rs::programmatic_call_converts_execution_errors_and_runs_after_hook`
 
 ## Known gaps (current cycle)
 
-None. The traceability note lists branches that have source-audit proof but no dedicated test; the whole-module audit found no remaining behavior discrepancy.
+- [ ] Port and verify the e731 before-hook abort guard.
 
 ## Out of scope
 
