@@ -273,32 +273,27 @@ impl SupervisorSessionServer {
         control_db_path: JsString,
         request: SupervisorRequest,
     ) -> Result<(), HandlerError> {
-        let escalated = read_supervisor_request(control_db_path.clone(), request.id).map_err(control_db_error)?;
-        let Some(escalated) = escalated else {
+        let Some(questions) = read_escalated_question_questions(&control_db_path, &request)? else {
             return Ok(());
         };
-        if escalated.status != SupervisorRequestStatus::Escalated || escalated.reply_to.is_none() {
-            return Ok(());
-        }
         if !context.has_ui()? || context.mode()? != ExtensionMode::Tui {
             return Ok(());
         }
+        self.open_escalated_question_panel(context, control_db_path, request.id, questions)
+    }
 
-        let questions_value = request
-            .payload
-            .get("questions")
-            .cloned()
-            .ok_or_else(|| HandlerError::new("Escalated Supervisor question has no questions"))?;
-        let questions = js_json::from_value::<Vec<Question>>(&questions_value)
-            .map_err(|error| HandlerError::new(error.to_string()))?;
-        validate_questions(&questions).map_err(|error| HandlerError::new(error.to_string()))?;
+    fn open_escalated_question_panel(
+        self: &Arc<Self>,
+        context: ExtensionContext,
+        control_db_path: JsString,
+        request_id: i64,
+        questions: Vec<Question>,
+    ) -> Result<(), HandlerError> {
         let controller = AbortController::new();
         let signal = controller.signal();
-        lock(&self.open_escalations).insert(request.id, controller);
-
+        lock(&self.open_escalations).insert(request_id, controller);
         let ui = context.ui()?;
         let supervisor_session_id = context.session_manager()?.get_session_id();
-        let request_id = request.id;
         let server = Arc::clone(self);
         tokio::spawn(async move {
             let result = ask_questions_in_ui(ui.clone(), questions, Some(signal)).await;
@@ -597,6 +592,28 @@ fn custom_text_message(
     }
 }
 
+fn read_escalated_question_questions(
+    control_db_path: &JsString,
+    request: &SupervisorRequest,
+) -> Result<Option<Vec<Question>>, HandlerError> {
+    let escalated = read_supervisor_request(control_db_path.clone(), request.id).map_err(control_db_error)?;
+    let Some(escalated) = escalated else {
+        return Ok(None);
+    };
+    if escalated.status != SupervisorRequestStatus::Escalated || escalated.reply_to.is_none() {
+        return Ok(None);
+    }
+    let questions_value = request
+        .payload
+        .get("questions")
+        .cloned()
+        .ok_or_else(|| HandlerError::new("Escalated Supervisor question has no questions"))?;
+    let questions =
+        js_json::from_value::<Vec<Question>>(&questions_value).map_err(|error| HandlerError::new(error.to_string()))?;
+    validate_questions(&questions).map_err(|error| HandlerError::new(error.to_string()))?;
+    Ok(Some(questions))
+}
+
 fn send_escalated_question_answer(
     control_db_path: &JsString,
     supervisor_session_id: &JsString,
@@ -604,43 +621,26 @@ fn send_escalated_question_answer(
     answers: &JsValue,
     ui: &dyn crate::core::extensions::types::ExtensionUiContext,
 ) {
-    let Some(answers_object) = answers.as_object() else {
-        notify_ui_error(
-            ui,
-            js_format!("Escalated question {} failed: answers are not an object", request_id),
-        );
-        return;
-    };
-    let answered = match answer_escalated_question(control_db_path.clone(), request_id, answers_object) {
-        Ok(Some(answered)) => answered,
-        Ok(None) => return,
-        Err(error) => {
-            notify_ui_error(
-                ui,
-                js_format!("Escalated question {} failed: {}", request_id, error.message()),
-            );
-            return;
-        }
-    };
-    let Some(reply_to) = answered.reply_to else {
-        return;
-    };
-    let route = match js_json::from_value::<SupervisorReplyRoute>(&reply_to) {
-        Ok(route) => route,
-        Err(error) => {
-            notify_ui_error(
-                ui,
-                js_format!("Escalated question {} failed: {}", request_id, error.to_string()),
-            );
-            return;
-        }
-    };
-    let reply = question_answer_reply(answers);
-    if let Err(error) = send_supervisor_reply(control_db_path, supervisor_session_id, &route, &reply) {
-        notify_ui_error(
-            ui,
-            js_format!("Escalated question {} failed: {}", request_id, error.message()),
-        );
+    let result = (|| -> Result<(), JsString> {
+        let answers_object = answers
+            .as_object()
+            .ok_or_else(|| JsString::from("answers are not an object"))?;
+        let Some(answered) = answer_escalated_question(control_db_path.clone(), request_id, answers_object)
+            .map_err(|error| error.message().clone())?
+        else {
+            return Ok(());
+        };
+        let Some(reply_to) = answered.reply_to else {
+            return Ok(());
+        };
+        let route = js_json::from_value::<SupervisorReplyRoute>(&reply_to)
+            .map_err(|error| JsString::from(error.to_string()))?;
+        let reply = question_answer_reply(answers);
+        send_supervisor_reply(control_db_path, supervisor_session_id, &route, &reply)
+            .map_err(|error| error.message().clone())
+    })();
+    if let Err(error) = result {
+        notify_ui_error(ui, js_format!("Escalated question {} failed: {}", request_id, error));
     }
 }
 

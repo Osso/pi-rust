@@ -1013,6 +1013,58 @@ fn is_supervisor_response_valid_for_request(request_kind: SupervisorRequestKind,
     matches!(response_kind, "complete" | "continue" | "pause" | "wait")
 }
 
+fn find_claimed_supervisor_request_kind(
+    db: &Connection,
+    request_id: i64,
+    claim_token: &JsString,
+) -> Result<SupervisorRequestKind, ControlDbError> {
+    let request_kind: Option<String> = db
+        .query_row(
+            "SELECT kind FROM supervisor_requests WHERE id = ? AND status = 'claimed' AND claim_token = ?",
+            params![request_id, claim_token],
+            |row| row.get(0),
+        )
+        .optional()?;
+    request_kind
+        .map(|kind| SupervisorRequestKind::parse(&kind))
+        .ok_or_else(|| ControlDbError::new(format!("Supervisor request claim lost: {request_id}")))
+}
+
+fn read_supervisor_response_kind(response: &JsValue) -> Result<String, ControlDbError> {
+    response
+        .get("kind")
+        .and_then(JsValue::as_string)
+        .ok_or_else(|| ControlDbError::new("expected supervisor response string kind"))?
+        .to_utf8()
+        .map_err(|error| ControlDbError::new(error.to_string()))
+}
+
+fn persist_supervisor_request_completion(
+    db: &Connection,
+    request_id: i64,
+    claim_token: &JsString,
+    request_kind: SupervisorRequestKind,
+    response_kind: &str,
+    response: &JsValue,
+) -> Result<(), ControlDbError> {
+    let escalated = request_kind == SupervisorRequestKind::Question && response_kind != "answer";
+    let status = if escalated { "escalated" } else { "completed" };
+    let completed_at = (!escalated).then(crate::utils::iso_time::now_iso_string);
+    let response_json = js_json::stringify_lossless(response);
+    let changed = db.execute(
+        "UPDATE supervisor_requests
+			 SET status = ?, completed_at = ?, response_json = ?
+			 WHERE id = ? AND status = 'claimed' AND claim_token = ?",
+        params![status, completed_at, response_json, request_id, claim_token],
+    )?;
+    if changed != 1 {
+        return Err(ControlDbError::new(format!(
+            "Supervisor request claim lost: {request_id}"
+        )));
+    }
+    Ok(())
+}
+
 /// `completeSupervisorRequest`.
 pub fn complete_supervisor_request(
     control_db_path: impl Into<JsString>,
@@ -1022,25 +1074,8 @@ pub fn complete_supervisor_request(
 ) -> Result<(), ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        let request_kind: Option<String> = db
-            .query_row(
-                "SELECT kind FROM supervisor_requests WHERE id = ? AND status = 'claimed' AND claim_token = ?",
-                params![request_id, claim_token],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(request_kind) = request_kind else {
-            return Err(ControlDbError::new(format!(
-                "Supervisor request claim lost: {request_id}"
-            )));
-        };
-        let request_kind = SupervisorRequestKind::parse(&request_kind);
-        let response_kind = response
-            .get("kind")
-            .and_then(JsValue::as_string)
-            .ok_or_else(|| ControlDbError::new("expected supervisor response string kind"))?
-            .to_utf8()
-            .map_err(|error| ControlDbError::new(error.to_string()))?;
+        let request_kind = find_claimed_supervisor_request_kind(db, request_id, claim_token)?;
+        let response_kind = read_supervisor_response_kind(response)?;
         if !is_supervisor_response_valid_for_request(request_kind, &response_kind) {
             return Err(ControlDbError::new(format!(
                 "Invalid Supervisor response kind {} for {}",
@@ -1048,21 +1083,6 @@ pub fn complete_supervisor_request(
                 request_kind.as_str()
             )));
         }
-        let escalated = request_kind == SupervisorRequestKind::Question && response_kind != "answer";
-        let status = if escalated { "escalated" } else { "completed" };
-        let completed_at = (!escalated).then(crate::utils::iso_time::now_iso_string);
-        let response_json = js_json::stringify_lossless(response);
-        let changed = db.execute(
-            "UPDATE supervisor_requests
-				 SET status = ?, completed_at = ?, response_json = ?
-				 WHERE id = ? AND status = 'claimed' AND claim_token = ?",
-            params![status, completed_at, response_json, request_id, claim_token],
-        )?;
-        if changed != 1 {
-            return Err(ControlDbError::new(format!(
-                "Supervisor request claim lost: {request_id}"
-            )));
-        }
-        Ok(())
+        persist_supervisor_request_completion(db, request_id, claim_token, request_kind, &response_kind, response)
     })
 }
