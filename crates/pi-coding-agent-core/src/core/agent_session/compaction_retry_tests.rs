@@ -22,7 +22,21 @@ fn response_step_with_context_trace(
     FauxResponseStep::Factory(Arc::new(move |context, _, state, _| {
         let response = response.clone();
         let trace = Arc::clone(&trace);
-        let context = format!("system={:?}; messages={:?}", context.system_prompt, context.messages);
+        let system_prompt = context.system_prompt.as_ref().map(ToString::to_string);
+        let message_count = context.messages.len();
+        let last_message = context
+            .messages
+            .last()
+            .map(|message| {
+                serde_json::to_value(message)
+                    .expect("serialize provider request message")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let last_message_preview = last_message.chars().take(240).collect::<String>();
+        let context = format!(
+            "system_prompt={system_prompt:?}; message_count={message_count}; last_message={last_message_preview:?}"
+        );
         let call_count = state.call_count;
         Box::pin(async move {
             trace
@@ -261,6 +275,11 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
             faux_assistant_message("fifth provider request", Default::default()),
             Arc::clone(&request_trace),
         ),
+        response_step_with_context_trace(
+            "sixth request sentinel",
+            faux_assistant_message("sixth provider request", Default::default()),
+            Arc::clone(&request_trace),
+        ),
     ]);
 
     let continued = session
@@ -277,7 +296,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     assert!(session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
     assert!(!session.compaction_retry_cooldown_active());
     assert_eq!(faux.state().lock().expect("provider state").call_count, 1);
-    assert_eq!(faux.get_pending_response_count(), 4);
+    assert_eq!(faux.get_pending_response_count(), 5);
 
     session
         .prompt("next question", Default::default())
