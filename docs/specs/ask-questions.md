@@ -13,7 +13,7 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel.
 - [x] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
 - [x] On local answer, cancellation, blocking abort, or panel failure, stop the reply watcher and withdraw the submitted question; nonblocking Supervisor answers use the Supervisor inbox title and are excluded from user-answer readers.
-- [ ] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
+- [x] Match frozen tab navigation, free text, Other, multi-select source-order formatting, partial cancellation, submission, and rendering. Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 
 - [x] Desktop notification send/close failures log at the frozen catch boundary and do not cancel the question panel. Native notifier/handle boundaries retain `CallbackError`, including arbitrary throws and raw UTF-16.
 
@@ -48,7 +48,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 ## Known gaps (current cycle)
 
 - [x] Five production mutants are killed by behavioral failures; all source restored.
-- [ ] Lone-surrogate text/details remain an explicit unapproved gap pending the shared lossless TextContent/details lane; see the [current panel render mismatch](../porting/traceability/ask-questions-panel.md#258073c32-narrow-width-re-pin). This is not a typed-core exclusion.
+- [ ] Lone-surrogate text/details remain an explicit unapproved gap pending the shared lossless TextContent/details lane; the panel-rendering mismatch is closed, but it does not prove all TextContent/details carriers. See [panel traceability](../porting/traceability/ask-questions-panel.md#e731bb033-line-formatting-and-editor-label-re-pin). This is not a typed-core exclusion.
 - [x] Six exact frozen malformed/unchecked answer payload cases pass, retaining source cast behavior.
 - [x] Late-reply 500ms poll and inactive/unavailable/parent-transport failure fixtures pass.
 
