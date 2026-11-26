@@ -6275,6 +6275,19 @@ impl AgentSession {
             .collect()
     }
 
+    fn get_reload_active_tool_names(&self) -> Vec<String> {
+        let previous_tool_names = self
+            .get_all_tools()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect::<HashSet<_>>();
+        reload_active_tool_names(
+            &previous_tool_names,
+            self.get_active_tool_names(),
+            self.inner.initial_active_tool_names.as_deref(),
+        )
+    }
+
     pub fn get_tool_definition(&self, name: &str) -> Option<ToolDefinition> {
         self.find_tool_definition(name).map(|entry| entry.definition)
     }
@@ -8101,7 +8114,11 @@ impl AgentSession {
             .reload()
             .await
             .map_err(AgentSessionError::new)?;
-        self.build_runtime(Some(self.get_active_tool_names()), Some(previous_flag_values), true)?;
+        self.build_runtime(
+            Some(self.get_reload_active_tool_names()),
+            Some(previous_flag_values),
+            true,
+        )?;
 
         let has_bindings = lock(&self.inner.extension_ui_context).is_some()
             || lock(&self.inner.extension_command_context_actions).is_some()
@@ -9499,8 +9516,36 @@ mod supervisor_project_failure_tests {
     }
 }
 
+fn reload_active_tool_names(
+    previous_tool_names: &HashSet<String>,
+    active_tool_names: Vec<String>,
+    initial_active_tool_names: Option<&[String]>,
+) -> Vec<String> {
+    let configured_tool_names = initial_active_tool_names.map(|names| names.iter().cloned().collect::<HashSet<_>>());
+    let mut active_tool_names: indexmap::IndexSet<String> = active_tool_names.into_iter().collect();
+
+    for tool_name in crate::core::tools::DEFAULT_ACTIVE_TOOL_NAMES {
+        let name = tool_name.as_str();
+        if previous_tool_names.contains(name) {
+            continue;
+        }
+        if configured_tool_names
+            .as_ref()
+            .is_some_and(|names| !names.contains(name))
+        {
+            continue;
+        }
+        active_tool_names.insert(name.to_owned());
+    }
+
+    active_tool_names.into_iter().collect()
+}
+
 #[cfg(test)]
 mod capabilities_tests;
 
 #[cfg(test)]
 mod compaction_retry_tests;
+
+#[cfg(test)]
+mod reload_active_tool_tests;
