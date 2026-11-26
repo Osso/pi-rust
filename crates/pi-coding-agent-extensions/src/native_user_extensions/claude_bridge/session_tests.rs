@@ -381,7 +381,7 @@ fn claude_bridge_session_mirror_rebuilds_in_new_cwd_and_carries_old_native_data(
                         "output":0,
                         "cacheRead":0,
                         "cacheWrite":0,
-                        "total":0,
+                        "totalTokens":0,
                         "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}
                     },
                     "timestamp":2
