@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **866 unique files, 205,667 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 649, `gap` 26, `partial` 0, `todo` 191.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 650, `gap` 26, `partial` 0, `todo` 190.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
