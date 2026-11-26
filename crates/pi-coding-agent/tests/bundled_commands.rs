@@ -720,6 +720,63 @@ async fn fast_shares_authority_and_blocks_child_commands() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn fast_restores_the_branch_selected_by_session_tree() {
+    let cwd = "/repo";
+    let mut session =
+        pi_coding_agent::core::session_manager::SessionManager::in_memory(Some(&JsString::from(cwd)), None)
+            .expect("session");
+    let ultra_branch = session
+        .append_custom_entry(
+            &JsString::from("codex-fast-mode"),
+            Some(json!({"serviceTier": "ultrafast"})),
+        )
+        .expect("ultrafast entry");
+    let off_branch = session
+        .append_custom_entry(&JsString::from("codex-fast-mode"), Some(json!({"serviceTier": null})))
+        .expect("off entry");
+    let session_manager = Arc::new(std::sync::Mutex::new(session));
+    let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
+    let runtime = create_extension_runtime();
+    let extension = load_fast(&runtime, cwd, &authority).await;
+    let mut options = HarnessOptions::new(cwd);
+    options.model = Some(test_model(true));
+    options.session_manager = Arc::clone(&session_manager);
+    let harness = build_harness(extension, runtime, options).await;
+
+    let mut start = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Resume,
+        previous_session_file: None,
+    });
+    harness.runner.emit(&mut start).await;
+    assert_eq!(authority.service_tier(), None);
+
+    session_manager
+        .lock()
+        .unwrap()
+        .branch(&ultra_branch)
+        .expect("select ultrafast branch");
+    let mut tree = ExtensionEvent::SessionTree(SessionTreeEvent {
+        new_leaf_id: Some(ultra_branch),
+        old_leaf_id: Some(off_branch),
+        summary_entry: None,
+        from_extension: None,
+    });
+    harness.runner.emit(&mut tree).await;
+
+    assert_eq!(
+        authority.service_tier(),
+        Some(pi_coding_agent::bundled_extensions::codex_fast::FastServiceTier::Ultrafast)
+    );
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
+            .await,
+        json!({"model": "test-model", "service_tier": "ultrafast"})
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn fast_restores_persisted_and_configured_modes() {
     let cwd = "/repo";
     let mut session =

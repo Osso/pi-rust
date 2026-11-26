@@ -7,7 +7,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::core::extensions::types::{
     BeforeProviderRequestEvent, BoxFuture, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError,
-    ModelSelectEvent, NotifyType,
+    ModelSelectEvent, NotifyType, SessionTreeEvent,
 };
 use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
@@ -255,6 +255,18 @@ pub async fn handle_fast_command(
     Ok(())
 }
 
+fn restore_fast_mode(ctx: &ExtensionContext, authority: &FastModeAuthority) -> Result<(), HandlerError> {
+    if !is_child_runtime(ctx)? {
+        let persisted = read_persisted_fast_mode(ctx)?;
+        authority.set_service_tier(match persisted {
+            None => read_configured_fast_mode(ctx)?,
+            Some(PersistedServiceTier::Null) => None,
+            Some(PersistedServiceTier::Tier(tier)) => Some(tier),
+        });
+    }
+    update_fast_status(ctx, authority, ctx.model()?.as_ref())
+}
+
 /// Bundled `codex-fast` extension.
 pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Result<(), HandlerError> {
     let authority = options.authority.clone();
@@ -279,15 +291,18 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
         move |_event, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let authority = authority.clone();
             Box::pin(async move {
-                if !is_child_runtime(&ctx)? {
-                    let persisted = read_persisted_fast_mode(&ctx)?;
-                    authority.set_service_tier(match persisted {
-                        None => read_configured_fast_mode(&ctx)?,
-                        Some(PersistedServiceTier::Null) => None,
-                        Some(PersistedServiceTier::Tier(tier)) => Some(tier),
-                    });
-                }
-                update_fast_status(&ctx, &authority, ctx.model()?.as_ref())?;
+                restore_fast_mode(&ctx, &authority)?;
+                Ok(None)
+            })
+        }
+    })
+    .map_err(HandlerError::new)?;
+    pi.on_session_tree({
+        let authority = authority.clone();
+        move |_event: SessionTreeEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let authority = authority.clone();
+            Box::pin(async move {
+                restore_fast_mode(&ctx, &authority)?;
                 Ok(None)
             })
         }
@@ -316,7 +331,7 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
                 let Some(tier) = authority.service_tier() else {
                     return Ok(None);
                 };
-                if !supports_fast_mode(ctx.model()?.as_ref()) {
+                if !supports_fast_mode(Some(&event.model)) {
                     return Ok(None);
                 }
                 let JsValue::Object(mut payload) = event.payload else {

@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use pi_ai::types::Model;
 use pi_js_compat::js_json::{JsString, JsValue};
 
-use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, NotifyType};
+use crate::core::extensions::types::{
+    BeforeProviderRequestEvent, ExtensionApi, ExtensionContext, HandlerError, NotifyType,
+};
 use crate::core::footer_data_provider::ExtensionStatus;
 use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
@@ -127,11 +129,15 @@ fn apply_command(
     notify_selection(ctx, enabled)
 }
 
-fn apply_request(event: JsValue, ctx: &ExtensionContext, enabled: bool) -> Result<Option<JsValue>, HandlerError> {
-    if !enabled || is_child_runtime(ctx)? || !is_codex_provider(ctx.model()?.as_ref()) {
+fn apply_request(
+    event: BeforeProviderRequestEvent,
+    ctx: &ExtensionContext,
+    enabled: bool,
+) -> Result<Option<JsValue>, HandlerError> {
+    if !enabled || is_child_runtime(ctx)? || !is_codex_provider(Some(&event.model)) {
         return Ok(None);
     }
-    let JsValue::Object(mut payload) = event else {
+    let JsValue::Object(mut payload) = event.payload else {
         ctx.ui()?.notify(
             &"Daybreak skipped: provider payload is not an object".into(),
             Some(NotifyType::Warning),
@@ -153,6 +159,15 @@ fn apply_request(event: JsValue, ctx: &ExtensionContext, enabled: bool) -> Resul
     access.insert("cyber".into(), JsValue::String(DAYBREAK_BLUE.into()));
     payload.insert("access_programs".into(), JsValue::Object(access));
     Ok(Some(JsValue::Object(payload)))
+}
+
+fn restore_program(ctx: &ExtensionContext, state: &SharedState) -> Result<(), HandlerError> {
+    if is_child_runtime(ctx)? {
+        return Ok(());
+    }
+    let enabled = read_persisted_program(ctx)?;
+    write_state(state, enabled);
+    update_status(ctx, enabled, ctx.model()?.as_ref())
 }
 
 pub fn codex_daybreak_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
@@ -181,12 +196,18 @@ pub fn codex_daybreak_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         move |_event, ctx| {
             let state = state.clone();
             Box::pin(async move {
-                if is_child_runtime(&ctx)? {
-                    return Ok(None);
-                }
-                let enabled = read_persisted_program(&ctx)?;
-                write_state(&state, enabled);
-                update_status(&ctx, enabled, ctx.model()?.as_ref())?;
+                restore_program(&ctx, &state)?;
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, _>
+        }
+    })
+    .map_err(HandlerError::new)?;
+    pi.on_session_tree({
+        let state = state.clone();
+        move |_event, ctx| {
+            let state = state.clone();
+            Box::pin(async move {
+                restore_program(&ctx, &state)?;
                 Ok(None)
             }) as pi_ai::request::BoxFuture<'static, _>
         }
@@ -203,12 +224,9 @@ pub fn codex_daybreak_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         }
     })
     .map_err(HandlerError::new)?;
-    pi.on_before_provider_request(
-        move |event: crate::core::extensions::types::BeforeProviderRequestEvent, ctx| {
-            let enabled = read_state(&state);
-            Box::pin(async move { apply_request(event.payload, &ctx, enabled) })
-                as pi_ai::request::BoxFuture<'static, _>
-        },
-    )
+    pi.on_before_provider_request(move |event: BeforeProviderRequestEvent, ctx| {
+        let enabled = read_state(&state);
+        Box::pin(async move { apply_request(event, &ctx, enabled) }) as pi_ai::request::BoxFuture<'static, _>
+    })
     .map_err(HandlerError::new)
 }

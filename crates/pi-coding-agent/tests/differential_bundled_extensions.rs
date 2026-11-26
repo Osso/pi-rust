@@ -319,11 +319,15 @@ async fn rust_fast_results(cases: &[Value]) -> Vec<Value> {
                         .expect("before_provider_request handler")
                         .clone();
                     let payload = op.get("payload").cloned().unwrap_or(Value::Null);
+                    let event_model = op
+                        .get("model")
+                        .and_then(|model| fast_model(&json!({"model": model.clone()})))
+                        .unwrap_or_else(|| request_model.clone());
                     let result = handler
                         .call(
                             BeforeProviderRequestEvent {
                                 payload: payload.clone(),
-                                model: request_model.clone(),
+                                model: event_model,
                             },
                             harness.context(),
                         )
@@ -366,6 +370,7 @@ async fn differential_codex_fast_handlers() {
         json!({"name": "restore-configured", "model": {}, "settings": {"defaultCodexFastMode": "priority"}, "ops": [{"kind": "session_start"}]}),
         json!({"name": "model-switch", "model": {}, "ops": [{"kind": "command", "args": "on"}, {"kind": "model_select", "model": {"provider": "anthropic", "api": "anthropic-messages"}}, {"kind": "model_select", "model": {}}]}),
         json!({"name": "openai-provider", "model": {"provider": "openai", "api": "openai-responses"}, "ops": [{"kind": "command", "args": "on"}]}),
+        json!({"name": "pool-request-model", "model": {"modelId": "codex-pool", "provider": "pool", "api": "pool"}, "branch": [{"customType": "codex-fast-mode", "data": {"serviceTier": "priority"}}], "ops": [{"kind": "session_start"}, {"kind": "before_provider_request", "model": {"modelId": "gpt-6-sol", "provider": "openai-codex", "api": "openai-codex-responses"}, "payload": {"model": "gpt-6-sol"}}]}),
     ];
     let mut ts = TsOracle::spawn("bundled-extensions-a-oracle.ts", LOOP_SOURCE);
     let response = ts.request(&json!({"id": 2, "operation": "fast", "cases": cases}));

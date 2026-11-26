@@ -222,7 +222,7 @@ async function runFastCase(
 			await harness.handlers.get("model_select")({ model }, harness.ctx);
 		} else if (op.kind === "before_provider_request") {
 			const value = await harness.handlers.get("before_provider_request")(
-				{ type: "before_provider_request", payload: op.payload },
+				{ type: "before_provider_request", model: op.model ?? harness.ctx.model, payload: op.payload },
 				harness.ctx,
 			);
 			handlerResult = value === undefined ? null : value;

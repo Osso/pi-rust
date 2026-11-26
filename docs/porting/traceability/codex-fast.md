@@ -16,9 +16,9 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
 | `persistFastMode` (`codex-fast-mode`, `{serviceTier}`) | `persist_fast_mode` | differential `explicit`, `ultra` |
 | `updateFastStatus` (`fast`, `fast ultra`, unset) | `update_fast_status` | differential statuses; `codex_fast_status_reads_current_authority_and_display_override` checks live authority and supported/unsupported/missing display model |
 | `handleFastCommand` (child guard, usage, provider guard, toggle, notify, editor clear) | `handle_fast_command` | differential command cases; behavioral tests |
-| `session_start` restore + status | handler in `codex_fast_extension` | differential `restore-*` |
+| `session_start` and `session_tree` restore + status | `restore_fast_mode` in `codex_fast_extension` | differential `restore-*`; `fast_restores_the_branch_selected_by_session_tree` |
 | `model_select` status refresh | `on_model_select` handler | differential `model-switch` |
-| `before_provider_request` injection and non-object warning | handler in `codex_fast_extension` | differential `ultra`, `non-object-payload` |
+| `before_provider_request` injection uses the request's `event.model` and warns on non-object payloads | handler in `codex_fast_extension` | differential `ultra`, `non-object-payload`, and `pool-request-model` |
 
 ## Discrepancies / gaps
 
@@ -29,7 +29,7 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/codex-fast/sr
 
 ## Re-pin to `258073c32` (2026-11-24)
 
-Custom providers are supported only when `model.api == "openai-responses"` and the provider ID is not in `pi_ai::compat::get_providers()`; built-in OpenAI remains unsupported. Persisted mode restore now uses `read_session_history_reverse` to find the newest valid entry before a compacted loaded slice. `fast_supports_custom_responses_relays_but_not_other_providers_or_apis` checks the custom Responses relay, another API, and built-in OpenAI; `fast_restores_mode_from_a_compacted_ancestor` checks the older persisted tier in a reopened transcript. Both pass, as does the 14-case frozen differential.
+Custom providers are supported only when `model.api == "openai-responses"` and the provider ID is not in `pi_ai::compat::get_providers()`; built-in OpenAI remains unsupported. Persisted mode restore uses `read_session_history_reverse` to find the newest valid entry before a compacted loaded slice, and `session_tree` rereads the selected branch. Request injection uses `event.model`, not the selected pool model. `fast_supports_custom_responses_relays_but_not_other_providers_or_apis`, `fast_restores_mode_from_a_compacted_ancestor`, and `fast_restores_the_branch_selected_by_session_tree` cover those cases; the 15-case frozen differential also covers a pooled request. All pass.
 
 ## Baseline display re-pin (2026-10-25)
 
