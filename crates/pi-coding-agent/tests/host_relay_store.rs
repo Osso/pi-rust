@@ -730,10 +730,19 @@ fn inspection_names_request_returns_names_only_system_reply() {
     assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 1);
     assert_eq!(counter(&native_path, "relay-in:origin"), 1);
     assert_eq!(
-        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
+        call(
+            &mut ts,
+            "db",
+            "listRuntimeMailboxMessagesForSession",
+            json!([frozen_path, "/fixture/source"])
+        ),
         "[]"
     );
-    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
+    assert!(
+        list_runtime_mailbox_messages_for_session(&native_path, "/fixture/source")
+            .unwrap()
+            .is_empty()
+    );
 
     let mut frozen_reply = frozen_next(&mut ts, &frozen_path, "origin");
     assert!(
