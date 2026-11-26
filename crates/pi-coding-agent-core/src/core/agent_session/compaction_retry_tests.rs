@@ -23,17 +23,21 @@ mod scripted_registry {
 }
 
 async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) {
-    let (session, _, directory) = create_session_with_compaction_settings(serde_json::json!({
-        "enabled": true,
-        "keepRecentMessages": 1,
-        "reserveTokens": 5_000
-    }))
+    let (session, _, directory) = create_session_with_compaction_settings(
+        serde_json::json!({
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "reserveTokens": 5_000
+        }),
+        true,
+    )
     .await;
     (session, directory)
 }
 
 async fn create_session_with_compaction_settings(
     compaction_settings: serde_json::Value,
+    seed_history: bool,
 ) -> (AgentSession, FauxProviderHandle, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temporary session directory");
     let cwd = JsString::from(directory.path().to_string_lossy().to_string());
@@ -59,7 +63,9 @@ async fn create_session_with_compaction_settings(
     scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
 
     let mut manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
-    seed_compactable_session(&mut manager);
+    if seed_history {
+        seed_compactable_session(&mut manager);
+    }
     let mut settings = JsObject::new();
     settings.insert(JsString::from("compaction"), JsValue::from(compaction_settings));
     let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
@@ -82,6 +88,20 @@ async fn create_session_with_compaction_settings(
     .expect("agent session")
     .session;
     (session, faux, directory)
+}
+
+fn append_message_to_session_and_agent(
+    session: &AgentSession,
+    message: AgentMessage,
+) -> pi_agent_core::agent::types::AgentMessageIdentity {
+    let identity = session.agent().append_message(message.clone());
+    let mut manager = session.session_manager();
+    let entry_id = manager.append_message(message).expect("session message");
+    manager
+        .bind_message_identity(&entry_id, identity.clone())
+        .expect("session message identity");
+    drop(manager);
+    identity
 }
 
 fn seed_compactable_session(manager: &mut SessionManager) {
@@ -127,30 +147,47 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     const FAILURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
     const RETRY_ANSWER: &str = "answered after overflow recovery";
 
-    let (session, faux, _directory) = create_session_with_compaction_settings(serde_json::json!({
-        "enabled": true,
-        "keepRecentMessages": 1,
-        "reserveTokens": 0,
-        "backgroundStartTokens": BACKGROUND_START_TOKENS,
-        "thresholdTokens": FOREGROUND_THRESHOLD_TOKENS
-    }))
+    let (session, faux, _directory) = create_session_with_compaction_settings(
+        serde_json::json!({
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "reserveTokens": 0,
+            "backgroundStartTokens": BACKGROUND_START_TOKENS,
+            "thresholdTokens": FOREGROUND_THRESHOLD_TOKENS
+        }),
+        false,
+    )
     .await;
     session.set_auto_retry_enabled(false);
 
+    append_message_to_session_and_agent(
+        &session,
+        AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("older question")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }),
+    );
+    append_message_to_session_and_agent(
+        &session,
+        AgentMessage::Assistant(Box::new(faux_assistant_message("older answer", Default::default()))),
+    );
+    append_message_to_session_and_agent(
+        &session,
+        AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("background trigger")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 3.0,
+        }),
+    );
     let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
     trigger.usage.input = BACKGROUND_START_TOKENS;
     trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
-    let identity = session
-        .agent()
-        .append_message(AgentMessage::Assistant(Box::new(trigger.clone())));
-    let mut manager = session.session_manager();
-    let trigger_entry_id = manager
-        .append_message(AgentMessage::Assistant(Box::new(trigger.clone())))
-        .expect("trigger entry");
-    manager
-        .bind_message_identity(&trigger_entry_id, identity.clone())
-        .expect("trigger identity");
-    drop(manager);
+    let identity = append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(trigger.clone())));
 
     let compaction_ends = Arc::new(Mutex::new(Vec::new()));
     let captured_ends = Arc::clone(&compaction_ends);
@@ -217,10 +254,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     let provider_calls = faux.state().lock().expect("provider state").call_count;
     let pending_responses = faux.get_pending_response_count();
     let messages = session.messages();
-    assert_eq!(
-        provider_calls, 4,
-        "pending_responses={pending_responses}, messages={messages:#?}"
-    );
+    assert_eq!(provider_calls, 4, "pending_responses={pending_responses}");
     assert_eq!(pending_responses, 0);
     assert!(
         messages.iter().any(|message| matches!(
