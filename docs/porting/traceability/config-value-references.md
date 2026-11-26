@@ -50,7 +50,7 @@ VERIFIED: `suite_core_4 config_value` passes 13/13; `differential_config_value_r
 
 ## Re-pin: case-insensitive overridden header names (e731bb033)
 
-Frozen `resolveHeadersOrThrow` (`resolve-config-value.ts:255–270`) lowercases own override-map keys and header names before skipping, so a model header replaces a provider header even when their casing differs. Both Rust helper paths now use that comparison; the `model-registry.test.ts` regression is ported by `model_registry_lossless_config::model_override_header_replaces_provider_header_case_insensitively`. Focused verification is pending.
+Frozen `resolveHeadersOrThrow` (`resolve-config-value.ts:255–270`) lowercases own override-map keys and header names before skipping, so a model header replaces a provider header even when their casing differs. Both Rust helper paths use that comparison; the `model-registry.test.ts` regression is ported by `model_registry_lossless_config::model_override_header_replaces_provider_header_case_insensitively`. VERIFIED (2026-11-26): the `suite_core_4` case-insensitive helper test and model-registry frozen-oracle test pass (1/1 each); Clippy passes for `pi-coding-agent-models` and `pi-coding-agent`.
 
 ## Q18 native credential/config flow
 

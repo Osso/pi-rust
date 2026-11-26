@@ -42,7 +42,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ### Header resolution
 
-- [ ] Resolve headers through the throwing helper. Skip override-map keys by case-insensitive header name before resolving their values, name unresolved headers in errors, and return no map when no headers remain.
+- [x] Resolve headers through the throwing helper. Skip override-map keys by case-insensitive header name before resolving their values, name unresolved headers in errors, and return no map when no headers remain.
 
 ## How it works
 
