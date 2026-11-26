@@ -5,10 +5,10 @@ User questions let a person send durable questions to a running main Pi session 
 ## What it must do
 
 ### Central storage
-- [ ] Store question ID, parent ID, target host/session, question, status, answer, creation time, and answer time in the host control database.
-- [ ] List questions newest first, with descending ID order when creation times match, and read one question by ID.
-- [ ] Record or revise an answer and answer time; return false when the row does not exist.
-- [ ] Remove open and answered question rows after three days from creation, regardless of status. Do not apply the general 24-hour completed-request retention to question requests.
+- [x] Store question ID, parent ID, target host/session, question, status, answer, creation time, and answer time in the host control database.
+- [x] List questions newest first, with descending ID order when creation times match, and read one question by ID.
+- [x] Record or revise an answer and answer time; return false when the row does not exist.
+- [x] Remove open and answered question rows after three days from creation, regardless of status. Do not apply the general 24-hour completed-request retention to question requests.
 
 ### Agent answers
 - [ ] Register `answer_user_question` as a default-active tool. Reject blank answers and report an unknown question ID.
