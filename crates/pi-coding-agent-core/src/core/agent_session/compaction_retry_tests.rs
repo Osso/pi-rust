@@ -93,7 +93,7 @@ async fn create_session_with_compaction_settings(
 fn append_message_to_session_and_agent(
     session: &AgentSession,
     message: AgentMessage,
-) -> pi_agent_core::agent::types::AgentMessageIdentity {
+) -> pi_agent_core::agent::AgentMessageIdentity {
     let identity = session.agent().append_message(message.clone());
     let mut manager = session.session_manager();
     let entry_id = manager.append_message(message).expect("session message");
