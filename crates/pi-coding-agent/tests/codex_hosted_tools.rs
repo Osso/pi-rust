@@ -420,7 +420,7 @@ async fn web_search_keeps_the_authenticated_model_when_selection_changes() {
                 release.await.expect("test releases refresh");
                 Ok(pi_ai::oauth::OAuthCredentials::new(
                     "refresh-token",
-                    "key-for-model-a".into(),
+                    "key-for-model-a",
                     9_999_999_999_999.0,
                 ))
             })
