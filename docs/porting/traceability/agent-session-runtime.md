@@ -28,7 +28,7 @@ VERIFIED (pinned source): after copying an import, `importFromJsonl` removes the
 
 ## Re-pin e731bb033: in-memory fork shutdown ordering (2026-11-26)
 
-VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust now captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` records the readonly leaf ID visible to the shutdown handler; execution pending.
+VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust now captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. VERIFIED (2026-11-26): `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` passes 1/1 at `/tmp/pi-rust-repin3/core-modes/inmemory-fork-order-332746393.log`; the shutdown handler sees the old leaf and the replacement uses the selected branch.
 
 ## Pinned interrupted-run continuation (2026-11-23)
 
