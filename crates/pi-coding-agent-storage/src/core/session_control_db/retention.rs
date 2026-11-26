@@ -200,7 +200,16 @@ mod tests {
         db.execute_batch(
             "CREATE TABLE multi_agent_mailbox_messages (data TEXT);
              CREATE TABLE shared_channel_messages (created_at TEXT);
-             CREATE TABLE supervisor_requests (kind TEXT, status TEXT, completed_at TEXT, created_at TEXT);
+             CREATE TABLE supervisor_requests (
+                 sender_session_id TEXT,
+                 project_id TEXT,
+                 payload_json TEXT,
+                 deadline_at TEXT,
+                 kind TEXT,
+                 status TEXT,
+                 completed_at TEXT,
+                 created_at TEXT
+             );
              CREATE TABLE multi_agent_agents (session_path TEXT, agent_id TEXT, data TEXT, updated_at TEXT);
              CREATE TABLE multi_agent_terminal_outbox (session_path TEXT, agent_id TEXT, delivered_at TEXT, updated_at TEXT);
              CREATE TABLE user_questions (
