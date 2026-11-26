@@ -4,6 +4,15 @@ Historical source: `packages/coding-agent/extensions/agents-core/src/runtime.ts`
 
 The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter-proof rule. The assigned `258073c32` extraction rows were audited against the current TypeScript modules and existing Rust behavior on 2026-11-24; the row-level symbol/branch and test map follows. Non-persistence closure uses whole-module source audit plus behavioral tests. The [control-DB reciprocal proof](session-control-db.md) and [runtime mailbox acceptance proof](runtime-mailbox-acceptance.md) remain separate authorities. This is not a workspace-wide acceptance claim.
 
+## Re-pin delta e731bb033 — attachment lookup and cwd (2026-11-26)
+
+| TypeScript row | Changed behavior | Rust mapping | Behavioral proof |
+| --- | --- | --- | --- |
+| `attach-session-lookup.ts` | Active control-DB metadata is a match only when its transcript path exists; stale index rows do not make deleted sessions attachable. | `attach_session_lookup::read_matching_session_metadata` | `agents_core_runtime::attach_session_agent_ignores_active_index_row_without_transcript` deletes an indexed transcript, then checks the exact not-found result and that no agent was created. |
+| `attachment.ts` | Path-based attachment uses a nonempty current cwd from session metadata instead of the original JSONL header cwd. | `spawn_attach_runtime::load_attach_session_target` | `agents_core_runtime::attach_session_agent_path_and_id_use_current_session_cwd` checks both path and ID attachment against a private control DB and transcript. |
+
+These changes read existing metadata; they do not change the control-DB or transcript format. The existing reciprocal session metadata proof remains in `attach_session_agent_uses_frozen_session_model_metadata_both_ways`.
+
 ## Re-pin extracted-module audit (2026-11-24)
 
 | Current TypeScript module | Rust mapping | Behavioral proof |

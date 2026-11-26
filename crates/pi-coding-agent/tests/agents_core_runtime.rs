@@ -3862,6 +3862,111 @@ async fn attach_session_agent_finds_ids_in_the_default_session_tree() {
 }
 
 #[tokio::test]
+async fn attach_session_agent_ignores_active_index_row_without_transcript() {
+    let test = test_dir();
+    let saved_dir = test._dir.path().join("indexed-sessions");
+    std::fs::create_dir_all(&saved_dir).expect("saved session directory");
+    let mut saved = SessionManager::create(
+        &JsString::from(&test.cwd),
+        Some(&JsString::from(saved_dir.display().to_string())),
+        Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+            id: Some("missing-indexed-session".into()),
+            ..Default::default()
+        }),
+    )
+    .expect("saved session");
+    saved.persist_for_recovery().expect("persist session");
+    saved
+        .set_metadata_control_db_path(Some(&test.control_db_path.clone().into()), Default::default())
+        .expect("index session metadata");
+    let saved_path = saved.get_session_file().expect("saved path").clone();
+    std::fs::remove_file(pi_js_compat::js_json::encode_node_utf8(&saved_path)).expect("remove transcript");
+
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let result = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(
+        &pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
+            create_attached_session: None,
+            ctx,
+            desktop_notifier: Arc::new(RecordingNotifier::default()),
+            dispatches: Arc::clone(&handles.dispatches),
+            handles: Some(Arc::clone(&handles.sessions)),
+            params: pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
+                session_id: Some("missing-indexed-session".into()),
+                ..Default::default()
+            },
+            ownerships: Arc::clone(&handles.ownerships),
+            store: Arc::clone(&store),
+            waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
+        },
+    )
+    .await
+    .expect("attach result");
+
+    assert_eq!(text(&result), "Could not attach session: session not found.");
+    assert!(store.list_agents().is_empty());
+}
+
+#[tokio::test]
+async fn attach_session_agent_path_and_id_use_current_session_cwd() {
+    let test = test_dir();
+    let saved_dir = test._dir.path().join("relocated-sessions");
+    std::fs::create_dir_all(&saved_dir).expect("saved session directory");
+    let mut saved = SessionManager::create(
+        &JsString::from("/repo/original"),
+        Some(&JsString::from(saved_dir.display().to_string())),
+        Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+            id: Some("relocated-session".into()),
+            ..Default::default()
+        }),
+    )
+    .expect("saved session");
+    saved.persist_for_recovery().expect("persist session");
+    saved
+        .set_metadata_control_db_path(
+            Some(&test.control_db_path.clone().into()),
+            pi_coding_agent::core::session_manager::SetMetadataControlDbPathOptions {
+                index_message_text: None,
+                cwd_override: Some("/repo/current".into()),
+            },
+        )
+        .expect("write current session metadata");
+    let saved_path = saved.get_session_file().expect("saved path").clone();
+
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    for params in [
+        pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
+            path: Some(saved_path),
+            ..Default::default()
+        },
+        pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentParams {
+            session_id: Some("relocated-session".into()),
+            ..Default::default()
+        },
+    ] {
+        let result = pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::attach_session_agent(
+            &pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
+                create_attached_session: None,
+                ctx: ctx.clone(),
+                desktop_notifier: Arc::new(RecordingNotifier::default()),
+                dispatches: Arc::clone(&handles.dispatches),
+                handles: Some(Arc::clone(&handles.sessions)),
+                params,
+                ownerships: Arc::clone(&handles.ownerships),
+                store: Arc::clone(&store),
+                waiting_desktop_notifications: Arc::new(Mutex::new(HashMap::new())),
+            },
+        )
+        .await
+        .expect("attach result");
+        assert_eq!(result.details.expect("details")["agent"]["cwd"], json!("/repo/current"));
+    }
+}
+
+#[tokio::test]
 async fn attach_resume_propagates_runtime_reservation_failure() {
     use pi_coding_agent::bundled_extensions::agents_core::shared::AttachedSessionFactory;
     use pi_coding_agent::core::session_control_db::{

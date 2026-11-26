@@ -56,7 +56,9 @@ fn read_matching_session_metadata(
     let metadata = list_active_session_metadata(control_db_path).map_err(|error| HandlerError::new(error.message()))?;
     for session in metadata
         .into_iter()
-        .filter(|session| session.id.starts_with(session_id))
+        .filter(|session| {
+            session.id.starts_with(session_id) && Path::new(&js_json::encode_node_utf8(&session.session_path)).exists()
+        })
         .map(attach_session_info_from_metadata)
     {
         sessions.insert(session.path.clone(), session);

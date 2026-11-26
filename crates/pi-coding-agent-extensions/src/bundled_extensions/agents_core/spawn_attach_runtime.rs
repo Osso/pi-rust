@@ -880,10 +880,15 @@ fn load_attach_session_target(
             .transpose()
             .map_err(|error| HandlerError::new(error.message()))?
             .flatten();
+        let cwd = metadata
+            .as_ref()
+            .map(|metadata| metadata.cwd.clone())
+            .filter(|cwd| !cwd.is_empty())
+            .unwrap_or_else(|| session.get_cwd().to_owned());
         let name =
             metadata.and_then(|metadata| metadata.name.filter(|name| !name.is_empty()).or(metadata.subagent_name));
         return Ok(Ok(AttachSessionTarget {
-            cwd: session.get_cwd().to_owned(),
+            cwd,
             name,
             path,
             session_id: session.get_session_id().to_owned(),
