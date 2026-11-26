@@ -11,9 +11,9 @@ User questions let a person send durable questions to a running main Pi session 
 - [x] Remove open and answered question rows after three days from creation, regardless of status. Do not apply the general 24-hour completed-request retention to question requests.
 
 ### Agent answers
-- [ ] Register `answer_user_question` as a default-active, sequential tool. Preserve its input metadata, reject blank answers, and report an unknown local question ID.
-- [ ] Record or revise local answers in the user-question store. Queue remote answers to the Supervisor host with a unique message ID for each revision.
-- [ ] Exclude `answer_user_question` from child-agent tool sets and standalone-disabled capabilities.
+- [x] Register `answer_user_question` as a default-active, sequential tool. Preserve its input metadata, reject blank answers, and report an unknown local question ID.
+- [x] Record or revise local answers in the user-question store. Queue remote answers to the Supervisor host with a unique message ID for each revision.
+- [x] Exclude `answer_user_question` from child-agent tool sets and standalone-disabled capabilities.
 
 ### Other consumers
 - [ ] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time. Rust status, answer, and revision storage is implemented; UI/CLI consumption remains with cli-ext.
@@ -36,12 +36,12 @@ User questions let a person send durable questions to a running main Pi session 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/repin_control_user_questions.rs` — reciprocal schema, CRUD, ordering, null fields, and retention tests.
-- `crates/pi-coding-agent-tools/tests/answer_user_question.rs` — local and remote tool behavior, validation, revision wire output, and renderers.
-- `crates/pi-coding-agent/tests/differential_core_leaves.rs`, `core_constants.rs`, and `agents_core_session_factories.rs` — capability order and child exclusion.
+- `crates/pi-coding-agent/tests/answer_user_question.rs` — local and remote behavior, validation, revision wire output, and renderers; included by `suite_tools`.
+- `oracle/answer-user-question-oracle.mts` — frozen remote-mailbox wire output.
+- `crates/pi-coding-agent/tests/differential_tools_index.rs`, `differential_core_leaves.rs`, `core_constants.rs`, and `agents_core_session_factories.rs` — frozen tool registration and capability proofs.
 
 ## Known gaps (current cycle)
 
-- [ ] Frozen proofs for `answer_user_question`, remote user-answer delivery, and child-tool restriction.
 - [ ] CLI question list and Supervisor question consumers; cli-ext owns these consumers, the escalated-reply dispatcher, and Supervisor answer attribution.
 
 ## Out of scope

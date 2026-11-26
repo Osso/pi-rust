@@ -20,7 +20,7 @@ Baseline proof: `suite_core_2::differential_core_leaves::all_tool_capability_exp
 
 ## Re-pin delta: 258073c32..e731bb033
 
-PARTIAL: VERIFIED by `git diff 258073c32..e731bb033 -- packages/coding-agent/src/core/tool-capabilities.ts`: the frozen child-disabled list adds `answer_user_question` after `answer_question`. `STANDALONE_DISABLED_TOOL_NAMES` includes it through the child-list spread. Rust now includes the name in `CHILD_DISABLED_AGENT_TOOL_NAMES`, and the child-session factory test asserts the exclusion. The frozen export/membership and child-factory proofs are pending.
+VERIFIED: `git diff 258073c32..e731bb033 -- packages/coding-agent/src/core/tool-capabilities.ts` adds `answer_user_question` after `answer_question`; `STANDALONE_DISABLED_TOOL_NAMES` inherits it through the child-list spread. Rust includes the name in source order. The frozen export/membership test (`suite_core_2`, 1/1), constant-order test (`suite_core_1`, 1/1), and child-factory exclusion test (1/1) pass; logs are under `/tmp/pi-rust-repin3/core-tools/answer-tool-*.log`.
 
 ## Read-only built-in consumer audit
 
@@ -32,7 +32,7 @@ No production consumer mutates these exports or relies on shared-reference ident
 
 ## Discrepancies / gaps
 
-The earlier `broadcast` difference is absent from both the current source and native set. The `answer_user_question` exclusion is ported, but frozen export/membership and child-factory proofs remain pending. [Contract](../../specs/tool-capabilities.md).
+No current capability-export discrepancy remains. The earlier `broadcast` difference is absent from both the current source and native set. [Contract](../../specs/tool-capabilities.md).
 
 ## Checkpoint
 
