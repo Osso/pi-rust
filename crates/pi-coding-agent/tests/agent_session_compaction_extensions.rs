@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider, faux_tool_call,
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseStep,
+    RegisterFauxProviderOptions, faux_assistant_message, faux_provider, faux_tool_call,
 };
 use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionEvent};
 use pi_coding_agent::core::auth_storage::AuthStorage;
@@ -36,6 +36,21 @@ const BACKGROUND_START_TOKENS: f64 = 40.0;
 const FOREGROUND_THRESHOLD_TOKENS: f64 = 70_000.0;
 const HIGH_CONTEXT_USAGE_TOKENS: f64 = 80_000.0;
 const OVERFLOW_RETRY_ANSWER: &str = "answered after overflow recovery";
+
+fn response_step_with_call_log(
+    label: &'static str,
+    response: pi_ai::AssistantMessage,
+    calls: Arc<Mutex<Vec<&'static str>>>,
+) -> FauxResponseStep {
+    FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let response = response.clone();
+        let calls = Arc::clone(&calls);
+        Box::pin(async move {
+            calls.lock().expect("provider call log").push(label);
+            Ok(response)
+        })
+    }))
+}
 
 fn faux_model() -> FauxModelDefinition {
     FauxModelDefinition {
@@ -1594,28 +1609,43 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
     trigger.usage.input = BACKGROUND_START_TOKENS;
     trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
+    let response_calls = Arc::new(Mutex::new(Vec::new()));
     env.faux.set_responses(vec![
-        trigger.into(),
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Error),
-                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Error),
-                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message("foreground compaction summary", Default::default()).into(),
-        faux_assistant_message(OVERFLOW_RETRY_ANSWER, Default::default()).into(),
+        response_step_with_call_log("trigger", trigger, Arc::clone(&response_calls)),
+        response_step_with_call_log(
+            "background rate limit",
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Error),
+                    error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                    ..Default::default()
+                },
+            ),
+            Arc::clone(&response_calls),
+        ),
+        response_step_with_call_log(
+            "foreground overflow",
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Error),
+                    error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                    ..Default::default()
+                },
+            ),
+            Arc::clone(&response_calls),
+        ),
+        response_step_with_call_log(
+            "foreground summary",
+            faux_assistant_message("foreground compaction summary", Default::default()),
+            Arc::clone(&response_calls),
+        ),
+        response_step_with_call_log(
+            "overflow retry",
+            faux_assistant_message(OVERFLOW_RETRY_ANSWER, Default::default()),
+            Arc::clone(&response_calls),
+        ),
     ]);
 
     env.session
@@ -1627,6 +1657,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
         env.captured.lock().unwrap().background,
         ["background_compaction_start", "background_compaction_end"]
     );
+    assert_eq!(*response_calls.lock().unwrap(), ["trigger", "background rate limit"]);
 
     env.session
         .prompt("next question", Default::default())
@@ -1638,6 +1669,16 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
         AgentSessionEvent::CompactionEnd(end)
             if end.reason == "overflow" && end.will_retry && !end.aborted
     )));
+    assert_eq!(
+        *response_calls.lock().unwrap(),
+        [
+            "trigger",
+            "background rate limit",
+            "foreground overflow",
+            "foreground summary",
+            "overflow retry"
+        ]
+    );
     assert!(env.session.messages().iter().any(|message| matches!(
         message,
         pi_agent_core::agent::types::AgentMessage::Assistant(assistant)
