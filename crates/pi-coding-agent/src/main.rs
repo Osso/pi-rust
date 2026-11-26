@@ -1297,15 +1297,24 @@ fn report_session_error(error: &SessionManagerError) -> MainFailure {
 
 fn open_session_or_exit(
     path: &JsString,
+    cwd: &JsString,
     session_dir: Option<&JsString>,
     control_db_path: Option<&JsString>,
+    require_transcript: bool,
 ) -> MainResult<SessionManager> {
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
+    if require_transcript && !Path::new(&encode_node_utf8(&transcript_path)).exists() {
+        console_error(Chalk::stderr().red(js_format!("Error: Session transcript is missing: {}", path)));
+        return Err(MainExit(1).into());
+    }
     let restored = match control_db_path {
         Some(db) => crate::core::session_archive_storage::restore_archived_session(db, path)
             .map_err(|error| report_session_error(&error))?,
         None => path.clone(),
     };
-    SessionManager::open(&restored, session_dir, None).map_err(|error| report_session_error(&error))
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(&restored);
+    let cwd_override = (!Path::new(&encode_node_utf8(&transcript_path)).exists()).then_some(cwd);
+    SessionManager::open(&restored, session_dir, cwd_override).map_err(|error| report_session_error(&error))
 }
 
 fn fork_session_or_exit(
@@ -1469,8 +1478,9 @@ pub async fn create_session_manager(
         })?;
 
         return match resolved {
-            ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
-                open_session_or_exit(&path, session_dir, control_db_path)
+            ResolvedSession::Path(path) => open_session_or_exit(&path, cwd, session_dir, control_db_path, false),
+            ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
+                open_session_or_exit(&path, cwd, session_dir, control_db_path, true)
             }
             ResolvedSession::NotFound(arg) => {
                 console_error(Chalk::stderr().red(js_format!("No session found matching '{}'", arg)));
@@ -1484,7 +1494,13 @@ pub async fn create_session_manager(
         stop_theme_watcher();
         match outcome {
             crate::cli::session_picker::SelectSessionOutcome::Selected(path) => {
-                return open_session_or_exit(&path, session_dir, control_db_path);
+                let restored = match control_db_path {
+                    Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
+                        .map_err(|error| report_session_error(&error))?,
+                    None => path,
+                };
+                return SessionManager::open(&restored, session_dir, None)
+                    .map_err(|error| report_session_error(&error));
             }
             crate::cli::session_picker::SelectSessionOutcome::Cancelled => {
                 console_log(Chalk::stdout().dim("No session selected"));
@@ -1502,7 +1518,7 @@ pub async fn create_session_manager(
         && let Ok(Some(ResolvedSession::Local(path))) =
             find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
     {
-        return open_session_or_exit(&path, session_dir, control_db_path);
+        return SessionManager::open(&path, session_dir, None).map_err(|error| report_session_error(&error));
     }
     let options = session_id.map(|id| NewSessionOptions {
         id: Some(id),
