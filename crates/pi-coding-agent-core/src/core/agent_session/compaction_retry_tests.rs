@@ -5,7 +5,10 @@ use crate::core::resource_loader::StaticResourceLoader;
 use crate::core::sdk::{CreateAgentSessionOptions, NoTools, create_agent_session};
 use crate::core::settings_manager::SettingsManagerCreateOptions;
 use pi_agent_core::agent::types::{AgentError, StreamFn};
-use pi_ai::providers::faux::{FauxModelDefinition, RegisterFauxProviderOptions, faux_assistant_message, faux_provider};
+use pi_ai::providers::faux::{
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
+    faux_assistant_message, faux_provider,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -20,6 +23,18 @@ mod scripted_registry {
 }
 
 async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) {
+    let (session, _, directory) = create_session_with_compaction_settings(serde_json::json!({
+        "enabled": true,
+        "keepRecentMessages": 1,
+        "reserveTokens": 5_000
+    }))
+    .await;
+    (session, directory)
+}
+
+async fn create_session_with_compaction_settings(
+    compaction_settings: serde_json::Value,
+) -> (AgentSession, FauxProviderHandle, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temporary session directory");
     let cwd = JsString::from(directory.path().to_string_lossy().to_string());
     let faux = faux_provider(RegisterFauxProviderOptions {
@@ -46,14 +61,7 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
     let mut manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
     seed_compactable_session(&mut manager);
     let mut settings = JsObject::new();
-    settings.insert(
-        JsString::from("compaction"),
-        JsValue::from(serde_json::json!({
-            "enabled": true,
-            "keepRecentMessages": 1,
-            "reserveTokens": 5_000
-        })),
-    );
+    settings.insert(JsString::from("compaction"), JsValue::from(compaction_settings));
     let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
     let control_db_path = JsString::from(directory.path().join("control.db").to_string_lossy().to_string());
     let session = create_agent_session(CreateAgentSessionOptions {
@@ -73,7 +81,7 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
     .await
     .expect("agent session")
     .session;
-    (session, directory)
+    (session, faux, directory)
 }
 
 fn seed_compactable_session(manager: &mut SessionManager) {
@@ -109,6 +117,122 @@ fn seed_compactable_session(manager: &mut SessionManager) {
             Default::default(),
         ))))
         .expect("latest assistant message");
+}
+
+#[tokio::test]
+async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
+    const BACKGROUND_START_TOKENS: f64 = 40.0;
+    const FOREGROUND_THRESHOLD_TOKENS: f64 = 70_000.0;
+    const FAILURE_WAIT_ATTEMPTS: usize = 100;
+    const FAILURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+    const RETRY_ANSWER: &str = "answered after overflow recovery";
+
+    let (session, faux, _directory) = create_session_with_compaction_settings(serde_json::json!({
+        "enabled": true,
+        "keepRecentMessages": 1,
+        "reserveTokens": 0,
+        "backgroundStartTokens": BACKGROUND_START_TOKENS,
+        "thresholdTokens": FOREGROUND_THRESHOLD_TOKENS
+    }))
+    .await;
+    session.set_auto_retry_enabled(false);
+
+    let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
+    trigger.usage.input = BACKGROUND_START_TOKENS;
+    trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
+    let identity = session
+        .agent()
+        .append_message(AgentMessage::Assistant(Box::new(trigger.clone())));
+    let mut manager = session.session_manager();
+    let trigger_entry_id = manager
+        .append_message(AgentMessage::Assistant(Box::new(trigger.clone())))
+        .expect("trigger entry");
+    manager
+        .bind_message_identity(&trigger_entry_id, identity.clone())
+        .expect("trigger identity");
+
+    let compaction_ends = Arc::new(Mutex::new(Vec::new()));
+    let captured_ends = Arc::clone(&compaction_ends);
+    session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event {
+            captured_ends.lock().expect("compaction end events").push((
+                end.reason.clone(),
+                end.will_retry,
+                end.aborted,
+            ));
+        }
+    }));
+    faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("foreground compaction summary", Default::default()).into(),
+        faux_assistant_message(RETRY_ANSWER, Default::default()).into(),
+    ]);
+
+    let continued = session
+        .check_compaction(&trigger, Some(&identity), false)
+        .await
+        .expect("start background compaction");
+    assert!(!continued);
+    for _ in 0..FAILURE_WAIT_ATTEMPTS {
+        if session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()) {
+            break;
+        }
+        tokio::time::sleep(FAILURE_POLL_INTERVAL).await;
+    }
+    assert!(session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
+    assert!(!session.compaction_retry_cooldown_active());
+    assert_eq!(faux.state().lock().expect("provider state").call_count, 1);
+    assert_eq!(faux.get_pending_response_count(), 3);
+
+    session
+        .prompt("next question", Default::default())
+        .await
+        .expect("foreground overflow recovery");
+
+    assert!(
+        compaction_ends
+            .lock()
+            .expect("compaction end events")
+            .iter()
+            .any(|(reason, will_retry, aborted)| reason == "overflow" && *will_retry && !*aborted)
+    );
+    assert!(session.messages().iter().any(|message| matches!(
+        message,
+        AgentMessage::Assistant(assistant)
+            if assistant.content.iter().any(|content| matches!(
+                content,
+                pi_ai::types::AssistantContent::Text(text) if text.text == RETRY_ANSWER
+            ))
+    )));
+    assert_eq!(faux.state().lock().expect("provider state").call_count, 4);
+    assert_eq!(faux.get_pending_response_count(), 0);
+    assert_eq!(
+        session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .filter(|entry| entry.entry_type() == "compaction")
+            .count(),
+        1
+    );
+    session.dispose();
 }
 
 #[tokio::test]
