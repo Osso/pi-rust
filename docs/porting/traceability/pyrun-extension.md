@@ -172,6 +172,11 @@ normalizers, session ID/name/path matching, scoped models/model selection, tool/
 command dispatch, compaction, restart, enqueue, custom handlers, executor caching,
 sandbox selection, background routing, mailbox handling and shutdown.
 
+Re-pin `e731bb033` updates the `session_id` schema and prompt guideline: use it
+only when a later call must reuse `ctx`; do not use it as a call label because
+named Python processes can remain alive for up to an hour. The pinned
+`registers pyrun_eval` test now checks the exact schema description and guidance.
+
 `pyrun_registration` proves exact frozen prompt definition, including the fresh
 unnamed versus persistent named `ctx` guidance, missing/present command
 registration, delayed argument parsing, non-persisted foreground execution,

@@ -35,7 +35,7 @@ use super::runner::{PiRequest, PyrunRunnerClient, PyrunRunnerOptions, resolve_py
 
 const PYRUN_PROMPT_SNIPPET: &str = "Evaluate Python through the canonical Pyrun JSONL runtime adapter";
 const PYRUN_PROMPT_GUIDELINES: [&str; 18] = [
-    "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once.",
+    "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour.",
     "Pi delegates Python/Pyrun runtime semantics to the Pyrun JSONL runner; Pi does not implement helper behavior locally.",
     "Do not use MCP for Pi's built-in pyrun_eval path; use the JSONL runner boundary.",
     "Use pi.footer.snapshot() to read the current Pi footer snapshot inside Pyrun.",
@@ -793,7 +793,7 @@ fn pyrun_parameters() -> serde_json::Value {
         "type": "object",
         "properties": {
             "code": {"type": "string", "description": "Python source to evaluate."},
-            "session_id": {"type": "string", "description": "Pyrun session id. Defaults to this Pi session."}
+            "session_id": {"type": "string", "description": "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour."}
         },
         "required": ["code"]
     })

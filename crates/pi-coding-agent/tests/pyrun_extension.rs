@@ -675,6 +675,15 @@ async fn registers_pyrun_eval_with_the_canonical_schema() {
         ))
     );
     assert_eq!(tool.prompt_guidelines.as_ref().unwrap().len(), 18);
+    assert!(tool.prompt_guidelines.as_ref().unwrap().iter().any(|line| {
+        line == "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour."
+    }));
+    assert_eq!(
+        tool.parameters["properties"]["session_id"]["description"],
+        serde_json::json!(
+            "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour."
+        )
+    );
     assert!(tool.parameters["properties"].get("code").is_some());
     assert!(tool.parameters["properties"].get("session_id").is_some());
     assert_eq!(tool.parameters["required"], serde_json::json!(["code"]));
