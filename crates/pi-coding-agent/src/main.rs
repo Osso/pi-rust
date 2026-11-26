@@ -1559,6 +1559,7 @@ pub fn build_session_options(
                 cli_provider: parsed.provider.clone(),
                 cli_model: Some(cli_model.into()),
                 cli_thinking: parsed.thinking,
+                inline_api_key: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
             },
             model_registry,
         )?;

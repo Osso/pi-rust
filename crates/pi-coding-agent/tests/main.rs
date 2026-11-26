@@ -977,6 +977,20 @@ async fn runtime_factory_api_key_scope_child() {
     let agent_dir = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").expect("agent directory"));
     std::fs::create_dir_all(&agent_dir).expect("agent directory");
     std::fs::write(agent_dir.join("auth.json"), "{}").expect("empty auth storage");
+    let models = serde_json::json!({"providers":{
+        "hunt": {
+            "api":"openai-completions",
+            "baseUrl":"https://hunt.invalid/v1",
+            "models":[{"id":"hunt-base"}]
+        },
+        "gateway": {
+            "api":"openai-completions",
+            "baseUrl":"https://gateway.invalid/v1",
+            "apiKey":"stored-gateway-key",
+            "models":[{"id":"hunt/hunt-base"}]
+        }
+    }});
+    std::fs::write(agent_dir.join("models.json"), models.to_string()).expect("models.json");
 
     let root = tempfile::tempdir().expect("temporary project root");
     let cwd = root.path().join("project");
@@ -1036,6 +1050,62 @@ async fn runtime_factory_api_key_scope_child() {
         pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { api_key: Some(key), .. }
             if key == "fixture-key"
     ));
+    result.session.dispose();
+    drop(result);
+
+    let parsed = parse_args(&args(&[
+        "--no-session",
+        "--no-supervisor",
+        "--model",
+        "hunt/hunt-base",
+        "--api-key",
+        "fixture-key",
+    ]));
+    let session_manager = SessionManager::in_memory(Some(&JsString::from(&cwd_string)), None).expect("session manager");
+    let trust_store = Arc::new(ProjectTrustStore::new(&JsString::from(&agent_dir_string)).expect("trust store"));
+    let factory = create_runtime_factory(RuntimeFactoryOptions {
+        parsed,
+        agent_dir: JsString::from(agent_dir_string.clone()),
+        startup_default_project_trust: DefaultProjectTrust::Never,
+        startup_ui: None,
+        trust_store,
+        trust_prompt_mode: AppMode::Print,
+        app_mode: AppMode::Print,
+        project_trust_by_cwd: Arc::new(Mutex::new(HashMap::new())),
+        additional_extension_paths: Vec::new(),
+        additional_skill_paths: Vec::new(),
+        additional_prompt_template_paths: Vec::new(),
+        additional_theme_paths: Vec::new(),
+        extension_factories: Vec::new(),
+        orchestration: None,
+    });
+    let result = factory(CreateAgentSessionRuntimeOptions {
+        project_trust_context: None,
+        no_supervisor: Some(true),
+        cwd: JsString::from(cwd_string),
+        agent_dir: JsString::from(agent_dir_string),
+        session_manager,
+        session_start_event: None,
+    })
+    .await
+    .expect("inline-key runtime");
+
+    let model = result.session.model();
+    assert_eq!(model.provider, "hunt");
+    assert_eq!(model.id, "hunt-base");
+    assert!(result.model_fallback_message.is_none());
+    let auth = result
+        .session
+        .model_registry()
+        .get_api_key_and_headers(&model)
+        .await
+        .expect("inline runtime API key");
+    assert!(matches!(
+        auth,
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { api_key: Some(key), .. }
+            if key == "fixture-key"
+    ));
+    result.session.dispose();
 }
 
 #[test]

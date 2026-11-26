@@ -8,10 +8,12 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 - [x] Resolve exact, canonical, provider-prefixed fuzzy, and cross-provider model references with the same precedence; reject ambiguous bare exact IDs unless configured auth identifies one provider.
 - [x] Parse thinking suffixes, preserve custom IDs, and report invalid suffixes through the frozen diagnostic path.
 - [x] Resolve scope globs with literal slash handling, suffix precedence, result ordering, deduplication, and structured warnings.
+- [ ] Prefer exact model references containing glob characters before expanding scope globs; apply a valid thinking suffix to an exact base reference only when the full reference does not match.
 - [x] Use available models for normal scope resolution and allow callers to include unauthenticated models.
 - [x] Return not-found for explicitly disabled model references.
 - [x] Apply frozen CLI and initial-model selection, including continuation and configured default rules.
 - [x] Verify the CLI `--api-key` path selects a scoped model that has no stored authentication.
+- [ ] When an inline CLI key is present, do not use configured auth to choose among providers; report that `--api-key` does not choose a provider for an ambiguous model ID.
 
 ## How it works
 
@@ -32,7 +34,7 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 
 ## Known gaps (current cycle)
 
-No known gaps in the current resolver slice.
+- [ ] Port and verify the e731 exact-glob and inline-key disambiguation changes.
 
 ## Out of scope
 

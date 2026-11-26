@@ -18,6 +18,11 @@ fn resolver_cli_selection_matches_frozen() {
     model_resolver_oracle::run("cli");
 }
 #[test]
+fn resolver_inline_api_key_selection_matches_frozen() {
+    model_resolver_oracle::run("cli_inline_key");
+}
+
+#[test]
 fn resolver_empty_model_matches_frozen() {
     model_resolver_oracle::run("cli_empty_model");
 }

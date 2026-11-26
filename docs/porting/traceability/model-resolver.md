@@ -15,6 +15,12 @@ Frozen source: `packages/coding-agent/src/core/model-resolver.ts` at pin `258073
 
 `ModelResolverRegistry` is a testable read surface implemented by `ModelRegistry`; it exposes catalog/availability, exact lookup, auth, and disabled-model queries. `ResolveModelScopeOptions::include_unauthenticated` maps the source option. The CLI enables it when `--api-key` is nonempty so the supplied key can be used with an otherwise unauthenticated scoped model.
 
+## Re-pin: exact glob references and inline API keys (e731bb033)
+
+Frozen `resolveModelScopeWithDiagnostics` checks `findExactModelReferenceMatch` for the full pattern before glob expansion. If a valid thinking suffix is present and the full reference misses, it checks the exact base ID before expanding a glob. This preserves literal IDs such as `bracketed-model[1m]` and applies `:high` to that exact base. Frozen `resolveCliModel` ignores configured-auth results for provider selection when `inlineApiKey` is true, and reports `--api-key does not choose a provider.` for ambiguous bare IDs. `main.ts` passes `Boolean(parsed.apiKey)`; Rust `build_session_options` now passes the equivalent nonempty-key flag.
+
+Changed TS behaviors are ported by `model_resolver::scope_matches_bracketed_model_ids_before_glob_expansion`, `model_resolver::cli_inline_api_key_does_not_use_configured_auth_to_choose_a_provider`, the frozen `resolver_inline_api_key_selection_matches_frozen` differential, and the isolated runtime-factory `runtime_factory_api_key_scope_child` probe, extended with a conflicting gateway raw ID. Focused verification is pending. The separate `model-scope-cli.test.ts` change to its `models.json error` assertion belongs to the AgentSession diagnostic delta, not model resolution.
+
 ## Test commands and results
 
 - `cargo test -p pi-coding-agent --test suite_modes model_resolver::` — VERIFIED: 46 passed, 0 failed, 177 filtered.
