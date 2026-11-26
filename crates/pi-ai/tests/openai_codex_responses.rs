@@ -649,12 +649,13 @@ async fn abort_mid_stream_stops_after_delivered_delta() {
 }
 
 #[tokio::test]
-async fn raw_session_headers_and_cache_retention_none_match_frozen_behavior() {
+async fn session_headers_use_clamped_id_and_retention_none_omits_affinity() {
     let fetch = RecordingFetch::new(vec![
         sse_response(&text_sse("completed", None)),
         sse_response(&text_sse("completed", None)),
     ]);
     let long_session = "x".repeat(67);
+    let clamped_session = "x".repeat(64);
     let mut opts = options(fetch.clone(), Transport::Sse);
     opts.stream.session_id = Some(long_session.clone().into());
     collect(stream(model(), context(), opts)).await;
@@ -665,12 +666,42 @@ async fn raw_session_headers_and_cache_retention_none_match_frozen_behavior() {
     collect(stream(model(), context(), opts)).await;
 
     let requests = fetch.requests();
-    assert_eq!(header(&requests[0], "session-id"), Some(long_session.as_str()));
-    assert_eq!(header(&requests[0], "x-client-request-id"), Some(long_session.as_str()));
-    assert_eq!(decode_body(&requests[0])["prompt_cache_key"], "x".repeat(64));
+    assert_eq!(header(&requests[0], "session-id"), Some(clamped_session.as_str()));
+    assert_eq!(
+        header(&requests[0], "x-client-request-id"),
+        Some(clamped_session.as_str())
+    );
+    assert_eq!(decode_body(&requests[0])["prompt_cache_key"], clamped_session);
     assert_eq!(header(&requests[1], "session-id"), None);
     assert_eq!(header(&requests[1], "x-client-request-id"), None);
     assert!(decode_body(&requests[1]).get("prompt_cache_key").is_none());
+
+    let server = start_ws_server(Arc::new(|_, _| {
+        completed_event("resp_long_session", Some("Hello"), None)
+    }))
+    .await;
+    let token = mock_token("acc_test");
+    let ws_fetch = RecordingFetch::new(Vec::new());
+    collect(stream(
+        ws_model(&server.url),
+        context(),
+        ws_options(ws_fetch, Transport::WebsocketCached, Some(&long_session), &token),
+    ))
+    .await;
+    let connections = server.records.connections.lock().unwrap();
+    assert_eq!(connections.len(), 1);
+    assert_eq!(connections[0].headers.get("session-id"), Some(&clamped_session));
+    assert_eq!(
+        connections[0].headers.get("x-client-request-id"),
+        Some(&clamped_session)
+    );
+    assert_eq!(connections[0].frames[0]["prompt_cache_key"], clamped_session);
+    let original_session: pi_js_compat::js_json::JsString = long_session.clone().into();
+    let stats = get_openai_codex_websocket_debug_stats(&original_session).expect("raw-session stats");
+    assert_eq!(stats.requests, 1);
+    drop(connections);
+    close_openai_codex_websocket_sessions(Some(&original_session));
+    reset_openai_codex_websocket_debug_stats(Some(&original_session));
 }
 
 #[tokio::test]
@@ -1503,7 +1534,7 @@ async fn websocket_reconnects_once_when_connection_limit_is_reached() {
 }
 
 #[tokio::test]
-async fn websocket_reports_missing_cached_continuation_without_an_old_only_retry() {
+async fn websocket_retries_missing_cached_continuation_with_full_context_once() {
     let fetch = RecordingFetch::new(Vec::new());
     let server = start_ws_server(Arc::new(|connection, frame| {
         if connection == 0 && frame == 0 {
@@ -1542,12 +1573,17 @@ async fn websocket_reports_missing_cached_continuation_without_an_old_only_retry
     ))
     .await;
 
-    assert_eq!(second.stop_reason, StopReason::Error);
-    assert_eq!(
-        second.error_message.as_ref().unwrap(),
-        "Codex error: Previous response with id 'resp_1' not found."
+    assert_eq!(second.stop_reason, StopReason::Stop);
+    assert!(second.error_message.is_none());
+    let second_json = serde_json::to_value(&second).expect("assistant result");
+    assert!(
+        second_json["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|block| block["type"] == "text" && block["text"] == "Recovered")
     );
-    let diagnostics = second.diagnostics.as_ref().expect("websocket liveness diagnostic");
+    let diagnostics = second.diagnostics.as_ref().expect("first attempt liveness diagnostic");
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].r#type, "websocket_liveness");
     assert_eq!(
@@ -1555,25 +1591,26 @@ async fn websocket_reports_missing_cached_continuation_without_an_old_only_retry
             .iter()
             .filter(|event| matches!(event, AssistantMessageEvent::Start { .. }))
             .count(),
-        0
-    );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(event, AssistantMessageEvent::Error { .. }))
-            .count(),
         1
     );
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, AssistantMessageEvent::Error { .. }))
+    );
     let connections = server.records.connections.lock().unwrap();
-    assert_eq!(connections.len(), 1);
+    assert_eq!(connections.len(), 2);
     assert_eq!(connections[0].frames.len(), 2);
     assert_eq!(connections[0].frames[1]["previous_response_id"], "resp_1");
     assert_eq!(connections[0].frames[1]["input"].as_array().unwrap().len(), 1);
+    assert_eq!(connections[1].frames.len(), 1);
+    assert!(connections[1].frames[0].get("previous_response_id").is_none());
+    assert_eq!(connections[1].frames[0]["input"].as_array().unwrap().len(), 3);
     let stats = get_openai_codex_websocket_debug_stats(&"missing".into()).expect("stats");
-    assert_eq!(stats.requests, 2);
-    assert_eq!(stats.connections_created, 1);
+    assert_eq!(stats.requests, 3);
+    assert_eq!(stats.connections_created, 2);
     assert_eq!(stats.connections_reused, 1);
-    assert_eq!(stats.full_context_requests, 1);
+    assert_eq!(stats.full_context_requests, 2);
     assert_eq!(stats.delta_requests, 1);
     assert_eq!(stats.websocket_failures, 0);
     close_openai_codex_websocket_sessions(Some(&"missing".into()));

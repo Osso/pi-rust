@@ -20,11 +20,13 @@ type Request = {
 	retryHeaders?: Array<[string, string]>;
 	maxRetries?: number;
 	networkFailure?: boolean;
+	networkFailureMessage?: string;
 	rawPayload?: string;
 	usage?: { input_tokens: number; output_tokens: number; total_tokens: number };
 	responseServiceTier?: string;
 	transport?: "websocket" | "websocket-cached" | "auto";
 	transportFailure?: boolean;
+	cachedContinuationRecovery?: boolean;
 	errors?: Array<Record<string, unknown>>;
 	events?: unknown[];
 	onPayloadReplacement?: unknown;
@@ -112,7 +114,7 @@ function createSseFetch(request: Request, capture: SseCapture): typeof fetch {
 			Object.fromEntries(new Headers(init?.headers).entries()),
 		);
 		if (capture.requestCount === 1 && request.networkFailure)
-			throw new TypeError("secret network detail");
+			throw new TypeError(request.networkFailureMessage ?? "secret network detail");
 		if (capture.requestCount === 1 && request.retryStatus !== undefined) {
 			return new Response(request.retryBody ?? "", {
 				status: request.retryStatus,
@@ -204,6 +206,10 @@ async function runSse(api: Api, request: Request): Promise<unknown> {
 }
 
 type ConnectionCounter = { count: number };
+type WebSocketCapture = {
+	frames: Array<{ connectionId: number; frame: unknown }>;
+	headers: Array<Record<string, string>>;
+};
 
 function dispatchWebSocketEvents(socket: EventTarget, events: unknown[]): void {
 	for (const event of events) {
@@ -213,22 +219,81 @@ function dispatchWebSocketEvents(socket: EventTarget, events: unknown[]): void {
 	}
 }
 
+function completedResponseEvents(responseId: string, messageId: string, text: string): unknown[] {
+	const message = {
+		type: "message",
+		id: messageId,
+		role: "assistant",
+		status: "completed",
+		content: [{ type: "output_text", text }],
+	};
+	return [
+		{ type: "response.created", response: { id: responseId } },
+		{
+			type: "response.output_item.added",
+			output_index: 0,
+			item: { ...message, status: "in_progress", content: [] },
+		},
+		{ type: "response.output_text.delta", output_index: 0, delta: text },
+		{ type: "response.output_item.done", output_index: 0, item: message },
+		{
+			type: "response.completed",
+			response: {
+				id: responseId,
+				status: "completed",
+				end_turn: null,
+				usage: {
+					input_tokens: 5,
+					output_tokens: 3,
+					total_tokens: 8,
+					input_tokens_details: { cached_tokens: 0 },
+				},
+			},
+		},
+	];
+}
+
+function cachedRecoveryEvents(requestIndex: number): unknown[] {
+	if (requestIndex === 0) return completedResponseEvents("resp_1", "msg_1", "Hello");
+	if (requestIndex === 1) {
+		return [{
+			type: "error",
+			status: 400,
+			error: {
+				code: "previous_response_not_found",
+				message: "Previous response with id 'resp_1' not found.",
+				param: "previous_response_id",
+			},
+		}];
+	}
+	return completedResponseEvents("resp_2", "msg_2", "Recovered");
+}
+
 function createMockWebSocket(
 	request: Request,
 	connections: ConnectionCounter,
+	capture: WebSocketCapture,
 ): typeof WebSocket {
 	const errors = request.errors ?? [];
 	class MockWebSocket extends EventTarget {
 		private readonly connection = connections.count++;
 
-		constructor(..._args: unknown[]) {
+		constructor(...args: unknown[]) {
 			super();
+			const options = args[1] as { headers?: Record<string, string> } | undefined;
+			capture.headers.push(options?.headers ?? {});
 			queueMicrotask(() => this.dispatchEvent(new Event("open")));
 		}
 
-		send(): void {
+		send(data: string): void {
+			capture.frames.push({ connectionId: this.connection, frame: JSON.parse(data) as unknown });
 			if (request.transportFailure) {
 				queueMicrotask(() => this.dispatchEvent(new Event("error")));
+				return;
+			}
+			if (request.cachedContinuationRecovery) {
+				const events = cachedRecoveryEvents(capture.frames.length - 1);
+				queueMicrotask(() => dispatchWebSocketEvents(this, events));
 				return;
 			}
 			const error =
@@ -250,9 +315,10 @@ function createWebSocketStream(
 	sessionId: string,
 	diagnostics: unknown[],
 	retries: unknown[],
+	streamContext: unknown = context(),
 ): ReturnType<Api["stream"]> {
 	const hasPayloadReplacement = Object.hasOwn(request, "onPayloadReplacement");
-	return api.stream(model(), context(), {
+	return api.stream(model(request), streamContext, {
 		apiKey: mockToken(),
 		transport: request.transport ?? "websocket",
 		sessionId,
@@ -266,23 +332,69 @@ function createWebSocketStream(
 	});
 }
 
+type StreamCapture = { events: unknown[]; result: unknown };
+
+async function collectStream(stream: ReturnType<Api["stream"]>): Promise<StreamCapture> {
+	const events: unknown[] = [];
+	for await (const event of stream) events.push(event);
+	return { events, result: await stream.result() };
+}
+
+async function runCachedContinuationRecovery(
+	api: Api,
+	request: Request,
+	sessionId: string,
+	diagnostics: unknown[],
+	retries: unknown[],
+): Promise<{ first: StreamCapture; second: StreamCapture }> {
+	const firstContext = context();
+	const firstStream = createWebSocketStream(api, request, sessionId, diagnostics, retries, firstContext);
+	const first = await collectStream(firstStream);
+	const secondContext = {
+		...firstContext,
+		messages: [
+			...(firstContext.messages as unknown[]),
+			first.result,
+			{ role: "user", content: "Now finish", timestamp: 2 },
+		],
+	};
+	const secondStream = createWebSocketStream(api, request, sessionId, diagnostics, retries, secondContext);
+	const second = await collectStream(secondStream);
+	return { first, second };
+}
+
+async function runSingleWebSocket(
+	api: Api,
+	request: Request,
+	sessionId: string,
+	diagnostics: unknown[],
+	retries: unknown[],
+): Promise<{ result: unknown }> {
+	const stream = createWebSocketStream(api, request, sessionId, diagnostics, retries);
+	await drainStream(stream);
+	return { result: await stream.result() };
+}
+
 async function runWebSocket(api: Api, request: Request): Promise<unknown> {
 	const connections: ConnectionCounter = { count: 0 };
 	const diagnostics: unknown[] = [];
 	const retries: unknown[] = [];
+	const capture: WebSocketCapture = { frames: [], headers: [] };
 	const sessionId = request.sessionId ?? "diagnostic-session";
 	const originalWebSocket = globalThis.WebSocket;
 	api.resetOpenAICodexWebSocketDebugStats(sessionId);
-	globalThis.WebSocket = createMockWebSocket(request, connections);
+	globalThis.WebSocket = createMockWebSocket(request, connections, capture);
 	try {
-		const stream = createWebSocketStream(api, request, sessionId, diagnostics, retries);
-		await drainStream(stream);
+		const streamOutput = request.cachedContinuationRecovery
+			? await runCachedContinuationRecovery(api, request, sessionId, diagnostics, retries)
+			: await runSingleWebSocket(api, request, sessionId, diagnostics, retries);
 		return {
 			connections: connections.count,
+			...(request.captureRequest ? { frames: capture.frames, websocketHeaders: capture.headers } : {}),
 			diagnostics,
 			retries,
 			stats: api.getOpenAICodexWebSocketDebugStats(sessionId),
-			result: await stream.result(),
+			...streamOutput,
 		};
 	} finally {
 		api.closeOpenAICodexWebSocketSessions(sessionId);

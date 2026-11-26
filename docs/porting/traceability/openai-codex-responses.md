@@ -1,6 +1,6 @@
-# Codex Responses: common-pin module traceability
+# Codex Responses traceability
 
-Verified scope: all1677locked lines of `packages/ai/src/api/openai-codex-responses.ts` and the4-line lazy wrapper at `4f9e6f8a4`. Rust: `crates/pi-ai/src/api/openai_codex_responses.rs`. [Contract](../../specs/openai-codex-responses.md). This replaces historical partial maps and stale normalization/deviation claims; historical RED/GREEN commands remain in `/tmp/pi-rust-repin-delta-ai/q15-proof-ledger.md`.
+Source scope: 1719 lines of `packages/ai/src/api/openai-codex-responses.ts` at the [source lock](../source-lock.json), `e731bb033`; the 4-line lazy wrapper is unchanged. Rust: `crates/pi-ai/src/api/openai_codex_responses.rs`. [Contract](../../specs/openai-codex-responses.md). The common-pin map below is historical; current-pin deltas are recorded separately. Historical RED/GREEN commands remain in `/tmp/pi-rust-repin-delta-ai/q15-proof-ledger.md`.
 
 ## Reference and proof boundary
 
@@ -30,9 +30,9 @@ Line references below name the unmodified common pin; the account delta shifts l
 | 88–115 options and request domain | typed options, `ServiceTier::Scale/Null`, lossless body | `codex_all_sdk_service_tiers_preserve_null_body_and_pricing`:48cases across six SDK values, two models, four returned tiers; null remains explicit in body |
 | 124–167 retry classification, Number/Date headers,429-only cap | retry helpers, shared Number/Date authorities | `sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejection`; native exponential/date/empty-header/cap tests |
 | 169–186 sleep/timeout validation | reason-bearing signals, shared Node timer normalization | header timeout validation, signal identity and lifetime tests; timer overflow is an approved numeric-extreme gap |
-| 235–277 key/account/body/callback/header ordering | `execute_stream` | JWT34cases; header26cases against the direct-current source; `current_pin_codex_header_precedence_keeps_required_credentials`; `current_pin_codex_cache_retention_none_clears_sse_affinity`; raw session4cases; callback-before-header failures |
-| 281–338 WS retry/abort/diagnostic dispatch | `execute_websocket` | connection-limit reconnect once, no SSE fallback, missing-context no retry; bounded idle/connect/close diagnostics |
-| 342–453 SSE compression, retries/catches/response/body/abort | SSE attempt/timeout/event source | complete retry transcript, raw callback24cases, pending-header/body tests, abort midstream and post-completion signals; direct-current `current_pin_sse_retry_attempt_matches_current_source` and final HTTP Retry-After values 1500/0; native and direct-current error-text fallback tests |
+| 235–277 key/account/body/callback/header ordering | `execute_stream` | JWT34cases; header26cases against the direct-current source; `current_pin_codex_header_precedence_keeps_required_credentials`; `current_pin_codex_cache_retention_none_clears_sse_affinity`; current e731 proof also checks the 64-code-point session ID clamp in request headers; callback-before-header failures |
+| 281–338 WS retry/abort/diagnostic dispatch | `execute_websocket` | connection-limit reconnect once, no SSE fallback, e731 retry of `previous_response_not_found` once on a new socket with full context; bounded idle/connect/close diagnostics |
+| 342–453 SSE compression, retries/catches/response/body/abort | SSE attempt/timeout/event source | complete retry transcript, raw callback24cases, pending-header/body tests, abort midstream and post-completion signals; direct-current retry attempt and final HTTP Retry-After values 1500/0; e731 keeps parsed HTTP API errors out of network retries |
 | 459–490 direct simple setup and reasoning clamp | Result direct export; lazy setup catch | `direct_stream_simple_missing_key_is_a_synchronous_rejection`; `simple_lazy_setup_catches_missing_keys_and_both_exports_stream_valid_requests`; native xhigh/minimal clamp |
 | 495–546 body/tools/reasoning | `build_request_body` and shared Responses conversion | fixed auto/null strict-tool fixtures; old hints ignored; Team call/item IDs; `current_pin_codex_default_off_reasoning_matches_request_bodies`; effort/verbosity/temperature/session requests |
 | 552–595 service tier pricing | pricing/resolver helpers | full48-case matrix includes gpt-5.5 priority2.5x, flex0.5x and default-response paid-request resolution; `current_pin_on_payload_service_tier_controls_codex_pricing` proves pricing from the final callback body |
@@ -66,7 +66,7 @@ AGENTS.md records null/wrong-typed/exotic `onPayload` values, malformed WebSocke
 |---|---|
 | Terminal completed/done/incomplete status can produce `stopReason: error` without an invented error message; the current pin also preserves the terminal response ID | `current_pin_codex_terminal_status_preserves_response_ids_and_error_reasons` and `current_pin_websocket_terminal_status_preserves_response_ids` compare 21 SSE and 21 WebSocket cases to the direct-current source. |
 | Null/wrong-typed/exotic `onPayload` values, malformed WebSocket frame shapes, timer overflow, and compound invalid-header error precedence | Approved gaps under AGENTS.md; these are not parity targets and do not justify new guards or API changes. |
-| Common-pin `previous_response_not_found` is not retried and emits no liveness diagnostic | one connection/two frames, API error/no extra start; current-pin liveness diagnostics are separately compared by `current_pin_websocket_missing_context_preserves_liveness_diagnostic` |
+| Common-pin `previous_response_not_found` is not retried and emits no liveness diagnostic | Historical common-pin behavior: one connection/two frames and API error. e731 overrides this with one full-context retry; current-pin liveness diagnostics are compared by `current_pin_websocket_missing_context_preserves_liveness_diagnostic`. |
 | No SSE fallback in auto mode | transport failure diagnostic and error are preserved; real idle/connect/close proofs |
 
 ## Approved representation/runtime boundaries
@@ -87,9 +87,19 @@ Direct streamSimple's former error-stream deviation is **removed**, not retained
 |---|---|
 | `fails_when_retry_delay_exceeds_limit` | `retry_after_limits_cap_only_rate_limit_delays` and complete retry transcript |
 | `forwards_tool_choice_with_frozen_null_strict_tools` | fixed auto choice, surviving null strict fields and ignored-hint differential |
-| `clamps_session_headers_and_omits_cache_affinity_for_none` | Common-pin baseline keeps raw headers for cached requests; 258073 `cacheRetention: "none"` clears request/cache affinity, proven by `current_pin_codex_cache_retention_none_clears_sse_affinity` and `websocket_cache_retention_none_uses_one_shot_connection`. |
+| `clamps_session_headers_and_omits_cache_affinity_for_none` | 258073 `cacheRetention: "none"` clears request/cache affinity. e731 clamps nonempty session IDs to 64 code points for cache keys and SSE/WebSocket headers, while raw IDs remain the cache/stat identity. Proofs: `current_pin_codex_cache_retention_none_clears_sse_affinity`, `websocket_cache_retention_none_uses_one_shot_connection`, and the new direct-current long-ID differential. |
 | `websocket_one_shot_when_cache_retention_is_none` | Common-pin baseline ignores retention; 258073 uses a one-shot connection and preserves the cached session continuation. The direct TS test `keeps uncached summary requests off the session's websocket and prompt cache key` and the native lifecycle test prove this. |
-| `websocket_recovers_missing_cached_continuation` | reports missing context without source-absent retry |
+| `websocket_recovers_missing_cached_continuation` | Common-pin reports missing context without retry; e731 retries once on a fresh socket and resends full context. |
+
+## e731bb033 re-pin deltas (2026-11-26)
+
+VERIFIED — source clamps session IDs to 64 code points for `prompt_cache_key`, SSE affinity headers, and WebSocket request/session headers. WebSocket cache identity and debug statistics still use the original session ID.
+
+VERIFIED — when a cached continuation returns `previous_response_not_found`, the source retries once with a new WebSocket and full context. It does not expose the failed attempt as a stream error, and the successful retry emits one start event.
+
+VERIFIED — parsed HTTP failures are `CodexApiError` values and do not enter the network-retry path. Network retries use the source's API/protocol error classification, not quota-message text.
+
+Rust implementation and current-source tests are in progress; focused proof is pending.
 
 ## Reproducible proof and logs
 
