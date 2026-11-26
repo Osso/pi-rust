@@ -4,11 +4,11 @@ Desktop notifications send user-visible messages through the host notifier. The 
 
 ## What it must do
 
-- [ ] Keep the original title when no session is available.
-- [ ] Prefix a trimmed session name and `: ` when a named session is available.
-- [ ] For an unnamed session, prefix the cwd basename and first eight session-ID characters.
-- [ ] Use the current runtime session for notifications without explicit session context.
-- [ ] Use explicit session context for ask-questions notifications, including SDK sessions.
+- [x] Keep the original title when no session is available.
+- [x] Prefix a trimmed session name and `: ` when a named session is available.
+- [x] For an unnamed session, prefix the cwd basename and first eight session-ID characters.
+- [x] Use the current runtime session for notifications without explicit session context.
+- [x] Use explicit session context for ask-questions notifications, including SDK sessions.
 
 ## How it works
 
@@ -25,12 +25,13 @@ Desktop notifications send user-visible messages through the host notifier. The 
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/desktop_notification.rs`
-- `crates/pi-coding-agent/tests/agent_session_runtime.rs`
+- `crates/pi-coding-agent/tests/desktop_notification.rs` — explicit session/title and no-session behavior at the notifier argv boundary.
+- `crates/pi-coding-agent/tests/agent_session_runtime.rs::desktop_notification_provider_reads_the_live_runtime_session` — live rename and unnamed fallback through the runtime provider.
+- `crates/pi-coding-agent/tests/ask_questions_tool.rs::ask_questions_notification_uses_explicit_sdk_session` — explicit SDK context without a runtime provider (run via `suite_tools`).
 
 ## Known gaps (current cycle)
 
-- [ ] Run focused notification and runtime-provider tests.
+None. Focused tests pass; see the traceability logs.
 
 ## Out of scope
 
