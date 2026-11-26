@@ -1443,7 +1443,7 @@ async fn continues_after_terminating_restored_call_when_batch_has_saved_results(
             read_executed.lock().unwrap().push(id);
             text_result("note content")
         });
-        read_tool.parameters = json!({"type": "object", "properties": {"path": {"type": "string"}}});
+        read_tool.parameters = serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}});
 
         let end_executed = Arc::clone(&executed);
         let mut end_tool = TestTool::new("end_turn", move |id, params| {
@@ -1453,7 +1453,7 @@ async fn continues_after_terminating_restored_call_when_batch_has_saved_results(
                 ..text_result(fixture_string(&params["reason"]))
             }
         });
-        end_tool.parameters = json!({"type": "object", "properties": {"reason": {"type": "string"}}});
+        end_tool.parameters = serde_json::json!({"type": "object", "properties": {"reason": {"type": "string"}}});
 
         let saved_tool_name = if saved_call_id == "read-call" {
             "read"
