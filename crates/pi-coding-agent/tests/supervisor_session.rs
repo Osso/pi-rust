@@ -24,11 +24,12 @@ use pi_coding_agent::core::extensions::types::{
 use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime};
 use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
 use pi_coding_agent::core::session_control_db::{
-    PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
-    RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest, SupervisorRequestKind,
-    SupervisorRequestStatus, WritableSessionMetadata, claim_next_supervisor_request, complete_supervisor_request,
-    get_control_db_path, list_runtime_mailbox_messages, list_user_questions, post_supervisor_request,
-    read_supervisor_request, register_runtime_mailbox_listener, write_session_metadata,
+    PostSupervisorRequestInput, PostUserQuestionInput, RuntimeMailboxAddress, RuntimeMailboxMessage,
+    RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest,
+    SupervisorRequestKind, SupervisorRequestStatus, WritableSessionMetadata, claim_next_supervisor_request,
+    complete_supervisor_request, get_control_db_path, list_runtime_mailbox_messages, list_user_questions,
+    post_supervisor_request, post_user_question, read_supervisor_request, register_runtime_mailbox_listener,
+    write_session_metadata,
 };
 use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
@@ -938,6 +939,40 @@ async fn ask_command_stores_prefixed_question_and_queues_remote_delivery() {
         messages[0].body,
         "User question 1: Why did the   build fail?\nAnswer it with answer_user_question { id: 1, answer }."
     );
+}
+
+#[tokio::test]
+async fn ask_command_finds_remote_targets_in_stored_user_questions() {
+    let harness = build_harness(false, None, DueTaskOptions::default()).await;
+    let host_text = remote_ask_host();
+    let host = JsString::from(host_text.clone());
+    let previous_id = post_user_question(
+        harness.control_db_path.clone(),
+        &PostUserQuestionInput {
+            target_host: Some(host.clone()),
+            target_session_id: "worker-from-user-question".into(),
+            question: "Previous user question".into(),
+            parent_id: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(previous_id, 1);
+
+    run_ask_command(&harness, "worker-from Why is this failing?").await;
+
+    let questions = list_user_questions(&harness.control_db_path).unwrap();
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[1].target_session_id, "worker-from-user-question");
+    assert_eq!(questions[1].target_host, Some(host.clone()));
+    assert_eq!(questions[1].question, "Why is this failing?");
+    assert_eq!(
+        *harness.notifications.lock().unwrap(),
+        vec![JsString::from("Asked u2. The answer shows in pi questions.")]
+    );
+    let relay = next_relay_mailbox(&harness.control_db_path, &host)
+        .unwrap()
+        .expect("new question is queued for the stored remote target");
+    assert_eq!(relay.message_id, "user_question:2");
 }
 
 #[tokio::test]
