@@ -5,7 +5,7 @@ The extension launches `claude-memory index-file` after session shutdown. Frozen
 ## What it must do
 
 - [x] Skip indexing when the session manager has no transcript path.
-- [ ] Skip indexing when the transcript path is set but the file does not exist.
+- [x] Skip indexing when the transcript path is set but the file does not exist.
 - [x] Launch indexing detached for an existing transcript and record launch failures without failing shutdown.
 
 ## How it works
@@ -23,7 +23,7 @@ The extension launches `claude-memory index-file` after session shutdown. Frozen
 
 ## Known gaps (current cycle)
 
-The current-pin missing-transcript check needs its focused Rust proof.
+None. Unit tests cover missing and existing transcript paths, and the extension test covers a session with no path.
 
 ## Out of scope
 
