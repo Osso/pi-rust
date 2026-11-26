@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **866 unique files, 205,667 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 650, `gap` 26, `partial` 0, `todo` 190.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 651, `gap` 26, `partial` 0, `todo` 189.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -91,7 +91,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `ai/src/base.ts` | 6 | 7 | done | `crates/pi-ai/src/base.rs` | Re-exports the compat surface plus the index surface ([traceability](traceability/ai-index.md)).; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
 | `ai/src/bedrock-provider.ts` | 6 | 2 | done | `crates/pi-ai/src/bedrock_provider.rs` | `bedrock_provider_module`; provider module test; unchanged at 258073c32, proof re-run green in the 2026-11-26 broad gate |
 | `ai/src/cli.ts` | 148 | 6 | gap | — | approved: standalone `pi-ai` binary remains unported (user decision 2026-10-18), revalidated against 258073c32 on 2026-11-25. The delta only replaces indexed loops/selection with checked iteration; provider OAuth login remains available through the `pi` CLI. [Traceability](traceability/cli.md). |
-| `ai/src/compat.ts` | 280 | 6 | todo | `crates/pi-ai/src/compat/mod.rs` | re-pin e731bb033 delta; old status: done; old Rust: `crates/pi-ai/src/compat/mod.rs`; Re-pin 258073c32 re-exports retry-after and preserves the saved built-in identity when an API override already exists. New no-network override-routing test; prior registry, dispatch and env proofs retained. Approved random-ID runtime gap. [Trace](traceability/compat.md). |
+| `ai/src/compat.ts` | 280 | 6 | done | `crates/pi-ai/src/compat/mod.rs` | VERIFIED — e731bb033 prevents the `<authenticated>` ambient-auth marker from being injected as an API key in regular and simple dispatch; `differential_compat::dispatch_injects_env_keys_like_the_pinned_typescript_module` covers both cases. Prior registry proof and approved random-ID runtime gap remain. [Trace](traceability/compat.md). |
 | `ai/src/env-api-keys.ts` | 176 | 2 | done | `crates/pi-ai/src/env_api_keys.rs` | Current-pin native14 + source differential6 GREEN, including real-file ambient fallback/positive cache/explicit missing-path bypass. Scoped-empty defect hypothesis falsified; unchanged production matches frozen scoped-or-ambient semantics. One approved native-runtime gap: [trace](traceability/env-api-keys.md). |
 | `ai/src/image-models.generated.ts` | 534 | 2 | done | `crates/pi-ai/data/image-models.json`, `crates/pi-ai/src/image_models_generated.rs` | Whole frozen literal: 35 full records; explicit order/membership, all 42 union lookups and static provider records. Targeted GREEN + three killed data-semantic mutants at d8fefff1: [trace](traceability/image-models-generated.md). Finite static data only; helper copy semantics are closed in the `image-models.ts` row. |
 | `ai/src/image-models.ts` | 44 | 3 | done | `crates/pi-ai/src/image_models.rs` | Re-pin 258073c32 `structuredClone` delta: single/list getters return independent owned model copies; provider/model lists are fresh. Current-source copy-isolation proof, 5 behavioral tests and the full catalog differential pass on Node v26.11.1. [Traceability](traceability/image-models.md). |
