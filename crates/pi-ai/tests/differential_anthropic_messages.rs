@@ -870,6 +870,142 @@ fn scenarios() -> Vec<Scenario> {
         vec![json!({"status":200,"headers":[["content-type","text/event-stream"]],"chunks":crlf_chunks})],
     ));
 
+    let mut error_result = tool_result(
+        "call-1",
+        "codemode",
+        json!([
+            {"type":"text","text":"Script failed"},
+            {"type":"image","data":"AAAA","mimeType":"image/png"},
+            {"type":"image","data":"CCCC","mimeType":"image/png"},
+            {"type":"text","text":"Script error"}
+        ]),
+        None,
+    );
+    error_result["isError"] = json!(true);
+    let image_results = context(
+        json!([
+            user(json!("Show the screenshots")),
+            assistant(json!([
+                {"type":"toolCall","id":"call-1","name":"codemode","arguments":{}},
+                {"type":"toolCall","id":"call-2","name":"read","arguments":{}}
+            ])),
+            error_result,
+            tool_result(
+                "call-2",
+                "read",
+                json!([{"type":"image","data":"BBBB","mimeType":"image/png"}]),
+                None,
+            )
+        ]),
+        None,
+        None,
+    );
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        image_results,
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    ));
+
+    let mut error_without_images = tool_result(
+        "call-1",
+        "codemode",
+        json!([{"type":"text","text":"Script failed"}]),
+        None,
+    );
+    error_without_images["isError"] = json!(true);
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([
+                user(json!("Run it")),
+                assistant(json!([{"type":"toolCall","id":"call-1","name":"codemode","arguments":{}}])),
+                error_without_images
+            ]),
+            None,
+            None,
+        ),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    ));
+
+    let pair_tool = json!([{
+        "name":"pair_tool",
+        "description":"Takes a pair",
+        "parameters":{
+            "$schema":"http://json-schema.org/draft-07/schema#",
+            "type":"object",
+            "properties":{"pair":{"type":"array","items":[{"type":"string"},{"type":"string"}],"minItems":2,"maxItems":2}},
+            "required":["pair"]
+        }
+    }]);
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Use a pair"))]), None, Some(pair_tool)),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        text_script(),
+    ));
+
+    let usage_missing_events = vec![
+        event(
+            "message_start",
+            json!({"type":"message_start","message":{"id":"msg_no_usage","usage":{"input_tokens":12,"output_tokens":0}}}),
+        ),
+        event(
+            "content_block_start",
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        ),
+        event(
+            "content_block_delta",
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}),
+        ),
+        event("content_block_stop", json!({"type":"content_block_stop","index":0})),
+        event(
+            "message_delta",
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+        ),
+        event("message_stop", json!({"type":"message_stop"})),
+    ];
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Say hello."))]), None, None),
+        json!({"apiKey":"test-key","cacheRetention":"none"}),
+        vec![scripted(sse(&usage_missing_events))],
+    ));
+
+    let rate_limit_body =
+        json!({"type":"error","error":{"type":"rate_limit_error","message":"Rate limit reached"}}).to_string();
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0}),
+        vec![json!({"status":429,"headers":[["content-type","application/json"],["retry-after","900"]],"chunks":[rate_limit_body.clone()]})],
+    ));
+
+    let cooldown_message = "All credentials for model claude-opus-5-5 are cooling down via provider claude (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.) (reset after 3h17m42s) [credential errors: account-a: rate_limit_error: Please try again later. (cooling down, 20h37m37s left); account-b: rate_limit_error: Please try again later. (cooling down, 3h17m42s left)]";
+    let cooldown_body =
+        json!({"type":"error","error":{"type":"rate_limit_error","message":cooldown_message}}).to_string();
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0}),
+        vec![json!({"status":429,"headers":[["content-type","application/json"]],"chunks":[cooldown_body]})],
+    ));
+
+    scenarios.push(scenario(
+        "stream",
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("Hello"))]), None, None),
+        json!({"apiKey":"test-key","maxRetries":0}),
+        vec![json!({"status":429,"headers":[["content-type","application/json"]],"chunks":[rate_limit_body]})],
+    ));
+
     scenarios
 }
 
@@ -1040,7 +1176,7 @@ async fn anthropic_source_sse_decoding_consumes_the_initial_bom() {
 }
 
 #[tokio::test]
-async fn anthropic_source_sensitive_stop_does_not_invent_error_text() {
+async fn anthropic_source_sensitive_stop_reports_error_text() {
     let body = sse(&text_events()).replace("\"stop_reason\":\"end_turn\"", "\"stop_reason\":\"sensitive\"");
     compare_anthropic_contract(
         context(json!([user(json!("hi"))]), None, None),
