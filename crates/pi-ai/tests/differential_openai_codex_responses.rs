@@ -1106,6 +1106,7 @@ async fn current_pin_missing_cached_continuation_retries_with_full_context() {
         "operation": "websocket",
         "transport": "websocket-cached",
         "sessionId": session_id,
+        "modelReasoning": false,
         "captureRequest": true,
         "cachedContinuationRecovery": true
     }));
