@@ -236,6 +236,7 @@ async fn standalone_tool_factories_preserve_undefined_context() {
             json!({"blocking": true, "questions": [{"question": "Q?"}]}),
         ),
         (ToolName::AskSupervisor, json!({"question": "Q?"})),
+        (ToolName::AnswerUserQuestion, json!({"id": 1, "answer": "recorded"})),
     ];
     for (name, params) in cases {
         let expected = oracle

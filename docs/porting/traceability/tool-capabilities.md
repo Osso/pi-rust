@@ -12,11 +12,15 @@ The 2026-10-26 user decision removed `broadcast` from native standalone capabili
 
 `differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` materializes the actual frozen readonly set rather than serializing it as `{}`. Inputs are concrete names, with case, trailing space, embedded NUL, Unicode, empty and prototype-property controls. Assertions cover exported data, not native implementation shape. Initial focused run is GREEN (`/tmp/pi-rust-repin-core-tools/tool-capabilities-first.log`); no manufactured RED or native behavior correction.
 
-## Re-pin delta: 258073c32
+## Rust/source baseline at 258073c32
 
-The current child-disabled array has eight names: `agent_viewer`, `answer_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`. `list_agents` and `spawn_agent` are no longer child-disabled; both remain in the standalone-disabled set after the supervisor-only names. The agents-core child factory also excludes `change_working_directory` and `set_session_name`, and the child control-tool list includes `spawn_agent`.
+At source pin `258073c32`, the child-disabled array had eight names: `agent_viewer`, `answer_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`. The Rust baseline matched this array. `list_agents` and `spawn_agent` are no longer child-disabled; both remain in the standalone-disabled set after the supervisor-only names. The agents-core child factory also excludes `change_working_directory` and `set_session_name`, and the child control-tool list includes `spawn_agent`.
 
-Current-pin proof: `suite_core_2::differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` (1/1) compares all exports and 26 lookups; `suite_core_1::core_constants::exposes_tool_capability_constants` (1/1) checks array order. VERIFIED: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` passes with the merged parent-history custom definition.
+Baseline proof: `suite_core_2::differential_core_leaves::all_tool_capability_exports_and_membership_match_frozen` (1/1) compared all exports and 26 lookups; `suite_core_1::core_constants::exposes_tool_capability_constants` (1/1) checked the Rust array order. VERIFIED: `agents_core_session_factories::factory_options_match_frozen_parent_registry_tools_and_settings` passed with the merged parent-history custom definition.
+
+## Re-pin delta: 258073c32..e731bb033
+
+PARTIAL: VERIFIED by `git diff 258073c32..e731bb033 -- packages/coding-agent/src/core/tool-capabilities.ts`: the frozen child-disabled list adds `answer_user_question` after `answer_question`. `STANDALONE_DISABLED_TOOL_NAMES` includes it through the child-list spread. Rust now includes the name in `CHILD_DISABLED_AGENT_TOOL_NAMES`, and the child-session factory test asserts the exclusion. The frozen export/membership and child-factory proofs are pending.
 
 ## Read-only built-in consumer audit
 
@@ -28,7 +32,7 @@ No production consumer mutates these exports or relies on shared-reference ident
 
 ## Discrepancies / gaps
 
-No current capability-export discrepancy remains. The earlier `broadcast` difference is absent from both the current source and native set. [Contract](../../specs/tool-capabilities.md).
+The earlier `broadcast` difference is absent from both the current source and native set. The `answer_user_question` exclusion is ported, but frozen export/membership and child-factory proofs remain pending. [Contract](../../specs/tool-capabilities.md).
 
 ## Checkpoint
 

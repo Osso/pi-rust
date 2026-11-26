@@ -27,6 +27,7 @@ fn exposes_tool_capability_constants() {
         [
             "agent_viewer",
             "answer_question",
+            "answer_user_question",
             "attach_session_agent",
             "close_agent",
             "set_agent_model",

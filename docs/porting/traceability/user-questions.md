@@ -11,7 +11,7 @@
 
 ## Remaining assigned behavior
 
-- `tools/answer-user-question.ts` adds local recording and remote Supervisor-host mailbox delivery; its Rust tool and wire proof are pending.
+- `tools/answer-user-question.ts` adds local recording and remote Supervisor-host mailbox delivery. Rust now implements validation, local revisions, unique-ID remote mailbox writes, result details, and renderers; the frozen tool and wire proofs are pending.
 - `tools/ask-questions*.ts` adds escalated question, local answer, and queued-panel behavior; the Rust request state machine and UI proof are pending.
 - CLI question consumers are owned by the `cli-ext` lane and use this store API.
 - The reload caller remains owned by the `core-modes` lane.

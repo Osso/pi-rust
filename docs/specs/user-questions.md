@@ -11,9 +11,9 @@ User questions let a person send durable questions to a running main Pi session 
 - [x] Remove open and answered question rows after three days from creation, regardless of status. Do not apply the general 24-hour completed-request retention to question requests.
 
 ### Agent answers
-- [ ] Register `answer_user_question` as a default-active tool. Reject blank answers and report an unknown question ID.
-- [ ] Record local answers in the user-question store. Queue remote answers to the Supervisor host for durable recording.
-- [ ] Exclude `answer_user_question` from child-agent tool sets.
+- [ ] Register `answer_user_question` as a default-active, sequential tool. Preserve its input metadata, reject blank answers, and report an unknown local question ID.
+- [ ] Record or revise local answers in the user-question store. Queue remote answers to the Supervisor host with a unique message ID for each revision.
+- [ ] Exclude `answer_user_question` from child-agent tool sets and standalone-disabled capabilities.
 
 ### Other consumers
 - [ ] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time. Rust status, answer, and revision storage is implemented; UI/CLI consumption remains with cli-ext.
@@ -29,15 +29,19 @@ User questions let a person send durable questions to a running main Pi session 
 - `crates/pi-coding-agent-storage/src/core/session_control_db/schema.rs` — user-question table and index.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/retention.rs` — three-day question retention.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/user_questions.rs` — question row APIs.
+- `crates/pi-coding-agent-tools/src/core/tools/answer_user_question.rs` and `core/tools/mod.rs` — answer execution, renderers, and built-in registration.
+- `crates/pi-coding-agent-data/src/core/tool_capabilities.rs` — child and standalone tool restrictions.
 - CLI and Supervisor consumers are maintained by their assigned lanes.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/repin_control_user_questions.rs` — reciprocal schema, CRUD, ordering, null fields, and retention tests.
+- `crates/pi-coding-agent-tools/tests/answer_user_question.rs` — local and remote tool behavior, validation, revision wire output, and renderers.
+- `crates/pi-coding-agent/tests/differential_core_leaves.rs`, `core_constants.rs`, and `agents_core_session_factories.rs` — capability order and child exclusion.
 
 ## Known gaps (current cycle)
 
-- [ ] `answer_user_question`, remote user-answer delivery, and child-tool restriction.
+- [ ] Frozen proofs for `answer_user_question`, remote user-answer delivery, and child-tool restriction.
 - [ ] CLI question list and Supervisor question consumers; cli-ext owns these consumers, the escalated-reply dispatcher, and Supervisor answer attribution.
 
 ## Out of scope
