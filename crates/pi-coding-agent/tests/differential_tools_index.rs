@@ -143,7 +143,11 @@ fn tool_name_round_trips_the_source_names() {
 #[test]
 fn reload_activates_new_defaults_without_reenabling_disabled_tools() {
     let previous_tool_names = vec![String::from("read"), String::from("bash")];
-    let active_tool_names = vec![String::from("read"), String::from("extension_tool"), String::from("read")];
+    let active_tool_names = vec![
+        String::from("read"),
+        String::from("extension_tool"),
+        String::from("read"),
+    ];
 
     let actual = get_reload_active_tool_names(&previous_tool_names, &active_tool_names, None);
     let mut expected = vec![String::from("read"), String::from("extension_tool")];
