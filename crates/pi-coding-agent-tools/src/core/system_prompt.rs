@@ -57,7 +57,7 @@ fn build_pyrun_agent_guidelines(tools: &[&str]) -> Vec<JsString> {
     if !tools.contains(&"spawn_agent") || !tools.contains(&"pyrun_eval") {
         return Vec::new();
     }
-    vec!["Use pi.agents.spawn(...), pi.agents.list(...), pi.agents.wait(), pi.agents.current(), pi.agents.select(agent_id), pi.messages.last(), pi.messages.enqueue(...), and pi.messages.send(...) for the supported Pi runtime bridge; pi.agents.wait() waits for any active agent and returns no agent output.".into()]
+    vec!["Use pi.agents.spawn(...), pi.agents.list(...), pi.agents.wait(), pi.agents.current(), pi.agents.select(agent_id) (non-interactive modes only; the user owns the TUI view), pi.messages.last(), pi.messages.enqueue(...), and pi.messages.send(...) for the supported Pi runtime bridge; pi.agents.wait() waits for any active agent and returns no agent output.".into()]
 }
 
 fn append_context_files(prompt: &mut JsString, context_files: &[ContextFile]) {

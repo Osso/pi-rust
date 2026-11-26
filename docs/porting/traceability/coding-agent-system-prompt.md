@@ -19,3 +19,7 @@ RPC usage root: q15-faux-context-pair.json captured exact provider-ingress data.
 ## Re-pin 258073c32 audit
 
 The optional second lookup of a tool snippet is guarded with `?? ""`. For ordinary records, the earlier truthy filter means the second value is already present and nonempty; Rust's `HashMap` lookup/default path has the same output. Current system-prompt module tests pass 6/6 and the frozen differential passes 1/1.
+
+## Re-pin delta: e731bb033
+
+When both `spawn_agent` and `pyrun_eval` are selected, the runtime bridge guideline now says that `pi.agents.select(agent_id)` is for non-interactive modes only because the user owns the TUI view. `differential_system_prompt::system_prompt_matches_the_pinned_typescript_source` compares this exact prompt against the current pin.
