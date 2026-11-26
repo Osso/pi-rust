@@ -317,6 +317,8 @@ async fn build_harness_with_runtime_observer(
             let control_db = Arc::clone(&control_db);
             let initial_active_tool_names = initial_active_tool_names.clone();
             Box::pin(async move {
+                let (existing_session, restored_identities) =
+                    request.session_manager.build_session_context_with_identities();
                 let model = faux.get_model(None).expect("faux model");
                 let stream_provider = Arc::clone(&faux.provider);
                 let agent = Agent::new(AgentOptions {
@@ -340,6 +342,11 @@ async fn build_harness_with_runtime_observer(
                     ..Default::default()
                 })
                 .expect("agent");
+                if !existing_session.messages.is_empty() && agent.messages().is_empty() {
+                    agent
+                        .set_messages_with_identities(existing_session.messages, restored_identities)
+                        .map_err(|error| error.message().clone())?;
+                }
                 let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
                     Default::default(),
                     SettingsManagerCreateOptions::default(),
