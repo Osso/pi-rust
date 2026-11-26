@@ -150,7 +150,7 @@ struct TailSelection {
 }
 
 fn collect_tail_lines(lines: &[JsString], options: TruncationOptions) -> TailSelection {
-    let mut output = Vec::new();
+    let mut output: Vec<JsString> = Vec::new();
     let mut output_bytes = 0;
     let mut truncated_by = TruncatedBy::Lines;
     let mut last_line_partial = false;
