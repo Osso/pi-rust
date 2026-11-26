@@ -1116,22 +1116,23 @@ async fn completion_wait_keeps_report_visible_and_prevents_idle_review_replaceme
         .run_tool(json!({"action": "complete", "completionReport": "Parser shipped and tested."}))
         .await;
     assert_eq!(harness.review_payloads.lock().unwrap().len(), 1);
-    let records = harness.records.lock().unwrap();
-    let (_, status) = records
-        .entries
-        .iter()
-        .rev()
-        .find(|(kind, _)| kind == "supervisor-status")
-        .expect("completion wait status");
-    let status = status.as_ref().unwrap();
-    assert_eq!(
-        status["message"],
-        pi_js_compat::js_json!(
-            "Waiting: deployment is still rolling out\n\nSubmitted report:\nParser shipped and tested."
-        )
-    );
-    assert!(status["reviewAt"].is_string());
-    drop(records);
+    {
+        let records = harness.records.lock().unwrap();
+        let (_, status) = records
+            .entries
+            .iter()
+            .rev()
+            .find(|(kind, _)| kind == "supervisor-status")
+            .expect("completion wait status");
+        let status = status.as_ref().unwrap();
+        assert_eq!(
+            status["message"],
+            pi_js_compat::js_json!(
+                "Waiting: deployment is still rolling out\n\nSubmitted report:\nParser shipped and tested."
+            )
+        );
+        assert!(status["reviewAt"].is_string());
+    }
 
     harness
         .run_agent_end(vec![assistant_message("done for now", "stop")])
