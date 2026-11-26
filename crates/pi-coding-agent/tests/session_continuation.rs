@@ -120,6 +120,15 @@ fn an_aborted_assistant_message_continues() {
 }
 
 #[test]
+fn a_length_stopped_assistant_does_not_continue_even_with_tool_calls() {
+    let messages = [
+        user_message("hello"),
+        assistant_message(vec![end_turn_call()], StopReason::Length),
+    ];
+    assert!(!should_continue_interrupted_session(&messages));
+}
+
+#[test]
 fn self_restart_messages_are_skipped_before_the_check() {
     let mut restart = serde_json::Map::new();
     restart.insert("role".to_owned(), json!("custom"));

@@ -1009,6 +1009,10 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
     if assistant.stop_reason == StopReason::Aborted {
         return true;
     }
+    // A length stop is terminal: its tool calls did not run.
+    if assistant.stop_reason == StopReason::Length {
+        return false;
+    }
     let tool_calls = assistant_tool_calls(assistant);
     if is_completed_end_turn_batch(relevant, &tool_calls) {
         return false;

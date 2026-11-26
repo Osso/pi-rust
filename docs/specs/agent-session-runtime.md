@@ -17,6 +17,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] Reject runtime reload while a response streams or compaction runs. Keep the operation active and return the frozen error for the matching state.
 - [x] Restart resolves trailing pending calls before its notice: first matching detached job wins, restart_self succeeds, other unfinished calls receive an interruption error. Resume handoff clears CLI provider/model/thinking overrides; empty session handoffs and empty notices are rejected/skipped like frozen. [Source/proof](../porting/traceability/self-restart.md).
 - [x] Restored-session continuation returns true for a trailing `self_restart` notice with `details.interruptedRun === true`, even when the previous input is custom. False or absent markers use the normal message rules. [Traceability](../porting/traceability/agent-session-continuation.md).
+- [ ] A length-stopped assistant response is terminal, even when it contains tool calls; those calls did not run.
 - [x] Capture streaming state before restart teardown, pass it to the process-restarter options, and store it in the details of an in-process `self_restart` notice.
 - [x] The default process restart carries this flag through `SelfRestartRequest`, the exec environment, and the persisted notice so the next process can continue. [Process proof](../porting/traceability/self-restart.md#re-pin-258073c32-interrupted-run-marker).
 - [x] Teardown emits shutdown, invokes beforeInvalidate, removes an abandoned empty session, then disposes that captured session. Do not pre-abort or add queue_update events; failures stop subsequent steps. Real frozen/native queue-event RED drives this correction; the source/native queue-event proofs pass.
@@ -51,6 +52,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 
 - [x] Whole locked718-line module accepted at the user-observable bar; current whole-module audit combines actual-source, process/persistence and native API proofs.
 - [x] Explicit UI-thread hook dispatch and removal of partial `adopt_session`; worker activation and interleaved worker/owner rebind ordering proven.
+- [ ] Port and verify the e731 length-stop continuation rule.
 - [ ] UI-specific reset/restart rendering and remaining resource binding branches stay in the separate interactive-mode row; they do not block the runtime module.
 
 ## Out of scope
