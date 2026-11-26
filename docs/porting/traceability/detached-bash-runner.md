@@ -5,7 +5,7 @@
 - Activation and launch JSON readers require the source-checked object shapes and manifest checksum. Rust reads valid activation and launch-manifest files written by the frozen TypeScript module; frozen/Rust writer bytes also match (`differential_bash_atomic_writer`, `suite_tools::differential_bash_manifest_numbers`).
 - Activation intent files coordinate a foreground exit with in-flight registration; foreground cancellation markers kill the payload process group immediately.
 - Timeout and mailbox cancellation use SIGTERM, then SIGKILL after the frozen 1,000 ms grace period.
-- `cargo test -j4 -p pi-coding-agent --test detached_bash_runner`: 20 passed. The activation writer differential passed (one test), and `suite_tools::differential_bash_manifest_numbers::detached_bash_manifest_preserves_fractional_and_existing_integer_timeouts` passed. Touched-crate clippy passed for `pi-coding-agent-tools` and `pi-coding-agent`.
+- `cargo test -p pi-coding-agent --test detached_bash_runner -- --nocapture`: 21/21 passed on 2026-11-26, including the current process-group lifetime regression. Earlier activation-writer/manifest-number differential and touched-crate Clippy results predate this change.
 - GAP (VERIFIED against frozen TypeScript and Rust typed decode): wrong-typed optional manifest fields and malformed `processIdentity` members fail Rust's typed decode, while the source reader checks only the outer object shapes. This is within the approved adversarial JSON-shape gap.
 
 ## Current-pin atomic writer prerequisite
@@ -25,6 +25,14 @@
 **VERIFIED gap:** the combined synthetic write+close fault returns EIO from the frozen write and EBADF from the Rust close; this closed-descriptor precedence is outside the approved OS fault-shape parity bar and is excluded from the current matrix.
 
 Native sequence is write/close → reopen read-only/fsync/finally-close → rename → directory-open/fsync/finally-close. Existing native `fsync_directory` uses the same helper and returns its existing module error carrier; builtin caller audit finds only this writer. Node fd-only fsync omits the empty pathname through shared authority, not string surgery. Historical `bash-atomic-writer-green-2.log` covers the prior 12-mode matrix; it is not current proof for the combined write+close fault excluded above. The current test matrix contains 11 in-scope modes. Historical implementation proof: no new queue/fallback/production seam or generic-error replacement; commit `e2db715d` + lifecycle-getter65b9a908, parent49b0d18f mergedf954d244; workspace all-target0errors/0warnings (`bash-atomic-writer-workspace.*`), compatclippy0 and ownedwriter/bash0, package-global1075 remain (`bash-atomic-writer-clippy-*`); strict protected3fixturecompiler0/Biome0 (`bash-atomic-writer-types.log`), format0 and changed-line Rust/TS readability clean; retained launch-file/checksum6, restored7, spill18 and durable-descriptor2 histories (`bash-atomic-writer-retained-green.log`); inventory PASS686/186679,403done/19gap/87partial/177todo (`bash-atomic-writer-inventory.log`). These historical checks do not establish current-pin triage completion. External schema row below remains parent-owned.
+
+## e731bb033 process-group lifetime (2026-11-26)
+
+Frozen `waitForDetachedBashExit` retains the payload leader's exit result but waits while `killAt` is set and a same-group child remains. Rust checks group existence with `killpg(pgid, None)`, maps ESRCH to false, and propagates other errors with context.
+
+`waits_for_surviving_child_after_payload_leader_exits_on_sigterm` uses a real runner and process group: it proves the payload leader is reaped on SIGTERM while the child remains alive, the runner stays pending for 500 ms during the grace period, then completes after SIGKILL. It asserts `exitCode == null`, `signal == SIGTERM`, `timedOut == true`, the child is no longer alive, and its EXIT marker was not written. Before the fix, the test failed because the runner returned immediately; log: `/tmp/pi-rust-repin3/core-modes/runner-group-alive-red.log`. Current focused target passed 21/21; log: `/tmp/pi-rust-repin3/core-modes/detached-bash-runner-8ad695be3.log`.
+
+`rust-code-analysis-cli` was unavailable. Manual review of the changed Rust found a single return guard, a small error-mapping helper, no new warning suppressions, and test nesting within the test limit.
 
 ## Current-pin finite manifest numbers
 
@@ -49,7 +57,7 @@ Rust: `crates/pi-coding-agent-tools/src/core/detached_bash_runner.rs` plus the i
 | `getDetachedBashRunnerInvocation` (compiled mode) | `get_detached_bash_runner_invocation` | `launches_an_independent_runner_that_remains_the_payload_parent` |
 | `launchDetachedBashRunner` (`detached: true`, HOME/PATH only, stdio ignore) | `launch_detached_bash_runner` via `setsid(1)` | independent-runner test asserts payload `PPid` equals runner pid |
 | `runDetachedBashRunner`: manifest wait, gated payload, identity, release | `run_detached_bash_runner`, `wait_for_detached_bash_launch_manifest` | terminal/foreground tests |
-| `waitForDetachedBashExit`: status responses, cancel adoption, timeout signal | `wait_for_detached_bash_exit`, `signal_payload_group` | `adopts_the_cancelling_revision_terminates_the_payload_group_and_finalizes_aborted`, `answers_status_requests_while_the_payload_runs` |
+| `waitForDetachedBashExit`: status responses, cancel adoption, timeout signal, process-group lifetime | `wait_for_detached_bash_exit`, `signal_payload_group`, `is_payload_group_alive` | `adopts_the_cancelling_revision_terminates_the_payload_group_and_finalizes_aborted`, `answers_status_requests_while_the_payload_runs`, `waits_for_surviving_child_after_payload_leader_exits_on_sigterm` |
 | Foreground completion (`cancelReason`, `exitCode`, `signal`, `timedOut`) | `DetachedBashForegroundCompletion`, `signal_name` | `completes_a_foreground_run_without_registering_a_background_job` |
 | `detachedBashOutcome` (success, signal/exit failure, timeout, abort) | `detached_bash_outcome` | terminal test asserts `Process exited successfully.`; cancellation asserts aborted |
 | `finalizeDetachedJobWithRetry` / retry delay 250 ms | `finalize_detached_job_with_retry`, `finalize_detached_job_with_retry_delay`, `DetachedFinalizeError` | `does_not_retry_non_database_terminal_finalization_failures`, `retries_the_same_terminal_input_after_transient_database_failures`, `default_retry_delay_is_250_milliseconds` |

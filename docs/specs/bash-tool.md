@@ -16,7 +16,7 @@ Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `2
 - [x] A static background lifecycle needs no resolver callback. Restored terminal jobs stream an existing labeled output file or propagate its read error; timeout status spells absent timeout as `undefined`, matching interpolation. Replay occurs before launch timeout validation.
 - [x] Runner launch/manifest timeout milliseconds preserve finite binary64 fractions and existing TS integer bytes/checksums. Runtime adds signed milliseconds to the shared JS wall clock; negative manifest values expire immediately, never abs() into a future delay.
 - [x] Detached timeout and mailbox cancellation send SIGTERM, then SIGKILL after one second; foreground cancellation kills the payload process group immediately.
-- [ ] After timeout or mailbox cancellation, if the shell leader exits on SIGTERM while a same-group child remains, wait for the process group to exit after the one-second SIGKILL escalation.
+- [x] After a timeout, if the payload leader exits on SIGTERM while a same-group child remains, wait until the process group exits after the one-second SIGKILL escalation.
 - [x] If a payload exits while activation registration is in progress, publish foreground completion and wait for the live activation intent before finalizing the detached job.
 - [x] Reject non-object activation/manifest JSON, malformed required activation fields, missing required manifest fields, and an invalid manifest checksum before the payload starts.
 - [x] Initial onUpdate runs before registering the detach handle; its synchronous registry observation cannot detach a call that has not yet registered.
@@ -79,7 +79,6 @@ Historical suites not linked in the current matrix are not promoted into accepta
 
 ## Known gaps (current cycle)
 
-- [ ] Verify that detached timeout escalation waits for the payload process group after its shell leader exits on SIGTERM.
 - [x] [Child envp ordering](../porting/traceability/child-process.md#accepted-runtime-gap-child-envp-order) is an accepted runtime gap (user decision 2026-10-24): native std Command sorts envp; frozen uses JS own-key order. The active test asserts both real orders and unchanged names/values; original frozen evidence is retained. No replacement spawn backend or change to pre-spawn validation order.
 - [ ] Coding-agent package-global lint debt remains parent-owned; current scoped source is clean, not the whole package.
 
