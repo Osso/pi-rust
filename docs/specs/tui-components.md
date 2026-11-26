@@ -8,14 +8,14 @@ Text supports changing padding with cache invalidation and JavaScript whitespace
 
 The paragraph above records the earlier Q2 baseline. The current re-pin must also satisfy these behaviors:
 
-- [ ] Autocomplete separates tokens on JavaScript whitespace and CJK punctuation, strips unmatched opening prose wrappers, preserves wrappers that close inside a path, and quotes completion paths containing a separator. See [autocomplete traceability](../porting/traceability/autocomplete.md).
-- [ ] Reverse-history search accepts pasted query text without ending search, and undo restores the complete draft state, including its cursor. Page scrolling refreshes an open autocomplete picker; Enter submits only a slash-command-name completion. See [editor traceability](../porting/traceability/editor.md).
-- [ ] `Input.setValue` clears kill-action continuity as well as undo history. See [input traceability](../porting/traceability/input.md).
-- [ ] Settings search preserves spaces after a query starts. Space activates the selected setting only before a query or when the confirm binding matches. See [settings-list traceability](../porting/traceability/settings-list.md).
-- [ ] Markdown removes closed and unclosed HTML comments while retaining visible HTML text. Narrow table allocation keeps a two-cell floor only for columns containing a wide grapheme when that allocation fits.
-- [ ] Kitty image placement selects the less-distorted cell count; iTerm2 keeps ceiling-based reservations. OSC 8 links are not emitted for URLs longer than 8192 UTF-16 code units.
+- [x] Autocomplete separates tokens on JavaScript whitespace and CJK punctuation, strips unmatched opening prose wrappers, preserves wrappers that close inside a path, and quotes completion paths containing a separator. See [autocomplete traceability](../porting/traceability/autocomplete.md).
+- [x] Reverse-history search accepts pasted query text without ending search, and undo restores the complete draft state, including its cursor. Page scrolling refreshes an open autocomplete picker; Enter submits only a slash-command-name completion. See [editor traceability](../porting/traceability/editor.md).
+- [x] `Input.setValue` clears kill-action continuity as well as undo history. See [input traceability](../porting/traceability/input.md).
+- [x] Settings search preserves spaces after a query starts. Space activates the selected setting only before a query or when the confirm binding matches. See [settings-list traceability](../porting/traceability/settings-list.md).
+- [x] Markdown removes closed and unclosed HTML comments while retaining visible HTML text. Narrow table allocation keeps a two-cell floor only for columns containing a wide grapheme when that allocation fits.
+- [x] Kitty image placement selects the less-distorted cell count; iTerm2 keeps ceiling-based reservations. OSC 8 links are not emitted for URLs longer than 8192 UTF-16 code units.
 
-Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, `editor_autocomplete.rs`, `input.rs`, `settings_list.rs`, `markdown.rs`, `differential_markdown.rs`, `terminal_image.rs`, and `differential_terminal_image.rs`.
+Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, `editor_autocomplete.rs`, `input.rs`, `settings_list.rs`, `markdown.rs`, `differential_markdown.rs`, `terminal_image.rs`, `differential_terminal_image.rs`, and `suite_core`'s utility tests. Proof: autocomplete differential 4, native autocomplete 29, editor history 28, editor autocomplete 26, input/settings tests passed; Markdown 93 plus differential 2, terminal image 36 plus differential 1, and the filtered utility proof 5 passed. `cargo check` and Clippy with `-D warnings` pass for `pi-tui`; formatting and source inventory pass.
 
 Remaining Q2 component/deletion work is tracked in the [Q2 proof](../porting/q2-tui-components-proof.md). Cell/image dimensions remain u32 (approved numeric-domain gap); typed invalid-JS inputs remain excluded. No claim of complete component parity until the module proofs finish.
 

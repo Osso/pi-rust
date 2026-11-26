@@ -13,4 +13,4 @@ Status: done for the 258073c32 baseline. The full Markdown target passes 92/92; 
 
 ## Re-pin e731bb033 delta (2026-11-26)
 
-The source now extracts complete ECMA-48 CSI sequences before the narrower renderer-code extractor. It drops cursor movement/private CSI controls and retains only SGR sequences. Rust adds the same parameter/intermediate/final-byte parser in `terminal_controls.rs`. The updated Markdown native test and `differential_markdown` cover `ESC[1A` and `ESC[?25l` while retaining SGR. Verification is pending.
+The source now extracts complete ECMA-48 CSI sequences before the narrower renderer-code extractor. It drops cursor movement/private CSI controls and retains only SGR sequences. Rust adds the same parameter/intermediate/final-byte parser in `terminal_controls.rs`. The updated Markdown native test and `differential_markdown` cover `ESC[1A` and `ESC[?25l` while retaining SGR. Proof: `markdown` passes 93 tests and `differential_markdown` passes 2; `pi-tui` check/Clippy, fmt check, and inventory pass.

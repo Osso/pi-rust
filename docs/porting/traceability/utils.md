@@ -40,4 +40,4 @@ No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; inva
 
 ## Re-pin e731bb033 delta (2026-11-26)
 
-When an APC escape sequence begins exactly at `afterStart`, `extractSegments` now includes it in the after segment even before visible after-text starts. Rust checks the extracted sequence's APC introducer. The added case in `differential_utils::extract_segments_matches_the_pinned_typescript_source` and `utils.rs::extract_segments_keeps_apc_cursor_markers_at_the_start_of_after` cover the boundary. Verification is pending.
+When an APC escape sequence begins exactly at `afterStart`, `extractSegments` now includes it in the after segment even before visible after-text starts. Rust checks the extracted sequence's APC introducer. The added case in `differential_utils::extract_segments_matches_the_pinned_typescript_source` and `utils.rs::extract_segments_keeps_apc_cursor_markers_at_the_start_of_after` cover the boundary. The filtered `suite_core extract_segments_` run passes 5 native and differential utility tests; `pi-tui` check/Clippy, fmt check, and inventory pass.

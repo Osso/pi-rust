@@ -24,10 +24,10 @@ Real terminal lifetimes preserve partial UTF8 across OS reads, reclaim the old s
 
 ## e731bb033 re-pin requirements
 
-- [ ] Strip complete ECMA-48 CSI controls from text and HTML while preserving SGR styling and ordinary text.
-- [ ] Include an APC cursor marker at the first column of an extracted after-segment, even before visible after-text starts.
+- [x] Strip complete ECMA-48 CSI controls from text and HTML while preserving SGR styling and ordinary text.
+- [x] Include an APC cursor marker at the first column of an extracted after-segment, even before visible after-text starts.
 
-Tests: `crates/pi-tui/tests/markdown.rs`, `differential_markdown.rs`, `utils.rs`, and `differential_utils.rs`; see [terminal controls](../porting/traceability/terminal-controls.md) and [utils](../porting/traceability/utils.md).
+Tests: `crates/pi-tui/tests/markdown.rs` (93 passed), `differential_markdown.rs` (2 passed), and `suite_core` filtered to `extract_segments_` (5 passed, including the native and differential APC cases); see [terminal controls](../porting/traceability/terminal-controls.md) and [utils](../porting/traceability/utils.md).
 
 ## Core identity and failure contracts
 
