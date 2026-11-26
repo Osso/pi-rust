@@ -89,7 +89,7 @@ impl EventBusController {
 
     pub fn clear(&self) {
         let mut listeners = self.listeners();
-        for listener in &listeners {
+        for listener in listeners.iter() {
             listener.active.store(false, Ordering::Release);
         }
         listeners.clear();
