@@ -504,7 +504,7 @@ async fn fetch_mistral_response(
         Some(timeout_controller.signal()),
     ]);
     let fetch_signal = combined.signal().cloned();
-    let future = fetch.fetch(request, fetch_signal.as_ref());
+    let future = fetch.fetch(request, fetch_signal);
     tokio::pin!(future);
     let delay_ms = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms);
     let result = tokio::select! {
