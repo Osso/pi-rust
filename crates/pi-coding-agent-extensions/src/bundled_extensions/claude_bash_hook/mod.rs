@@ -131,7 +131,12 @@ async fn run_hook_process(command: &str, input: &Value, timeout_ms: u64) -> Resu
     let body = js_json::stringify_lossless(input).into_bytes();
     let mut output = Box::pin(async move {
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(&body).await?;
+            if let Err(error) = stdin.write_all(&body).await {
+                // The source ignores stdin EPIPE; child output and close still determine the review result.
+                if error.kind() != std::io::ErrorKind::BrokenPipe {
+                    return Err(error);
+                }
+            }
         }
         child.wait_with_output().await
     });

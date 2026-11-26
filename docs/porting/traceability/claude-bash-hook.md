@@ -26,7 +26,7 @@ Actual sandboxed Cargo RED at `4fe83515`: `hook_process_preserves_native_input_k
 - `ClaudeBashHookOptions::{command, timeout_ms}` are test seams. Production
   callers use `ClaudeBashHookOptions::default()`, which follows the source
   `PI_CLAUDE_BASH_HOOK`/`DEFAULT_HOOK_PATH` lookup and the 30s timeout.
-- Adversarial values and OS/runtime faults (including early-close EPIPE) follow the approved user-observable gap policy. Runtime scheduling and inherited-descriptor edge cases are not reproduced.
+- Adversarial values, runtime scheduling, inherited-descriptor behavior, and other OS faults follow the approved user-observable gap policy. The current-pin early-close EPIPE case is tested separately below.
 - `stderr` is captured but unused, matching the source.
 
 ## Re-pin whole-module audit (2026-10-25)
@@ -42,14 +42,8 @@ runs of that binary; owned by the `ca-errno` spawn-race slice.
 
 ## Baseline pipe lifecycle (2026-10-25)
 
-The hook test scripts printed and exited without reading their JSON stdin.
-A 147456-byte evaluation deterministically reproduces EPIPE in the frozen
-Node oracle itself (unhandled stdin error), before any result. Fixture hooks
-now drain stdin to EOF before responding, on both sides; capture fixtures
-already did this. The differential retains that large request and exact result
-assertions. Runtime hook code is unchanged. Early-close/EPIPE is an OS/runtime
-fault gap, not a new recovery policy. Readability: one explicit `cat` per script.
+At the common pin, a 147456-byte evaluation deterministically reproduced EPIPE in the frozen Node oracle when the hook exited without reading stdin. Fixtures then drained stdin to avoid that historical crash. The `e731bb033` source delta adds a no-op stdin error listener; the current-pin differential now includes a hook that exits without reading. The updated source/native proof is pending.
 
-## Re-pin 258073c32 audit
+## Re-pin `e731bb033` audit (2026-11-26)
 
-The TS delta changes type-import ordering only. It adds no runtime behavior; the existing process and differential proofs remain applicable.
+**VERIFIED (frozen source diff):** the source now consumes `child.stdin` errors so an early EPIPE does not reject the review before the hook closes. **INFERRED (native control flow):** Rust treats `BrokenPipe` as nonfatal and continues to `wait_with_output`, while other write errors still propagate. The differential adds a 147456-byte early-close case; its focused proof is pending.

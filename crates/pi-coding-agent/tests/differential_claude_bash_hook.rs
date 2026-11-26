@@ -28,12 +28,14 @@ fn result_value(result: ClaudeBashHookReviewResult) -> Value {
     }
 }
 
-fn write_script(dir: &std::path::Path, name: &str, output: &JsString) -> PathBuf {
+fn write_script(dir: &std::path::Path, name: &str, output: &JsString, drain_stdin: bool) -> PathBuf {
     let path = dir.join(name);
+    let drain = if drain_stdin { "cat > /dev/null\n" } else { "" };
     executable_script::write_executable_script(
         &path,
         &encode_node_utf8(&pi_js_compat::js_format!(
-            "#!/bin/sh\ncat > /dev/null\nprintf '%s' '{}'\n",
+            "#!/bin/sh\n{}printf '%s' '{}'\n",
+            drain,
             output
         )),
     );
@@ -43,6 +45,7 @@ fn write_script(dir: &std::path::Path, name: &str, output: &JsString) -> PathBuf
 #[tokio::test]
 async fn differential_claude_bash_hook() {
     let cases = vec![
+        json!({"name": "early-close-stdin", "toolName": "pyrun_eval", "input": {"code": "print(1)\n".repeat(16_384)}, "output": "", "drainStdin": false}),
         json!({"name": "allow-large-input", "toolName": "pyrun_eval", "input": {"code": "print(1)\n".repeat(16_384)}, "output": r#"{"hookSpecificOutput":{"permissionDecision":"allow"}}"#}),
         json!({"name": "allow", "toolName": "pyrun_eval", "input": {"code": "print(1 + 1)"}, "output": r#"{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionReason":"ok"}}"#}),
         json!({"name": "allow-updated", "toolName": "bash", "input": {"command": "ls"}, "output": r#"{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"ls -la"}}}"#}),
@@ -65,10 +68,12 @@ async fn differential_claude_bash_hook() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut actual = Vec::new();
     for (index, case) in cases.iter().enumerate() {
+        let drain_stdin = case.get("drainStdin").and_then(Value::as_bool).unwrap_or(true);
         let script = write_script(
             dir.path(),
             &format!("hook-{index}.sh"),
             case.get("output").and_then(Value::as_string).expect("fixture output"),
+            drain_stdin,
         );
         let event = ToolCallEvent {
             tool_name: ToolName::parse(
