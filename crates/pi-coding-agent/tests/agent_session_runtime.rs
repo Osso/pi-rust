@@ -1349,7 +1349,11 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     assert_eq!(user_text_count(&observed_contexts[0], initial_prompt), 1);
     assert_eq!(user_text_count(&observed_contexts[0], follow_up), 0);
     assert_eq!(user_text_count(&observed_contexts[1], follow_up), 0);
-    assert_eq!(user_text_count(&observed_contexts[2], follow_up), 1);
+    assert_eq!(
+        user_text_count(&observed_contexts[2], follow_up),
+        1,
+        "follow-up must appear once in the last provider request: {observed_contexts:#?}"
+    );
     assert_eq!(harness.faux.state().lock().unwrap().call_count, 3);
     assert_eq!(harness.faux.get_pending_response_count(), 0);
 }
