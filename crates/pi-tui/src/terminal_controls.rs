@@ -2,7 +2,7 @@
 
 use pi_js_compat::js_json::JsString;
 
-use crate::utils::extract_ansi_code;
+use crate::utils::{AnsiCode, extract_ansi_code};
 
 pub(crate) fn strip_terminal_controls(text: &JsString) -> JsString {
     if !text.units().iter().copied().any(is_terminal_control) {
@@ -12,7 +12,7 @@ pub(crate) fn strip_terminal_controls(text: &JsString) -> JsString {
     let mut result = JsString::default();
     let mut index = 0;
     while index < text.len() {
-        if let Some(ansi) = extract_ansi_code(text, index) {
+        if let Some(ansi) = extract_terminal_sequence(text, index) {
             if is_sgr_code(&ansi.code) {
                 result.push_str(&ansi.code);
             }
@@ -27,6 +27,37 @@ pub(crate) fn strip_terminal_controls(text: &JsString) -> JsString {
         index += 1;
     }
     result
+}
+
+fn extract_terminal_sequence(text: &JsString, index: usize) -> Option<AnsiCode> {
+    if let Some(csi) = extract_csi(text, index) {
+        return Some(csi);
+    }
+    extract_ansi_code(text, index)
+}
+
+fn extract_csi(text: &JsString, index: usize) -> Option<AnsiCode> {
+    let units = text.units();
+    if units.get(index) != Some(&0x1b) || units.get(index + 1) != Some(&(b'[' as u16)) {
+        return None;
+    }
+
+    let mut cursor = index + 2;
+    while units.get(cursor).is_some_and(|unit| (0x30..=0x3f).contains(unit)) {
+        cursor += 1;
+    }
+    while units.get(cursor).is_some_and(|unit| (0x20..=0x2f).contains(unit)) {
+        cursor += 1;
+    }
+    if !units.get(cursor).is_some_and(|unit| (0x40..=0x7e).contains(unit)) {
+        return None;
+    }
+
+    let end = cursor + 1;
+    Some(AnsiCode {
+        code: text.slice(index, end),
+        length: end - index,
+    })
 }
 
 fn is_terminal_control(unit: u16) -> bool {

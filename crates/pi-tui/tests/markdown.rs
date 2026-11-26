@@ -338,6 +338,21 @@ fn hides_html_comments() {
 }
 
 #[test]
+fn strips_mixed_and_unclosed_html_comments_without_dropping_visible_text() {
+    let _guard = lock();
+    let mut mixed = markdown("- <!-- start -->visible<!-- end -->\n\n<!-- a -->block text<!-- b -->");
+    let lines = plain(&mut mixed, 80);
+    assert!(lines.iter().any(|line| line == "- visible"), "{lines:?}");
+    assert!(lines.iter().any(|line| line == "block text"), "{lines:?}");
+    assert!(!lines.iter().any(|line| line.contains("<!--")), "{lines:?}");
+
+    let mut unclosed = markdown("<div>visible<!-- unclosed\nhidden");
+    let lines = plain(&mut unclosed, 80);
+    assert!(lines.iter().any(|line| line.contains("<div>visible")), "{lines:?}");
+    assert!(!lines.iter().any(|line| line.contains("hidden")), "{lines:?}");
+}
+
+#[test]
 fn returns_a_stable_empty_line_for_comment_only_markdown() {
     let _guard = lock();
     let mut markdown = markdown("<!-- hidden -->");
@@ -348,7 +363,8 @@ fn returns_a_stable_empty_line_for_comment_only_markdown() {
 #[test]
 fn strips_terminal_controls_but_preserves_sgr_and_content() {
     let _guard = lock();
-    let source = "hello\x1b]0;owned\x07world \x1b[31mred\x1b[39m\r\n\n<b>\x1b[2Jbold\x1b]52;c;cGk=\x07</b>";
+    let source =
+        "hello\x1b[1A\x1b[?25l\x1b]0;owned\x07world \x1b[31mred\x1b[39m\r\n\n<b>\x1b[2Jbold\x1b]52;c;cGk=\x07</b>";
     let mut markdown = markdown(source);
     let output = JsString::join(render(&mut markdown, 80), "\n");
 

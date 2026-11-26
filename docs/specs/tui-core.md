@@ -22,6 +22,13 @@ Real terminal lifetimes preserve partial UTF8 across OS reads, reclaim the old s
 
 [Current proof and approved numeric domains](../porting/q1-tui-core-proof.md).
 
+## e731bb033 re-pin requirements
+
+- [ ] Strip complete ECMA-48 CSI controls from text and HTML while preserving SGR styling and ordinary text.
+- [ ] Include an APC cursor marker at the first column of an extracted after-segment, even before visible after-text starts.
+
+Tests: `crates/pi-tui/tests/markdown.rs`, `differential_markdown.rs`, `utils.rs`, and `differential_utils.rs`; see [terminal controls](../porting/traceability/terminal-controls.md) and [utils](../porting/traceability/utils.md).
+
 ## Core identity and failure contracts
 
 Overwidth changed-line errors restore end-of-content position, show the cursor and stop the terminal before propagating the descriptive error. RenderRegion.try_render never schedules a root render when it fails. Removing a child removes only its first identical reference. Input/color callbacks use Rc-pointer identity (JS function identity), deduplicate registration, and follow live Set iteration order. Every returned unsubscribe handle removes that callback's current registration whenever invoked, including after removal/re-registration or a previous invocation of the same handle. TERMUX_VERSION is dynamically read and only nonempty values enable its height-resize policy. Nested/restarted CSI extraction retains the frozen unanchored SGR match and carries its style across wraps.

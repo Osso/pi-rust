@@ -375,7 +375,97 @@ fn terminal_image_matches_the_pinned_typescript_source() {
     assert_eq!(response["ok"], true, "oracle failed: {response}");
     let results = response["output"]["results"].as_array().unwrap();
     for ((image, max_width, max_height, cell), expected) in calc_cases.iter().zip(results) {
-        let actual = calculate_image_cell_size(*image, *max_width, *max_height, *cell);
+        let actual = calculate_image_cell_size(*image, *max_width, *max_height, *cell, false);
+        assert_eq!(actual.columns, expected["columns"].as_f64().unwrap());
+        assert_eq!(actual.rows, expected["rows"].as_f64().unwrap());
+    }
+
+    let optimized_calc_cases = [
+        (
+            ImageDimensions {
+                width_px: 615,
+                height_px: 86,
+            },
+            60.0,
+            None,
+            CellDimensions {
+                width_px: 9,
+                height_px: 18,
+            },
+        ),
+        (
+            ImageDimensions {
+                width_px: 615,
+                height_px: 86,
+            },
+            60.0,
+            None,
+            CellDimensions {
+                width_px: 15,
+                height_px: 28,
+            },
+        ),
+        (
+            ImageDimensions {
+                width_px: 149,
+                height_px: 1000,
+            },
+            30.0,
+            Some(10.0),
+            CellDimensions {
+                width_px: 1,
+                height_px: 1,
+            },
+        ),
+        (
+            ImageDimensions {
+                width_px: 1,
+                height_px: 1000,
+            },
+            30.0,
+            Some(10.0),
+            CellDimensions {
+                width_px: 1,
+                height_px: 1,
+            },
+        ),
+        (
+            ImageDimensions {
+                width_px: 140,
+                height_px: 1000,
+            },
+            30.0,
+            Some(10.0),
+            CellDimensions {
+                width_px: 1,
+                height_px: 1,
+            },
+        ),
+    ];
+    let optimized_request: Vec<Value> = optimized_calc_cases
+        .iter()
+        .map(|(image, max_width, max_height, cell)| {
+            let mut case = json!({
+                "image": { "widthPx": image.width_px, "heightPx": image.height_px },
+                "maxWidth": max_width,
+                "cell": { "widthPx": cell.width_px, "heightPx": cell.height_px },
+                "optimizeAspectRatio": true,
+            });
+            if let Some(max_height) = max_height {
+                case["maxHeight"] = json!(max_height);
+            }
+            case
+        })
+        .collect();
+    let response = oracle.request(&json!({
+        "id": "image-calc-optimized",
+        "operation": "terminal_image_calc",
+        "cases": optimized_request,
+    }));
+    assert_eq!(response["ok"], true, "oracle failed: {response}");
+    let results = response["output"]["results"].as_array().unwrap();
+    for ((image, max_width, max_height, cell), expected) in optimized_calc_cases.iter().zip(results) {
+        let actual = calculate_image_cell_size(*image, *max_width, *max_height, *cell, true);
         assert_eq!(actual.columns, expected["columns"].as_f64().unwrap());
         assert_eq!(actual.rows, expected["rows"].as_f64().unwrap());
     }
@@ -541,6 +631,82 @@ fn terminal_image_matches_the_pinned_typescript_source() {
             },
             ImageRenderOptions::default(),
         ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            CellDimensions {
+                width_px: 13,
+                height_px: 19,
+            },
+            ImageDimensions {
+                width_px: 1105,
+                height_px: 323,
+            },
+            ImageRenderOptions {
+                max_width_cells: Some(30.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            CellDimensions {
+                width_px: 9,
+                height_px: 18,
+            },
+            ImageDimensions {
+                width_px: 615,
+                height_px: 86,
+            },
+            ImageRenderOptions {
+                max_width_cells: Some(60.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            CellDimensions {
+                width_px: 15,
+                height_px: 28,
+            },
+            ImageDimensions {
+                width_px: 615,
+                height_px: 86,
+            },
+            ImageRenderOptions {
+                max_width_cells: Some(60.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            CellDimensions {
+                width_px: 1,
+                height_px: 1,
+            },
+            ImageDimensions {
+                width_px: 149,
+                height_px: 1000,
+            },
+            ImageRenderOptions {
+                max_width_cells: Some(30.0),
+                max_height_cells: Some(10.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Iterm2), true, true),
+            CellDimensions {
+                width_px: 9,
+                height_px: 18,
+            },
+            ImageDimensions {
+                width_px: 615,
+                height_px: 86,
+            },
+            ImageRenderOptions {
+                max_width_cells: Some(60.0),
+                ..Default::default()
+            },
+        ),
     ];
     let render_request: Vec<Value> = render_cases
         .iter()
@@ -681,6 +847,14 @@ fn terminal_image_matches_the_pinned_typescript_source() {
     for ((text, url), expected) in hyperlink_cases.iter().zip(results) {
         assert_eq!(hyperlink(*text, *url), expected.as_str().unwrap());
     }
+    let long_url = "x".repeat(8193);
+    let response = oracle.request(&json!({
+        "id": "image-long-hyperlink",
+        "operation": "terminal_image_hyperlink",
+        "cases": [{ "text": "plain", "url": long_url }],
+    }));
+    assert_eq!(response["ok"], true, "oracle failed: {response}");
+    assert_eq!(hyperlink("plain", long_url), response["output"]["results"][0]);
 
     let response = oracle.request(&json!({
         "id": "image-delete",

@@ -37,3 +37,7 @@ Source: `packages/tui/src/utils.ts`. Rust: `crates/pi-tui/src/utils.rs` plus gen
 - Wrapping tests and oracle selection: [wrap-ansi trace](wrap-ansi.md).
 
 No new dependency was added. Rust uses `JsString` for exact UTF-16 strings; invalid JavaScript runtime input types remain outside typed API scope.
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+When an APC escape sequence begins exactly at `afterStart`, `extractSegments` now includes it in the after segment even before visible after-text starts. Rust checks the extracted sequence's APC introducer. The added case in `differential_utils::extract_segments_matches_the_pinned_typescript_source` and `utils.rs::extract_segments_keeps_apc_cursor_markers_at_the_start_of_after` cover the boundary. Verification is pending.

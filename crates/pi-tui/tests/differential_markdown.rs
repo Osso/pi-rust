@@ -822,6 +822,39 @@ fn render_cases() -> Vec<Value> {
             }));
         }
     }
+    let focused_cases = [
+        (
+            "- <!-- start -->visible<!-- end -->\n\n<!-- a -->block text<!-- b -->",
+            80,
+            false,
+        ),
+        ("<div>visible<!-- unclosed\nhidden", 80, false),
+        ("hello\x1b[1A\x1b[?25lworld", 80, false),
+        (
+            "| File | 状 |\n| --- | --- |\n| very-long-fixture-filename.txt | 済 |",
+            10,
+            false,
+        ),
+    ];
+    for (index, (markdown, width, hyperlinks)) in focused_cases.iter().enumerate() {
+        cases.push(json!({
+            "name": format!("e731-focused-{index}"),
+            "markdown": markdown,
+            "width": width,
+            "paddingX": 0,
+            "paddingY": 0,
+            "hyperlinks": hyperlinks,
+        }));
+    }
+    let long_url = format!("https://example.com/path,data:{}", "x".repeat(20_000));
+    cases.push(json!({
+        "name": "e731-long-bare-url",
+        "markdown": long_url,
+        "width": 80,
+        "paddingX": 0,
+        "paddingY": 0,
+        "hyperlinks": true,
+    }));
     for (index, markdown) in SPEC_CORPUS.iter().enumerate() {
         for width in [25usize, 60] {
             cases.push(json!({
