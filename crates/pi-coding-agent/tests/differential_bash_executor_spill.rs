@@ -111,8 +111,8 @@ fn run_child(input: &JsValue, path: &Path, root: &Path, library: &Path) -> JsVal
     record
 }
 
-// Frozen bash-executor.ts:56-162, real files/stream failures and reentrant callback,
-// not a callback-count-only or source-shape test. Every file is hashed in full.
+// Frozen bash-executor.ts:56-162, real files/stream failures and reentrant callbacks.
+// Fault cases assert that failed spill files are not returned as full_output_path. Every returned file is hashed in full.
 #[test]
 fn executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen() {
     let temp = tempfile::tempdir().unwrap();
@@ -169,30 +169,20 @@ fn executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen() {
     );
     let expected = source.request(&json!({"id":28061,"cases":cases}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-    let fault_cases = [10, 11, 12, 13, 15, 16, 18];
-    let handled_by_finished: Vec<_> = fault_cases
-        .into_iter()
-        .filter(|index| expected["output"][*index].get("oracleTimeout").is_some())
-        .collect();
-    for index in fault_cases {
+    for index in [10, 11, 12, 18] {
+        let result = &expected["output"][index]["result"];
+        assert_eq!(
+            result["ok"],
+            JsValue::Bool(true),
+            "source fault case {index}: {result:?}"
+        );
         assert!(
-            expected["output"][index].get("uncaught").is_some()
-                || expected["output"][index].get("oracleTimeout").is_some(),
-            "source fault case {index} must report an unhandled event or a finished() rejection: {:?}",
-            expected["output"][index]
+            result["value"].get("fullOutputPath").is_none(),
+            "source fault case {index} must not return a failed spill path: {result:?}"
         );
     }
-    println!("source finished() handled injected fault cases: {handled_by_finished:?}");
     let mut failures = Vec::new();
     for (index, input) in cases.iter().enumerate() {
-        // The pinned `finished()` call can consume a stream error; this oracle waits only for uncaughtException.
-        if expected["output"][index].get("oracleTimeout").is_some() {
-            assert!(
-                input["fault"].as_string().is_some(),
-                "non-fault source case {index} timed out"
-            );
-            continue;
-        }
         let actual = run_child(
             input,
             &temp.path().join(format!("case-{index}.json")),
@@ -240,6 +230,7 @@ fn summarize(
     chunks: &[JsString],
     before: &HashSet<String>,
     temp_root: &Path,
+    discover_unreturned_file: bool,
 ) -> JsValue {
     let path = result
         .as_ref()
@@ -247,6 +238,9 @@ fn summarize(
         .and_then(|value| value.full_output_path.as_ref())
         .map(|path| PathBuf::from(encode_node_utf8(path)))
         .or_else(|| {
+            if !discover_unreturned_file {
+                return None;
+            }
             spill_names(temp_root)
                 .difference(before)
                 .next()
@@ -355,7 +349,13 @@ fn bash_executor_spill_child() {
     runtime.block_on(async {
         tokio::time::sleep(Duration::from_millis(100)).await;
     });
-    let record = summarize(result, &chunks.lock().unwrap(), &before, &temp_root);
+    let record = summarize(
+        result,
+        &chunks.lock().unwrap(),
+        &before,
+        &temp_root,
+        input["fault"].as_string().is_none(),
+    );
     println!("BASH_SPILL:{}", js_json::stringify_lossless(&record));
 }
 

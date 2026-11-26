@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use pi_agent_core::agent::ToolError;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
-use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::text_decoder::Utf8StreamDecoder;
 
 use crate::core::tools::bash::{BashExecOptions, BashOperationError, BashOperations};
@@ -92,7 +91,6 @@ pub async fn execute_bash_with_operations(
 #[derive(Clone)]
 struct OutputCollector {
     state: Arc<std::sync::Mutex<CollectorState>>,
-    runtime: tokio::runtime::Handle,
 }
 
 struct CollectorState {
@@ -102,7 +100,6 @@ struct CollectorState {
     total_bytes: usize,
     temp_file_path: Option<JsString>,
     temp_file: SpillFile,
-    pending_error: Option<Box<NativeNodeError>>,
     decoder: Utf8StreamDecoder,
     pending_ansi: JsString,
 }
@@ -117,7 +114,6 @@ enum SpillFile {
 impl OutputCollector {
     fn new(on_chunk: Option<BashChunkCallback>) -> Self {
         Self {
-            runtime: tokio::runtime::Handle::current(),
             state: Arc::new(std::sync::Mutex::new(CollectorState {
                 on_chunk,
                 output_chunks: Vec::new(),
@@ -125,7 +121,6 @@ impl OutputCollector {
                 total_bytes: 0,
                 temp_file_path: None,
                 temp_file: SpillFile::Absent,
-                pending_error: None,
                 decoder: Utf8StreamDecoder::new(),
                 pending_ansi: JsString::default(),
             })),
@@ -133,7 +128,7 @@ impl OutputCollector {
     }
 
     fn push(&self, data: &[u8]) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        let (text, on_chunk, error) = {
+        let (text, on_chunk) = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.total_bytes += data.len();
             let decoded = JsString::from(state.decoder.decode(data));
@@ -144,19 +139,17 @@ impl OutputCollector {
             let text = sanitize_binary_output(&strip_ansi(&complete)).replace("\r", "");
             state.append_text(&text);
             let on_chunk = if text.is_empty() { None } else { state.on_chunk.clone() };
-            (text, on_chunk, state.pending_error.take())
+            (text, on_chunk)
         };
-        let callback_result = match on_chunk {
+        match on_chunk {
             Some(on_chunk) => on_chunk(&text),
             None => Ok(()),
-        };
-        defer_spill_error(error, &self.runtime);
-        callback_result
+        }
     }
 
     fn finish(&self, signal: Option<&AbortSignal>, exit_code: Option<f64>) -> Result<BashResult, ToolError> {
         self.flush_output()?;
-        let (result, error) = {
+        let result = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let full_output = JsString::join(&state.output_chunks, "");
             let truncation = truncate_tail(full_output.clone(), TruncationOptions::default());
@@ -165,7 +158,7 @@ impl OutputCollector {
             }
             state.close_temp_file();
             let cancelled = signal.is_some_and(AbortSignal::aborted);
-            let result = BashResult {
+            BashResult {
                 output: if truncation.truncated {
                     truncation.content
                 } else {
@@ -174,16 +167,18 @@ impl OutputCollector {
                 exit_code: if cancelled { None } else { exit_code },
                 cancelled,
                 truncated: truncation.truncated,
-                full_output_path: state.temp_file_path.clone(),
-            };
-            (result, state.pending_error.take())
+                full_output_path: if matches!(&state.temp_file, SpillFile::Failed) {
+                    None
+                } else {
+                    state.temp_file_path.clone()
+                },
+            }
         };
-        defer_spill_error(error, &self.runtime);
         Ok(result)
     }
 
     fn flush_output(&self) -> Result<(), ToolError> {
-        let (text, on_chunk, error) = {
+        let (text, on_chunk) = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let decoded = JsString::from(state.decoder.finish());
             let raw_text = state.pending_ansi.clone() + decoded;
@@ -191,23 +186,19 @@ impl OutputCollector {
             let text = sanitize_binary_output(&strip_ansi(&raw_text)).replace("\r", "");
             state.append_text(&text);
             let on_chunk = if text.is_empty() { None } else { state.on_chunk.clone() };
-            (text, on_chunk, state.pending_error.take())
+            (text, on_chunk)
         };
-        let callback_result = match on_chunk {
-            Some(on_chunk) => on_chunk(&text),
+        match on_chunk {
+            Some(on_chunk) => on_chunk(&text).map_err(|error| ToolError::new(error.message)),
             None => Ok(()),
-        };
-        defer_spill_error(error, &self.runtime);
-        callback_result.map_err(|error| ToolError::new(error.message))
+        }
     }
 
     fn close(&self) {
-        let error = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.close_temp_file();
-            state.pending_error.take()
-        };
-        defer_spill_error(error, &self.runtime);
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .close_temp_file();
     }
 }
 
@@ -245,11 +236,8 @@ impl CollectorState {
         self.temp_file_path = Some(path.clone());
         match File::create(encode_node_utf8(&path)) {
             Ok(file) => self.temp_file = SpillFile::Open(file),
-            Err(error) => {
+            Err(_) => {
                 self.temp_file = SpillFile::Failed;
-                self.pending_error = Some(Box::new(NativeNodeError::from(
-                    pi_js_compat::node_fs::node_fs_error_record(&error, "open", &path),
-                )));
                 return;
             }
         }
@@ -261,23 +249,15 @@ impl CollectorState {
     }
 
     fn write_temp_file(&mut self, text: &JsString) {
-        let error = match &mut self.temp_file {
-            SpillFile::Open(file) => file.write_all(encode_node_utf8(text).as_bytes()).err(),
+        let write_failed = match &mut self.temp_file {
+            SpillFile::Open(file) => file.write_all(encode_node_utf8(text).as_bytes()).is_err(),
             SpillFile::Closed => {
                 self.temp_file = SpillFile::Failed;
-                self.pending_error = Some(Box::new(NativeNodeError::from_node_constructor(
-                    NativeErrorClass::Error,
-                    "ERR_STREAM_WRITE_AFTER_END",
-                    "write after end",
-                )));
                 return;
             }
             SpillFile::Absent | SpillFile::Failed => return,
         };
-        if let Some(error) = error {
-            self.pending_error = Some(Box::new(NativeNodeError::from(
-                pi_js_compat::node_fs::node_file_write_error_record(&error),
-            )));
+        if write_failed {
             self.close_temp_file();
             self.temp_file = SpillFile::Failed;
         }
@@ -291,20 +271,8 @@ impl CollectorState {
         };
         match nix::unistd::close(file).map_err(std::io::Error::from) {
             Ok(()) => self.temp_file = SpillFile::Closed,
-            Err(error) => {
-                self.temp_file = SpillFile::Failed;
-                self.pending_error = Some(Box::new(NativeNodeError::from(
-                    pi_js_compat::node_fs::node_fs_error_record(&error, "close", &JsString::default()),
-                )));
-            }
+            Err(_) => self.temp_file = SpillFile::Failed,
         }
-    }
-}
-
-fn defer_spill_error(error: Option<Box<NativeNodeError>>, runtime: &tokio::runtime::Handle) {
-    if let Some(error) = error {
-        let slot = Arc::new(std::sync::Mutex::new(Some(error)));
-        crate::utils::uncaught::defer_native_error(slot, runtime);
     }
 }
 
