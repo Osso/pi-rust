@@ -1261,15 +1261,10 @@ async fn relocation_preserves_queued_steering_and_follow_up_messages() {
 
 #[tokio::test]
 async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
-    let harness = build_harness_with_runtime_observer(
-        false,
-        false,
-        false,
-        None,
-        false,
-        vec![pi_coding_agent::core::tools::change_working_directory::create_change_working_directory_tool_definition()],
-    )
-    .await;
+    let mut relocation_tool =
+        pi_coding_agent::core::tools::change_working_directory::create_change_working_directory_tool_definition();
+    relocation_tool.approval_required = Some(false);
+    let harness = build_harness_with_runtime_observer(false, false, false, None, false, vec![relocation_tool]).await;
     let target_cwd = harness._temp.path().join("next-project");
     std::fs::create_dir(&target_cwd).expect("target directory");
     let initial_prompt = "Move to the next project";
