@@ -441,7 +441,7 @@ impl AgentSessionRuntime {
         .await
     }
 
-    /// Install runtime relocation actions without a second operation lock.
+    /// Install session-bound notification, recovery, and relocation handlers.
     pub fn bind_session_runtime_actions(&self) {
         let notification_runtime = Arc::downgrade(&self.inner);
         set_desktop_notification_session_provider(Some(Arc::new(move || {
