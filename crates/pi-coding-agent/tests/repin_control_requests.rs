@@ -558,7 +558,10 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     );
     let source_completed = call(&mut source, "readSupervisorRequest", json!([path, completed_id]));
     assert_eq!(source_completed["status"], json!("completed"));
-    assert_eq!(source_completed["response"], answer.to_serde().unwrap());
+    assert_eq!(
+        source_completed["response"].to_serde().unwrap(),
+        answer.to_serde().unwrap()
+    );
 
     for response in [
         r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,

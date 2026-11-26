@@ -58,7 +58,12 @@ fn native_wire<T: Serialize>(value: &T) -> String {
 }
 
 fn payload() -> JsObject {
-    js_json::from_value(&json!({"questions":[{"question":QUESTION}]})).unwrap()
+    let question = JsObject::from([("question".into(), JsValue::String(QUESTION.into()))]);
+    JsObject::from([("questions".into(), JsValue::Array(vec![JsValue::Object(question)]))])
+}
+
+fn question_answers(answer: &str) -> JsObject {
+    JsObject::from([(QUESTION.into(), JsValue::String(answer.into()))])
 }
 
 fn post_native_question(path: &str, request_id: &str) -> i64 {
@@ -150,7 +155,7 @@ fn question_escalation_answers_and_listing_are_reciprocal() {
         source_wire(&mut ts, "readSupervisorRequest", json!([path, native_id]))
     );
 
-    let answers = js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap();
+    let answers = question_answers("vitest");
     let answered = answer_escalated_question(&path, source_id, &answers).unwrap().unwrap();
     assert_eq!(answered.status, SupervisorRequestStatus::Completed);
     assert_eq!(
@@ -254,13 +259,9 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
             "answeredBy":"supervisor"
         }),
     );
-    let native_revision = revise_question_answer(
-        &path,
-        native_id,
-        &js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap(),
-    )
-    .unwrap()
-    .unwrap();
+    let native_revision = revise_question_answer(&path, native_id, &question_answers("vitest"))
+        .unwrap()
+        .unwrap();
     assert_eq!(
         native_revision.response.as_ref().unwrap()["answeredBy"],
         JsValue::String("user".into())
@@ -285,13 +286,9 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
     assert!(
         cancel_supervisor_request_by_route(&path, &route("cancelled-revision"), &"withdrawn".into(), None).unwrap()
     );
-    let cancelled_revision = revise_question_answer(
-        &path,
-        cancelled_id,
-        &js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap(),
-    )
-    .unwrap()
-    .unwrap();
+    let cancelled_revision = revise_question_answer(&path, cancelled_id, &question_answers("vitest"))
+        .unwrap()
+        .unwrap();
     assert_eq!(cancelled_revision.status, SupervisorRequestStatus::Cancelled);
     assert_eq!(
         native_wire(&cancelled_revision),
@@ -327,13 +324,9 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
 
     let pending_id = post_native_question(&path, "pending-revision");
     assert!(
-        revise_question_answer(
-            &path,
-            pending_id,
-            &js_json::from_value(&json!({"Which test runner should this project use?":"vitest"})).unwrap(),
-        )
-        .unwrap()
-        .is_none()
+        revise_question_answer(&path, pending_id, &question_answers("vitest"))
+            .unwrap()
+            .is_none()
     );
     assert_eq!(
         source_call(
