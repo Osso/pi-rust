@@ -103,13 +103,8 @@ fn complete_native_question(path: &str, id: i64, token: &str, response: Value) {
         .unwrap()
         .expect("question request should be claimable");
     assert_eq!(claimed.id, id);
-    complete_supervisor_request(
-        path,
-        id,
-        &JsString::from(token),
-        &js_json::from_value::<JsValue>(&response).unwrap(),
-    )
-    .unwrap();
+    let response = js_json::parse_lossless(&response.to_string()).unwrap();
+    complete_supervisor_request(path, id, &JsString::from(token), &response).unwrap();
 }
 
 fn complete_source_question(ts: &mut oracle::TsOracle, path: &str, id: i64, token: &str, response: Value) {
