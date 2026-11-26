@@ -349,8 +349,8 @@ mod lossless_tests {
             exit_code: None,
         };
         assert_eq!(
-            format_browser_cli_failure(0, &execution),
-            "browser-cli command 1 exited with code unknown: bad\nout"
+            format_browser_cli_failure(0, &[], &execution),
+            "\u{feff}out\nbad\nbrowser-cli command 1 exited with code unknown"
         );
     }
 
@@ -424,9 +424,9 @@ mod lossless_tests {
             pi_js_compat::js_json::parse_lossless(r#""x\ud800y\udc00""#).unwrap()
         );
         assert_eq!(
-            pi_js_compat::js_json::to_value(&format_browser_cli_failure(0, &execution)).unwrap(),
+            pi_js_compat::js_json::to_value(&format_browser_cli_failure(0, &[], &execution)).unwrap(),
             pi_js_compat::js_json::parse_lossless(
-                r#""browser-cli command 1 exited with code unknown: y\udc00\nx\ud800""#
+                r#""x\ud800\ny\udc00\nbrowser-cli command 1 exited with code unknown""#
             )
             .unwrap()
         );
