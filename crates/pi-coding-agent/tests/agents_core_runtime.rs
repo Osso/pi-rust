@@ -691,16 +691,24 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
     let construction_started = Arc::new(tokio::sync::Notify::new());
     let release_construction = Arc::new(tokio::sync::Notify::new());
     let prompt_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let child_abort_reason = Arc::new(Mutex::new(None));
     let factory = {
         let construction_started = Arc::clone(&construction_started);
         let release_construction = Arc::clone(&release_construction);
         let prompt_calls = Arc::clone(&prompt_calls);
-        ChildAgentSessionFactory::new(move |_| {
+        let child_abort_reason = Arc::clone(&child_abort_reason);
+        ChildAgentSessionFactory::new(move |input| {
             let construction_started = Arc::clone(&construction_started);
             let release_construction = Arc::clone(&release_construction);
             let prompt_calls = Arc::clone(&prompt_calls);
+            let child_abort_reason = Arc::clone(&child_abort_reason);
+            let signal = input.signal.expect("child construction signal");
             Box::pin(async move {
                 construction_started.notify_one();
+                let reason = tokio::time::timeout(std::time::Duration::from_secs(1), signal.wait())
+                    .await
+                    .expect("parent abort must reach the child factory");
+                *child_abort_reason.lock().expect("child abort reason") = Some(reason);
                 release_construction.notified().await;
                 let mut child = FakeSession::new("must not prompt", None);
                 child.on_prompt = Some(Arc::new(move || {
@@ -721,7 +729,7 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
     let spawn = tokio::spawn(spawn_agent(input));
 
     construction_started.notified().await;
-    parent_abort.abort(None);
+    parent_abort.abort(Some(pi_js_compat::abort::AbortReason::Value(json!("cancelled"))));
     release_construction.notify_one();
     let result = spawn.await.expect("spawn task").expect("spawn result");
     assert_eq!(
@@ -731,6 +739,10 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
     let details = result.details.expect("spawn details");
     assert_eq!(details["dispatched"], json!(false));
     assert_eq!(details["agent"]["lifecycle"], json!("failed"));
+    assert_eq!(
+        child_abort_reason.lock().expect("child abort reason").as_ref(),
+        Some(&pi_js_compat::abort::AbortReason::Value(json!("cancelled")))
+    );
     assert_eq!(prompt_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 

@@ -567,6 +567,74 @@ async fn child_factory_repin_uses_parent_project_trust_for_same_cwd() {
 }
 
 #[tokio::test]
+async fn child_factory_repin_uses_stored_and_default_project_trust_for_other_cwds() {
+    let env = test_env().await;
+    let parent_dir = std::path::Path::new(&env.cwd).parent().expect("test parent directory");
+    let agent_dir = JsString::from(&env.agent_dir);
+    let trust_store = pi_coding_agent::core::trust_manager::ProjectTrustStore::new(&agent_dir).expect("trust store");
+    let cases = [
+        (
+            "stored-trusted",
+            Some(pi_coding_agent::core::trust_manager::ProjectTrustDecision::Trusted),
+            false,
+            true,
+        ),
+        (
+            "stored-untrusted",
+            Some(pi_coding_agent::core::trust_manager::ProjectTrustDecision::Untrusted),
+            false,
+            false,
+        ),
+        ("unknown-with-rules", None, true, false),
+        ("unknown-without-rules", None, false, true),
+    ];
+
+    for (name, decision, has_rules, expected_trust) in cases {
+        let child_cwd = parent_dir.join(name);
+        std::fs::create_dir_all(&child_cwd).expect("child cwd");
+        let child_cwd = child_cwd.display().to_string();
+        if let Some(decision) = decision {
+            trust_store
+                .set(&JsString::from(&child_cwd), decision)
+                .expect("stored trust decision");
+        }
+        if has_rules {
+            let rules_dir = std::path::Path::new(&child_cwd).join(".pi/rules");
+            std::fs::create_dir_all(&rules_dir).expect("child project rules");
+            std::fs::write(rules_dir.join("trust-probe.md"), "CHILD_TRUST_PROBE").expect("child rule");
+        }
+
+        let observed_trust = Arc::new(Mutex::new(None));
+        let captured_trust = Arc::clone(&observed_trust);
+        let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+        options.create_session = Arc::new(move |options| {
+            let trust = options
+                .settings_manager
+                .as_ref()
+                .map(|settings| settings.lock().expect("child settings").is_project_trusted());
+            *captured_trust.lock().expect("observed project trust") = trust;
+            Box::pin(async move {
+                let result = create_agent_session(options).await.map_err(|error| error.message)?;
+                Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+            })
+        });
+        let factory = create_production_child_agent_session_factory(options);
+        let mut agent = child_agent(&env, "trust-child", "trust probe");
+        agent.cwd = child_cwd.into();
+        let child = factory
+            .call(child_input(&env, agent, SpawnContext::Fresh, "check project trust"))
+            .await
+            .expect("build child with resolved project trust");
+
+        assert_eq!(
+            *observed_trust.lock().expect("observed project trust"),
+            Some(expected_trust)
+        );
+        child.dispose().await.expect("dispose child");
+    }
+}
+
+#[tokio::test]
 async fn bound_child_dispose_emits_shutdown_before_releasing_the_session() {
     let mut ts = oracle::TsOracle::spawn(
         "agents-core-repin-oracle.ts",
