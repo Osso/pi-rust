@@ -98,7 +98,10 @@ async fn failed_detach_activation_returns_before_reading_completion() {
     writer_result.expect("completion fixture writer completes");
     let error_message = match result {
         Err(error) => error.message.to_utf8().unwrap(),
-        Ok(_) => panic!("failed detached activation must be reported before the next completion poll"),
+        Ok(completion) => panic!(
+            "failed activation must precede completion, got exit_code={:?}, detached={:?}",
+            completion.exit_code, completion.detached
+        ),
     };
     assert!(error_message.contains("Not a directory"), "{error_message}");
     assert_eq!(
